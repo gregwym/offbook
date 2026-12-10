@@ -296,6 +296,20 @@ describe('InsightsPage household asset-class drill-in', () => {
     resetStores()
   })
 
+  it('shows household net worth and allocation in the household reporting currency', async () => {
+    setHouseholdScope(1)
+    server.use(
+      http.get('*/h/dashboard', () => HttpResponse.json({
+        data: { ...fx.householdDashboard, net_worth: '11000', net_worth_currency: 'JPY' },
+      })),
+      http.get('*/h/insights/allocation', () => HttpResponse.json({
+        data: [{ kind: 'fiat', value: '11000', complete: true }],
+      })),
+    )
+    renderPage(<InsightsPage />)
+    expect(await screen.findAllByText('11,000 JPY')).toHaveLength(2)
+  })
+
   it('shows the by-asset-class breakdown in household scope from the aggregator', async () => {
     setHouseholdScope(1)
     server.use(
@@ -468,8 +482,8 @@ describe('InsightsPage net-worth missing exchange rate', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  // #601: the household headline names the missing rate in the owning
-  // member's currency, and Set rate writes exactly that pair.
+  // #601: the household headline names the missing rate in the household
+  // reporting currency, and Set rate writes exactly that pair.
   it('names a household unpriced currency and sets the rate into its quote', async () => {
     setHouseholdScope(1)
     const eur = { ...fx.assetUSD, id: 7, symbol: 'EUR', display_name: 'Euro' }

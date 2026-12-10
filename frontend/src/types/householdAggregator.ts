@@ -51,8 +51,9 @@ export type GoalProgressItem = {
 export type HouseholdDashboard = {
   period: HouseholdPeriod
   net_worth: string
+  net_worth_currency: string
   // false when a shared position had no price within the valuation stale
-  // window — net_worth may rest on stale rates (#344).
+  // window and was excluded from net_worth.
   net_worth_complete: boolean
   // Each asset the partial headline left out, with the currency its rate
   // is missing into (#601). [] when complete.

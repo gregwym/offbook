@@ -303,6 +303,7 @@ export const membersListing: MembersListing = {
 export const householdDashboard: HouseholdDashboard = {
   period: { key: 'current_month', from: '2026-07-01', to: '2026-07-31' },
   net_worth: '20000.000000000000000000',
+  net_worth_currency: 'USD',
   net_worth_complete: true,
   income: '8000.000000000000000000',
   spending: '4000.000000000000000000',
