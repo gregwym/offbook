@@ -214,8 +214,6 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
 // hasPriceableAssets is true when the scope holds something a price or an
 // exchange rate values: a non-cash asset class, an account in another
 // currency than the headline, or a headline already flagged partial.
-// Household scope has no headline currency, so more than one account
-// currency stands in for "foreign" there.
 function hasPriceableAssets(data: InsightsData): boolean {
   if (isFreshSignup(data)) return false
   if (!data.net_worth_complete) return true
@@ -275,7 +273,7 @@ function NetWorthBand({
             Net worth
           </div>
           <div className="mt-1 text-3xl font-semibold text-gray-900">
-            <AmountDisplay amount={data.net_worth} />
+            <AmountDisplay amount={data.net_worth} currency={data.net_worth_currency} />
             {!data.net_worth_complete && (
               <>
                 <PartialBadge title="Some assets have no recent price or exchange rate — this net worth is a partial sum. Try Refresh prices." />
@@ -359,7 +357,7 @@ function NetWorthBand({
               <div className="flex items-center justify-center py-6 text-sm text-gray-500">
                 History starts {monthLabel(trend[0].date.slice(0, 7))} — the trend appears after another month-end.
               </div>
-              <KindBreakdown trend={trend} />
+              <KindBreakdown trend={trend} currency={data.net_worth_currency} />
             </>
           ) : (
             <>
@@ -414,7 +412,7 @@ function NetWorthBand({
                   ◌ marked months include assets without prices — those totals are partial.
                 </div>
               )}
-              <KindBreakdown trend={trend} />
+              <KindBreakdown trend={trend} currency={data.net_worth_currency} />
             </>
           )}
         </div>
@@ -426,7 +424,7 @@ function NetWorthBand({
 // Asset-class drill-in (#374): first vs latest month-end value per kind, so
 // "what drove the change" is answerable without leaving Insights. Personal
 // both scopes (household by_kind comes from the aggregator, shared accounts only).
-function KindBreakdown({ trend }: { trend: InsightsData['net_worth_trend'] }) {
+function KindBreakdown({ trend, currency }: { trend: InsightsData['net_worth_trend']; currency?: string }) {
   const first = trend[0]
   const last = trend[trend.length - 1]
   if (!last?.by_kind?.length) return null
@@ -456,9 +454,9 @@ function KindBreakdown({ trend }: { trend: InsightsData['net_worth_trend'] }) {
                   {assetKindLabel(k.kind)}
                   {!k.complete && <PartialBadge title="Some holdings of this class have no price — partial." />}
                 </th>
-                <td className="py-1 text-right"><AmountDisplay amount={before} /></td>
-                <td className="py-1 text-right"><AmountDisplay amount={k.value} /></td>
-                <td className="py-1 text-right"><AmountDisplay amount={delta} /></td>
+                <td className="py-1 text-right"><AmountDisplay amount={before} currency={currency} /></td>
+                <td className="py-1 text-right"><AmountDisplay amount={k.value} currency={currency} /></td>
+                <td className="py-1 text-right"><AmountDisplay amount={delta} currency={currency} /></td>
               </tr>
             )
           })}
@@ -486,7 +484,7 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
           </h2>
         </div>
         <p className="text-sm text-gray-700">
-          {assetKindLabel(only.kind)} · <AmountDisplay amount={only.value} /> · 100%
+          {assetKindLabel(only.kind)} · <AmountDisplay amount={only.value} currency={data.net_worth_currency} /> · 100%
           {!only.complete && (
             <>
               <PartialBadge title="Some positions of this kind have no recent price — this value understates the true total." />
@@ -561,7 +559,7 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
                     {assetKindLabel(r.kind)}
                   </span>
                   <span className="text-gray-500">
-                    <AmountDisplay amount={r.value} /> · {pct.toFixed(1)}%
+                    <AmountDisplay amount={r.value} currency={data.net_worth_currency} /> · {pct.toFixed(1)}%
                     {!r.complete && (
                       <PartialBadge title="Some positions of this kind have no recent price — this value (and the percentages) understate the true allocation." />
                     )}

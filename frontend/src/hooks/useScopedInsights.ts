@@ -169,7 +169,7 @@ export type InsightsData = {
   // is a partial sum (#344).
   net_worth_complete: boolean
   // Which assets the partial headline left out (#599, household #601), and
-  // the headline currency (personal only; household entries carry quote).
+  // the currency in which that headline is valued.
   net_worth_unpriced?: UnpricedAsset[]
   net_worth_currency?: string
   income: string
@@ -439,6 +439,7 @@ async function loadHousehold(trendMonths = 12): Promise<InsightsData> {
     scope: 'household',
     period: { from: dashboard.period.from, to: dashboard.period.to },
     net_worth: dashboard.net_worth,
+    net_worth_currency: dashboard.net_worth_currency,
     net_worth_complete: dashboard.net_worth_complete,
     net_worth_unpriced: dashboard.net_worth_unpriced,
     income: dashboard.income,

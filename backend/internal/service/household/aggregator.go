@@ -60,11 +60,12 @@ type HouseholdDashboard struct {
 	Period   PeriodWindow `json:"period"`
 	NetWorth string       `json:"net_worth"` // sum across balance_only + balance_and_txns shares
 	// NetWorthComplete is false when a shared position had no price within
-	// the valuation stale window — NetWorth may rest on stale rates (#344).
-	NetWorthComplete bool `json:"net_worth_complete"`
+	// the valuation stale window and was excluded from the total.
+	NetWorthComplete bool   `json:"net_worth_complete"`
+	NetWorthCurrency string `json:"net_worth_currency"`
 	// NetWorthUnpriced names each asset left out of NetWorth (#601), so the
 	// UI can say which price or exchange rate is missing; [] when complete.
-	// Quote is the currency the owning member values it in. Catalog data
+	// Quote is the household reporting currency. Catalog data
 	// only — never which member or account holds it.
 	NetWorthUnpriced []UnpricedAsset               `json:"net_worth_unpriced"`
 	Income           string                        `json:"income"`            // period; balance_and_txns only
@@ -281,20 +282,9 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
-	freshAfter := a.now().Add(-a.val.StaleWindow())
-	netWorth, netWorthComplete, err := a.repo.SumBalances(ctx, netWorthAccounts, freshAfter)
+	worth, err := a.valueSharedPositions(ctx, householdID, netWorthAccounts)
 	if err != nil {
-		return nil, fmt.Errorf("sum balances: %w", err)
-	}
-	unpriced := []UnpricedAsset{}
-	if !netWorthComplete {
-		rows, err := a.repo.UnpricedAssets(ctx, netWorthAccounts, freshAfter)
-		if err != nil {
-			return nil, fmt.Errorf("unpriced assets: %w", err)
-		}
-		for _, r := range rows {
-			unpriced = append(unpriced, UnpricedAsset{AssetID: r.AssetID, Symbol: r.Symbol, Kind: r.Kind, Quote: r.Quote, QuoteAssetID: r.QuoteAssetID})
-		}
+		return nil, err
 	}
 	income, spending, err := a.repo.PeriodIncomeSpending(ctx, txAccounts, from, to)
 	if err != nil {
@@ -317,16 +307,17 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 		})
 	}
 
-	members, err := a.perMemberContributions(ctx, live, netWorthShares, txShares, from, to)
+	members, err := a.perMemberContributions(ctx, live, netWorthShares, txShares, from, to, worth.byMember)
 	if err != nil {
 		return nil, fmt.Errorf("per-member: %w", err)
 	}
 
 	return &HouseholdDashboard{
 		Period:           PeriodWindow{Key: period, From: from, To: to},
-		NetWorth:         netWorth.String(),
-		NetWorthComplete: netWorthComplete,
-		NetWorthUnpriced: unpriced,
+		NetWorth:         worth.total.String(),
+		NetWorthComplete: len(worth.unpriced) == 0,
+		NetWorthCurrency: worth.currency,
+		NetWorthUnpriced: worth.unpriced,
 		Income:           income.String(),
 		Spending:         spending.String(),
 		AccountCount:     len(netWorthAccounts),
@@ -352,7 +343,7 @@ func (a *Aggregator) perMemberContributions(
 	ctx context.Context,
 	live []model.HouseholdMember,
 	netWorthShares, txShares []repository.AccountShareView,
-	from, to time.Time,
+	from, to time.Time, worthByMember map[int64]decimal.Decimal,
 ) ([]HouseholdMemberContribution, error) {
 	// Bucket account IDs by user.
 	netWorthByUser := map[int64][]int64{}
@@ -371,12 +362,6 @@ func (a *Aggregator) perMemberContributions(
 		if len(nwIDs) == 0 && len(txIDs) == 0 {
 			continue
 		}
-		// Per-member completeness isn't surfaced on the tile strip yet —
-		// the headline flag (above) covers the same account set.
-		nw, _, err := a.repo.SumBalances(ctx, nwIDs, a.now().Add(-a.val.StaleWindow()))
-		if err != nil {
-			return nil, fmt.Errorf("sum balances for user %d: %w", m.UserID, err)
-		}
 		_, spend, err := a.repo.PeriodIncomeSpending(ctx, txIDs, from, to)
 		if err != nil {
 			return nil, fmt.Errorf("period spend for user %d: %w", m.UserID, err)
@@ -384,7 +369,7 @@ func (a *Aggregator) perMemberContributions(
 		out = append(out, HouseholdMemberContribution{
 			UserID:               m.UserID,
 			Role:                 m.Role,
-			NetWorthContribution: nw.String(),
+			NetWorthContribution: worthByMember[m.UserID].String(),
 			SpendingContribution: spend.String(),
 			AccountCount:         len(nwIDs),
 		})
@@ -639,9 +624,7 @@ func (a *Aggregator) AIContext(ctx context.Context, householdID, requesterUserID
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
-	// Completeness is not part of the AI context — the model gets the
-	// partial sum either way; flagging is a UI concern.
-	netWorth, _, err := a.repo.SumBalances(ctx, nwAccounts, a.now().Add(-a.val.StaleWindow()))
+	worth, err := a.valueSharedPositions(ctx, householdID, nwAccounts)
 	if err != nil {
 		return nil, err
 	}
@@ -661,7 +644,7 @@ func (a *Aggregator) AIContext(ctx context.Context, householdID, requesterUserID
 
 	return &HouseholdAIContext{
 		HouseholdID:     householdID,
-		NetWorth:        netWorth.String(),
+		NetWorth:        worth.total.String(),
 		Income:          income.String(),
 		Spending:        spending.String(),
 		Period:          PeriodWindow{Key: PeriodCurrentMonth, From: from, To: to},
@@ -691,52 +674,69 @@ func (a *Aggregator) Allocation(ctx context.Context, householdID int64) ([]Asset
 	}
 	accountIDs := filterAccountsByUsers(shares, liveUserIDs)
 
-	quoteAssetID, err := a.repo.HouseholdQuoteAssetID(ctx, householdID)
+	worth, err := a.valueSharedPositions(ctx, householdID, accountIDs)
+	if err != nil {
+		return nil, err
+	}
+	return worth.allocation, nil
+}
+
+type sharedValuation struct {
+	currency   string
+	total      decimal.Decimal
+	byMember   map[int64]decimal.Decimal
+	allocation []AssetClassAllocation
+	unpriced   []UnpricedAsset
+}
+
+func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64, accountIDs []int64) (*sharedValuation, error) {
+	quote, err := a.repo.HouseholdQuote(ctx, householdID)
 	if err != nil {
 		return nil, fmt.Errorf("household quote currency: %w", err)
 	}
-	positions, err := a.repo.ListPositionsForAllocation(ctx, accountIDs)
+	positions, err := a.repo.SharedPositions(ctx, accountIDs)
 	if err != nil {
-		return nil, fmt.Errorf("list positions for allocation: %w", err)
+		return nil, fmt.Errorf("list shared positions: %w", err)
 	}
-
-	// Value each position through the shared derivation (current snapshot) and
-	// bucket by asset kind. An unpriced position marks its kind incomplete
-	// instead of contributing a silent $0 (#282).
+	out := &sharedValuation{
+		currency:   quote.Symbol,
+		byMember:   make(map[int64]decimal.Decimal),
+		allocation: []AssetClassAllocation{},
+		unpriced:   []UnpricedAsset{},
+	}
 	now := a.now().UTC()
-	type bucket struct {
-		value    decimal.Decimal
-		complete bool
-		order    int
+	missing := make(map[int64]bool)
+	type classTotal struct {
+		value   decimal.Decimal
+		partial bool
 	}
-	buckets := map[string]*bucket{}
-	order := 0
-	ensure := func(kind string) *bucket {
-		b, ok := buckets[kind]
-		if !ok {
-			b = &bucket{value: decimal.Zero, complete: true, order: order}
-			order++
-			buckets[kind] = b
-		}
-		return b
-	}
+	byKind := make(map[string]classTotal)
 	for _, p := range positions {
-		b := ensure(p.Kind)
-		v, err := a.val.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, now, quoteAssetID)
-		if errors.Is(err, valuation.ErrStalePrice) {
-			b.complete = false
-			continue
+		class := byKind[p.Kind]
+		v, err := a.val.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, now, quote.ID)
+		switch {
+		case errors.Is(err, valuation.ErrStalePrice):
+			class.partial = true
+			if !missing[p.AssetID] {
+				missing[p.AssetID] = true
+				out.unpriced = append(out.unpriced, UnpricedAsset{
+					AssetID: p.AssetID, Kind: p.Kind, Symbol: p.Symbol, Quote: quote.Symbol, QuoteAssetID: quote.ID,
+				})
+			}
+		case err != nil:
+			return nil, fmt.Errorf("value asset %d: %w", p.AssetID, err)
+		default:
+			class.value = class.value.Add(v)
+			out.byMember[p.UserID] = out.byMember[p.UserID].Add(v)
+			out.total = out.total.Add(v)
 		}
-		if err != nil {
-			return nil, fmt.Errorf("value position (asset=%d): %w", p.AssetID, err)
-		}
-		b.value = b.value.Add(v)
+		byKind[p.Kind] = class
 	}
-
-	out := make([]AssetClassAllocation, len(buckets))
-	for kind, b := range buckets {
-		out[b.order] = AssetClassAllocation{Kind: kind, Value: b.value.String(), Complete: b.complete}
+	for kind, class := range byKind {
+		out.allocation = append(out.allocation, AssetClassAllocation{Kind: kind, Value: class.value.String(), Complete: !class.partial})
 	}
+	sort.Slice(out.allocation, func(i, j int) bool { return out.allocation[i].Kind < out.allocation[j].Kind })
+	sort.Slice(out.unpriced, func(i, j int) bool { return out.unpriced[i].Symbol < out.unpriced[j].Symbol })
 	return out, nil
 }
 
@@ -769,7 +769,7 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 	}
 	accountIDs := filterAccountsByUsers(shares, liveUserIDs)
 
-	quoteAssetID, err := a.repo.HouseholdQuoteAssetID(ctx, householdID)
+	quote, err := a.repo.HouseholdQuote(ctx, householdID)
 	if err != nil {
 		return nil, fmt.Errorf("household quote currency: %w", err)
 	}
@@ -786,7 +786,7 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 	// Month-ends before the shared set's first position are unknown history,
 	// not a $0 (#618).
 	held := map[time.Time]bool{}
-	series, err := val.Series(ctx, asOfs, quoteAssetID,
+	series, err := val.Series(ctx, asOfs, quote.ID,
 		func(ctx context.Context, asOf time.Time) ([]model.Position, error) {
 			positions, err := a.repo.FoldByAccountSetAsOf(ctx, accountIDs, asOf)
 			if err != nil {
@@ -818,7 +818,7 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 			}
 			sort.Strings(kinds)
 			for _, k := range kinds {
-				v, err := val.ValuePositions(ctx, groups[k], asOf, quoteAssetID)
+				v, err := val.ValuePositions(ctx, groups[k], asOf, quote.ID)
 				if err != nil {
 					return nil, fmt.Errorf("value kind %s: %w", k, err)
 				}
