@@ -3,14 +3,14 @@
 // redirect the whole tab back here, which loses Add account's in-memory Link
 // state. We re-initialize Link with the link token stashed in sessionStorage
 // plus `receivedRedirectUri`, then finish the same chain the originating page
-// would have: exchange → sync-accounts → sync-transactions for a new link
+// would have: exchange and sync for a new link
 // (Add account), or just the syncs for an update-mode re-auth (Settings,
 // #364). Every terminal state other than success shows a way back.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { Landmark } from 'lucide-react'
-import { exchangePublicToken, syncAccounts, syncTransactions } from '../api/plaid'
+import { exchangePublicToken, syncItem } from '../api/plaid'
 import {
   clearPendingLink,
   isLinkTokenExpired,
@@ -22,8 +22,7 @@ import {
 type Step =
   | 'opening_link'
   | 'exchanging'
-  | 'syncing_accounts'
-  | 'syncing_transactions'
+  | 'syncing'
   | 'done'
   | 'missing' // no stored session (new tab, storage cleared, already finished)
   | 'expired' // stored link token expired, or Plaid rejected it
@@ -38,7 +37,7 @@ function initialState(): Initial {
   // Link already succeeded before a reload — resume the syncs (idempotent)
   // rather than reopening Link with a consumed token or exchanging twice.
   if (!pending.linkToken) {
-    return pending.itemId ? { step: 'syncing_accounts', pending } : { step: 'missing', pending: null }
+    return pending.itemId ? { step: 'syncing', pending } : { step: 'missing', pending: null }
   }
   if (isLinkTokenExpired(pending)) return { step: 'expired', pending }
   return { step: 'opening_link', pending }
@@ -63,10 +62,8 @@ export function PlaidOAuthReturnPage() {
     async (id: string) => {
       setError(null)
       try {
-        setStep('syncing_accounts')
-        await syncAccounts(id)
-        setStep('syncing_transactions')
-        await syncTransactions(id)
+        setStep('syncing')
+        await syncItem(id)
         clearPendingLink()
         setStep('done')
         navigate(mode === 'update' ? '/settings' : '/accounts', { replace: true })
@@ -135,13 +132,13 @@ export function PlaidOAuthReturnPage() {
 
   // Reload after a successful Link: pick the import back up.
   useEffect(() => {
-    if (initialStep === 'syncing_accounts' && pending?.itemId && !resumedRef.current) {
+    if (initialStep === 'syncing' && pending?.itemId && !resumedRef.current) {
       resumedRef.current = true
       void runSyncs(pending.itemId)
     }
   }, [initialStep, pending, runSyncs])
 
-  const busy = step === 'opening_link' || step === 'exchanging' || step === 'syncing_accounts' || step === 'syncing_transactions' || step === 'done'
+  const busy = step === 'opening_link' || step === 'exchanging' || step === 'syncing' || step === 'done'
 
   return (
     <div className="max-w-xl">
@@ -206,10 +203,8 @@ function stepLabel(s: Step): string {
       return 'Finishing bank sign-in with Plaid…'
     case 'exchanging':
       return 'Linking institution…'
-    case 'syncing_accounts':
-      return 'Loading accounts…'
-    case 'syncing_transactions':
-      return 'Loading transactions…'
+    case 'syncing':
+      return 'Syncing account data…'
     default:
       return 'Almost done…'
   }
@@ -224,7 +219,7 @@ function problemTitle(s: Step, itemId: string | null): string {
     case 'exited':
       return 'Bank sign-in didn’t finish'
     default:
-      return itemId ? 'Bank connected, but the import didn’t finish' : 'Couldn’t link your bank'
+      return itemId ? 'Connected, but the import didn’t finish' : 'Couldn’t link the institution'
   }
 }
 

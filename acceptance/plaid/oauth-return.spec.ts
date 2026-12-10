@@ -45,7 +45,7 @@ test.describe('Plaid OAuth return', () => {
     // 1. New link from Add account → bank redirect → back, accounts imported.
     await page.goto('/accounts/add')
     await page.getByRole('button', { name: 'Connect a bank' }).click()
-    await expect.poll(() => calls).toEqual(['link-token:new', 'exchange', 'sync-accounts:item-oauth', 'sync-transactions:item-oauth'])
+    await expect.poll(() => calls).toEqual(['link-token:new:transactions', 'exchange', 'sync:item-oauth'])
     await page.waitForURL(/\/accounts$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
@@ -55,7 +55,7 @@ test.describe('Plaid OAuth return', () => {
     await page.getByRole('button', { name: /Reconnect Platypus OAuth Bank/ }).click()
     // The tab is already on /settings, so waitForURL alone returns before the
     // redirect (#559). Wait for the round-trip's syncs, then for the way back.
-    await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync-accounts:item-reauth', 'sync-transactions:item-reauth'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth'])
     await page.waitForURL(/\/settings$/)
     await expect(page.getByText('Platypus OAuth Bank').first()).toBeVisible()
     await shot(page, testInfo, 'settings-after-reauth')
@@ -104,32 +104,49 @@ test.describe('Plaid OAuth return', () => {
       r.fulfill({ status: 502, json: { error: 'Plaid could not finish linking. Try again.', code: 'PLAID_ERROR' } }),
     )
     await page.goto('/plaid/oauth-return?oauth_state_id=fail')
-    await expect(page.getByRole('alert')).toHaveText('Couldn’t link your bank')
+    await expect(page.getByRole('alert')).toHaveText('Couldn’t link the institution')
     await expect(page.getByText('Plaid could not finish linking. Try again.')).toBeVisible()
     await expect(page.getByRole('link', { name: 'Back to Add account' })).toBeVisible()
     await expectNoOverflow(page)
     await shot(page, testInfo, 'return-exchange-failed')
   })
+  test('a brokerage requests Investments and refreshes the linked institution', async ({ page }, testInfo) => {
+    process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+    const user = await createThrowawayUser({ suite: `broker-oauth-${testInfo.project.name}` })
+    const calls = await stubPlaid(page)
+    await signIn(page, user.email, user.password)
+
+    await page.goto('/accounts/add')
+    await expectNoOverflow(page)
+    await page.getByRole('button', { name: 'Connect a brokerage' }).click()
+    await expect.poll(() => calls).toEqual([
+      'link-token:new:investments', 'exchange', 'sync:item-oauth',
+    ])
+    await page.waitForURL(/\/accounts$/)
+  })
+
 })
 
 async function stubPlaid(page: Page) {
   const calls: string[] = []
+  let product = 'transactions'
   await page.route('https://cdn.plaid.com/link/v2/stable/link-initialize.js', (r) =>
     r.fulfill({ status: 200, contentType: 'application/javascript', body: STUB_PLAID }),
   )
   await page.route('**/api/v1/plaid/link/token', async (r) => {
-    const body = r.request().postDataJSON() as { plaid_item_id?: string } | null
-    calls.push(body?.plaid_item_id ? `link-token:update:${body.plaid_item_id}` : 'link-token:new')
+    const body: { plaid_item_id?: string; product?: string } | null = r.request().postDataJSON()
+    if (body?.product) product = body.product
+    calls.push(body?.plaid_item_id ? `link-token:update:${body.plaid_item_id}` : `link-token:new:${product}`)
     await r.fulfill({ json: { data: { link_token: 'link-stub-1', expiration: inOneHour() } } })
   })
   await page.route('**/api/v1/plaid/link/exchange', async (r) => {
     calls.push('exchange')
     await r.fulfill({ json: { data: { item_id: 'item-oauth' } } })
   })
-  await page.route(/\/api\/v1\/plaid\/items\/([^/]+)\/sync-(accounts|transactions)$/, async (r) => {
-    const m = /items\/([^/]+)\/sync-(accounts|transactions)$/.exec(r.request().url())!
-    calls.push(`sync-${m[2]}:${m[1]}`)
-    await r.fulfill({ json: { data: {} } })
+  await page.route(/\/api\/v1\/plaid\/items\/[^/]+\/sync$/, async (r) => {
+    const item = new URL(r.request().url()).pathname.split('/').at(-2)
+    calls.push(`sync:${item}`)
+    await r.fulfill({ status: 204 })
   })
   await page.route('**/api/v1/plaid/items', (r) =>
     r.fulfill({

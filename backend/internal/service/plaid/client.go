@@ -22,7 +22,7 @@ type Client interface {
 	// CreateLinkToken returns a short-lived link_token for the frontend to
 	// hand to Plaid Link. userID is opaque to Plaid but Plaid requires *some*
 	// stable per-user identifier for fraud signal.
-	CreateLinkToken(ctx context.Context, userID int64) (LinkToken, error)
+	CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error)
 
 	// CreateUpdateLinkToken returns a link_token that launches Plaid Link in
 	// "update mode" against an existing Item's accessToken — used by the
@@ -170,6 +170,7 @@ type AccountsResult struct {
 	InstitutionID   *string
 	InstitutionName *string
 	Accounts        []DiscoveredAccount
+	Products        []LinkProduct
 }
 
 // DiscoveredAccount is the slim view of one Plaid account that the
@@ -185,6 +186,13 @@ type DiscoveredAccount struct {
 	Balance        decimal.Decimal
 	HolderNames    []string // from /identity/get; empty when identity unavailable
 }
+
+type LinkProduct string
+
+const (
+	LinkTransactions LinkProduct = "transactions"
+	LinkInvestments  LinkProduct = "investments"
+)
 
 // LinkToken is the result of /link/token/create.
 type LinkToken struct {
@@ -203,7 +211,6 @@ type Item struct {
 // SDKClient is the production implementation. Wraps a configured plaid.APIClient.
 type SDKClient struct {
 	api         *plaid.APIClient
-	products    []plaid.Products
 	countryCode []plaid.CountryCode
 	clientName  string
 	language    string
@@ -240,11 +247,7 @@ func NewSDKClient(cfg Config) (*SDKClient, error) {
 	apiCfg.UseEnvironment(resolveEnv(cfg.Env))
 
 	return &SDKClient{
-		api: plaid.NewAPIClient(apiCfg),
-		// Request transactions + identity so /identity/get works after link.
-		// Auth (account/routing numbers) intentionally omitted — not every
-		// sandbox institution supports it and we don't need it yet.
-		products:    []plaid.Products{plaid.PRODUCTS_TRANSACTIONS, plaid.PRODUCTS_IDENTITY},
+		api:         plaid.NewAPIClient(apiCfg),
 		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US},
 		clientName:  "Offbook",
 		language:    "en",
@@ -266,10 +269,18 @@ func resolveEnv(env string) plaid.Environment {
 	}
 }
 
-func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64) (LinkToken, error) {
+func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error) {
 	req := plaid.NewLinkTokenCreateRequest(c.clientName, c.language, c.countryCode)
 	req.SetUser(*plaid.NewLinkTokenCreateRequestUser(fmt.Sprintf("user-%d", userID)))
-	req.SetProducts(c.products)
+	switch product {
+	case LinkInvestments:
+		req.SetProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
+	case LinkTransactions:
+		req.SetProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
+		req.SetOptionalProducts([]plaid.Products{plaid.PRODUCTS_IDENTITY})
+	default:
+		return LinkToken{}, ErrInvalidLinkProduct
+	}
 	if c.redirectURI != "" {
 		req.SetRedirectUri(c.redirectURI)
 	}
@@ -325,27 +336,37 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 		return AccountsResult{}, fmt.Errorf("plaid: accounts/get: %w", err)
 	}
 
-	// Identity is best-effort. If the institution / product set doesn't
-	// support it, swallow the error and fall through with no holder names.
+	item := accResp.GetItem()
+	rawProducts := item.GetProducts()
+	if rawProducts == nil {
+		rawProducts = item.GetBilledProducts()
+	}
+	out := AccountsResult{
+		Accounts: make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
+		Products: make([]LinkProduct, 0, 2),
+	}
+	hasIdentity := false
+	for _, product := range rawProducts {
+		switch product {
+		case plaid.PRODUCTS_TRANSACTIONS, plaid.PRODUCTS_INVESTMENTS:
+			out.Products = append(out.Products, LinkProduct(product))
+		case plaid.PRODUCTS_IDENTITY:
+			hasIdentity = true
+		}
+	}
 	holderNamesByAcct := map[string][]string{}
-	idReq := plaid.NewIdentityGetRequest(accessToken)
-	if idResp, _, idErr := c.api.PlaidApi.IdentityGet(ctx).IdentityGetRequest(*idReq).Execute(); idErr == nil {
-		for _, ai := range idResp.GetAccounts() {
-			id := ai.GetAccountId()
-			var names []string
-			for _, owner := range ai.GetOwners() {
-				names = append(names, owner.GetNames()...)
-			}
-			if len(names) > 0 {
-				holderNamesByAcct[id] = names
+	if hasIdentity {
+		idReq := plaid.NewIdentityGetRequest(accessToken)
+		if idResp, _, idErr := c.api.PlaidApi.IdentityGet(ctx).IdentityGetRequest(*idReq).Execute(); idErr == nil {
+			for _, account := range idResp.GetAccounts() {
+				for _, owner := range account.GetOwners() {
+					id := account.GetAccountId()
+					holderNamesByAcct[id] = append(holderNamesByAcct[id], owner.GetNames()...)
+				}
 			}
 		}
 	}
 
-	item := accResp.GetItem()
-	out := AccountsResult{
-		Accounts: make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
-	}
 	if id, ok := item.GetInstitutionIdOk(); ok && id != nil && *id != "" {
 		v := *id
 		out.InstitutionID = &v

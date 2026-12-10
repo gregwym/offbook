@@ -50,16 +50,4 @@ export type ExchangeResponse = {
   status: string
 }
 
-// SyncAccountsResponse / SyncTransactionsResponse — narrow counts only;
-// no account or transaction details cross the wire here.
-export type SyncAccountsResponse = {
-  created: number
-  updated: number
-}
-
-export type SyncTransactionsResponse = {
-  inserted: number
-  modified: number
-  removed: number
-  failed: number
-}
+export type PlaidLinkProduct = 'transactions' | 'investments'

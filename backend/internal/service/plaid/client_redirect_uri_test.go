@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
@@ -57,7 +58,7 @@ func TestCreateLinkToken_RedirectURI(t *testing.T) {
 			if tc.update {
 				_, err = client.CreateUpdateLinkToken(context.Background(), 7, "access-sandbox-x")
 			} else {
-				_, err = client.CreateLinkToken(context.Background(), 7)
+				_, err = client.CreateLinkToken(context.Background(), 7, plaidsvc.LinkTransactions)
 			}
 			if err != nil {
 				t.Fatalf("create link token: %v", err)
@@ -71,6 +72,41 @@ func TestCreateLinkToken_RedirectURI(t *testing.T) {
 			}
 			if got != tc.want {
 				t.Errorf("redirect_uri = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
+func TestCreateLinkToken_RequestsTheSelectedProduct(t *testing.T) {
+	for _, test := range []struct {
+		product  plaidsvc.LinkProduct
+		optional []string
+	}{
+		{plaidsvc.LinkTransactions, []string{"identity"}},
+		{plaidsvc.LinkInvestments, nil},
+	} {
+		t.Run(string(test.product), func(t *testing.T) {
+			var request struct {
+				Products []string `json:"products"`
+				Optional []string `json:"optional_products"`
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+					t.Error(err)
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"link_token":"test","expiration":"2026-12-10T08:00:00Z"}`))
+			}))
+			t.Cleanup(srv.Close)
+			client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "test", Secret: "test", Env: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if _, err := client.CreateLinkToken(context.Background(), 7, test.product); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(request.Products, []string{string(test.product)}) || !slices.Equal(request.Optional, test.optional) {
+				t.Fatalf("got products=%v, optional=%v", request.Products, request.Optional)
 			}
 		})
 	}

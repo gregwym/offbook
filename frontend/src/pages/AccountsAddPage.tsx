@@ -1,24 +1,14 @@
-// AccountsAddPage — v6 §03 "Add account · two tiles, then Plaid does the
-// hard part". Single entry point for new accounts (manual + Plaid both
-// originate here). Absorbs the old /connect and /import routes. Plaid
-// dismissal falls back to the manual form within the same surface.
-//
-// Statement import is intentionally NOT a tile here — per v6 §03 it lives as a
-// per-account "add more" affordance. It's implemented as ImportTransactionsModal
-// (#330), reachable from the Transactions page header and per-account on the
-// Accounts page. CSV parses locally; PDF/photo route through the user's AI
-// provider with explicit consent (ADR-0019).
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePlaidLink } from 'react-plaid-link'
-import { ArrowLeft, Landmark, PenLine } from 'lucide-react'
+import { ArrowLeft, ChartNoAxesCombined, Landmark, PenLine } from 'lucide-react'
 import { useAccountsStore } from '../store/accountsStore'
 import {
   createLinkToken,
   exchangePublicToken,
-  syncAccounts,
-  syncTransactions,
+  syncItem,
 } from '../api/plaid'
+import type { PlaidLinkProduct } from '../types/plaid'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { ledgerFromEntry } from '../lib/liabilityEntry'
 import { LiabilityReading } from '../components/LiabilityReading'
@@ -32,16 +22,12 @@ import {
 
 type Mode = 'picker' | 'manual'
 
-// Plaid sub-flow state. Mirrors PlaidConnectPage's step machine — we
-// keep the same UX (toast on each leg, retry from last successful step)
-// but render it inline as part of the picker tile, not as its own route.
 type PlaidStep =
   | 'idle'
   | 'fetching_token'
   | 'opening_link'
   | 'exchanging'
-  | 'syncing_accounts'
-  | 'syncing_transactions'
+  | 'syncing'
   | 'done'
 
 export function AccountsAddPage() {
@@ -51,6 +37,7 @@ export function AccountsAddPage() {
 
   // Plaid sub-state.
   const [plaidStep, setPlaidStep] = useState<PlaidStep>('idle')
+  const [linkProduct, setLinkProduct] = useState<PlaidLinkProduct>('transactions')
   const [plaidError, setPlaidError] = useState<string | null>(null)
   const [linkToken, setLinkToken] = useState<string | null>(null)
   // After a Plaid dismissal we drop into manual fallback. Tracked so we
@@ -66,10 +53,8 @@ export function AccountsAddPage() {
     async (itemId: string) => {
       setPlaidError(null)
       try {
-        setPlaidStep('syncing_accounts')
-        await syncAccounts(itemId)
-        setPlaidStep('syncing_transactions')
-        await syncTransactions(itemId)
+        setPlaidStep('syncing')
+        await syncItem(itemId)
         setPlaidStep('done')
         navigate('/accounts')
       } catch (e) {
@@ -127,12 +112,13 @@ export function AccountsAddPage() {
     }
   }, [linkToken, ready, plaidStep, open])
 
-  const startPlaid = useCallback(async () => {
+  const startPlaid = useCallback(async (product: PlaidLinkProduct) => {
+    setLinkProduct(product)
     setPlaidError(null)
     setPlaidDismissed(false)
     setPlaidStep('fetching_token')
     try {
-      const t = await createLinkToken()
+      const t = await createLinkToken({ product })
       // OAuth banks leave the app and come back to /plaid/oauth-return as a
       // full-page redirect (#502); stash the token so that page can resume.
       savePendingLink({ mode: 'new', linkToken: t.link_token, expiration: t.expiration })
@@ -158,28 +144,45 @@ export function AccountsAddPage() {
       </div>
       <h1 className="mt-2 text-2xl font-semibold text-gray-900">Add an account</h1>
       <p className="mt-1 text-sm text-gray-500">
-        Connect a bank via Plaid, or add an account manually. You can switch
-        between the two without losing your place.
+        Connect your bank, credit card, or brokerage through Plaid, or add an account manually.
       </p>
 
       {mode === 'picker' && (
         <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          <Tile
-            icon={<Landmark size={22} />}
-            title="Connect a bank"
-            description="Plaid handles the institution picker and sign-in. Offbook never sees your bank credentials."
-            primary={!plaidError}
-            disabled={plaidBusy}
-            busyLabel={plaidLabel(plaidStep)}
-            onClick={() => void startPlaid()}
-            error={plaidError}
-            linked={linkedItemId !== null}
-            onRetry={
-              plaidError
-                ? () => void (linkedItemId ? runSyncs(linkedItemId) : startPlaid())
-                : undefined
-            }
-          />
+          {([
+            {
+              product: 'transactions',
+              icon: <Landmark size={22} />,
+              title: 'Connect a bank',
+              description: 'Sync bank and credit card transactions.',
+            },
+            {
+              product: 'investments',
+              icon: <ChartNoAxesCombined size={22} />,
+              title: 'Connect a brokerage',
+              description: 'Sync current investment holdings.',
+            },
+          ] satisfies { product: PlaidLinkProduct; icon: React.ReactNode; title: string; description: string }[]).map(
+            ({ product, icon, title, description }) => (
+              <Tile
+                key={product}
+                icon={icon}
+                title={title}
+                description={description}
+                primary
+                disabled={plaidBusy || linkedItemId !== null}
+                busyLabel={product === linkProduct ? plaidLabel(plaidStep) : undefined}
+                onClick={() => void startPlaid(product)}
+                error={product === linkProduct ? plaidError : null}
+                linked={linkedItemId !== null}
+                onRetry={
+                  plaidError && product === linkProduct
+                    ? () => void (linkedItemId ? runSyncs(linkedItemId) : startPlaid(product))
+                    : undefined
+                }
+              />
+            ),
+          )}
           <Tile
             icon={<PenLine size={22} />}
             title="Add manually"
@@ -244,7 +247,7 @@ function Tile({
           {error ? (
             <div className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
               <div role="alert" className="font-medium">
-                {linked ? 'Bank connected, but the import didn’t finish' : 'Couldn’t reach Plaid'}
+                {linked ? 'Connected, but the import didn’t finish' : 'Couldn’t reach Plaid'}
               </div>
               <div className="mt-1 whitespace-pre-wrap">{error}</div>
               <div className="mt-2 flex flex-wrap items-center gap-3">
@@ -276,8 +279,8 @@ function Tile({
                   : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50',
               ].join(' ')}
             >
-              {disabled && <Spinner />}
-              {disabled ? busyLabel ?? 'Working…' : title}
+              {disabled && busyLabel && <Spinner />}
+              {disabled && busyLabel ? busyLabel : title}
             </button>
           )}
         </div>
@@ -464,21 +467,19 @@ function Spinner() {
   )
 }
 
-function plaidLabel(s: PlaidStep): string {
+function plaidLabel(s: PlaidStep): string | undefined {
   switch (s) {
     case 'idle':
     case 'done':
-      return 'Connect a bank'
+      return undefined
     case 'fetching_token':
       return 'Preparing…'
     case 'opening_link':
       return 'Opening Plaid…'
     case 'exchanging':
       return 'Linking institution…'
-    case 'syncing_accounts':
-      return 'Loading accounts…'
-    case 'syncing_transactions':
-      return 'Loading transactions…'
+    case 'syncing':
+      return 'Syncing account data…'
   }
 }
 

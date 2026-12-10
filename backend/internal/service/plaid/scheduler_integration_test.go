@@ -358,11 +358,13 @@ func TestSyncScheduler_RunOnce_JitterRespectsContextCancellation(t *testing.T) {
 // SyncTransactions → the #369 holdings gate) without needing to match the
 // Plaid SDK's JSON wire format for every method.
 type schedulerFakeClient struct {
-	accounts map[string]plaidsvc.AccountsResult
-	holdings map[string]plaidsvc.HoldingsResult
+	accounts          map[string]plaidsvc.AccountsResult
+	holdings          map[string]plaidsvc.HoldingsResult
+	transactionsCalls int
+	transactionsErr   error
 }
 
-func (f *schedulerFakeClient) CreateLinkToken(context.Context, int64) (plaidsvc.LinkToken, error) {
+func (f *schedulerFakeClient) CreateLinkToken(context.Context, int64, plaidsvc.LinkProduct) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
 func (f *schedulerFakeClient) CreateUpdateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {
@@ -379,7 +381,8 @@ func (f *schedulerFakeClient) FetchAccounts(_ context.Context, accessToken strin
 	return res, nil
 }
 func (f *schedulerFakeClient) SyncTransactions(context.Context, string, string) (plaidsvc.SyncTransactionsPage, error) {
-	return plaidsvc.SyncTransactionsPage{}, nil
+	f.transactionsCalls++
+	return plaidsvc.SyncTransactionsPage{}, f.transactionsErr
 }
 func (f *schedulerFakeClient) FetchInvestmentTransactions(context.Context, string, time.Time, time.Time) (plaidsvc.InvestmentTransactionsResult, error) {
 	return plaidsvc.InvestmentTransactionsResult{}, nil
@@ -418,6 +421,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	client := &schedulerFakeClient{
 		accounts: map[string]plaidsvc.AccountsResult{
 			accessToken: {
+				Products: []plaidsvc.LinkProduct{plaidsvc.LinkInvestments},
 				Accounts: []plaidsvc.DiscoveredAccount{
 					{
 						PlaidAccountID: plaidAcctID,
@@ -475,6 +479,14 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 		t.Fatalf("RunOnce = %+v, want {Synced:1 Failed:0 HoldingsFailed:0}", res)
 	}
 
+	updatedItem, err := itemRepo.GetByPlaidItemID(context.Background(), userID, plaidItemID)
+	if err != nil || updatedItem.LastSyncedAt == nil || updatedItem.LastSyncStatus != "ok" || updatedItem.Cursor != nil {
+		t.Fatalf("investment-only sync should record success without a transactions cursor: item=%+v err=%v", updatedItem, err)
+	}
+	if client.transactionsCalls != 0 {
+		t.Errorf("investment-only Item made %d calls to transactions/sync", client.transactionsCalls)
+	}
+
 	acct, err := acctRepo.FindByPlaidAccountID(context.Background(), userID, plaidAcctID)
 	if err != nil {
 		t.Fatal(err)
@@ -518,6 +530,26 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	}
 	if inflated != 0 {
 		t.Errorf("portfolio total was recorded as a cash transaction")
+	}
+	accounts := client.accounts[accessToken]
+	accounts.Products = append(accounts.Products, plaidsvc.LinkTransactions)
+	client.accounts[accessToken] = accounts
+	client.transactionsErr = fmt.Errorf("transactions unavailable")
+	holdings := client.holdings[accessToken]
+	holdings.Holdings[1].Quantity = decimal.NewFromInt(9)
+	client.holdings[accessToken] = holdings
+
+	err = svc.SyncItem(context.Background(), userID, plaidItemID)
+	updatedItem, getErr := itemRepo.GetByPlaidItemID(context.Background(), userID, plaidItemID)
+	if err == nil || getErr != nil || updatedItem.LastSyncStatus != "error" {
+		t.Fatalf("combined sync should report transaction failure: %v", err)
+	}
+	if client.transactionsCalls != 1 {
+		t.Fatalf("combined sync should call transactions once: %d", client.transactionsCalls)
+	}
+
+	if err := g.First(&pos, pos.ID).Error; err != nil || !pos.Quantity.Equal(decimal.NewFromInt(9)) {
+		t.Fatalf("combined sync should still save the updated holdings: got %s, err=%v", pos.Quantity, err)
 	}
 }
 

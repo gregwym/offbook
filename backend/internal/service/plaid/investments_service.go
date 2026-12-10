@@ -318,6 +318,10 @@ func lookupByPlaidTxnID(ctx context.Context, tx *gorm.DB, userID int64, plaidTxn
 // transactions. The function emits a log warning on every adjustment
 // so an operator review can spot drift.
 func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID string) (HoldingsReconcileResult, error) {
+	return s.syncHoldings(ctx, userID, plaidItemID, true)
+}
+
+func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
 	if !s.Configured() || s.acctRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return HoldingsReconcileResult{}, ErrNotConfigured
 	}
@@ -327,6 +331,17 @@ func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID st
 			return HoldingsReconcileResult{}, ErrItemNotFound
 		}
 		return HoldingsReconcileResult{}, fmt.Errorf("plaid: lookup item: %w", err)
+	}
+	if recordStatus {
+		statusCtx := context.WithoutCancel(ctx)
+		if err := s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "syncing", nil); err != nil {
+			return HoldingsReconcileResult{}, fmt.Errorf("plaid: mark holdings syncing: %w", err)
+		}
+		defer func() {
+			if retErr != nil {
+				s.recordSyncFailure(statusCtx, item, retErr)
+			}
+		}()
 	}
 	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
 	if err != nil {
@@ -360,7 +375,7 @@ func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID st
 		assetCurrency[sec.PlaidSecurityID] = sec.IsoCurrencyCode
 	}
 
-	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
+	result = HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	accountIDCache := map[string]accountRef{}
 
 	now := time.Now().UTC()
@@ -444,6 +459,9 @@ func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID st
 				}
 				result.PricesObserved++
 			}
+		}
+		if recordStatus {
+			return repository.NewPlaidItemRepository(tx).MarkHoldingsSynced(ctx, userID, item.ID, now)
 		}
 		return nil
 	})

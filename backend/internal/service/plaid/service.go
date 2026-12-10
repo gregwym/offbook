@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,8 +78,9 @@ type Notifier interface {
 // SyncAccountsResult summarizes what changed on a discovery run.
 // Created + updated together cover every Plaid account on the item.
 type SyncAccountsResult struct {
-	Created int `json:"created"`
-	Updated int `json:"updated"`
+	Created  int           `json:"created"`
+	Updated  int           `json:"updated"`
+	Products []LinkProduct `json:"products"`
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -234,13 +236,17 @@ func (s *Service) Configured() bool {
 	return s != nil && s.client != nil && s.box != nil && s.itemRepo != nil
 }
 
-// CreateLinkToken returns a one-shot link_token the frontend hands to
-// Plaid Link. Safe to call repeatedly; tokens expire ~4 hours after issue.
-func (s *Service) CreateLinkToken(ctx context.Context, userID int64) (LinkToken, error) {
+var ErrInvalidLinkProduct = errors.New("select transactions or investments")
+
+// CreateLinkToken returns a one-shot token for the institution picker.
+func (s *Service) CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error) {
 	if !s.Configured() {
 		return LinkToken{}, ErrNotConfigured
 	}
-	return s.client.CreateLinkToken(ctx, userID)
+	if product == "" {
+		product = LinkTransactions
+	}
+	return s.client.CreateLinkToken(ctx, userID, product)
 }
 
 // CreateUpdateLinkToken returns a link_token that launches Plaid Link in
@@ -404,6 +410,9 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 
 	result, err := s.client.FetchAccounts(ctx, string(tokenBytes))
 	if err != nil {
+		if isReauthRequired(err) {
+			s.recordSyncFailure(context.WithoutCancel(ctx), item, err)
+		}
 		return SyncAccountsResult{}, err
 	}
 
@@ -421,7 +430,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		institutionSlug = *result.InstitutionID
 	}
 
-	var out SyncAccountsResult
+	out := SyncAccountsResult{Products: result.Products}
 	for _, da := range result.Accounts {
 		// Resolve the fiat asset for the account's currency before the
 		// account write — both the account row and its cash position need it.
@@ -580,6 +589,45 @@ func capErrorMessage(s string) string {
 	return s
 }
 
+func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string) error {
+	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
+	if err != nil {
+		return err
+	}
+	_, transactionsErr, holdingsErr := s.syncItemData(ctx, userID, plaidItemID, accounts.Products, false)
+	return errors.Join(transactionsErr, holdingsErr)
+}
+
+func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, products []LinkProduct, legacyHoldings bool) (SyncTransactionsResult, error, error) {
+	var transactions SyncTransactionsResult
+	var transactionsErr, holdingsErr error
+	if slices.Contains(products, LinkTransactions) || len(products) == 0 {
+		transactions, transactionsErr = s.SyncTransactions(ctx, userID, plaidItemID)
+	}
+	if slices.Contains(products, LinkInvestments) || legacyHoldings {
+		// Keep the bank failure or partial-sync status while saving positions.
+		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, transactionsErr == nil && transactions.Failed == 0)
+	}
+	return transactions, transactionsErr, holdingsErr
+}
+
+func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, err error) {
+	message := safeSyncErrorMessage(err)
+	status := "error"
+	if isReauthRequired(err) {
+		status = "reauth_required"
+	}
+	_ = s.itemRepo.UpdateSyncStatus(ctx, item.UserID, item.ID, status, &message)
+	if item.LastSyncStatus == status {
+		return
+	}
+	if status == "reauth_required" {
+		s.notifyItemReauth(ctx, item.PlaidItemID, message)
+	} else {
+		s.notifyItemError(ctx, item.PlaidItemID, message)
+	}
+}
+
 // SyncTransactions runs /transactions/sync for the given item. Works
 // identically for the first-time historical pull (empty cursor) and for
 // incremental refreshes (persisted cursor) — the same Plaid endpoint
@@ -619,40 +667,21 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 	// On error/panic, the defer flips to 'error' with a user-safe message.
 	// Use a background ctx for the status writes so a request cancel doesn't
 	// leave the row stuck in 'syncing'.
-	//
-	// prevStatus is the item's status *before* this attempt — captured here
-	// so the defer can tell a fresh transition (e.g. ok -> error) apart from
-	// a retry that lands on the same status (error -> error). Only the
-	// former alerts the notifier (#365): a daily scheduler retrying a still-
-	// broken item must not re-page on every pass, only when the state
-	// actually changes.
-	prevStatus := item.LastSyncStatus
 	statusCtx := context.WithoutCancel(ctx)
 	if err := s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "syncing", nil); err != nil {
 		return SyncTransactionsResult{}, fmt.Errorf("plaid: mark syncing: %w", err)
 	}
 	defer func() {
 		if r := recover(); r != nil {
-			msg := fmt.Sprintf("panic during sync: %v", r)
-			_ = s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "error", &msg)
-			if prevStatus != "error" {
-				s.notifyItemError(statusCtx, plaidItemID, msg)
+			message := fmt.Sprintf("panic during sync: %v", r)
+			_ = s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "error", &message)
+			if item.LastSyncStatus != "error" {
+				s.notifyItemError(statusCtx, plaidItemID, message)
 			}
 			panic(r)
 		}
 		if retErr != nil {
-			msg := safeSyncErrorMessage(retErr)
-			if isReauthRequired(retErr) {
-				_ = s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "reauth_required", &msg)
-				if prevStatus != "reauth_required" {
-					s.notifyItemReauth(statusCtx, plaidItemID, msg)
-				}
-			} else {
-				_ = s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "error", &msg)
-				if prevStatus != "error" {
-					s.notifyItemError(statusCtx, plaidItemID, msg)
-				}
-			}
+			s.recordSyncFailure(statusCtx, item, retErr)
 		}
 	}()
 

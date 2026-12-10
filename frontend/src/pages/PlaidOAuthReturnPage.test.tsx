@@ -68,12 +68,8 @@ describe('PlaidOAuthReturnPage', () => {
         calls.push(`exchange:${body.public_token}`)
         return HttpResponse.json({ data: { item_id: 'item-oauth' } })
       }),
-      http.post(`${API}/plaid/items/item-oauth/sync-accounts`, () => {
-        calls.push('sync-accounts')
-        return HttpResponse.json({ data: {} })
-      }),
-      http.post(`${API}/plaid/items/item-oauth/sync-transactions`, () => {
-        calls.push('sync-transactions')
+      http.post(`${API}/plaid/items/item-oauth/sync`, () => {
+        calls.push('sync')
         return HttpResponse.json({ data: {} })
       }),
     )
@@ -82,7 +78,7 @@ describe('PlaidOAuthReturnPage', () => {
     renderReturn()
 
     expect(await screen.findByText('Accounts landing')).toBeTruthy()
-    expect(calls).toEqual(['exchange:public-sandbox-oauth', 'sync-accounts', 'sync-transactions'])
+    expect(calls).toEqual(['exchange:public-sandbox-oauth', 'sync'])
     const opened = link.configs.find((c) => c.token === 'link-production-1')
     expect(opened?.receivedRedirectUri).toBe(window.location.href)
     expect(link.opens).toBe(1)
@@ -97,12 +93,8 @@ describe('PlaidOAuthReturnPage', () => {
         exchanged = true
         return HttpResponse.json({ data: { item_id: 'x' } })
       }),
-      http.post(`${API}/plaid/items/item-7/sync-accounts`, () => {
-        synced.push('accounts')
-        return HttpResponse.json({ data: {} })
-      }),
-      http.post(`${API}/plaid/items/item-7/sync-transactions`, () => {
-        synced.push('transactions')
+      http.post(`${API}/plaid/items/item-7/sync`, () => {
+        synced.push('item')
         return HttpResponse.json({ data: {} })
       }),
     )
@@ -112,7 +104,7 @@ describe('PlaidOAuthReturnPage', () => {
 
     expect(await screen.findByText('Settings landing')).toBeTruthy()
     expect(exchanged).toBe(false)
-    expect(synced).toEqual(['accounts', 'transactions'])
+    expect(synced).toEqual(['item'])
   })
 
   it('shows a retry path when no stored link session exists', async () => {
@@ -173,20 +165,19 @@ describe('PlaidOAuthReturnPage', () => {
         exchanges++
         return HttpResponse.json({ data: { item_id: 'item-r' } })
       }),
-      http.post(`${API}/plaid/items/item-r/sync-accounts`, () => {
+      http.post(`${API}/plaid/items/item-r/sync`, () => {
         attempts++
         return attempts === 1
           ? HttpResponse.json({ error: 'Plaid is slow', code: 'PLAID_ERROR' }, { status: 502 })
           : HttpResponse.json({ data: {} })
       }),
-      http.post(`${API}/plaid/items/item-r/sync-transactions`, () => HttpResponse.json({ data: {} })),
     )
     // State as left by a reload after a successful exchange.
     savePendingLink({ mode: 'new', linkToken: null, expiration: future(), itemId: 'item-r' })
 
     renderReturn()
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Bank connected, but the import didn’t finish')
+    expect((await screen.findByRole('alert')).textContent).toBe('Connected, but the import didn’t finish')
     fireEvent.click(screen.getByRole('button', { name: /retry import/i }))
     expect(await screen.findByText('Accounts landing')).toBeTruthy()
     await waitFor(() => expect(attempts).toBe(2))

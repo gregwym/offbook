@@ -108,6 +108,7 @@ func (r *fakeRepo) SoftDelete(context.Context, int64, int64) error { return nil 
 func (r *fakeRepo) UpdateCursor(context.Context, int64, int64, string, time.Time) error {
 	return nil
 }
+func (r *fakeRepo) MarkHoldingsSynced(context.Context, int64, int64, time.Time) error { return nil }
 func (r *fakeRepo) UpdateSyncStatus(context.Context, int64, int64, string, *string) error {
 	return nil
 }
@@ -141,7 +142,7 @@ func TestService_CreateLinkToken_HappyPath(t *testing.T) {
 	}
 	svc := plaidsvc.NewService(client, box, &fakeRepo{}, nil, nil, nil, nil, nil, nil, nil, nil)
 
-	tok, err := svc.CreateLinkToken(context.Background(), 42)
+	tok, err := svc.CreateLinkToken(context.Background(), 42, plaidsvc.LinkTransactions)
 	if err != nil {
 		t.Fatalf("CreateLinkToken: %v", err)
 	}
@@ -215,7 +216,7 @@ func TestService_NotConfigured(t *testing.T) {
 	if svc.Configured() {
 		t.Fatal("expected !Configured")
 	}
-	if _, err := svc.CreateLinkToken(context.Background(), 1); err != plaidsvc.ErrNotConfigured {
+	if _, err := svc.CreateLinkToken(context.Background(), 1, plaidsvc.LinkTransactions); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("link: %v", err)
 	}
 	if _, err := svc.ExchangePublicToken(context.Background(), 1, "p"); err != plaidsvc.ErrNotConfigured {
