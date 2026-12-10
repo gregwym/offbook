@@ -305,3 +305,133 @@ func TestParse_DebitCreditUnmappable(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_StatementHeadings(t *testing.T) {
+	cases := []struct {
+		name, file string
+		mapping    ColumnMapping
+		line       int
+	}{
+		{"quoted BOM", "\ufeff\"Date\",Description,Amount\r\n2026-12-01,Rent,-50\r\n", ColumnMapping{}, 2},
+		{"statement preamble", "\ufeffStatement activity\nAccount summary,Checking\n\nDate,Description,Amount\n2026-12-01,Rent,-50\n", ColumnMapping{}, 5},
+		{"manual header after preamble", "Transaction export\nWhen,What,How much\n2026-12-01,Rent,-50\n", ColumnMapping{Date: "When", Description: "What", Amount: "How much"}, 3},
+		{"preceding blank line", "\nDate,Description,Amount\n2026-12-01,Rent,-50\n", ColumnMapping{}, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Parse(strings.NewReader(tc.file), tc.mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Rows) != 1 || !res.Rows[0].Valid() || res.Rows[0].Amount.String() != "-50" || res.Rows[0].Line != tc.line {
+				t.Fatalf("rows: %+v", res.Rows)
+			}
+		})
+	}
+	t.Run("unfamiliar column headings reach mapping picker", func(t *testing.T) {
+		_, err := Parse(strings.NewReader("Activity statement\nWhen,What,How much\n2026-12-01,Rent,-50\n"), ColumnMapping{})
+		var unmapped *UnmappableError
+		if !errors.As(err, &unmapped) || strings.Join(unmapped.Headers, ",") != "When,What,How much" {
+			t.Fatalf("result: %+v", err)
+		}
+	})
+}
+
+func TestParse_HeaderlessPreservesFirstPayment(t *testing.T) {
+	const data = "2026-12-01,-4.50,Coffee\n2026-12-02,20,Refund\n"
+	_, err := Parse(strings.NewReader(data), ColumnMapping{})
+	var unmapped *UnmappableError
+	if !errors.As(err, &unmapped) || strings.Join(unmapped.Headers, ",") != "Column 1,Column 2,Column 3" {
+		t.Fatal(err)
+	}
+	got, err := Parse(strings.NewReader(data), ColumnMapping{Date: "Column 1", Amount: "Column 2", Description: "Column 3", FlipSign: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rows) != 2 || got.Rows[0].Line != 1 || got.Rows[0].Description != "Coffee" || got.Rows[0].Amount.String() != "4.5" || got.Rows[1].Amount.String() != "-20" {
+		t.Fatalf("rows: %+v", got.Rows)
+	}
+}
+
+func TestParse_HeaderlessDebitCredit(t *testing.T) {
+	const data = "2026-12-01,Debit,4.50,\n2026-12-02,Refund,,20\n"
+	mapping := ColumnMapping{Date: "Column 1", Description: "Column 2", Debit: "Column 3", Credit: "Column 4"}
+	result, err := Parse(strings.NewReader(data), mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 2 || result.Rows[0].Amount.String() != "-4.5" || result.Rows[1].Amount.String() != "20" {
+		t.Fatalf("rows: %+v", result.Rows)
+	}
+}
+
+func TestParse_IncompleteFirstPayment(t *testing.T) {
+	for _, first := range []string{
+		"03/DEC/2026,Coffee,-4.50",
+		"2026-12-01,Coffee,\"12,34\"",
+		"2026-12-01,Coffee",
+	} {
+		raw := first + "\n2026-12-02,Refund,20\n"
+		_, err := Parse(strings.NewReader(raw), ColumnMapping{})
+		var picker *UnmappableError
+		if !errors.As(err, &picker) || strings.Join(picker.Headers, ",") != "Column 1,Column 2,Column 3" {
+			t.Fatalf("%q: mapping picker: %v", first, err)
+		}
+		result, err := Parse(strings.NewReader(raw), ColumnMapping{Date: "Column 1", Description: "Column 2", Amount: "Column 3"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Rows) != 2 || result.Rows[0].Line != 1 || result.Rows[0].Valid() || !result.Rows[1].Valid() || result.Rows[1].Amount.String() != "20" {
+			t.Errorf("%q: rows = %+v", first, result.Rows)
+		}
+	}
+}
+
+func TestParse_ReportTableStableOnMappedRetry(t *testing.T) {
+	for _, raw := range []string{
+		"Statement activity,,\nAccount summary,Test checking,\nDate,Description,Amount\n2026-12-01,Groceries,-22.15\n",
+		"Statement activity\nColumn convention,Debit\nDate,Description,Debit,Credit\n2026-12-01,Groceries,22.15,\n",
+		"Statement activity\nPeriod ending,2026-12-01\nDate,Description,Amount,2026\n2026-12-01,Groceries,-22.15,1\n",
+	} {
+		var mapping ColumnMapping
+		for range 2 {
+			res, err := Parse(strings.NewReader(raw), mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Rows) != 1 || res.Rows[0].Line != 4 || res.Rows[0].Amount.String() != "-22.15" {
+				t.Fatalf("rows: %+v", res.Rows)
+			}
+			mapping = res.Mapping
+		}
+	}
+}
+
+func TestParse_HeaderlessEmptyMemoBeforeBadRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, second, wantError string
+	}{
+		{"invalid fields", "invalid-date,Bad memo,invalid-amount", "unparseable date"},
+		{"bad quote", `2026-12-02,Bad"memo,-2`, "malformed row"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "2026-12-01,,-4.50\n" + tc.second + "\n2026-12-03,Refund,20\n"
+			_, err := Parse(strings.NewReader(raw), ColumnMapping{})
+			var picker *UnmappableError
+			if !errors.As(err, &picker) || !slices.Equal(picker.Headers, []string{"Column 1", "Column 2", "Column 3"}) {
+				t.Errorf("numbered columns: %v", err)
+			}
+			mapping := ColumnMapping{Date: "Column 1", Description: "Column 2", Amount: "Column 3"}
+			result, err := Parse(strings.NewReader(raw), mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := result.Rows
+			if len(rows) != 3 || rows[0].Line != 1 || !rows[0].Valid() || rows[0].Amount.String() != "-4.5" ||
+				rows[1].Line != 2 || !strings.Contains(rows[1].Err, tc.wantError) ||
+				rows[2].Line != 3 || !rows[2].Valid() || rows[2].Amount.String() != "20" {
+				t.Fatalf("rows: %+v", rows)
+			}
+		})
+	}
+}

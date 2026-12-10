@@ -1,12 +1,10 @@
-// Package ingestion parses external statement files (CSV today; PDF/photo
-// later) into a neutral row shape the transaction service can import. It owns
-// only parsing + field mapping — no DB access, no business rules. The service
-// layer resolves the account asset, applies categorization rules, dedups, and
-// persists. See issue #330.
+// Package ingestion parses statement data into rows and positions for preview and import.
 package ingestion
 
 import (
+	"bufio"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -130,50 +128,128 @@ func (e *UnmappableError) Error() string {
 // that fails date/amount parsing is returned with Err set rather than aborting
 // the whole file — partial files are common and the caller reports per-row.
 func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
-	cr := csv.NewReader(r)
+	input := bufio.NewReader(r)
+	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
+		_, _ = input.Discard(3)
+	}
+	cr := csv.NewReader(input)
 	cr.FieldsPerRecord = -1 // tolerate ragged rows; we validate per-row
 	cr.TrimLeadingSpace = true
 
-	header, err := cr.Read()
-	if err == io.EOF {
-		return nil, ErrEmptyFile
-	}
+	header, firstData, err := statementHeader(cr)
 	if err != nil {
-		return nil, fmt.Errorf("read header: %w", err)
+		return nil, err
 	}
-	header = trimAll(header)
-
 	mapping, idx, err := resolveMapping(header, requested)
 	if err != nil {
 		return nil, err
 	}
-
 	res := &ParseResult{Mapping: mapping, Headers: header}
-	line := 1 // header consumed
-	for {
-		rec, err := cr.Read()
-		if err == io.EOF {
-			break
-		}
-		line++
-		if err != nil {
-			res.Rows = append(res.Rows, ParsedRow{Line: line, Err: fmt.Sprintf("malformed row: %v", err)})
-			continue
-		}
-		if isBlank(rec) {
-			continue // skip empty trailing lines silently
-		}
+	addRecord := func(line int, rec []string) {
 		row := parseRecord(line, rec, idx)
 		if mapping.FlipSign && row.Valid() {
 			row.Amount = row.Amount.Neg()
 		}
 		res.Rows = append(res.Rows, row)
 	}
+	for _, record := range firstData {
+		addRecord(record.line, record.fields)
+	}
+	for {
+		rec, err := cr.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			var malformed *csv.ParseError
+			if !errors.As(err, &malformed) {
+				return nil, fmt.Errorf("read statement: %w", err)
+			}
+			res.Rows = append(res.Rows, ParsedRow{Line: malformed.StartLine, Err: fmt.Sprintf("malformed row: %v", err)})
+			continue
+		}
+		if isBlank(rec) {
+			continue
+		}
+		line, _ := cr.FieldPos(0)
+		addRecord(line, rec)
+	}
 
 	if len(res.Rows) == 0 {
 		return nil, ErrNoDataRows
 	}
 	return res, nil
+}
+
+type csvRecord struct {
+	line   int
+	fields []string
+}
+
+// Find the table before applying the user's mapping. Preview and commit then
+// start at the same physical record, even when commit supplies column names.
+func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
+	var first []string
+	var data []csvRecord
+	width := 0
+	for {
+		fields, err := cr.Read()
+		if err == io.EOF {
+			if first == nil {
+				return nil, nil, ErrEmptyFile
+			}
+			break
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("read header: %w", err)
+		}
+		fields = trimAll(fields)
+		if isBlank(fields) {
+			continue
+		}
+		if first == nil {
+			first = fields
+		}
+		if _, _, err := resolveMapping(fields, ColumnMapping{}); err == nil {
+			return fields, nil, nil
+		}
+
+		filled := 0
+		var date, amount bool
+		for _, value := range fields {
+			if value == "" {
+				continue
+			}
+			filled++
+			if _, err := parseDate(value); err == nil {
+				date = true
+			} else if _, err := parseAmount(value); err == nil {
+				amount = true
+			}
+		}
+		// A partial payment can still carry a date or amount. Keep it for the
+		// row validator, including when a short first line omits a whole column.
+		if date && filled >= 2 || amount && filled >= 3 {
+			line, _ := cr.FieldPos(0)
+			data = append(data, csvRecord{line: line, fields: fields})
+			width = max(width, len(fields))
+			// A full-width payment can have an empty memo. Leave later rows
+			// to the row validator even if the next one is malformed.
+			if filled >= 3 || (date && amount && len(fields) >= 3) {
+				break
+			}
+		} else if filled >= 3 {
+			return fields, nil, nil // unfamiliar headings for manual mapping
+		}
+	}
+	if len(data) == 0 {
+		return first, nil, nil
+	}
+	labels := make([]string, width)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("Column %d", i+1)
+	}
+	return labels, data, nil
 }
 
 // fieldIndex holds the resolved column positions for each logical field.
