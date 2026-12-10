@@ -63,8 +63,8 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	if prev.Positions[1].Error == "" || prev.Positions[1].Effect != nil {
 		t.Errorf("invalid position must carry an error and no effect: %+v", prev.Positions[1])
 	}
-	// Cash: reported 1100, fold 0 + 100 new row → opening_balance of 1000.
-	if cb := prev.ClosingBalance; cb == nil || !cb.Effect.Adjustment.Equal(decimal.RequireFromString("1000")) || cb.Effect.Kind != model.KindOpeningBalance {
+	// The portfolio total includes securities. Only the dividend changes cash.
+	if cb := prev.ClosingBalance; cb != nil {
 		t.Errorf("closing balance preview = %+v", cb)
 	}
 	var n int64
@@ -78,7 +78,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	if res.InsertedCount != 1 || res.PositionsReconciled != 2 || res.AdjustmentsWritten != 2 {
+	if res.InsertedCount != 1 || res.PositionsReconciled != 1 || res.AdjustmentsWritten != 1 {
 		t.Errorf("commit result inserted=%d reconciled=%d adjustments=%d", res.InsertedCount, res.PositionsReconciled, res.AdjustmentsWritten)
 	}
 	asset, err := assets.GetBySymbolKind(ctx, symbol, "fund")
@@ -87,7 +87,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	}
 	txRepo := repository.NewTransactionRepository(g)
 	assertFold(t, txRepo, userID, accountID, asset.ID, "12.5")
-	assertFold(t, txRepo, userID, accountID, usdID(t, g, accountID), "1100")
+	assertFold(t, txRepo, userID, accountID, usdID(t, g, accountID), "100")
 	var pos model.Position
 	if err := g.Where("account_id = ? AND asset_id = ?", accountID, asset.ID).First(&pos).Error; err != nil || !pos.Quantity.Equal(decimal.RequireFromString("12.5")) {
 		t.Errorf("position row = %+v err=%v", pos, err)
@@ -103,6 +103,19 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	}
 	assertFold(t, txRepo, userID, accountID, asset.ID, "12.5")
 
+	// A later summary can omit both the holdings page and new transactions.
+	// The existing fund is enough evidence that its total is not cash.
+	summary := brokerageExtraction(symbol, "12.5", "2000")
+	summary.Positions, summary.Rows = nil, nil
+	preview, err := svc.ImportStatement(ctx, userID, accountID, summary, false)
+	if err != nil || preview.ClosingBalance != nil || preview.Rows == nil {
+		t.Fatalf("summary preview = %+v, err = %v", preview, err)
+	}
+	if _, err := svc.ImportStatement(ctx, userID, accountID, summary, true); err != nil {
+		t.Fatal(err)
+	}
+	assertFold(t, txRepo, userID, accountID, usdID(t, g, accountID), "100")
+
 	// A later statement reports a different quantity → an adjustment (never a trade).
 	prev, _ = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), false)
 	if e := prev.Positions[0].Effect; prev.Positions[0].AssetStatus != service.AssetExisting || e.Kind != model.KindAdjustment || !e.Adjustment.Equal(decimal.RequireFromString("2.5")) {
@@ -115,6 +128,36 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	var adj model.Transaction
 	if err := g.Where("account_id = ? AND asset_id = ? AND kind = ?", accountID, asset.ID, model.KindAdjustment).First(&adj).Error; err != nil || adj.CausedByObservationID == nil {
 		t.Errorf("adjustment missing or unlinked: %+v err=%v", adj, err)
+	}
+}
+
+// The first uploaded statement can be a cover sheet with only a total.
+func TestImportStatement_BrokerageTotalOnly(t *testing.T) {
+	for _, kind := range []string{"investment", "crypto"} {
+		t.Run(kind, func(t *testing.T) {
+			svc, userID, accountID, db := newImportSvc(t)
+			svc.WithStatementPositions(db, repository.NewAssetRepository(db))
+			if err := db.Model(&model.Account{}).Where("id = ?", accountID).Update("account_type", kind).Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Where("account_id = ?", accountID).Delete(&model.IngestionJob{}) })
+			total, at, _ := ingestion.ParseClosingBalance("1000", "2026-05-31")
+			ext := &ingestion.Extraction{Source: "pdf", ClosingBalance: &total, ClosingBalanceAt: &at}
+			ctx := context.Background()
+			draft, err := svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), &fakeExtractor{ext: ext}, &at)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if draft.JobID == nil || draft.Rows == nil || draft.ClosingBalance != nil {
+				t.Fatalf("ambiguous summary preview = %+v", draft)
+			}
+			if _, err := svc.CommitJob(ctx, userID, *draft.JobID); err != nil {
+				t.Fatal(err)
+			}
+			if got := liveTxnCount(t, db, accountID); got != 0 {
+				t.Fatalf("total-only summary wrote %d ledger rows", got)
+			}
+		})
 	}
 }
 

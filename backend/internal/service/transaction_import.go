@@ -108,6 +108,19 @@ func (s *TransactionService) importStatement(ctx context.Context, userID, accoun
 		return nil, err
 	}
 
+	if ext.ClosingBalance != nil && s.assetRepo != nil {
+		portfolio, err := s.statementMayIncludeSecurities(ctx, account, ext)
+		if err != nil {
+			return nil, err
+		}
+		if portfolio {
+			// A whole-account value cannot reconcile the cash position.
+			observations := *ext
+			observations.ClosingBalance = nil
+			ext = &observations
+		}
+	}
+
 	source := ext.Source
 	if source == "" {
 		source = "csv" // defensive: every extractor sets this
@@ -154,6 +167,7 @@ func (s *TransactionService) importStatement(ctx context.Context, userID, accoun
 		Mapping:   ext.Mapping,
 		Headers:   ext.Headers,
 		TotalRows: len(ext.Rows),
+		Rows:      make([]ImportRowResult, 0, len(ext.Rows)),
 	}
 	var toInsert []model.Transaction
 	seen := map[string]struct{}{} // guards in-file dup external_ids

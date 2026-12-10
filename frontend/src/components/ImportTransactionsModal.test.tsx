@@ -243,8 +243,40 @@ describe('ImportTransactionsModal import history (#376)', () => {
     await waitFor(() => expect(historyCalls).toBe(2))
   })
 
-  it('previews statement holdings and the ledger effect before commit (#375)', async () => {
+  it.each([
+    { quantity: '90', valid: true },
+    { quantity: '0', valid: false },
+  ])('enables a holdings-only import exactly when the holding was validated ($valid)', async ({ quantity, valid }) => {
+    const position = {
+      line: 1, symbol: 'VTI', asset_kind: 'fund', quantity, as_of: '2026-05-31',
+      confidence: 0.95, needs_review: false,
+      ...(valid
+        ? { effect: { current_quantity: '0', adjustment: quantity, kind: 'opening_balance' } }
+        : { error: 'unreadable quantity' }),
+    }
+    server.use(http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
+      HttpResponse.json({ data: {
+        committed: false, source: 'pdf', mapping: {}, headers: [], total_rows: 0, new_count: 0,
+        duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [], job_id: 12,
+        positions: [position],
+      } }),
+    ))
+    const { container } = renderModal()
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'holdings.pdf', { type: 'application/pdf' })] } })
+    fireEvent.click(screen.getByRole('button', { name: /Extract with AI/ }))
+    expect(await screen.findByText(/No separate cash balance was verified/)).toBeVisible()
+    if (valid) {
+      expect(screen.getByRole('button', { name: 'Save statement' })).toBeEnabled()
+    } else {
+      expect(screen.getByRole('button', { name: 'Import 0 new' })).toBeDisabled()
+    }
+  })
+
+  it('previews and commits a statement with holdings and no new transactions', async () => {
+    const commit = vi.fn(() => HttpResponse.json({ data: { committed: true } }))
     server.use(
+      http.post(`${API}/transactions/import/jobs/11/commit`, commit),
       http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
         HttpResponse.json({
           data: {
@@ -276,6 +308,12 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(section).toHaveTextContent('Opening balance +12.5')
     expect(section).toHaveTextContent('Opening balance 1,000.00 USD')
     expect(section).toHaveTextContent('unparseable quantity "lots" — skipped')
+    const submit = screen.getByRole('button', { name: 'Save statement' })
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the flagged rows/i }))
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await waitFor(() => expect(commit).toHaveBeenCalledOnce())
   })
 })
 
