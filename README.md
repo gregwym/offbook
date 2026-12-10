@@ -33,6 +33,12 @@ docker compose up
 - Frontend: http://localhost:5173
 - Backend API: http://localhost:8000/api/v1/health
 
+## Import bank and credit card transactions
+
+In **Accounts**, open **Import** for the account on the statement. Choose a CSV and preview it. Match the date, description and signed amount, or choose separate debit and credit columns. Check a purchase and a refund against the original file before saving.
+
+Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
+
 ## Tech stack
 
 Go + Gin | PostgreSQL | React + Vite + TypeScript | Docker Compose

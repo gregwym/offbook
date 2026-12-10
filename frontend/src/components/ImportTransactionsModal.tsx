@@ -312,6 +312,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         {needsManualMapping && headers && (
           <div className="rounded-md border border-amber-200 bg-amber-50 p-3">
             <p className="mb-2 text-sm font-medium text-amber-900">Map your columns</p>
+            {headers.every((name, index) => name === `Column ${index + 1}`) && (
+              <p className="mb-2 text-sm text-gray-700">Match the numbered columns from left to right in your file, then preview the first transaction.</p>
+            )}
             <fieldset className="mb-2">
               <legend className="mb-1 text-xs font-medium text-gray-600">How does the file show amounts?</legend>
               <div className="flex flex-col gap-1 text-sm text-gray-800 sm:flex-row sm:gap-4">

@@ -1,12 +1,10 @@
-// Package ingestion parses external statement files (CSV today; PDF/photo
-// later) into a neutral row shape the transaction service can import. It owns
-// only parsing + field mapping — no DB access, no business rules. The service
-// layer resolves the account asset, applies categorization rules, dedups, and
-// persists. See issue #330.
+// Package ingestion parses statement data into rows and positions for preview and import.
 package ingestion
 
 import (
+	"bufio"
 	"encoding/csv"
+	"errors"
 	"fmt"
 	"io"
 	"regexp"
@@ -130,50 +128,109 @@ func (e *UnmappableError) Error() string {
 // that fails date/amount parsing is returned with Err set rather than aborting
 // the whole file — partial files are common and the caller reports per-row.
 func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
-	cr := csv.NewReader(r)
+	input := bufio.NewReader(r)
+	if prefix, _ := input.Peek(3); string(prefix) == "\uFEFF" {
+		_, _ = input.Discard(3)
+	}
+	cr := csv.NewReader(input)
 	cr.FieldsPerRecord = -1 // tolerate ragged rows; we validate per-row
 	cr.TrimLeadingSpace = true
 
-	header, err := cr.Read()
-	if err == io.EOF {
-		return nil, ErrEmptyFile
-	}
+	header, firstData, err := statementHeader(cr, requested)
 	if err != nil {
-		return nil, fmt.Errorf("read header: %w", err)
+		return nil, err
 	}
-	header = trimAll(header)
-
 	mapping, idx, err := resolveMapping(header, requested)
 	if err != nil {
 		return nil, err
 	}
-
 	res := &ParseResult{Mapping: mapping, Headers: header}
-	line := 1 // header consumed
-	for {
-		rec, err := cr.Read()
-		if err == io.EOF {
-			break
-		}
-		line++
-		if err != nil {
-			res.Rows = append(res.Rows, ParsedRow{Line: line, Err: fmt.Sprintf("malformed row: %v", err)})
-			continue
-		}
-		if isBlank(rec) {
-			continue // skip empty trailing lines silently
-		}
+	addRecord := func(rec []string) {
+		line, _ := cr.FieldPos(0)
 		row := parseRecord(line, rec, idx)
 		if mapping.FlipSign && row.Valid() {
 			row.Amount = row.Amount.Neg()
 		}
 		res.Rows = append(res.Rows, row)
 	}
+	if firstData != nil {
+		addRecord(firstData)
+	}
+	for {
+		rec, err := cr.Read()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			var malformed *csv.ParseError
+			if !errors.As(err, &malformed) {
+				return nil, fmt.Errorf("read statement: %w", err)
+			}
+			res.Rows = append(res.Rows, ParsedRow{Line: malformed.StartLine, Err: fmt.Sprintf("malformed row: %v", err)})
+			continue
+		}
+		if isBlank(rec) {
+			continue
+		}
+		addRecord(rec)
+	}
 
 	if len(res.Rows) == 0 {
 		return nil, ErrNoDataRows
 	}
 	return res, nil
+}
+
+// Look past report titles and key/value summaries. An unfamiliar table header
+// is returned intact so the user can map it, rather than scanning its data.
+func statementHeader(cr *csv.Reader, requested ColumnMapping) (header, firstData []string, err error) {
+	var first []string
+	for {
+		row, err := cr.Read()
+		if err == io.EOF {
+			if first == nil {
+				return nil, nil, ErrEmptyFile
+			}
+			return first, nil, nil
+		}
+		if err != nil {
+			return nil, nil, fmt.Errorf("read header: %w", err)
+		}
+		row = trimAll(row)
+		if first == nil {
+			first = row
+		}
+		// An export without column names starts with a transaction. Keep that
+		// first record for the user's retry with numbered columns.
+		if looksLikeTransaction(row) {
+			labels := make([]string, len(row))
+			for i := range labels {
+				labels[i] = fmt.Sprintf("Column %d", i+1)
+			}
+			return labels, row, nil
+		}
+		if len(row) >= 3 {
+			return row, nil, nil
+		}
+		mapped, _, mappingErr := resolveMapping(row, requested)
+		if mappingErr == nil || mapped.Date != "" || mapped.Amount != "" || mapped.Description != "" || mapped.split() {
+			return row, nil, nil
+		}
+	}
+}
+
+func looksLikeTransaction(row []string) bool {
+	var date, amount bool
+	for _, v := range row {
+		if _, err := parseDate(v); err == nil {
+			date = true
+			continue
+		}
+		if _, err := parseAmount(v); err == nil {
+			amount = true
+		}
+	}
+	return date && amount
 }
 
 // fieldIndex holds the resolved column positions for each logical field.

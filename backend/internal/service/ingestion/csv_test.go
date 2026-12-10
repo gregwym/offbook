@@ -305,3 +305,50 @@ func TestParse_DebitCreditUnmappable(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_StatementHeadings(t *testing.T) {
+	cases := []struct {
+		name, file string
+		mapping    ColumnMapping
+		line       int
+	}{
+		{"quoted BOM", "\ufeff\"Date\",Description,Amount\r\n2026-12-01,Rent,-50\r\n", ColumnMapping{}, 2},
+		{"statement preamble", "\ufeffStatement activity\nAccount summary,Checking\n\nDate,Description,Amount\n2026-12-01,Rent,-50\n", ColumnMapping{}, 5},
+		{"manual header after preamble", "Transaction export\nWhen,What,How much\n2026-12-01,Rent,-50\n", ColumnMapping{Date: "When", Description: "What", Amount: "How much"}, 3},
+		{"preceding blank line", "\nDate,Description,Amount\n2026-12-01,Rent,-50\n", ColumnMapping{}, 3},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			res, err := Parse(strings.NewReader(tc.file), tc.mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Rows) != 1 || !res.Rows[0].Valid() || res.Rows[0].Amount.String() != "-50" || res.Rows[0].Line != tc.line {
+				t.Fatalf("rows: %+v", res.Rows)
+			}
+		})
+	}
+	t.Run("unfamiliar column headings reach mapping picker", func(t *testing.T) {
+		_, err := Parse(strings.NewReader("Activity statement\nWhen,What,How much\n2026-12-01,Rent,-50\n"), ColumnMapping{})
+		var unmapped *UnmappableError
+		if !errors.As(err, &unmapped) || strings.Join(unmapped.Headers, ",") != "When,What,How much" {
+			t.Fatalf("result: %+v", err)
+		}
+	})
+}
+
+func TestParse_HeaderlessPreservesFirstPayment(t *testing.T) {
+	const data = "2026-12-01,-4.50,Coffee\n2026-12-02,20,Refund\n"
+	_, err := Parse(strings.NewReader(data), ColumnMapping{})
+	var unmapped *UnmappableError
+	if !errors.As(err, &unmapped) || strings.Join(unmapped.Headers, ",") != "Column 1,Column 2,Column 3" {
+		t.Fatal(err)
+	}
+	got, err := Parse(strings.NewReader(data), ColumnMapping{Date: "Column 1", Amount: "Column 2", Description: "Column 3", FlipSign: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Rows) != 2 || got.Rows[0].Line != 1 || got.Rows[0].Description != "Coffee" || got.Rows[0].Amount.String() != "4.5" || got.Rows[1].Amount.String() != "-20" {
+		t.Fatalf("rows: %+v", got.Rows)
+	}
+}
