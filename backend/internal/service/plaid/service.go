@@ -78,9 +78,10 @@ type Notifier interface {
 // SyncAccountsResult summarizes what changed on a discovery run.
 // Created + updated together cover every Plaid account on the item.
 type SyncAccountsResult struct {
-	Created  int           `json:"created"`
-	Updated  int           `json:"updated"`
-	Products []LinkProduct `json:"products"`
+	Created          int           `json:"created"`
+	Updated          int           `json:"updated"`
+	Products         []LinkProduct `json:"products"`
+	fundedPortfolios []string
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -389,7 +390,7 @@ func (s *Service) ExchangePublicToken(ctx context.Context, userID int64, publicT
 // self-heals on the next sync. Wrapping would require threading a *gorm.DB
 // through the repo abstraction, which is a broader refactor (filed as
 // follow-up if needed).
-func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (SyncAccountsResult, error) {
+func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (out SyncAccountsResult, retErr error) {
 	if !s.Configured() || s.acctRepo == nil || s.piiSvc == nil {
 		return SyncAccountsResult{}, ErrNotConfigured
 	}
@@ -401,6 +402,11 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		}
 		return SyncAccountsResult{}, fmt.Errorf("plaid: lookup item: %w", err)
 	}
+	defer func() {
+		if retErr != nil {
+			s.recordSyncFailure(context.WithoutCancel(ctx), item, retErr)
+		}
+	}()
 
 	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
 	if err != nil {
@@ -410,9 +416,6 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 
 	result, err := s.client.FetchAccounts(ctx, string(tokenBytes))
 	if err != nil {
-		if isReauthRequired(err) {
-			s.recordSyncFailure(context.WithoutCancel(ctx), item, err)
-		}
 		return SyncAccountsResult{}, err
 	}
 
@@ -430,7 +433,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		institutionSlug = *result.InstitutionID
 	}
 
-	out := SyncAccountsResult{Products: result.Products}
+	out.Products = result.Products
 	for _, da := range result.Accounts {
 		// Resolve the fiat asset for the account's currency before the
 		// account write — both the account row and its cash position need it.
@@ -449,6 +452,9 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		acct.Name = da.Name
 		acct.InstitutionSlug = institutionSlug
 		acct.AccountType = MapAccountType(da.Type, da.Subtype)
+		if model.IsPortfolioAccountType(acct.AccountType) && !da.Balance.IsZero() {
+			out.fundedPortfolios = append(out.fundedPortfolios, da.PlaidAccountID)
+		}
 		acct.Currency = da.Currency
 		acct.PrimaryQuoteAssetID = quoteAsset.ID
 		acct.LastFour = da.Mask
@@ -495,7 +501,7 @@ func (s *Service) saveDiscoveredAccount(ctx context.Context, acct *model.Account
 		}
 		// balances.current includes securities for a portfolio. SyncHoldings
 		// records its individual positions, including any reported cash.
-		if hasHoldings(acct.AccountType) {
+		if model.IsPortfolioAccountType(acct.AccountType) {
 			return nil
 		}
 		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
@@ -594,11 +600,12 @@ func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string
 	if err != nil {
 		return err
 	}
-	_, transactionsErr, holdingsErr := s.syncItemData(ctx, userID, plaidItemID, accounts.Products, false)
+	_, transactionsErr, holdingsErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false)
 	return errors.Join(transactionsErr, holdingsErr)
 }
 
-func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, products []LinkProduct, legacyHoldings bool) (SyncTransactionsResult, error, error) {
+func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool) (SyncTransactionsResult, error, error) {
+	products := accounts.Products
 	var transactions SyncTransactionsResult
 	var transactionsErr, holdingsErr error
 	if slices.Contains(products, LinkTransactions) || len(products) == 0 {
@@ -606,7 +613,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	}
 	if slices.Contains(products, LinkInvestments) || legacyHoldings {
 		// Keep the bank failure or partial-sync status while saving positions.
-		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, transactionsErr == nil && transactions.Failed == 0)
+		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.fundedPortfolios, transactionsErr == nil && transactions.Failed == 0)
 	}
 	return transactions, transactionsErr, holdingsErr
 }
@@ -1069,7 +1076,7 @@ func (s *Service) reconcileItemCashPositions(
 	}
 	now := time.Now().UTC()
 	for _, acct := range accounts {
-		if hasHoldings(acct.AccountType) {
+		if model.IsPortfolioAccountType(acct.AccountType) {
 			continue
 		}
 		positions, err := posRepo.ListByAccountID(ctx, userID, acct.ID)

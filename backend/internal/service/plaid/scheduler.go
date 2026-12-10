@@ -108,19 +108,12 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		if err != nil {
 			s.logf("plaid sync scheduler: item %s (user %d): sync-accounts: %v", item.PlaidItemID, item.UserID, err)
 			res.AccountsFailed++
-			if isReauthRequired(err) {
-				res.Failed++
-				continue
-			}
-			if ctx.Err() != nil {
-				s.svc.recordSyncFailure(context.WithoutCancel(ctx), &item, err)
-				res.Failed++
-				continue
-			}
+			res.Failed++
+			continue
 		}
 
 		legacyHoldings := len(accounts.Products) == 0 && s.itemHasHoldings(ctx, item)
-		result, transactionsErr, holdingsErr := s.svc.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts.Products, legacyHoldings)
+		result, transactionsErr, holdingsErr := s.svc.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings)
 		if transactionsErr != nil {
 			s.logf("plaid sync scheduler: item %s (user %d): sync-transactions: %v", item.PlaidItemID, item.UserID, transactionsErr)
 		}
@@ -151,7 +144,7 @@ func (s *SyncScheduler) itemHasHoldings(ctx context.Context, item model.PlaidIte
 		return false
 	}
 	for _, a := range accounts {
-		if hasHoldings(a.AccountType) {
+		if model.IsPortfolioAccountType(a.AccountType) {
 			return true
 		}
 	}

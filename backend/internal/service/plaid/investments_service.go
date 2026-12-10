@@ -318,10 +318,10 @@ func lookupByPlaidTxnID(ctx context.Context, tx *gorm.DB, userID int64, plaidTxn
 // transactions. The function emits a log warning on every adjustment
 // so an operator review can spot drift.
 func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID string) (HoldingsReconcileResult, error) {
-	return s.syncHoldings(ctx, userID, plaidItemID, true)
+	return s.syncHoldings(ctx, userID, plaidItemID, nil, true)
 }
 
-func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
+func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, fundedPortfolios []string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
 	if !s.Configured() || s.acctRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return HoldingsReconcileResult{}, ErrNotConfigured
 	}
@@ -332,17 +332,18 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		}
 		return HoldingsReconcileResult{}, fmt.Errorf("plaid: lookup item: %w", err)
 	}
+	statusCtx := context.WithoutCancel(ctx)
 	if recordStatus {
-		statusCtx := context.WithoutCancel(ctx)
 		if err := s.itemRepo.UpdateSyncStatus(statusCtx, userID, item.ID, "syncing", nil); err != nil {
 			return HoldingsReconcileResult{}, fmt.Errorf("plaid: mark holdings syncing: %w", err)
 		}
-		defer func() {
-			if retErr != nil {
-				s.recordSyncFailure(statusCtx, item, retErr)
-			}
-		}()
 	}
+	defer func() {
+		// A login requirement takes priority even if another product failed.
+		if retErr != nil && (recordStatus || isReauthRequired(retErr) || item.LastSyncStatus == "ok_with_errors") {
+			s.recordSyncFailure(statusCtx, item, retErr)
+		}
+	}()
 	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
 	if err != nil {
 		return HoldingsReconcileResult{}, fmt.Errorf("plaid: decrypt access_token: %w", err)
@@ -352,6 +353,20 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	snapshot, err := s.client.FetchHoldings(ctx, string(tokenBytes))
 	if err != nil {
 		return HoldingsReconcileResult{}, err
+	}
+
+	// The holdings response is newer than account discovery. An explicitly
+	// empty portfolio may now be zero; an omitted funded one is still unknown.
+	missing := make(map[string]bool)
+	for _, id := range fundedPortfolios {
+		missing[id] = true
+	}
+	for id, balance := range snapshot.PortfolioBalances {
+		if balance.IsZero() {
+			delete(missing, id)
+		} else {
+			missing[id] = true
+		}
 	}
 
 	// Resolve securities to assets outside the DB transaction.
@@ -375,6 +390,14 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		assetCurrency[sec.PlaidSecurityID] = sec.IsoCurrencyCode
 	}
 
+	for _, h := range snapshot.Holdings {
+		if _, known := assetBySecurity[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
+			delete(missing, h.PlaidAccountID)
+		}
+	}
+	if len(missing) != 0 {
+		return HoldingsReconcileResult{}, errors.New("investment holdings missing for a reported balance; retry sync in Linked institutions")
+	}
 	result = HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	accountIDCache := map[string]accountRef{}
 

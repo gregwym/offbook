@@ -14,6 +14,8 @@ import (
 
 	"github.com/plaid/plaid-go/v40/plaid"
 	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // Client is the minimum Plaid surface this project depends on. New methods
@@ -82,8 +84,9 @@ type InvestmentTransactionsResult struct {
 // is the same shape as in InvestmentTransactionsResult so the same
 // resolver works for both surfaces.
 type HoldingsResult struct {
-	Holdings   []PlaidHolding
-	Securities []PlaidSecurity
+	PortfolioBalances map[string]decimal.Decimal
+	Holdings          []PlaidHolding
+	Securities        []PlaidSecurity
 }
 
 // PlaidInvestmentTransaction is the slim view of one investment
@@ -525,6 +528,14 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	}
 	for _, s := range resp.GetSecurities() {
 		out.Securities = append(out.Securities, convertPlaidSecurity(s))
+	}
+	out.PortfolioBalances = make(map[string]decimal.Decimal)
+	for _, account := range resp.GetAccounts() {
+		balances := account.GetBalances()
+		kind := MapAccountType(string(account.GetType()), string(account.GetSubtype()))
+		if current, ok := balances.GetCurrentOk(); model.IsPortfolioAccountType(kind) && ok && current != nil {
+			out.PortfolioBalances[account.GetAccountId()] = decimal.NewFromFloat(*current)
+		}
 	}
 	return out, nil
 }
