@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"fmt"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -118,13 +117,9 @@ type HouseholdAggregatorRepository interface {
 	// HouseholdQuote returns the household owner’s reporting currency.
 	HouseholdQuote(ctx context.Context, householdID int64) (model.Asset, error)
 
-	// AccountBalances returns one row per account in accountIDs with the
-	// account's current balance in its owner's primary currency. Missing
-	// account IDs (e.g. soft-deleted) are silently omitted. freshAfter is
-	// the staleness cutoff for the Complete flag: a position with no price
-	// row at-or-after it (and not denominated in the owner's primary
-	// currency) marks the account incomplete (#339).
-	AccountBalances(ctx context.Context, accountIDs []int64, freshAfter time.Time) ([]AccountBalanceRow, error)
+	// AccountBalances values each visible account in its own quote currency at asOf.
+	// A quote older than freshAfter contributes its last known value but marks the row incomplete.
+	AccountBalances(ctx context.Context, accountIDs []int64, freshAfter, asOf time.Time) ([]AccountBalanceRow, error)
 
 	// CategoryTrend mirrors DashboardRepository.CategoryTrend, scoped to the
 	// given account set instead of a single user (#367): SUM(-amount)
@@ -513,26 +508,6 @@ func (r *householdAggregatorRepo) ListSharedThreads(ctx context.Context, househo
 	return out, err
 }
 
-// positionValueExpr is the SQL fragment that prices one position into its
-// owner's primary currency. Used by AccountBalances (the per-account
-// breakdown still values in each owner's currency). The net-worth trend and
-// allocation rollups now value through the shared valuation derivation (#282)
-// instead, so an unpriced asset surfaces as incomplete rather than $0.
-// References: positions p, users u, prices pr.
-const positionValueExpr = `
-		CASE
-			WHEN p.asset_id = u.primary_currency_asset_id THEN p.quantity
-			ELSE COALESCE(
-				p.quantity * (
-					SELECT pr.price FROM prices pr
-					WHERE pr.asset_id = p.asset_id
-					  AND pr.quote_asset_id = u.primary_currency_asset_id
-					  %s
-					ORDER BY pr.as_of DESC
-					LIMIT 1
-				), 0)
-		END`
-
 func (r *householdAggregatorRepo) SharedPositions(ctx context.Context, accountIDs []int64) ([]SharedPosition, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
@@ -626,7 +601,7 @@ func (r *householdAggregatorRepo) HouseholdQuote(ctx context.Context, householdI
 	return asset, err
 }
 
-func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountIDs []int64, freshAfter time.Time) ([]AccountBalanceRow, error) {
+func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountIDs []int64, freshAfter, asOf time.Time) ([]AccountBalanceRow, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
@@ -647,25 +622,24 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		       a.account_type AS account_type,
 		       qa.symbol      AS currency,
 		       a.user_id      AS owner_user_id,
-		       COALESCE(SUM(`+fmt.Sprintf(positionValueExpr, "")+`), 0)::text AS balance,
+		       COALESCE(SUM(CASE WHEN p.asset_id = qa.id THEN p.quantity
+		                         ELSE p.quantity * rate.price END), 0)::text AS balance,
 		       CASE WHEN COUNT(p.id) = COUNT(obs.checked_on)
 		                  AND MIN(obs.checked_on) = MAX(obs.checked_on)
 		            THEN TO_CHAR(MIN(obs.checked_on), 'YYYY-MM-DD')
 		       END AS balance_checked_on,
-		       COALESCE(BOOL_AND(
-		           p.id IS NULL
-		           OR p.asset_id = u.primary_currency_asset_id
-		           OR EXISTS (
-		               SELECT 1 FROM prices pr
-		               WHERE pr.asset_id = p.asset_id
-		                 AND pr.quote_asset_id = u.primary_currency_asset_id
-		                 AND pr.as_of >= ?
-		           )
-		       ), TRUE) AS complete
+		       BOOL_AND(p.id IS NULL OR p.asset_id = qa.id
+		                OR COALESCE(rate.as_of >= ?, FALSE)) AS complete
 		FROM accounts a
-		JOIN users     u  ON u.id = a.user_id
-		JOIN assets    qa ON qa.id = a.primary_quote_asset_id
+		JOIN assets qa ON qa.id = a.primary_quote_asset_id
 		LEFT JOIN positions p ON p.deleted_at IS NULL AND p.account_id = a.id
+		LEFT JOIN LATERAL (
+		       SELECT pr.price, pr.as_of
+		       FROM prices pr
+		       WHERE pr.asset_id = p.asset_id AND pr.quote_asset_id = qa.id
+		         AND pr.as_of <= ?
+		       ORDER BY pr.as_of DESC LIMIT 1
+		   ) rate ON p.asset_id <> qa.id
 		LEFT JOIN LATERAL (
 		       SELECT (o.as_of AT TIME ZONE 'UTC')::date AS checked_on
 		       FROM account_balance_observations o
@@ -680,7 +654,7 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		WHERE a.deleted_at IS NULL AND a.id IN ?
 		GROUP BY a.id, a.name, a.account_type, qa.symbol, a.user_id
 		ORDER BY a.id
-	`, freshAfter, accountIDs).Scan(&rows).Error
+	`, freshAfter, asOf, accountIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

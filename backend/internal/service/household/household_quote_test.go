@@ -21,7 +21,8 @@ import (
 func TestHouseholdDashboard_MemberCurrency(t *testing.T) {
 	ctx := context.Background()
 	agg, db := newAggregator(t)
-	owner, member := seedUser(t, db, "usd-owner"), seedUser(t, db, "jpy-member")
+	owner := seedUser(t, db, "currency-owner")
+	member := seedUser(t, db, "currency-member")
 	family := seedHouseholdRow(t, db, owner, "Two currencies", 30)
 	addMember(t, db, family.ID, owner, model.RoleOwner, nil)
 	addMember(t, db, family.ID, member, model.RoleContributor, nil)
@@ -30,59 +31,95 @@ func TestHouseholdDashboard_MemberCurrency(t *testing.T) {
 	if err := db.Where("symbol = ? AND kind = ?", "JPY", model.AssetKindFiat).First(&jpy).Error; err != nil {
 		t.Fatal(err)
 	}
-	setCurrency := func(user, asset int64) {
+	setCurrency := func(user, assetID int64) {
 		t.Helper()
-		if err := db.Model(&model.User{}).Where("id = ?", user).Update("primary_currency_asset_id", asset).Error; err != nil {
+		if err := db.Model(&model.User{}).Where("id = ?", user).Update("primary_currency_asset_id", assetID).Error; err != nil {
 			t.Fatal(err)
 		}
 	}
 	setCurrency(member, jpy.ID)
-	dollars, yen := seedAccount(t, db, owner, "Dollar account"), seedAccount(t, db, member, "Yen account")
-	setShare(t, db, dollars.ID, family.ID, model.VisibilityBalanceOnly)
-	setShare(t, db, yen.ID, family.ID, model.VisibilityBalanceOnly)
+	dollars := seedAccount(t, db, owner, "USD")
+	yen := seedAccount(t, db, member, "JPY")
+	if err := db.Model(yen).Update("primary_quote_asset_id", jpy.ID).Error; err != nil {
+		t.Fatal(err)
+	}
 	upsertPosition(t, db, owner, dollars.ID, usd, "100")
 	upsertPosition(t, db, member, yen.ID, jpy.ID, "1000")
-	private := seedAccount(t, db, member, "Private")
+	setShare(t, db, dollars.ID, family.ID, model.VisibilityBalanceOnly)
+	setShare(t, db, yen.ID, family.ID, model.VisibilityBalanceOnly)
+	private := seedAccount(t, db, member, "private")
 	upsertPosition(t, db, member, private.ID, usd, "9000")
+	now := time.Date(2001, 2, 1, 15, 0, 0, 0, time.UTC)
+	agg.SetClock(func() time.Time { return now })
+
 	router := gin.New()
 	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(router.Group("/api/v1"))
-
-	check := func(reader int64, total, currency, memberValue string, complete bool) {
+	read := func(reader int64, path string, out any) {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1/h/dashboard", nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req.WithContext(auth.WithUser(ctx, reader)))
-		var resp struct{ Data household.HouseholdDashboard }
-		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil || w.Code != http.StatusOK {
-			t.Fatalf("dashboard: status %d, %v", w.Code, err)
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil)
+		router.ServeHTTP(res, req.WithContext(auth.WithUser(ctx, reader)))
+		if err := json.Unmarshal(res.Body.Bytes(), out); err != nil || res.Code != http.StatusOK {
+			t.Fatalf("%s: HTTP %d %s %v", path, res.Code, res.Body.String(), err)
 		}
-		d := resp.Data
-		if d.NetWorth != total || d.NetWorthCurrency != currency || d.NetWorthComplete != complete || d.AccountCount != 2 {
-			t.Fatalf("dashboard: %+v", d)
-		}
-		if len(d.Members) != 2 || d.Members[1].UserID != member || d.Members[1].NetWorthContribution != memberValue {
-			t.Fatalf("members: %+v", d.Members)
-		}
-		if !complete && (len(d.NetWorthUnpriced) != 1 || d.NetWorthUnpriced[0].Symbol != "JPY" || d.NetWorthUnpriced[0].Quote != currency) {
-			t.Fatalf("missing price: %+v", d.NetWorthUnpriced)
-		}
-		alloc, err := agg.Allocation(ctx, family.ID)
-		if err != nil || len(alloc) != 1 || alloc[0].Value != total || alloc[0].Complete != complete {
-			t.Fatalf("allocation: %+v, %v", alloc, err)
-		}
-		t.Logf("reader %d: dashboard and allocation = %s %s, complete=%t; contributor = %s %s", reader, total, currency, complete, memberValue, currency)
 	}
-	now := time.Date(2001, 1, 15, 12, 0, 0, 0, time.UTC)
-	agg.SetClock(func() time.Time { return now })
-	check(member, "100", "USD", "0", false)
+	check := func(label, total, currency, contribution string, complete bool) {
+		t.Helper()
+		for _, reader := range []int64{owner, member} {
+			var dashboard struct{ Data household.HouseholdDashboard }
+			var allocation struct {
+				Data []household.AssetClassAllocation
+			}
+			var accounts struct{ Data []household.AccountSummary }
+			read(reader, "/h/dashboard", &dashboard)
+			read(reader, "/h/insights/allocation", &allocation)
+			read(reader, "/h/insights/accounts", &accounts)
+			summary := dashboard.Data
+			if summary.NetWorth != total || summary.NetWorthCurrency != currency || summary.NetWorthComplete != complete ||
+				summary.AccountCount != 2 || len(summary.Members) != 2 || summary.Members[1].UserID != member || summary.Members[1].NetWorthContribution != contribution {
+				t.Errorf("%s reader %d: unexpected dashboard %+v", label, reader, summary)
+			}
+			if !complete && (len(summary.NetWorthUnpriced) != 1 || summary.NetWorthUnpriced[0].Symbol != "JPY" || summary.NetWorthUnpriced[0].Quote != "USD") {
+				t.Errorf("%s reader %d: unexpected missing rate %+v", label, reader, summary.NetWorthUnpriced)
+			}
+			if len(allocation.Data) != 1 || allocation.Data[0].Kind != "fiat" || allocation.Data[0].Value != total || allocation.Data[0].Complete != complete {
+				t.Errorf("%s reader %d: unexpected allocation %+v", label, reader, allocation.Data)
+			}
+			if len(accounts.Data) != 2 || accounts.Data[0].AccountID != dollars.ID || accounts.Data[1].AccountID != yen.ID {
+				t.Fatalf("%s reader %d: unexpected visible accounts %+v", label, reader, accounts.Data)
+			}
+			dollarRow, yenRow := accounts.Data[0], accounts.Data[1]
+			t.Logf("%s reader %d: total %s %s complete=%t; allocation %+v; account rows %s %s; %s %s",
+				label, reader, summary.NetWorth, summary.NetWorthCurrency, summary.NetWorthComplete, allocation.Data,
+				dollarRow.Balance, dollarRow.Currency, yenRow.Balance, yenRow.Currency)
+			if dollarRow.Balance != "100" || dollarRow.Currency != "USD" || !dollarRow.Complete ||
+				yenRow.Balance != "1000" || yenRow.Currency != "JPY" || !yenRow.Complete {
+				t.Errorf("%s reader %d: account rows must remain complete at 100 USD and 1000 JPY", label, reader)
+			}
+		}
+	}
+	check("no quote", "100", "USD", "0", false)
 	insertPrice(t, db, jpy.ID, usd, "0.02", now.Add(-30*24*time.Hour))
 	insertPrice(t, db, jpy.ID, usd, "0.03", now.Add(24*time.Hour))
-	check(member, "100", "USD", "0", false)
+	check("expired and future quotes", "100", "USD", "0", false)
 	insertPrice(t, db, jpy.ID, usd, "0.01", now.Add(-time.Minute))
-	check(owner, "110", "USD", "10", true)
-	check(member, "110", "USD", "10", true)
-
+	check("USD reporting", "110", "USD", "10", true)
 	setCurrency(owner, jpy.ID)
 	insertPrice(t, db, usd, jpy.ID, "100", now.Add(-time.Minute))
-	check(member, "11000", "JPY", "1000", true)
+	check("JPY reporting", "11000", "JPY", "1000", true)
+
+	// The USD account also holds yen. Its row uses the current JPY/USD rate,
+	// even though the household now reports in JPY and has a future JPY/USD quote.
+	upsertPosition(t, db, owner, dollars.ID, jpy.ID, "200")
+	for _, reader := range []int64{owner, member} {
+		var accounts struct{ Data []household.AccountSummary }
+		read(reader, "/h/insights/accounts", &accounts)
+		if len(accounts.Data) != 2 {
+			t.Fatalf("reader %d: unexpected accounts %+v", reader, accounts.Data)
+		}
+		row := accounts.Data[0]
+		if row.AccountID != dollars.ID || row.Balance != "102" || row.Currency != "USD" || !row.Complete {
+			t.Fatalf("reader %d: expected 102 USD for the mixed account, got %+v", reader, row)
+		}
+	}
 }

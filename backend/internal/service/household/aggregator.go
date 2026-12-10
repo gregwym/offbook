@@ -843,7 +843,7 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 
 // AccountSummaries returns one row per SHARED account, including
 // balance_only and balance_and_txns (private accounts have no share row).
-// Balance is computed in the OWNER's primary currency. Visibility comes
+// Balance is computed in the account's own quote currency. Visibility comes
 // from the share row so the UI can render the chip without an extra
 // fetch. Owned by an in-grace member ⇒ excluded from live output.
 func (a *Aggregator) AccountSummaries(ctx context.Context, householdID int64) ([]AccountSummary, error) {
@@ -872,7 +872,8 @@ func (a *Aggregator) AccountSummaries(ctx context.Context, householdID int64) ([
 		meta[s.AccountID] = shareMeta{visibility: s.Visibility}
 		accountIDs = append(accountIDs, s.AccountID)
 	}
-	balances, err := a.repo.AccountBalances(ctx, accountIDs, a.now().Add(-a.val.StaleWindow()))
+	asOf := a.now()
+	balances, err := a.repo.AccountBalances(ctx, accountIDs, asOf.Add(-a.val.StaleWindow()), asOf)
 	if err != nil {
 		return nil, fmt.Errorf("account balances: %w", err)
 	}
