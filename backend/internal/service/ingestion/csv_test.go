@@ -352,3 +352,15 @@ func TestParse_HeaderlessPreservesFirstPayment(t *testing.T) {
 		t.Fatalf("rows: %+v", got.Rows)
 	}
 }
+
+func TestParse_HeaderlessDebitCredit(t *testing.T) {
+	const data = "2026-12-01,Debit,4.50,\n2026-12-02,Refund,,20\n"
+	mapping := ColumnMapping{Date: "Column 1", Description: "Column 2", Debit: "Column 3", Credit: "Column 4"}
+	result, err := Parse(strings.NewReader(data), mapping)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(result.Rows) != 2 || result.Rows[0].Amount.String() != "-4.5" || result.Rows[1].Amount.String() != "20" {
+		t.Fatalf("rows: %+v", result.Rows)
+	}
+}
