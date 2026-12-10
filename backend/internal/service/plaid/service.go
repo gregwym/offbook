@@ -78,10 +78,10 @@ type Notifier interface {
 // SyncAccountsResult summarizes what changed on a discovery run.
 // Created + updated together cover every Plaid account on the item.
 type SyncAccountsResult struct {
-	Created          int           `json:"created"`
-	Updated          int           `json:"updated"`
-	Products         []LinkProduct `json:"products"`
-	fundedPortfolios []string
+	Created                   int           `json:"created"`
+	Updated                   int           `json:"updated"`
+	Products                  []LinkProduct `json:"products"`
+	portfoliosNeedingHoldings []string
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -452,15 +452,15 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		acct.Name = da.Name
 		acct.InstitutionSlug = institutionSlug
 		acct.AccountType = MapAccountType(da.Type, da.Subtype)
-		if model.IsPortfolioAccountType(acct.AccountType) && !da.Balance.IsZero() {
-			out.fundedPortfolios = append(out.fundedPortfolios, da.PlaidAccountID)
+		if model.IsPortfolioAccountType(acct.AccountType) && !da.Balances.confirmedEmpty() {
+			out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
 		}
 		acct.Currency = da.Currency
 		acct.PrimaryQuoteAssetID = quoteAsset.ID
 		acct.LastFour = da.Mask
 		acct.PlaidItemID = strPtr(plaidItemID)
 		acct.IsActive = true
-		if err := s.saveDiscoveredAccount(ctx, acct, da.Balance); err != nil {
+		if err := s.saveDiscoveredAccount(ctx, acct, da.Balances.Current.Decimal); err != nil {
 			return out, fmt.Errorf("plaid: sync account %s: %w", da.PlaidAccountID, err)
 		}
 		if created {
@@ -613,7 +613,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	}
 	if slices.Contains(products, LinkInvestments) || legacyHoldings {
 		// Keep the bank failure or partial-sync status while saving positions.
-		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.fundedPortfolios, transactionsErr == nil && transactions.Failed == 0)
+		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
 	}
 	return transactions, transactionsErr, holdingsErr
 }

@@ -84,7 +84,7 @@ type InvestmentTransactionsResult struct {
 // is the same shape as in InvestmentTransactionsResult so the same
 // resolver works for both surfaces.
 type HoldingsResult struct {
-	PortfolioBalances map[string]decimal.Decimal
+	PortfolioBalances map[string]ReportedBalances
 	Holdings          []PlaidHolding
 	Securities        []PlaidSecurity
 }
@@ -186,8 +186,27 @@ type DiscoveredAccount struct {
 	Type           string  // raw Plaid type ("depository", "credit", ...)
 	Subtype        string  // raw Plaid subtype ("checking", "credit card", ...)
 	Currency       string  // ISO; defaults to USD if Plaid omits it
-	Balance        decimal.Decimal
+	Balances       ReportedBalances
 	HolderNames    []string // from /identity/get; empty when identity unavailable
+}
+
+// ReportedBalances keeps a missing account total distinct from an explicit zero.
+// Available funds can contradict an empty portfolio but cannot value it.
+type ReportedBalances struct {
+	Current           decimal.NullDecimal
+	hasAvailableFunds bool
+}
+
+func readBalances(b plaid.AccountBalance) ReportedBalances {
+	result := ReportedBalances{hasAvailableFunds: b.GetAvailable() != 0}
+	if current, _ := b.GetCurrentOk(); current != nil {
+		result.Current = decimal.NewNullDecimal(decimal.NewFromFloat(*current))
+	}
+	return result
+}
+
+func (b ReportedBalances) confirmedEmpty() bool {
+	return b.Current.Valid && b.Current.Decimal.IsZero() && !b.hasAvailableFunds
 }
 
 type LinkProduct string
@@ -390,9 +409,6 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 			mask = &v
 		}
 		bal := a.GetBalances()
-		// Plaid returns balances as float64. Round-trip through string so
-		// shopspring/decimal preserves the JSON-side value exactly.
-		balDec := decimal.NewFromFloat(bal.GetCurrent())
 		currency := bal.GetIsoCurrencyCode()
 		if currency == "" {
 			currency = "USD"
@@ -404,7 +420,7 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 			Type:           string(a.GetType()),
 			Subtype:        string(a.GetSubtype()),
 			Currency:       currency,
-			Balance:        balDec,
+			Balances:       readBalances(bal),
 			HolderNames:    holderNamesByAcct[a.GetAccountId()],
 		})
 	}
@@ -529,12 +545,11 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	for _, s := range resp.GetSecurities() {
 		out.Securities = append(out.Securities, convertPlaidSecurity(s))
 	}
-	out.PortfolioBalances = make(map[string]decimal.Decimal)
+	out.PortfolioBalances = make(map[string]ReportedBalances)
 	for _, account := range resp.GetAccounts() {
-		balances := account.GetBalances()
 		kind := MapAccountType(string(account.GetType()), string(account.GetSubtype()))
-		if current, ok := balances.GetCurrentOk(); model.IsPortfolioAccountType(kind) && ok && current != nil {
-			out.PortfolioBalances[account.GetAccountId()] = decimal.NewFromFloat(*current)
+		if model.IsPortfolioAccountType(kind) {
+			out.PortfolioBalances[account.GetAccountId()] = readBalances(account.GetBalances())
 		}
 	}
 	return out, nil

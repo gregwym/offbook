@@ -429,7 +429,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 						Type:           "investment",
 						Subtype:        "brokerage",
 						Currency:       "USD",
-						Balance:        decimal.NewFromInt(2100),
+						Balances:       plaidsvc.ReportedBalances{Current: decimal.NewNullDecimal(decimal.NewFromInt(2100))},
 					},
 				},
 			},

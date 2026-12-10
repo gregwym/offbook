@@ -20,9 +20,10 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	g := openPlaidTestDB(t)
 	ctx := context.Background()
 	userID := seedPlaidTestUser(t, g)
-	var balance, bankCalls, holdingsCalls atomic.Int64
+	var bankCalls, holdingsCalls atomic.Int64
+	var balances atomic.Value
 	var accountsFail, loginRequired atomic.Bool
-	balance.Store(2100)
+	balances.Store(map[string]any{"current": nil, "available": 2100, "iso_currency_code": "USD"})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		failure := func(code string) {
@@ -33,7 +34,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 			w.WriteHeader(status)
 			_ = json.NewEncoder(w).Encode(map[string]any{"error_type": "ITEM_ERROR", "error_code": code, "error_message": "synthetic failure", "request_id": "test"})
 		}
-		account := map[string]any{"account_id": "review-broker", "name": "Brokerage", "type": "investment", "subtype": "brokerage", "balances": map[string]any{"current": balance.Load(), "iso_currency_code": "USD"}}
+		account := map[string]any{"account_id": "review-broker", "name": "Brokerage", "type": "investment", "subtype": "brokerage", "balances": balances.Load()}
 		products := []string{"investments"}
 		if loginRequired.Load() {
 			products = append(products, "transactions")
@@ -84,7 +85,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	}
 
 	if err := svc.SyncItem(ctx, userID, "review"); err == nil {
-		t.Fatal("funded account without holdings reported success")
+		t.Fatal("unknown portfolio total and $2,100 available without holdings reported success")
 	}
 	item, err := items.GetByPlaidItemID(ctx, userID, "review")
 	if err != nil {
@@ -105,7 +106,17 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		t.Fatalf("missing holdings presented as complete: %+v", view)
 	}
 
-	balance.Store(0)
+	for _, reported := range []map[string]any{
+		{"current": 2100, "iso_currency_code": "USD"},
+		{"current": 0, "available": 2100, "iso_currency_code": "USD"},
+	} {
+		balances.Store(reported)
+		if err := svc.SyncItem(ctx, userID, "review"); err == nil {
+			t.Fatalf("empty holdings accepted with balances %v", reported)
+		}
+	}
+
+	balances.Store(map[string]any{"current": 0, "iso_currency_code": "USD"})
 	if err := svc.SyncItem(ctx, userID, "review"); err != nil {
 		t.Fatal(err)
 	}

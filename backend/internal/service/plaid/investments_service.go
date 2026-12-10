@@ -321,7 +321,7 @@ func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID st
 	return s.syncHoldings(ctx, userID, plaidItemID, nil, true)
 }
 
-func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, fundedPortfolios []string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
+func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, portfoliosNeedingHoldings []string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
 	if !s.Configured() || s.acctRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return HoldingsReconcileResult{}, ErrNotConfigured
 	}
@@ -356,13 +356,13 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	}
 
 	// The holdings response is newer than account discovery. An explicitly
-	// empty portfolio may now be zero; an omitted funded one is still unknown.
+	// zero total can confirm an empty snapshot; an omitted account cannot.
 	missing := make(map[string]bool)
-	for _, id := range fundedPortfolios {
+	for _, id := range portfoliosNeedingHoldings {
 		missing[id] = true
 	}
 	for id, balance := range snapshot.PortfolioBalances {
-		if balance.IsZero() {
+		if balance.confirmedEmpty() {
 			delete(missing, id)
 		} else {
 			missing[id] = true
