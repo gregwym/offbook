@@ -58,7 +58,7 @@ func TestParse_ExplicitMappingOverridesAutoDetect(t *testing.T) {
 }
 
 func TestParse_RejectsInvalidCommaGrouping(t *testing.T) {
-	for _, input := range []string{"12,34", "1.234,56", "1,23,456", "1,2+34"} {
+	for _, input := range []string{"12,34", "1.234,56", "1,23,456", "1,2+34", "0,125", "-0,125"} {
 		t.Run(input, func(t *testing.T) {
 			file := "Date,Description,Amount\n2026-12-01,Groceries,\"" + input + "\"\n2026-12-01,Other,-9.50\n"
 			preview, err := Parse(strings.NewReader(file), ColumnMapping{})
@@ -82,6 +82,7 @@ func TestParse_AmountFormats(t *testing.T) {
 	}{
 		{"-12.34", "-12.34"},
 		{"$1,234.56", "1234.56"},
+		{"1,234.", "1234"},
 		{"(12,345,678.901)", "-12345678.901"},
 		{"(45.00)", "-45"},
 		{"+100", "100"},
