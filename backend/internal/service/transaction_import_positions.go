@@ -113,6 +113,24 @@ func (s *TransactionService) effectFor(ctx context.Context, userID, accountID, a
 	return e, nil
 }
 
+// A brokerage account may be new or the statement may omit its holdings
+// page. Any of these signals makes the generic closing balance ambiguous.
+func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, account *model.Account, ext *ingestion.Extraction) (bool, error) {
+	_, brokerage := brokerageAccountTypes[account.AccountType]
+	if brokerage || len(ext.Positions) > 0 {
+		return true, nil
+	}
+	var held bool
+	err := s.db.WithContext(ctx).Model(&model.Position{}).
+		Joins("JOIN assets ON assets.id = positions.asset_id").
+		Where("positions.user_id = ? AND positions.account_id = ? AND positions.quantity <> 0 AND assets.kind <> ?", account.UserID, account.ID, model.AssetKindFiat).
+		Select("true").Limit(1).Scan(&held).Error
+	if err != nil {
+		return false, fmt.Errorf("check for statement account holdings: %w", err)
+	}
+	return held, nil
+}
+
 // previewPositions fills res.Positions / res.ClosingBalance without writing.
 func (s *TransactionService) previewPositions(ctx context.Context, userID int64, account *model.Account, ext *ingestion.Extraction, newRowSum decimal.Decimal, res *ImportResult) error {
 	if s.assetRepo == nil {

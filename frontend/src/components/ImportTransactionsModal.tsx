@@ -1,3 +1,4 @@
+import { isBrokerage } from '../lib/accountActions'
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { AlertTriangle, Sparkles, UploadCloud, X } from 'lucide-react'
 import { AmountDisplay } from './AmountDisplay'
@@ -261,6 +262,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     setError(errMsg(err))
   }
 
+  const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const reviewBlocksCommit = (preview?.review_count ?? 0) > 0 && !reviewedAck
 
   return (
@@ -389,6 +391,12 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         )}
 
         {preview && <PreviewSummary result={preview} currency={account?.currency} />}
+        {preview && mode === 'ai' && !preview.closing_balance &&
+          ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
+            <p className="text-sm text-gray-700">
+              No separate cash balance was verified. The account total will not change your cash balance.
+            </p>
+          )}
 
         {accountID && <ImportHistoryList accountID={Number(accountID)} entries={historyReady?.entries ?? null} failed={historyReady?.failed ?? false} currency={account?.currency} onUndone={handleUndone} onRefused={handleUndoRefused} />}
 
@@ -451,11 +459,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             <button
               type="button"
               onClick={runCommitJob}
-              disabled={busy !== false || preview.new_count === 0 || reviewBlocksCommit}
+              disabled={busy !== false || jobID == null || (preview.new_count === 0 && !hasObservations) || reviewBlocksCommit}
               className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <UploadCloud size={15} />
-              {busy === 'commit' ? 'Importing…' : `Import ${preview.new_count} new`}
+              {busy === 'commit' ? 'Importing…' : hasObservations ? 'Save statement' : `Import ${preview.new_count} new`}
             </button>
           )}
         </div>
