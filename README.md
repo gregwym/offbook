@@ -96,6 +96,25 @@ Then open `http://<that-ip>:5173`. The first connection may trigger a macOS fire
 
 Option 3 needs Vite told explicitly: `pnpm dev --host 0.0.0.0`.
 
+## Prebuilt images for an x86-64 NAS
+
+After CI passes on `main`, the **Publish backend image** and **Publish frontend image**
+jobs upload the images to GitHub Container Registry. Use the full commit ID from the
+same successful [CI run](https://github.com/gregwym/offbook/actions/workflows/ci.yml)
+for both images. Set `OFFBOOK_COMMIT` to that ID before pulling:
+
+```sh
+docker pull "ghcr.io/gregwym/offbook-backend:sha-${OFFBOOK_COMMIT}"
+docker pull "ghcr.io/gregwym/offbook-frontend:sha-${OFFBOOK_COMMIT}"
+```
+
+For a pinned Compose deployment, copy each job’s `image@sha256:…` reference
+into the matching `backend.image` and `frontend.image` fields. Keep the
+service names: the frontend forwards `/api/` to `backend:8000`. PostgreSQL,
+its data volume and the existing production environment settings are still
+required. The release jobs publish images only. The running backend reports
+the full commit ID at `/api/v1/health`.
+
 ## Development
 
 See [AGENTS.md](AGENTS.md) for session conventions and commands, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full technical reference, and [docs/ROADMAP.md](docs/ROADMAP.md) for current progress.

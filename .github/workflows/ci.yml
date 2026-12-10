@@ -198,7 +198,7 @@ jobs:
 
   qa-smoke:
     name: QA acceptance baseline smoke
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - uses: pnpm/action-setup@v4
@@ -280,7 +280,7 @@ jobs:
   # required is the owner's call (docs/QA.md). Cold-start stays opt-in.
   qa-journeys:
     name: QA acceptance journeys
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -340,3 +340,41 @@ jobs:
       - name: Tear down QA stack
         if: always()
         run: docker compose -p offbook-qa -f docker-compose.yml -f docker-compose.qa.yml down -v
+
+  publish-images:
+    name: Publish ${{ matrix.service }} image
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [agent-protocol, contract-check, backend-lint, backend-test, migration-roundtrip, schema-check, frontend-build, qa-smoke, backup-drill, qa-journeys]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        service: [backend, frontend]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish for the NAS
+        id: publish
+        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8
+        with:
+          context: ./${{ matrix.service }}
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository }}-${{ matrix.service }}:sha-${{ github.sha }}
+          build-args: ${{ matrix.service == 'backend' && format('GIT_SHA={0}', github.sha) || '' }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+      - name: Record the deployment reference
+        env:
+          IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.service }}
+          DIGEST: ${{ steps.publish.outputs.digest }}
+        run: echo "\`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
