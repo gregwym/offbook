@@ -430,48 +430,31 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 			return out, fmt.Errorf("plaid: resolve currency %s: %w", da.Currency, err)
 		}
 
-		existing, err := s.acctRepo.FindByPlaidAccountID(ctx, userID, da.PlaidAccountID)
-		switch {
-		case errors.Is(err, repository.ErrNotFound):
-			accountType := MapAccountType(da.Type, da.Subtype)
-			acct := &model.Account{
-				UserID:              userID,
-				Name:                da.Name,
-				InstitutionSlug:     institutionSlug,
-				AccountType:         accountType,
-				Currency:            da.Currency,
-				PrimaryQuoteAssetID: quoteAsset.ID,
-				LastFour:            da.Mask,
-				PlaidAccountID:      strPtr(da.PlaidAccountID),
-				PlaidItemID:         strPtr(plaidItemID),
-				IsActive:            true,
-			}
-			if err := s.writeAccountAndCashPosition(ctx, acct, quoteAsset.ID, cashQuantity(accountType, da.Balance)); err != nil {
-				return out, fmt.Errorf("plaid: create account %s: %w", da.PlaidAccountID, err)
-			}
-			out.Created++
-			if err := s.writeHolderNames(ctx, userID, acct.ID, da.HolderNames); err != nil {
-				return out, err
-			}
-		case err != nil:
+		acct, err := s.acctRepo.FindByPlaidAccountID(ctx, userID, da.PlaidAccountID)
+		created := errors.Is(err, repository.ErrNotFound)
+		if created {
+			acct = &model.Account{UserID: userID, PlaidAccountID: strPtr(da.PlaidAccountID)}
+		} else if err != nil {
 			return out, fmt.Errorf("plaid: lookup account %s: %w", da.PlaidAccountID, err)
-		default:
-			accountType := MapAccountType(da.Type, da.Subtype)
-			existing.Name = da.Name
-			existing.InstitutionSlug = institutionSlug
-			existing.AccountType = accountType
-			existing.Currency = da.Currency
-			existing.PrimaryQuoteAssetID = quoteAsset.ID
-			existing.LastFour = da.Mask
-			existing.PlaidItemID = strPtr(plaidItemID)
-			existing.IsActive = true
-			if err := s.updateAccountAndCashPosition(ctx, existing, quoteAsset.ID, cashQuantity(accountType, da.Balance)); err != nil {
-				return out, fmt.Errorf("plaid: update account %d: %w", existing.ID, err)
-			}
+		}
+		acct.Name = da.Name
+		acct.InstitutionSlug = institutionSlug
+		acct.AccountType = MapAccountType(da.Type, da.Subtype)
+		acct.Currency = da.Currency
+		acct.PrimaryQuoteAssetID = quoteAsset.ID
+		acct.LastFour = da.Mask
+		acct.PlaidItemID = strPtr(plaidItemID)
+		acct.IsActive = true
+		if err := s.saveDiscoveredAccount(ctx, acct, da.Balance); err != nil {
+			return out, fmt.Errorf("plaid: sync account %s: %w", da.PlaidAccountID, err)
+		}
+		if created {
+			out.Created++
+		} else {
 			out.Updated++
-			if err := s.writeHolderNames(ctx, userID, existing.ID, da.HolderNames); err != nil {
-				return out, err
-			}
+		}
+		if err := s.writeHolderNames(ctx, userID, acct.ID, da.HolderNames); err != nil {
+			return out, err
 		}
 	}
 	return out, nil
@@ -489,43 +472,29 @@ func cashQuantity(accountType string, reported decimal.Decimal) decimal.Decimal 
 	return reported
 }
 
-// writeAccountAndCashPosition inserts a new account row and seeds its
-// single cash-currency position in one DB transaction. Per ADR-0013, the
-// account's value derives from positions × prices — without a position
-// row a fresh account would display as $0 even with a non-zero Plaid
-// balance.
-func (s *Service) writeAccountAndCashPosition(ctx context.Context, acct *model.Account, assetID int64, quantity decimal.Decimal) error {
+func (s *Service) saveDiscoveredAccount(ctx context.Context, acct *model.Account, reported decimal.Decimal) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		acctRepo := repository.NewAccountRepository(tx)
-		if err := acctRepo.Create(ctx, acct); err != nil {
+		repo := repository.NewAccountRepository(tx)
+		var err error
+		if acct.ID == 0 {
+			err = repo.Create(ctx, acct)
+		} else {
+			err = repo.Update(ctx, acct)
+		}
+		if err != nil {
 			return err
 		}
-		pos := &model.Position{
+		// balances.current includes securities for a portfolio. SyncHoldings
+		// records its individual positions, including any reported cash.
+		if hasHoldings(acct.AccountType) {
+			return nil
+		}
+		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
 			UserID:    acct.UserID,
 			AccountID: acct.ID,
-			AssetID:   assetID,
-			Quantity:  quantity,
-		}
-		return repository.NewPositionRepository(tx).Upsert(ctx, pos)
-	})
-}
-
-// updateAccountAndCashPosition mirrors writeAccountAndCashPosition for the
-// upsert path — refreshes the account row and re-bases the cash position
-// to whatever Plaid currently reports.
-func (s *Service) updateAccountAndCashPosition(ctx context.Context, acct *model.Account, assetID int64, quantity decimal.Decimal) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		acctRepo := repository.NewAccountRepository(tx)
-		if err := acctRepo.Update(ctx, acct); err != nil {
-			return err
-		}
-		pos := &model.Position{
-			UserID:    acct.UserID,
-			AccountID: acct.ID,
-			AssetID:   assetID,
-			Quantity:  quantity,
-		}
-		return repository.NewPositionRepository(tx).Upsert(ctx, pos)
+			AssetID:   acct.PrimaryQuoteAssetID,
+			Quantity:  cashQuantity(acct.AccountType, reported),
+		})
 	})
 }
 
@@ -1052,8 +1021,7 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 // positions.quantity already equals the reported balance, no position write is
 // needed here — making the fold equal it keeps both in sync.
 //
-// Accounts with no cash position row (e.g. a holdings-only sleeve) are skipped;
-// their non-cash positions are reconciled by SyncHoldings.
+// Investment and crypto accounts use SyncHoldings for all reported positions.
 //
 // All repos are bound to the surrounding sync transaction so the observation,
 // fold read, and reconciling write commit atomically with the drain.
@@ -1072,6 +1040,9 @@ func (s *Service) reconcileItemCashPositions(
 	}
 	now := time.Now().UTC()
 	for _, acct := range accounts {
+		if hasHoldings(acct.AccountType) {
+			continue
+		}
 		positions, err := posRepo.ListByAccountID(ctx, userID, acct.ID)
 		if err != nil {
 			return fmt.Errorf("plaid: read positions for reconcile (acct=%d): %w", acct.ID, err)

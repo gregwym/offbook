@@ -149,7 +149,7 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		// session never requested the investments product, so skip rather
 		// than retry-storm a doomed call for every checking/savings item,
 		// every day.
-		if s.hasInvestmentAccount(ctx, item) {
+		if s.itemHasHoldings(ctx, item) {
 			if _, err := s.svc.SyncHoldings(ctx, item.UserID, item.PlaidItemID); err != nil {
 				s.logf("plaid sync scheduler: item %s (user %d): sync-holdings: %v", item.PlaidItemID, item.UserID, err)
 				res.HoldingsFailed++
@@ -159,10 +159,7 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 	return res
 }
 
-// hasInvestmentAccount reports whether any local, non-deleted account for
-// this plaid_item is type "investment" — the gate for whether a daily
-// holdings sync (#369) is worth attempting at all.
-func (s *SyncScheduler) hasInvestmentAccount(ctx context.Context, item model.PlaidItem) bool {
+func (s *SyncScheduler) itemHasHoldings(ctx context.Context, item model.PlaidItem) bool {
 	if s.acctRepo == nil {
 		return false
 	}
@@ -172,7 +169,7 @@ func (s *SyncScheduler) hasInvestmentAccount(ctx context.Context, item model.Pla
 		return false
 	}
 	for _, a := range accounts {
-		if a.AccountType == "investment" {
+		if hasHoldings(a.AccountType) {
 			return true
 		}
 	}

@@ -20,6 +20,8 @@ func TestMapAccountType(t *testing.T) {
 		{"depository/cash_management", "depository", "cash management", "checking"},
 		{"credit/credit_card", "credit", "credit card", "credit_card"},
 		{"credit/paypal", "credit", "paypal", "credit_card"},
+		{"investment/hsa", "investment", "hsa", "investment"},
+		{"investment/crypto", "investment", "crypto exchange", "crypto"},
 		{"investment/ira", "investment", "ira", "investment"},
 		{"investment/_401k", "investment", "401k", "investment"},
 		{"brokerage/brokerage", "brokerage", "brokerage", "investment"},
