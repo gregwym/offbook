@@ -937,47 +937,10 @@ func (a *Aggregator) AccountSummaries(ctx context.Context, householdID int64) ([
 	return out, nil
 }
 
-// CategoryTrendMonth is one month of a category's spend series (#367).
-// Amount is a positive decimal string (outflow sign flipped).
-type CategoryTrendMonth struct {
-	Month  string `json:"month"` // YYYY-MM-DD (first of month)
-	Amount string `json:"amount"`
-}
-
-// CategoryTrendItem is one category's month-over-month spend series across
-// shared accounts, plus the this-month vs. trailing-average comparison
-// (#367) — the household analogue of service.DashboardService.CategoryTrend.
-// Wire-identical shape so the Insights hook renders both scopes uniformly.
-type CategoryTrendItem struct {
-	CategoryID      *int64               `json:"category_id"`
-	Name            string               `json:"name"`
-	Months          []CategoryTrendMonth `json:"months"`
-	ThisMonth       string               `json:"this_month"`
-	TrailingAverage string               `json:"trailing_average"`
-	// TrailingMonths is how many months TrailingAverage averages (#692):
-	// the window's earlier months on or after the book's first flow row.
-	// 0 means there is no earlier month to compare with.
-	TrailingMonths int `json:"trailing_months"`
-	// PartialMonth is true when ThisMonth is the month still in progress
-	// (#695): ThisMonth is month-to-date, so it is compared with
-	// ExpectedByNow, the trailing average pro-rated to ElapsedDays of
-	// DaysInMonth, not with the full-month average. For a completed month
-	// ExpectedByNow equals TrailingAverage.
-	PartialMonth  bool   `json:"partial_month"`
-	ExpectedByNow string `json:"expected_by_now"`
-	ElapsedDays   int    `json:"elapsed_days,omitempty"`
-	DaysInMonth   int    `json:"days_in_month,omitempty"`
-}
-
-// MerchantSpendItem is one row of the household top-merchants view (#367).
-// Amount is a positive decimal string (outflow sign flipped). Sourced only
-// from balance_and_txns shares — a merchant name is transaction-level detail
-// the same visibility floor already gates.
-type MerchantSpendItem struct {
-	Merchant string `json:"merchant"`
-	Amount   string `json:"amount"`
-	Count    int64  `json:"count"`
-}
+// Personal and household Insights share the same report shapes.
+type CategoryTrendMonth = service.CategoryTrendMonth
+type CategoryTrendItem = service.CategoryTrendItem
+type MerchantSpendItem = service.MerchantSpendItem
 
 // CashFlowMonth is one month of the household income-vs-spending trend
 // (#367). Inflow/Outflow are positive; Net = Inflow - Outflow.
@@ -1019,11 +982,7 @@ func (a *Aggregator) CategoryTrendThrough(ctx context.Context, householdID int64
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
-	now := through.UTC()
-	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	start := end.AddDate(0, -months, 0)
-
-	rows, err := a.repo.CategoryTrend(ctx, txAccounts, now, months)
+	rows, err := a.repo.CategoryTrend(ctx, householdID, txAccounts, through, months)
 	if err != nil {
 		return nil, fmt.Errorf("category trend: %w", err)
 	}
@@ -1035,87 +994,7 @@ func (a *Aggregator) CategoryTrendThrough(ctx context.Context, householdID int64
 	if err != nil {
 		return nil, fmt.Errorf("earliest flow date: %w", err)
 	}
-	firstMonth := end // no flow rows: no earlier month counts
-	if earliest != nil {
-		firstMonth = time.Date(earliest.Year(), earliest.Month(), 1, 0, 0, 0, 0, time.UTC)
-	}
-
-	// catKey groups by category value, not pointer identity — each SQL row
-	// scan allocates a fresh *int64 even for the same category id, so using
-	// r.CategoryID directly as (part of) a map key would split one category
-	// into as many buckets as it has rows across the window.
-	type catKey struct {
-		hasID bool
-		id    int64
-		name  string
-	}
-	byCat := map[catKey]map[time.Time]decimal.Decimal{}
-	var order []catKey
-	for _, r := range rows {
-		k := catKey{name: r.Name}
-		if r.CategoryID != nil {
-			k.hasID = true
-			k.id = *r.CategoryID
-		}
-		if _, ok := byCat[k]; !ok {
-			byCat[k] = map[time.Time]decimal.Decimal{}
-			order = append(order, k)
-		}
-		byCat[k][r.Month.UTC()] = r.Amount
-	}
-
-	// The month in progress is month-to-date; its comparison is pro-rated
-	// to the days elapsed so early in a month nothing reads as a drop (#695).
-	partial, elapsed, daysInMonth := service.MonthProgress(through, a.now())
-	items := make([]CategoryTrendItem, 0, len(order))
-	for _, k := range order {
-		monthAmts := byCat[k]
-		monthsOut := make([]CategoryTrendMonth, 0, months)
-		trailingSum := decimal.Zero
-		trailingCount := 0
-		thisMonth := decimal.Zero
-		for i := 0; i < months; i++ {
-			m := start.AddDate(0, i, 0)
-			amt, ok := monthAmts[m]
-			if !ok {
-				amt = decimal.Zero
-			}
-			monthsOut = append(monthsOut, CategoryTrendMonth{Month: m.Format("2006-01-02"), Amount: amt.String()})
-			if i == months-1 {
-				thisMonth = amt
-			} else if !m.Before(firstMonth) {
-				trailingSum = trailingSum.Add(amt)
-				trailingCount++
-			}
-		}
-		trailingAvg := decimal.Zero
-		if trailingCount > 0 {
-			trailingAvg = trailingSum.Div(decimal.NewFromInt(int64(trailingCount)))
-		}
-		var categoryID *int64
-		if k.hasID {
-			id := k.id
-			categoryID = &id
-		}
-		items = append(items, CategoryTrendItem{
-			CategoryID:      categoryID,
-			Name:            k.name,
-			Months:          monthsOut,
-			ThisMonth:       thisMonth.String(),
-			TrailingAverage: trailingAvg.String(),
-			TrailingMonths:  trailingCount,
-			PartialMonth:    partial,
-			ExpectedByNow:   service.ProrateToDate(trailingAvg, elapsed, daysInMonth).String(),
-			ElapsedDays:     elapsed,
-			DaysInMonth:     daysInMonth,
-		})
-	}
-	sort.SliceStable(items, func(i, j int) bool {
-		vi, _ := decimal.NewFromString(items[i].ThisMonth)
-		vj, _ := decimal.NewFromString(items[j].ThisMonth)
-		return vi.GreaterThan(vj)
-	})
-	return items, nil
+	return service.BuildCategoryTrend(rows, earliest, through, a.now(), months), nil
 }
 
 // SpendByCategory returns spending by category over [from, to) across the
@@ -1187,13 +1066,13 @@ func (a *Aggregator) TopMerchants(ctx context.Context, householdID int64, from, 
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
-	rows, err := a.repo.TopMerchants(ctx, txAccounts, from, to, limit)
+	rows, err := a.repo.TopMerchants(ctx, householdID, txAccounts, from, to, limit)
 	if err != nil {
 		return nil, fmt.Errorf("top merchants: %w", err)
 	}
 	out := make([]MerchantSpendItem, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, MerchantSpendItem{Merchant: r.Merchant, Amount: r.Amount.String(), Count: r.Count})
+		out = append(out, MerchantSpendItem{Complete: r.Complete, Merchant: r.Merchant, Amount: r.Amount.String(), Count: r.Count})
 	}
 	return out, nil
 }

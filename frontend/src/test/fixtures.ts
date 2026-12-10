@@ -240,6 +240,7 @@ export const allocation: AssetClassAllocation[] = [
 
 export const categoryTrend: CategoryTrendItem[] = [
   {
+    complete: true,
     category_id: 1,
     name: 'Groceries',
     months: [
@@ -253,7 +254,7 @@ export const categoryTrend: CategoryTrendItem[] = [
 ]
 
 export const topMerchants: MerchantSpendItem[] = [
-  { merchant: 'Whole Foods', amount: '120.000000000000000000', count: 3 },
+  { merchant: 'Whole Foods', amount: '120.000000000000000000', count: 3, complete: true },
 ]
 
 export const cashFlow: CashFlowMonth[] = [

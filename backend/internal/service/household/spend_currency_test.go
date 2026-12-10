@@ -69,7 +69,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		t.Cleanup(func() { db.Unscoped().Delete(&row) })
 		return row.ID
 	}
-	book(day, dollars, usd, -20)
+	dollarPurchase := book(day, dollars, usd, -20)
 	purchase := book(day, yen, jpy, -1000)
 	for _, q := range []int64{-600, -400} {
 		split := model.TransactionSplit{TransactionID: purchase, UserID: member, CategoryID: &category.ID, Amount: decimal.NewFromInt(q)}
@@ -123,6 +123,10 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			path, field, want, partialWant, flag string
 			list                                 bool
 		}{
+			{"/dashboard/category-trend?months=1", "this_month", "8", "0", "complete", true},
+			{"/dashboard/top-merchants", "amount", "8", "0", "complete", true},
+			{"/h/insights/category-trend?months=1", "this_month", "28", "20", "complete", true},
+			{"/h/insights/top-merchants", "amount", "28", "20", "complete", true},
 			{"/dashboard/spend-by-category", "amount", "8", "0", "complete", true},
 			{"/dashboard/cash-flow?months=1", "outflow", "8", "0", "complete", true},
 			{"/dashboard/summary", "spending", "8", "0", "flow_complete", false},
@@ -136,6 +140,10 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		} {
 			t.Run(tc.path, func(t *testing.T) {
 				row := read(t, tc.path, tc.list)
+				if tc.path == "/dashboard/top-merchants" && string(row["count"]) != "2" ||
+					tc.path == "/h/insights/top-merchants" && string(row["count"]) != "3" {
+					t.Errorf("split transaction counted incorrectly: %s", row["count"])
+				}
 				var got decimal.Decimal
 				raw, present := row[tc.field]
 				if !present {
@@ -162,6 +170,21 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 				t.Logf("%s = %s USD, %s = %t", tc.field, got, flag, complete)
 			})
 		}
+		t.Run("rank a USD merchant ahead of the yen purchase after conversion", func(t *testing.T) {
+			tx := db.Model(&model.Transaction{}).Where("id = ?", dollarPurchase)
+			if err := tx.Update("merchant_name", "Dollar market").Error; err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := tx.Update("merchant_name", nil).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			top := read(t, "/h/insights/top-merchants?limit=1", true)
+			if string(top["merchant"]) != `"Dollar market"` || string(top["amount"]) != `"20"` || string(top["complete"]) != fmt.Sprint(priced) {
+				t.Fatalf("rank 1: %v; want Dollar market at 20 USD, complete=%t", top, priced)
+			}
+		})
 	}
 	t.Run("only later same-day quote", func(t *testing.T) { check(t, false) })
 	insertPrice(t, db, jpy, usd, "0.01", day.Add(-time.Hour))
@@ -229,6 +252,17 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	t.Run("existing limit after reporting currency switch", func(t *testing.T) {
 		checkLimit(t, "JPY", "10000", "2800", "7200")
 	})
+	t.Run("household insight details use the household currency", func(t *testing.T) {
+		for _, id := range []int64{owner, member} {
+			reader = id
+			for path, field := range map[string]string{"/h/insights/category-trend?months=1": "this_month", "/h/insights/top-merchants": "amount"} {
+				row := read(t, path, true)
+				if string(row[field]) != `"2800"` || string(row["complete"]) != "true" {
+					t.Errorf("%s: %s=%s, complete=%s; want 2800 JPY and complete", path, field, row[field], row["complete"])
+				}
+			}
+		}
+	})
 	setCurrency(owner, usd)
 	t.Run("personal limit and alerts use the same reporting unit as spending", func(t *testing.T) {
 		setCurrency(member, jpy)
@@ -271,8 +305,16 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			}
 		}
 		checkCarry("100", false)
+		trend := read(t, "/h/insights/category-trend?months=2", true)
+		if string(trend["this_month"]) != `"28"` || string(trend["complete"]) != "false" {
+			t.Fatalf("historical gap must mark the comparison partial: %v", trend)
+		}
 		insertPrice(t, db, jpy, usd, "0.02", prior.Add(-time.Hour))
 		checkCarry("94", true)
+		trend = read(t, "/h/insights/category-trend?months=2", true)
+		if string(trend["trailing_average"]) != `"6"` || string(trend["complete"]) != "true" {
+			t.Fatalf("prior month should now contribute 6 USD: %v", trend)
+		}
 		setCurrency(owner, jpy)
 		setCurrency(member, jpy)
 		t.Cleanup(func() { setCurrency(owner, usd); setCurrency(member, usd) })

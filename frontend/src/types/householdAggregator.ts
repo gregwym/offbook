@@ -114,6 +114,7 @@ export type HouseholdAccountSummary = {
 // (#367) — wire-identical to the personal CategoryTrendItem shape so the
 // Insights hook renders both scopes uniformly.
 export type HouseholdCategoryTrendItem = {
+  complete: boolean
   category_id: number | null
   name: string
   months: Array<{ month: string; amount: string }>
@@ -133,6 +134,7 @@ export type HouseholdCategoryTrendItem = {
 // HouseholdMerchantSpendItem mirrors service/household.MerchantSpendItem
 // (#367). Amount is a positive decimal string (outflow sign flipped).
 export type HouseholdMerchantSpendItem = {
+  complete: boolean
   merchant: string
   amount: string
   count: number

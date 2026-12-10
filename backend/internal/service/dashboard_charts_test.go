@@ -1062,8 +1062,8 @@ func TestDashboard_TopMerchants_NetsRefundsLikeCategories(t *testing.T) {
 		t.Fatalf("TopMerchants: %v", err)
 	}
 	want := []service.MerchantSpendItem{
-		{Merchant: "OUTDOORCO", Amount: "100", Count: 2},
-		{Merchant: "HOMEMART", Amount: "90", Count: 1},
+		{Merchant: "OUTDOORCO", Amount: "100", Count: 2, Complete: true},
+		{Merchant: "HOMEMART", Amount: "90", Count: 1, Complete: true},
 	}
 	if len(items) != len(want) {
 		t.Fatalf("items = %+v, want %+v", items, want)

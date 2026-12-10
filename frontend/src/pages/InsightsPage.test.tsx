@@ -35,6 +35,30 @@ describe('InsightsPage smoke', () => {
     expect(band).not.toHaveTextContent('No spending in this period')
   })
 
+  it('labels household trend and merchant amounts in yen and marks unpriced reports', async () => {
+    setHouseholdScope(1)
+    server.use(
+      http.get('*/h/dashboard', () => HttpResponse.json({
+        data: { ...fx.householdDashboard, net_worth_currency: 'JPY' },
+      })),
+      http.get('*/h/insights/category-trend', () => HttpResponse.json({
+        data: [{ category_id: 1, name: 'Travel food', months: [], this_month: '2800',
+          trailing_average: '1000', trailing_months: 1, complete: false }],
+      })),
+      http.get('*/h/insights/top-merchants', () => HttpResponse.json({
+        data: [{ merchant: 'Travel market', amount: '2800', count: 3, complete: false }],
+      })),
+    )
+    renderPage(<InsightsPage />)
+    const trend = (await screen.findByText('Travel food')).closest('li')
+    const merchant = (await screen.findByText('Travel market')).closest('li')
+    for (const row of [trend, merchant]) {
+      expect(row).toHaveTextContent('2,800 JPY')
+      expect(row?.closest('ul')?.parentElement).toHaveTextContent(/without an exchange rate/i)
+    }
+    expect(trend).not.toHaveTextContent('%')
+  })
+
   it('renders the 5 personal-scope bands without a stuck loading state or error banner', async () => {
     renderPage(<InsightsPage />)
     await expectHealthySmoke()
@@ -1013,6 +1037,7 @@ describe('InsightsPage income vs. spending trend', () => {
 })
 
 describe('InsightsPage month vs. average (#692)', () => {
+  beforeEach(resetStores)
   const trend = (rows: Array<Record<string, unknown>>) =>
     server.use(
       http.get('*/dashboard/category-trend', () =>

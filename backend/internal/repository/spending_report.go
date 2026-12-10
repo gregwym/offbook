@@ -11,7 +11,8 @@ import (
 // rate leaves reported_amount NULL so each aggregate can report its completeness.
 func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
-		Select(`l.*, l.amount * CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
+		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
+            l.amount * CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
             SELECT p.price FROM prices p
             WHERE p.asset_id = tx.asset_id AND p.quote_asset_id = quote.id AND p.price > 0
               AND p.as_of <= (l.transaction_date::timestamp AT TIME ZONE 'UTC')
@@ -164,4 +165,38 @@ func reportCashFlow(db, lines *gorm.DB, through time.Time, months int) ([]CashFl
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+func reportCategoryTrend(db, lines *gorm.DB, through time.Time, months int) ([]CategoryMonthAmount, error) {
+	if months <= 0 {
+		months = 6
+	}
+	through = through.UTC()
+	end := time.Date(through.Year(), through.Month()+1, 1, 0, 0, 0, 0, time.UTC)
+	var rows []CategoryMonthAmount
+	err := reportedExpenses(db, lines, end.AddDate(0, -months, 0), end).
+		Select(`t.category_id, COALESCE(c.name, 'Uncategorized') AS name,
+			date_trunc('month', t.transaction_date::timestamp) AT TIME ZONE 'UTC' AS month,
+			COALESCE(SUM(-t.reported_amount), 0) AS amount,
+			BOOL_AND(t.reported_amount IS NOT NULL) AS complete`).
+		Joins("LEFT JOIN categories c ON c.id = t.category_id").
+		Group("t.category_id, c.name, month").Order("month, name, t.category_id").Scan(&rows).Error
+	return rows, err
+}
+
+func reportTopMerchants(db, lines *gorm.DB, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	merchants := reportedExpenses(db, lines, from, to).
+		Select(`t.merchant, COALESCE(SUM(-t.reported_amount), 0) AS amount,
+			COUNT(DISTINCT t.id) AS count, BOOL_AND(t.reported_amount IS NOT NULL) AS priced`).
+		Group("t.merchant")
+	// An unpriced merchant can change the ranking even below the requested limit.
+	var rows []MerchantSpendItem
+	err := db.Table("(?) AS merchants", merchants).
+		Select("merchant, amount, count, BOOL_AND(priced) OVER () AS complete").
+		Where("amount > 0 OR NOT priced").
+		Order("amount DESC, merchant").Limit(limit).Scan(&rows).Error
+	return rows, err
 }

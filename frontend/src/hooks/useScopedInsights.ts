@@ -118,6 +118,7 @@ export type InsightsAccountRow = {
 // InsightsCategoryTrendRow is one category's month-over-month spend series
 // plus the this-month vs. trailing-average comparison (#367).
 export type InsightsCategoryTrendRow = {
+  complete: boolean
   category_id: number | null
   name: string
   months: { month: string; amount: string }[]
@@ -136,6 +137,7 @@ export type InsightsCategoryTrendRow = {
 
 // InsightsMerchantRow is one row of the top-merchants view (#367).
 export type InsightsMerchantRow = {
+  complete: boolean
   merchant: string
   amount: string
   count: number

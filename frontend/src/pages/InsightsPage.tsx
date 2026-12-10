@@ -703,11 +703,13 @@ function SpendingBand({ data }: { data: InsightsData }) {
           empty={busy ? 'Loading…' : failed ? 'Not loaded.' : undefined}
         />
         <CategoryTrendList
+          currency={data.net_worth_currency}
           items={trend}
           title={`${monthLabel(month ?? currentMonth())} vs. average`}
           empty={busy ? 'Loading…' : failed ? 'Not loaded.' : undefined}
         />
         <TopMerchantsList
+          currency={data.net_worth_currency}
           rows={merchants}
           title={month ? `Top merchants · ${monthLabel(month)}` : 'Top merchants'}
           empty={busy ? 'Loading…' : failed ? 'Not loaded.' : month ? `No merchant spend in ${monthLabel(month)}.` : 'No merchant spend yet.'}
@@ -1008,9 +1010,11 @@ function MonthTick({ x, y, label, selected }: { x: number; y: number; label?: Mo
 // spend reads "new"; a footnote says how many months were averaged.
 function CategoryTrendList({
   items,
+  currency,
   title = 'Trending vs. average',
   empty = 'Not enough history yet.',
 }: {
+  currency?: string
   items: InsightsData['category_trend']
   title?: string
   empty?: string
@@ -1024,6 +1028,7 @@ function CategoryTrendList({
       <h3 className="text-xs font-medium uppercase tracking-wider text-gray-400">
         {title}
       </h3>
+      {items.some((row) => row.complete === false) && <PartialSpendingNote />}
       {top.length === 0 ? (
         <div className="mt-2 py-4 text-center text-xs text-gray-400">{empty}</div>
       ) : averaged === 0 ? (
@@ -1039,10 +1044,11 @@ function CategoryTrendList({
               // Month in progress (#695): compare month-to-date with the
               // average pro-rated to today, not with a full month.
               const base = c.partial_month && c.expected_by_now != null ? num(c.expected_by_now) : avg
-              const nothingYet = c.partial_month === true && thisMonth === 0 && avg > 0
-              const delta = base > 0 && !nothingYet ? ((thisMonth - base) / base) * 100 : null
+              const priced = c.complete !== false
+              const nothingYet = priced && c.partial_month === true && thisMonth === 0 && avg > 0
+              const delta = priced && base > 0 && !nothingYet ? ((thisMonth - base) / base) * 100 : null
               const onPace = delta != null && Math.abs(delta) < 1
-              const isNew = avg === 0 && thisMonth > 0
+              const isNew = priced && avg === 0 && thisMonth > 0
               return (
                 <li
                   key={`${c.category_id ?? 'null'}-${c.name}`}
@@ -1050,7 +1056,7 @@ function CategoryTrendList({
                 >
                   <span className="truncate text-gray-700">{c.name}</span>
                   <span className="shrink-0 text-right text-gray-500">
-                    <AmountDisplay amount={c.this_month} />
+                    <AmountDisplay amount={c.this_month} currency={currency} />
                     {delta != null && !onPace && (
                       <span className={delta > 0 ? 'ml-1 text-red-600' : 'ml-1 text-emerald-600'}>
                         {delta > 0 ? '▲' : '▼'} {Math.abs(delta).toFixed(0)}%
@@ -1090,10 +1096,12 @@ function monthCount(n: number): string {
 // Top spending merchants, period-scoped (#367).
 function TopMerchantsList({
   rows,
+  currency,
   hrefFor,
   title = 'Top merchants',
   empty = 'No merchant spend yet.',
 }: {
+  currency?: string
   rows: InsightsData['top_merchants']
   hrefFor?: (merchant: string) => string
   title?: string
@@ -1105,6 +1113,7 @@ function TopMerchantsList({
       <h3 className="text-xs font-medium uppercase tracking-wider text-gray-400">
         {title}
       </h3>
+      {rows.some((row) => row.complete === false) && <PartialSpendingNote />}
       {top.length === 0 ? (
         <div className="mt-2 py-4 text-center text-xs text-gray-400">
           {empty}
@@ -1128,7 +1137,7 @@ function TopMerchantsList({
                 <span className="text-xs text-gray-400">×{m.count}</span>
               </span>
               <span className="shrink-0 text-right text-gray-500">
-                <AmountDisplay amount={m.amount} />
+                <AmountDisplay amount={m.amount} currency={currency} />
               </span>
             </li>
           ))}
