@@ -198,11 +198,36 @@ func TestClaudeExtractor_Unauthorized(t *testing.T) {
 	}
 }
 
+func TestClaudeExtractor_TruncatedStatement(t *testing.T) {
+	for _, reason := range []string{"max_tokens", "model_context_window_exceeded"} {
+		t.Run(reason, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				inner := `{"rows":[{"date":"2026-05-15","amount":"-4.50","description":"Coffee","confidence":0.95}]}`
+				writeExtractResult(t, w, inner, reason)
+			}))
+			defer srv.Close()
+			ex, err := NewClaudeExtractor(ClaudeConfig{APIKey: "test", Endpoint: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			out, err := ex.Extract(context.Background(), ingestion.Document{MIME: "application/pdf", Data: []byte("%PDF")})
+			if out != nil || !errors.Is(err, ingestion.ErrIncompleteExtraction) {
+				t.Fatalf("truncated response produced %+v, err=%v", out, err)
+			}
+		})
+	}
+}
+
 // writeExtractText writes a Messages API response whose single text block is
 // `text`, marshaled so any embedded newlines/quotes stay valid JSON.
 func writeExtractText(t *testing.T, w http.ResponseWriter, text string) {
 	t.Helper()
-	resp := claudeExtractResponse{StopReason: "end_turn"}
+	writeExtractResult(t, w, text, "end_turn")
+}
+
+func writeExtractResult(t *testing.T, w http.ResponseWriter, text, reason string) {
+	t.Helper()
+	resp := claudeExtractResponse{StopReason: reason}
 	resp.Content = append(resp.Content, struct {
 		Type string `json:"type"`
 		Text string `json:"text"`

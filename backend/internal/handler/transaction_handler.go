@@ -679,6 +679,8 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 		})
 	case errors.Is(err, ingestion.ErrUnsupportedMediaType):
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": err.Error(), "code": "IMPORT_UNSUPPORTED_TYPE"})
+	case errors.Is(err, ingestion.ErrIncompleteExtraction):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "IMPORT_INCOMPLETE_EXTRACTION"})
 	case errors.Is(err, ingestion.ErrEmptyExtraction):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no transactions could be read from this document — try a clearer file", "code": "IMPORT_EMPTY_EXTRACTION"})
 	case errors.Is(err, ai.ErrUnauthorized):

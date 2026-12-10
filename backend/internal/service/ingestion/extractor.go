@@ -19,7 +19,8 @@ var (
 	ErrUnsupportedMediaType = errors.New("ingestion: unsupported document media type")
 	// ErrEmptyExtraction: the extractor returned no usable rows (blank scan,
 	// non-statement document). → 422, "try a clearer file".
-	ErrEmptyExtraction = errors.New("ingestion: extractor returned no rows")
+	ErrEmptyExtraction      = errors.New("ingestion: extractor returned no rows")
+	ErrIncompleteExtraction = errors.New("the provider stopped before finishing this statement; try importing fewer pages at a time")
 )
 
 // Document is a raw uploaded statement awaiting extraction. Data holds the
