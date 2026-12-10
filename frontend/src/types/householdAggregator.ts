@@ -93,6 +93,7 @@ export type HouseholdNetWorthPoint = {
 // within the valuation stale window, so `balance` may rest on a stale rate
 // (#339).
 export type HouseholdAccountSummary = {
+  balance_checked_on?: string
   account_id: number
   name: string
   account_type: string

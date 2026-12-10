@@ -1267,7 +1267,7 @@ function AccountsBand({ data }: { data: InsightsData }) {
           {data.accounts.map((a) => (
             <div
               key={a.id}
-              className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-3 px-5 py-2 text-sm"
+              className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 px-5 py-2 text-sm"
             >
               <span className="truncate text-gray-900">
                 {a.name}
@@ -1287,6 +1287,11 @@ function AccountsBand({ data }: { data: InsightsData }) {
                 <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency || 'USD'} />
                 {!a.balance_complete && <PartialBadge />}
               </span>
+              {a.balance_checked_on && (
+                <span className="col-span-full text-right text-xs text-gray-500">
+                  Balance checked <DateDisplay value={a.balance_checked_on} hideYearWhenCurrent={false} />
+                </span>
+              )}
             </div>
           ))}
         </div>

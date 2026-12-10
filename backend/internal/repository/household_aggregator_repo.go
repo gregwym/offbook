@@ -195,13 +195,14 @@ type AllocationPosition struct {
 // valuation, but the row is flagged so the UI can render it as partial
 // rather than confidently current.
 type AccountBalanceRow struct {
-	AccountID   int64
-	Name        string
-	AccountType string
-	Currency    string
-	OwnerUserID int64
-	Balance     decimal.Decimal
-	Complete    bool
+	BalanceCheckedOn *string
+	AccountID        int64
+	Name             string
+	AccountType      string
+	Currency         string
+	OwnerUserID      int64
+	Balance          decimal.Decimal
+	Complete         bool
 }
 
 type householdAggregatorRepo struct{ db *gorm.DB }
@@ -751,13 +752,14 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		return nil, nil
 	}
 	type rawRow struct {
-		AccountID   int64
-		Name        string
-		AccountType string
-		Currency    string
-		OwnerUserID int64
-		Balance     string
-		Complete    bool
+		BalanceCheckedOn *string
+		AccountID        int64
+		Name             string
+		AccountType      string
+		Currency         string
+		OwnerUserID      int64
+		Balance          string
+		Complete         bool
 	}
 	var rows []rawRow
 	err := r.db.WithContext(ctx).Raw(`
@@ -767,6 +769,10 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		       qa.symbol      AS currency,
 		       a.user_id      AS owner_user_id,
 		       COALESCE(SUM(`+fmt.Sprintf(positionValueExpr, "")+`), 0)::text AS balance,
+		       CASE WHEN COUNT(p.id) = COUNT(obs.checked_on)
+		                  AND MIN(obs.checked_on) = MAX(obs.checked_on)
+		            THEN TO_CHAR(MIN(obs.checked_on), 'YYYY-MM-DD')
+		       END AS balance_checked_on,
 		       COALESCE(BOOL_AND(
 		           p.id IS NULL
 		           OR p.asset_id = u.primary_currency_asset_id
@@ -781,6 +787,12 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		JOIN users     u  ON u.id = a.user_id
 		JOIN assets    qa ON qa.id = a.primary_quote_asset_id
 		LEFT JOIN positions p ON p.deleted_at IS NULL AND p.account_id = a.id
+		LEFT JOIN LATERAL (
+		       SELECT (o.as_of AT TIME ZONE 'UTC')::date AS checked_on
+		       FROM account_balance_observations o
+		       WHERE o.account_id = a.id AND o.asset_id = p.asset_id AND o.user_id = a.user_id
+		       ORDER BY o.as_of DESC LIMIT 1
+		   ) obs ON TRUE
 		WHERE a.deleted_at IS NULL AND a.id IN ?
 		GROUP BY a.id, a.name, a.account_type, qa.symbol, a.user_id
 		ORDER BY a.id
@@ -792,13 +804,14 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 	for _, row := range rows {
 		b, _ := decimal.NewFromString(row.Balance)
 		out = append(out, AccountBalanceRow{
-			AccountID:   row.AccountID,
-			Name:        row.Name,
-			AccountType: row.AccountType,
-			Currency:    row.Currency,
-			OwnerUserID: row.OwnerUserID,
-			Balance:     b,
-			Complete:    row.Complete,
+			AccountID:        row.AccountID,
+			Name:             row.Name,
+			AccountType:      row.AccountType,
+			Currency:         row.Currency,
+			OwnerUserID:      row.OwnerUserID,
+			Balance:          b,
+			BalanceCheckedOn: row.BalanceCheckedOn,
+			Complete:         row.Complete,
 		})
 	}
 	return out, nil
