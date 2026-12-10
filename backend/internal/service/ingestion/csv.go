@@ -9,6 +9,7 @@ import (
 	"encoding/csv"
 	"fmt"
 	"io"
+	"regexp"
 	"strings"
 	"time"
 
@@ -355,6 +356,9 @@ func splitAmount(debitStr, creditStr string) (decimal.Decimal, string) {
 	return in.Sub(out), ""
 }
 
+// A comma is a thousands separator only in a correctly grouped integer part.
+var groupedAmount = regexp.MustCompile(`^[+-]?[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?([eE][+-]?[0-9]+)?$`)
+
 // parseAmount strips currency symbols, thousands separators, and surrounding
 // whitespace, and treats (123.45) accounting notation as -123.45.
 func parseAmount(s string) (decimal.Decimal, error) {
@@ -367,11 +371,17 @@ func parseAmount(s string) (decimal.Decimal, error) {
 		neg = true
 		s = s[1 : len(s)-1]
 	}
-	// Drop currency symbols, thousands commas, spaces, and a leading +.
-	replacer := strings.NewReplacer("$", "", "€", "", "£", "", ",", "", " ", "", "+", "")
+	// Currency signs and spaces are allowed in formatted amounts.
+	replacer := strings.NewReplacer("$", "", "€", "", "£", "", " ", "")
 	s = replacer.Replace(s)
 	if s == "" || s == "-" {
 		return decimal.Zero, fmt.Errorf("no digits")
+	}
+	if strings.Contains(s, ",") {
+		if !groupedAmount.MatchString(s) {
+			return decimal.Zero, fmt.Errorf("invalid thousands grouping")
+		}
+		s = strings.ReplaceAll(s, ",", "")
 	}
 	d, err := decimal.NewFromString(s)
 	if err != nil {
