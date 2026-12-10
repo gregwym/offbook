@@ -104,22 +104,24 @@ Option 3 needs Vite told explicitly: `pnpm dev --host 0.0.0.0`.
 
 ## Prebuilt images for an x86-64 NAS
 
-After CI passes on `main`, the **Publish backend image** and **Publish frontend image**
-jobs upload the images to GitHub Container Registry. Use the full commit ID from the
-same successful [CI run](https://github.com/gregwym/offbook/actions/workflows/ci.yml)
-for both images. Set `OFFBOOK_COMMIT` to that ID before pulling:
+After the **Publish latest image pair** job finishes for the current `main`
+commit, both public Linux/amd64 images are available at:
 
 ```sh
-docker pull "ghcr.io/gregwym/offbook-backend:sha-${OFFBOOK_COMMIT}"
-docker pull "ghcr.io/gregwym/offbook-frontend:sha-${OFFBOOK_COMMIT}"
+docker pull ghcr.io/gregwym/offbook-backend:latest
+docker pull ghcr.io/gregwym/offbook-frontend:latest
 ```
 
-For a pinned Compose deployment, copy each job’s `image@sha256:…` reference
-into the matching `backend.image` and `frontend.image` fields. Keep the
-service names: the frontend forwards `/api/` to `backend:8000`. PostgreSQL,
-its data volume and the existing production environment settings are still
-required. The release jobs publish images only. The running backend reports
-the full commit ID at `/api/v1/health`.
+Use these image names in the matching Compose services. The frontend forwards
+`/api/` to `backend:8000`; keep that service name, PostgreSQL, its data volume,
+and your existing production settings. After an update, check the commit at
+`/api/v1/health` against the successful [CI run](https://github.com/gregwym/offbook/actions/workflows/ci.yml).
+
+The registry updates the two tags sequentially. Pull after the release job
+has verified both. With the default Compose pull policy, `docker compose up`
+can also pull a newer `latest` image. To pin or restore a release, choose the two
+`sha-<full-commit>` tags from the same successful run, or use the corresponding
+`image@sha256:…` references from its summary.
 
 ## Development
 

@@ -5,11 +5,10 @@ on:
     branches: [main]
   pull_request:
 
-# Cancel in-progress runs when a new commit lands on the same ref —
-# saves runner minutes on rapid pushes.
+# Supersede PR checks, but let an in-progress main release finish tagging both images.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   agent-protocol:
@@ -378,3 +377,39 @@ jobs:
           IMAGE: ghcr.io/${{ github.repository }}-${{ matrix.service }}
           DIGEST: ${{ steps.publish.outputs.digest }}
         run: echo "\`$IMAGE@$DIGEST\`" >> "$GITHUB_STEP_SUMMARY"
+
+  publish-latest:
+    name: Publish latest image pair
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: publish-images
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+    steps:
+      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Tag and verify both published images
+        shell: bash
+        run: |
+          main_head=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
+          if [[ "$GITHUB_SHA" != "$main_head" ]]; then
+            echo "Skipped latest for $GITHUB_SHA because main now points to $main_head." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          sources=()
+          for service in backend frontend; do
+            image="ghcr.io/$GITHUB_REPOSITORY-$service"
+            digest=$(docker buildx imagetools inspect "$image:sha-$GITHUB_SHA" --format '{{.Manifest.Digest}}')
+            sources+=("$image@$digest")
+          done
+          for source in "${sources[@]}"; do
+            image=${source%@*}
+            docker buildx imagetools create --tag "$image:latest" "$source"
+            actual=$(docker buildx imagetools inspect "$image:latest" --format '{{.Manifest.Digest}}')
+            [[ "$image@$actual" == "$source" ]]
+            echo "\`$image:latest\` → \`$image@$actual\`" >> "$GITHUB_STEP_SUMMARY"
+          done
