@@ -14,6 +14,8 @@ import (
 
 	"github.com/plaid/plaid-go/v40/plaid"
 	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // Client is the minimum Plaid surface this project depends on. New methods
@@ -22,7 +24,7 @@ type Client interface {
 	// CreateLinkToken returns a short-lived link_token for the frontend to
 	// hand to Plaid Link. userID is opaque to Plaid but Plaid requires *some*
 	// stable per-user identifier for fraud signal.
-	CreateLinkToken(ctx context.Context, userID int64) (LinkToken, error)
+	CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error)
 
 	// CreateUpdateLinkToken returns a link_token that launches Plaid Link in
 	// "update mode" against an existing Item's accessToken — used by the
@@ -82,8 +84,9 @@ type InvestmentTransactionsResult struct {
 // is the same shape as in InvestmentTransactionsResult so the same
 // resolver works for both surfaces.
 type HoldingsResult struct {
-	Holdings   []PlaidHolding
-	Securities []PlaidSecurity
+	PortfolioBalances map[string]ReportedBalances
+	Holdings          []PlaidHolding
+	Securities        []PlaidSecurity
 }
 
 // PlaidInvestmentTransaction is the slim view of one investment
@@ -170,6 +173,7 @@ type AccountsResult struct {
 	InstitutionID   *string
 	InstitutionName *string
 	Accounts        []DiscoveredAccount
+	Products        []LinkProduct
 }
 
 // DiscoveredAccount is the slim view of one Plaid account that the
@@ -182,9 +186,35 @@ type DiscoveredAccount struct {
 	Type           string  // raw Plaid type ("depository", "credit", ...)
 	Subtype        string  // raw Plaid subtype ("checking", "credit card", ...)
 	Currency       string  // ISO; defaults to USD if Plaid omits it
-	Balance        decimal.Decimal
+	Balances       ReportedBalances
 	HolderNames    []string // from /identity/get; empty when identity unavailable
 }
+
+// ReportedBalances keeps a missing account total distinct from an explicit zero.
+// Available funds can contradict an empty portfolio but cannot value it.
+type ReportedBalances struct {
+	Current           decimal.NullDecimal
+	hasAvailableFunds bool
+}
+
+func readBalances(b plaid.AccountBalance) ReportedBalances {
+	result := ReportedBalances{hasAvailableFunds: b.GetAvailable() != 0}
+	if current, _ := b.GetCurrentOk(); current != nil {
+		result.Current = decimal.NewNullDecimal(decimal.NewFromFloat(*current))
+	}
+	return result
+}
+
+func (b ReportedBalances) confirmedEmpty() bool {
+	return b.Current.Valid && b.Current.Decimal.IsZero() && !b.hasAvailableFunds
+}
+
+type LinkProduct string
+
+const (
+	LinkTransactions LinkProduct = "transactions"
+	LinkInvestments  LinkProduct = "investments"
+)
 
 // LinkToken is the result of /link/token/create.
 type LinkToken struct {
@@ -203,7 +233,6 @@ type Item struct {
 // SDKClient is the production implementation. Wraps a configured plaid.APIClient.
 type SDKClient struct {
 	api         *plaid.APIClient
-	products    []plaid.Products
 	countryCode []plaid.CountryCode
 	clientName  string
 	language    string
@@ -240,11 +269,7 @@ func NewSDKClient(cfg Config) (*SDKClient, error) {
 	apiCfg.UseEnvironment(resolveEnv(cfg.Env))
 
 	return &SDKClient{
-		api: plaid.NewAPIClient(apiCfg),
-		// Request transactions + identity so /identity/get works after link.
-		// Auth (account/routing numbers) intentionally omitted — not every
-		// sandbox institution supports it and we don't need it yet.
-		products:    []plaid.Products{plaid.PRODUCTS_TRANSACTIONS, plaid.PRODUCTS_IDENTITY},
+		api:         plaid.NewAPIClient(apiCfg),
 		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US},
 		clientName:  "Offbook",
 		language:    "en",
@@ -266,10 +291,18 @@ func resolveEnv(env string) plaid.Environment {
 	}
 }
 
-func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64) (LinkToken, error) {
+func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error) {
 	req := plaid.NewLinkTokenCreateRequest(c.clientName, c.language, c.countryCode)
 	req.SetUser(*plaid.NewLinkTokenCreateRequestUser(fmt.Sprintf("user-%d", userID)))
-	req.SetProducts(c.products)
+	switch product {
+	case LinkInvestments:
+		req.SetProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
+	case LinkTransactions:
+		req.SetProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
+		req.SetOptionalProducts([]plaid.Products{plaid.PRODUCTS_IDENTITY})
+	default:
+		return LinkToken{}, ErrInvalidLinkProduct
+	}
 	if c.redirectURI != "" {
 		req.SetRedirectUri(c.redirectURI)
 	}
@@ -325,27 +358,37 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 		return AccountsResult{}, fmt.Errorf("plaid: accounts/get: %w", err)
 	}
 
-	// Identity is best-effort. If the institution / product set doesn't
-	// support it, swallow the error and fall through with no holder names.
+	item := accResp.GetItem()
+	rawProducts := item.GetProducts()
+	if rawProducts == nil {
+		rawProducts = item.GetBilledProducts()
+	}
+	out := AccountsResult{
+		Accounts: make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
+		Products: make([]LinkProduct, 0, 2),
+	}
+	hasIdentity := false
+	for _, product := range rawProducts {
+		switch product {
+		case plaid.PRODUCTS_TRANSACTIONS, plaid.PRODUCTS_INVESTMENTS:
+			out.Products = append(out.Products, LinkProduct(product))
+		case plaid.PRODUCTS_IDENTITY:
+			hasIdentity = true
+		}
+	}
 	holderNamesByAcct := map[string][]string{}
-	idReq := plaid.NewIdentityGetRequest(accessToken)
-	if idResp, _, idErr := c.api.PlaidApi.IdentityGet(ctx).IdentityGetRequest(*idReq).Execute(); idErr == nil {
-		for _, ai := range idResp.GetAccounts() {
-			id := ai.GetAccountId()
-			var names []string
-			for _, owner := range ai.GetOwners() {
-				names = append(names, owner.GetNames()...)
-			}
-			if len(names) > 0 {
-				holderNamesByAcct[id] = names
+	if hasIdentity {
+		idReq := plaid.NewIdentityGetRequest(accessToken)
+		if idResp, _, idErr := c.api.PlaidApi.IdentityGet(ctx).IdentityGetRequest(*idReq).Execute(); idErr == nil {
+			for _, account := range idResp.GetAccounts() {
+				for _, owner := range account.GetOwners() {
+					id := account.GetAccountId()
+					holderNamesByAcct[id] = append(holderNamesByAcct[id], owner.GetNames()...)
+				}
 			}
 		}
 	}
 
-	item := accResp.GetItem()
-	out := AccountsResult{
-		Accounts: make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
-	}
 	if id, ok := item.GetInstitutionIdOk(); ok && id != nil && *id != "" {
 		v := *id
 		out.InstitutionID = &v
@@ -366,9 +409,6 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 			mask = &v
 		}
 		bal := a.GetBalances()
-		// Plaid returns balances as float64. Round-trip through string so
-		// shopspring/decimal preserves the JSON-side value exactly.
-		balDec := decimal.NewFromFloat(bal.GetCurrent())
 		currency := bal.GetIsoCurrencyCode()
 		if currency == "" {
 			currency = "USD"
@@ -380,7 +420,7 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 			Type:           string(a.GetType()),
 			Subtype:        string(a.GetSubtype()),
 			Currency:       currency,
-			Balance:        balDec,
+			Balances:       readBalances(bal),
 			HolderNames:    holderNamesByAcct[a.GetAccountId()],
 		})
 	}
@@ -504,6 +544,13 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	}
 	for _, s := range resp.GetSecurities() {
 		out.Securities = append(out.Securities, convertPlaidSecurity(s))
+	}
+	out.PortfolioBalances = make(map[string]ReportedBalances)
+	for _, account := range resp.GetAccounts() {
+		kind := MapAccountType(string(account.GetType()), string(account.GetSubtype()))
+		if model.IsPortfolioAccountType(kind) {
+			out.PortfolioBalances[account.GetAccountId()] = readBalances(account.GetBalances())
+		}
 	}
 	return out, nil
 }

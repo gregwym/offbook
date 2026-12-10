@@ -32,6 +32,8 @@ type AccountResponse struct {
 	// missing, i.e. Balance is a partial sum rather than the whole story —
 	// the #282 "no wrong-but-confident totals" contract.
 	BalanceComplete bool `json:"balance_complete"`
+	// HoldingsPending distinguishes a missing first Plaid snapshot from an unpriced holding.
+	HoldingsPending bool `json:"holdings_pending,omitempty"`
 	// UnpricedAssets names the holdings behind BalanceComplete=false — each
 	// asset whose price chain was stale or missing, once — so the UI can say
 	// which holding needs a price instead of only "partial" (#530). Always a

@@ -38,20 +38,17 @@ describe('AccountsAddPage smoke', () => {
         exchangeCalls++
         return HttpResponse.json({ data: { item_id: 'item-1' } })
       }),
-      http.post(`${API}/plaid/items/item-1/sync-accounts`, () => {
+      http.post(`${API}/plaid/items/item-1/sync`, () => {
         syncAttempts++
         return syncAttempts === 1
           ? HttpResponse.json({ error: 'Plaid is slow', code: 'PLAID_ERROR' }, { status: 502 })
           : HttpResponse.json({ data: {} })
       }),
-      http.post(`${API}/plaid/items/item-1/sync-transactions`, () =>
-        HttpResponse.json({ data: {} }),
-      ),
     )
     renderPage(<AccountsAddPage />)
     fireEvent.click(screen.getByRole('button', { name: /connect a bank/i }))
 
-    expect(await screen.findByText(/bank connected, but the import didn’t finish/i)).toBeTruthy()
+    expect(await screen.findByText(/connected, but the import didn’t finish/i)).toBeTruthy()
     expect(screen.getByRole('link', { name: /go to accounts/i })).toBeTruthy()
 
     fireEvent.click(screen.getByRole('button', { name: /retry import/i }))

@@ -12,8 +12,7 @@ import {
   listItems,
   listSyncErrors,
   retrySyncError,
-  syncAccounts,
-  syncTransactions,
+  syncItem,
 } from '../api/plaid'
 import { getHealth } from '../api/health'
 import { useHashAnchor } from '../hooks/useHashAnchor'
@@ -892,14 +891,11 @@ function LinkedInstitutionsSection() {
     void refresh()
   }, [refresh])
 
-  // Re-sync mirrors the initial connect flow (sync-accounts → sync-transactions)
-  // so a user can pull fresh data on demand, not only at link time (#311).
   const onSync = async (item: PlaidItem) => {
     setSyncing(item.plaid_item_id)
     setError(null)
     try {
-      await syncAccounts(item.plaid_item_id)
-      await syncTransactions(item.plaid_item_id)
+      await syncItem(item.plaid_item_id)
       await refresh()
     } catch (e) {
       setError(errMsg(e))
@@ -934,8 +930,7 @@ function LinkedInstitutionsSection() {
     setReconnectToken(null)
     if (!itemID) return
     setSyncing(itemID)
-    syncAccounts(itemID)
-      .then(() => syncTransactions(itemID))
+    syncItem(itemID)
       .then(() => refresh())
       .catch((e: unknown) => setError(errMsg(e)))
       .finally(() => setSyncing(null))
@@ -963,7 +958,7 @@ function LinkedInstitutionsSection() {
     setReconnectError(null)
     setReconnectItemID(item.plaid_item_id)
     try {
-      const t = await createLinkToken(item.plaid_item_id)
+      const t = await createLinkToken({ plaid_item_id: item.plaid_item_id })
       // OAuth banks resume on /plaid/oauth-return after a full-page
       // redirect (#502) — stash what that page needs to finish re-auth.
       savePendingLink({

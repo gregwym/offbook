@@ -10,14 +10,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// SyncScheduler runs the daily background sync (#363, extended by #369). A
-// Tailscale-private host (ADR-0016) can't receive Plaid webhooks, so
-// freshness comes from polling: once a day, every active plaid_item across
-// every user gets an accounts + transactions pass, plus a holdings pass for
-// items with at least one local investment-type account. See
-// docs/ADR/0021-plaid-polling-sync.md for the polling-not-webhooks
-// rationale, cadence, and jitter design, and its #369 addendum for the
-// balance/holdings extension.
+// SyncScheduler polls active Items for accounts and each enabled data product.
 type SyncScheduler struct {
 	svc      *Service
 	itemRepo repository.PlaidItemRepository
@@ -59,14 +52,7 @@ func (s *SyncScheduler) WithPause(d time.Duration) *SyncScheduler {
 	return s
 }
 
-// SyncScheduleResult summarizes one scheduled pass across every active item.
-// Synced/Skipped/Failed track the transactions pass (unchanged since #363) —
-// that is the pass that owns the item's last_sync_status lifecycle.
-// AccountsFailed/HoldingsFailed are separate, non-fatal-to-the-item counters
-// for the #369 balance/holdings extension: an accounts or holdings fetch
-// failure is logged and counted but never blocks the transactions pass for
-// the same item, since balance/holdings freshness is secondary to
-// transaction freshness.
+// SyncScheduleResult summarizes one scheduled pass across active Items.
 type SyncScheduleResult struct {
 	Synced         int
 	Skipped        int
@@ -118,43 +104,32 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 			continue
 		}
 
-		// Refresh balances first (#369) so the cash reconciliation inside
-		// SyncTransactions below (reconcileItemCashPositions) compares the
-		// transaction fold against *today's* reported balance, not
-		// whatever positions.quantity happened to hold from the last manual
-		// resync. A failure here is logged and counted separately — it
-		// never blocks the transactions pass, which owns the item's
-		// last_sync_status lifecycle (TryStartSync's CAS already flipped the
-		// item to 'syncing'; only SyncTransactions resolves it back to
-		// ok/error/reauth_required, success or failure).
-		if _, err := s.svc.SyncAccounts(ctx, item.UserID, item.PlaidItemID); err != nil {
+		accounts, err := s.svc.SyncAccounts(ctx, item.UserID, item.PlaidItemID)
+		if err != nil {
 			s.logf("plaid sync scheduler: item %s (user %d): sync-accounts: %v", item.PlaidItemID, item.UserID, err)
 			res.AccountsFailed++
-		}
-
-		result, err := s.svc.SyncTransactions(ctx, item.UserID, item.PlaidItemID)
-		if err != nil {
-			s.logf("plaid sync scheduler: item %s (user %d): %v", item.PlaidItemID, item.UserID, err)
 			res.Failed++
 			continue
 		}
-		res.Synced++
+
+		legacyHoldings := len(accounts.Products) == 0 && s.itemHasHoldings(ctx, item)
+		result, transactionsErr, holdingsErr := s.svc.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings)
+		if transactionsErr != nil {
+			s.logf("plaid sync scheduler: item %s (user %d): sync-transactions: %v", item.PlaidItemID, item.UserID, transactionsErr)
+		}
+		if holdingsErr != nil {
+			s.logf("plaid sync scheduler: item %s (user %d): sync-holdings: %v", item.PlaidItemID, item.UserID, holdingsErr)
+			res.HoldingsFailed++
+		}
 		if result.Inserted > 0 || result.Modified > 0 || result.Removed > 0 || result.Failed > 0 {
 			s.logf("plaid sync scheduler: item %s (user %d): %d inserted, %d modified, %d removed, %d failed",
 				item.PlaidItemID, item.UserID, result.Inserted, result.Modified, result.Removed, result.Failed)
 		}
-
-		// Holdings only for items with a local investment-type account —
-		// Plaid's /investments/holdings/get errors for items whose Link
-		// session never requested the investments product, so skip rather
-		// than retry-storm a doomed call for every checking/savings item,
-		// every day.
-		if s.itemHasHoldings(ctx, item) {
-			if _, err := s.svc.SyncHoldings(ctx, item.UserID, item.PlaidItemID); err != nil {
-				s.logf("plaid sync scheduler: item %s (user %d): sync-holdings: %v", item.PlaidItemID, item.UserID, err)
-				res.HoldingsFailed++
-			}
+		if transactionsErr != nil || holdingsErr != nil {
+			res.Failed++
+			continue
 		}
+		res.Synced++
 	}
 	return res
 }
@@ -169,7 +144,7 @@ func (s *SyncScheduler) itemHasHoldings(ctx context.Context, item model.PlaidIte
 		return false
 	}
 	for _, a := range accounts {
-		if hasHoldings(a.AccountType) {
+		if model.IsPortfolioAccountType(a.AccountType) {
 			return true
 		}
 	}

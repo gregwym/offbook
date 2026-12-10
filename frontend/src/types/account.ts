@@ -32,6 +32,7 @@ export type Account = {
   // price, so balance is a partial sum — never treat it as the full value.
   balance: string
   balance_complete: boolean
+  holdings_pending?: boolean
   // unpriced_assets names each holding behind balance_complete=false (#530)
   // so the UI can say which one needs a price. [] when complete.
   unpriced_assets?: UnpricedAsset[]

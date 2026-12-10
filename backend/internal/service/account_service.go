@@ -450,7 +450,9 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 			return fmt.Errorf("value account %d: %w", r.ID, err)
 		}
 		r.Balance = val.Value
-		r.BalanceComplete = val.Complete()
+		r.HoldingsPending = len(byAccount[r.ID]) == 0 && model.IsPortfolioAccountType(r.AccountType) &&
+			r.LastSyncStatus != nil && *r.LastSyncStatus != "ok"
+		r.BalanceComplete = val.Complete() && !r.HoldingsPending
 		r.UnpricedAssets, err = s.unpricedAssets(ctx, val.Unpriced, assets)
 		if err != nil {
 			return fmt.Errorf("name unpriced assets for account %d: %w", r.ID, err)

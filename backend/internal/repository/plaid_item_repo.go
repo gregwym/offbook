@@ -25,10 +25,11 @@ type PlaidItemRepository interface {
 	// 'ok' and clears last_sync_error — the cursor only advances on a
 	// successful drain.
 	UpdateCursor(ctx context.Context, userID, id int64, cursor string, lastSyncedAt time.Time) error
+	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
 	// start of a sync ('syncing') and on failure ('error' with the message).
-	// Success is recorded by UpdateCursor inside the same DB transaction as
-	// the rest of the sync, so there's no separate UpdateSyncStatus('ok').
+	// Success is recorded alongside the ledger changes by UpdateCursor or
+	// MarkHoldingsSynced.
 	UpdateSyncStatus(ctx context.Context, userID, id int64, status string, syncError *string) error
 	SoftDelete(ctx context.Context, userID, id int64) error
 	// ListAllActive returns every non-deleted, status='active' plaid_item
@@ -127,6 +128,24 @@ func (r *plaidItemRepo) UpdateCursor(ctx context.Context, userID, id int64, curs
 		Where("user_id = ? AND id = ?", userID, id).
 		Updates(map[string]any{
 			"cursor":           cursor,
+			"last_synced_at":   lastSyncedAt,
+			"last_sync_status": "ok",
+			"last_sync_error":  nil,
+		})
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *plaidItemRepo) MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error {
+	res := r.db.WithContext(ctx).
+		Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		Updates(map[string]any{
 			"last_synced_at":   lastSyncedAt,
 			"last_sync_status": "ok",
 			"last_sync_error":  nil,

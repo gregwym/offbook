@@ -46,6 +46,16 @@ describe('AccountsPage smoke', () => {
     expect(screen.queryByText('Checking added.')).toBeNull()
   })
 
+  it('offers the connection settings when the first brokerage holdings are missing', async () => {
+    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
+      data: [{ ...fx.account1, name: 'Brokerage', account_type: 'investment', balance: '0', balance_complete: false, holdings_pending: true }], total: 1,
+    })))
+    renderPage(<AccountsPage />)
+    const row = (await screen.findByText('Holdings unavailable.')).closest('tr')!
+    expect(within(row).getByRole('link', { name: 'Check connection' })).toHaveAttribute('href', '/settings#linked-institutions')
+    expect(within(row).queryByRole('button', { name: 'Set price' })).toBeNull()
+  })
+
   it('shows plain type labels instead of wire enums', async () => {
     renderPage(<AccountsPage />)
     expect((await screen.findAllByText('Checking')).length).toBeGreaterThan(0)

@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { CheckCircle2, LineChart, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
 import { accountTransactionsHref, canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { listItems } from '../api/plaid'
+import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountBalance } from '../components/AccountBalance'
@@ -289,8 +290,14 @@ export function AccountsPage() {
                 <td className="hidden px-4 py-2 align-top text-gray-700 md:table-cell">{accountTypeLabel(a.account_type)}</td>
                 {showLastFour && <td className="hidden px-4 py-2 align-top text-gray-700 md:table-cell">{a.last_four ?? '—'}</td>}
                 <td className="px-4 py-2 text-right align-top">
-                  <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency} />
-                  {!a.balance_complete && (
+                  {a.holdings_pending ? (
+                    <div className="text-sm text-amber-700">
+                      Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
+                    </div>
+                  ) : (
+                    <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency} />
+                  )}
+                  {!a.balance_complete && !a.holdings_pending && (
                     <>
                       <PartialBadge />
                       {(a.unpriced_assets ?? []).length === 0 && (

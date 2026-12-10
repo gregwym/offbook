@@ -3,21 +3,14 @@ import type {
   ExchangeResponse,
   LinkTokenResponse,
   PlaidItem,
+  PlaidLinkProduct,
   PlaidSyncError,
-  SyncAccountsResponse,
-  SyncTransactionsResponse,
 } from '../types/plaid'
 
-// createLinkToken issues a one-shot link_token for Plaid Link. Tokens are
-// safe to discard after one open() call; the page re-fetches on retry.
-// Passing plaidItemID switches the token to Plaid Link "update mode" against
-// that existing item — the #364 reconnect flow — instead of creating a new
-// Item.
-export async function createLinkToken(plaidItemID?: string): Promise<LinkTokenResponse> {
-  const res = await apiClient.post<ApiItem<LinkTokenResponse>>(
-    '/plaid/link/token',
-    plaidItemID ? { plaid_item_id: plaidItemID } : undefined,
-  )
+export async function createLinkToken(
+  request: { product: PlaidLinkProduct } | { plaid_item_id: string },
+): Promise<LinkTokenResponse> {
+  const res = await apiClient.post<ApiItem<LinkTokenResponse>>('/plaid/link/token', request)
   return res.data.data
 }
 
@@ -31,18 +24,8 @@ export async function exchangePublicToken(publicToken: string): Promise<Exchange
   return res.data.data
 }
 
-export async function syncAccounts(itemID: string): Promise<SyncAccountsResponse> {
-  const res = await apiClient.post<ApiItem<SyncAccountsResponse>>(
-    `/plaid/items/${encodeURIComponent(itemID)}/sync-accounts`,
-  )
-  return res.data.data
-}
-
-export async function syncTransactions(itemID: string): Promise<SyncTransactionsResponse> {
-  const res = await apiClient.post<ApiItem<SyncTransactionsResponse>>(
-    `/plaid/items/${encodeURIComponent(itemID)}/sync-transactions`,
-  )
-  return res.data.data
+export async function syncItem(itemID: string): Promise<void> {
+  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`)
 }
 
 export async function listItems(): Promise<{ items: PlaidItem[]; total: number }> {

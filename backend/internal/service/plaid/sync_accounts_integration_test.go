@@ -135,6 +135,7 @@ func fakeAccountsServer(t *testing.T) *httptest.Server {
 			},
 			"item": map[string]any{
 				"item_id":          "item-fake-sync-1",
+				"products":         []string{"transactions", "identity"},
 				"institution_id":   "ins_109508",
 				"institution_name": "First Platypus Bank",
 			},

@@ -54,7 +54,3 @@ func IsLiabilityAccountType(accountType string) bool {
 		return false
 	}
 }
-
-func hasHoldings(accountType string) bool {
-	return accountType == "investment" || accountType == "crypto"
-}

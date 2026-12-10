@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -33,6 +34,7 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.POST("/plaid/link/exchange", h.ExchangePublicToken)
 	g.GET("/plaid/items", h.ListItems)
 	g.DELETE("/plaid/items/:item_id", h.DisconnectItem)
+	g.POST("/plaid/items/:item_id/sync", h.SyncItem)
 	g.POST("/plaid/items/:item_id/sync-accounts", h.SyncAccounts)
 	g.POST("/plaid/items/:item_id/sync-transactions", h.SyncTransactions)
 	g.POST("/plaid/items/:item_id/sync-investment-transactions", h.SyncInvestmentTransactions)
@@ -47,16 +49,22 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 // normal (new-Item) link_token. Setting plaid_item_id switches to update
 // mode against that existing item (#364 re-auth flow).
 type createLinkTokenRequest struct {
-	PlaidItemID string `json:"plaid_item_id,omitempty"`
+	PlaidItemID string               `json:"plaid_item_id,omitempty"`
+	Product     plaidsvc.LinkProduct `json:"product,omitempty"`
 }
 
 func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 	userID := auth.MustUserID(c.Request.Context())
 
 	var req createLinkTokenRequest
-	// Body is optional (see struct comment) — an empty/absent body is not
-	// an error, so bind failures are deliberately swallowed here.
-	_ = c.ShouldBindJSON(&req)
+	if err := c.ShouldBindJSON(&req); err != nil && !errors.Is(err, io.EOF) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Link request.", "code": "INVALID_REQUEST"})
+		return
+	}
+	if req.PlaidItemID != "" && req.Product != "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Select an existing Item or a product for a new connection.", "code": "INVALID_REQUEST"})
+		return
+	}
 
 	var (
 		tok plaidsvc.LinkToken
@@ -65,7 +73,11 @@ func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 	if req.PlaidItemID != "" {
 		tok, err = h.svc.CreateUpdateLinkToken(c.Request.Context(), userID, req.PlaidItemID)
 	} else {
-		tok, err = h.svc.CreateLinkToken(c.Request.Context(), userID)
+		tok, err = h.svc.CreateLinkToken(c.Request.Context(), userID, req.Product)
+	}
+	if errors.Is(err, plaidsvc.ErrInvalidLinkProduct) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
+		return
 	}
 	if err != nil {
 		h.writeError(c, err)
@@ -129,9 +141,18 @@ func (h *PlaidHandler) ExchangePublicToken(c *gin.Context) {
 	})
 }
 
+func (h *PlaidHandler) SyncItem(c *gin.Context) {
+	userID := auth.MustUserID(c.Request.Context())
+	if err := h.svc.SyncItem(c.Request.Context(), userID, c.Param("item_id")); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 // SyncAccounts pulls /accounts/get (+ best-effort /identity/get) for the
 // given item and upserts matching accounts rows. Response is intentionally
-// narrow: {created, updated} counts, no account details, no PII.
+// narrow: counts and enabled sync products, without account details.
 func (h *PlaidHandler) SyncAccounts(c *gin.Context) {
 	plaidItemID := c.Param("item_id")
 	if plaidItemID == "" {
@@ -144,12 +165,7 @@ func (h *PlaidHandler) SyncAccounts(c *gin.Context) {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"data": gin.H{
-			"created": result.Created,
-			"updated": result.Updated,
-		},
-	})
+	c.JSON(http.StatusOK, gin.H{"data": result})
 }
 
 // SyncTransactions runs /transactions/sync for the given item, persisting

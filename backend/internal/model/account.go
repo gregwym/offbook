@@ -31,4 +31,8 @@ type Account struct {
 	DeletedAt           gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
+func IsPortfolioAccountType(accountType string) bool {
+	return accountType == "investment" || accountType == "crypto"
+}
+
 func (Account) TableName() string { return "accounts" }
