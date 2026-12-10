@@ -11,6 +11,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func d(s string) decimal.Decimal { return decimal.RequireFromString(s) }
@@ -60,12 +61,12 @@ func TestTransactionService_ReplaceSplits(t *testing.T) {
 			t.Fatalf("splits=%d amount=%s", len(got.Splits), got.Amount)
 		}
 		from, to := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-		spent, err := repository.NewBudgetRepository(g).SpendByCategoryInRange(ctx, userID, []int64{a, b}, from, to)
+		spent, err := repository.NewBudgetRepository(g).SpendByCategoryInRange(ctx, userID, testutil.LookupUSDAssetID(t, g), []int64{a, b}, from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !spent[a].Equal(d("60.05")) || !spent[b].Equal(d("40.05")) {
-			t.Fatalf("budget spend a=%s b=%s", spent[a], spent[b])
+		if !spent[a].Amount.Equal(d("60.05")) || !spent[b].Amount.Equal(d("40.05")) {
+			t.Fatalf("budget spend a=%s b=%s", spent[a].Amount, spent[b].Amount)
 		}
 		items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, userID, from, to)
 		if err != nil {
@@ -142,11 +143,11 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 	txRepo := repository.NewTransactionRepository(g)
 	from, to := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	spend := func() (sa, sb decimal.Decimal) {
-		spent, err := repository.NewBudgetRepository(g).SpendByCategoryInRange(ctx, userID, []int64{a, b}, from, to)
+		spent, err := repository.NewBudgetRepository(g).SpendByCategoryInRange(ctx, userID, testutil.LookupUSDAssetID(t, g), []int64{a, b}, from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return spent[a], spent[b]
+		return spent[a].Amount, spent[b].Amount
 	}
 	revise := func(amount string) {
 		cur, err := svc.Get(ctx, userID, tx.ID)

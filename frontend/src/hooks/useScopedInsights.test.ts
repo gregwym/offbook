@@ -104,6 +104,8 @@ describe('useScopedInsights (personal scope)', () => {
         category_id: fx.budget1.category_id,
         category_name: fx.categoryGroceries.name,
         period: fx.budget1.period,
+        currency: fx.budgetSpend1.currency,
+        spending_complete: fx.budgetSpend1.spending_complete,
         limit: fx.budgetSpend1.limit,
         carryover: fx.budgetSpend1.carryover,
         available: fx.budgetSpend1.available,

@@ -106,6 +106,8 @@ export const budget1: Budget = {
 export const budgets: Budget[] = [budget1]
 
 export const budgetSummary1: BudgetMonthSummary = {
+  currency: 'USD',
+  spending_complete: true,
   month: '2026-07',
   period_start: '2026-07-01T00:00:00Z',
   period_end: '2026-08-01T00:00:00Z',
@@ -124,6 +126,8 @@ export const budgetSummary1: BudgetMonthSummary = {
 }
 
 export const budgetSpend1: BudgetSpend = {
+  currency: 'USD',
+  spending_complete: true,
   budget_id: 1,
   category_id: 1,
   category_ids: [1],
@@ -209,6 +213,7 @@ export const assetUSD: Asset = {
 export const assets: Asset[] = [assetUSD]
 
 export const dashboardSummary: DashboardSummary = {
+  flow_complete: true,
   period: { key: 'current_month', from: '2026-07-01', to: '2026-07-31' },
   net_worth: '10000.000000000000000000',
   net_worth_complete: true,
@@ -217,7 +222,7 @@ export const dashboardSummary: DashboardSummary = {
   account_count: 1,
   transaction_count: 1,
   // Signed ledger sums, as the real endpoint returns (outflows negative).
-  by_category: [{ category_id: 1, name: 'Groceries', amount: '-120.000000000000000000' }],
+  by_category: [{ complete: true, category_id: 1, name: 'Groceries', amount: '-120.000000000000000000' }],
 }
 
 // /dashboard/spend-by-category: positive spend, negative = net refund.
@@ -253,6 +258,7 @@ export const topMerchants: MerchantSpendItem[] = [
 
 export const cashFlow: CashFlowMonth[] = [
   {
+    complete: true,
     month: '2026-07-01',
     inflow: '5000.000000000000000000',
     outflow: '3000.000000000000000000',
@@ -301,6 +307,7 @@ export const membersListing: MembersListing = {
 }
 
 export const householdDashboard: HouseholdDashboard = {
+  flow_complete: true,
   period: { key: 'current_month', from: '2026-07-01', to: '2026-07-31' },
   net_worth: '20000.000000000000000000',
   net_worth_currency: 'USD',

@@ -20,6 +20,8 @@ export type Budget = {
 }
 
 export type BudgetSpend = {
+  currency: string
+  spending_complete: boolean
   budget_id: number
   category_id: number
   // Every category this budget counts (#596): its own, then its
@@ -42,6 +44,8 @@ export type BudgetSpend = {
 // figure for the month; unbudgeted breaks not_in_budget down by category
 // (null = uncategorized) and sums to it.
 export type BudgetMonthSummary = {
+  currency: string
+  spending_complete: boolean
   month: string
   period_start: string
   period_end: string

@@ -11,12 +11,14 @@ export type HouseholdPeriod = {
 }
 
 export type CategorySpendingItem = {
+  complete: boolean
   category_id: number | null
   name: string
   amount: string // decimal string (NUMERIC(30,18))
 }
 
 export type HouseholdMemberContribution = {
+  flow_complete: boolean
   user_id: number
   role: 'owner' | 'contributor' | 'view_only'
   net_worth_contribution: string
@@ -26,6 +28,8 @@ export type HouseholdMemberContribution = {
 
 // BudgetPaceItem mirrors service/household.BudgetPaceItem.
 export type BudgetPaceItem = {
+  currency: string
+  spending_complete: boolean
   budget_id: number
   category_id: number
   category_name: string // '' if the category is gone (#615)
@@ -49,6 +53,7 @@ export type GoalProgressItem = {
 }
 
 export type HouseholdDashboard = {
+  flow_complete: boolean
   period: HouseholdPeriod
   net_worth: string
   net_worth_currency: string
@@ -135,6 +140,7 @@ export type HouseholdMerchantSpendItem = {
 
 // HouseholdCashFlowMonth mirrors service/household.CashFlowMonth (#367).
 export type HouseholdCashFlowMonth = {
+  complete: boolean
   month: string
   inflow: string
   outflow: string

@@ -40,6 +40,7 @@ import type { UnpricedAsset } from '../types/account'
 import { SCOPE_HOUSEHOLD } from '../types/scope'
 
 export type InsightsCategoryRow = {
+  complete: boolean
   category_id: number | null
   name: string
   amount: string
@@ -64,6 +65,8 @@ export type InsightsAllocationRow = {
 }
 
 export type InsightsBudgetRow = {
+  currency: string
+  spending_complete: boolean
   id: number
   category_id: number
   category_name: string
@@ -140,6 +143,7 @@ export type InsightsMerchantRow = {
 
 // InsightsCashFlowMonth is one month of the income-vs-spending trend (#367).
 export type InsightsCashFlowMonth = {
+  complete: boolean
   month: string
   inflow: string
   outflow: string
@@ -346,6 +350,8 @@ async function loadPersonal(trendMonths = 12): Promise<InsightsData> {
       category_name: categoryName.get(b.category_id) ?? '—',
       period: b.period,
       limit: r.value.limit,
+      spending_complete: r.value.spending_complete,
+      currency: r.value.currency,
       carryover: r.value.carryover,
       available: r.value.available,
       spent: r.value.spent,
@@ -429,6 +435,8 @@ async function loadHousehold(trendMonths = 12): Promise<InsightsData> {
     category_name: p.category_name || `Category #${p.category_id}`,
     period: p.period,
     limit: p.budget,
+    spending_complete: p.spending_complete,
+    currency: p.currency,
     carryover: p.carryover,
     available: p.available,
     spent: p.spent,

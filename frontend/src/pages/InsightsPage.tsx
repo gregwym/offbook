@@ -40,6 +40,7 @@ import {
   YAxis,
 } from 'recharts'
 import { refreshPrices } from '../api/prices'
+import { PartialSpendingNote } from '../components/PartialSpendingNote'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountBalance } from '../components/AccountBalance'
 import { DateDisplay } from '../components/DateDisplay'
@@ -615,7 +616,7 @@ function SpendingBand({ data }: { data: InsightsData }) {
     ? past.state === 'ready' ? past.cashFlow : null
     : data.cash_flow.find((m) => m.month.slice(0, 7) === currentMonth()) ?? null
   // A month with nothing in or out leaves the "No spending" line alone.
-  const hasTotals = totals != null && (num(totals.inflow) !== 0 || num(totals.outflow) !== 0)
+  const hasTotals = totals != null && (totals.complete === false || num(totals.inflow) !== 0 || num(totals.outflow) !== 0)
   const busy = month != null && past.state === 'loading'
   const failed = month != null && past.state === 'error'
   const when = month ? `in ${monthLabel(month)}` : 'in this period yet'
@@ -642,9 +643,11 @@ function SpendingBand({ data }: { data: InsightsData }) {
         </div>
       ) : (
         <>
+          {(totals?.complete === false || rows.some((r) => r.complete === false)) && <PartialSpendingNote />}
           {hasTotals && (
             <MonthTotals
-              totals={totals!}
+              totals={totals}
+              currency={data.net_worth_currency}
               label={monthLabel(month ?? currentMonth())}
               spendingHref={drill ? spendingHref({ start: period.from, end: period.to }) : undefined}
             />
@@ -679,7 +682,7 @@ function SpendingBand({ data }: { data: InsightsData }) {
                       />
                     </div>
                     <span className="min-w-28 shrink-0 text-right text-gray-700">
-                      <AmountDisplay amount={r.amount} />
+                      <AmountDisplay amount={r.amount} currency={data.net_worth_currency} />
                       {isNetRefund && (
                         <span className="block text-xs text-gray-400">net refund</span>
                       )}
@@ -694,6 +697,7 @@ function SpendingBand({ data }: { data: InsightsData }) {
 
       <div className="mt-5 grid grid-cols-1 gap-5 border-t border-gray-100 pt-4 lg:grid-cols-3">
         <CashFlowTrend
+          currency={data.net_worth_currency}
           months={month ? (past.state === 'ready' ? past.cashFlowSeries : []) : data.cash_flow}
           selected={month ?? currentMonth()}
           empty={busy ? 'Loading…' : failed ? 'Not loaded.' : undefined}
@@ -721,9 +725,11 @@ function SpendingBand({ data }: { data: InsightsData }) {
 // equals their sum, and it drills into exactly those rows.
 function MonthTotals({
   totals,
+  currency,
   label,
   spendingHref,
 }: {
+  currency?: string
   totals: InsightsData['cash_flow'][number]
   label: string
   // Personal only: household spending is an aggregate with no row list.
@@ -739,7 +745,7 @@ function MonthTotals({
       <div className={cell}>
         <dt className={term}>Income</dt>
         <dd className="text-base font-medium text-gray-900 sm:mt-0.5">
-          <AmountDisplay amount={totals.inflow} />
+          <AmountDisplay amount={totals.inflow} currency={currency} />
         </dd>
       </div>
       <div className={cell}>
@@ -751,11 +757,11 @@ function MonthTotals({
               title={`See the transactions behind ${label} spending`}
               className="text-indigo-700 hover:text-indigo-900 hover:underline"
             >
-              <AmountDisplay amount={totals.outflow} />
+              <AmountDisplay amount={totals.outflow} currency={currency} />
             </Link>
           ) : (
             <span className="text-gray-900">
-              <AmountDisplay amount={totals.outflow} />
+              <AmountDisplay amount={totals.outflow} currency={currency} />
             </span>
           )}
         </dd>
@@ -763,7 +769,7 @@ function MonthTotals({
       <div className={cell}>
         <dt className={term}>Net</dt>
         <dd className="text-right text-base font-medium sm:mt-0.5 sm:text-left">
-          <AmountDisplay amount={totals.net} signed />
+          <AmountDisplay amount={totals.net} currency={currency} signed />
           <span className="block text-xs font-normal text-gray-500">
             {overspent ? 'Spent more than came in' : 'Kept after spending'}
           </span>
@@ -860,9 +866,11 @@ function cadenceLabel(cadence: InsightsData['recurring'][number]['cadence']): st
 // string through AmountDisplay.
 function CashFlowTrend({
   months: allMonths,
+  currency,
   selected,
   empty = 'Not enough history yet.',
 }: {
+  currency?: string
   months: InsightsData['cash_flow']
   // YYYY-MM the rest of the band is showing.
   selected: string
@@ -871,7 +879,7 @@ function CashFlowTrend({
   // The window starts at the book's first month with income or spending
   // (#692): earlier months are before the user had any data, not months of
   // zero, so they're neither drawn nor listed as 0.00 — like net worth (#618).
-  const first = allMonths.findIndex((m) => num(m.inflow) !== 0 || num(m.outflow) !== 0)
+  const first = allMonths.findIndex((m) => m.complete === false || num(m.inflow) !== 0 || num(m.outflow) !== 0)
   const months = first < 0 ? [] : allMonths.slice(first)
   const hasHistory = months.length > 0
   const trimmed = hasHistory && months.length < allMonths.length
@@ -947,8 +955,8 @@ function CashFlowTrend({
                   aria-current={on ? 'date' : undefined}
                   className={`flex items-baseline justify-between gap-1 ${on ? 'font-semibold text-gray-900' : 'text-gray-500'}`}
                 >
-                  <span>{ticks[i].month}</span>
-                  <AmountDisplay amount={m.net} signed={on} />
+                  <span>{ticks[i].month}{m.complete === false && " · partial"}</span>
+                  <AmountDisplay amount={m.net} currency={currency} signed={on} />
                 </li>
               )
             })}
@@ -963,10 +971,10 @@ function CashFlowTrend({
             <tbody>
               {months.map((m) => (
                 <tr key={m.month}>
-                  <th scope="row">{monthLabel(m.month.slice(0, 7))}</th>
-                  <td><AmountDisplay amount={m.inflow} /></td>
-                  <td><AmountDisplay amount={m.outflow} /></td>
-                  <td><AmountDisplay amount={m.net} /></td>
+                  <th scope="row">{monthLabel(m.month.slice(0, 7))}{m.complete === false && " · partial"}</th>
+                  <td><AmountDisplay amount={m.inflow} currency={currency} /></td>
+                  <td><AmountDisplay amount={m.outflow} currency={currency} /></td>
+                  <td><AmountDisplay amount={m.net} currency={currency} /></td>
                 </tr>
               ))}
             </tbody>
@@ -1182,12 +1190,13 @@ function BudgetsGoalsBand({ data }: { data: InsightsData }) {
                       )}
                     </span>
                     <span className={['shrink-0 text-right', over ? 'text-red-700' : 'text-gray-700'].join(' ')}>
-                      <AmountDisplay amount={b.spent} /> / <AmountDisplay amount={b.available} />
+                      <AmountDisplay amount={b.spent} currency={b.currency} /> / <AmountDisplay amount={b.available} currency={b.currency} />
                     </span>
                   </div>
+                  {b.spending_complete === false && <PartialSpendingNote />}
                   {carried && (
                     <div className="mt-0.5 text-right text-xs text-emerald-700">
-                      includes <AmountDisplay amount={b.carryover} /> rolled over
+                      includes <AmountDisplay amount={b.carryover} currency={b.currency} /> rolled over
                     </div>
                   )}
                   <div className="mt-1 h-2 rounded bg-gray-100">

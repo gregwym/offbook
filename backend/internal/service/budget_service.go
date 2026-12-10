@@ -62,8 +62,10 @@ type UpdateBudgetInput struct {
 // transactions. Spent is a positive decimal (the codebase's sign convention
 // stores outflows as negative amounts; we flip the sign at the boundary).
 type BudgetSpend struct {
-	BudgetID   int64 `json:"budget_id"`
-	CategoryID int64 `json:"category_id"`
+	Currency         string `json:"currency"`
+	SpendingComplete bool   `json:"spending_complete"`
+	BudgetID         int64  `json:"budget_id"`
+	CategoryID       int64  `json:"category_id"`
 	// CategoryIDs is every category whose spending this budget counts: its
 	// own, then its subcategories without a budget of their own (#596).
 	CategoryIDs []int64         `json:"category_ids"`
@@ -259,7 +261,11 @@ func (s *BudgetService) SpendOn(ctx context.Context, userID, id int64, on time.T
 	if err != nil {
 		return nil, err
 	}
-	return s.spendView(ctx, userID, b, covers[b.ID], on)
+	quote, err := s.repo.BudgetQuote(ctx, userID, on)
+	if err != nil {
+		return nil, err
+	}
+	return s.spendView(ctx, userID, b, covers[b.ID], on, quote)
 }
 
 // coverage maps each budget's id to the categories whose spending it counts
@@ -293,9 +299,9 @@ func (s *BudgetService) coverage(ctx context.Context, userID int64, budgets []mo
 
 // spendView is SpendOn for a budget already resolved through an owner-scoped
 // read; cats is its coverage.
-func (s *BudgetService) spendView(ctx context.Context, userID int64, b *model.Budget, cats []int64, on time.Time) (*BudgetSpend, error) {
+func (s *BudgetService) spendView(ctx context.Context, userID int64, b *model.Budget, cats []int64, on time.Time, quote repository.BudgetQuote) (*BudgetSpend, error) {
 	from, to := budgetPeriodWindow(b.Period, on)
-	spent, err := s.repo.CurrentPeriodSpend(ctx, userID, cats, from, to)
+	spent, err := s.repo.CurrentPeriodSpend(ctx, userID, quote.AssetID, cats, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("compute spend: %w", err)
 	}
@@ -303,31 +309,34 @@ func (s *BudgetService) spendView(ctx context.Context, userID int64, b *model.Bu
 	if err != nil {
 		return nil, err
 	}
-	limit := limits.at(from)
-	carry, err := s.carryoverWith(ctx, userID, b, cats, limits, from)
+	limit := limits.at(from).Mul(quote.USDRate)
+	carry, err := s.carryoverWith(ctx, userID, quote.USDAssetID, b, cats, limits, from)
 	if err != nil {
 		return nil, err
 	}
-	available := limit.Add(carry)
-	remaining := available.Sub(spent)
+	carry.Amount = carry.Amount.Mul(quote.USDRate)
+	available := limit.Add(carry.Amount)
+	remaining := available.Sub(spent.Amount)
 	pct := 0.0
 	if available.IsPositive() {
-		p, _ := spent.Div(available).Float64()
+		p, _ := spent.Amount.Div(available).Float64()
 		pct = p
 	}
 	return &BudgetSpend{
-		BudgetID:    b.ID,
-		CategoryID:  b.CategoryID,
-		CategoryIDs: cats,
-		Period:      b.Period,
-		PeriodStart: from,
-		PeriodEnd:   to,
-		Limit:       limit,
-		Carryover:   carry,
-		Available:   available,
-		Spent:       spent,
-		Remaining:   remaining,
-		Pct:         pct,
+		BudgetID:         b.ID,
+		CategoryID:       b.CategoryID,
+		CategoryIDs:      cats,
+		Period:           b.Period,
+		PeriodStart:      from,
+		PeriodEnd:        to,
+		Limit:            limit,
+		Carryover:        carry.Amount,
+		Available:        available,
+		Spent:            spent.Amount,
+		Currency:         quote.Symbol,
+		SpendingComplete: !spent.MissingRate && !carry.MissingRate,
+		Remaining:        remaining,
+		Pct:              pct,
 	}, nil
 }
 
@@ -337,10 +346,12 @@ func (s *BudgetService) spendView(ctx context.Context, userID int64, b *model.Bu
 // spending figure for the month, by construction. Only active monthly
 // budgets count: a weekly or annual period doesn't line up with a month.
 type BudgetMonthSummary struct {
-	Month       string    `json:"month"` // YYYY-MM
-	PeriodStart time.Time `json:"period_start"`
-	PeriodEnd   time.Time `json:"period_end"` // exclusive
-	BudgetCount int       `json:"budget_count"`
+	Currency         string    `json:"currency"`
+	SpendingComplete bool      `json:"spending_complete"`
+	Month            string    `json:"month"` // YYYY-MM
+	PeriodStart      time.Time `json:"period_start"`
+	PeriodEnd        time.Time `json:"period_end"` // exclusive
+	BudgetCount      int       `json:"budget_count"`
 	// Budgeted is the sum of the limits in effect that month (#580);
 	// Carryover the rolled-over balance on top; Available their sum.
 	Budgeted       decimal.Decimal `json:"budgeted"`
@@ -377,7 +388,12 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 	if err != nil {
 		return nil, fmt.Errorf("list budgets: %w", err)
 	}
+	quote, err := s.repo.BudgetQuote(ctx, userID, on)
+	if err != nil {
+		return nil, err
+	}
 	out := &BudgetMonthSummary{
+		Currency: quote.Symbol, SpendingComplete: true,
 		Month: from.Format("2006-01"), PeriodStart: from, PeriodEnd: to,
 		Unbudgeted: []UnbudgetedSpend{},
 	}
@@ -391,11 +407,12 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 		if b.Period != BudgetPeriodMonthly || !b.IsActive {
 			continue
 		}
-		v, err := s.spendView(ctx, userID, b, covers[b.ID], on)
+		v, err := s.spendView(ctx, userID, b, covers[b.ID], on, quote)
 		if err != nil {
 			return nil, err
 		}
 		out.BudgetCount++
+		out.SpendingComplete = out.SpendingComplete && v.SpendingComplete
 		out.Budgeted = out.Budgeted.Add(v.Limit)
 		out.Carryover = out.Carryover.Add(v.Carryover)
 		out.SpentInBudgets = out.SpentInBudgets.Add(v.Spent)
@@ -406,17 +423,21 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 	out.Available = out.Budgeted.Add(out.Carryover)
 	out.Remaining = out.Available.Sub(out.SpentInBudgets)
 
-	spend, err := s.repo.SpendAllCategoriesInRange(ctx, userID, from, to)
+	spend, err := s.repo.SpendAllCategoriesInRange(ctx, userID, quote.AssetID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("month spending: %w", err)
 	}
 	for _, c := range spend {
-		out.TotalSpending = out.TotalSpending.Add(c.Spent)
+		out.SpendingComplete = out.SpendingComplete && c.Complete
+		if c.Amount.IsZero() && c.Complete {
+			continue
+		}
+		out.TotalSpending = out.TotalSpending.Add(c.Amount)
 		if c.CategoryID != nil && budgeted[*c.CategoryID] {
 			continue
 		}
-		out.NotInBudget = out.NotInBudget.Add(c.Spent)
-		out.Unbudgeted = append(out.Unbudgeted, UnbudgetedSpend{CategoryID: c.CategoryID, Spent: c.Spent})
+		out.NotInBudget = out.NotInBudget.Add(c.Amount)
+		out.Unbudgeted = append(out.Unbudgeted, UnbudgetedSpend{CategoryID: c.CategoryID, Spent: c.Amount})
 	}
 	return out, nil
 }
@@ -432,25 +453,25 @@ const maxRolloverPeriods = 36
 // (limit - spent) and the running balance never goes below zero, so an
 // overspent period does not penalize later ones. Each past period adds the
 // limit in effect for it (#580).
-func (s *BudgetService) carryover(ctx context.Context, userID int64, b *model.Budget, cats []int64, currentFrom time.Time) (decimal.Decimal, error) {
+func (s *BudgetService) carryover(ctx context.Context, userID, usdID int64, b *model.Budget, cats []int64, currentFrom time.Time) (repository.BudgetActual, error) {
 	if !b.Rollover {
-		return decimal.Zero, nil
+		return repository.BudgetActual{}, nil
 	}
 	limits, err := s.limits(ctx, b)
 	if err != nil {
-		return decimal.Zero, err
+		return repository.BudgetActual{}, err
 	}
-	return s.carryoverWith(ctx, userID, b, cats, limits, currentFrom)
+	return s.carryoverWith(ctx, userID, usdID, b, cats, limits, currentFrom)
 }
 
-func (s *BudgetService) carryoverWith(ctx context.Context, userID int64, b *model.Budget, cats []int64, limits budgetLimits, currentFrom time.Time) (decimal.Decimal, error) {
+func (s *BudgetService) carryoverWith(ctx context.Context, userID, usdID int64, b *model.Budget, cats []int64, limits budgetLimits, currentFrom time.Time) (repository.BudgetActual, error) {
 	if !b.Rollover {
-		return decimal.Zero, nil
+		return repository.BudgetActual{}, nil
 	}
 	start, _ := budgetPeriodWindow(b.Period, b.CreatedAt)
 	// Nothing had rolled yet in a period before the budget existed (#577).
 	if currentFrom.Before(start) {
-		return decimal.Zero, nil
+		return repository.BudgetActual{}, nil
 	}
 	// Walk back at most maxRolloverPeriods from the current period.
 	earliest := currentFrom
@@ -464,20 +485,22 @@ func (s *BudgetService) carryoverWith(ctx context.Context, userID int64, b *mode
 		carry = b.RolloverStart
 	}
 	if !earliest.Before(currentFrom) {
-		return carry, nil
+		return repository.BudgetActual{Amount: carry}, nil
 	}
 	unit := map[string]string{BudgetPeriodWeekly: "week", BudgetPeriodAnnual: "year"}[b.Period]
 	if unit == "" {
 		unit = "month"
 	}
-	spend, err := s.repo.SpendByPeriod(ctx, userID, cats, unit, earliest, currentFrom)
+	spend, err := s.repo.SpendByPeriod(ctx, userID, usdID, cats, unit, earliest, currentFrom)
 	if err != nil {
-		return decimal.Zero, fmt.Errorf("compute rollover: %w", err)
+		return repository.BudgetActual{}, fmt.Errorf("compute rollover: %w", err)
 	}
+	missing := false
 	for p := earliest; p.Before(currentFrom); p = nextPeriodStart(b.Period, p) {
-		carry = decimal.Max(decimal.Zero, carry.Add(limits.at(p)).Sub(spend[p]))
+		missing = missing || spend[p].MissingRate
+		carry = decimal.Max(decimal.Zero, carry.Add(limits.at(p)).Sub(spend[p].Amount))
 	}
-	return carry, nil
+	return repository.BudgetActual{Amount: carry, MissingRate: missing}, nil
 }
 
 // budgetLimits is a budget's limit history (#580), oldest first, plus its
@@ -560,14 +583,16 @@ const (
 // renders these as cards, color-coded by severity, linking back to the
 // budget on /budgets.
 type BudgetAlert struct {
-	BudgetID     int64               `json:"budget_id"`
-	CategoryID   int64               `json:"category_id"`
-	CategoryName string              `json:"category_name"`
-	Period       string              `json:"period"`
-	Spent        decimal.Decimal     `json:"spent"`
-	Limit        decimal.Decimal     `json:"limit"`
-	Pct          float64             `json:"pct"`
-	Severity     BudgetAlertSeverity `json:"severity"`
+	Currency         string              `json:"currency"`
+	SpendingComplete bool                `json:"spending_complete"`
+	BudgetID         int64               `json:"budget_id"`
+	CategoryID       int64               `json:"category_id"`
+	CategoryName     string              `json:"category_name"`
+	Period           string              `json:"period"`
+	Spent            decimal.Decimal     `json:"spent"`
+	Limit            decimal.Decimal     `json:"limit"`
+	Pct              float64             `json:"pct"`
+	Severity         BudgetAlertSeverity `json:"severity"`
 }
 
 // Alerts returns all of the user's active budgets that are at 80%+ of their
@@ -630,6 +655,10 @@ func (s *BudgetService) Alerts(ctx context.Context, userID int64) ([]BudgetAlert
 	}
 
 	now := s.now()
+	quote, err := s.repo.BudgetQuote(ctx, userID, now)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]BudgetAlert, 0, len(active))
 	for period, bucket := range byPeriod {
 		from, to := budgetPeriodWindow(period, now)
@@ -645,23 +674,27 @@ func (s *BudgetService) Alerts(ctx context.Context, userID int64) ([]BudgetAlert
 				bucketCatIDs = append(bucketCatIDs, id)
 			}
 		}
-		spend, err := s.repo.SpendByCategoryInRange(ctx, userID, bucketCatIDs, from, to)
+		spend, err := s.repo.SpendByCategoryInRange(ctx, userID, quote.AssetID, bucketCatIDs, from, to)
 		if err != nil {
 			return nil, fmt.Errorf("spend by category: %w", err)
 		}
 		for _, b := range bucket {
 			spent := decimal.Zero
+			missing := false
 			for _, id := range covers[b.ID] {
-				spent = spent.Add(spend[id])
+				spent = spent.Add(spend[id].Amount)
+				missing = missing || spend[id].MissingRate
 			}
 			available := b.Amount
 			if b.Rollover {
-				carry, err := s.carryover(ctx, userID, &b, covers[b.ID], from)
+				carry, err := s.carryover(ctx, userID, quote.USDAssetID, &b, covers[b.ID], from)
 				if err != nil {
 					return nil, err
 				}
-				available = available.Add(carry)
+				available = available.Add(carry.Amount)
+				missing = missing || carry.MissingRate
 			}
+			available = available.Mul(quote.USDRate)
 			pct := 0.0
 			if available.IsPositive() {
 				p, _ := spent.Div(available).Float64()
@@ -675,14 +708,16 @@ func (s *BudgetService) Alerts(ctx context.Context, userID int64) ([]BudgetAlert
 				sev = AlertOver
 			}
 			out = append(out, BudgetAlert{
-				BudgetID:     b.ID,
-				CategoryID:   b.CategoryID,
-				CategoryName: catNames[b.CategoryID],
-				Period:       b.Period,
-				Spent:        spent,
-				Limit:        available,
-				Pct:          pct,
-				Severity:     sev,
+				Currency:         quote.Symbol,
+				SpendingComplete: !missing,
+				BudgetID:         b.ID,
+				CategoryID:       b.CategoryID,
+				CategoryName:     catNames[b.CategoryID],
+				Period:           b.Period,
+				Spent:            spent,
+				Limit:            available,
+				Pct:              pct,
+				Severity:         sev,
 			})
 		}
 	}

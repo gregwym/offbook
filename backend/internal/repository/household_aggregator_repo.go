@@ -36,7 +36,7 @@ type HouseholdAggregatorRepository interface {
 
 	// PeriodIncomeSpending returns (income, spending) over [from, to)
 	// across the given account IDs. Spending is returned as a positive value.
-	PeriodIncomeSpending(ctx context.Context, accountIDs []int64, from, to time.Time) (decimal.Decimal, decimal.Decimal, error)
+	PeriodIncomeSpending(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) (CashFlowMonth, error)
 
 	// PeriodTransactionCount counts non-deleted transactions in [from, to)
 	// across the given account IDs.
@@ -44,28 +44,18 @@ type HouseholdAggregatorRepository interface {
 
 	// CategoryAggregates rolls up SUM(amount) by category over [from, to).
 	// `LEFT JOIN categories` so uncategorized rows are bucketed as "Uncategorized".
-	CategoryAggregates(ctx context.Context, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error)
+	CategoryAggregates(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error)
 
 	// CategorySpend is spending by category over [from, to): SUM(-amount)
 	// over outflows and refunds, transfers and non-flow rows excluded — the
 	// personal Insights predicate (dashboardRepo.SpendByCategory) over an
 	// account set, so both scopes' spending bands mean the same thing (#619).
-	CategorySpend(ctx context.Context, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error)
+	CategorySpend(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) ([]CategorySpendItem, error)
 
-	// SpendingByCategory returns SUM(-amount) FILTER (amount < 0) for one
-	// category over [from, to) across the given account IDs. Returns a
-	// positive number (spending). Used by BudgetPace.
-	SpendingByCategory(ctx context.Context, accountIDs []int64, categoryID int64, from, to time.Time) (decimal.Decimal, error)
-
-	// SpendingByCategoryMonthly is SpendingByCategory bucketed by calendar
+	// SpendingByCategoryMonthly totals reported expenses in a category by calendar
 	// month (key = first day of the month, UTC). Months with no spend are
 	// absent. Used for shared-budget rollover.
-	SpendingByCategoryMonthly(ctx context.Context, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]decimal.Decimal, error)
-
-	// SpendingAllCategories is SpendingByCategory for every category (nil =
-	// uncategorized) at once, largest first; its rows sum to
-	// PeriodIncomeSpending's spending exactly (#589). Zero rows are dropped.
-	SpendingAllCategories(ctx context.Context, accountIDs []int64, from, to time.Time) ([]CategorySpend, error)
+	SpendingByCategoryMonthly(ctx context.Context, quoteID int64, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]BudgetActual, error)
 
 	// ListSharedBudgets returns the household-owned budgets (optionally
 	// filtered by period). Since ADR-0018 these are rows in the unified
@@ -116,6 +106,8 @@ type HouseholdAggregatorRepository interface {
 
 	// HouseholdQuote returns the household owner’s reporting currency.
 	HouseholdQuote(ctx context.Context, householdID int64) (model.Asset, error)
+	BudgetQuote(ctx context.Context, householdID int64, on time.Time) (BudgetQuote, error)
+	BudgetCategorySpend(ctx context.Context, quoteID int64, accountIDs []int64, from, to time.Time) ([]CategorySpendItem, error)
 
 	// AccountBalances values each visible account in its own quote currency at asOf.
 	// A quote older than freshAfter contributes its last known value but marks the row incomplete.
@@ -140,7 +132,7 @@ type HouseholdAggregatorRepository interface {
 	// CashFlowByMonth mirrors DashboardRepository.CashFlowByMonth, scoped to
 	// the given account set — income vs. spending trend by month (#367).
 	// Empty accountIDs returns nil.
-	CashFlowByMonth(ctx context.Context, accountIDs []int64, now time.Time, months int) ([]CashFlowMonth, error)
+	CashFlowByMonth(ctx context.Context, householdID int64, accountIDs []int64, now time.Time, months int) ([]CashFlowMonth, error)
 }
 
 // AllocationPosition is one live position plus its asset kind, fed to the
@@ -217,33 +209,9 @@ func (r *householdAggregatorRepo) ListMembersIncludingLeft(ctx context.Context, 
 	return out, err
 }
 
-func (r *householdAggregatorRepo) PeriodIncomeSpending(ctx context.Context, accountIDs []int64, from, to time.Time) (decimal.Decimal, decimal.Decimal, error) {
-	if len(accountIDs) == 0 {
-		return decimal.Zero, decimal.Zero, nil
-	}
-	type incExp struct {
-		Income   string
-		Spending string
-	}
-	var ie incExp
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			COALESCE(SUM(amount)  FILTER (WHERE amount > 0 AND NOT is_refund), 0)::text  AS income,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text  AS spending
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND account_id IN ?
-		  AND kind = 'flow'
-		  AND is_transfer = FALSE
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-	`, accountIDs, from, to).Scan(&ie).Error
-	if err != nil {
-		return decimal.Zero, decimal.Zero, err
-	}
-	inc, _ := decimal.NewFromString(ie.Income)
-	sp, _ := decimal.NewFromString(ie.Spending)
-	return inc, sp, nil
+func (r *householdAggregatorRepo) PeriodIncomeSpending(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) (CashFlowMonth, error) {
+	db := r.db.WithContext(ctx)
+	return reportPeriod(db, householdSpendLines(db, householdID, accountIDs), from, to)
 }
 
 func (r *householdAggregatorRepo) PeriodTransactionCount(ctx context.Context, accountIDs []int64, from, to time.Time) (int64, error) {
@@ -262,188 +230,35 @@ func (r *householdAggregatorRepo) PeriodTransactionCount(ctx context.Context, ac
 	return n, err
 }
 
-func (r *householdAggregatorRepo) CategorySpend(ctx context.Context, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error) {
+func (r *householdAggregatorRepo) CategorySpend(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) ([]CategorySpendItem, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
-	type rawRow struct {
-		CategoryID *int64
-		Name       *string
-		Amount     string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT t.category_id                     AS category_id,
-		       c.name                            AS name,
-		       COALESCE(SUM(-t.amount), 0)::text AS amount
-		FROM spend_lines t
-		LEFT JOIN categories c ON c.id = t.category_id
-		WHERE t.deleted_at IS NULL
-		  AND t.account_id IN ?
-		  AND t.kind = 'flow'
-		  AND t.is_transfer = FALSE
-		  AND (t.amount < 0 OR t.is_refund)
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
-		GROUP BY t.category_id, c.name
-		ORDER BY SUM(-t.amount) DESC
-	`, accountIDs, from, to).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CategoryAggregate, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		name := "Uncategorized"
-		if row.Name != nil {
-			name = *row.Name
-		}
-		out = append(out, CategoryAggregate{CategoryID: row.CategoryID, Name: name, Amount: amt})
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	lines := householdSpendLines(db, householdID, accountIDs)
+	return reportCategories(db, lines, from, to)
 }
 
-func (r *householdAggregatorRepo) CategoryAggregates(ctx context.Context, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error) {
-	if len(accountIDs) == 0 {
-		return nil, nil
-	}
-	type rawRow struct {
-		CategoryID *int64
-		Name       *string
-		Amount     string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT t.category_id                    AS category_id,
-		       c.name                           AS name,
-		       COALESCE(SUM(t.amount), 0)::text AS amount
-		FROM spend_lines t
-		LEFT JOIN categories c ON c.id = t.category_id
-		WHERE t.deleted_at IS NULL
-		  AND t.account_id IN ?
-		  AND t.kind = 'flow'
-		  AND t.is_transfer = FALSE
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
-		GROUP BY t.category_id, c.name
-		ORDER BY ABS(COALESCE(SUM(t.amount), 0)) DESC
-	`, accountIDs, from, to).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CategoryAggregate, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		name := "Uncategorized"
-		if row.Name != nil {
-			name = *row.Name
-		}
-		out = append(out, CategoryAggregate{
-			CategoryID: row.CategoryID,
-			Name:       name,
-			Amount:     amt,
-		})
-	}
-	return out, nil
+func (r *householdAggregatorRepo) BudgetQuote(ctx context.Context, householdID int64, on time.Time) (BudgetQuote, error) {
+	db := r.db.WithContext(ctx)
+	return budgetQuote(db, householdReportCurrency(db, householdID), on)
 }
 
-func (r *householdAggregatorRepo) SpendingByCategory(ctx context.Context, accountIDs []int64, categoryID int64, from, to time.Time) (decimal.Decimal, error) {
-	if len(accountIDs) == 0 {
-		return decimal.Zero, nil
-	}
-	var s string
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND account_id IN ?
-		  AND category_id = ?
-		  AND kind = 'flow'
-		  AND is_transfer = FALSE
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-	`, accountIDs, categoryID, from, to).Scan(&s).Error
-	if err != nil {
-		return decimal.Zero, err
-	}
-	d, _ := decimal.NewFromString(s)
-	return d, nil
+func (r *householdAggregatorRepo) BudgetCategorySpend(ctx context.Context, quoteID int64, accountIDs []int64, from, to time.Time) ([]CategorySpendItem, error) {
+	db := r.db.WithContext(ctx)
+	lines := budgetSpendLines(db, quoteID).Where("l.account_id IN ?", accountIDs)
+	return reportCategories(db, lines, from, to)
 }
 
-func (r *householdAggregatorRepo) SpendingAllCategories(ctx context.Context, accountIDs []int64, from, to time.Time) ([]CategorySpend, error) {
-	if len(accountIDs) == 0 {
-		return []CategorySpend{}, nil
-	}
-	type row struct {
-		CategoryID *int64
-		Spent      string
-	}
-	var rows []row
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT category_id AS category_id,
-		       COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text AS spent
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND account_id IN ?
-		  AND kind = 'flow'
-		  AND is_transfer = FALSE
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY category_id
-		ORDER BY SUM(-amount) FILTER (WHERE amount < 0 OR is_refund) DESC
-	`, accountIDs, from, to).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CategorySpend, 0, len(rows))
-	for _, r := range rows {
-		d, err := decimal.NewFromString(r.Spent)
-		if err != nil {
-			return nil, err
-		}
-		if d.IsZero() {
-			continue
-		}
-		out = append(out, CategorySpend{CategoryID: r.CategoryID, Spent: d})
-	}
-	return out, nil
+func (r *householdAggregatorRepo) CategoryAggregates(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error) {
+	db := r.db.WithContext(ctx)
+	return signedCategories(db, householdSpendLines(db, householdID, accountIDs), from, to)
 }
 
-func (r *householdAggregatorRepo) SpendingByCategoryMonthly(ctx context.Context, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]decimal.Decimal, error) {
-	out := map[time.Time]decimal.Decimal{}
-	if len(accountIDs) == 0 {
-		return out, nil
-	}
-	type row struct {
-		Bucket time.Time
-		Spent  string
-	}
-	var rows []row
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT date_trunc('month', transaction_date::timestamp)::date AS bucket,
-		       COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text AS spent
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND account_id IN ?
-		  AND category_id = ?
-		  AND kind = 'flow'
-		  AND is_transfer = FALSE
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY 1
-	`, accountIDs, categoryID, from, to).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		d, err := decimal.NewFromString(r.Spent)
-		if err != nil {
-			return nil, err
-		}
-		b := r.Bucket.UTC()
-		out[time.Date(b.Year(), b.Month(), 1, 0, 0, 0, 0, time.UTC)] = d
-	}
-	return out, nil
+func (r *householdAggregatorRepo) SpendingByCategoryMonthly(ctx context.Context, quoteID int64, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]BudgetActual, error) {
+	db := r.db.WithContext(ctx)
+	lines := budgetSpendLines(db, quoteID).Where("l.account_id IN ? AND l.category_id = ?", accountIDs, categoryID)
+	return budgetSpendByPeriod(db, lines, "month", from, to)
 }
 
 func (r *householdAggregatorRepo) ListSharedBudgets(ctx context.Context, householdID int64, period string) ([]model.Budget, error) {
@@ -582,9 +397,8 @@ func (r *householdAggregatorRepo) AssetKinds(ctx context.Context, assetIDs []int
 	return out, nil
 }
 
-func (r *householdAggregatorRepo) HouseholdQuote(ctx context.Context, householdID int64) (model.Asset, error) {
-	var asset model.Asset
-	err := r.db.WithContext(ctx).Raw(`
+func householdReportCurrency(db *gorm.DB, householdID int64) *gorm.DB {
+	return db.Raw(`
 		SELECT c.id, c.symbol
 		FROM household_members hm
 		JOIN users u ON u.id = hm.user_id
@@ -594,7 +408,12 @@ func (r *householdAggregatorRepo) HouseholdQuote(ctx context.Context, householdI
 		  AND hm.purged_at IS NULL
 		ORDER BY hm.joined_at
 		LIMIT 1
-	`, householdID).Scan(&asset).Error
+	`, householdID)
+}
+
+func (r *householdAggregatorRepo) HouseholdQuote(ctx context.Context, householdID int64) (model.Asset, error) {
+	var asset model.Asset
+	err := householdReportCurrency(r.db.WithContext(ctx), householdID).Scan(&asset).Error
 	if err == nil && asset.ID == 0 {
 		err = ErrNotFound
 	}
@@ -816,56 +635,14 @@ func (r *householdAggregatorRepo) TopMerchants(ctx context.Context, accountIDs [
 // CashFlowByMonth mirrors dashboardRepo's CashFlowByMonth, scoped by
 // account set. Empty months (no activity) are zero-filled in Go so a quiet
 // month doesn't drop out of the trend.
-func (r *householdAggregatorRepo) CashFlowByMonth(ctx context.Context, accountIDs []int64, now time.Time, months int) ([]CashFlowMonth, error) {
+func (r *householdAggregatorRepo) CashFlowByMonth(ctx context.Context, householdID int64, accountIDs []int64, now time.Time, months int) ([]CashFlowMonth, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
 	if months <= 0 {
 		months = 6
 	}
-	now = now.UTC()
-	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	start := end.AddDate(0, -months, 0)
-
-	type rawRow struct {
-		Month   time.Time
-		Inflow  string
-		Outflow string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			date_trunc('month', transaction_date)::timestamptz         AS month,
-			COALESCE(SUM(amount) FILTER (WHERE amount > 0 AND NOT is_refund), 0)::text   AS inflow,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text  AS outflow
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND account_id IN ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY date_trunc('month', transaction_date)
-	`, accountIDs, start, end).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	byMonth := make(map[time.Time]CashFlowMonth, len(rows))
-	for _, row := range rows {
-		in, _ := decimal.NewFromString(row.Inflow)
-		out, _ := decimal.NewFromString(row.Outflow)
-		byMonth[row.Month.UTC()] = CashFlowMonth{
-			Month: row.Month.UTC(), Inflow: in, Outflow: out, Net: in.Sub(out),
-		}
-	}
-	out := make([]CashFlowMonth, 0, months)
-	for i := 0; i < months; i++ {
-		m := start.AddDate(0, i, 0)
-		if r, ok := byMonth[m]; ok {
-			out = append(out, r)
-		} else {
-			out = append(out, CashFlowMonth{Month: m, Inflow: decimal.Zero, Outflow: decimal.Zero, Net: decimal.Zero})
-		}
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	lines := householdSpendLines(db, householdID, accountIDs)
+	return reportCashFlow(db, lines, now, months)
 }
