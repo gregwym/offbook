@@ -27,7 +27,7 @@ import (
 func keyedAccountID(token string) string { return "pacct-" + token }
 
 // keyedTxnsSyncServer returns one canned transaction per distinct
-// access_token on its first call, empty on subsequent calls, and 500s for
+// access_token on its first call, empty on subsequent calls, and fails the first request for
 // any access_token in failFor — letting scheduler tests exercise multiple
 // items behind a single fake Plaid host (the real Plaid API routes by
 // access_token, not URL, so one Service/client serves every item).
@@ -81,7 +81,7 @@ func keyedTxnsSyncServer(t *testing.T, failFor map[string]bool) (*httptest.Serve
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		if failFor[token] {
+		if failFor[token] && n == 1 {
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"error_type": "API_ERROR",
@@ -90,7 +90,11 @@ func keyedTxnsSyncServer(t *testing.T, failFor map[string]bool) (*httptest.Serve
 			})
 			return
 		}
-		if n == 1 {
+		cursor, _ := body["cursor"].(string)
+		if cursor != "cursor-"+token {
+			if failFor[token] && cursor != "before-outage" {
+				t.Errorf("recovery cursor = %q, want before-outage", cursor)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"added": []map[string]any{
 					{
@@ -204,18 +208,18 @@ func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 	}
 }
 
-func TestSyncScheduler_RunOnce_SkipsSyncingAndErrorItems(t *testing.T) {
+func TestSyncScheduler_RunOnce_SkipsSyncingAndReauthItems(t *testing.T) {
 	g := openPlaidTestDB(t)
 	userOK := seedPlaidTestUser(t, g)
 	userSyncing := seedPlaidTestUser(t, g)
-	userError := seedPlaidTestUser(t, g)
+	userReauth := seedPlaidTestUser(t, g)
 
 	tokensByUser := map[int64]string{
 		userOK:      "access-token-ok",
 		userSyncing: "access-token-syncing",
-		userError:   "access-token-error",
+		userReauth:  "access-token-reauth",
 	}
-	for _, uid := range []int64{userOK, userSyncing, userError} {
+	for _, uid := range []int64{userOK, userSyncing, userReauth} {
 		acct := &model.Account{UserID: uid, Name: "Checking", InstitutionSlug: "ins_test", AccountType: "checking", Currency: "USD", PlaidAccountID: strp(keyedAccountID(tokensByUser[uid])), IsActive: true}
 		if err := g.Create(acct).Error; err != nil {
 			t.Fatalf("seed account for user %d: %v", uid, err)
@@ -240,11 +244,11 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndErrorItems(t *testing.T) {
 
 	encOK, _ := box.Encrypt([]byte("access-token-ok"))
 	encSyncing, _ := box.Encrypt([]byte("access-token-syncing"))
-	encError, _ := box.Encrypt([]byte("access-token-error"))
+	encReauth, _ := box.Encrypt([]byte("access-token-reauth"))
 	itemOK := &model.PlaidItem{UserID: userOK, PlaidItemID: "item-ok", AccessTokenEnc: encOK, Status: "active"}
 	itemSyncing := &model.PlaidItem{UserID: userSyncing, PlaidItemID: "item-syncing", AccessTokenEnc: encSyncing, Status: "active", LastSyncStatus: "syncing"}
-	itemError := &model.PlaidItem{UserID: userError, PlaidItemID: "item-error", AccessTokenEnc: encError, Status: "active", LastSyncStatus: "error"}
-	for _, it := range []*model.PlaidItem{itemOK, itemSyncing, itemError} {
+	itemReauth := &model.PlaidItem{UserID: userReauth, PlaidItemID: "item-reauth", AccessTokenEnc: encReauth, Status: "active", LastSyncStatus: "reauth_required"}
+	for _, it := range []*model.PlaidItem{itemOK, itemSyncing, itemReauth} {
 		if err := itemRepo.Create(context.Background(), it); err != nil {
 			t.Fatalf("seed item %s: %v", it.PlaidItemID, err)
 		}
@@ -257,8 +261,8 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndErrorItems(t *testing.T) {
 	if res.Synced != 1 || res.Skipped != 2 || res.Failed != 0 {
 		t.Fatalf("RunOnce = %+v, want {Synced:1 Skipped:2 Failed:0}", res)
 	}
-	if calls["access-token-syncing"] != 0 || calls["access-token-error"] != 0 {
-		t.Errorf("calls = %+v, want the syncing/error items never to reach Plaid", calls)
+	if calls["access-token-syncing"] != 0 || calls["access-token-reauth"] != 0 {
+		t.Errorf("calls = %+v, want the syncing/reauth items never to reach Plaid", calls)
 	}
 	if calls["access-token-ok"] != 1 {
 		t.Errorf("calls[ok] = %d, want 1", calls["access-token-ok"])
@@ -297,7 +301,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	encOK, _ := box.Encrypt([]byte("access-token-good"))
 	encFail, _ := box.Encrypt([]byte("access-token-fail"))
 	itemOK := &model.PlaidItem{UserID: userOK, PlaidItemID: "item-fail-ok", AccessTokenEnc: encOK, Status: "active"}
-	itemFail := &model.PlaidItem{UserID: userFail, PlaidItemID: "item-fail-bad", AccessTokenEnc: encFail, Status: "active"}
+	itemFail := &model.PlaidItem{UserID: userFail, PlaidItemID: "item-fail-bad", AccessTokenEnc: encFail, Status: "active", Cursor: strp("before-outage")}
 	if err := itemRepo.Create(context.Background(), itemOK); err != nil {
 		t.Fatalf("seed item OK: %v", err)
 	}
@@ -329,6 +333,19 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	}
 	if failItem.LastSyncStatus != "error" {
 		t.Errorf("fail item last_sync_status = %q, want error (isolated, doesn't block item-fail-ok)", failItem.LastSyncStatus)
+	}
+	for pass := 2; pass <= 3; pass++ {
+		result := scheduler.RunOnce(context.Background())
+		if result.Synced != 2 || result.Failed != 0 || result.Skipped != 0 {
+			t.Fatalf("pass %d = %+v, want both connections synced", pass, result)
+		}
+		var flows []model.Transaction
+		if err := g.Where("account_id = ? AND kind = ?", acctFail.ID, model.KindFlow).Find(&flows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(flows) != 1 || flows[0].PlaidTransactionID == nil || *flows[0].PlaidTransactionID != "ptx-access-token-fail" || flows[0].Amount.String() != "-9.99" {
+			t.Fatalf("pass %d: wrong recovered bank transactions: %+v", pass, flows)
+		}
 	}
 }
 
