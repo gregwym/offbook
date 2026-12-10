@@ -137,6 +137,9 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	if err := json.Unmarshal(body, &apiResp); err != nil {
 		return nil, fmt.Errorf("ai: parse claude extract response: %w", err)
 	}
+	if apiResp.StopReason == "max_tokens" || apiResp.StopReason == "model_context_window_exceeded" {
+		return nil, ingestion.ErrIncompleteExtraction
+	}
 	text := apiResp.text()
 	if strings.TrimSpace(text) == "" {
 		return nil, ingestion.ErrEmptyExtraction
