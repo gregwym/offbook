@@ -451,11 +451,11 @@ func TestPlaidSync_ReauthRequiredOnItemLoginRequired(t *testing.T) {
 		t.Fatal("last_sync_error empty")
 	}
 
-	ok, err := itemRepo.TryStartSync(context.Background(), userID, item.ID)
+	previous, err := itemRepo.TryStartSync(context.Background(), userID, item.ID)
 	if err != nil {
 		t.Fatalf("TryStartSync: %v", err)
 	}
-	if ok {
+	if previous != "" {
 		t.Error("TryStartSync should skip an item stuck in reauth_required")
 	}
 }

@@ -71,7 +71,9 @@ a race, `PlaidItemRepository.TryStartSync` does an atomic conditional update
 before the scheduler contacts the provider. An item with status `syncing`
 is already in use. Since #364, an item with status `reauth_required` waits
 for its owner to reconnect. Other failed items are eligible on the next
-daily pass and resume from their saved cursor (#735).
+daily pass and resume from their saved cursor (#735). The claim returns the
+previous status so continued failures send one alert per outage. A later
+sign-in requirement still triggers its own reconnect alert.
 
 ## Alternatives considered
 
