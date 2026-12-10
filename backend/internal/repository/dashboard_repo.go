@@ -16,6 +16,7 @@ import (
 // service through the single valuation derivation (#282/#344), so a
 // missing price surfaces as incomplete instead of a silent $0.
 type DashboardSummaryAggregates struct {
+	FlowComplete     bool
 	Income           decimal.Decimal // SUM(amount) WHERE amount > 0
 	Spending         decimal.Decimal // SUM(-amount) WHERE amount < 0 — returned positive
 	AccountCount     int64
@@ -25,6 +26,7 @@ type DashboardSummaryAggregates struct {
 
 // CategoryAggregate is one row of the by-category spending breakdown.
 type CategoryAggregate struct {
+	Complete   bool
 	CategoryID *int64
 	Name       string // "Uncategorized" when CategoryID is nil
 	Amount     decimal.Decimal
@@ -172,27 +174,12 @@ func (r *dashboardRepo) Summarize(ctx context.Context, userID int64, from, to ti
 		return nil, err
 	}
 
-	type incExp struct {
-		Income   string
-		Spending string
-	}
-	var ie incExp
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			COALESCE(SUM(amount) FILTER (WHERE amount > 0 AND NOT is_refund), 0)::text  AS income,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text AS spending
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-	`, userID, from, to).Scan(&ie).Error; err != nil {
+	db := r.db.WithContext(ctx)
+	totals, err := reportPeriod(db, personalSpendLines(db, userID), from, to)
+	if err != nil {
 		return nil, err
 	}
-	out.Income, _ = decimal.NewFromString(ie.Income)
-	out.Spending, _ = decimal.NewFromString(ie.Spending)
+	out.Income, out.Spending, out.FlowComplete = totals.Inflow, totals.Outflow, totals.Complete
 
 	if err := r.db.WithContext(ctx).Raw(`
 		SELECT COUNT(*)
@@ -205,42 +192,9 @@ func (r *dashboardRepo) Summarize(ctx context.Context, userID int64, from, to ti
 		return nil, err
 	}
 
-	type rawCatRow struct {
-		CategoryID *int64
-		Name       *string
-		Amount     string
-	}
-	var rows []rawCatRow
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			t.category_id                     AS category_id,
-			c.name                            AS name,
-			COALESCE(SUM(t.amount), 0)::text  AS amount
-		FROM spend_lines t
-		LEFT JOIN categories c ON c.id = t.category_id
-		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
-		  AND t.is_transfer = FALSE
-		  AND t.kind = 'flow'
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
-		GROUP BY t.category_id, c.name
-		ORDER BY ABS(COALESCE(SUM(t.amount), 0)) DESC
-	`, userID, from, to).Scan(&rows).Error; err != nil {
+	out.ByCategory, err = signedCategories(db, personalSpendLines(db, userID), from, to)
+	if err != nil {
 		return nil, err
-	}
-	out.ByCategory = make([]CategoryAggregate, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		name := "Uncategorized"
-		if row.Name != nil {
-			name = *row.Name
-		}
-		out.ByCategory = append(out.ByCategory, CategoryAggregate{
-			CategoryID: row.CategoryID,
-			Name:       name,
-			Amount:     amt,
-		})
 	}
 
 	return out, nil
@@ -249,8 +203,7 @@ func (r *dashboardRepo) Summarize(ctx context.Context, userID int64, from, to ti
 // SpendByCategory: outflows only, transfers excluded, grouped + sorted.
 func (r *dashboardRepo) SpendByCategory(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error) {
 	db := r.db.WithContext(ctx)
-	quote := db.Table("users").Select("primary_currency_asset_id AS id").Where("id = ?", userID)
-	lines := pricedSpendLines(db, quote).Where("l.user_id = ?", userID)
+	lines := personalSpendLines(db, userID)
 	return reportCategories(db, lines, from, to)
 }
 
@@ -265,8 +218,7 @@ func (r *dashboardRepo) CashFlowByMonth(ctx context.Context, userID int64, now t
 		months = 12
 	}
 	db := r.db.WithContext(ctx)
-	quote := db.Table("users").Select("primary_currency_asset_id AS id").Where("id = ?", userID)
-	lines := pricedSpendLines(db, quote).Where("l.user_id = ?", userID)
+	lines := personalSpendLines(db, userID)
 	return reportCashFlow(db, lines, now, months)
 }
 

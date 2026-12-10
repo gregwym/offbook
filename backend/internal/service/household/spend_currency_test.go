@@ -2,6 +2,7 @@ package household_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -51,64 +53,83 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Unscoped().Delete(&budget) })
-	book := func(account *model.Account, asset, quantity int64) {
+	personalBudget := model.Budget{UserID: &member, CategoryID: category.ID, Period: "monthly", Amount: decimal.NewFromInt(100), IsActive: true}
+	if err := db.Create(&personalBudget).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Unscoped().Delete(&personalBudget) })
+	book := func(date time.Time, account *model.Account, asset, quantity int64) {
 		t.Helper()
 		row := model.Transaction{UserID: account.UserID, AccountID: account.ID, AssetID: asset, CategoryID: &category.ID,
-			TransactionDate: day, Source: "manual", Amount: decimal.NewFromInt(quantity)}
+			TransactionDate: date, Source: "manual", Amount: decimal.NewFromInt(quantity)}
 		if err := db.Create(&row).Error; err != nil {
 			t.Fatal(err)
 		}
 		t.Cleanup(func() { db.Unscoped().Delete(&row) })
 	}
-	book(dollars, usd, -20)
-	book(yen, jpy, -1000)
-	book(yen, jpy, 200)
-	book(balanceOnly, usd, -500)
-	book(private, usd, -900)
+	book(day, dollars, usd, -20)
+	book(day, yen, jpy, -1000)
+	book(day, yen, jpy, 200)
+	book(day, balanceOnly, usd, -500)
+	book(day, private, usd, -900)
 
 	clock := func() time.Time { return day.Add(12 * time.Hour) }
 	agg.SetClock(clock)
+	value := valuation.NewService(repository.NewPositionRepository(db), repository.NewPriceRepository(db),
+		repository.NewAssetRepository(db), repository.NewAccountRepository(db))
 	personal := service.NewDashboardService(repository.NewDashboardRepository(db),
-		repository.NewTransactionRepository(db), repository.NewUserRepository(db), nil)
+		repository.NewTransactionRepository(db), repository.NewUserRepository(db), value).WithAssetRepo(repository.NewAssetRepository(db))
 	personal.SetClock(clock)
 	router := gin.New()
 	api := router.Group("/api/v1")
 	handler.NewDashboardHandler(personal, nil).Register(api)
+	handler.NewBudgetHandler(service.NewBudgetService(repository.NewBudgetRepository(db), repository.NewCategoryRepository(db))).Register(api)
 	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(api)
+
+	read := func(t *testing.T, path string, list bool) map[string]json.RawMessage {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil)
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), member)))
+		var response struct{ Data json.RawMessage }
+		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
+			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
+		}
+		var row map[string]json.RawMessage
+		if list {
+			var rows []map[string]json.RawMessage
+			if err := json.Unmarshal(response.Data, &rows); err != nil || len(rows) != 1 {
+				t.Fatalf("expected one row, got %s", response.Data)
+			}
+			row = rows[0]
+		} else if err := json.Unmarshal(response.Data, &row); err != nil {
+			t.Fatal(err)
+		}
+		return row
+	}
 
 	check := func(t *testing.T, priced bool) {
 		for _, tc := range []struct {
-			path, field, want, partialWant string
-			list                           bool
+			path, field, want, partialWant, flag string
+			list                                 bool
 		}{
-			{"/dashboard/spend-by-category", "amount", "8", "0", true},
-			{"/dashboard/cash-flow?months=1", "outflow", "8", "0", true},
-			{"/h/insights/spend-by-category", "amount", "28", "20", true},
-			{"/h/insights/cash-flow?months=1", "outflow", "28", "20", true},
-			{"/h/budgets/summary", "spent_in_budgets", "28", "20", false},
+			{"/dashboard/spend-by-category", "amount", "8", "0", "complete", true},
+			{"/dashboard/cash-flow?months=1", "outflow", "8", "0", "complete", true},
+			{"/dashboard/summary", "spending", "8", "0", "flow_complete", false},
+			{"/h/dashboard", "spending", "28", "20", "flow_complete", false},
+			{"/h/insights/spend-by-category", "amount", "28", "20", "complete", true},
+			{"/h/insights/cash-flow?months=1", "outflow", "28", "20", "complete", true},
+			{"/h/budgets/summary", "spent_in_budgets", "28", "20", "spending_complete", false},
+			{"/h/budgets/pace", "spent", "28", "20", "spending_complete", true},
+			{"/budgets/summary?month=2001-01", "spent_in_budgets", "8", "0", "spending_complete", false},
+			{fmt.Sprintf("/budgets/%d/spend?on=2001-01-15", personalBudget.ID), "spent", "8", "0", "spending_complete", false},
 		} {
 			t.Run(tc.path, func(t *testing.T) {
-				req := httptest.NewRequest(http.MethodGet, "/api/v1"+tc.path, nil)
-				w := httptest.NewRecorder()
-				router.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), member)))
-				var response struct{ Data json.RawMessage }
-				if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
-					t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
-				}
-				var row map[string]json.RawMessage
-				if tc.list {
-					var rows []map[string]json.RawMessage
-					if err := json.Unmarshal(response.Data, &rows); err != nil || len(rows) != 1 {
-						t.Fatalf("expected one row, got %s", response.Data)
-					}
-					row = rows[0]
-				} else if err := json.Unmarshal(response.Data, &row); err != nil {
-					t.Fatal(err)
-				}
+				row := read(t, tc.path, tc.list)
 				var got decimal.Decimal
 				raw, present := row[tc.field]
 				if !present {
-					t.Fatalf("missing %s: %s", tc.field, response.Data)
+					t.Fatalf("missing %s: %s", tc.field, row)
 				}
 				if err := json.Unmarshal(raw, &got); err != nil {
 					t.Fatal(err)
@@ -120,9 +141,9 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 				if !got.Equal(decimal.RequireFromString(want)) {
 					t.Errorf("%s = %s; expected %s USD", tc.field, got, want)
 				}
-				flag := "complete"
-				if !tc.list {
-					flag = "spending_complete"
+				flag := tc.flag
+				if flag == "spending_complete" && string(row["currency"]) != `"USD"` {
+					t.Errorf("budget currency = %s, want USD", row["currency"])
 				}
 				var complete bool
 				if err := json.Unmarshal(row[flag], &complete); err != nil || complete != priced {
@@ -135,4 +156,53 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	t.Run("future quote only", func(t *testing.T) { check(t, false) })
 	insertPrice(t, db, jpy, usd, "0.01", day.Add(-time.Hour))
 	t.Run("historical quote", func(t *testing.T) { check(t, true) })
+	t.Run("a missing rate from a prior month marks the carried balance partial", func(t *testing.T) {
+		prior := day.AddDate(0, -1, 0)
+		book(prior, yen, jpy, -300)
+		if err := db.Model(&model.Budget{}).Where("id IN ?", []int64{budget.ID, personalBudget.ID}).
+			Updates(map[string]any{"created_at": prior, "rollover": true}).Error; err != nil {
+			t.Fatal(err)
+		}
+		checkCarry := func(want string, complete bool) {
+			t.Helper()
+			for _, tc := range []struct {
+				path string
+				list bool
+			}{
+				{"/h/budgets/pace", true}, {"/h/budgets/summary", false},
+				{fmt.Sprintf("/budgets/%d/spend?on=2001-01-15", personalBudget.ID), false},
+				{"/budgets/summary?month=2001-01", false},
+			} {
+				row := read(t, tc.path, tc.list)
+				var carry decimal.Decimal
+				if err := json.Unmarshal(row["carryover"], &carry); err != nil || !carry.Equal(decimal.RequireFromString(want)) || string(row["spending_complete"]) != fmt.Sprint(complete) {
+					t.Errorf("%s: carryover=%s complete=%s, want %s and %t", tc.path, row["carryover"], row["spending_complete"], want, complete)
+				}
+			}
+		}
+		checkCarry("100", false)
+		insertPrice(t, db, jpy, usd, "0.02", prior.Add(-time.Hour))
+		checkCarry("94", true)
+	})
+	t.Run("household and personal budgets use their own currency", func(t *testing.T) {
+		if err := db.Model(&model.User{}).Where("id = ?", owner).Update("primary_currency_asset_id", jpy).Error; err != nil {
+			t.Fatal(err)
+		}
+		insertPrice(t, db, usd, jpy, "100", day.Add(-time.Hour))
+		for _, tc := range []struct {
+			path, field, amount, currency string
+			list                          bool
+		}{
+			{"/h/budgets/pace", "spent", "2800", "JPY", true},
+			{"/h/budgets/summary", "spent_in_budgets", "2800", "JPY", false},
+			{"/budgets/summary?month=2001-01", "spent_in_budgets", "8", "USD", false},
+		} {
+			row := read(t, tc.path, tc.list)
+			var amount decimal.Decimal
+			if err := json.Unmarshal(row[tc.field], &amount); err != nil || !amount.Equal(decimal.RequireFromString(tc.amount)) || string(row["currency"]) != fmt.Sprintf("%q", tc.currency) {
+				t.Fatalf("%s: expected %s %s, got %v", tc.path, tc.amount, tc.currency, row)
+			}
+			t.Logf("%s = %s %s", tc.path, amount, tc.currency)
+		}
+	})
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
 
@@ -12,7 +13,7 @@ func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 	return db.Table("spend_lines AS l").
 		Select(`l.*, l.amount * CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
             SELECT p.price FROM prices p
-            WHERE p.asset_id = tx.asset_id AND p.quote_asset_id = quote.id
+            WHERE p.asset_id = tx.asset_id AND p.quote_asset_id = quote.id AND p.price > 0
               AND p.as_of <= (l.transaction_date::timestamp AT TIME ZONE 'UTC')
             ORDER BY p.as_of DESC, p.id LIMIT 1
         ) END AS reported_amount`).
@@ -21,11 +22,77 @@ func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer")
 }
 
-func reportCategories(db, lines *gorm.DB, from, to time.Time) ([]CategorySpendItem, error) {
+func personalReportCurrency(db *gorm.DB, userID int64) *gorm.DB {
+	return db.Table("users u").Joins("JOIN assets c ON c.id = u.primary_currency_asset_id").
+		Select("c.id, c.symbol").Where("u.id = ?", userID)
+}
+
+func personalSpendLines(db *gorm.DB, userID int64) *gorm.DB {
+	return pricedSpendLines(db, personalReportCurrency(db, userID)).Where("l.user_id = ?", userID)
+}
+
+func householdSpendLines(db *gorm.DB, householdID int64, accountIDs []int64) *gorm.DB {
+	return pricedSpendLines(db, householdReportCurrency(db, householdID)).Where("l.account_id IN ?", accountIDs)
+}
+
+const cashFlowTotals = `COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS inflow,
+            COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.amount < 0 OR t.is_refund), 0) AS outflow,
+            COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`
+
+func reportPeriod(db, lines *gorm.DB, from, to time.Time) (CashFlowMonth, error) {
+	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", from, to)
+	var totals CashFlowMonth
+	err := db.Table("(?) AS t", lines).Select(cashFlowTotals).Scan(&totals).Error
+	return totals, err
+}
+
+func signedCategories(db, lines *gorm.DB, from, to time.Time) ([]CategoryAggregate, error) {
+	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", from, to)
+	var rows []CategoryAggregate
+	err := db.Table("(?) AS t", lines).
+		Select(`t.category_id, COALESCE(c.name, 'Uncategorized') AS name,
+            COALESCE(SUM(t.reported_amount), 0) AS amount,
+            BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0) AS complete`).
+		Joins("LEFT JOIN categories c ON c.id = t.category_id").
+		Group("t.category_id, c.name").Order("ABS(COALESCE(SUM(t.reported_amount), 0)) DESC, t.category_id").Scan(&rows).Error
+	return rows, err
+}
+
+type BudgetActual struct {
+	Amount      decimal.Decimal
+	MissingRate bool
+}
+
+const budgetActual = `COALESCE(SUM(-t.reported_amount), 0) AS amount,
+    COUNT(*) FILTER (WHERE t.reported_amount IS NULL) > 0 AS missing_rate`
+
+func reportedExpenses(db, lines *gorm.DB, from, to time.Time) *gorm.DB {
 	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", from, to).
 		Where("l.amount < 0 OR l.is_refund")
+	return db.Table("(?) AS t", lines)
+}
+
+func budgetSpendByPeriod(db, lines *gorm.DB, unit string, from, to time.Time) (map[time.Time]BudgetActual, error) {
+	var rows []struct {
+		Bucket time.Time
+		BudgetActual
+	}
+	err := reportedExpenses(db, lines, from, to).
+		Select("date_trunc(?, t.transaction_date::timestamp) AT TIME ZONE 'UTC' AS bucket, "+budgetActual, unit).
+		Group("bucket").Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[time.Time]BudgetActual, len(rows))
+	for _, row := range rows {
+		out[row.Bucket.UTC()] = row.BudgetActual
+	}
+	return out, nil
+}
+
+func reportCategories(db, lines *gorm.DB, from, to time.Time) ([]CategorySpendItem, error) {
 	rows := []CategorySpendItem{}
-	err := db.Table("(?) AS t", lines).
+	err := reportedExpenses(db, lines, from, to).
 		Select(`t.category_id, COALESCE(c.name, 'Uncategorized') AS name,
             COALESCE(c.color, '') AS color, COALESCE(SUM(-t.reported_amount), 0) AS amount,
             BOOL_AND(t.reported_amount IS NOT NULL) AS complete`).
@@ -42,10 +109,7 @@ func reportCashFlow(db, lines *gorm.DB, through time.Time, months int) ([]CashFl
 	lines = lines.Where("l.transaction_date >= ? AND l.transaction_date < ?", start, end)
 	var rows []CashFlowMonth
 	err := db.Table("(?) AS t", lines).
-		Select(`date_trunc('month', t.transaction_date::timestamp) AT TIME ZONE 'UTC' AS month,
-            COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS inflow,
-            COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.amount < 0 OR t.is_refund), 0) AS outflow,
-            BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0) AS complete`).
+		Select(`date_trunc('month', t.transaction_date::timestamp) AT TIME ZONE 'UTC' AS month, ` + cashFlowTotals).
 		Group("month").Scan(&rows).Error
 	if err != nil {
 		return nil, err

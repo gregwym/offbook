@@ -3,6 +3,7 @@ import type { UnpricedAsset } from './account'
 // DashboardSummary mirrors backend service.DashboardSummary. Money fields
 // are decimal strings; format via AmountDisplay.
 export type DashboardSummary = {
+  flow_complete: boolean
   period: { key: string; from: string; to: string }
   net_worth: string
   // false when a held position had no fresh price — net_worth is a
@@ -17,7 +18,7 @@ export type DashboardSummary = {
   spending: string
   account_count: number
   transaction_count: number
-  by_category: Array<{ category_id: number | null; name: string; amount: string }>
+  by_category: Array<{ complete: boolean; category_id: number | null; name: string; amount: string }>
 }
 
 export const DASHBOARD_PERIODS = ['current_month', 'last_30d', 'ytd'] as const
@@ -26,6 +27,7 @@ export type DashboardPeriod = (typeof DASHBOARD_PERIODS)[number]
 // BudgetAlert mirrors backend service.BudgetAlert. pct is uncapped — over-
 // budget rows can report > 1.0 (e.g. 1.30 = 30% over).
 export type BudgetAlert = {
+  spending_complete: boolean
   budget_id: number
   category_id: number
   category_name: string
@@ -40,6 +42,7 @@ export type BudgetAlert = {
 // NetWorthPoint. Money fields are decimal strings; parse to Number only at
 // the chart boundary.
 export type SpendByCategoryItem = {
+  complete: boolean
   category_id: number | null
   name: string
   color?: string
@@ -47,6 +50,7 @@ export type SpendByCategoryItem = {
 }
 
 export type CashFlowMonth = {
+  complete: boolean
   month: string // YYYY-MM-DD (first of month)
   inflow: string
   outflow: string

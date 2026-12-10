@@ -39,6 +39,8 @@ import { SCOPE_HOUSEHOLD } from '../types/scope'
 // household pace lacks `remaining`/period bounds, and inactive personal
 // budgets carry no spend.
 export type ScopedBudgetRow = {
+  currency?: string
+  spending_complete?: boolean
   id: number
   category_id: number
   period: BudgetPeriod
@@ -283,6 +285,8 @@ async function loadPersonal(on?: string): Promise<ScopedBudgetRow[]> {
       carryover: s?.carryover ?? null,
       available: s?.available ?? null,
       spent: s?.spent ?? null,
+      currency: s?.currency,
+      spending_complete: s?.spending_complete,
       remaining: s?.remaining ?? null,
       pct: s ? s.pct : null,
       period_start: s?.period_start ?? null,
@@ -311,6 +315,8 @@ async function loadHousehold(householdId: number): Promise<ScopedBudgetRow[]> {
       carryover: p?.carryover ?? null,
       available: p?.available ?? null,
       spent: p?.spent ?? null,
+      currency: p?.currency,
+      spending_complete: p?.spending_complete,
       remaining: p?.remaining ?? null,
       pct: p ? Number.parseFloat(p.pace) || 0 : null,
       period_start: null,

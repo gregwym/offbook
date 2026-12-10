@@ -8,6 +8,7 @@ import { ChevronRight, Pencil, Plus, Target, Trash2 } from 'lucide-react'
 import { MonthStepper } from '../components/MonthStepper'
 import { monthLabel, rangeLabel } from '../lib/month'
 import { Link } from 'react-router-dom'
+import { PartialSpendingNote } from '../components/PartialSpendingNote'
 import { AmountDisplay } from '../components/AmountDisplay'
 import {
   useScopedBudgets,
@@ -82,6 +83,7 @@ export function BudgetsPage() {
     <BudgetCard
       key={b.id}
       row={b}
+      currency={b.currency ?? summary?.currency ?? ''}
       category={categoriesById.get(b.category_id)}
       includes={b.subcategory_ids.map((id) => categoriesById.get(id)?.name ?? `#${id}`)}
       canMutate={canMutate}
@@ -138,7 +140,7 @@ export function BudgetsPage() {
         </p>
       )}
 
-      {summary && (summary.budget_count > 0 || Number(summary.total_spending) !== 0) && (
+      {summary && (summary.budget_count > 0 || Number(summary.total_spending) !== 0 || summary.spending_complete === false) && (
         <MonthTotals
           summary={summary}
           label={monthLabel(summary.month)}
@@ -272,27 +274,28 @@ function MonthTotals({ summary, label, categoriesById, otherPeriod, drill, busy 
       aria-busy={busy}
       className={['mt-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm', busy ? 'opacity-60' : ''].join(' ')}
     >
+      {summary.spending_complete === false && <PartialSpendingNote />}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
         <Stat label="Budgeted" testID="total-budgeted">
-          <AmountDisplay amount={summary.budgeted} currency="USD" />
+          <AmountDisplay amount={summary.budgeted} currency={summary.currency} />
           {carry && (
             <span className="block text-xs font-normal text-emerald-700">
-              + <AmountDisplay amount={summary.carryover} currency="USD" /> rolled over
+              + <AmountDisplay amount={summary.carryover} currency={summary.currency} /> rolled over
             </span>
           )}
         </Stat>
         <Stat label="Spent in budgets" testID="total-spent">
-          <AmountDisplay amount={summary.spent_in_budgets} currency="USD" />
+          <AmountDisplay amount={summary.spent_in_budgets} currency={summary.currency} />
         </Stat>
         <Stat label={over ? 'Over budget' : 'Remaining'} testID="total-remaining" tone={over ? 'text-red-700' : undefined}>
-          <AmountDisplay amount={summary.remaining.replace(/^-/, '')} currency="USD" />
+          <AmountDisplay amount={summary.remaining.replace(/^-/, '')} currency={summary.currency} />
         </Stat>
         <Stat label="Not in a budget" testID="total-unbudgeted">
-          <AmountDisplay amount={summary.not_in_budget} currency="USD" />
+          <AmountDisplay amount={summary.not_in_budget} currency={summary.currency} />
         </Stat>
       </dl>
       <p className="mt-3 text-xs text-gray-500">
-        All spending in {label}: <AmountDisplay amount={summary.total_spending} currency="USD" />
+        All spending in {label}: <AmountDisplay amount={summary.total_spending} currency={summary.currency} />
         {drill && (
           <>
             {' · '}
@@ -324,7 +327,7 @@ function MonthTotals({ summary, label, categoriesById, otherPeriod, drill, busy 
                   </span>
                   <span className="flex shrink-0 items-center gap-3">
                     <span className="text-gray-900">
-                      <AmountDisplay amount={u.spent.replace(/^-/, '')} currency="USD" />
+                      <AmountDisplay amount={u.spent.replace(/^-/, '')} currency={summary.currency} />
                       {refund && <span className="ml-1 text-xs text-gray-500">net refund</span>}
                     </span>
                     {drill && (
@@ -357,6 +360,7 @@ function Stat({ label, testID, tone, children }: { label: string; testID: string
 }
 
 type CardProps = {
+  currency?: string
   row: ScopedBudgetRow
   category?: Category
   // Names of the subcategories a group budget also counts (#596).
@@ -368,7 +372,7 @@ type CardProps = {
   onDelete: () => Promise<void>
 }
 
-function BudgetCard({ row, category, includes, canMutate, drillHref, onEdit, onDelete }: CardProps) {
+function BudgetCard({ row, currency, category, includes, canMutate, drillHref, onEdit, onDelete }: CardProps) {
   const pct = row.pct != null ? Math.min(100, Math.round(row.pct * 100)) : 0
   const over = row.pct != null && row.pct >= 1
   const warning = row.pct != null && row.pct >= 0.8 && !over
@@ -395,12 +399,13 @@ function BudgetCard({ row, category, includes, canMutate, drillHref, onEdit, onD
         )}
       </div>
       <div className="mt-3 flex items-baseline justify-between text-sm">
-        {row.spent != null ? <AmountDisplay amount={row.spent} currency="USD" /> : <span className="text-gray-400">—</span>}
-        <span className="text-xs text-gray-500">of <AmountDisplay amount={row.available ?? row.amount} currency="USD" /></span>
+        {row.spent != null ? <AmountDisplay amount={row.spent} currency={currency} /> : <span className="text-gray-400">—</span>}
+        <span className="text-xs text-gray-500">of <AmountDisplay amount={row.available ?? row.amount} currency={currency} /></span>
       </div>
+      {row.spending_complete === false && <PartialSpendingNote />}
       {row.rollover && row.carryover != null && Number(row.carryover) > 0 && (
         <p className="mt-1 text-xs text-emerald-700">
-          Includes <AmountDisplay amount={row.carryover} currency="USD" /> rolled over
+          Includes <AmountDisplay amount={row.carryover} currency={currency} /> rolled over
           {Number(row.rollover_start) > 0 ? ' (starting balance plus unspent from earlier periods)' : ' from earlier periods'}
         </p>
       )}
@@ -418,8 +423,8 @@ function BudgetCard({ row, category, includes, canMutate, drillHref, onEdit, onD
           {row.remaining == null
             ? ''
             : Number(row.remaining) < 0
-              ? <><AmountDisplay amount={row.remaining.replace(/^-/, '')} currency="USD" /> over budget</>
-              : <><AmountDisplay amount={row.remaining} currency="USD" /> remaining</>}
+              ? <><AmountDisplay amount={row.remaining.replace(/^-/, '')} currency={currency} /> over budget</>
+              : <><AmountDisplay amount={row.remaining} currency={currency} /> remaining</>}
         </span>
       </div>
       {row.period_start && row.period_end && (

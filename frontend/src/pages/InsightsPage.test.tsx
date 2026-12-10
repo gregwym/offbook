@@ -13,6 +13,28 @@ describe('InsightsPage smoke', () => {
     resetStores()
   })
 
+  it('keeps a month visible when all shared spending lacks a historical rate', async () => {
+    setHouseholdScope(1)
+    server.use(
+      http.get('*/h/dashboard', () => HttpResponse.json({
+        data: { ...fx.householdDashboard, net_worth_currency: 'JPY' },
+      })),
+      http.get('*/h/insights/cash-flow', () => HttpResponse.json({
+        data: [{ month: currentMonth() + '-01', inflow: '0', outflow: '0', net: '0', complete: false }],
+      })),
+      http.get('*/h/insights/spend-by-category', () => HttpResponse.json({
+        data: [{ category_id: 1, name: 'Travel food', amount: '0', complete: false }],
+      })),
+    )
+    renderPage(<InsightsPage />)
+    const notice = await screen.findByText(/transactions without an exchange rate/i)
+    const band = notice.closest('section')
+    expect(band).toHaveTextContent('Travel food')
+    expect(band).toHaveTextContent('0 JPY')
+    expect(band).toHaveTextContent('partial')
+    expect(band).not.toHaveTextContent('No spending in this period')
+  })
+
   it('renders the 5 personal-scope bands without a stuck loading state or error banner', async () => {
     renderPage(<InsightsPage />)
     await expectHealthySmoke()

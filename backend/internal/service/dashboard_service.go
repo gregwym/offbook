@@ -33,6 +33,7 @@ var ErrInvalidPeriod = errors.New("invalid period")
 // had no fresh price, so NetWorth is a partial sum (#282/#344) — the UI
 // flags it instead of presenting a confident-but-understated figure.
 type DashboardSummary struct {
+	FlowComplete     bool         `json:"flow_complete"`
 	Period           PeriodWindow `json:"period"`
 	NetWorth         string       `json:"net_worth"`
 	NetWorthComplete bool         `json:"net_worth_complete"`
@@ -59,6 +60,7 @@ type PeriodWindow struct {
 
 // DashboardCategorySpendingItem is one row of the by-category breakdown.
 type DashboardCategorySpendingItem struct {
+	Complete   bool   `json:"complete"`
 	CategoryID *int64 `json:"category_id"`
 	Name       string `json:"name"`
 	Amount     string `json:"amount"`
@@ -176,6 +178,7 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	items := make([]DashboardCategorySpendingItem, 0, len(agg.ByCategory))
 	for _, row := range agg.ByCategory {
 		items = append(items, DashboardCategorySpendingItem{
+			Complete:   row.Complete,
 			CategoryID: row.CategoryID,
 			Name:       row.Name,
 			Amount:     row.Amount.String(),
@@ -183,6 +186,7 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	}
 
 	return &DashboardSummary{
+		FlowComplete:     agg.FlowComplete,
 		Period:           PeriodWindow{Key: period, From: from, To: to},
 		NetWorth:         netWorth.Value.String(),
 		NetWorthComplete: netWorth.Complete(),

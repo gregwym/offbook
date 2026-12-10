@@ -64,8 +64,8 @@ func TestTransactionService_ReplaceSplits(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !spent[a].Equal(d("60.05")) || !spent[b].Equal(d("40.05")) {
-			t.Fatalf("budget spend a=%s b=%s", spent[a], spent[b])
+		if !spent[a].Amount.Equal(d("60.05")) || !spent[b].Amount.Equal(d("40.05")) {
+			t.Fatalf("budget spend a=%s b=%s", spent[a].Amount, spent[b].Amount)
 		}
 		items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, userID, from, to)
 		if err != nil {
@@ -146,7 +146,7 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return spent[a], spent[b]
+		return spent[a].Amount, spent[b].Amount
 	}
 	revise := func(amount string) {
 		cur, err := svc.Get(ctx, userID, tx.ID)

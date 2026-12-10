@@ -16,6 +16,20 @@ describe('BudgetsPage smoke', () => {
     await expectHealthySmoke()
   })
 
+  it('labels partial monthly totals and the budget card in the reporting currency', async () => {
+    server.use(
+      http.get('*/budgets/summary', () => HttpResponse.json({
+        data: { ...fx.budgetSummary1, currency: 'JPY', spent_in_budgets: '2800', spending_complete: false },
+      })),
+      http.get('*/budgets/:id/spend', () => HttpResponse.json({
+        data: { ...fx.budgetSpend1, currency: 'JPY', spent: '2800', spending_complete: false },
+      })),
+    )
+    renderPage(<BudgetsPage />)
+    expect(await screen.findAllByText('2,800 JPY')).toHaveLength(2)
+    expect(screen.getAllByText(/transactions without an exchange rate/i)).toHaveLength(2)
+  })
+
   it('offers a create button in the empty state that opens the budget form (#625)', async () => {
     server.use(http.get('*/budgets', () => HttpResponse.json({ data: [], total: 0 })))
     renderPage(<BudgetsPage />)

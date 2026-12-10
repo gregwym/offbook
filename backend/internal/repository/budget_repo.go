@@ -3,7 +3,6 @@ package repository
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -17,6 +16,7 @@ import (
 // ADR-0018. Spend computation stays user-scoped: only the personal evaluation
 // path uses it; household spend is computed by the aggregator.
 type BudgetRepository interface {
+	ReportCurrency(ctx context.Context, userID int64) (string, error)
 	// Create inserts the budget and its first limit-history row, effective
 	// from amountFrom, in one transaction (#580).
 	Create(ctx context.Context, b *model.Budget, amountFrom time.Time) error
@@ -29,34 +29,24 @@ type BudgetRepository interface {
 	// must have resolved the budget through an owner-scoped read.
 	AmountHistory(ctx context.Context, budgetID int64) ([]model.BudgetAmount, error)
 	SoftDelete(ctx context.Context, owner PlanOwner, id int64) error
-	// CurrentPeriodSpend returns the sum of -amount (i.e. positive spending)
-	// over [from, to) for the user's transactions in any of categoryIDs — a
-	// budget's covered categories (#596). Outflows only: amount < 0 in the
-	// codebase's sign convention. Returns 0 (not an error) when no
-	// transactions match.
-	CurrentPeriodSpend(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (decimal.Decimal, error)
-	// SpendByCategoryInRange returns SUM(-amount) FILTER (amount < 0) grouped
-	// by category over [from, to), restricted to the given category_ids.
+	// CurrentPeriodSpend totals reported expenses net of refunds over [from, to)
+	// for the categories covered by this budget.
+	CurrentPeriodSpend(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (BudgetActual, error)
+	// SpendByCategoryInRange groups the same reported expenses by category.
 	// One query for the whole batch — avoids N round-trips when computing
 	// alerts across many budgets. Categories with no matching transactions
 	// are simply absent from the result map.
-	SpendByCategoryInRange(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (map[int64]decimal.Decimal, error)
+	SpendByCategoryInRange(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (map[int64]BudgetActual, error)
 	// SpendByPeriod returns the spend of categoryIDs (same predicate as
 	// CurrentPeriodSpend) bucketed by calendar period ("month", "week" or
 	// "year", Monday-start weeks) over [from, to). Keys are the UTC bucket
 	// start dates; periods with no spend are absent. Used for rollover.
-	SpendByPeriod(ctx context.Context, userID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]decimal.Decimal, error)
+	SpendByPeriod(ctx context.Context, userID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]BudgetActual, error)
 	// SpendAllCategoriesInRange is the month's spending for every category
 	// (nil = uncategorized) over [from, to), with the same predicate as
 	// CurrentPeriodSpend and the Insights spending total — so its rows sum to
 	// that total exactly (#589). Categories with no spend are absent.
-	SpendAllCategoriesInRange(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpend, error)
-}
-
-// CategorySpend is one category's spending; CategoryID nil is uncategorized.
-type CategorySpend struct {
-	CategoryID *int64
-	Spent      decimal.Decimal
+	SpendAllCategoriesInRange(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error)
 }
 
 // BudgetLimitChange records a limit edit (#580): b.Amount applies from From
@@ -167,142 +157,42 @@ func (r *budgetRepo) SoftDelete(ctx context.Context, owner PlanOwner, id int64) 
 	return nil
 }
 
-func (r *budgetRepo) SpendByCategoryInRange(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (map[int64]decimal.Decimal, error) {
-	if len(categoryIDs) == 0 {
-		return map[int64]decimal.Decimal{}, nil
-	}
-	type row struct {
-		CategoryID int64
-		Spent      string
-	}
-	var rows []row
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			category_id                                          AS category_id,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text AS spent
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND category_id IN ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY category_id
-	`, userID, categoryIDs, from, to).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make(map[int64]decimal.Decimal, len(rows))
-	for _, r := range rows {
-		d, err := decimal.NewFromString(r.Spent)
-		if err != nil {
-			return nil, err
-		}
-		// Only positive (outflow) totals are meaningful — a category whose
-		// rows are all inflows in the window returns 0 here.
-		out[r.CategoryID] = d
-	}
-	return out, nil
+func (r *budgetRepo) ReportCurrency(ctx context.Context, userID int64) (string, error) {
+	db := r.db.WithContext(ctx)
+	var quote model.Asset
+	err := personalReportCurrency(db, userID).Take(&quote).Error
+	return quote.Symbol, err
 }
 
-func (r *budgetRepo) CurrentPeriodSpend(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (decimal.Decimal, error) {
-	// Sign convention: outflows are negative; we want a positive "spent"
-	// total. SUM(-amount) FILTER (amount < 0) mirrors dashboard_repo.
-	// Transfers are excluded so internal moves don't count as spend.
-	var s string
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND category_id IN ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-	`, userID, categoryIDs, from, to).Scan(&s).Error
+func (r *budgetRepo) SpendByCategoryInRange(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (map[int64]BudgetActual, error) {
+	db := r.db.WithContext(ctx)
+	lines := personalSpendLines(db, userID).Where("l.category_id IN ?", categoryIDs)
+	rows, err := reportCategories(db, lines, from, to)
 	if err != nil {
-		return decimal.Zero, err
-	}
-	d, err := decimal.NewFromString(s)
-	if err != nil {
-		return decimal.Zero, err
-	}
-	return d, nil
-}
-
-func (r *budgetRepo) SpendByPeriod(ctx context.Context, userID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]decimal.Decimal, error) {
-	switch unit {
-	case "month", "week", "year":
-	default:
-		return nil, fmt.Errorf("budget spend: invalid bucket unit %q", unit)
-	}
-	type row struct {
-		Bucket time.Time
-		Spent  string
-	}
-	var rows []row
-	// unit is whitelisted above, so interpolating it is safe.
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			date_trunc('`+unit+`', transaction_date::timestamp)::date AS bucket,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text AS spent
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND category_id IN ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY 1
-	`, userID, categoryIDs, from, to).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	out := make(map[time.Time]decimal.Decimal, len(rows))
-	for _, r := range rows {
-		d, err := decimal.NewFromString(r.Spent)
-		if err != nil {
-			return nil, err
-		}
-		b := r.Bucket.UTC()
-		out[time.Date(b.Year(), b.Month(), b.Day(), 0, 0, 0, 0, time.UTC)] = d
+	out := make(map[int64]BudgetActual, len(rows))
+	for _, row := range rows {
+		out[*row.CategoryID] = BudgetActual{Amount: row.Amount, MissingRate: !row.Complete}
 	}
 	return out, nil
 }
 
-func (r *budgetRepo) SpendAllCategoriesInRange(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpend, error) {
-	type row struct {
-		CategoryID *int64
-		Spent      string
-	}
-	var rows []row
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			category_id                                          AS category_id,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text AS spent
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY category_id
-		ORDER BY SUM(-amount) FILTER (WHERE amount < 0 OR is_refund) DESC
-	`, userID, from, to).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]CategorySpend, 0, len(rows))
-	for _, r := range rows {
-		d, err := decimal.NewFromString(r.Spent)
-		if err != nil {
-			return nil, err
-		}
-		if d.IsZero() {
-			continue
-		}
-		out = append(out, CategorySpend{CategoryID: r.CategoryID, Spent: d})
-	}
-	return out, nil
+func (r *budgetRepo) CurrentPeriodSpend(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (BudgetActual, error) {
+	db := r.db.WithContext(ctx)
+	lines := personalSpendLines(db, userID).Where("l.category_id IN ?", categoryIDs)
+	var actual BudgetActual
+	err := reportedExpenses(db, lines, from, to).Select(budgetActual).Scan(&actual).Error
+	return actual, err
+}
+
+func (r *budgetRepo) SpendByPeriod(ctx context.Context, userID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]BudgetActual, error) {
+	db := r.db.WithContext(ctx)
+	lines := personalSpendLines(db, userID).Where("l.category_id IN ?", categoryIDs)
+	return budgetSpendByPeriod(db, lines, unit, from, to)
+}
+
+func (r *budgetRepo) SpendAllCategoriesInRange(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error) {
+	db := r.db.WithContext(ctx)
+	return reportCategories(db, personalSpendLines(db, userID), from, to)
 }

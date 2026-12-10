@@ -57,8 +57,9 @@ func (a *Aggregator) SetClock(fn func() time.Time) { a.now = fn }
 // household + aggregates only across opt-in shared accounts. All money fields
 // are strings to preserve precision across the wire.
 type HouseholdDashboard struct {
-	Period   PeriodWindow `json:"period"`
-	NetWorth string       `json:"net_worth"` // sum across balance_only + balance_and_txns shares
+	FlowComplete bool         `json:"flow_complete"`
+	Period       PeriodWindow `json:"period"`
+	NetWorth     string       `json:"net_worth"` // sum across balance_only + balance_and_txns shares
 	// NetWorthComplete is false when a shared position had no price within
 	// the valuation stale window and was excluded from the total.
 	NetWorthComplete bool   `json:"net_worth_complete"`
@@ -99,6 +100,7 @@ type UnpricedAsset struct {
 // (which the requester is already a peer of in the household scope, so
 // it is not PII at this layer).
 type HouseholdMemberContribution struct {
+	FlowComplete         bool   `json:"flow_complete"`
 	UserID               int64  `json:"user_id"`
 	Role                 string `json:"role"`
 	NetWorthContribution string `json:"net_worth_contribution"`
@@ -124,8 +126,10 @@ type CategorySpendingItem struct {
 // BudgetPaceItem is one shared_budget rolled up with its current-period spend.
 // Pace is spend / budget (when budget > 0); 0 otherwise.
 type BudgetPaceItem struct {
-	BudgetID   int64 `json:"budget_id"`
-	CategoryID int64 `json:"category_id"`
+	Currency         string `json:"currency"`
+	SpendingComplete bool   `json:"spending_complete"`
+	BudgetID         int64  `json:"budget_id"`
+	CategoryID       int64  `json:"category_id"`
 	// CategoryName is the tracked category's label (#615); "" if it is gone.
 	CategoryName string `json:"category_name"`
 	Period       string `json:"period"`
@@ -147,6 +151,7 @@ type BudgetPaceItem struct {
 // SpentInBudgets + NotInBudget == Dashboard.Spending by construction. No
 // raw transaction rows; Unbudgeted is a per-category sum.
 type BudgetSummary struct {
+	Currency         string            `json:"currency"`
 	SpendingComplete bool              `json:"spending_complete"`
 	Month            string            `json:"month"` // YYYY-MM
 	PeriodStart      time.Time         `json:"period_start"`
@@ -183,6 +188,7 @@ type GoalProgressItem struct {
 // household. Includes the LIVE dashboard summary, the shared-thread list, AND
 // the requester's PERSONAL threads — never another member's private threads.
 type HouseholdAIContext struct {
+	FlowComplete    bool            `json:"flow_complete"`
 	HouseholdID     int64           `json:"household_id"`
 	NetWorth        string          `json:"net_worth"`
 	Income          string          `json:"income"`
@@ -288,7 +294,7 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	if err != nil {
 		return nil, err
 	}
-	income, spending, err := a.repo.PeriodIncomeSpending(ctx, txAccounts, from, to)
+	flow, err := a.repo.PeriodIncomeSpending(ctx, householdID, txAccounts, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("income/spending: %w", err)
 	}
@@ -296,20 +302,21 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	if err != nil {
 		return nil, fmt.Errorf("transaction count: %w", err)
 	}
-	rawCats, err := a.repo.CategoryAggregates(ctx, txAccounts, from, to)
+	rawCats, err := a.repo.CategoryAggregates(ctx, householdID, txAccounts, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("category aggregates: %w", err)
 	}
 	cats := make([]CategorySpendingItem, 0, len(rawCats))
 	for _, c := range rawCats {
 		cats = append(cats, CategorySpendingItem{
+			Complete:   c.Complete,
 			CategoryID: c.CategoryID,
 			Name:       c.Name,
 			Amount:     c.Amount.String(),
 		})
 	}
 
-	members, err := a.perMemberContributions(ctx, live, netWorthShares, txShares, from, to, worth.byMember)
+	members, err := a.perMemberContributions(ctx, householdID, live, netWorthShares, txShares, from, to, worth.byMember)
 	if err != nil {
 		return nil, fmt.Errorf("per-member: %w", err)
 	}
@@ -320,8 +327,9 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 		NetWorthComplete: len(worth.unpriced) == 0,
 		NetWorthCurrency: worth.currency,
 		NetWorthUnpriced: worth.unpriced,
-		Income:           income.String(),
-		Spending:         spending.String(),
+		Income:           flow.Inflow.String(),
+		Spending:         flow.Outflow.String(),
+		FlowComplete:     flow.Complete,
 		AccountCount:     len(netWorthAccounts),
 		TransactionCount: txCount,
 		ByCategory:       cats,
@@ -343,6 +351,7 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 // contributions.
 func (a *Aggregator) perMemberContributions(
 	ctx context.Context,
+	householdID int64,
 	live []model.HouseholdMember,
 	netWorthShares, txShares []repository.AccountShareView,
 	from, to time.Time, worthByMember map[int64]decimal.Decimal,
@@ -364,7 +373,7 @@ func (a *Aggregator) perMemberContributions(
 		if len(nwIDs) == 0 && len(txIDs) == 0 {
 			continue
 		}
-		_, spend, err := a.repo.PeriodIncomeSpending(ctx, txIDs, from, to)
+		flow, err := a.repo.PeriodIncomeSpending(ctx, householdID, txIDs, from, to)
 		if err != nil {
 			return nil, fmt.Errorf("period spend for user %d: %w", m.UserID, err)
 		}
@@ -372,7 +381,8 @@ func (a *Aggregator) perMemberContributions(
 			UserID:               m.UserID,
 			Role:                 m.Role,
 			NetWorthContribution: worthByMember[m.UserID].String(),
-			SpendingContribution: spend.String(),
+			SpendingContribution: flow.Outflow.String(),
+			FlowComplete:         flow.Complete,
 			AccountCount:         len(nwIDs),
 		})
 	}
@@ -414,35 +424,49 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 		return nil, fmt.Errorf("category names: %w", err)
 	}
 
+	categories, err := a.repo.CategorySpend(ctx, householdID, txAccounts, from, to)
+	if err != nil {
+		return nil, err
+	}
+	byCategory := make(map[int64]repository.CategorySpendItem, len(categories))
+	for _, c := range categories {
+		if c.CategoryID != nil {
+			byCategory[*c.CategoryID] = c
+		}
+	}
+	quote, err := a.repo.HouseholdQuote(ctx, householdID)
+	if err != nil {
+		return nil, err
+	}
 	out := make([]BudgetPaceItem, 0, len(budgets))
 	for _, b := range budgets {
-		spent, err := a.repo.SpendingByCategory(ctx, txAccounts, b.CategoryID, from, to)
-		if err != nil {
-			return nil, fmt.Errorf("spending for budget %d: %w", b.ID, err)
-		}
-		carry := decimal.Zero
+		category, found := byCategory[b.CategoryID]
+		spent := category.Amount
+		carry := repository.BudgetActual{}
 		if b.Rollover && period == PeriodCurrentMonth {
 			carry, err = a.monthlyCarryover(ctx, householdID, txAccounts, &b, from)
 			if err != nil {
 				return nil, err
 			}
 		}
-		available := b.Amount.Add(carry)
+		available := b.Amount.Add(carry.Amount)
 		pace := decimal.Zero
 		if !available.IsZero() {
 			pace = spent.Div(available)
 		}
 		out = append(out, BudgetPaceItem{
-			BudgetID:     b.ID,
-			CategoryID:   b.CategoryID,
-			CategoryName: names[b.CategoryID],
-			Period:       b.Period,
-			Budget:       b.Amount.String(),
-			Spent:        spent.String(),
-			Carryover:    carry.String(),
-			Available:    available.String(),
-			Remaining:    available.Sub(spent).String(),
-			Pace:         pace.String(),
+			BudgetID:         b.ID,
+			CategoryID:       b.CategoryID,
+			CategoryName:     names[b.CategoryID],
+			Period:           b.Period,
+			Budget:           b.Amount.String(),
+			Spent:            spent.String(),
+			Carryover:        carry.Amount.String(),
+			Currency:         quote.Symbol,
+			SpendingComplete: (!found || category.Complete) && !carry.MissingRate,
+			Available:        available.String(),
+			Remaining:        available.Sub(spent).String(),
+			Pace:             pace.String(),
 		})
 	}
 	return out, nil
@@ -474,6 +498,11 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 	}
 	txAccounts := filterAccountsByUsers(txShares, userIDs(live))
 
+	quote, err := a.repo.HouseholdQuote(ctx, householdID)
+	if err != nil {
+		return nil, err
+	}
+	spendingComplete := true
 	var count int
 	budgeted, carryover, spentIn := decimal.Zero, decimal.Zero, decimal.Zero
 	inBudget := map[int64]bool{}
@@ -482,7 +511,7 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		if !b.IsActive || inBudget[b.CategoryID] {
 			continue
 		}
-		carry := decimal.Zero
+		carry := repository.BudgetActual{}
 		if b.Rollover {
 			if carry, err = a.monthlyCarryover(ctx, householdID, txAccounts, b, from); err != nil {
 				return nil, err
@@ -490,7 +519,8 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		}
 		count++
 		budgeted = budgeted.Add(b.Amount)
-		carryover = carryover.Add(carry)
+		carryover = carryover.Add(carry.Amount)
+		spendingComplete = spendingComplete && !carry.MissingRate
 		inBudget[b.CategoryID] = true
 	}
 
@@ -499,7 +529,6 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		return nil, fmt.Errorf("month spending: %w", err)
 	}
 	total, notIn := decimal.Zero, decimal.Zero
-	spendingComplete := true
 	unbudgeted := make([]UnbudgetedSpend, 0, len(cats))
 	for _, c := range cats {
 		spendingComplete = spendingComplete && c.Complete
@@ -516,6 +545,7 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 	}
 	available := budgeted.Add(carryover)
 	return &BudgetSummary{
+		Currency:         quote.Symbol,
 		SpendingComplete: spendingComplete,
 		Month:            from.Format("2006-01"),
 		PeriodStart:      from,
@@ -542,7 +572,7 @@ const maxRolloverMonths = 36
 // budget's limit history, so editing the limit doesn't rewrite past months
 // (#663). Spend is read through the same share/visibility filter as the
 // current month, so it reflects today's shares, not historical ones.
-func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID int64, accountIDs []int64, b *model.Budget, currentFrom time.Time) (decimal.Decimal, error) {
+func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID int64, accountIDs []int64, b *model.Budget, currentFrom time.Time) (repository.BudgetActual, error) {
 	created := b.CreatedAt.UTC()
 	start := time.Date(created.Year(), created.Month(), 1, 0, 0, 0, 0, time.UTC)
 	cur := time.Date(currentFrom.Year(), currentFrom.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -553,21 +583,23 @@ func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID int64, ac
 		carry = b.RolloverStart
 	}
 	if !earliest.Before(cur) {
-		return carry, nil
+		return repository.BudgetActual{Amount: carry}, nil
 	}
-	spend, err := a.repo.SpendingByCategoryMonthly(ctx, accountIDs, b.CategoryID, earliest, cur)
+	spend, err := a.repo.SpendingByCategoryMonthly(ctx, householdID, accountIDs, b.CategoryID, earliest, cur)
 	if err != nil {
-		return decimal.Zero, fmt.Errorf("rollover for budget %d: %w", b.ID, err)
+		return repository.BudgetActual{}, fmt.Errorf("rollover for budget %d: %w", b.ID, err)
 	}
 	history, err := a.repo.SharedBudgetAmountHistory(ctx, householdID, b.ID)
 	if err != nil {
-		return decimal.Zero, fmt.Errorf("limit history for budget %d: %w", b.ID, err)
+		return repository.BudgetActual{}, fmt.Errorf("limit history for budget %d: %w", b.ID, err)
 	}
+	missing := false
 	for m := earliest; m.Before(cur); m = m.AddDate(0, 1, 0) {
+		missing = missing || spend[m].MissingRate
 		limit := service.LimitAt(history, b.Amount, m)
-		carry = decimal.Max(decimal.Zero, carry.Add(limit).Sub(spend[m]))
+		carry = decimal.Max(decimal.Zero, carry.Add(limit).Sub(spend[m].Amount))
 	}
-	return carry, nil
+	return repository.BudgetActual{Amount: carry, MissingRate: missing}, nil
 }
 
 // GoalProgress returns each shared_goal's progress ratio. No transaction
@@ -632,7 +664,7 @@ func (a *Aggregator) AIContext(ctx context.Context, householdID, requesterUserID
 	if err != nil {
 		return nil, err
 	}
-	income, spending, err := a.repo.PeriodIncomeSpending(ctx, txAccounts, from, to)
+	flow, err := a.repo.PeriodIncomeSpending(ctx, householdID, txAccounts, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -649,8 +681,9 @@ func (a *Aggregator) AIContext(ctx context.Context, householdID, requesterUserID
 	return &HouseholdAIContext{
 		HouseholdID:     householdID,
 		NetWorth:        worth.total.String(),
-		Income:          income.String(),
-		Spending:        spending.String(),
+		Income:          flow.Inflow.String(),
+		Spending:        flow.Outflow.String(),
+		FlowComplete:    flow.Complete,
 		Period:          PeriodWindow{Key: PeriodCurrentMonth, From: from, To: to},
 		SharedThreads:   toThreadSummaries(shared),
 		PersonalThreads: toThreadSummaries(personal),
