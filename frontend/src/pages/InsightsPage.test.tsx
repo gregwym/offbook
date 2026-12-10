@@ -233,6 +233,21 @@ describe('InsightsPage accounts band labels', () => {
     resetStores()
   })
 
+  it('shows the balance check date only on the household row that supplies one', async () => {
+    setHouseholdScope(1)
+    const shared = { name: 'Shared savings', account_id: 10, account_type: 'savings', currency: 'USD',
+      balance: '200', complete: true, owner_user_id: 2, visibility: 'balance_only' }
+    server.use(http.get('*/h/insights/accounts', () => HttpResponse.json({
+      data: [{ ...shared, balance_checked_on: '2026-11-03' }, { ...shared, account_id: 11, name: 'Undated' }],
+      total: 2,
+    })))
+    renderPage(<InsightsPage />)
+    const dated = (await screen.findByText('Shared savings')).parentElement
+    expect(dated).toHaveTextContent('200.00')
+    expect(dated?.querySelector('time')).toHaveAttribute('datetime', '2026-11-03')
+    expect(screen.getByText('Undated').parentElement).not.toHaveTextContent('Balance checked')
+  })
+
   it('labels account type and institution the way Accounts does', async () => {
     server.use(
       http.get('*/accounts', () =>

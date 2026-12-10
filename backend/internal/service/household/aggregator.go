@@ -231,13 +231,15 @@ type NetWorthPoint struct {
 // peer's user_id (already known to other members in /h/members) and is not
 // treated as PII at this layer.
 type AccountSummary struct {
-	AccountID   int64  `json:"account_id"`
-	Name        string `json:"name"`
-	AccountType string `json:"account_type"`
-	Currency    string `json:"currency"`
-	Balance     string `json:"balance"`
-	OwnerUserID int64  `json:"owner_user_id"`
-	Visibility  string `json:"visibility"`
+	// Only share a date when every position has a balance observation from that day.
+	BalanceCheckedOn *string `json:"balance_checked_on,omitempty"`
+	AccountID        int64   `json:"account_id"`
+	Name             string  `json:"name"`
+	AccountType      string  `json:"account_type"`
+	Currency         string  `json:"currency"`
+	Balance          string  `json:"balance"`
+	OwnerUserID      int64   `json:"owner_user_id"`
+	Visibility       string  `json:"visibility"`
 	// Complete is false when a position in this account had no price
 	// observed within the valuation stale window — Balance may rest on a
 	// stale rate, so the UI flags it as partial (#339, #282 contract).
@@ -877,14 +879,15 @@ func (a *Aggregator) AccountSummaries(ctx context.Context, householdID int64) ([
 	out := make([]AccountSummary, 0, len(balances))
 	for _, b := range balances {
 		out = append(out, AccountSummary{
-			AccountID:   b.AccountID,
-			Name:        b.Name,
-			AccountType: b.AccountType,
-			Currency:    b.Currency,
-			Balance:     b.Balance.String(),
-			OwnerUserID: b.OwnerUserID,
-			Visibility:  meta[b.AccountID].visibility,
-			Complete:    b.Complete,
+			AccountID:        b.AccountID,
+			Name:             b.Name,
+			AccountType:      b.AccountType,
+			Currency:         b.Currency,
+			Balance:          b.Balance.String(),
+			BalanceCheckedOn: b.BalanceCheckedOn,
+			OwnerUserID:      b.OwnerUserID,
+			Visibility:       meta[b.AccountID].visibility,
+			Complete:         b.Complete,
 		})
 	}
 	return out, nil

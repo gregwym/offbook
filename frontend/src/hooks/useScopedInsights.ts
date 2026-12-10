@@ -90,6 +90,7 @@ export type InsightsGoalRow = {
 }
 
 export type InsightsAccountRow = {
+  balance_checked_on?: string
   id: number
   name: string
   account_type: string
@@ -466,6 +467,7 @@ async function loadHousehold(trendMonths = 12): Promise<InsightsData> {
       currency: a.currency,
       balance: a.balance,
       balance_complete: a.complete,
+      balance_checked_on: a.balance_checked_on,
       // Household-shared accounts can be either Plaid-linked or manual,
       // but the aggregator doesn't surface that distinction (would leak
       // a per-owner plaid_item indicator), so no institution is shown.
