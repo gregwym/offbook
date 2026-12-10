@@ -415,21 +415,6 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	securityID := "sec-aapl-sched-" + suffix
 	tickerSymbol := "AAPL-SCHED-" + suffix
 
-	acct := &model.Account{
-		UserID: userID, Name: "Brokerage", InstitutionSlug: "ins_test",
-		AccountType: "investment", Currency: "USD", PrimaryQuoteAssetID: usdID,
-		PlaidAccountID: strp(plaidAcctID), IsActive: true,
-	}
-	if err := g.Create(acct).Error; err != nil {
-		t.Fatalf("seed account: %v", err)
-	}
-	t.Cleanup(func() {
-		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.Position{})
-		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.Transaction{})
-		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.AccountBalanceObservation{})
-		g.Unscoped().Delete(&model.Account{}, acct.ID)
-	})
-
 	client := &schedulerFakeClient{
 		accounts: map[string]plaidsvc.AccountsResult{
 			accessToken: {
@@ -440,7 +425,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 						Type:           "investment",
 						Subtype:        "brokerage",
 						Currency:       "USD",
-						Balance:        decimal.Zero,
+						Balance:        decimal.NewFromInt(2100),
 					},
 				},
 			},
@@ -448,6 +433,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 		holdings: map[string]plaidsvc.HoldingsResult{
 			accessToken: {
 				Holdings: []plaidsvc.PlaidHolding{
+					{PlaidAccountID: plaidAcctID, PlaidSecurityID: "cash", Quantity: decimal.NewFromInt(100)},
 					{
 						PlaidAccountID:   plaidAcctID,
 						PlaidSecurityID:  securityID,
@@ -457,6 +443,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 					},
 				},
 				Securities: []plaidsvc.PlaidSecurity{
+					{PlaidSecurityID: "cash", TickerSymbol: "USD", Type: "cash", IsoCurrencyCode: "USD"},
 					{
 						PlaidSecurityID: securityID,
 						TickerSymbol:    tickerSymbol,
@@ -488,6 +475,11 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 		t.Fatalf("RunOnce = %+v, want {Synced:1 Failed:0 HoldingsFailed:0}", res)
 	}
 
+	acct, err := acctRepo.FindByPlaidAccountID(context.Background(), userID, plaidAcctID)
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	var asset model.Asset
 	if err := g.Where("symbol = ?", tickerSymbol).First(&asset).Error; err != nil {
 		t.Fatalf("expected %s asset to be created: %v", tickerSymbol, err)
@@ -500,6 +492,32 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	}
 	if !pos.Quantity.Equal(decimal.NewFromInt(10)) {
 		t.Errorf("position quantity = %s, want 10", pos.Quantity.String())
+	}
+	// A refresh between holdings snapshots must preserve the 100 USD in cash.
+	// The other 2,000 USD is already represented by the ten shares.
+	if _, err := svc.SyncAccounts(context.Background(), userID, plaidItemID); err != nil {
+		t.Fatal(err)
+	}
+	var cash model.Position
+	if err := g.Where("account_id = ? AND asset_id = ?", acct.ID, usdID).First(&cash).Error; err != nil {
+		t.Fatal(err)
+	}
+	if !cash.Quantity.Equal(decimal.NewFromInt(100)) {
+		t.Errorf("cash after account refresh = %s, want 100", cash.Quantity)
+	}
+	fold, err := txRepo.FoldQuantity(context.Background(), userID, acct.ID, usdID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fold.Equal(cash.Quantity) {
+		t.Errorf("cash ledger = %s, want %s", fold, cash.Quantity)
+	}
+	var inflated int64
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND asset_id = ? AND amount = ?", acct.ID, usdID, 2100).Count(&inflated).Error; err != nil {
+		t.Fatal(err)
+	}
+	if inflated != 0 {
+		t.Errorf("portfolio total was recorded as a cash transaction")
 	}
 }
 
