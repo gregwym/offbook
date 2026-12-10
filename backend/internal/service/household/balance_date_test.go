@@ -30,10 +30,10 @@ func TestHouseholdSharedBalanceDate(t *testing.T) {
 	usd := testutil.LookupUSDAssetID(t, db)
 	upsertPosition(t, db, owner, account.ID, usd, "200")
 	setShare(t, db, account.ID, family.ID, model.VisibilityBalanceOnly)
-	observe := func(asset int64, day int, quantity int64) {
+	observe := func(asset int64, day int, quantity int64, source string) {
 		t.Helper()
 		row := model.AccountBalanceObservation{
-			UserID: owner, AccountID: account.ID, AssetID: asset, Source: "manual",
+			UserID: owner, AccountID: account.ID, AssetID: asset, Source: source,
 			AsOf: time.Date(2026, 11, day, 18, 0, 0, 0, time.UTC), ObservedQuantity: decimal.NewFromInt(quantity),
 		}
 		if err := db.Create(&row).Error; err != nil {
@@ -68,15 +68,15 @@ func TestHouseholdSharedBalanceDate(t *testing.T) {
 		}
 	}
 	checkDate("")
-	observe(usd, 3, 200)
+	observe(usd, 3, 200, "manual")
 	checkDate("2026-11-03")
 
 	stock := seedAsset(t, db, "DATE736", model.AssetKindEquity, usd)
 	upsertPosition(t, db, owner, account.ID, stock, "9")
 	checkDate("")
-	observe(stock, 5, 9)
+	observe(stock, 5, 9, "plaid")
 	checkDate("")
-	observe(usd, 5, 200)
+	observe(usd, 5, 200, "statement")
 	checkDate("2026-11-05")
 
 	if err := db.Where("account_id = ? AND household_id = ?", account.ID, family.ID).Delete(&model.AccountShare{}).Error; err != nil {
