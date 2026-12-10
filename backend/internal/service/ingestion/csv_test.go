@@ -364,3 +364,45 @@ func TestParse_HeaderlessDebitCredit(t *testing.T) {
 		t.Fatalf("rows: %+v", result.Rows)
 	}
 }
+
+func TestParse_IncompleteFirstPayment(t *testing.T) {
+	for _, first := range []string{
+		"03/DEC/2026,Coffee,-4.50",
+		"2026-12-01,Coffee,\"12,34\"",
+		"2026-12-01,Coffee",
+	} {
+		raw := first + "\n2026-12-02,Refund,20\n"
+		_, err := Parse(strings.NewReader(raw), ColumnMapping{})
+		var picker *UnmappableError
+		if !errors.As(err, &picker) || strings.Join(picker.Headers, ",") != "Column 1,Column 2,Column 3" {
+			t.Fatalf("%q: mapping picker: %v", first, err)
+		}
+		result, err := Parse(strings.NewReader(raw), ColumnMapping{Date: "Column 1", Description: "Column 2", Amount: "Column 3"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(result.Rows) != 2 || result.Rows[0].Line != 1 || result.Rows[0].Valid() || !result.Rows[1].Valid() || result.Rows[1].Amount.String() != "20" {
+			t.Errorf("%q: rows = %+v", first, result.Rows)
+		}
+	}
+}
+
+func TestParse_ReportTableStableOnMappedRetry(t *testing.T) {
+	for _, raw := range []string{
+		"Statement activity,,\nAccount summary,Test checking,\nDate,Description,Amount\n2026-12-01,Groceries,-22.15\n",
+		"Statement activity\nColumn convention,Debit\nDate,Description,Debit,Credit\n2026-12-01,Groceries,22.15,\n",
+		"Statement activity\nPeriod ending,2026-12-01\nDate,Description,Amount,2026\n2026-12-01,Groceries,-22.15,1\n",
+	} {
+		var mapping ColumnMapping
+		for range 2 {
+			res, err := Parse(strings.NewReader(raw), mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(res.Rows) != 1 || res.Rows[0].Line != 4 || res.Rows[0].Amount.String() != "-22.15" {
+				t.Fatalf("rows: %+v", res.Rows)
+			}
+			mapping = res.Mapping
+		}
+	}
+}

@@ -136,7 +136,7 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 	cr.FieldsPerRecord = -1 // tolerate ragged rows; we validate per-row
 	cr.TrimLeadingSpace = true
 
-	header, firstData, err := statementHeader(cr, requested)
+	header, firstData, err := statementHeader(cr)
 	if err != nil {
 		return nil, err
 	}
@@ -145,16 +145,15 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 		return nil, err
 	}
 	res := &ParseResult{Mapping: mapping, Headers: header}
-	addRecord := func(rec []string) {
-		line, _ := cr.FieldPos(0)
+	addRecord := func(line int, rec []string) {
 		row := parseRecord(line, rec, idx)
 		if mapping.FlipSign && row.Valid() {
 			row.Amount = row.Amount.Neg()
 		}
 		res.Rows = append(res.Rows, row)
 	}
-	if firstData != nil {
-		addRecord(firstData)
+	for _, record := range firstData {
+		addRecord(record.line, record.fields)
 	}
 	for {
 		rec, err := cr.Read()
@@ -172,7 +171,8 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 		if isBlank(rec) {
 			continue
 		}
-		addRecord(rec)
+		line, _ := cr.FieldPos(0)
+		addRecord(line, rec)
 	}
 
 	if len(res.Rows) == 0 {
@@ -181,56 +181,73 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 	return res, nil
 }
 
-// Look past report titles and key/value summaries. An unfamiliar table header
-// is returned intact so the user can map it, rather than scanning its data.
-func statementHeader(cr *csv.Reader, requested ColumnMapping) (header, firstData []string, err error) {
+type csvRecord struct {
+	line   int
+	fields []string
+}
+
+// Find the table before applying the user's mapping. Preview and commit then
+// start at the same physical record, even when commit supplies column names.
+func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 	var first []string
+	var data []csvRecord
+	width := 0
 	for {
-		row, err := cr.Read()
+		fields, err := cr.Read()
 		if err == io.EOF {
 			if first == nil {
 				return nil, nil, ErrEmptyFile
 			}
-			return first, nil, nil
+			break
 		}
 		if err != nil {
 			return nil, nil, fmt.Errorf("read header: %w", err)
 		}
-		row = trimAll(row)
-		if first == nil {
-			first = row
-		}
-		// An export without column names starts with a transaction. Keep that
-		// first record for the user's retry with numbered columns.
-		if looksLikeTransaction(row) {
-			labels := make([]string, len(row))
-			for i := range labels {
-				labels[i] = fmt.Sprintf("Column %d", i+1)
-			}
-			return labels, row, nil
-		}
-		if len(row) >= 3 {
-			return row, nil, nil
-		}
-		mapped, _, mappingErr := resolveMapping(row, requested)
-		if mappingErr == nil || mapped.Date != "" || mapped.Amount != "" || mapped.Description != "" || mapped.split() {
-			return row, nil, nil
-		}
-	}
-}
-
-func looksLikeTransaction(row []string) bool {
-	var date, amount bool
-	for _, v := range row {
-		if _, err := parseDate(v); err == nil {
-			date = true
+		fields = trimAll(fields)
+		if isBlank(fields) {
 			continue
 		}
-		if _, err := parseAmount(v); err == nil {
-			amount = true
+		if first == nil {
+			first = fields
+		}
+		if _, _, err := resolveMapping(fields, ColumnMapping{}); err == nil {
+			return fields, nil, nil
+		}
+
+		filled := 0
+		var date, amount bool
+		for _, value := range fields {
+			if value == "" {
+				continue
+			}
+			filled++
+			if _, err := parseDate(value); err == nil {
+				date = true
+			} else if _, err := parseAmount(value); err == nil {
+				amount = true
+			}
+		}
+		// A partial payment can still carry a date or amount. Keep it for the
+		// row validator, including when a short first line omits a whole column.
+		if date && filled >= 2 || amount && filled >= 3 {
+			line, _ := cr.FieldPos(0)
+			data = append(data, csvRecord{line: line, fields: fields})
+			width = max(width, len(fields))
+			if filled >= 3 {
+				break
+			}
+		} else if filled >= 3 {
+			return fields, nil, nil // unfamiliar headings for manual mapping
 		}
 	}
-	return date && amount
+	if len(data) == 0 {
+		return first, nil, nil
+	}
+	labels := make([]string, width)
+	for i := range labels {
+		labels[i] = fmt.Sprintf("Column %d", i+1)
+	}
+	return labels, data, nil
 }
 
 // fieldIndex holds the resolved column positions for each logical field.
