@@ -67,6 +67,7 @@ type DashboardCategorySpendingItem struct {
 // SpendByCategoryItem is one row of the spend-by-category chart payload.
 // Amount is a positive decimal string (outflow sign flipped).
 type SpendByCategoryItem struct {
+	Complete   bool   `json:"complete"`
 	CategoryID *int64 `json:"category_id"`
 	Name       string `json:"name"`
 	Color      string `json:"color,omitempty"`
@@ -77,10 +78,11 @@ type SpendByCategoryItem struct {
 // the first-of-month timestamp (UTC), formatted as YYYY-MM-DD on the
 // wire.
 type CashFlowMonth struct {
-	Month   string `json:"month"`
-	Inflow  string `json:"inflow"`
-	Outflow string `json:"outflow"`
-	Net     string `json:"net"`
+	Complete bool   `json:"complete"`
+	Month    string `json:"month"`
+	Inflow   string `json:"inflow"`
+	Outflow  string `json:"outflow"`
+	Net      string `json:"net"`
 }
 
 // NetWorthPoint is one month-end of the net-worth trend. Complete is false
@@ -235,6 +237,7 @@ func (s *DashboardService) SpendByCategory(ctx context.Context, userID int64, fr
 	out := make([]SpendByCategoryItem, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, SpendByCategoryItem{
+			Complete:   r.Complete,
 			CategoryID: r.CategoryID,
 			Name:       r.Name,
 			Color:      r.Color,
@@ -264,10 +267,11 @@ func (s *DashboardService) CashFlowThrough(ctx context.Context, userID int64, th
 	out := make([]CashFlowMonth, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, CashFlowMonth{
-			Month:   r.Month.Format("2006-01-02"),
-			Inflow:  r.Inflow.String(),
-			Outflow: r.Outflow.String(),
-			Net:     r.Net.String(),
+			Complete: r.Complete,
+			Month:    r.Month.Format("2006-01-02"),
+			Inflow:   r.Inflow.String(),
+			Outflow:  r.Outflow.String(),
+			Net:      r.Net.String(),
 		})
 	}
 	return out, nil

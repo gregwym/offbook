@@ -34,6 +34,7 @@ type CategoryAggregate struct {
 // with the category's color so the frontend pie slices stay consistent
 // with the budget bars.
 type CategorySpendItem struct {
+	Complete   bool
 	CategoryID *int64
 	Name       string // "Uncategorized" when CategoryID is nil
 	Color      string // empty string when not set
@@ -44,10 +45,11 @@ type CategorySpendItem struct {
 // first-of-month timestamp (UTC). Inflow + Outflow are both positive;
 // Net = Inflow - Outflow.
 type CashFlowMonth struct {
-	Month   time.Time
-	Inflow  decimal.Decimal
-	Outflow decimal.Decimal
-	Net     decimal.Decimal
+	Complete bool
+	Month    time.Time
+	Inflow   decimal.Decimal
+	Outflow  decimal.Decimal
+	Net      decimal.Decimal
 }
 
 // DashboardRepository runs the read-only aggregation queries that power the
@@ -246,53 +248,10 @@ func (r *dashboardRepo) Summarize(ctx context.Context, userID int64, from, to ti
 
 // SpendByCategory: outflows only, transfers excluded, grouped + sorted.
 func (r *dashboardRepo) SpendByCategory(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error) {
-	type rawRow struct {
-		CategoryID *int64
-		Name       *string
-		Color      *string
-		Amount     string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			t.category_id                                       AS category_id,
-			c.name                                              AS name,
-			c.color                                             AS color,
-			COALESCE(SUM(-t.amount), 0)::text                    AS amount
-		FROM spend_lines t
-		LEFT JOIN categories c ON c.id = t.category_id
-		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
-		  AND t.is_transfer = FALSE
-		  AND t.kind = 'flow'
-		  AND (t.amount < 0 OR t.is_refund)
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
-		GROUP BY t.category_id, c.name, c.color
-		ORDER BY SUM(-t.amount) DESC
-	`, userID, from, to).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CategorySpendItem, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		name := "Uncategorized"
-		if row.Name != nil {
-			name = *row.Name
-		}
-		color := ""
-		if row.Color != nil {
-			color = *row.Color
-		}
-		out = append(out, CategorySpendItem{
-			CategoryID: row.CategoryID,
-			Name:       name,
-			Color:      color,
-			Amount:     amt,
-		})
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	quote := db.Table("users").Select("primary_currency_asset_id AS id").Where("id = ?", userID)
+	lines := pricedSpendLines(db, quote).Where("l.user_id = ?", userID)
+	return reportCategories(db, lines, from, to)
 }
 
 // CashFlowByMonth: bucket transactions by month for the trailing `months`
@@ -305,52 +264,10 @@ func (r *dashboardRepo) CashFlowByMonth(ctx context.Context, userID int64, now t
 	if months <= 0 {
 		months = 12
 	}
-	// First-of-current-month in UTC; window starts (months-1) months earlier.
-	now = now.UTC()
-	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	start := end.AddDate(0, -months, 0)
-
-	type rawRow struct {
-		Month   time.Time
-		Inflow  string
-		Outflow string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			date_trunc('month', transaction_date)::timestamptz   AS month,
-			COALESCE(SUM(amount) FILTER (WHERE amount > 0 AND NOT is_refund), 0)::text   AS inflow,
-			COALESCE(SUM(-amount) FILTER (WHERE amount < 0 OR is_refund), 0)::text  AS outflow
-		FROM spend_lines
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND is_transfer = FALSE
-		  AND kind = 'flow'
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-		GROUP BY date_trunc('month', transaction_date)
-	`, userID, start, end).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	byMonth := make(map[time.Time]CashFlowMonth, len(rows))
-	for _, row := range rows {
-		in, _ := decimal.NewFromString(row.Inflow)
-		out, _ := decimal.NewFromString(row.Outflow)
-		byMonth[row.Month.UTC()] = CashFlowMonth{
-			Month: row.Month.UTC(), Inflow: in, Outflow: out, Net: in.Sub(out),
-		}
-	}
-	out := make([]CashFlowMonth, 0, months)
-	for i := 0; i < months; i++ {
-		m := start.AddDate(0, i, 0)
-		if r, ok := byMonth[m]; ok {
-			out = append(out, r)
-		} else {
-			out = append(out, CashFlowMonth{Month: m, Inflow: decimal.Zero, Outflow: decimal.Zero, Net: decimal.Zero})
-		}
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	quote := db.Table("users").Select("primary_currency_asset_id AS id").Where("id = ?", userID)
+	lines := pricedSpendLines(db, quote).Where("l.user_id = ?", userID)
+	return reportCashFlow(db, lines, now, months)
 }
 
 // TradeSummaryByKind walks paired trade rows (security legs only, fiat

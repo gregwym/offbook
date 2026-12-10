@@ -115,6 +115,7 @@ type PeriodWindow struct {
 }
 
 type CategorySpendingItem struct {
+	Complete   bool   `json:"complete"`
 	CategoryID *int64 `json:"category_id"`
 	Name       string `json:"name"`
 	Amount     string `json:"amount"`
@@ -146,18 +147,19 @@ type BudgetPaceItem struct {
 // SpentInBudgets + NotInBudget == Dashboard.Spending by construction. No
 // raw transaction rows; Unbudgeted is a per-category sum.
 type BudgetSummary struct {
-	Month          string            `json:"month"` // YYYY-MM
-	PeriodStart    time.Time         `json:"period_start"`
-	PeriodEnd      time.Time         `json:"period_end"` // exclusive
-	BudgetCount    int               `json:"budget_count"`
-	Budgeted       string            `json:"budgeted"`
-	Carryover      string            `json:"carryover"`
-	Available      string            `json:"available"`
-	SpentInBudgets string            `json:"spent_in_budgets"`
-	Remaining      string            `json:"remaining"`
-	NotInBudget    string            `json:"not_in_budget"`
-	TotalSpending  string            `json:"total_spending"`
-	Unbudgeted     []UnbudgetedSpend `json:"unbudgeted"`
+	SpendingComplete bool              `json:"spending_complete"`
+	Month            string            `json:"month"` // YYYY-MM
+	PeriodStart      time.Time         `json:"period_start"`
+	PeriodEnd        time.Time         `json:"period_end"` // exclusive
+	BudgetCount      int               `json:"budget_count"`
+	Budgeted         string            `json:"budgeted"`
+	Carryover        string            `json:"carryover"`
+	Available        string            `json:"available"`
+	SpentInBudgets   string            `json:"spent_in_budgets"`
+	Remaining        string            `json:"remaining"`
+	NotInBudget      string            `json:"not_in_budget"`
+	TotalSpending    string            `json:"total_spending"`
+	Unbudgeted       []UnbudgetedSpend `json:"unbudgeted"`
 }
 
 // UnbudgetedSpend is one category's spending with no active shared budget
@@ -480,10 +482,6 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		if !b.IsActive || inBudget[b.CategoryID] {
 			continue
 		}
-		spent, err := a.repo.SpendingByCategory(ctx, txAccounts, b.CategoryID, from, to)
-		if err != nil {
-			return nil, fmt.Errorf("spending for budget %d: %w", b.ID, err)
-		}
 		carry := decimal.Zero
 		if b.Rollover {
 			if carry, err = a.monthlyCarryover(ctx, householdID, txAccounts, b, from); err != nil {
@@ -493,38 +491,44 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		count++
 		budgeted = budgeted.Add(b.Amount)
 		carryover = carryover.Add(carry)
-		spentIn = spentIn.Add(spent)
 		inBudget[b.CategoryID] = true
 	}
 
-	cats, err := a.repo.SpendingAllCategories(ctx, txAccounts, from, to)
+	cats, err := a.repo.CategorySpend(ctx, householdID, txAccounts, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("month spending: %w", err)
 	}
 	total, notIn := decimal.Zero, decimal.Zero
+	spendingComplete := true
 	unbudgeted := make([]UnbudgetedSpend, 0, len(cats))
 	for _, c := range cats {
-		total = total.Add(c.Spent)
+		spendingComplete = spendingComplete && c.Complete
+		total = total.Add(c.Amount)
 		if c.CategoryID != nil && inBudget[*c.CategoryID] {
+			spentIn = spentIn.Add(c.Amount)
 			continue
 		}
-		notIn = notIn.Add(c.Spent)
-		unbudgeted = append(unbudgeted, UnbudgetedSpend{CategoryID: c.CategoryID, Spent: c.Spent.String()})
+		if c.Amount.IsZero() && c.Complete {
+			continue
+		}
+		notIn = notIn.Add(c.Amount)
+		unbudgeted = append(unbudgeted, UnbudgetedSpend{CategoryID: c.CategoryID, Spent: c.Amount.String()})
 	}
 	available := budgeted.Add(carryover)
 	return &BudgetSummary{
-		Month:          from.Format("2006-01"),
-		PeriodStart:    from,
-		PeriodEnd:      to,
-		BudgetCount:    count,
-		Budgeted:       budgeted.String(),
-		Carryover:      carryover.String(),
-		Available:      available.String(),
-		SpentInBudgets: spentIn.String(),
-		Remaining:      available.Sub(spentIn).String(),
-		NotInBudget:    notIn.String(),
-		TotalSpending:  total.String(),
-		Unbudgeted:     unbudgeted,
+		SpendingComplete: spendingComplete,
+		Month:            from.Format("2006-01"),
+		PeriodStart:      from,
+		PeriodEnd:        to,
+		BudgetCount:      count,
+		Budgeted:         budgeted.String(),
+		Carryover:        carryover.String(),
+		Available:        available.String(),
+		SpentInBudgets:   spentIn.String(),
+		Remaining:        available.Sub(spentIn).String(),
+		NotInBudget:      notIn.String(),
+		TotalSpending:    total.String(),
+		Unbudgeted:       unbudgeted,
 	}, nil
 }
 
@@ -939,10 +943,11 @@ type MerchantSpendItem struct {
 // CashFlowMonth is one month of the household income-vs-spending trend
 // (#367). Inflow/Outflow are positive; Net = Inflow - Outflow.
 type CashFlowMonth struct {
-	Month   string `json:"month"`
-	Inflow  string `json:"inflow"`
-	Outflow string `json:"outflow"`
-	Net     string `json:"net"`
+	Complete bool   `json:"complete"`
+	Month    string `json:"month"`
+	Inflow   string `json:"inflow"`
+	Outflow  string `json:"outflow"`
+	Net      string `json:"net"`
 }
 
 // CategoryTrend returns the month-over-month spending trend per category
@@ -1102,13 +1107,18 @@ func (a *Aggregator) SpendByCategory(ctx context.Context, householdID int64, fro
 	}
 	txAccounts := filterAccountsByUsers(txShares, userIDs(live))
 
-	rows, err := a.repo.CategorySpend(ctx, txAccounts, from, to)
+	rows, err := a.repo.CategorySpend(ctx, householdID, txAccounts, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("category spend: %w", err)
 	}
 	out := make([]CategorySpendingItem, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, CategorySpendingItem{CategoryID: r.CategoryID, Name: r.Name, Amount: r.Amount.String()})
+		out = append(out, CategorySpendingItem{
+			CategoryID: r.CategoryID,
+			Name:       r.Name,
+			Amount:     r.Amount.String(),
+			Complete:   r.Complete,
+		})
 	}
 	return out, nil
 }
@@ -1178,17 +1188,18 @@ func (a *Aggregator) CashFlowThrough(ctx context.Context, householdID int64, thr
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
-	rows, err := a.repo.CashFlowByMonth(ctx, txAccounts, through, months)
+	rows, err := a.repo.CashFlowByMonth(ctx, householdID, txAccounts, through, months)
 	if err != nil {
 		return nil, fmt.Errorf("cash flow: %w", err)
 	}
 	out := make([]CashFlowMonth, 0, len(rows))
 	for _, r := range rows {
 		out = append(out, CashFlowMonth{
-			Month:   r.Month.Format("2006-01-02"),
-			Inflow:  r.Inflow.String(),
-			Outflow: r.Outflow.String(),
-			Net:     r.Net.String(),
+			Complete: r.Complete,
+			Month:    r.Month.Format("2006-01-02"),
+			Inflow:   r.Inflow.String(),
+			Outflow:  r.Outflow.String(),
+			Net:      r.Net.String(),
 		})
 	}
 	return out, nil
