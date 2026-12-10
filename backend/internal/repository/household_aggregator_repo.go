@@ -55,7 +55,7 @@ type HouseholdAggregatorRepository interface {
 	// SpendingByCategoryMonthly totals reported expenses in a category by calendar
 	// month (key = first day of the month, UTC). Months with no spend are
 	// absent. Used for shared-budget rollover.
-	SpendingByCategoryMonthly(ctx context.Context, householdID int64, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]BudgetActual, error)
+	SpendingByCategoryMonthly(ctx context.Context, quoteID int64, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]BudgetActual, error)
 
 	// ListSharedBudgets returns the household-owned budgets (optionally
 	// filtered by period). Since ADR-0018 these are rows in the unified
@@ -106,6 +106,8 @@ type HouseholdAggregatorRepository interface {
 
 	// HouseholdQuote returns the household owner’s reporting currency.
 	HouseholdQuote(ctx context.Context, householdID int64) (model.Asset, error)
+	BudgetQuote(ctx context.Context, householdID int64, on time.Time) (BudgetQuote, error)
+	BudgetCategorySpend(ctx context.Context, quoteID int64, accountIDs []int64, from, to time.Time) ([]CategorySpendItem, error)
 
 	// AccountBalances values each visible account in its own quote currency at asOf.
 	// A quote older than freshAfter contributes its last known value but marks the row incomplete.
@@ -237,14 +239,25 @@ func (r *householdAggregatorRepo) CategorySpend(ctx context.Context, householdID
 	return reportCategories(db, lines, from, to)
 }
 
+func (r *householdAggregatorRepo) BudgetQuote(ctx context.Context, householdID int64, on time.Time) (BudgetQuote, error) {
+	db := r.db.WithContext(ctx)
+	return budgetQuote(db, householdReportCurrency(db, householdID), on)
+}
+
+func (r *householdAggregatorRepo) BudgetCategorySpend(ctx context.Context, quoteID int64, accountIDs []int64, from, to time.Time) ([]CategorySpendItem, error) {
+	db := r.db.WithContext(ctx)
+	lines := budgetSpendLines(db, quoteID).Where("l.account_id IN ?", accountIDs)
+	return reportCategories(db, lines, from, to)
+}
+
 func (r *householdAggregatorRepo) CategoryAggregates(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time) ([]CategoryAggregate, error) {
 	db := r.db.WithContext(ctx)
 	return signedCategories(db, householdSpendLines(db, householdID, accountIDs), from, to)
 }
 
-func (r *householdAggregatorRepo) SpendingByCategoryMonthly(ctx context.Context, householdID int64, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]BudgetActual, error) {
+func (r *householdAggregatorRepo) SpendingByCategoryMonthly(ctx context.Context, quoteID int64, accountIDs []int64, categoryID int64, from, to time.Time) (map[time.Time]BudgetActual, error) {
 	db := r.db.WithContext(ctx)
-	lines := householdSpendLines(db, householdID, accountIDs).Where("l.category_id = ?", categoryID)
+	lines := budgetSpendLines(db, quoteID).Where("l.account_id IN ? AND l.category_id = ?", accountIDs, categoryID)
 	return budgetSpendByPeriod(db, lines, "month", from, to)
 }
 

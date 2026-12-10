@@ -35,6 +35,41 @@ func householdSpendLines(db *gorm.DB, householdID int64, accountIDs []int64) *go
 	return pricedSpendLines(db, householdReportCurrency(db, householdID)).Where("l.account_id IN ?", accountIDs)
 }
 
+// Budget limits and opening carry are entered in USD. Reports translate them
+// using the rate on the report date. Without that rate, the entire budget
+// report uses USD so its limits and spending can still be compared.
+type BudgetQuote struct {
+	AssetID    int64
+	Symbol     string
+	USDRate    decimal.Decimal
+	USDAssetID int64
+}
+
+func budgetQuote(db, reportingCurrency *gorm.DB, on time.Time) (BudgetQuote, error) {
+	var q BudgetQuote
+	day := on.UTC().Truncate(24 * time.Hour)
+	err := db.Raw(`
+		SELECT CASE WHEN fx.price IS NULL THEN usd.id ELSE report.id END AS asset_id,
+		       CASE WHEN fx.price IS NULL THEN usd.symbol ELSE report.symbol END AS symbol,
+		       COALESCE(fx.price, 1) AS usd_rate, usd.id AS usd_asset_id
+		FROM assets usd CROSS JOIN (?) report
+		LEFT JOIN LATERAL (
+		    SELECT p.price FROM prices p
+		    WHERE p.asset_id = usd.id AND p.quote_asset_id = report.id
+		      AND p.price > 0 AND p.as_of <= ?
+		    ORDER BY p.as_of DESC, p.id LIMIT 1
+		) fx ON usd.id <> report.id
+		WHERE usd.kind = 'fiat' AND usd.symbol = 'USD'`, reportingCurrency, day).Scan(&q).Error
+	if err == nil && q.AssetID == 0 {
+		err = ErrNotFound
+	}
+	return q, err
+}
+
+func budgetSpendLines(db *gorm.DB, quoteID int64) *gorm.DB {
+	return pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quoteID))
+}
+
 const cashFlowTotals = `COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS inflow,
             COALESCE(SUM(-t.reported_amount) FILTER (WHERE t.amount < 0 OR t.is_refund), 0) AS outflow,
             COALESCE(BOOL_AND(t.reported_amount IS NOT NULL OR t.amount = 0), TRUE) AS complete`

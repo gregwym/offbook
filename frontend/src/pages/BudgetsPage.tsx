@@ -400,7 +400,7 @@ function BudgetCard({ row, currency, category, includes, canMutate, drillHref, o
       </div>
       <div className="mt-3 flex items-baseline justify-between text-sm">
         {row.spent != null ? <AmountDisplay amount={row.spent} currency={currency} /> : <span className="text-gray-400">—</span>}
-        <span className="text-xs text-gray-500">of <AmountDisplay amount={row.available ?? row.amount} currency={currency} /></span>
+        <span className="text-xs text-gray-500">of <AmountDisplay amount={row.available ?? row.amount} currency={row.available == null ? 'USD' : currency} /></span>
       </div>
       {row.spending_complete === false && <PartialSpendingNote />}
       {row.rollover && row.carryover != null && Number(row.carryover) > 0 && (
@@ -557,7 +557,7 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
               {BUDGET_PERIODS.map((p) => <option key={p} value={p}>{p}</option>)}
             </select>
           </Field>
-          <Field label="Amount" error={amountError}>
+          <Field label="Amount (USD)" error={amountError}>
             <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
           </Field>
         </div>
@@ -574,7 +574,7 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
         </label>
         {rollover && (
           <div>
-            <Field label="Starting balance" error={startError}>
+            <Field label="Starting balance (USD)" error={startError}>
               <input
                 className={inputClass}
                 value={rolloverStart}

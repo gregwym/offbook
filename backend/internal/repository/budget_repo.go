@@ -16,7 +16,7 @@ import (
 // ADR-0018. Spend computation stays user-scoped: only the personal evaluation
 // path uses it; household spend is computed by the aggregator.
 type BudgetRepository interface {
-	ReportCurrency(ctx context.Context, userID int64) (string, error)
+	BudgetQuote(ctx context.Context, userID int64, on time.Time) (BudgetQuote, error)
 	// Create inserts the budget and its first limit-history row, effective
 	// from amountFrom, in one transaction (#580).
 	Create(ctx context.Context, b *model.Budget, amountFrom time.Time) error
@@ -31,22 +31,22 @@ type BudgetRepository interface {
 	SoftDelete(ctx context.Context, owner PlanOwner, id int64) error
 	// CurrentPeriodSpend totals reported expenses net of refunds over [from, to)
 	// for the categories covered by this budget.
-	CurrentPeriodSpend(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (BudgetActual, error)
+	CurrentPeriodSpend(ctx context.Context, userID, quoteID int64, categoryIDs []int64, from, to time.Time) (BudgetActual, error)
 	// SpendByCategoryInRange groups the same reported expenses by category.
 	// One query for the whole batch — avoids N round-trips when computing
 	// alerts across many budgets. Categories with no matching transactions
 	// are simply absent from the result map.
-	SpendByCategoryInRange(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (map[int64]BudgetActual, error)
+	SpendByCategoryInRange(ctx context.Context, userID, quoteID int64, categoryIDs []int64, from, to time.Time) (map[int64]BudgetActual, error)
 	// SpendByPeriod returns the spend of categoryIDs (same predicate as
 	// CurrentPeriodSpend) bucketed by calendar period ("month", "week" or
 	// "year", Monday-start weeks) over [from, to). Keys are the UTC bucket
 	// start dates; periods with no spend are absent. Used for rollover.
-	SpendByPeriod(ctx context.Context, userID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]BudgetActual, error)
+	SpendByPeriod(ctx context.Context, userID, quoteID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]BudgetActual, error)
 	// SpendAllCategoriesInRange is the month's spending for every category
 	// (nil = uncategorized) over [from, to), with the same predicate as
 	// CurrentPeriodSpend and the Insights spending total — so its rows sum to
 	// that total exactly (#589). Categories with no spend are absent.
-	SpendAllCategoriesInRange(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error)
+	SpendAllCategoriesInRange(ctx context.Context, userID, quoteID int64, from, to time.Time) ([]CategorySpendItem, error)
 }
 
 // BudgetLimitChange records a limit edit (#580): b.Amount applies from From
@@ -157,16 +157,14 @@ func (r *budgetRepo) SoftDelete(ctx context.Context, owner PlanOwner, id int64) 
 	return nil
 }
 
-func (r *budgetRepo) ReportCurrency(ctx context.Context, userID int64) (string, error) {
+func (r *budgetRepo) BudgetQuote(ctx context.Context, userID int64, on time.Time) (BudgetQuote, error) {
 	db := r.db.WithContext(ctx)
-	var quote model.Asset
-	err := personalReportCurrency(db, userID).Take(&quote).Error
-	return quote.Symbol, err
+	return budgetQuote(db, personalReportCurrency(db, userID), on)
 }
 
-func (r *budgetRepo) SpendByCategoryInRange(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (map[int64]BudgetActual, error) {
+func (r *budgetRepo) SpendByCategoryInRange(ctx context.Context, userID, quoteID int64, categoryIDs []int64, from, to time.Time) (map[int64]BudgetActual, error) {
 	db := r.db.WithContext(ctx)
-	lines := personalSpendLines(db, userID).Where("l.category_id IN ?", categoryIDs)
+	lines := budgetSpendLines(db, quoteID).Where("l.user_id = ?", userID).Where("l.category_id IN ?", categoryIDs)
 	rows, err := reportCategories(db, lines, from, to)
 	if err != nil {
 		return nil, err
@@ -178,21 +176,21 @@ func (r *budgetRepo) SpendByCategoryInRange(ctx context.Context, userID int64, c
 	return out, nil
 }
 
-func (r *budgetRepo) CurrentPeriodSpend(ctx context.Context, userID int64, categoryIDs []int64, from, to time.Time) (BudgetActual, error) {
+func (r *budgetRepo) CurrentPeriodSpend(ctx context.Context, userID, quoteID int64, categoryIDs []int64, from, to time.Time) (BudgetActual, error) {
 	db := r.db.WithContext(ctx)
-	lines := personalSpendLines(db, userID).Where("l.category_id IN ?", categoryIDs)
+	lines := budgetSpendLines(db, quoteID).Where("l.user_id = ?", userID).Where("l.category_id IN ?", categoryIDs)
 	var actual BudgetActual
 	err := reportedExpenses(db, lines, from, to).Select(budgetActual).Scan(&actual).Error
 	return actual, err
 }
 
-func (r *budgetRepo) SpendByPeriod(ctx context.Context, userID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]BudgetActual, error) {
+func (r *budgetRepo) SpendByPeriod(ctx context.Context, userID, quoteID int64, categoryIDs []int64, unit string, from, to time.Time) (map[time.Time]BudgetActual, error) {
 	db := r.db.WithContext(ctx)
-	lines := personalSpendLines(db, userID).Where("l.category_id IN ?", categoryIDs)
+	lines := budgetSpendLines(db, quoteID).Where("l.user_id = ?", userID).Where("l.category_id IN ?", categoryIDs)
 	return budgetSpendByPeriod(db, lines, unit, from, to)
 }
 
-func (r *budgetRepo) SpendAllCategoriesInRange(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error) {
+func (r *budgetRepo) SpendAllCategoriesInRange(ctx context.Context, userID, quoteID int64, from, to time.Time) ([]CategorySpendItem, error) {
 	db := r.db.WithContext(ctx)
-	return reportCategories(db, personalSpendLines(db, userID), from, to)
+	return reportCategories(db, budgetSpendLines(db, quoteID).Where("l.user_id = ?", userID), from, to)
 }

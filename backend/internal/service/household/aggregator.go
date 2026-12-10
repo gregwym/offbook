@@ -395,7 +395,8 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 	if err := a.requireHousehold(ctx, householdID); err != nil {
 		return nil, err
 	}
-	from, to, err := ResolvePeriod(period, a.now())
+	now := a.now()
+	from, to, err := ResolvePeriod(period, now)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +425,11 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 		return nil, fmt.Errorf("category names: %w", err)
 	}
 
-	categories, err := a.repo.CategorySpend(ctx, householdID, txAccounts, from, to)
+	quote, err := a.repo.BudgetQuote(ctx, householdID, now)
+	if err != nil {
+		return nil, err
+	}
+	categories, err := a.repo.BudgetCategorySpend(ctx, quote.AssetID, txAccounts, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -434,22 +439,20 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 			byCategory[*c.CategoryID] = c
 		}
 	}
-	quote, err := a.repo.HouseholdQuote(ctx, householdID)
-	if err != nil {
-		return nil, err
-	}
 	out := make([]BudgetPaceItem, 0, len(budgets))
 	for _, b := range budgets {
 		category, found := byCategory[b.CategoryID]
 		spent := category.Amount
 		carry := repository.BudgetActual{}
 		if b.Rollover && period == PeriodCurrentMonth {
-			carry, err = a.monthlyCarryover(ctx, householdID, txAccounts, &b, from)
+			carry, err = a.monthlyCarryover(ctx, householdID, quote.USDAssetID, txAccounts, &b, from)
 			if err != nil {
 				return nil, err
 			}
 		}
-		available := b.Amount.Add(carry.Amount)
+		limit := b.Amount.Mul(quote.USDRate)
+		carry.Amount = carry.Amount.Mul(quote.USDRate)
+		available := limit.Add(carry.Amount)
 		pace := decimal.Zero
 		if !available.IsZero() {
 			pace = spent.Div(available)
@@ -459,7 +462,7 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 			CategoryID:       b.CategoryID,
 			CategoryName:     names[b.CategoryID],
 			Period:           b.Period,
-			Budget:           b.Amount.String(),
+			Budget:           limit.String(),
 			Spent:            spent.String(),
 			Carryover:        carry.Amount.String(),
 			Currency:         quote.Symbol,
@@ -479,7 +482,8 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 	if err := a.requireHousehold(ctx, householdID); err != nil {
 		return nil, err
 	}
-	from, to, err := ResolvePeriod(PeriodCurrentMonth, a.now())
+	now := a.now()
+	from, to, err := ResolvePeriod(PeriodCurrentMonth, now)
 	if err != nil {
 		return nil, err
 	}
@@ -498,7 +502,7 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 	}
 	txAccounts := filterAccountsByUsers(txShares, userIDs(live))
 
-	quote, err := a.repo.HouseholdQuote(ctx, householdID)
+	quote, err := a.repo.BudgetQuote(ctx, householdID, now)
 	if err != nil {
 		return nil, err
 	}
@@ -513,7 +517,7 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		}
 		carry := repository.BudgetActual{}
 		if b.Rollover {
-			if carry, err = a.monthlyCarryover(ctx, householdID, txAccounts, b, from); err != nil {
+			if carry, err = a.monthlyCarryover(ctx, householdID, quote.USDAssetID, txAccounts, b, from); err != nil {
 				return nil, err
 			}
 		}
@@ -524,7 +528,7 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		inBudget[b.CategoryID] = true
 	}
 
-	cats, err := a.repo.CategorySpend(ctx, householdID, txAccounts, from, to)
+	cats, err := a.repo.BudgetCategorySpend(ctx, quote.AssetID, txAccounts, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("month spending: %w", err)
 	}
@@ -543,6 +547,8 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 		notIn = notIn.Add(c.Amount)
 		unbudgeted = append(unbudgeted, UnbudgetedSpend{CategoryID: c.CategoryID, Spent: c.Amount.String()})
 	}
+	budgeted = budgeted.Mul(quote.USDRate)
+	carryover = carryover.Mul(quote.USDRate)
 	available := budgeted.Add(carryover)
 	return &BudgetSummary{
 		Currency:         quote.Symbol,
@@ -572,7 +578,7 @@ const maxRolloverMonths = 36
 // budget's limit history, so editing the limit doesn't rewrite past months
 // (#663). Spend is read through the same share/visibility filter as the
 // current month, so it reflects today's shares, not historical ones.
-func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID int64, accountIDs []int64, b *model.Budget, currentFrom time.Time) (repository.BudgetActual, error) {
+func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID, usdID int64, accountIDs []int64, b *model.Budget, currentFrom time.Time) (repository.BudgetActual, error) {
 	created := b.CreatedAt.UTC()
 	start := time.Date(created.Year(), created.Month(), 1, 0, 0, 0, 0, time.UTC)
 	cur := time.Date(currentFrom.Year(), currentFrom.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -585,7 +591,7 @@ func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID int64, ac
 	if !earliest.Before(cur) {
 		return repository.BudgetActual{Amount: carry}, nil
 	}
-	spend, err := a.repo.SpendingByCategoryMonthly(ctx, householdID, accountIDs, b.CategoryID, earliest, cur)
+	spend, err := a.repo.SpendingByCategoryMonthly(ctx, usdID, accountIDs, b.CategoryID, earliest, cur)
 	if err != nil {
 		return repository.BudgetActual{}, fmt.Errorf("rollover for budget %d: %w", b.ID, err)
 	}

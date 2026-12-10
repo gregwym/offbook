@@ -27,6 +27,7 @@ export type DashboardPeriod = (typeof DASHBOARD_PERIODS)[number]
 // BudgetAlert mirrors backend service.BudgetAlert. pct is uncapped — over-
 // budget rows can report > 1.0 (e.g. 1.30 = 30% over).
 export type BudgetAlert = {
+  currency: string
   spending_complete: boolean
   budget_id: number
   category_id: number
