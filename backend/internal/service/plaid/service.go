@@ -129,6 +129,8 @@ type Service struct {
 	// notifier is alerted when an item's sync status flips to "error" (#360).
 	// Nil = no alerting wired; the status column is still updated either way.
 	notifier Notifier
+	// Set only on the scheduled attempt for an item whose last sync failed.
+	continuingSyncError bool
 	// db is a deliberate exception to the "services don't see *gorm.DB"
 	// guideline. SyncTransactions needs to wrap the per-item drain in a
 	// single Postgres transaction so it can use savepoints around each
@@ -194,7 +196,7 @@ func (s *Service) WithNotifier(n Notifier) *Service {
 // entered "error" status. No-op when no notifier is wired (nil receiver or
 // nil s.notifier). Never panics — a broken alert must not affect sync itself.
 func (s *Service) notifyItemError(ctx context.Context, plaidItemID, detail string) {
-	if s == nil || s.notifier == nil {
+	if s == nil || s.notifier == nil || s.continuingSyncError {
 		return
 	}
 	defer func() { _ = recover() }()

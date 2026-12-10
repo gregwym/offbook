@@ -68,22 +68,12 @@ safe because only one caller (the user clicking resync) could ever invoke it
 for a given item. The scheduled job breaks that assumption: a user could
 click "resync" at the same moment the daily job reaches their item. To avoid
 a race, `PlaidItemRepository.TryStartSync` does an atomic conditional update
-(`UPDATE ... WHERE last_sync_status NOT IN ('syncing','error')`) before the
-scheduler calls `SyncTransactions`; a failed CAS means "already being synced
-elsewhere" and the item is skipped this pass, not retried.
-
-**Errored items are skipped, not retried blind.** An item already sitting in
-`last_sync_status = 'error'` needs a human or a re-auth flow to fix (revoked
-consent, `ITEM_LOGIN_REQUIRED`) — retrying it daily would just retry-storm a
-broken item and re-fire the #360 notifier every day for a condition nothing
-is doing anything about. #364 (Plaid re-auth flow: Link update mode) is the
-follow-up that gives a broken item a real recovery path; until it lands, the
-scheduler leaves `error` items alone. This is an accepted, temporary gap:
-transient errors (a one-off network blip) also get stuck until #364 or a
-manual resync clears them. That trade-off is the smaller one — a stuck item
-is visible (Settings already shows `last_sync_status`/`last_sync_error`) and
-recoverable by a manual resync in the meantime; retry-storming a revoked
-item's DLQ and alert channel is worse.
+before the scheduler contacts the provider. An item with status `syncing`
+is already in use. Since #364, an item with status `reauth_required` waits
+for its owner to reconnect. Other failed items are eligible on the next
+daily pass and resume from their saved cursor (#735). The claim returns the
+previous status so continued failures send one alert per outage. A later
+sign-in requirement still triggers its own reconnect alert.
 
 ## Alternatives considered
 

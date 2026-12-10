@@ -39,17 +39,10 @@ type PlaidItemRepository interface {
 	// household.RunPurge already use for their own periodic jobs. Every other
 	// read on this repository stays scoped to a single session's user_id.
 	ListAllActive(ctx context.Context) ([]model.PlaidItem, error)
-	// TryStartSync atomically flips last_sync_status to 'syncing' unless it
-	// is already 'syncing', 'error', or 'reauth_required' — blindly retrying
-	// an item stuck in any of those would just retry-storm a broken or
-	// stale-credential item (see #364: 'reauth_required' needs a Link
-	// update-mode session, not a retry). Returns false (no error) when the
-	// CAS didn't apply, meaning the caller should skip this item this pass.
-	// The scheduled sync job (#363) uses this to avoid racing a concurrent
-	// manual resync of the same item; SyncTransactions itself still calls
-	// UpdateSyncStatus("syncing", ...) right after, which is a harmless
-	// idempotent overwrite.
-	TryStartSync(ctx context.Context, userID, id int64) (bool, error)
+	// TryStartSync claims an item for this scheduled pass. An active sync
+	// or an outstanding reauthorization request keeps the item unavailable.
+	// It returns the status before the claim, or "" if the item was skipped.
+	TryStartSync(ctx context.Context, userID, id int64) (string, error)
 }
 
 type plaidItemRepo struct {
@@ -187,15 +180,21 @@ func (r *plaidItemRepo) ListAllActive(ctx context.Context) ([]model.PlaidItem, e
 	return items, nil
 }
 
-func (r *plaidItemRepo) TryStartSync(ctx context.Context, userID, id int64) (bool, error) {
-	res := r.db.WithContext(ctx).
-		Model(&model.PlaidItem{}).
-		Where("user_id = ? AND id = ? AND last_sync_status NOT IN (?, ?, ?)", userID, id, "syncing", "error", "reauth_required").
-		Updates(map[string]any{"last_sync_status": "syncing"})
-	if res.Error != nil {
-		return false, res.Error
-	}
-	return res.RowsAffected > 0, nil
+func (r *plaidItemRepo) TryStartSync(ctx context.Context, userID, id int64) (string, error) {
+	// Lock before reading the status: a manual sync may have finished since
+	// ListAllActive, in which case its outcome determines whether to alert.
+	var previous string
+	err := r.db.WithContext(ctx).Raw(`
+		WITH eligible AS (
+			SELECT id, last_sync_status FROM plaid_items
+			WHERE user_id = ? AND id = ? AND deleted_at IS NULL AND status = 'active'
+				AND last_sync_status NOT IN ('syncing', 'reauth_required')
+			FOR UPDATE
+		)
+		UPDATE plaid_items AS item SET last_sync_status = 'syncing', updated_at = NOW()
+		FROM eligible WHERE item.id = eligible.id
+		RETURNING eligible.last_sync_status`, userID, id).Scan(&previous).Error
+	return previous, err
 }
 
 func (r *plaidItemRepo) SoftDelete(ctx context.Context, userID, id int64) error {

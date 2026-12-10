@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -26,12 +27,9 @@ import (
 // a global, not per-user, unique index).
 func keyedAccountID(token string) string { return "pacct-" + token }
 
-// keyedTxnsSyncServer returns one canned transaction per distinct
-// access_token on its first call, empty on subsequent calls, and 500s for
-// any access_token in failFor — letting scheduler tests exercise multiple
-// items behind a single fake Plaid host (the real Plaid API routes by
-// access_token, not URL, so one Service/client serves every item).
-func keyedTxnsSyncServer(t *testing.T, failFor map[string]bool) (*httptest.Server, map[string]int) {
+// keyedTxnsSyncServer scripts successive provider errors by token. Successful
+// requests return the same debit until the client sends the advanced cursor.
+func keyedTxnsSyncServer(t *testing.T, errorCodes map[string][]string) (*httptest.Server, map[string]int) {
 	t.Helper()
 	var mu sync.Mutex
 	calls := map[string]int{}
@@ -81,16 +79,20 @@ func keyedTxnsSyncServer(t *testing.T, failFor map[string]bool) (*httptest.Serve
 		mu.Unlock()
 
 		w.Header().Set("Content-Type", "application/json")
-		if failFor[token] {
+		if codes := errorCodes[token]; n <= len(codes) && codes[n-1] != "" {
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"error_type": "API_ERROR",
-				"error_code": "INTERNAL_SERVER_ERROR",
+				"error_code": codes[n-1],
 				"request_id": "req-fail",
 			})
 			return
 		}
-		if n == 1 {
+		cursor, _ := body["cursor"].(string)
+		if cursor != "cursor-"+token {
+			if len(errorCodes[token]) > 0 && cursor != "before-outage" {
+				t.Errorf("recovery cursor = %q, want before-outage", cursor)
+			}
 			_ = json.NewEncoder(w).Encode(map[string]any{
 				"added": []map[string]any{
 					{
@@ -204,18 +206,18 @@ func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 	}
 }
 
-func TestSyncScheduler_RunOnce_SkipsSyncingAndErrorItems(t *testing.T) {
+func TestSyncScheduler_RunOnce_SkipsSyncingAndReauthItems(t *testing.T) {
 	g := openPlaidTestDB(t)
 	userOK := seedPlaidTestUser(t, g)
 	userSyncing := seedPlaidTestUser(t, g)
-	userError := seedPlaidTestUser(t, g)
+	userReauth := seedPlaidTestUser(t, g)
 
 	tokensByUser := map[int64]string{
 		userOK:      "access-token-ok",
 		userSyncing: "access-token-syncing",
-		userError:   "access-token-error",
+		userReauth:  "access-token-reauth",
 	}
-	for _, uid := range []int64{userOK, userSyncing, userError} {
+	for _, uid := range []int64{userOK, userSyncing, userReauth} {
 		acct := &model.Account{UserID: uid, Name: "Checking", InstitutionSlug: "ins_test", AccountType: "checking", Currency: "USD", PlaidAccountID: strp(keyedAccountID(tokensByUser[uid])), IsActive: true}
 		if err := g.Create(acct).Error; err != nil {
 			t.Fatalf("seed account for user %d: %v", uid, err)
@@ -240,11 +242,11 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndErrorItems(t *testing.T) {
 
 	encOK, _ := box.Encrypt([]byte("access-token-ok"))
 	encSyncing, _ := box.Encrypt([]byte("access-token-syncing"))
-	encError, _ := box.Encrypt([]byte("access-token-error"))
+	encReauth, _ := box.Encrypt([]byte("access-token-reauth"))
 	itemOK := &model.PlaidItem{UserID: userOK, PlaidItemID: "item-ok", AccessTokenEnc: encOK, Status: "active"}
 	itemSyncing := &model.PlaidItem{UserID: userSyncing, PlaidItemID: "item-syncing", AccessTokenEnc: encSyncing, Status: "active", LastSyncStatus: "syncing"}
-	itemError := &model.PlaidItem{UserID: userError, PlaidItemID: "item-error", AccessTokenEnc: encError, Status: "active", LastSyncStatus: "error"}
-	for _, it := range []*model.PlaidItem{itemOK, itemSyncing, itemError} {
+	itemReauth := &model.PlaidItem{UserID: userReauth, PlaidItemID: "item-reauth", AccessTokenEnc: encReauth, Status: "active", LastSyncStatus: "reauth_required"}
+	for _, it := range []*model.PlaidItem{itemOK, itemSyncing, itemReauth} {
 		if err := itemRepo.Create(context.Background(), it); err != nil {
 			t.Fatalf("seed item %s: %v", it.PlaidItemID, err)
 		}
@@ -257,8 +259,8 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndErrorItems(t *testing.T) {
 	if res.Synced != 1 || res.Skipped != 2 || res.Failed != 0 {
 		t.Fatalf("RunOnce = %+v, want {Synced:1 Skipped:2 Failed:0}", res)
 	}
-	if calls["access-token-syncing"] != 0 || calls["access-token-error"] != 0 {
-		t.Errorf("calls = %+v, want the syncing/error items never to reach Plaid", calls)
+	if calls["access-token-syncing"] != 0 || calls["access-token-reauth"] != 0 {
+		t.Errorf("calls = %+v, want the syncing/reauth items never to reach Plaid", calls)
 	}
 	if calls["access-token-ok"] != 1 {
 		t.Errorf("calls[ok] = %d, want 1", calls["access-token-ok"])
@@ -286,7 +288,10 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 		g.Unscoped().Delete(&model.Account{}, acctFail.ID)
 	})
 
-	srv, calls := keyedTxnsSyncServer(t, map[string]bool{"access-token-fail": true})
+	const temporary = "INTERNAL_SERVER_ERROR"
+	srv, calls := keyedTxnsSyncServer(t, map[string][]string{
+		"access-token-fail": {temporary, temporary, "", "", temporary, "ITEM_LOGIN_REQUIRED"},
+	})
 	client, _ := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "cid", Secret: "csec", Env: srv.URL})
 	box, _ := crypto.NewSecretBox(newTestKey())
 	itemRepo := repository.NewPlaidItemRepository(g)
@@ -297,7 +302,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	encOK, _ := box.Encrypt([]byte("access-token-good"))
 	encFail, _ := box.Encrypt([]byte("access-token-fail"))
 	itemOK := &model.PlaidItem{UserID: userOK, PlaidItemID: "item-fail-ok", AccessTokenEnc: encOK, Status: "active"}
-	itemFail := &model.PlaidItem{UserID: userFail, PlaidItemID: "item-fail-bad", AccessTokenEnc: encFail, Status: "active"}
+	itemFail := &model.PlaidItem{UserID: userFail, PlaidItemID: "item-fail-bad", AccessTokenEnc: encFail, Status: "active", Cursor: strp("before-outage")}
 	if err := itemRepo.Create(context.Background(), itemOK); err != nil {
 		t.Fatalf("seed item OK: %v", err)
 	}
@@ -305,7 +310,18 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 		t.Fatalf("seed item fail: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	var alerts recordingNotifier
+	receiver := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var payload struct{ Subject, Detail string }
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Errorf("decode webhook: %v", err)
+		}
+		alerts.Notify(r.Context(), payload.Subject, payload.Detail)
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(receiver.Close)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+		WithNotifier(notify.WebhookNotifier{URL: receiver.URL})
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithJitter(0).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
@@ -329,6 +345,39 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	}
 	if failItem.LastSyncStatus != "error" {
 		t.Errorf("fail item last_sync_status = %q, want error (isolated, doesn't block item-fail-ok)", failItem.LastSyncStatus)
+	}
+	if result := scheduler.RunOnce(context.Background()); result.Failed != 1 || calls["access-token-fail"] != 2 {
+		t.Fatalf("persistent outage: second pass = %+v, requests = %v", result, calls)
+	}
+	if got := len(alerts.snapshot()); got != 1 {
+		t.Fatalf("after two scheduled failures: got %d webhook requests, want 1", got)
+	}
+	for pass := 3; pass <= 4; pass++ {
+		result := scheduler.RunOnce(context.Background())
+		if result.Synced != 2 || result.Failed != 0 || result.Skipped != 0 {
+			t.Fatalf("pass %d = %+v, want both connections synced", pass, result)
+		}
+		var flows []model.Transaction
+		if err := g.Where("account_id = ? AND kind = ?", acctFail.ID, model.KindFlow).Find(&flows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(flows) != 1 || flows[0].PlaidTransactionID == nil || *flows[0].PlaidTransactionID != "ptx-access-token-fail" || flows[0].Amount.String() != "-9.99" {
+			t.Fatalf("pass %d: wrong recovered bank transactions: %+v", pass, flows)
+		}
+	}
+	if got := len(alerts.snapshot()); got != 1 {
+		t.Fatalf("after recovery: got %d webhook requests, want 1", got)
+	}
+	for _, subject := range []string{"Plaid item sync error: ", "Plaid item needs reconnect: "} {
+		before := len(alerts.snapshot())
+		result := scheduler.RunOnce(context.Background())
+		sent := alerts.snapshot()
+		if result.Failed != 1 || len(sent) != before+1 || sent[before].subject != subject+itemFail.PlaidItemID {
+			t.Fatalf("expected a fresh %q alert: pass = %+v, alerts = %+v", subject, result, sent)
+		}
+	}
+	if result := scheduler.RunOnce(context.Background()); result.Skipped != 1 || calls["access-token-fail"] != 6 {
+		t.Fatalf("after reconnect alert: pass = %+v, requests = %v", result, calls)
 	}
 }
 

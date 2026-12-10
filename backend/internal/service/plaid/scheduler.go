@@ -64,10 +64,9 @@ type SyncScheduleResult struct {
 // RunOnce sleeps a random jitter, then drains every active plaid_item across
 // every user. Per-item isolation: one item's failure (network blip, revoked
 // consent) is logged and counted, never aborting the pass for the rest —
-// same rationale as prices.Scheduler.RunOnce. TryStartSync is the
-// concurrency guard: an item already mid-sync (manual resync in flight), in
-// generic 'error', or in 'reauth_required' (needs a Link update-mode session
-// — see #364) is atomically skipped rather than raced or retry-stormed.
+// same rationale as prices.Scheduler.RunOnce. Temporary failures are retried
+// on the next scheduled pass. TryStartSync skips items that are already
+// syncing or need the owner to reconnect.
 func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 	var res SyncScheduleResult
 	if s.jitter > 0 {
@@ -93,18 +92,19 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 			}
 		}
 
-		started, err := s.itemRepo.TryStartSync(ctx, item.UserID, item.ID)
+		previousStatus, err := s.itemRepo.TryStartSync(ctx, item.UserID, item.ID)
 		if err != nil {
 			s.logf("plaid sync scheduler: item %s (user %d): try-start: %v", item.PlaidItemID, item.UserID, err)
 			res.Failed++
 			continue
 		}
-		if !started {
+		if previousStatus == "" {
 			res.Skipped++
 			continue
 		}
 
-		accounts, err := s.svc.SyncAccounts(ctx, item.UserID, item.PlaidItemID)
+		attempt := s.svc.forScheduledSync(previousStatus)
+		accounts, err := attempt.SyncAccounts(ctx, item.UserID, item.PlaidItemID)
 		if err != nil {
 			s.logf("plaid sync scheduler: item %s (user %d): sync-accounts: %v", item.PlaidItemID, item.UserID, err)
 			res.AccountsFailed++
@@ -113,7 +113,7 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		}
 
 		legacyHoldings := len(accounts.Products) == 0 && s.itemHasHoldings(ctx, item)
-		result, transactionsErr, holdingsErr := s.svc.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings)
+		result, transactionsErr, holdingsErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings)
 		if transactionsErr != nil {
 			s.logf("plaid sync scheduler: item %s (user %d): sync-transactions: %v", item.PlaidItemID, item.UserID, transactionsErr)
 		}
@@ -132,6 +132,17 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		res.Synced++
 	}
 	return res
+}
+
+// Keep the status before the claim for the whole attempt. A successful
+// transactions step alone does not end an outage if holdings still fail.
+func (s *Service) forScheduledSync(previousStatus string) *Service {
+	if previousStatus != "error" || s == nil {
+		return s
+	}
+	retry := *s
+	retry.continuingSyncError = true
+	return &retry
 }
 
 func (s *SyncScheduler) itemHasHoldings(ctx context.Context, item model.PlaidItem) bool {
