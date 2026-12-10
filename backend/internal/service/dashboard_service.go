@@ -479,6 +479,7 @@ type CategoryTrendMonth struct {
 // months in the window that fall on or after the book's first flow row
 // (#692) — 0, with TrailingMonths 0, when there is no such month.
 type CategoryTrendItem struct {
+	Complete        bool                 `json:"complete"`
 	CategoryID      *int64               `json:"category_id"`
 	Name            string               `json:"name"`
 	Months          []CategoryTrendMonth `json:"months"`
@@ -516,11 +517,7 @@ func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int6
 	if months <= 0 {
 		months = 6
 	}
-	now := through.UTC()
-	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	start := end.AddDate(0, -months, 0)
-
-	rows, err := s.repo.CategoryTrend(ctx, userID, now, months)
+	rows, err := s.repo.CategoryTrend(ctx, userID, through, months)
 	if err != nil {
 		return nil, err
 	}
@@ -532,6 +529,15 @@ func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int6
 	if err != nil {
 		return nil, fmt.Errorf("earliest flow date: %w", err)
 	}
+	return BuildCategoryTrend(rows, earliest, through, s.now(), months), nil
+}
+
+// BuildCategoryTrend compares the selected month's priced spending with the
+// same category's earlier months. Both personal and household Insights use it.
+func BuildCategoryTrend(rows []repository.CategoryMonthAmount, earliest *time.Time, through, today time.Time, months int) []CategoryTrendItem {
+	now := through.UTC()
+	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
+	start := end.AddDate(0, -months, 0)
 	firstMonth := end // no flow rows: no earlier month counts
 	if earliest != nil {
 		firstMonth = time.Date(earliest.Year(), earliest.Month(), 1, 0, 0, 0, 0, time.UTC)
@@ -547,6 +553,7 @@ func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int6
 		name  string
 	}
 	byCat := map[catKey]map[time.Time]decimal.Decimal{}
+	missingRate := map[catKey]bool{}
 	var order []catKey
 	for _, r := range rows {
 		k := catKey{name: r.Name}
@@ -559,11 +566,14 @@ func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int6
 			order = append(order, k)
 		}
 		byCat[k][r.Month.UTC()] = r.Amount
+		if !r.Complete {
+			missingRate[k] = true
+		}
 	}
 
 	// The month in progress is month-to-date; its comparison is pro-rated
 	// to the days elapsed so early in a month nothing reads as a drop (#695).
-	partial, elapsed, daysInMonth := MonthProgress(through, s.now())
+	partial, elapsed, daysInMonth := MonthProgress(through, today)
 	items := make([]CategoryTrendItem, 0, len(order))
 	for _, k := range order {
 		monthAmts := byCat[k]
@@ -595,6 +605,7 @@ func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int6
 			categoryID = &id
 		}
 		items = append(items, CategoryTrendItem{
+			Complete:        !missingRate[k],
 			CategoryID:      categoryID,
 			Name:            k.name,
 			Months:          monthsOut,
@@ -612,12 +623,13 @@ func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int6
 		b, _ := decimal.NewFromString(items[j].ThisMonth)
 		return a.GreaterThan(b)
 	})
-	return items, nil
+	return items
 }
 
 // MerchantSpendItem is one row of the top-merchants view (#367). Amount is
 // a positive decimal string (outflow sign flipped).
 type MerchantSpendItem struct {
+	Complete bool   `json:"complete"`
 	Merchant string `json:"merchant"`
 	Amount   string `json:"amount"`
 	Count    int64  `json:"count"`
@@ -640,7 +652,7 @@ func (s *DashboardService) TopMerchants(ctx context.Context, userID int64, from,
 	}
 	out := make([]MerchantSpendItem, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, MerchantSpendItem{Merchant: r.Merchant, Amount: r.Amount.String(), Count: r.Count})
+		out = append(out, MerchantSpendItem{Complete: r.Complete, Merchant: r.Merchant, Amount: r.Amount.String(), Count: r.Count})
 	}
 	return out, nil
 }

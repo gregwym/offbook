@@ -115,6 +115,7 @@ type DashboardRepository interface {
 // spending trend. Amount is positive (outflow sign flipped), same convention
 // as CategorySpendItem.
 type CategoryMonthAmount struct {
+	Complete   bool
 	CategoryID *int64
 	Name       string // "Uncategorized" when CategoryID is nil
 	Month      time.Time
@@ -124,6 +125,7 @@ type CategoryMonthAmount struct {
 // MerchantSpendItem is one row of the top-merchants rollup. Amount is
 // positive (outflow sign flipped).
 type MerchantSpendItem struct {
+	Complete bool
 	Merchant string
 	Amount   decimal.Decimal
 	Count    int64
@@ -306,56 +308,8 @@ func (r *dashboardRepo) ListPositionsForAllocation(ctx context.Context, userID i
 // month) over the trailing `months` calendar months ending at the month
 // containing `now`. Mirrors SpendByCategory's filter, bucketed by month.
 func (r *dashboardRepo) CategoryTrend(ctx context.Context, userID int64, now time.Time, months int) ([]CategoryMonthAmount, error) {
-	if months <= 0 {
-		months = 6
-	}
-	now = now.UTC()
-	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	start := end.AddDate(0, -months, 0)
-
-	type rawRow struct {
-		CategoryID *int64
-		Name       *string
-		Month      time.Time
-		Amount     string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			t.category_id                                     AS category_id,
-			c.name                                             AS name,
-			date_trunc('month', t.transaction_date)::timestamptz AS month,
-			COALESCE(SUM(-t.amount), 0)::text                  AS amount
-		FROM spend_lines t
-		LEFT JOIN categories c ON c.id = t.category_id
-		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
-		  AND t.is_transfer = FALSE
-		  AND t.kind = 'flow'
-		  AND (t.amount < 0 OR t.is_refund)
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
-		GROUP BY t.category_id, c.name, date_trunc('month', t.transaction_date)
-		ORDER BY month, name
-	`, userID, start, end).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CategoryMonthAmount, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		name := "Uncategorized"
-		if row.Name != nil {
-			name = *row.Name
-		}
-		out = append(out, CategoryMonthAmount{
-			CategoryID: row.CategoryID,
-			Name:       name,
-			Month:      row.Month.UTC(),
-			Amount:     amt,
-		})
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	return reportCategoryTrend(db, personalSpendLines(db, userID), now, months)
 }
 
 // TopMerchants: net spend grouped by merchant over [from, to). It reads
@@ -367,43 +321,8 @@ func (r *dashboardRepo) CategoryTrend(ctx context.Context, userID int64, now tim
 // populate, so every spending row lands under some label even when
 // merchant_name is unset (manual/CSV rows).
 func (r *dashboardRepo) TopMerchants(ctx context.Context, userID int64, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
-	if limit <= 0 {
-		limit = 10
-	}
-	type rawRow struct {
-		Merchant string
-		Amount   string
-		Count    int64
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, 'Unknown') AS merchant,
-			SUM(-s.amount)::text AS amount,
-			COUNT(DISTINCT s.id) AS count
-		FROM spend_lines s
-		JOIN transactions t ON t.id = s.id
-		WHERE s.deleted_at IS NULL
-		  AND s.user_id = ?
-		  AND s.is_transfer = FALSE
-		  AND s.kind = 'flow'
-		  AND (s.amount < 0 OR s.is_refund)
-		  AND s.transaction_date >= ?
-		  AND s.transaction_date <  ?
-		GROUP BY merchant
-		HAVING SUM(-s.amount) > 0
-		ORDER BY SUM(-s.amount) DESC
-		LIMIT ?
-	`, userID, from, to, limit).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]MerchantSpendItem, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		out = append(out, MerchantSpendItem{Merchant: row.Merchant, Amount: amt, Count: row.Count})
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	return reportTopMerchants(db, personalSpendLines(db, userID), from, to, limit)
 }
 
 // RecurringCandidates: flow, non-transfer outflow rows across all history,

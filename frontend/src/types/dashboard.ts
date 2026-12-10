@@ -91,6 +91,7 @@ export type CategoryTrendMonth = {
 // month-over-month spend per category plus the this-month vs.
 // trailing-average comparison.
 export type CategoryTrendItem = {
+  complete: boolean
   category_id: number | null
   name: string
   months: CategoryTrendMonth[]
@@ -111,6 +112,7 @@ export type CategoryTrendItem = {
 // MerchantSpendItem mirrors backend service.MerchantSpendItem (#367).
 // Amount is a positive decimal string (outflow sign flipped).
 export type MerchantSpendItem = {
+  complete: boolean
   merchant: string
   amount: string
   count: number

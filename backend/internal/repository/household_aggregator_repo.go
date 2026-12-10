@@ -118,7 +118,7 @@ type HouseholdAggregatorRepository interface {
 	// FILTER (amount < 0) grouped by (category, month) over the trailing
 	// `months` calendar months ending at the month containing `now`. Same
 	// flow + transfer-excluded filter. Empty accountIDs returns nil.
-	CategoryTrend(ctx context.Context, accountIDs []int64, now time.Time, months int) ([]CategoryMonthAmount, error)
+	CategoryTrend(ctx context.Context, householdID int64, accountIDs []int64, now time.Time, months int) ([]CategoryMonthAmount, error)
 
 	// EarliestFlowDate mirrors DashboardRepository.EarliestFlowDate, scoped
 	// to the given account set (#692): the oldest live flow row's
@@ -127,7 +127,7 @@ type HouseholdAggregatorRepository interface {
 
 	// TopMerchants mirrors DashboardRepository.TopMerchants, scoped to the
 	// given account set (#367). Empty accountIDs returns nil.
-	TopMerchants(ctx context.Context, accountIDs []int64, from, to time.Time, limit int) ([]MerchantSpendItem, error)
+	TopMerchants(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time, limit int) ([]MerchantSpendItem, error)
 
 	// CashFlowByMonth mirrors DashboardRepository.CashFlowByMonth, scoped to
 	// the given account set — income vs. spending trend by month (#367).
@@ -531,105 +531,22 @@ func (r *householdAggregatorRepo) EarliestFlowDate(ctx context.Context, accountI
 // month) across the given account set, over the trailing `months` calendar
 // months ending at the month containing `now`. Mirrors dashboardRepo's
 // CategoryTrend, scoped by account set instead of user (#367).
-func (r *householdAggregatorRepo) CategoryTrend(ctx context.Context, accountIDs []int64, now time.Time, months int) ([]CategoryMonthAmount, error) {
+func (r *householdAggregatorRepo) CategoryTrend(ctx context.Context, householdID int64, accountIDs []int64, now time.Time, months int) ([]CategoryMonthAmount, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
-	if months <= 0 {
-		months = 6
-	}
-	now = now.UTC()
-	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
-	start := end.AddDate(0, -months, 0)
-
-	type rawRow struct {
-		CategoryID *int64
-		Name       *string
-		Month      time.Time
-		Amount     string
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			t.category_id                                     AS category_id,
-			c.name                                             AS name,
-			date_trunc('month', t.transaction_date)::timestamptz AS month,
-			COALESCE(SUM(-t.amount), 0)::text                  AS amount
-		FROM spend_lines t
-		LEFT JOIN categories c ON c.id = t.category_id
-		WHERE t.deleted_at IS NULL
-		  AND t.account_id IN ?
-		  AND t.is_transfer = FALSE
-		  AND t.kind = 'flow'
-		  AND (t.amount < 0 OR t.is_refund)
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
-		GROUP BY t.category_id, c.name, date_trunc('month', t.transaction_date)
-		ORDER BY month, name
-	`, accountIDs, start, end).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]CategoryMonthAmount, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		name := "Uncategorized"
-		if row.Name != nil {
-			name = *row.Name
-		}
-		out = append(out, CategoryMonthAmount{
-			CategoryID: row.CategoryID,
-			Name:       name,
-			Month:      row.Month.UTC(),
-			Amount:     amt,
-		})
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	return reportCategoryTrend(db, householdSpendLines(db, householdID, accountIDs), now, months)
 }
 
 // TopMerchants mirrors dashboardRepo's TopMerchants (spend_lines, refunds
 // netted, proposed/category transfers excluded — #532), scoped by account set.
-func (r *householdAggregatorRepo) TopMerchants(ctx context.Context, accountIDs []int64, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
+func (r *householdAggregatorRepo) TopMerchants(ctx context.Context, householdID int64, accountIDs []int64, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
-	if limit <= 0 {
-		limit = 10
-	}
-	type rawRow struct {
-		Merchant string
-		Amount   string
-		Count    int64
-	}
-	var rows []rawRow
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, 'Unknown') AS merchant,
-			SUM(-s.amount)::text AS amount,
-			COUNT(DISTINCT s.id) AS count
-		FROM spend_lines s
-		JOIN transactions t ON t.id = s.id
-		WHERE s.deleted_at IS NULL
-		  AND s.account_id IN ?
-		  AND s.is_transfer = FALSE
-		  AND s.kind = 'flow'
-		  AND (s.amount < 0 OR s.is_refund)
-		  AND s.transaction_date >= ?
-		  AND s.transaction_date <  ?
-		GROUP BY merchant
-		HAVING SUM(-s.amount) > 0
-		ORDER BY SUM(-s.amount) DESC
-		LIMIT ?
-	`, accountIDs, from, to, limit).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]MerchantSpendItem, 0, len(rows))
-	for _, row := range rows {
-		amt, _ := decimal.NewFromString(row.Amount)
-		out = append(out, MerchantSpendItem{Merchant: row.Merchant, Amount: amt, Count: row.Count})
-	}
-	return out, nil
+	db := r.db.WithContext(ctx)
+	return reportTopMerchants(db, householdSpendLines(db, householdID, accountIDs), from, to, limit)
 }
 
 // CashFlowByMonth mirrors dashboardRepo's CashFlowByMonth, scoped by
