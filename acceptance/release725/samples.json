@@ -1,0 +1,147 @@
+[
+  {
+    "name": "invalid fields",
+    "csv": "2026-12-01,,-4.50\ninvalid-date,Bad memo,invalid-amount\n2026-12-03,Refund,20\n",
+    "headers": [
+      "Column 1",
+      "Column 2",
+      "Column 3"
+    ],
+    "rows": [
+      [
+        1,
+        -4.5
+      ],
+      [
+        3,
+        20
+      ]
+    ],
+    "errorLine": 2
+  },
+  {
+    "name": "malformed quote",
+    "csv": "2026-12-01,,-4.50\n2026-12-02,Bad\"memo,-2\n2026-12-03,Refund,20\n",
+    "headers": [
+      "Column 1",
+      "Column 2",
+      "Column 3"
+    ],
+    "rows": [
+      [
+        1,
+        -4.5
+      ],
+      [
+        3,
+        20
+      ]
+    ],
+    "errorLine": 2
+  },
+  {
+    "name": "invalid first amount",
+    "csv": "2026-12-01,Coffee,\"12,34\"\n2026-12-02,Refund,20\n",
+    "headers": [
+      "Column 1",
+      "Column 2",
+      "Column 3"
+    ],
+    "rows": [
+      [
+        2,
+        20
+      ]
+    ],
+    "errorLine": 1
+  },
+  {
+    "name": "short first row",
+    "csv": "2026-12-01,Coffee\n2026-12-02,Refund,20\n",
+    "headers": [
+      "Column 1",
+      "Column 2",
+      "Column 3"
+    ],
+    "rows": [
+      [
+        2,
+        20
+      ]
+    ],
+    "errorLine": 1
+  },
+  {
+    "name": "padded preamble",
+    "csv": "Statement activity,,\nAccount summary,Test checking,\nDate,Description,Amount\n2026-12-01,Groceries,-22.15\n",
+    "headers": null,
+    "rows": [
+      [
+        4,
+        -22.15
+      ]
+    ],
+    "errorLine": 0
+  },
+  {
+    "name": "debit preamble",
+    "csv": "Statement activity\nColumn convention,Debit\nDate,Description,Debit,Credit\n2026-12-01,Groceries,22.15,\n",
+    "headers": null,
+    "rows": [
+      [
+        4,
+        -22.15
+      ]
+    ],
+    "errorLine": 0
+  },
+  {
+    "name": "UTF-8 BOM",
+    "csv": "\ufeff\"Date\",Description,Amount\n2026-12-01,Coffee,-4.50\n",
+    "headers": null,
+    "rows": [
+      [
+        2,
+        -4.5
+      ]
+    ],
+    "errorLine": 0
+  },
+  {
+    "name": "unfamiliar headings",
+    "csv": "Activity\nWhen,What,How much\n2026-12-03,Refund,20\n",
+    "headers": [
+      "When",
+      "What",
+      "How much"
+    ],
+    "rows": [
+      [
+        3,
+        20
+      ]
+    ],
+    "errorLine": 0
+  },
+  {
+    "name": "split debit credit",
+    "csv": "2026-12-01,,4.50,\n2026-12-03,Refund,,20\n",
+    "headers": [
+      "Column 1",
+      "Column 2",
+      "Column 3",
+      "Column 4"
+    ],
+    "rows": [
+      [
+        1,
+        -4.5
+      ],
+      [
+        2,
+        20
+      ]
+    ],
+    "errorLine": 0
+  }
+]
