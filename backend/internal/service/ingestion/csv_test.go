@@ -406,3 +406,32 @@ func TestParse_ReportTableStableOnMappedRetry(t *testing.T) {
 		}
 	}
 }
+
+func TestParse_HeaderlessEmptyMemoBeforeBadRow(t *testing.T) {
+	for _, tc := range []struct {
+		name, second, wantError string
+	}{
+		{"invalid fields", "invalid-date,Bad memo,invalid-amount", "unparseable date"},
+		{"bad quote", `2026-12-02,Bad"memo,-2`, "malformed row"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := "2026-12-01,,-4.50\n" + tc.second + "\n2026-12-03,Refund,20\n"
+			_, err := Parse(strings.NewReader(raw), ColumnMapping{})
+			var picker *UnmappableError
+			if !errors.As(err, &picker) || !slices.Equal(picker.Headers, []string{"Column 1", "Column 2", "Column 3"}) {
+				t.Errorf("numbered columns: %v", err)
+			}
+			mapping := ColumnMapping{Date: "Column 1", Description: "Column 2", Amount: "Column 3"}
+			result, err := Parse(strings.NewReader(raw), mapping)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rows := result.Rows
+			if len(rows) != 3 || rows[0].Line != 1 || !rows[0].Valid() || rows[0].Amount.String() != "-4.5" ||
+				rows[1].Line != 2 || !strings.Contains(rows[1].Err, tc.wantError) ||
+				rows[2].Line != 3 || !rows[2].Valid() || rows[2].Amount.String() != "20" {
+				t.Fatalf("rows: %+v", rows)
+			}
+		})
+	}
+}

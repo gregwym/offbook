@@ -233,7 +233,9 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 			line, _ := cr.FieldPos(0)
 			data = append(data, csvRecord{line: line, fields: fields})
 			width = max(width, len(fields))
-			if filled >= 3 {
+			// A full-width payment can have an empty memo. Leave later rows
+			// to the row validator even if the next one is malformed.
+			if filled >= 3 || (date && amount && len(fields) >= 3) {
 				break
 			}
 		} else if filled >= 3 {
