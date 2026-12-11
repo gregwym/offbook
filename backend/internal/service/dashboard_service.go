@@ -324,7 +324,7 @@ func (s *DashboardService) NetWorth(ctx context.Context, userID int64, months in
 					if err != nil {
 						return nil, err
 					}
-					k = a.Kind
+					k = model.AllocationKind(a.Kind, a.Symbol)
 					kindOf[p.AssetID] = k
 				}
 				if _, seen := groups[k]; !seen {
@@ -403,7 +403,7 @@ func (s *DashboardService) Allocation(ctx context.Context, userID int64) ([]Asse
 		return b
 	}
 	for _, p := range positions {
-		b := ensure(p.Kind)
+		b := ensure(model.AllocationKind(p.Kind, p.Symbol))
 		v, err := s.val.Value(ctx, model.Position{
 			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
 		}, now, user.PrimaryCurrencyAssetID)

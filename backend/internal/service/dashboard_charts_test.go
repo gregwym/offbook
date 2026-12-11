@@ -580,11 +580,23 @@ func TestDashboard_Allocation_BucketsByKindAndFlagsUnpriced(t *testing.T) {
 	usdID := testutil.LookupUSDAssetID(t, g)
 	eurID := testutil.LookupAssetID(t, g, "EUR", "fiat")
 	btcID := testutil.LookupAssetID(t, g, "BTC", "crypto")
+	coin := model.Asset{Symbol: "usdc", Kind: model.AssetKindCrypto}
+	stock := model.Asset{Symbol: "usdc", Kind: model.AssetKindEquity}
+	for _, asset := range []*model.Asset{&coin, &stock} {
+		if err := g.Create(asset).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { g.Delete(asset) })
+	}
 
-	// fiat: 1000 USD (same-asset, prices at 1) + 100 EUR at 1.20 → 1120.
 	seedAllocationPosition(t, g, userID, accountID, usdID, "1000")
 	seedAllocationPosition(t, g, userID, accountID, eurID, "100")
-	insertNetWorthPrice(t, g, eurID, usdID, "1.20", time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
+	seedAllocationPosition(t, g, userID, accountID, coin.ID, "10")
+	seedAllocationPosition(t, g, userID, accountID, stock.ID, "2")
+	asOf := time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC)
+	insertNetWorthPrice(t, g, eurID, usdID, "1.20", asOf)
+	insertNetWorthPrice(t, g, coin.ID, usdID, "0.98", asOf)
+	insertNetWorthPrice(t, g, stock.ID, usdID, "12", asOf)
 	// crypto: 0.5 BTC with NO price → bucket present but incomplete, value 0.
 	seedAllocationPosition(t, g, userID, accountID, btcID, "0.5")
 
@@ -600,8 +612,11 @@ func TestDashboard_Allocation_BucketsByKindAndFlagsUnpriced(t *testing.T) {
 	if !ok {
 		t.Fatal("no fiat bucket")
 	}
-	if fiat.Value != "1120" || !fiat.Complete {
-		t.Errorf("fiat = {value:%s complete:%v}, want {1120 true}", fiat.Value, fiat.Complete)
+	if fiat.Value != "1129.8" || !fiat.Complete {
+		t.Errorf("cash = %+v, want 1129.8 complete (USDC at 0.98)", fiat)
+	}
+	if stock := byKind[model.AssetKindEquity]; stock.Value != "24" || !stock.Complete {
+		t.Errorf("equity = %+v, want 24 complete (same symbol, different asset kind)", stock)
 	}
 	crypto, ok := byKind["crypto"]
 	if !ok {
