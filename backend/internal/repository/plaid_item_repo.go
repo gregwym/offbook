@@ -33,6 +33,7 @@ type PlaidItemRepository interface {
 	// Success is recorded alongside the ledger changes by UpdateCursor or
 	// MarkHoldingsSynced.
 	UpdateSyncStatus(ctx context.Context, userID, id int64, status string, syncError *string) error
+	ClearReauthorization(ctx context.Context, item *model.PlaidItem) error
 	SoftDelete(ctx context.Context, userID, id int64) error
 	// ListAllActive returns every non-deleted, status='active' plaid_item
 	// across all users, ordered by id. It exists for the scheduled background
@@ -193,6 +194,18 @@ func (r *plaidItemRepo) UpdateSyncStatus(ctx context.Context, userID, id int64, 
 		return ErrNotFound
 	}
 	return nil
+}
+
+// ClearReauthorization makes the item eligible for scheduled sync after Plaid
+// accepts the account credentials. Keep the last data sync time and any newer
+// sync result untouched.
+func (r *plaidItemRepo) ClearReauthorization(ctx context.Context, item *model.PlaidItem) error {
+	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ? AND last_sync_status = 'reauth_required' AND updated_at = ?", item.UserID, item.ID, item.UpdatedAt).
+		Updates(map[string]any{
+			"last_sync_status": gorm.Expr("CASE WHEN last_synced_at IS NULL THEN 'never' ELSE 'ok' END"),
+			"last_sync_error":  nil,
+		}).Error
 }
 
 func (r *plaidItemRepo) ListAllActive(ctx context.Context) ([]model.PlaidItem, error) {

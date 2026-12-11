@@ -520,6 +520,14 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 			return out, err
 		}
 	}
+	// Plaid can accept the renewed credentials before reflecting the new
+	// grants. With no product to run, account discovery clears the old login
+	// error so the scheduler can check for the grants on its next pass.
+	if item.LastSyncStatus == "reauth_required" && !out.syncsBankTransactions() && !investmentsGranted {
+		if err := s.itemRepo.ClearReauthorization(ctx, item); err != nil {
+			return out, fmt.Errorf("plaid: clear renewed login status: %w", err)
+		}
+	}
 	if hasInvestmentAccounts && !result.unknown() && item.InvestmentTransactionsEnabled != investmentsGranted {
 		if err := s.itemRepo.SetInvestmentTransactionsEnabled(ctx, userID, item.ID, investmentsGranted); err != nil {
 			return out, fmt.Errorf("plaid: update investment sync status: %w", err)

@@ -122,8 +122,9 @@ func (r *fakeRepo) MarkHoldingsSynced(context.Context, int64, int64, time.Time) 
 func (r *fakeRepo) UpdateSyncStatus(context.Context, int64, int64, string, *string) error {
 	return nil
 }
-func (r *fakeRepo) ListAllActive(context.Context) ([]model.PlaidItem, error)   { return nil, nil }
-func (r *fakeRepo) TryStartSync(context.Context, int64, int64) (string, error) { return "never", nil }
+func (r *fakeRepo) ClearReauthorization(context.Context, *model.PlaidItem) error { return nil }
+func (r *fakeRepo) ListAllActive(context.Context) ([]model.PlaidItem, error)     { return nil, nil }
+func (r *fakeRepo) TryStartSync(context.Context, int64, int64) (string, error)   { return "never", nil }
 func (r *fakeRepo) ReleaseSyncClaim(context.Context, int64, int64, string) error {
 	return nil
 }

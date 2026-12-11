@@ -83,7 +83,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		}
 	})
 
-	var exchanges, linkCalls, syncCalls, holdingsCalls atomic.Int32
+	var exchanges, linkCalls, syncCalls, holdingsCalls, investmentCalls atomic.Int32
 	var consented, omitAddedProducts, loginRequired, itemGetRequiresLogin, bothScopesMissing atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -108,6 +108,8 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		}
 		if consented.Load() {
 			item["consented_products"] = []string{"transactions", "investments"}
+		} else if bothScopesMissing.Load() {
+			item["consented_products"] = []string{}
 		}
 		switch r.URL.Path {
 		case "/item/public_token/exchange":
@@ -122,9 +124,6 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 			out["item"] = item
 			if loginRequired.Load() {
 				item["error"] = map[string]string{"error_type": "ITEM_ERROR", "error_code": "ITEM_LOGIN_REQUIRED"}
-			}
-			if bothScopesMissing.Load() {
-				item["consented_products"] = []string{}
 			}
 		case "/accounts/get":
 			if loginRequired.Load() {
@@ -141,6 +140,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 			out["securities"] = []any{map[string]any{"security_id": "consent-security", "ticker_symbol": "CONSENTSTOCK",
 				"type": "equity", "name": "Synthetic Holding", "close_price": 4, "iso_currency_code": "USD"}}
 		case "/investments/transactions/get":
+			investmentCalls.Add(1)
 			out["investment_transactions"], out["securities"], out["accounts"], out["total_investment_transactions"] = []any{}, []any{}, []any{brokerage}, 0
 		case "/link/token/create":
 			call := linkCalls.Add(1)
@@ -310,9 +310,42 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	request(http.MethodPost, "/plaid/link/token", update, 404)
 	request(http.MethodPost, normal, "", 404)
 
+	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: cfg.PlaidClientID, Secret: cfg.PlaidSecret, Env: cfg.PlaidEnv})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := crypto.NewSecretBox(cfg.PlaidTokenKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := repository.NewPlaidItemRepository(db)
+	assets, positions := repository.NewAssetRepository(db), repository.NewPositionRepository(db)
+	pii := service.NewPIIService(repository.NewPIIRepository(db), service.NewAccountService(db, accounts, assets, positions))
+	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(db),
+		repository.NewPlaidSyncErrorRepository(db), assets, positions, pii, nil, db)
+	scheduler := plaidsvc.NewSyncScheduler(svc, items, accounts).WithJitter(0).WithPause(0)
+	readItem := func() *model.PlaidItem {
+		t.Helper()
+		item, err := items.GetByPlaidItemID(t.Context(), users[0].ID, itemID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return item
+	}
 	signIn(0)
+	omitAddedProducts.Store(true)
+	request(http.MethodPost, normal, "", 204)
+	omitAddedProducts.Store(false)
+	if syncCalls.Load() != 0 {
+		t.Error("Transactions was called with availability only")
+	}
+
+	beforeExpiry := readItem()
 	loginRequired.Store(true)
 	request(http.MethodPost, normal, "", 502)
+	if got := readItem().LastSyncStatus; got != "reauth_required" {
+		t.Fatalf("expired connection status = %q", got)
+	}
 	request(http.MethodPost, "/plaid/link/token", update, 200)
 	bothScopesMissing.Store(true)
 	request(http.MethodPost, "/plaid/link/token", update, 200)
@@ -321,18 +354,26 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	request(http.MethodPost, "/plaid/link/token", update, 200)
 	itemGetRequiresLogin.Store(false)
 	loginRequired.Store(false)
+	bothScopesMissing.Store(true)
+	holdingsBefore, investmentsBefore := holdingsCalls.Load(), investmentCalls.Load()
 	request(http.MethodPost, normal, "", 204)
-	omitAddedProducts.Store(true)
-	request(http.MethodPost, normal, "", 204)
-	omitAddedProducts.Store(false)
-	if syncCalls.Load() != 0 {
-		t.Error("Transactions was called with availability only")
+	if syncCalls.Load() != 0 || holdingsCalls.Load() != holdingsBefore || investmentCalls.Load() != investmentsBefore {
+		t.Fatal("a product was read before Plaid reported its grant")
+	}
+	afterRenewal := readItem()
+	if afterRenewal.LastSyncedAt == nil || beforeExpiry.LastSyncedAt == nil || !afterRenewal.LastSyncedAt.Equal(*beforeExpiry.LastSyncedAt) {
+		t.Fatalf("account access alone changed the last product sync time: before %v, after %v", beforeExpiry.LastSyncedAt, afterRenewal.LastSyncedAt)
 	}
 
 	consented.Store(true)
-	request(http.MethodPost, normal, "", 204)
-	if syncCalls.Load() != 1 {
-		t.Error("the normal sync after Link did not initialize Transactions")
+	bothScopesMissing.Store(false)
+	run := scheduler.RunOnce(t.Context())
+	if run.Synced != 1 || run.Skipped != 0 || run.Failed != 0 || syncCalls.Load() != 1 ||
+		holdingsCalls.Load() != holdingsBefore+1 || investmentCalls.Load() != investmentsBefore+1 {
+		t.Fatalf("the scheduler did not resume both products after renewal: %+v (status after Link = %s)", run, afterRenewal.LastSyncStatus)
+	}
+	if afterRenewal.LastSyncStatus != "ok" || afterRenewal.LastSyncError != nil {
+		t.Fatalf("successful account read did not clear expired login: %s, error still set = %t", afterRenewal.LastSyncStatus, afterRenewal.LastSyncError != nil)
 	}
 	request(http.MethodPost, "/plaid/link/token", update, 200)
 	assertBalances := func(wantOpening, wantCurrent, morningAdjustment int64) {
@@ -423,20 +464,6 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		t.Error("history appeared before Plaid made it available")
 	}
 
-	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: cfg.PlaidClientID, Secret: cfg.PlaidSecret, Env: cfg.PlaidEnv})
-	if err != nil {
-		t.Fatal(err)
-	}
-	box, err := crypto.NewSecretBox(cfg.PlaidTokenKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := repository.NewPlaidItemRepository(db)
-	assets, positions := repository.NewAssetRepository(db), repository.NewPositionRepository(db)
-	pii := service.NewPIIService(repository.NewPIIRepository(db), service.NewAccountService(db, accounts, assets, positions))
-	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(db),
-		repository.NewPlaidSyncErrorRepository(db), assets, positions, pii, nil, db)
-	scheduler := plaidsvc.NewSyncScheduler(svc, items, accounts).WithJitter(0).WithPause(0)
 	scheduler.RunOnce(t.Context())
 	if got := request(http.MethodGet, "/transactions?search=Consent+fixture", "", 200); !strings.Contains(got, `"total":1`) {
 		t.Error("the scheduler did not import the historical row")
