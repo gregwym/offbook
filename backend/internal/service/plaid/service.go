@@ -1035,7 +1035,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						return err
 					}
 					if existing.AccountID != ref.ID {
-						return errors.New("Plaid transaction belongs to another account")
+						return errors.New("transaction belongs to another Plaid account")
 					}
 					merged, err := MergePlaidUpdate(existing, incoming, ref.ID, ref.AssetID, s.catMapper, userRules)
 					if err != nil {

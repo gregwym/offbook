@@ -105,6 +105,16 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 				// Item still returns balances or is reauthorized.
 				continue
 			}
+			if relinked && link.AccountID != nil && *account.PlaidItemID == item.PlaidItemID &&
+				account.PlaidAccountID != nil && present[*account.PlaidAccountID] {
+				// A manually selected account is still present as a different
+				// account on this Item. Keep the new identifier in review.
+				if err := tx.Model(&link).Update("account_id", nil).Error; err != nil {
+					return err
+				}
+				needsReview = true
+				continue
+			}
 			if account.ID != 0 {
 				if selected[account.ID] {
 					return ErrRelinkReview
@@ -146,6 +156,9 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 				return err
 			}
 			link := byExternal[row.PlaidAccountID]
+			if !b.relinked && (link.ID == 0 || link.AccountID != nil) {
+				continue
+			}
 			if link.ID == 0 {
 				link = accountLink{
 					UserID: item.UserID, PlaidItemID: item.ID, ExternalID: row.PlaidAccountID,

@@ -174,7 +174,7 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 	return blocked, nil
 }
 
-var errRelinkLoading = errors.New("Plaid is preparing the connection’s transaction history; sync again in Linked Institutions")
+var errRelinkLoading = errors.New("transaction history is still loading from Plaid; sync again in Linked Institutions")
 
 func (h itemHistory) awaitingBankHistory() bool {
 	for _, link := range h.accounts {

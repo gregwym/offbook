@@ -24,9 +24,10 @@ type RelinkReview struct {
 }
 
 type relinkAccount struct {
-	ID       int64   `json:"id"`
-	Name     string  `json:"name"`
-	LastFour *string `json:"last_four,omitempty"`
+	ID             int64   `json:"id"`
+	Name           string  `json:"name"`
+	LastFour       *string `json:"last_four,omitempty"`
+	PlaidAccountID *string `json:"-"`
 }
 
 type relinkTransaction struct {
@@ -118,7 +119,11 @@ func (s *Service) ConfirmRelink(ctx context.Context, userID int64, plaidItemID s
 					return relinkLookupError(err)
 				}
 				var used int64
-				if err := tx.Model(&accountLink{}).Where("user_id = ? AND plaid_item_id = ? AND account_id = ? AND NOT retired", userID, item.ID, *id).Count(&used).Error; err != nil {
+				other := tx.Model(&accountLink{}).Where("user_id = ? AND plaid_item_id = ? AND account_id = ? AND NOT retired", userID, item.ID, *id)
+				if candidate.PlaidAccountID != nil {
+					other = other.Where("external_id <> ?", *candidate.PlaidAccountID)
+				}
+				if err := other.Count(&used).Error; err != nil {
 					return err
 				}
 				if used != 0 {
@@ -160,7 +165,7 @@ func relinkLookupError(err error) error {
 }
 
 func accountCandidates(tx *gorm.DB, link accountLink) *gorm.DB {
-	return tx.Model(&model.Account{}).Select("accounts.id, accounts.name, accounts.last_four").
+	return tx.Model(&model.Account{}).Select("accounts.id, accounts.name, accounts.last_four, accounts.plaid_account_id").
 		Joins("JOIN assets ON assets.id = accounts.primary_quote_asset_id").
 		Where("accounts.user_id = ? AND accounts.plaid_item_id IS NOT NULL", link.UserID).
 		Where("(accounts.institution_slug = ? OR accounts.institution_slug = '' OR ? = '') AND accounts.account_type = ? AND assets.symbol = ?",

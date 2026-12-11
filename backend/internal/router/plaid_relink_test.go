@@ -56,7 +56,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
 	oldItem, newItem := "old-item"+suffix, "new-item"+suffix
-	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking atomic.Bool
+	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking, rotateCard atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -80,6 +80,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 		providerAccount := func(s string) string {
 			if s == "-checking" && request.AccessToken == oldItem && rotateOldChecking.Load() {
 				return oldItem + "-rotated-checking"
+			}
+			if s == "-card" && rotateCard.Load() {
+				return oldItem + "-rotated-card"
 			}
 			if knownIDs && s != "-checking" {
 				return oldItem + s
@@ -302,6 +305,23 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 		rotateOldChecking.Store(true)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
 		check("reauthorize when Plaid changes the account ID", 2, 2, 1, "3635")
+		var cardID int64
+		for _, account := range acc.Data {
+			if account.AccountType == "credit_card" {
+				cardID = account.ID
+			}
+		}
+		rotateCard.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 409)
+		var pending struct {
+			Data struct{ Account struct{ ID int64 } }
+		}
+		if err := json.Unmarshal(request("GET", "/plaid/items/old-item/relink", "", 200), &pending); err != nil {
+			t.Fatal(err)
+		}
+		request("POST", "/plaid/items/old-item/relink", fmt.Sprintf(`{"kind":"account","review_id":%d,"match_id":%d}`, pending.Data.Account.ID, cardID), 204)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("reauthorize using an explicitly confirmed changed card ID", 2, 2, 1, "3635")
 	}
 	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
