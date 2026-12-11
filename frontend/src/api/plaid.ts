@@ -2,13 +2,18 @@ import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
   ExchangeResponse,
   LinkTokenResponse,
+  PlaidInstitution,
   PlaidItem,
-  PlaidLinkProduct,
   PlaidSyncError,
 } from '../types/plaid'
 
+export async function searchInstitutions(query: string): Promise<PlaidInstitution[]> {
+  const res = await apiClient.post<ApiItem<PlaidInstitution[]>>('/plaid/institutions/search', { query })
+  return res.data.data
+}
+
 export async function createLinkToken(
-  request: { product: PlaidLinkProduct } | { plaid_item_id: string },
+  request: { institution_id: string } | { plaid_item_id: string },
 ): Promise<LinkTokenResponse> {
   const res = await apiClient.post<ApiItem<LinkTokenResponse>>('/plaid/link/token', request)
   return res.data.data

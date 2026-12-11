@@ -413,7 +413,10 @@ type schedulerFakeClient struct {
 	transactionsErr   error
 }
 
-func (f *schedulerFakeClient) CreateLinkToken(context.Context, int64, plaidsvc.LinkProduct) (plaidsvc.LinkToken, error) {
+func (f *schedulerFakeClient) SearchInstitutions(context.Context, string) ([]plaidsvc.Institution, error) {
+	return nil, fmt.Errorf("not used in test")
+}
+func (f *schedulerFakeClient) CreateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
 func (f *schedulerFakeClient) CreateUpdateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {

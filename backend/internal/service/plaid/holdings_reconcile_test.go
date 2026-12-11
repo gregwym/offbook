@@ -25,7 +25,10 @@ type fakePlaidClient struct {
 	invTxns  plaidsvc.InvestmentTransactionsResult
 }
 
-func (f *fakePlaidClient) CreateLinkToken(context.Context, int64, plaidsvc.LinkProduct) (plaidsvc.LinkToken, error) {
+func (f *fakePlaidClient) SearchInstitutions(context.Context, string) ([]plaidsvc.Institution, error) {
+	return nil, fmt.Errorf("not used in test")
+}
+func (f *fakePlaidClient) CreateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
 func (f *fakePlaidClient) ExchangePublicToken(context.Context, string) (plaidsvc.Item, error) {

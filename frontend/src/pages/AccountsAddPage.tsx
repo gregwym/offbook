@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePlaidLink } from 'react-plaid-link'
-import { ArrowLeft, ChartNoAxesCombined, Landmark, PenLine } from 'lucide-react'
+import { ArrowLeft, Landmark, PenLine } from 'lucide-react'
 import { useAccountsStore } from '../store/accountsStore'
 import {
   createLinkToken,
   exchangePublicToken,
+  searchInstitutions,
   syncItem,
 } from '../api/plaid'
-import type { PlaidLinkProduct } from '../types/plaid'
+import type { PlaidInstitution } from '../types/plaid'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { ledgerFromEntry } from '../lib/liabilityEntry'
 import { LiabilityReading } from '../components/LiabilityReading'
@@ -37,7 +38,8 @@ export function AccountsAddPage() {
 
   // Plaid sub-state.
   const [plaidStep, setPlaidStep] = useState<PlaidStep>('idle')
-  const [linkProduct, setLinkProduct] = useState<PlaidLinkProduct>('transactions')
+  const [showSearch, setShowSearch] = useState(false)
+  const [institution, setInstitution] = useState<PlaidInstitution | null>(null)
   const [plaidError, setPlaidError] = useState<string | null>(null)
   const [linkToken, setLinkToken] = useState<string | null>(null)
   // After a Plaid dismissal we drop into manual fallback. Tracked so we
@@ -95,6 +97,7 @@ export function AccountsAddPage() {
 
   const onExit = useCallback(() => {
     clearPendingLink()
+    setLinkToken(null)
     setPlaidStep((s) => (s === 'opening_link' ? 'idle' : s))
     // Plaid was dismissed without finishing → drop into manual fallback
     // per v6 §03 step 3 ("Plaid dismissed → manual fallback"). Only
@@ -112,13 +115,14 @@ export function AccountsAddPage() {
     }
   }, [linkToken, ready, plaidStep, open])
 
-  const startPlaid = useCallback(async (product: PlaidLinkProduct) => {
-    setLinkProduct(product)
+  const startPlaid = useCallback(async (selected: PlaidInstitution) => {
+    setInstitution(selected)
     setPlaidError(null)
     setPlaidDismissed(false)
+    setLinkToken(null)
     setPlaidStep('fetching_token')
     try {
-      const t = await createLinkToken({ product })
+      const t = await createLinkToken({ institution_id: selected.id })
       // OAuth banks leave the app and come back to /plaid/oauth-return as a
       // full-page redirect (#502); stash the token so that page can resume.
       savePendingLink({ mode: 'new', linkToken: t.link_token, expiration: t.expiration })
@@ -148,45 +152,27 @@ export function AccountsAddPage() {
       </p>
 
       {mode === 'picker' && (
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
-          {([
-            {
-              product: 'transactions',
-              icon: <Landmark size={22} />,
-              title: 'Connect a bank',
-              description: 'Sync bank and credit card transactions.',
-            },
-            {
-              product: 'investments',
-              icon: <ChartNoAxesCombined size={22} />,
-              title: 'Connect a brokerage',
-              description: 'Sync current investment holdings.',
-            },
-          ] satisfies { product: PlaidLinkProduct; icon: React.ReactNode; title: string; description: string }[]).map(
-            ({ product, icon, title, description }) => (
-              <Tile
-                key={product}
-                icon={icon}
-                title={title}
-                description={description}
-                primary
-                disabled={plaidBusy || linkedItemId !== null}
-                busyLabel={product === linkProduct ? plaidLabel(plaidStep) : undefined}
-                onClick={() => void startPlaid(product)}
-                error={product === linkProduct ? plaidError : null}
-                linked={linkedItemId !== null}
-                onRetry={
-                  plaidError && product === linkProduct
-                    ? () => void (linkedItemId ? runSyncs(linkedItemId) : startPlaid(product))
-                    : undefined
-                }
-              />
-            ),
-          )}
+        <div className={`mt-6 grid grid-cols-1 gap-4 ${showSearch ? '' : 'md:grid-cols-2'}`}>
+          <Tile
+            icon={<Landmark size={22} />}
+            title="Connect an institution"
+            description="Sync bank and credit card transactions and investment holdings through Plaid."
+            primary
+            onClick={() => setShowSearch(true)}
+            busyLabel={plaidLabel(plaidStep)}
+            error={plaidError}
+            linked={linkedItemId !== null}
+            onRetry={linkedItemId ? () => void runSyncs(linkedItemId) : institution ? () => void startPlaid(institution) : undefined}
+          >
+            {showSearch && !linkedItemId && (
+              <InstitutionSearch disabled={plaidBusy} onSelect={(selected) => void startPlaid(selected)} />
+            )}
+          </Tile>
           <Tile
             icon={<PenLine size={22} />}
             title="Add manually"
             description="For accounts Plaid can't reach — crypto wallets, foreign banks, cash, retirement, property."
+            disabled={plaidBusy}
             onClick={() => setMode('manual')}
           />
         </div>
@@ -222,6 +208,7 @@ type TileProps = {
   error?: string | null
   onRetry?: () => void
   linked?: boolean
+  children?: React.ReactNode
 }
 
 function Tile({
@@ -235,13 +222,14 @@ function Tile({
   error,
   onRetry,
   linked,
+  children,
 }: TileProps) {
   const ring = primary ? 'border-indigo-300 hover:border-indigo-500' : 'border-gray-200 hover:border-gray-400'
   return (
     <div className={`rounded-lg border bg-white p-5 ${ring}`}>
       <div className="flex items-start gap-3">
         <div className="rounded-md bg-indigo-50 p-2 text-indigo-700">{icon}</div>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <div className="text-base font-medium text-gray-900">{title}</div>
           <p className="mt-1 text-sm text-gray-500">{description}</p>
           {error ? (
@@ -267,7 +255,9 @@ function Tile({
                 )}
               </div>
             </div>
-          ) : (
+          ) : busyLabel ? (
+            <p role="status" className="mt-3 text-sm text-gray-700">{busyLabel}</p>
+          ) : children || linked ? null : (
             <button
               type="button"
               onClick={onClick}
@@ -279,12 +269,87 @@ function Tile({
                   : 'border border-gray-300 bg-white text-gray-700 hover:bg-gray-50',
               ].join(' ')}
             >
-              {disabled && busyLabel && <Spinner />}
-              {disabled && busyLabel ? busyLabel : title}
+              {title}
             </button>
           )}
         </div>
       </div>
+      {children}
+    </div>
+  )
+}
+
+function InstitutionSearch({ disabled, onSelect }: { disabled: boolean; onSelect: (institution: PlaidInstitution) => void }) {
+  const [query, setQuery] = useState('')
+  const [results, setResults] = useState<PlaidInstitution[] | null>(null)
+  const [searching, setSearching] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+
+  async function search(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (disabled || searching || !query.trim()) return
+    setSearching(true)
+    setResults(null)
+    setError(null)
+    try {
+      setResults(await searchInstitutions(query.trim()))
+    } catch (err) {
+      setError(errMsg(err))
+    } finally {
+      setSearching(false)
+    }
+  }
+
+  return (
+    <div className="mt-4">
+      <form onSubmit={(event) => void search(event)}>
+        <label htmlFor="plaid-institution" className="block text-sm font-medium text-gray-900">Institution name</label>
+        <div className="mt-1 flex gap-2">
+          <input
+            id="plaid-institution"
+            type="search"
+            value={query}
+            disabled={disabled || searching}
+            onChange={(event) => {
+              setQuery(event.target.value)
+              setResults(null)
+              setError(null)
+            }}
+            className={`min-w-0 flex-1 ${inputClass}`}
+          />
+          <button
+            type="submit"
+            disabled={disabled || searching || !query.trim()}
+            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
+          >
+            {searching ? 'Searching…' : 'Search'}
+          </button>
+        </div>
+      </form>
+      {error && <p role="alert" className="mt-3 whitespace-pre-wrap text-sm text-red-800">{error}</p>}
+      {results?.length === 0 && <p role="status" className="mt-3 text-sm text-gray-600">No matches. Try a different name.</p>}
+      {results && results.length > 0 && (
+        <>
+          <p className="mt-3 text-sm text-gray-600">Choose an institution here, then confirm the same one in Plaid.</p>
+          <ul className="mt-2 divide-y divide-gray-200 rounded-md border border-gray-200">
+            {results.map((result) => (
+              <li key={result.id}>
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onSelect(result)}
+                  className="w-full break-words px-3 py-2 text-left text-sm hover:bg-indigo-50 focus-visible:outline-indigo-500 disabled:opacity-60"
+                >
+                  <span className="block font-medium text-gray-900">{result.name}</span>{' '}
+                  <span className="text-gray-600">
+                    {result.products.map((product) => product === 'transactions' ? 'Bank and card transactions' : 'Investment holdings').join(' · ')}
+                  </span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
     </div>
   )
 }
@@ -455,15 +520,6 @@ function FormField({ label, children }: { label: string; children: React.ReactNo
       <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
       {children}
     </label>
-  )
-}
-
-function Spinner() {
-  return (
-    <span
-      aria-hidden="true"
-      className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-white/40 border-t-white"
-    />
   )
 }
 

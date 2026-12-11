@@ -44,8 +44,8 @@ test.describe('Plaid OAuth return', () => {
 
     // 1. New link from Add account → bank redirect → back, accounts imported.
     await page.goto('/accounts/add')
-    await page.getByRole('button', { name: 'Connect a bank' }).click()
-    await expect.poll(() => calls).toEqual(['link-token:new:transactions', 'exchange', 'sync:item-oauth'])
+    await chooseInstitution(page, 'Platypus OAuth Bank')
+    await expect.poll(() => calls).toEqual(['link-token:new:ins_bank', 'exchange', 'sync:item-oauth'])
     await page.waitForURL(/\/accounts$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
@@ -110,33 +110,48 @@ test.describe('Plaid OAuth return', () => {
     await expectNoOverflow(page)
     await shot(page, testInfo, 'return-exchange-failed')
   })
-  test('a brokerage requests Investments and refreshes the linked institution', async ({ page }, testInfo) => {
+  test('the same search connects a brokerage or a bank with holdings', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `broker-oauth-${testInfo.project.name}` })
     const calls = await stubPlaid(page)
     await signIn(page, user.email, user.password)
 
-    await page.goto('/accounts/add')
-    await expectNoOverflow(page)
-    await page.getByRole('button', { name: 'Connect a brokerage' }).click()
-    await expect.poll(() => calls).toEqual([
-      'link-token:new:investments', 'exchange', 'sync:item-oauth',
-    ])
-    await page.waitForURL(/\/accounts$/)
+    for (const [name, id] of [['Retirement Plan', 'ins_broker'], ['Mixed Bank', 'ins_mixed']]) {
+      calls.length = 0
+      await page.goto('/accounts/add')
+      await chooseInstitution(page, name)
+      await expect.poll(() => calls).toEqual([`link-token:new:${id}`, 'exchange', 'sync:item-oauth'])
+      await page.waitForURL(/\/accounts$/)
+    }
   })
 
 })
 
+async function chooseInstitution(page: Page, name: string) {
+  await page.getByRole('button', { name: 'Connect an institution' }).click()
+  await page.getByRole('searchbox', { name: 'Institution name' }).fill(name)
+  await page.getByRole('button', { name: 'Search', exact: true }).click()
+  await expect(page.getByRole('button', { name: new RegExp(name) })).toBeVisible()
+  await expectNoOverflow(page)
+  await page.getByRole('button', { name: new RegExp(name) }).click()
+}
+
 async function stubPlaid(page: Page) {
   const calls: string[] = []
-  let product = 'transactions'
   await page.route('https://cdn.plaid.com/link/v2/stable/link-initialize.js', (r) =>
     r.fulfill({ status: 200, contentType: 'application/javascript', body: STUB_PLAID }),
   )
+  await page.route('**/api/v1/plaid/institutions/search', (r) => {
+    const { query } = r.request().postDataJSON()
+    return r.fulfill({ json: { data: [
+      { id: 'ins_bank', name: 'Platypus OAuth Bank', products: ['transactions'] },
+      { id: 'ins_broker', name: 'Retirement Plan', products: ['investments'] },
+      { id: 'ins_mixed', name: 'Mixed Bank', products: ['transactions', 'investments'] },
+    ].filter(({ name }) => name === query) } })
+  })
   await page.route('**/api/v1/plaid/link/token', async (r) => {
-    const body: { plaid_item_id?: string; product?: string } | null = r.request().postDataJSON()
-    if (body?.product) product = body.product
-    calls.push(body?.plaid_item_id ? `link-token:update:${body.plaid_item_id}` : `link-token:new:${product}`)
+    const body: { plaid_item_id?: string; institution_id?: string } = r.request().postDataJSON()
+    calls.push(body.plaid_item_id ? `link-token:update:${body.plaid_item_id}` : `link-token:new:${body.institution_id}`)
     await r.fulfill({ json: { data: { link_token: 'link-stub-1', expiration: inOneHour() } } })
   })
   await page.route('**/api/v1/plaid/link/exchange', async (r) => {
