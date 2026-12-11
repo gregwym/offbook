@@ -62,8 +62,9 @@ func (h *PlaidHandler) SearchInstitutions(c *gin.Context) {
 }
 
 type createLinkTokenRequest struct {
-	PlaidItemID   string `json:"plaid_item_id"`
-	InstitutionID string `json:"institution_id"`
+	PlaidItemID         string `json:"plaid_item_id"`
+	InstitutionID       string `json:"institution_id"`
+	AddCardTransactions bool   `json:"add_card_transactions"`
 }
 
 func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
@@ -75,7 +76,7 @@ func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 		return
 	}
 	institutionID := strings.TrimSpace(req.InstitutionID)
-	if (req.PlaidItemID == "") == (institutionID == "") {
+	if (req.PlaidItemID == "") == (institutionID == "") || (req.AddCardTransactions && req.PlaidItemID == "") {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Select an institution for a new connection or an existing connection to update.", "code": "INVALID_REQUEST"})
 		return
 	}
@@ -85,7 +86,7 @@ func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 		err error
 	)
 	if req.PlaidItemID != "" {
-		tok, err = h.svc.CreateUpdateLinkToken(c.Request.Context(), userID, req.PlaidItemID)
+		tok, err = h.svc.CreateUpdateLinkToken(c.Request.Context(), userID, req.PlaidItemID, req.AddCardTransactions)
 	} else {
 		tok, err = h.svc.CreateLinkToken(c.Request.Context(), userID, institutionID)
 	}
@@ -153,7 +154,8 @@ func (h *PlaidHandler) ExchangePublicToken(c *gin.Context) {
 
 func (h *PlaidHandler) SyncItem(c *gin.Context) {
 	userID := auth.MustUserID(c.Request.Context())
-	if err := h.svc.SyncItem(c.Request.Context(), userID, c.Param("item_id")); err != nil {
+	requireCardTransactions := c.Query("require_card_transactions") == "true"
+	if err := h.svc.SyncItem(c.Request.Context(), userID, c.Param("item_id"), requireCardTransactions); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -367,6 +369,16 @@ func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{
 			"error": err.Error(),
 			"code":  "PLAID_ITEM_NOT_FOUND",
+		})
+	case errors.Is(err, plaidsvc.ErrCardTransactionsNotApplicable):
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "This connection cannot request credit card transaction access.",
+			"code":  "PLAID_CARD_TRANSACTIONS_NOT_APPLICABLE",
+		})
+	case errors.Is(err, plaidsvc.ErrCardTransactionsConsentRequired):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error": "Plaid has not confirmed transaction access for this credit card. If you just granted access, try again shortly.",
+			"code":  "PLAID_CARD_TRANSACTIONS_CONSENT_REQUIRED",
 		})
 	case errors.Is(err, plaidsvc.ErrSyncErrorNotFound):
 		c.JSON(http.StatusNotFound, gin.H{

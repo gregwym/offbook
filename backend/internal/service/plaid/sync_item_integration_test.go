@@ -84,7 +84,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.SyncItem(ctx, userID, "review"); err == nil {
+	if err := svc.SyncItem(ctx, userID, "review", false); err == nil {
 		t.Fatal("unknown portfolio total and $2,100 available without holdings reported success")
 	}
 	item, err := items.GetByPlaidItemID(ctx, userID, "review")
@@ -111,13 +111,13 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		{"current": 0, "available": 2100, "iso_currency_code": "USD"},
 	} {
 		balances.Store(reported)
-		if err := svc.SyncItem(ctx, userID, "review"); err == nil {
+		if err := svc.SyncItem(ctx, userID, "review", false); err == nil {
 			t.Fatalf("empty holdings accepted with balances %v", reported)
 		}
 	}
 
 	balances.Store(map[string]any{"current": 0, "iso_currency_code": "USD"})
-	if err := svc.SyncItem(ctx, userID, "review"); err != nil {
+	if err := svc.SyncItem(ctx, userID, "review", false); err != nil {
 		t.Fatal(err)
 	}
 	view, err = acctSvc.GetResponse(ctx, userID, local.ID)
@@ -144,7 +144,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 
 	accountsFail.Store(false)
 	loginRequired.Store(true)
-	if err := svc.SyncItem(ctx, userID, "review"); err == nil {
+	if err := svc.SyncItem(ctx, userID, "review", false); err == nil {
 		t.Fatal("expected failed combined sync")
 	}
 	item, err = items.GetByPlaidItemID(ctx, userID, "review")

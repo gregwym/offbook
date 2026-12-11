@@ -107,6 +107,49 @@ describe('PlaidOAuthReturnPage', () => {
     expect(synced).toEqual(['item'])
   })
 
+  it('finishes card permission on the original connection after the bank redirects', async () => {
+    const calls: string[] = []
+    server.use(
+      http.post(`${API}/plaid/link/exchange`, () => {
+        calls.push('exchange')
+        return HttpResponse.json({ data: { item_id: 'new-item' } })
+      }),
+      http.post(`${API}/plaid/items/original-card-item/sync`, ({ request }) => {
+        calls.push(new URL(request.url).searchParams.get('require_card_transactions') ?? '')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    savePendingLink({
+      mode: 'update', linkToken: 'link-card-update', expiration: future(),
+      itemId: 'original-card-item', addCardTransactions: true,
+    })
+
+    renderReturn()
+
+    expect(await screen.findByText('Settings landing')).toBeInTheDocument()
+    expect(calls).toEqual(['true'])
+    expect(loadPendingLink()).toBeNull()
+  })
+
+  it('leaves the existing connection alone when card permission is cancelled', async () => {
+    let attemptedSync = false
+    server.use(http.post(`${API}/plaid/items/original-card-item/sync`, () => {
+      attemptedSync = true
+      return new HttpResponse(null, { status: 204 })
+    }))
+    savePendingLink({
+      mode: 'update', linkToken: 'link-card-update', expiration: future(),
+      itemId: 'original-card-item', addCardTransactions: true,
+    })
+    link.behavior = { kind: 'exit', error: null }
+
+    renderReturn()
+
+    expect(await screen.findByRole('link', { name: 'Back to Settings' })).toBeInTheDocument()
+    expect(attemptedSync).toBe(false)
+    expect(loadPendingLink()).toBeNull()
+  })
+
   it('shows a retry path when no stored link session exists', async () => {
     renderReturn()
 

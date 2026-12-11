@@ -229,7 +229,7 @@ func TestService_NotConfigured(t *testing.T) {
 	if _, err := svc.ExchangePublicToken(context.Background(), 1, "p"); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("exchange: %v", err)
 	}
-	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
+	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x", false); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("update link token: %v", err)
 	}
 	if err := svc.ResetSandboxItemLogin(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
@@ -248,7 +248,7 @@ func TestService_NotConfigured_StillListsItems(t *testing.T) {
 	if _, err := svc.ListItems(context.Background(), 1); err != nil {
 		t.Errorf("list items: %v", err)
 	}
-	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
+	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x", false); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("update link token: %v", err)
 	}
 	if _, err := svc.SyncTransactions(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
@@ -274,7 +274,7 @@ func TestService_CreateUpdateLinkToken_HappyPath(t *testing.T) {
 		t.Fatalf("seed ExchangePublicToken: %v", err)
 	}
 
-	tok, err := svc.CreateUpdateLinkToken(context.Background(), 9, item.PlaidItemID)
+	tok, err := svc.CreateUpdateLinkToken(context.Background(), 9, item.PlaidItemID, false)
 	if err != nil {
 		t.Fatalf("CreateUpdateLinkToken: %v", err)
 	}
@@ -302,7 +302,7 @@ func TestService_CreateUpdateLinkToken_WrongOwner(t *testing.T) {
 		t.Fatalf("seed ExchangePublicToken: %v", err)
 	}
 
-	if _, err := svc.CreateUpdateLinkToken(context.Background(), 999, item.PlaidItemID); !errors.Is(err, plaidsvc.ErrItemNotFound) {
+	if _, err := svc.CreateUpdateLinkToken(context.Background(), 999, item.PlaidItemID, false); !errors.Is(err, plaidsvc.ErrItemNotFound) {
 		t.Fatalf("CreateUpdateLinkToken for wrong owner = %v, want ErrItemNotFound", err)
 	}
 }

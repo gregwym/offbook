@@ -1,16 +1,28 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { SettingsPage } from './SettingsPage'
+
+import { loadPendingLink } from '../lib/plaidOAuth'
+
+const plaid = vi.hoisted((): { open: ReturnType<typeof vi.fn>; onSuccess?: () => void } => ({ open: vi.fn() }))
+vi.mock('react-plaid-link', () => ({
+  usePlaidLink: (options: { token: string | null; onSuccess: () => void }) => {
+    plaid.onSuccess = options.onSuccess
+    return { open: plaid.open, ready: !!options.token }
+  },
+}))
 
 const API = '/api/v1'
 
 describe('SettingsPage smoke', () => {
   beforeEach(() => {
     resetStores()
+    window.sessionStorage.clear()
+    plaid.open.mockClear()
   })
 
   it('renders AI, price, and linked-institution sections without a stuck loading state or error banner', async () => {
@@ -81,6 +93,40 @@ describe('SettingsPage smoke', () => {
       'Couldn’t start the reconnect: Plaid is not configured on this instance.',
     )
     expect(screen.getByRole('button', { name: 'Reconnect Test Bank' })).toHaveTextContent('Reconnect')
+  })
+
+  it('requests card transactions through Link for the existing card only', async () => {
+    const calls: unknown[] = []
+    const connection = { user_id: 1, status: 'active', last_sync_status: 'ok' }
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({
+        data: [
+          { ...connection, id: 1, plaid_item_id: 'card-item', institution_name: 'Test Card', can_request_card_transactions: true },
+          { ...connection, id: 2, plaid_item_id: 'broker-item', institution_name: 'Test Brokerage' },
+        ],
+        total: 2,
+      })),
+      http.post(`${API}/plaid/link/token`, async ({ request }) => {
+        calls.push(await request.json())
+        return HttpResponse.json({ data: {
+          link_token: 'link-card-test',
+          expiration: new Date(Date.now() + 60_000).toISOString(),
+        } })
+      }),
+      http.post(`${API}/plaid/items/card-item/sync`, ({ request }) => {
+        calls.push(new URL(request.url).searchParams.get('require_card_transactions'))
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Add card transactions for Test Card' }))
+    expect(screen.queryByRole('button', { name: /add card transactions for test brokerage/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sync Test Brokerage' })).toBeInTheDocument()
+    await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
+    expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item', addCardTransactions: true })
+    act(() => plaid.onSuccess?.())
+    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item', add_card_transactions: true }, 'true']))
   })
 
   // #366: the AI categorization opt-in persists via PATCH /me/settings, same

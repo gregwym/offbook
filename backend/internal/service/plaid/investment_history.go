@@ -132,13 +132,6 @@ type investmentTransactionKey struct {
 	plaidID   string
 }
 
-type investmentPositionKey struct{ accountID, assetID int64 }
-
-type investmentChange struct {
-	date   time.Time
-	amount decimal.Decimal
-}
-
 func applyInvestmentHistory(
 	ctx context.Context, tx *gorm.DB, userID int64, accounts map[string]model.Account,
 	complete map[string]completePortfolio, fetched InvestmentTransactionsResult, start, end time.Time,
@@ -190,10 +183,10 @@ func applyInvestmentHistory(
 		}
 	}
 
-	changes := make(map[investmentPositionKey][]investmentChange)
+	changes := make(map[observedPositionKey][]balanceMovement)
 	recordChange := func(row model.Transaction, amount decimal.Decimal) {
-		key := investmentPositionKey{row.AccountID, row.AssetID}
-		changes[key] = append(changes[key], investmentChange{row.TransactionDate, amount})
+		key := observedPositionKey{row.AccountID, row.AssetID}
+		changes[key] = append(changes[key], balanceMovement{row.TransactionDate, amount})
 	}
 	quotes := make(map[int64]int64, len(accounts))
 	for _, account := range accounts {
@@ -308,7 +301,10 @@ func applyInvestmentHistory(
 		}
 	}
 	for key, movements := range changes {
-		if err := rebaseInvestmentPosition(ctx, tx, userID, key, movements); err != nil {
+		if err := rebasePlaidBalance(ctx, tx, userID, key, movements); err != nil {
+			return result, err
+		}
+		if err := refreshInvestmentPosition(ctx, tx, txRepo, userID, key); err != nil {
 			return result, err
 		}
 	}
@@ -327,7 +323,7 @@ func applyInvestmentHistory(
 				(position.AssetID == account.PrimaryQuoteAssetID && !portfolio.empty) {
 				continue
 			}
-			key := investmentPositionKey{account.ID, position.AssetID}
+			key := observedPositionKey{account.ID, position.AssetID}
 			if err := reconcileAbsentInvestmentPosition(ctx, tx, userID, key, portfolio.asOf); err != nil {
 				return result, err
 			}

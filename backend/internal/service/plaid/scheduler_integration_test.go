@@ -419,7 +419,7 @@ func (f *schedulerFakeClient) SearchInstitutions(context.Context, string) ([]pla
 func (f *schedulerFakeClient) CreateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
-func (f *schedulerFakeClient) CreateUpdateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {
+func (f *schedulerFakeClient) CreateUpdateLinkToken(context.Context, int64, string, bool) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
 func (f *schedulerFakeClient) ExchangePublicToken(context.Context, string) (plaidsvc.Item, error) {
@@ -435,7 +435,7 @@ func (f *schedulerFakeClient) FetchAccounts(_ context.Context, accessToken strin
 	}
 	return res, nil
 }
-func (f *schedulerFakeClient) SyncTransactions(context.Context, string, string) (plaidsvc.SyncTransactionsPage, error) {
+func (f *schedulerFakeClient) SyncTransactions(context.Context, string, string, int) (plaidsvc.SyncTransactionsPage, error) {
 	f.transactionsCalls++
 	return plaidsvc.SyncTransactionsPage{}, f.transactionsErr
 }
@@ -594,7 +594,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	holdings.Holdings[1].Quantity = decimal.NewFromInt(9)
 	client.holdings[accessToken] = holdings
 
-	err = svc.SyncItem(context.Background(), userID, plaidItemID)
+	err = svc.SyncItem(context.Background(), userID, plaidItemID, false)
 	updatedItem, getErr := itemRepo.GetByPlaidItemID(context.Background(), userID, plaidItemID)
 	if err == nil || getErr != nil || updatedItem.LastSyncStatus != "error" {
 		t.Fatalf("combined sync should report transaction failure: %v", err)

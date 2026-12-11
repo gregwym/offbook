@@ -10,6 +10,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -19,6 +20,9 @@ var (
 	// ErrSyncErrorNotFound is returned for missing or already-resolved DLQ
 	// rows. Handlers map to 404.
 	ErrSyncErrorNotFound = errors.New("plaid sync error not found")
+
+	ErrCardTransactionsNotApplicable   = errors.New("connection cannot request credit card transaction access")
+	ErrCardTransactionsConsentRequired = errors.New("plaid has not confirmed credit card transaction access")
 
 	// ErrSyncErrorReplay is returned when the raw_payload can't be replayed
 	// (e.g., its account_id no longer maps to a local account). Handlers
@@ -32,7 +36,8 @@ var (
 // fanning out N+1 follow-up calls.
 type PlaidItemSummary struct {
 	model.PlaidItem
-	UnresolvedSyncErrors int64 `json:"unresolved_sync_errors"`
+	UnresolvedSyncErrors       int64 `json:"unresolved_sync_errors"`
+	CanRequestCardTransactions bool  `json:"can_request_card_transactions"`
 }
 
 // ListItemsWithSyncErrors returns every linked item for the user along
@@ -62,12 +67,35 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 		}
 	}
 	for _, it := range items {
+		canRequest, err := s.canRequestCardTransactions(ctx, it)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, PlaidItemSummary{
-			PlaidItem:            it,
-			UnresolvedSyncErrors: counts[it.ID],
+			PlaidItem:                  it,
+			UnresolvedSyncErrors:       counts[it.ID],
+			CanRequestCardTransactions: canRequest,
 		})
 	}
 	return out, nil
+}
+
+// The cursor is evidence the normal Transactions path has already run.
+// This hint controls the Settings action; Plaid verifies consent separately.
+func (s *Service) canRequestCardTransactions(ctx context.Context, item model.PlaidItem) (bool, error) {
+	if s.acctRepo == nil || (item.Cursor != nil && *item.Cursor != "") {
+		return false, nil
+	}
+	accounts, err := s.acctRepo.ListByPlaidItemID(logging.WithPrivateLogs(ctx), item.UserID, item.PlaidItemID)
+	if err != nil {
+		return false, fmt.Errorf("plaid: check linked card: %w", err)
+	}
+	for _, account := range accounts {
+		if account.IsActive && account.AccountType == "credit_card" {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 // ListSyncErrors returns DLQ rows for the given item. unresolvedOnly = true
