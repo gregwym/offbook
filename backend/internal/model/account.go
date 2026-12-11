@@ -25,6 +25,7 @@ type Account struct {
 	LastFour            *string        `json:"last_four,omitempty"`
 	PlaidAccountID      *string        `gorm:"column:plaid_account_id" json:"plaid_account_id,omitempty"`
 	PlaidItemID         *string        `gorm:"column:plaid_item_id" json:"plaid_item_id,omitempty"`
+	PlaidPersistentID   *string        `gorm:"column:plaid_persistent_id" json:"-"`
 	IsActive            bool           `gorm:"not null;default:true" json:"is_active"`
 	CreatedAt           time.Time      `json:"created_at"`
 	UpdatedAt           time.Time      `json:"updated_at"`

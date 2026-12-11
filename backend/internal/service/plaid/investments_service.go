@@ -109,9 +109,6 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 			delete(missing, h.PlaidAccountID)
 		}
 	}
-	if len(missing) != 0 {
-		return HoldingsReconcileResult{}, errors.New("investment holdings missing for a reported balance; retry sync in Linked institutions")
-	}
 	result = HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	accountIDCache := map[string]accountRef{}
 	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
@@ -122,6 +119,18 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
 			return err
 		}
+		if _, err := repository.NewPlaidItemRepository(tx).GetByID(ctx, userID, item.ID); err != nil {
+			return err
+		}
+		state, err := loadItemHistory(tx, userID, item.ID)
+		if err != nil {
+			return err
+		}
+		for id := range missing {
+			if !state.accounts[id].Retired {
+				return errors.New("investment holdings missing for a reported balance; retry sync in Linked institutions")
+			}
+		}
 		acctRepo := repository.NewAccountRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
 		priceRepo := repository.NewPriceRepository(tx)
@@ -130,7 +139,10 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		assets := repository.NewAssetRepository(tx)
 
 		for _, h := range snapshot.Holdings {
-			ref, err := resolveAccount(ctx, acctRepo, userID, h.PlaidAccountID, accountIDCache)
+			if state.accounts[h.PlaidAccountID].Retired {
+				continue
+			}
+			ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, h.PlaidAccountID, accountIDCache)
 			if err != nil {
 				// No local account — caller should have run sync-accounts.
 				return fmt.Errorf("plaid: holdings: %w", err)

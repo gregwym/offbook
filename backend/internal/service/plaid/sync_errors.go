@@ -36,6 +36,7 @@ type PlaidItemSummary struct {
 	model.PlaidItem
 	UnresolvedSyncErrors int64         `json:"unresolved_sync_errors"`
 	ReauthorizeFor       []LinkProduct `json:"reauthorize_for,omitempty"`
+	NeedsRelinkReview    bool          `json:"needs_relink_review,omitempty"`
 }
 
 // ListItemsWithSyncErrors returns every linked item for the user along
@@ -79,6 +80,7 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			PlaidItem:            it,
 			UnresolvedSyncErrors: counts[it.ID],
 			ReauthorizeFor:       canRequest,
+			NeedsRelinkReview:    it.LastSyncError != nil && strings.Contains(*it.LastSyncError, ErrRelinkReview.Error()),
 		})
 	}
 	return out, nil
@@ -195,6 +197,18 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
 			return err
 		}
+		item, err := repository.NewPlaidItemRepository(tx).GetByID(ctx, userID, row.PlaidItemID)
+		if err != nil {
+			return err
+		}
+		state, err := loadItemHistory(tx, userID, item.ID)
+		if err != nil {
+			return err
+		}
+		link := state.accounts[pt.PlaidAccountID]
+		if link.Retired || (link.RelinkedAt != nil && !link.HistoryVerified) {
+			return ErrRelinkReview
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 		acctRepo := repository.NewAccountRepository(tx)
 		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)
@@ -206,7 +220,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			return fmt.Errorf("plaid: retry lookup soft-deleted: %w", err)
 		}
 		if len(soft) > 0 {
-			ref, err := resolveAccount(ctx, acctRepo, userID, pt.PlaidAccountID, cache)
+			ref, err := resolveAccount(ctx, acctRepo, userID, item.PlaidItemID, pt.PlaidAccountID, cache)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
@@ -219,7 +233,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
 		} else {
-			ref, err := resolveAccount(ctx, acctRepo, userID, pt.PlaidAccountID, cache)
+			ref, err := resolveAccount(ctx, acctRepo, userID, item.PlaidItemID, pt.PlaidAccountID, cache)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}

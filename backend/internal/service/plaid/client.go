@@ -241,6 +241,7 @@ func toLinkProducts(products []plaid.Products) []LinkProduct {
 // discovery flow needs. Holder names land here (from /identity/get) and
 // are routed into pii_store — never persisted on the accounts row.
 type DiscoveredAccount struct {
+	PersistentID   string
 	PlaidAccountID string
 	Name           string  // official_name preferred, then name — never a holder
 	Mask           *string // last 4 (Plaid `mask`)
@@ -590,6 +591,7 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 			currency = "USD"
 		}
 		out.Accounts = append(out.Accounts, DiscoveredAccount{
+			PersistentID:   a.GetPersistentAccountId(),
 			PlaidAccountID: a.GetAccountId(),
 			Name:           name,
 			Mask:           mask,

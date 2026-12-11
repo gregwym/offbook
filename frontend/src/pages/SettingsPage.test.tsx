@@ -30,6 +30,44 @@ describe('SettingsPage smoke', () => {
     await expectHealthySmoke()
   })
 
+  it('reviews a relink from Linked Institutions and syncs the original connection choice', async () => {
+    let confirmed = false
+    let synced = false
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({
+        data: [{
+          id: 1, user_id: 1, plaid_item_id: 'relink-bank', institution_name: 'Test Bank',
+          status: 'active', last_sync_status: synced ? 'ok' : 'error', needs_relink_review: !synced,
+        }],
+        total: 1,
+      })),
+      http.get(`${API}/plaid/items/relink-bank/relink`, () => HttpResponse.json({
+        data: confirmed ? null : {
+          kind: 'account',
+          account: { id: 11, name: 'Incoming checking', mask: '1234', account_type: 'checking', currency: 'USD' },
+          accounts: [{ id: 2, name: 'Original checking', last_four: '1234' }],
+        },
+      })),
+      http.post(`${API}/plaid/items/relink-bank/relink`, async ({ request }) => {
+        expect(await request.json()).toEqual({ kind: 'account', review_id: 11, match_id: 2 })
+        confirmed = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+      http.post(`${API}/plaid/items/relink-bank/sync`, () => {
+        synced = true
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Review connection for Test Bank' }))
+    expect(await screen.findByRole('dialog', { name: 'Review Plaid connection' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
+    fireEvent.change(await screen.findByLabelText('Which existing account matches?'), { target: { value: '2' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    expect(synced).toBe(true)
+  })
+
   // #364: a plaid_item stuck in reauth_required is an expected, actionable
   // state — not a page error — so it must render a "Reauthorize" CTA without
   // tripping the shared error-banner smoke check.

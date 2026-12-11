@@ -10,7 +10,8 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useNavigate } from 'react-router-dom'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { Landmark } from 'lucide-react'
-import { exchangePublicToken, syncItem } from '../api/plaid'
+import { RECONNECT_PATH } from '../lib/plaidReconnect'
+import { exchangePublicToken, needsPlaidRelinkReview, syncItem } from '../api/plaid'
 import {
   clearPendingLink,
   isLinkTokenExpired,
@@ -68,6 +69,11 @@ export function PlaidOAuthReturnPage() {
         setStep('done')
         navigate(mode === 'update' ? '/settings' : '/accounts', { replace: true })
       } catch (e) {
+        if (needsPlaidRelinkReview(e)) {
+          clearPendingLink()
+          navigate(RECONNECT_PATH, { replace: true })
+          return
+        }
         setError(errMsg(e))
         setStep('failed')
       }
