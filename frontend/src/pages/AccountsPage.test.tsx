@@ -226,7 +226,7 @@ describe('AccountsPage smoke', () => {
     expect(screen.getByLabelText('Credit cards total')).toHaveTextContent('-20.00 EUR')
   })
 
-  it('links cash and cards to transactions, portfolios to holdings, and keeps Delete behind Edit', async () => {
+  it('links cash, cards and portfolios to account transactions and keeps Delete behind Edit', async () => {
     server.use(
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({
@@ -241,8 +241,8 @@ describe('AccountsPage smoke', () => {
     )
     renderPage(<AccountsPage />)
     const link = await screen.findByRole('link', { name: 'QAM Card' })
-    expect(link).toHaveAttribute('href', '/transactions?account_id=3')
-    expect(screen.getByRole('link', { name: 'Everyday' })).toHaveAttribute('href', '/transactions?account_id=1')
+    expect(link).toHaveAttribute('href', '/accounts/3')
+    expect(screen.getByRole('link', { name: 'Everyday' })).toHaveAttribute('href', '/accounts/1')
     expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/4')
     expect(screen.getByRole('link', { name: 'Wallet' })).toHaveAttribute('href', '/accounts/5')
 

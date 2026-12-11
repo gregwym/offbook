@@ -106,7 +106,7 @@ type Transaction struct {
 	Account      *Account     `gorm:"foreignKey:AccountID" json:"-"`
 	Asset        *Asset       `gorm:"foreignKey:AssetID" json:"-"`
 	Category     *Category    `gorm:"foreignKey:CategoryID" json:"-"`
-	TransferPair *Transaction `gorm:"foreignKey:TransferPairID" json:"-"`
+	TransferPair *Transaction `gorm:"foreignKey:TransferPairID" json:"trade_partner,omitempty"`
 }
 
 // Who soft-deleted a transaction (#696).

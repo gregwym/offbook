@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { ArrowRightLeft, Check, CheckCheck, ChevronDown, ChevronRight, Eye, EyeOff, Pencil, Plus, Scissors, SlidersHorizontal, Sparkles, Tag, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
+import { useStore } from 'zustand'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { DateDisplay } from '../components/DateDisplay'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
@@ -17,7 +18,7 @@ import { useAccountsStore } from '../store/accountsStore'
 import { useAssetsStore } from '../store/assetsStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
-import { useTransactionsStore } from '../store/transactionsStore'
+import { createTransactionsStore, useTransactionsStore } from '../store/transactionsStore'
 import { useDebounce } from '../hooks/useDebounce'
 import { accountTypeLabel, type Account } from '../types/account'
 import type { Asset } from '../types/asset'
@@ -34,13 +35,20 @@ import { RowActionsMenu, type RowAction } from '../components/RowActionsMenu'
 import { txDisplayName, txSecondaryDescription } from '../lib/txName'
 import { NEW_CATEGORY, NewCategoryDialog, NewCategoryOption } from '../components/NewCategoryDialog'
 
-export function TransactionsPage() {
+type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
+
+export function TransactionsPage({ scope }: { scope?: Scope }) {
+  const [store] = useState(() => scope
+    ? createTransactionsStore({ account_id: scope.account.id, asset_id: scope.assetId })
+    : useTransactionsStore)
   const {
     transactions, total, spendTotal, loading, error,
     filter, page, pageSize, reviewPending,
     fetch, setFilter, setPage, create, setCategory, update, remove, markReviewed, bulkEdit, undoBulkEdit,
-  } = useTransactionsStore()
-  const { accounts, fetch: fetchAccounts } = useAccountsStore()
+  } = useStore(store)
+  const { accounts: allAccounts, fetch: fetchAccounts } = useAccountsStore()
+  const scopedAccount = scope?.account
+  const accounts = useMemo(() => scopedAccount ? [scopedAccount] : allAccounts, [allAccounts, scopedAccount])
   const { assets, fetch: fetchAssets } = useAssetsStore()
   const { categories: savedCategories, fetch: fetchCategories } = useCategoriesStore()
   const categories = useMemo(() => {
@@ -73,14 +81,15 @@ export function TransactionsPage() {
   // A spending drill-down link (#571) carries its category and dates in the
   // URL; those win over whatever filter the store remembers.
   const [urlParams, setUrlParams] = useSearchParams()
-  const drillIn = urlParams.get('spending') === '1'
+  const drillIn = !scope && urlParams.get('spending') === '1'
   // The account filter lives in the URL (?account_id=N, #657) so an account
   // link from Accounts, a reload or a shared link all land on that account.
   // Without one, the store's remembered account is restored into the URL.
   const urlAccount = urlParams.get('account_id') ?? ''
-  const accountID = /^\d+$/.test(urlAccount) ? urlAccount : ''
+  const accountID = !scope && /^\d+$/.test(urlAccount) ? urlAccount : ''
   const setAccountID = useCallback(
     (next: string) => {
+      if (scopedAccount) return
       setUrlParams(
         (prev) => {
           if ((prev.get('account_id') ?? '') === next) return prev
@@ -92,10 +101,10 @@ export function TransactionsPage() {
         { replace: true },
       )
     },
-    [setUrlParams],
+    [scopedAccount, setUrlParams],
   )
   useEffect(() => {
-    if (!drillIn && !urlParams.has('account_id') && filter.account_id != null) {
+    if (!scope && !drillIn && !urlParams.has('account_id') && filter.account_id != null) {
       setAccountID(String(filter.account_id))
     }
     // Mount only: restore once, then the URL is the source of truth.
@@ -133,7 +142,7 @@ export function TransactionsPage() {
   const filteredAccount = accountID ? accounts.find((a) => String(a.id) === accountID) ?? null : null
   // One account filtered (#675): every row is that account, so the table
   // drops the Account column and the phone meta line drops its suffix.
-  const showAccount = !accountID
+  const showAccount = !scope && !accountID
   const filtersActive = Boolean(accountID || categoryID || from || to || searchInput || tag)
   // Below md only Search is shown up front; Account/Category/From/To sit
   // behind a "Filters" toggle so the list isn't pushed below the fold (#518).
@@ -196,7 +205,7 @@ export function TransactionsPage() {
   // figures count, and the banner shows their total — the number the user
   // clicked on Insights or Budgets. Category and dates stay in the URL so a
   // reload or shared link keeps the same view.
-  const spending = searchParams.get('spending') === '1'
+  const spending = !scope && searchParams.get('spending') === '1'
   const merchant = spending ? searchParams.get('merchant') ?? '' : ''
   useEffect(() => {
     if (!spending) return
@@ -264,11 +273,12 @@ export function TransactionsPage() {
   // checks against the live key, so the user never sees a stale banner.
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
 
-  const refreshTransferCandidates = () => {
+  const refreshTransferCandidates = useCallback(() => {
+    if (scopedAccount) return
     void listTransferCandidates()
       .then((r) => setTransferCandidates(r.items))
       .catch(() => { /* swallow — the banner/modal just won't surface */ })
-  }
+  }, [scopedAccount])
 
   const refreshTags = useCallback(() => {
     void listTransactionTags()
@@ -278,13 +288,12 @@ export function TransactionsPage() {
 
   useEffect(() => {
     refreshTags()
-    void fetchAccounts()
+    if (!scopedAccount) void fetchAccounts()
     void fetchAssets()
     void fetchCategories()
     void fetchRules()
-    void fetch()
     refreshTransferCandidates()
-  }, [fetch, fetchAccounts, fetchAssets, fetchCategories, fetchRules, refreshTags])
+  }, [fetchAccounts, fetchAssets, fetchCategories, fetchRules, refreshTags, refreshTransferCandidates, scopedAccount])
 
   // Same priority heuristic as RulesPage — new rules outrank existing ones
   // by default so the "create from this txn" shortcut wins immediately on
@@ -552,12 +561,14 @@ export function TransactionsPage() {
     <div>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Transactions</h1>
+          {scope
+            ? <h2 className="font-semibold text-gray-900">Transactions</h2>
+            : <h1 className="text-2xl font-semibold text-gray-900">Transactions</h1>}
           <p className="mt-1 text-sm text-gray-500">
             {needsReview ? `${total} to review` : `${total} total`}
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        {scope?.assetId === undefined && <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setImporting(true)}
@@ -572,7 +583,12 @@ export function TransactionsPage() {
           >
             <Plus size={16} /> Add transaction
           </button>
-        </div>
+          {scopedAccount && canUpdateBalance(scopedAccount) && (
+            <button type="button" onClick={() => setBalancing(scopedAccount)} className="min-h-10 text-sm font-medium text-indigo-700">
+              Update balance
+            </button>
+          )}
+        </div>}
       </div>
 
       {filteredAccount && (
@@ -584,7 +600,9 @@ export function TransactionsPage() {
       )}
 
       {error && (
-        <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+        <div role="alert" className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {error}{scope && <> <button type="button" className="min-h-10 font-medium underline" onClick={() => { void fetch() }}>Try again</button></>}
+        </div>
       )}
 
       {spending && (
@@ -741,12 +759,12 @@ export function TransactionsPage() {
       )}
 
       <div id="transaction-filters" className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4 xl:grid-cols-7">
-        <Field label="Account" className={moreFilterClass}>
+        {!scope && <Field label="Account" className={moreFilterClass}>
           <select className={inputClass} value={accountID} onChange={(e) => setAccountID(e.target.value)}>
             <option value="">All</option>
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
-        </Field>
+        </Field>}
         <Field label="Category" className={moreFilterClass}>
           <select className={inputClass} value={categoryID} onChange={(e) => setCategoryID(e.target.value)}>
             <option value="">All</option>
@@ -765,7 +783,7 @@ export function TransactionsPage() {
             <option value="">All</option>
             {/* Keep a tag picked from a row chip selectable even before the list loads. */}
             {tag !== '' && !tagOptions.some((o) => o.name === tag) && <option value={tag}>{tag}</option>}
-            {tagOptions.map((o) => <option key={o.name} value={o.name}>{o.name} ({o.count})</option>)}
+            {tagOptions.map((o) => <option key={o.name} value={o.name}>{scope ? o.name : `${o.name} (${o.count})`}</option>)}
           </select>
         </Field>
         {/* #702: two columns so the placeholder isn't clipped on desktop. */}
@@ -893,7 +911,7 @@ export function TransactionsPage() {
                 </td>
               </tr>
             )}
-            {!loading && transactions.length === 0 && needsReview && reviewPending === 0 && total === 0 && (
+            {!loading && !error && transactions.length === 0 && needsReview && reviewPending === 0 && total === 0 && (
               <tr>
                 <td colSpan={8} className="px-4 py-10 text-center">
                   <div className="text-base font-medium text-gray-900">You’re all caught up</div>
@@ -905,12 +923,12 @@ export function TransactionsPage() {
                     onClick={() => setNeedsReview(false)}
                     className="mt-3 min-h-9 rounded-md border border-gray-300 px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
                   >
-                    View all transactions
+                    {scope ? 'View transactions' : 'View all transactions'}
                   </button>
                 </td>
               </tr>
             )}
-            {!loading && transactions.length === 0 && !needsReview && total === 0 && (
+            {!loading && !error && transactions.length === 0 && !needsReview && total === 0 && (
               <tr>
                 <td colSpan={8} className="px-4 py-8 text-center">
                   {filtersActive ? (
@@ -924,6 +942,8 @@ export function TransactionsPage() {
                         Clear filters
                       </button>
                     </>
+                  ) : scope ? (
+                    <div className="text-gray-700">No transactions for this {scope.assetId === undefined ? 'account' : 'asset'} yet.</div>
                   ) : (
                     <>
                       <div className="text-gray-700">No transactions yet.</div>
@@ -944,7 +964,7 @@ export function TransactionsPage() {
             {transactions.map((t) => {
               if (partnerSkip.has(t.id)) return null
               const partnerID = t.transfer_pair_id ?? null
-              const partner = partnerID != null ? transactionByID.get(partnerID) : undefined
+              const partner = t.trade_partner ?? (partnerID != null ? transactionByID.get(partnerID) : undefined)
               const account = t.account_id ? accountByID.get(t.account_id) : undefined
               if (partner && partner.account_id === t.account_id) {
                 // Both legs visible AND same account → collapse into a
@@ -959,7 +979,11 @@ export function TransactionsPage() {
                     assetByID={assetByID}
                     categories={categories}
                     categoryByID={categoryByID}
-                    onCategoryChange={(legID, catID) => { void setCategory(legID, catID) }}
+                    onCategoryChange={(legID, catID) => {
+                      void setCategory(legID, catID).then(() => {
+                        if (t.trade_partner) void fetch()
+                      }).catch(() => { /* store.error renders the failure */ })
+                    }}
                     onCreateRule={openRuleFromTxn}
                     onDelete={async (legID) => {
                       const leg = legID === t.id ? t : partner
@@ -1029,6 +1053,7 @@ export function TransactionsPage() {
           onSubmit={async (input) => {
             await create(input)
             setAdding(false)
+            scope?.refreshAccount()
             refreshTransferCandidates()
           }}
         />
@@ -1052,8 +1077,8 @@ export function TransactionsPage() {
           accounts={accounts}
           initialAccountID={filteredAccount?.id}
           onClose={() => setImporting(false)}
-          onImported={() => { void fetch(); refreshTransferCandidates() }}
-          onUndone={() => { void fetch(); refreshTransferCandidates() }}
+          onImported={() => { scope?.refreshAccount(); void fetch(); refreshTransferCandidates() }}
+          onUndone={() => { scope?.refreshAccount(); void fetch(); refreshTransferCandidates() }}
         />
       )}
 
@@ -1061,7 +1086,11 @@ export function TransactionsPage() {
         <UpdateBalanceModal
           account={balancing}
           onClose={() => setBalancing(null)}
-          onUpdated={() => { void fetchAccounts(); void fetch() }}
+          onUpdated={() => {
+            if (scope) scope.refreshAccount()
+            else void fetchAccounts()
+            void fetch()
+          }}
         />
       )}
 
@@ -1090,6 +1119,7 @@ export function TransactionsPage() {
           onClose={() => setDeleting(null)}
           onDelete={async () => {
             await remove(deleting.id)
+            scope?.refreshAccount()
             refreshTransferCandidates()
             // Refresh the total and the Needs review count, not just the list.
             void fetch()

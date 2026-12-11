@@ -77,6 +77,7 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 // Query params:
 //
 //	account_id   — exact match (positive int64)
+//	asset_id     — exact ledger asset, requires account_id (positive int64)
 //	category_id  — exact match OR the literal "null" to find uncategorized rows
 //	from, to     — inclusive date range on transaction_date, YYYY-MM-DD or RFC3339
 //	search       — case-insensitive substring match on description + merchant_name
@@ -99,6 +100,14 @@ func (h *TransactionHandler) List(c *gin.Context) {
 			return
 		}
 		f.AccountID = &id
+	}
+	if c.Request.URL.Query().Has("asset_id") {
+		id, err := strconv.ParseInt(c.Query("asset_id"), 10, 64)
+		if err != nil || id <= 0 || f.AccountID == nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "asset_id must be a positive integer and requires account_id", "code": "INVALID_REQUEST"})
+			return
+		}
+		f.AssetID = &id
 	}
 	if v := c.Query("category_id"); v != "" {
 		if v == "null" {

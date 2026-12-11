@@ -1,9 +1,15 @@
 import type { Account } from '../types/account'
 
-// accountTransactionsHref opens Transactions filtered to one account (#657).
-// The account lives in the URL so a reload or shared link keeps the filter.
 export function accountTransactionsHref(id: number): string {
-  return `/transactions?account_id=${id}`
+  return `/accounts/${id}`
+}
+
+export function accountHoldingsHref(id: number): string {
+  return `${accountTransactionsHref(id)}/holdings`
+}
+
+export function assetTransactionsHref(accountID: number, assetID: number): string {
+  return `${accountHoldingsHref(accountID)}/${assetID}`
 }
 
 // isBrokerage mirrors backend service.brokerageAccountTypes — only these
