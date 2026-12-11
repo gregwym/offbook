@@ -64,6 +64,22 @@ test.describe('baseline route smoke', () => {
       expect(errors, 'console errors, uncaught exceptions, or API 4xx/5xx').toEqual([])
     })
   }
+
+  test('household ownership controls fit the page', async ({ page }) => {
+    if (page.viewportSize()!.width < 768) await page.setViewportSize({ width: 320, height: 720 })
+    await login(page)
+    await page.goto('/h/settings')
+    const ownership = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Ownership' }) })
+    const member = ownership.getByRole('combobox')
+    const transfer = ownership.getByRole('button', { name: 'Transfer', exact: true })
+    await expect(member).toBeVisible()
+    await expect(transfer).toBeDisabled()
+    await member.scrollIntoViewIfNeeded()
+    await expect(member).toBeInViewport({ ratio: 1 })
+    await transfer.scrollIntoViewIfNeeded()
+    await expect(transfer).toBeInViewport({ ratio: 1 })
+    await expectNoHorizontalOverflow(page)
+  })
 })
 
 function collectRuntimeErrors(page: Page) {
