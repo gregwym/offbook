@@ -39,6 +39,8 @@ type AccountResponse struct {
 	// which holding needs a price instead of only "partial" (#530). Always a
 	// non-nil slice: [] when the balance is complete.
 	UnpricedAssets []UnpricedAsset `json:"unpriced_assets"`
+	// Positions are included on the detail response for investment and crypto accounts.
+	Positions *[]AccountPosition `json:"positions,omitempty"`
 
 	// LastObservedAt/LastObservedSource surface the most recent
 	// account_balance_observations row (ADR-0017) across the account's
@@ -81,4 +83,13 @@ type UnpricedAsset struct {
 	AssetID int64  `json:"asset_id"`
 	Symbol  string `json:"symbol"`
 	Kind    string `json:"kind"`
+}
+
+type AccountPosition struct {
+	AssetID     int64            `json:"asset_id"`
+	Symbol      string           `json:"symbol"`
+	Kind        string           `json:"kind"`
+	DisplayName *string          `json:"display_name,omitempty"`
+	Quantity    decimal.Decimal  `json:"quantity"`
+	Value       *decimal.Decimal `json:"value"`
 }

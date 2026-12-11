@@ -467,6 +467,7 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 	ctx := context.Background()
 
 	in := validInput(tcSuffix(9))
+	in.AccountType = "investment"
 	in.OpeningBalance = decimal.RequireFromString("100")
 	acct, err := svc.Create(ctx, userID, in)
 	if err != nil {
@@ -507,9 +508,10 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 		price        string
 		wantBalance  string
 		wantUnpriced []string
+		wantValue    string
 	}{
-		{"stale price names the holding", 30 * 24 * time.Hour, "40", "100", []string{symbol}},
-		{"fresh price clears it", time.Hour, "50.25", "200.5", nil},
+		{"stale price names the holding", 30 * 24 * time.Hour, "40", "100", []string{symbol}, ""},
+		{"fresh price clears it", time.Hour, "50.25", "200.5", nil, "100.5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -530,6 +532,28 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 			}
 			if r.BalanceComplete != (len(tc.wantUnpriced) == 0) {
 				t.Errorf("balance_complete = %v, want %v", r.BalanceComplete, len(tc.wantUnpriced) == 0)
+			}
+			if r.Positions == nil || len(*r.Positions) != 2 {
+				t.Fatalf("positions = %v, want cash and stock", r.Positions)
+			}
+			bySymbol := make(map[string]service.AccountPosition, 2)
+			for _, position := range *r.Positions {
+				bySymbol[position.Symbol] = position
+			}
+			cash := bySymbol[acct.Currency]
+			if cash.Kind != model.AssetKindFiat || cash.Quantity.String() != "100" || cash.Value == nil || cash.Value.String() != "100" {
+				t.Errorf("cash position = %+v, want 100 valued at 100", cash)
+			}
+			stock := bySymbol[symbol]
+			if stock.Quantity.String() != "2" || stock.Kind != model.AssetKindEquity {
+				t.Errorf("stock position = %+v, want 2 shares", stock)
+			}
+			if tc.wantValue == "" {
+				if stock.Value != nil {
+					t.Errorf("unpriced stock value = %s, want nil", stock.Value)
+				}
+			} else if stock.Value == nil || stock.Value.String() != tc.wantValue {
+				t.Errorf("stock value = %v, want %s", stock.Value, tc.wantValue)
 			}
 		})
 	}
