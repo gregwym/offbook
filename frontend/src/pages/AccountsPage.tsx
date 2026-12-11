@@ -5,7 +5,6 @@ import { accountTransactionsHref, canUpdateBalance, isBrokerage } from '../lib/a
 import { listItems } from '../api/plaid'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
-import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountBalance } from '../components/AccountBalance'
 import { AttentionLink } from '../components/AttentionLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
@@ -166,13 +165,12 @@ export function AccountsPage() {
           className="mt-6 divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white sm:grid sm:grid-cols-3 sm:gap-3 sm:divide-y-0 sm:border-0 sm:bg-transparent"
         >
           <SummaryTile label="Assets" amount={summary.assets} currency={summary.currency} complete={summary.complete} />
-          {/* What is owed, as a positive amount (#659); a net credit on cards/loans says so. */}
           <SummaryTile
             label="Liabilities"
-            amount={summary.owed}
+            amount={summary.liabilities}
             currency={summary.currency}
             complete
-            note={summary.liabilityCredit ? 'credit' : undefined}
+            liability
           />
           <SummaryTile label="Net worth" amount={summary.netWorth} currency={summary.currency} complete={summary.complete} strong />
         </dl>
@@ -440,13 +438,13 @@ export function AccountsPage() {
 
 type CreatedAccount = { id: number; name: string }
 
-function SummaryTile({ label, amount, currency, complete, strong, note }: {
+function SummaryTile({ label, amount, currency, complete, strong, liability }: {
   label: string
   amount: string
   currency: string
   complete: boolean
   strong?: boolean
-  note?: string
+  liability?: boolean
 }) {
   return (
     // Phones: one card, a row per figure (label left, amount right) so a long
@@ -454,8 +452,7 @@ function SummaryTile({ label, amount, currency, complete, strong, note }: {
     <div className="flex min-w-0 items-baseline justify-between gap-3 px-4 py-2 sm:block sm:rounded-lg sm:border sm:border-gray-200 sm:bg-white sm:py-3">
       <dt className="text-xs font-medium uppercase tracking-wider text-gray-500">{label}</dt>
       <dd className={`${strong ? 'font-semibold text-gray-900' : 'text-gray-800'} text-sm sm:mt-0.5 sm:text-lg`}>
-        <AmountDisplay amount={amount} currency={currency} />
-        {note && <span className="ml-1 text-xs font-normal text-gray-500">{note}</span>}
+        <AccountBalance balance={amount} currency={currency} liability={liability} />
         {!complete && <PartialBadge />}
       </dd>
     </div>
@@ -463,8 +460,6 @@ function SummaryTile({ label, amount, currency, complete, strong, note }: {
 }
 
 // Subtotals renders a group's total, one line per currency when it mixes them.
-// Credit cards and Loans hold only liabilities, so their subtotal reads as
-// the amount owed, like each row (#674).
 function Subtotals({ totals, liability }: { totals: CurrencyTotal[]; liability: boolean }) {
   return (
     <>
@@ -631,8 +626,8 @@ function ReportedProvenance({ account: a }: { account: Account }) {
   }
   return (
     <div className="mt-0.5 text-xs text-gray-500">
-      {reportedSubject(a.last_observed_source)} <AmountDisplay amount={line.amount} currency={a.currency} />
-      {line.reading === 'owed' ? ' owed' : line.reading === 'credit' ? ' in credit' : ''}{' '}
+      {reportedSubject(a.last_observed_source)}{' '}
+      <AccountBalance accountType={a.account_type} balance={line.amount} currency={a.currency} />{' '}
       {line.day ? <span className="whitespace-nowrap">for {formatReportedDay(line.day)}</span> : <TimeAgo when={line.at} />}
     </div>
   )
