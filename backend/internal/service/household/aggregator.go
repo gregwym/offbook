@@ -476,18 +476,21 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 }
 
 // BudgetSummary returns the current month's shared-budget totals (#589).
-// Shared budgets are tracked per calendar month, so every active budget
-// counts, with the same spend and carryover as its BudgetPace card.
+// Only active monthly limits contribute to the monthly budget total.
 func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*BudgetSummary, error) {
+	return a.BudgetSummaryOn(ctx, householdID, a.now())
+}
+
+// BudgetSummaryOn applies the same live sharing scope to the month containing on.
+func (a *Aggregator) BudgetSummaryOn(ctx context.Context, householdID int64, on time.Time) (*BudgetSummary, error) {
 	if err := a.requireHousehold(ctx, householdID); err != nil {
 		return nil, err
 	}
-	now := a.now()
-	from, to, err := ResolvePeriod(PeriodCurrentMonth, now)
+	from, to, err := ResolvePeriod(PeriodCurrentMonth, on)
 	if err != nil {
 		return nil, err
 	}
-	budgets, err := a.repo.ListSharedBudgets(ctx, householdID, "")
+	budgets, err := a.repo.ListSharedBudgets(ctx, householdID, service.BudgetPeriodMonthly)
 	if err != nil {
 		return nil, fmt.Errorf("list household budgets: %w", err)
 	}
@@ -502,7 +505,7 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 	}
 	txAccounts := filterAccountsByUsers(txShares, userIDs(live))
 
-	quote, err := a.repo.BudgetQuote(ctx, householdID, now)
+	quote, err := a.repo.BudgetQuote(ctx, householdID, on)
 	if err != nil {
 		return nil, err
 	}
@@ -522,7 +525,15 @@ func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*Bud
 			}
 		}
 		count++
-		budgeted = budgeted.Add(b.Amount)
+		limit := b.Amount
+		if to.Before(a.now()) {
+			history, err := a.repo.SharedBudgetAmountHistory(ctx, householdID, b.ID)
+			if err != nil {
+				return nil, err
+			}
+			limit = service.LimitAt(history, b.Amount, from)
+		}
+		budgeted = budgeted.Add(limit)
 		carryover = carryover.Add(carry.Amount)
 		spendingComplete = spendingComplete && !carry.MissingRate
 		inBudget[b.CategoryID] = true
@@ -702,26 +713,32 @@ func (a *Aggregator) AIContext(ctx context.Context, householdID, requesterUserID
 // have no share row to begin with, so they're excluded by construction.
 // In-grace members are excluded from this LIVE rollup.
 func (a *Aggregator) Allocation(ctx context.Context, householdID int64) ([]AssetClassAllocation, error) {
+	rows, _, err := a.AllocationWithCurrency(ctx, householdID)
+	return rows, err
+}
+
+// AllocationWithCurrency returns the quote used by the same valuation as the rows.
+func (a *Aggregator) AllocationWithCurrency(ctx context.Context, householdID int64) ([]AssetClassAllocation, string, error) {
 	if err := a.requireHousehold(ctx, householdID); err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	live, _, err := a.liveAndInGrace(ctx, householdID)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	liveUserIDs := userIDs(live)
 	shares, err := a.repo.ListAccountShares(ctx, householdID,
 		[]string{model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns})
 	if err != nil {
-		return nil, fmt.Errorf("list shares: %w", err)
+		return nil, "", fmt.Errorf("list shares: %w", err)
 	}
 	accountIDs := filterAccountsByUsers(shares, liveUserIDs)
 
 	worth, err := a.valueSharedPositions(ctx, householdID, accountIDs)
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
-	return worth.allocation, nil
+	return worth.allocation, worth.currency, nil
 }
 
 type sharedValuation struct {

@@ -4,6 +4,7 @@ import { usePlaidLink } from 'react-plaid-link'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import { AlertTriangle, Bot, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { MCPKeySection } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
 import {
   createLinkToken,
@@ -38,6 +39,7 @@ export function SettingsPage() {
       </div>
       <CategoriesSection />
       <AISettingsSection />
+      <MCPKeySection />
       <PriceSettingsSection />
       <CategorizationSettingsSection />
       <LinkedInstitutionsSection />

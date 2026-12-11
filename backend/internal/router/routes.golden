@@ -7,6 +7,7 @@ DELETE /api/v1/households/:id/members/:userID
 DELETE /api/v1/households/:id/members/me
 DELETE /api/v1/households/:id/shared-budgets/:budgetID
 DELETE /api/v1/households/:id/shared-goals/:goalID
+DELETE /api/v1/mcp
 DELETE /api/v1/me/mcp-key
 DELETE /api/v1/plaid/items/:item_id
 DELETE /api/v1/savings-goals/:id
@@ -59,6 +60,7 @@ GET /api/v1/households/:id/members
 GET /api/v1/households/:id/shared-budgets
 GET /api/v1/households/:id/shared-goals
 GET /api/v1/households/:id/shared-goals/:goalID/contributions
+GET /api/v1/mcp
 GET /api/v1/me
 GET /api/v1/me/mcp-key
 GET /api/v1/me/scope
@@ -116,6 +118,7 @@ POST /api/v1/households/:id/shared-goals
 POST /api/v1/households/:id/shared-goals/:goalID/contributions
 POST /api/v1/households/:id/transfer-owner
 POST /api/v1/invites/:token/accept
+POST /api/v1/mcp
 POST /api/v1/plaid/errors/:error_id/dismiss
 POST /api/v1/plaid/errors/:error_id/retry
 POST /api/v1/plaid/items/:item_id/sandbox/reset-login
