@@ -17,25 +17,19 @@ type investmentSecurityKey struct {
 	securityID string
 }
 
-// Resolve identity within the ledger transaction. The old import could use a
-// fiat ID for crypto. Reuse it when Plaid already booked this security there,
-// so this version can sync a ledger both before and after a kind correction.
+// Resolve identity within the ledger transaction. Plaid can describe the
+// same security as fiat or crypto, including in separate holdings and trade
+// responses. Existing Plaid history keeps its asset ID across those labels.
 func resolveInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.AssetRepository, userID int64, account accountRef, security PlaidSecurity) (int64, error) {
 	symbol := SecuritySymbol(security)
 	if symbol == "" {
 		return 0, nil
 	}
 	kind := SecurityKind(security.Type, security.IsCashEquivalent)
-	if kind == model.AssetKindCrypto {
-		legacy, err := assets.GetBySymbolKind(ctx, symbol, model.AssetKindFiat)
-		if err != nil && !errors.Is(err, repository.ErrNotFound) {
-			return 0, err
-		}
-		if legacy != nil {
-			id, err := legacyInvestmentAsset(ctx, tx, assets, userID, account, legacy)
-			if err != nil || id != 0 {
-				return id, err
-			}
+	if kind == model.AssetKindCrypto || kind == model.AssetKindFiat {
+		id, err := existingInvestmentAsset(ctx, tx, assets, userID, account, symbol, kind)
+		if err != nil || id != 0 {
+			return id, err
 		}
 	}
 	name := security.Name
@@ -49,32 +43,46 @@ func resolveInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.
 	return asset.ID, nil
 }
 
-func legacyInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.AssetRepository, userID int64, account accountRef, legacy *model.Asset) (int64, error) {
-	if legacy.ID == account.AssetID {
+func existingInvestmentAsset(ctx context.Context, tx *gorm.DB, assets repository.AssetRepository, userID int64, account accountRef, symbol, kind string) (int64, error) {
+	alternateKind := model.AssetKindCrypto
+	if kind == model.AssetKindCrypto {
+		alternateKind = model.AssetKindFiat
+	}
+	alternate, err := assets.GetBySymbolKind(ctx, symbol, alternateKind)
+	if errors.Is(err, repository.ErrNotFound) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, err
+	}
+	if alternate.ID == account.AssetID {
 		return 0, errInvestmentAssetConflict
 	}
-	history, err := readInvestmentAssetHistory(ctx, tx, userID, account.ID, legacy.ID)
+	history, err := readInvestmentAssetHistory(ctx, tx, userID, account.ID, alternate.ID)
 	if err != nil || !history.Referenced {
 		return 0, err
+	}
+	preferred, err := assets.GetBySymbolKind(ctx, symbol, kind)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return 0, err
+	}
+	// The account's quote asset establishes the identity of its cash.
+	if preferred != nil && preferred.ID == account.AssetID {
+		return preferred.ID, nil
 	}
 	if !history.ImportedByPlaid {
 		return 0, errInvestmentAssetConflict
 	}
-	crypto, err := assets.GetBySymbolKind(ctx, legacy.Symbol, model.AssetKindCrypto)
-	if errors.Is(err, repository.ErrNotFound) {
-		return legacy.ID, nil
+	if preferred != nil {
+		history, err = readInvestmentAssetHistory(ctx, tx, userID, account.ID, preferred.ID)
+		if err != nil {
+			return 0, err
+		}
+		if history.Referenced {
+			return 0, errInvestmentAssetConflict
+		}
 	}
-	if err != nil {
-		return 0, err
-	}
-	history, err = readInvestmentAssetHistory(ctx, tx, userID, account.ID, crypto.ID)
-	if err != nil {
-		return 0, err
-	}
-	if history.Referenced {
-		return 0, errInvestmentAssetConflict
-	}
-	return legacy.ID, nil
+	return alternate.ID, nil
 }
 
 type investmentAssetHistory struct {

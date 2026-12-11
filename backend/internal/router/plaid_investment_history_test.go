@@ -201,8 +201,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 			if coinPhase {
 				res["securities"] = append(res["securities"].([]any), legacyCoin)
-				res["holdings"] = append(res["holdings"].([]any),
-					map[string]any{"security_id": "legacy-coin", "account_id": portfolioID, "quantity": 5, "institution_price": 10, "institution_value": 50, "iso_currency_code": "USD"})
+				if phase != "coin missing holding" {
+					res["holdings"] = append(res["holdings"].([]any),
+						map[string]any{"security_id": "legacy-coin", "account_id": portfolioID, "quantity": 5, "institution_price": 10, "institution_value": 50, "iso_currency_code": "USD"})
+				}
 				if phase != "coin cash seed" {
 					res["securities"] = append(res["securities"].([]any), freshCoin)
 					res["holdings"] = append(res["holdings"].([]any),
@@ -235,6 +237,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				purchase := trade(phase, "buy", "buy", day(5), 1, 10)
 				purchase["security_id"] = "legacy-coin"
 				rows = append(rows, purchase)
+			case "coin missing holding", "coin holding restored":
+				purchase := trade("coin late trade", "buy", "buy", day(5), 1, 10)
+				purchase["security_id"] = "legacy-coin"
+				rows = append(rows, purchase)
 			case "full", "missing page", "brokerage only":
 				rows = []any{unknownAccount, noCurrency, noAmount, fee, interest, rebuy, sell, cashDividend, earlyCancel}
 				for i := 0; i < 241; i++ {
@@ -260,7 +266,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 			res["securities"] = []any{security, closedSecurity}
 			if coinPhase {
-				if phase == "coin corrected" || phase == "coin conflict" {
+				if phase == "coin corrected" || phase == "coin conflict" || phase == "coin missing holding" {
 					legacyCoin["type"] = "cash"
 				}
 				res["securities"] = append(res["securities"].([]any), legacyCoin, freshCoin)
@@ -582,6 +588,18 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	post(path+"/sync", "", 204)
 	positionsFor(model.AssetKindCrypto, "coin corrected")
 	t.Log("same asset ID and USD 380 account value before and after the kind correction; new coin classified as crypto on both runs")
+
+	for _, phase := range []string{"coin missing holding", "coin holding restored"} {
+		setPhase(phase)
+		post(path+"/sync", "", 204)
+		positionsFor(model.AssetKindCrypto, "coin late trade")
+	}
+	var fiatCoins int64
+	check(db.Model(&model.Asset{}).Where("symbol = ? AND kind = ?", legacyCoinSymbol, model.AssetKindFiat).Count(&fiatCoins).Error)
+	if fiatCoins != 0 {
+		t.Fatal("a late trade recreated the legacy cash asset")
+	}
+	t.Log("a stale cash label during a partial snapshot used the original asset ID; restoring the holding and replaying the trade kept one position and USD 380")
 
 	duplicateFiat := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindFiat, Precision: 8}
 	check(db.Create(&duplicateFiat).Error)
