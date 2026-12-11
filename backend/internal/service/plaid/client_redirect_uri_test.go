@@ -99,6 +99,9 @@ func TestCreateUpdateLinkToken_DoesNotRetryInvalidProduct(t *testing.T) {
 		if _, present := body["optional_products"]; present {
 			t.Error("update mode must omit optional_products")
 		}
+		if _, present := body["transactions"]; present {
+			t.Error("update mode must omit transactions options")
+		}
 		if body["access_token"] != accessToken {
 			t.Error("update mode must send the existing access token")
 		}

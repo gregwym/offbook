@@ -200,6 +200,9 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				if i == 0 && tc.product == "transactions" {
 					want["optional_products"] = []any{"identity"}
 				}
+				if tc.product == "transactions" {
+					want["transactions"] = map[string]any{"days_requested": float64(730)}
+				}
 				if tc.mixed {
 					want["required_if_supported_products"] = []any{"investments"}
 				}
