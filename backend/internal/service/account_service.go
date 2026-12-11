@@ -481,6 +481,9 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 	}
 	details := make([]AccountPosition, 0, len(positions))
 	for i, p := range positions {
+		if p.Quantity.IsZero() {
+			continue
+		}
 		a, err := s.assetRepo.GetByID(ctx, p.AssetID)
 		if err != nil {
 			return fmt.Errorf("load asset %d: %w", p.AssetID, err)

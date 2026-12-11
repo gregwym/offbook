@@ -86,7 +86,7 @@ func (s *Service) StaleWindow() time.Duration { return s.staleWindow }
 // Returns ErrStalePrice if no fresh price chain is found. The
 // returned error wraps ErrStalePrice so errors.Is callers work.
 func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time, quoteAssetID int64) (decimal.Decimal, error) {
-	if pos.AssetID == quoteAssetID {
+	if pos.Quantity.IsZero() || pos.AssetID == quoteAssetID {
 		return pos.Quantity, nil
 	}
 

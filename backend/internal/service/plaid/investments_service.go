@@ -29,10 +29,10 @@ type HoldingsReconcileResult struct {
 }
 
 type completePortfolio struct {
-	asOf     time.Time
-	currency string
-	held     map[int64]bool
-	empty    bool
+	asOf            time.Time
+	currency        string
+	held            map[int64]bool
+	hasCashOrMargin bool
 }
 
 // SyncHoldings pulls /investments/holdings/get and reconciles each
@@ -229,14 +229,16 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	return result, nil
 }
 
-// A missing security is evidence of zero only if the holdings account for the
-// reported portfolio. An explicitly empty portfolio also establishes zero cash.
+// A missing holding can establish zero only when the reported holdings
+// account for the portfolio total in the same currency.
 func completePortfolios(snapshot HoldingsResult, assets map[investmentSecurityKey]int64, asOf time.Time) map[string]completePortfolio {
 	complete := make(map[string]completePortfolio)
 	values := make(map[string]decimal.Decimal)
 	for id, balance := range snapshot.PortfolioBalances {
-		if balance.Current.Valid && (!balance.Current.Decimal.IsZero() || balance.confirmedEmpty()) {
-			complete[id] = completePortfolio{asOf: asOf, held: make(map[int64]bool), empty: balance.confirmedEmpty()}
+		if balance.currency != "" && balance.Current.Valid && (!balance.Current.Decimal.IsZero() || balance.confirmedEmpty()) {
+			complete[id] = completePortfolio{
+				asOf: asOf, currency: balance.currency, held: make(map[int64]bool), hasCashOrMargin: balance.hasCashOrMargin,
+			}
 		}
 	}
 	for _, holding := range snapshot.Holdings {
@@ -246,16 +248,12 @@ func completePortfolios(snapshot HoldingsResult, assets map[investmentSecurityKe
 			continue
 		}
 		asset := assets[investmentSecurityKey{id, holding.PlaidSecurityID}]
-		if asset == 0 || holding.IsoCurrencyCode == "" ||
-			(portfolio.currency != "" && holding.IsoCurrencyCode != portfolio.currency) ||
-			(!holding.Quantity.IsZero() && holding.InstitutionValue.IsZero()) {
+		if asset == 0 || holding.IsoCurrencyCode != portfolio.currency ||
+			holding.Quantity.IsZero() != holding.InstitutionValue.IsZero() {
 			delete(complete, id)
 			continue
 		}
-		portfolio.currency = holding.IsoCurrencyCode
 		portfolio.held[asset] = true
-		portfolio.empty = portfolio.empty && holding.Quantity.IsZero()
-		complete[id] = portfolio
 		values[id] = values[id].Add(holding.InstitutionValue)
 	}
 	for id := range complete {
