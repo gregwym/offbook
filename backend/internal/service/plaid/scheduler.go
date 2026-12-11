@@ -115,11 +115,11 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		}
 
 		legacyHoldings := len(accounts.Products) == 0 && s.itemHasHoldings(ctx, item)
-		transactionsErr, holdingsErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings, "scheduled")
+		transactionsErr, holdingsErr, investmentErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings, "scheduled")
 		if holdingsErr != nil {
 			res.HoldingsFailed++
 		}
-		if transactionsErr != nil || holdingsErr != nil {
+		if transactionsErr != nil || holdingsErr != nil || investmentErr != nil {
 			res.Failed++
 			continue
 		}

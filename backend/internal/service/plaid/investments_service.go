@@ -1,19 +1,9 @@
-// Package plaid: investments surfaces — issue #238 part 2.
-//
-// SyncInvestmentTransactions and SyncHoldings extend the M3 cash-only
-// sync to brokerage accounts. The cash-sleeve write path established by
-// SyncTransactions is intentionally NOT reused: investment transactions
-// don't ride the /transactions/sync cursor — Plaid exposes them via
-// /investments/transactions/get keyed by a date range. Cancellations
-// come through as their own rows with cancel_transaction_id pointing
-// at the original.
 package plaid
 
 import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
 	"time"
 
 	"gorm.io/gorm"
@@ -22,25 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
-
-// SyncInvestmentTransactionsResult summarizes one /investments/
-// transactions/get drain.
-//   - PairedInserted: paired buy/sell rows where BOTH legs landed.
-//   - CashInserted: single-leg cash rows (dividends, interest, fees).
-//   - Cancelled: cancel rows that removed a previously-ingested trade
-//     pair or single leg.
-//   - Skipped: rows the mapper deliberately ignored (e.g. unknown type).
-//   - Failed: rows that hit a mapping error and DLQ'd to
-//     plaid_sync_errors.
-type SyncInvestmentTransactionsResult struct {
-	PairedInserted int `json:"paired_inserted"`
-	CashInserted   int `json:"cash_inserted"`
-	Cancelled      int `json:"cancelled"`
-	Skipped        int `json:"skipped"`
-	Failed         int `json:"failed"`
-}
 
 // HoldingsReconcileResult summarizes a /investments/holdings/get
 // reconciliation. PositionsAdjusted counts (account, asset) pairs
@@ -51,265 +23,6 @@ type HoldingsReconcileResult struct {
 	Holdings          int `json:"holdings"`
 	PositionsAdjusted int `json:"positions_adjusted"`
 	PricesObserved    int `json:"prices_observed"`
-}
-
-// DefaultInvestmentLookback is the trailing window pulled when the
-// caller doesn't supply one. Two years matches Plaid's max supported
-// range for investments/transactions and is generous enough that an
-// initial pull captures the user's tax-relevant history without
-// piling on cost.
-const DefaultInvestmentLookback = 730 * 24 * time.Hour
-
-// SyncInvestmentTransactions drains /investments/transactions/get for
-// the item over [from, to]. Mirrors SyncTransactions' two-phase
-// approach (fetch all → one DB transaction with per-row savepoints).
-//
-// Per the "app never invents transactions" invariant: a row only lands
-// if Plaid sent it. The cancel branch removes prior rows rather than
-// generating reversing entries; the reconciliation path adjusts
-// positions but does not synthesize trades.
-func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, plaidItemID string, from, to time.Time) (result SyncInvestmentTransactionsResult, retErr error) {
-	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
-		return SyncInvestmentTransactionsResult{}, ErrNotConfigured
-	}
-	item, err := s.itemRepo.GetByPlaidItemID(ctx, userID, plaidItemID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return SyncInvestmentTransactionsResult{}, ErrItemNotFound
-		}
-		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: lookup item: %w", err)
-	}
-
-	if to.IsZero() {
-		to = time.Now().UTC()
-	}
-	if from.IsZero() {
-		from = to.Add(-DefaultInvestmentLookback)
-	}
-
-	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
-	if err != nil {
-		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: decrypt access_token: %w", err)
-	}
-	defer zeroBytes(tokenBytes)
-
-	fetched, err := s.client.FetchInvestmentTransactions(ctx, string(tokenBytes), from, to)
-	if err != nil {
-		return SyncInvestmentTransactionsResult{}, err
-	}
-
-	// Resolve securities to assets up front, outside the DB transaction.
-	// EnsureBySymbolKind creates rows on first encounter; we don't want
-	// to do that inside a long-running savepoint loop.
-	assetBySecurity := map[string]int64{}
-	for _, sec := range fetched.Securities {
-		symbol := SecuritySymbol(sec)
-		if symbol == "" {
-			continue
-		}
-		kind := SecurityKind(sec.Type, sec.IsCashEquivalent)
-		display := sec.Name
-		if display == "" {
-			display = symbol
-		}
-		asset, err := s.assetRepo.EnsureBySymbolKind(ctx, symbol, kind, display)
-		if err != nil {
-			return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: ensure asset %s/%s: %w", symbol, kind, err)
-		}
-		assetBySecurity[sec.PlaidSecurityID] = asset.ID
-	}
-
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
-			return err
-		}
-		txRepo := repository.NewTransactionRepository(tx)
-		acctRepo := repository.NewAccountRepository(tx)
-		posRepo := repository.NewPositionRepository(tx)
-		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)
-		accountIDCache := map[string]accountRef{}
-		spIdx := 0
-
-		// Track which (accountID, securityAssetID) pairs were touched so
-		// we recompute positions/cost basis once at the end.
-		type touchedKey struct{ accountID, assetID int64 }
-		touched := map[touchedKey]struct{}{}
-
-		withSavepoint := func(fn func() error) error {
-			spIdx++
-			name := fmt.Sprintf("plaid_inv_%d", spIdx)
-			if err := tx.SavePoint(name).Error; err != nil {
-				return fmt.Errorf("plaid: savepoint %s: %w", name, err)
-			}
-			if err := fn(); err != nil {
-				if rErr := tx.RollbackTo(name).Error; rErr != nil {
-					return fmt.Errorf("plaid: rollback to %s: %w (orig: %v)", name, rErr, err)
-				}
-				return err
-			}
-			return nil
-		}
-		recordDLQ := func(pit PlaidInvestmentTransaction, code string, cause error) error {
-			row := &model.PlaidSyncError{
-				UserID:             userID,
-				PlaidItemID:        item.ID,
-				PlaidTransactionID: strPtr(pit.PlaidTransactionID),
-				RawPayload:         []byte(`{}`),
-				ErrorCode:          code,
-				ErrorMessage:       capErrorMessage(cause.Error()),
-				OccurredAt:         time.Now().UTC(),
-			}
-			if err := syncErrRepo.Create(ctx, row); err != nil {
-				return fmt.Errorf("plaid: write DLQ row: %w", err)
-			}
-			result.Failed++
-			return nil
-		}
-
-		for _, pit := range fetched.Transactions {
-			perRowErr := withSavepoint(func() error {
-				ref, err := resolveAccount(ctx, acctRepo, userID, pit.PlaidAccountID, accountIDCache)
-				if err != nil {
-					return err
-				}
-				var securityAssetID int64
-				if pit.PlaidSecurityID != nil {
-					if id, ok := assetBySecurity[*pit.PlaidSecurityID]; ok {
-						securityAssetID = id
-					}
-				}
-				plan, err := MapInvestmentTransaction(pit, userID, ref.ID, ref.AssetID, securityAssetID)
-				if err != nil {
-					return err
-				}
-				switch plan.Action {
-				case ActionIgnore:
-					result.Skipped++
-				case ActionPair:
-					if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
-						return err
-					}
-					result.PairedInserted++
-					touched[touchedKey{ref.ID, plan.Security.AssetID}] = struct{}{}
-				case ActionSingleCash:
-					if _, err := txRepo.CreateBatch(ctx, []model.Transaction{*plan.Cash}); err != nil {
-						return err
-					}
-					result.CashInserted++
-				case ActionCancel:
-					// Soft-delete the original row and (if it was paired)
-					// its partner. Locate by plaid_transaction_id; the
-					// pair-extension we wrote was "<orig>:cash".
-					orig, err := lookupByPlaidTxnID(ctx, tx, userID, plan.CancelPlaidTransactionID)
-					if err != nil {
-						return err
-					}
-					if orig != nil {
-						if orig.TransferPairID != nil {
-							if err := tx.WithContext(ctx).Where("user_id = ?", userID).
-								Delete(&model.Transaction{}, *orig.TransferPairID).Error; err != nil {
-								return err
-							}
-						}
-						if err := tx.WithContext(ctx).Where("user_id = ?", userID).
-							Delete(&model.Transaction{}, orig.ID).Error; err != nil {
-							return err
-						}
-						result.Cancelled++
-						if orig.AssetID != ref.AssetID {
-							touched[touchedKey{orig.AccountID, orig.AssetID}] = struct{}{}
-						}
-					}
-				}
-				return nil
-			})
-			if perRowErr != nil {
-				if err := recordDLQ(pit, model.PlaidSyncErrorCodeMapping, perRowErr); err != nil {
-					return err
-				}
-			}
-		}
-
-		// Recompute positions + cost basis for every touched (account,
-		// asset) pair, then rebase each account's cash sleeve once. Same
-		// canonical recompute the manual-trade flow uses; we don't trust
-		// deltas.
-		user, err := repository.NewUserRepository(tx).GetByID(ctx, userID)
-		if err != nil {
-			return fmt.Errorf("plaid: load user: %w", err)
-		}
-		priceRepo := repository.NewPriceRepository(tx)
-		cashTouched := map[int64]int64{} // accountID → cash asset id
-		for key := range touched {
-			res, err := valuation.Recompute(ctx, txRepo, priceRepo, userID, key.accountID, key.assetID, user.PrimaryCurrencyAssetID)
-			if err != nil {
-				if errors.Is(err, valuation.ErrFXUnavailable) {
-					log.Printf("plaid: cost basis FX unavailable for (acct=%d asset=%d): %v", key.accountID, key.assetID, err)
-				} else {
-					return fmt.Errorf("recompute position: %w", err)
-				}
-			}
-			pos := &model.Position{
-				UserID:    userID,
-				AccountID: key.accountID,
-				AssetID:   key.assetID,
-				Quantity:  res.Quantity,
-			}
-			if res.HasCostBasis {
-				cb := res.CostBasis
-				pos.CostBasis = &cb
-			}
-			if err := posRepo.Upsert(ctx, pos); err != nil {
-				return fmt.Errorf("upsert position: %w", err)
-			}
-			// Note the account's cash asset so we rebase it below.
-			if _, ok := cashTouched[key.accountID]; !ok {
-				acct, err := acctRepo.GetByID(ctx, userID, key.accountID)
-				if err != nil {
-					return fmt.Errorf("load account for cash rebase: %w", err)
-				}
-				cashTouched[key.accountID] = acct.PrimaryQuoteAssetID
-			}
-		}
-		// Cash sleeve rebase per touched account.
-		for accountID, cashAssetID := range cashTouched {
-			res, err := valuation.Recompute(ctx, txRepo, priceRepo, userID, accountID, cashAssetID, user.PrimaryCurrencyAssetID)
-			if err != nil {
-				return fmt.Errorf("recompute cash: %w", err)
-			}
-			pos := &model.Position{
-				UserID:    userID,
-				AccountID: accountID,
-				AssetID:   cashAssetID,
-				Quantity:  res.Quantity,
-			}
-			if err := posRepo.Upsert(ctx, pos); err != nil {
-				return fmt.Errorf("upsert cash position: %w", err)
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		return SyncInvestmentTransactionsResult{}, err
-	}
-	return result, nil
-}
-
-// lookupByPlaidTxnID fetches a transaction by user_id + plaid_transaction_id
-// — used by the cancel path to find the row to soft-delete. Returns
-// (nil, nil) when no row exists (idempotent cancel).
-func lookupByPlaidTxnID(ctx context.Context, tx *gorm.DB, userID int64, plaidTxnID string) (*model.Transaction, error) {
-	var t model.Transaction
-	err := tx.WithContext(ctx).
-		Where("user_id = ? AND plaid_transaction_id = ?", userID, plaidTxnID).
-		First(&t).Error
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, nil
-		}
-		return nil, err
-	}
-	return &t, nil
 }
 
 // SyncHoldings pulls /investments/holdings/get and reconciles each
@@ -408,6 +121,9 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 
 	now := time.Now().UTC()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		acctRepo := repository.NewAccountRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
 		priceRepo := repository.NewPriceRepository(tx)

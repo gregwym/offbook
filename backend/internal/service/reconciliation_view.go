@@ -135,7 +135,17 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		}
 
 		if tx != nil {
-			priorFold, err := s.txRepo.FoldQuantityBefore(ctx, userID, accountID, tx.AssetID, tx.TransactionDate, tx.ID)
+			var priorFold decimal.Decimal
+			var err error
+			if tx.Kind == model.KindOpeningBalance && o.Source == "plaid" && tx.CausedByObservationID != nil &&
+				*tx.CausedByObservationID == o.ID && tx.TransactionDate.Before(o.AsOf.UTC().Truncate(24*time.Hour)) {
+				// Late investment activity can move an opening balance to a
+				// historical day. The comparison still belongs to the reported day.
+				fold, foldErr := s.txRepo.FoldQuantityThrough(ctx, userID, accountID, tx.AssetID, o.AsOf)
+				priorFold, err = fold.Sub(tx.Amount), foldErr
+			} else {
+				priorFold, err = s.txRepo.FoldQuantityBefore(ctx, userID, accountID, tx.AssetID, tx.TransactionDate, tx.ID)
+			}
 			if err != nil {
 				return nil, fmt.Errorf("fold before checkpoint: %w", err)
 			}

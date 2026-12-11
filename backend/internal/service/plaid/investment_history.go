@@ -1,0 +1,312 @@
+package plaid
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/logging"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+)
+
+type SyncInvestmentTransactionsResult struct {
+	PairedInserted int `json:"paired_inserted"`
+	CashInserted   int `json:"cash_inserted"`
+	Cancelled      int `json:"cancelled"`
+	Skipped        int `json:"skipped"`
+	Failed         int `json:"failed"`
+}
+
+// SyncInvestmentTransactions applies the same eligibility and account selection
+// as the combined sync. The manual endpoint cannot opt existing Items in.
+func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncInvestmentTransactionsResult, error) {
+	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
+		return SyncInvestmentTransactionsResult{}, ErrNotConfigured
+	}
+	item, err := s.itemRepo.GetByPlaidItemID(ctx, userID, plaidItemID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return SyncInvestmentTransactionsResult{}, ErrItemNotFound
+	}
+	if err != nil {
+		return SyncInvestmentTransactionsResult{}, err
+	}
+	if !item.InvestmentTransactionsEnabled {
+		return SyncInvestmentTransactionsResult{}, nil
+	}
+	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
+	if err != nil || len(accounts.investmentAccountIDs) == 0 {
+		return SyncInvestmentTransactionsResult{}, err
+	}
+	return s.syncInvestmentTransactions(ctx, accounts)
+}
+
+func investmentHistoryStart(linked time.Time) time.Time {
+	year, month, day := linked.UTC().Date()
+	lastDay := time.Date(year-2, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
+	return time.Date(year-2, month, min(day, lastDay), 0, 0, 0, 0, time.UTC)
+}
+
+// Keep the original lower bound on subsequent polls. A successful response can
+// contain only recent data until Plaid finishes building the initial history.
+func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult) (SyncInvestmentTransactionsResult, error) {
+	ctx = logging.WithPrivateLogs(ctx)
+	item := discovery.investmentItem
+	token, err := s.box.Decrypt(item.AccessTokenEnc)
+	if err != nil {
+		return SyncInvestmentTransactionsResult{}, errors.New("plaid: unable to read investment connection")
+	}
+	defer zeroBytes(token)
+
+	start := investmentHistoryStart(item.CreatedAt)
+	end := time.Now().UTC()
+	ids := slices.Clone(discovery.investmentAccountIDs)
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	fetchCtx, stop := context.WithTimeout(ctx, 2*time.Minute)
+	fetched, err := s.client.FetchInvestmentTransactions(fetchCtx, string(token), ids, start, end)
+	stop()
+	if err != nil {
+		return SyncInvestmentTransactionsResult{}, err
+	}
+	if len(fetched.Transactions) == 0 {
+		return SyncInvestmentTransactionsResult{}, nil
+	}
+
+	var result SyncInvestmentTransactionsResult
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, item.UserID); err != nil {
+			return err
+		}
+		activeItem, err := repository.NewPlaidItemRepository(tx).GetByID(ctx, item.UserID, item.ID)
+		if errors.Is(err, repository.ErrNotFound) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		if !activeItem.InvestmentTransactionsEnabled {
+			return nil
+		}
+		accounts, err := repository.NewAccountRepository(tx).ListByPlaidItemID(ctx, item.UserID, item.PlaidItemID)
+		if err != nil {
+			return err
+		}
+		selected := make(map[string]model.Account, len(ids))
+		assets := repository.NewAssetRepository(tx)
+		for _, account := range accounts {
+			if account.IsActive && account.PlaidAccountID != nil && model.IsPortfolioAccountType(account.AccountType) {
+				if _, ok := slices.BinarySearch(ids, *account.PlaidAccountID); ok {
+					quote, err := assets.GetByID(ctx, account.PrimaryQuoteAssetID)
+					if err != nil {
+						return err
+					}
+					if quote.Kind == model.AssetKindFiat {
+						account.Currency = quote.Symbol
+						selected[*account.PlaidAccountID] = account
+					}
+				}
+			}
+		}
+		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, fetched, start, end)
+		return err
+	})
+	if err != nil {
+		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
+	}
+	return result, nil
+}
+
+type investmentTransactionKey struct {
+	accountID int64
+	plaidID   string
+}
+
+type investmentPositionKey struct{ accountID, assetID int64 }
+
+type investmentChange struct {
+	date   time.Time
+	amount decimal.Decimal
+}
+
+func applyInvestmentHistory(
+	ctx context.Context, tx *gorm.DB, userID int64, accounts map[string]model.Account,
+	fetched InvestmentTransactionsResult, start, end time.Time,
+) (SyncInvestmentTransactionsResult, error) {
+	var result SyncInvestmentTransactionsResult
+	cancellations := make(map[investmentTransactionKey]time.Time)
+	var ids []string
+	for _, row := range fetched.Transactions {
+		account, ok := accounts[row.PlaidAccountID]
+		if !ok || row.PlaidTransactionID == "" {
+			continue
+		}
+		if strings.EqualFold(row.Type, "cancel") {
+			date, err := time.Parse(time.DateOnly, row.Date)
+			if err != nil || date.Before(start) || date.After(end) {
+				continue
+			}
+			plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, 0)
+			if err == nil && plan.Action == ActionCancel {
+				target := plan.CancelPlaidTransactionID
+				cancellations[investmentTransactionKey{account.ID, target}] = date
+				ids = append(ids, target, target+":cash")
+			}
+			continue
+		}
+		ids = append(ids, row.PlaidTransactionID)
+	}
+
+	// Load tombstones as well. Already cancelled rows must stay deleted even
+	// when Plaid only returns the original on a subsequent poll.
+	existing := make(map[investmentTransactionKey]model.Transaction, len(ids))
+	accountIDs := make([]int64, 0, len(accounts))
+	for _, account := range accounts {
+		accountIDs = append(accountIDs, account.ID)
+	}
+	slices.Sort(ids)
+	for batch := range slices.Chunk(slices.Compact(ids), 250) {
+		var rows []model.Transaction
+		if err := tx.WithContext(ctx).Unscoped().
+			Where("user_id = ? AND account_id IN ? AND source = 'plaid' AND plaid_transaction_id IN ?", userID, accountIDs, batch).
+			Order("id ASC").Find(&rows).Error; err != nil {
+			return result, err
+		}
+		for _, row := range rows {
+			key := investmentTransactionKey{row.AccountID, *row.PlaidTransactionID}
+			if prior, ok := existing[key]; !ok || prior.DeletedAt.Valid {
+				existing[key] = row
+			}
+		}
+	}
+
+	changes := make(map[investmentPositionKey][]investmentChange)
+	recordChange := func(row model.Transaction, amount decimal.Decimal) {
+		key := investmentPositionKey{row.AccountID, row.AssetID}
+		changes[key] = append(changes[key], investmentChange{row.TransactionDate, amount})
+	}
+	quotes := make(map[int64]int64, len(accounts))
+	for _, account := range accounts {
+		quotes[account.ID] = account.PrimaryQuoteAssetID
+	}
+	txRepo := repository.NewTransactionRepository(tx)
+	deletedAt := time.Now().UTC()
+	for key, date := range cancellations {
+		original := existing[key]
+		cash := existing[investmentTransactionKey{key.accountID, key.plaidID + ":cash"}]
+		if original.ID == 0 {
+			// Plaid can report a cancellation before it reports the original.
+			// Keep the explicit target tombstoned with the existing soft-delete
+			// fields so a later page can never introduce it as a live entry.
+			marker := model.Transaction{
+				UserID: userID, AccountID: key.accountID, AssetID: quotes[key.accountID],
+				Source: "plaid", PlaidTransactionID: &key.plaidID, TransactionDate: date,
+				DeletedAt: gorm.DeletedAt{Time: deletedAt, Valid: true}, DeletedBy: strPtr(model.DeletedBySync),
+			}
+			if err := txRepo.Create(ctx, &marker); err != nil {
+				return result, err
+			}
+		}
+		removed := false
+		for _, row := range []model.Transaction{original, cash} {
+			if row.ID == 0 || row.DeletedAt.Valid {
+				continue
+			}
+			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND id = ?", userID, key.accountID, row.ID).
+				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync}).Error; err != nil {
+				return result, err
+			}
+			recordChange(row, row.Amount.Neg())
+			removed = true
+		}
+		if removed {
+			result.Cancelled++
+		}
+	}
+
+	assetRepo := repository.NewAssetRepository(tx)
+	securities := make(map[string]PlaidSecurity, len(fetched.Securities))
+	for _, security := range fetched.Securities {
+		securities[security.PlaidSecurityID] = security
+	}
+	resolvedAssets := make(map[string]int64, len(securities))
+	for _, row := range fetched.Transactions {
+		account, ok := accounts[row.PlaidAccountID]
+		if !ok || strings.EqualFold(row.Type, "cancel") {
+			continue
+		}
+		key := investmentTransactionKey{account.ID, row.PlaidTransactionID}
+		if _, cancelled := cancellations[key]; cancelled || existing[key].ID != 0 {
+			continue
+		}
+		date, err := time.Parse(time.DateOnly, row.Date)
+		if err != nil || row.PlaidTransactionID == "" {
+			result.Failed++
+			continue
+		}
+		if date.Before(start) || date.After(end) || row.MissingAmount || row.IsoCurrencyCode == "" ||
+			!strings.EqualFold(row.IsoCurrencyCode, account.Currency) {
+			result.Skipped++
+			continue
+		}
+		isTrade := strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
+		if isTrade && (row.MissingQuantity || row.Quantity.IsZero()) {
+			result.Skipped++
+			continue
+		}
+		var assetID int64
+		if isTrade && row.PlaidSecurityID != nil {
+			id := *row.PlaidSecurityID
+			assetID = resolvedAssets[id]
+			if assetID == 0 {
+				security := securities[id]
+				if symbol := SecuritySymbol(security); symbol != "" {
+					asset, err := assetRepo.EnsureBySymbolKind(ctx, symbol, SecurityKind(security.Type, security.IsCashEquivalent), security.Name)
+					if err != nil {
+						return result, err
+					}
+					assetID = asset.ID
+					resolvedAssets[id] = assetID
+				}
+			}
+		}
+		plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, assetID)
+		if err != nil {
+			// A malformed row may be fixed upstream. Count it without
+			// persisting its payload or adding the same error on every poll.
+			result.Failed++
+			continue
+		}
+		switch plan.Action {
+		case ActionPair:
+			if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
+				return result, err
+			}
+			existing[key] = *plan.Security
+			recordChange(*plan.Security, plan.Security.Amount)
+			recordChange(*plan.Cash, plan.Cash.Amount)
+			result.PairedInserted++
+		case ActionSingleCash:
+			if err := txRepo.Create(ctx, plan.Cash); err != nil {
+				return result, err
+			}
+			existing[key] = *plan.Cash
+			recordChange(*plan.Cash, plan.Cash.Amount)
+			result.CashInserted++
+		default:
+			result.Skipped++
+		}
+	}
+	for key, movements := range changes {
+		if err := rebaseInvestmentPosition(ctx, tx, userID, key, movements); err != nil {
+			return result, err
+		}
+	}
+	return result, nil
+}

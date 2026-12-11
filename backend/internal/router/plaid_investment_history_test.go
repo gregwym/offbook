@@ -1,0 +1,390 @@
+package router_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/crypto"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/auth"
+	plaid "github.com/gregwym/offbook/backend/internal/service/plaid"
+)
+
+func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := openTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	hash, err := auth.HashPassword("fixture-investment-pass")
+	check(err)
+	prefix := fmt.Sprintf("history-%d", time.Now().UnixNano())
+	user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
+	check(db.Create(&user).Error)
+	t.Cleanup(func() {
+		for _, row := range []any{
+			&model.Session{}, &model.PlaidSyncError{}, &model.Transaction{},
+			&model.AccountBalanceObservation{}, &model.Position{}, &model.Account{}, &model.PlaidItem{},
+		} {
+			if err := db.Unscoped().Where("user_id = ?", user.ID).Delete(row).Error; err != nil {
+				t.Error(err)
+			}
+		}
+		if err := db.Unscoped().Delete(&user).Error; err != nil {
+			t.Error(err)
+		}
+	})
+
+	itemID, portfolioID, bankID := prefix+"-item", prefix+"-portfolio", prefix+"-bank"
+	now := time.Now().UTC()
+	day := func(ago int) string { return now.AddDate(0, 0, -ago).Format(time.DateOnly) }
+	trade := func(id, kind, subtype, date string, quantity, amount int) map[string]any {
+		return map[string]any{
+			"investment_transaction_id": prefix + "-" + id, "account_id": portfolioID, "security_id": "fictional-equity",
+			"type": kind, "subtype": subtype, "date": date, "quantity": quantity, "price": 10,
+			"amount": amount, "name": id, "iso_currency_code": "USD",
+		}
+	}
+	purchase := trade("historic purchase", "buy", "buy", "2023-02-28", 4, 40)
+	cashDividend := trade("cash dividend", "cash", "dividend", day(10), 0, -5)
+	earlyCancelled := trade("never posted", "buy", "buy", day(90), 2, 20)
+	earlyCancel := trade("first cancellation", "cancel", "cancel", day(30), 0, 0)
+	earlyCancel["cancel_transaction_id"] = earlyCancelled["investment_transaction_id"]
+	lateCancel := trade("later cancellation", "cancel", "cancel", day(1), 0, 0)
+	lateCancel["cancel_transaction_id"] = purchase["investment_transaction_id"]
+	unknownAccount := trade("outside selection", "cash", "dividend", day(1), 0, -999)
+	unknownAccount["account_id"] = prefix + "-not-selected"
+	noCurrency := trade("unknown currency", "cash", "dividend", day(1), 0, -88)
+	noCurrency["iso_currency_code"] = nil
+	noAmount := trade("unknown amount", "cash", "dividend", day(1), 0, -88)
+	noAmount["amount"] = nil
+	sell := trade("security sale", "sell", "sell", day(9), -1, -10)
+	rebuy := trade("restored share", "buy", "buy", day(8), 1, 10)
+	interest := trade("cash interest", "cash", "interest", day(7), 0, -2)
+	fee := trade("actual fee", "fee", "fee", day(6), 0, 2)
+	security := map[string]any{"security_id": "fictional-equity", "ticker_symbol": "SIMINV", "type": "equity", "name": "Fictional equity", "iso_currency_code": "USD"}
+	dollars := map[string]any{"security_id": "fictional-cash", "ticker_symbol": "USD", "type": "cash", "name": "USD", "iso_currency_code": "USD", "is_cash_equivalent": true}
+	bank := map[string]any{"account_id": bankID, "name": "Fictional checking", "type": "depository", "subtype": "checking", "balances": map[string]any{"current": 45, "iso_currency_code": "USD"}}
+	portfolio := map[string]any{"account_id": portfolioID, "name": "Fictional investing", "type": "investment", "subtype": "brokerage", "balances": map[string]any{"current": 300, "iso_currency_code": "USD"}}
+
+	type pageRequest struct {
+		Start   string `json:"start_date"`
+		End     string `json:"end_date"`
+		Options struct {
+			Offset int      `json:"offset"`
+			IDs    []string `json:"account_ids"`
+		} `json:"options"`
+	}
+	var mu sync.Mutex
+	var pages []pageRequest
+	phase := "not ready"
+	setPhase := func(p string) {
+		mu.Lock()
+		defer mu.Unlock()
+		phase = p
+		pages = nil
+	}
+	requests := func() []pageRequest {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(pages)
+	}
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		item := map[string]any{"item_id": itemID, "products": []string{"transactions", "investments"}, "consented_products": []string{"transactions", "investments"}}
+		res := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{portfolio, bank}}
+		switch r.URL.Path {
+		case "/item/public_token/exchange":
+			res["item_id"], res["access_token"] = itemID, "fixture-access"
+		case "/link/token/create":
+			res["link_token"], res["expiration"] = "fixture-link", now.Add(time.Hour).Format(time.RFC3339)
+		case "/accounts/get":
+			switch phase {
+			case "not selected":
+				res["accounts"] = []any{bank}
+			case "not enabled":
+				delete(item, "products")
+				item["billed_products"] = []string{"transactions", "investments"}
+			case "not consented":
+				item["consented_products"] = []string{"transactions"}
+			}
+		case "/transactions/sync":
+			res["next_cursor"], res["has_more"] = "fixture-cursor", false
+			res["added"] = []any{map[string]any{"account_id": bankID, "transaction_id": prefix + "-bank credit", "date": day(5),
+				"name": "bank credit", "amount": -45, "iso_currency_code": "USD", "pending": false}}
+			res["modified"], res["removed"] = []any{}, []any{}
+		case "/investments/holdings/get":
+			res["securities"] = []any{security, dollars}
+			res["holdings"] = []any{
+				map[string]any{"security_id": "fictional-equity", "account_id": portfolioID, "quantity": 10, "institution_price": 20, "institution_value": 200, "cost_basis": 77, "iso_currency_code": "USD"},
+				map[string]any{"security_id": "fictional-cash", "account_id": portfolioID, "quantity": 100, "institution_price": 1, "institution_value": 100, "iso_currency_code": "USD"},
+			}
+			if phase == "no cash snapshot" {
+				res["holdings"] = res["holdings"].([]any)[:1]
+			}
+			if phase == "missing portfolio snapshot" {
+				res["accounts"], res["holdings"] = []any{bank}, []any{}
+			}
+			if phase == "not selected" {
+				res["accounts"], res["holdings"] = []any{bank}, []any{}
+			}
+		case "/investments/transactions/get":
+			var page pageRequest
+			if err := json.NewDecoder(r.Body).Decode(&page); err != nil {
+				t.Error(err)
+			}
+			pages = append(pages, page)
+			if phase == "not ready" {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error_type": "ITEM_ERROR", "error_code": "PRODUCT_NOT_READY", "error_message": "Fixture loading"})
+				return
+			}
+			rows := []any{cashDividend}
+			switch phase {
+			case "full", "missing page":
+				rows = []any{unknownAccount, noCurrency, noAmount, fee, interest, rebuy, sell, cashDividend, earlyCancel}
+				for i := 0; i < 241; i++ {
+					rows = append(rows, trade(fmt.Sprintf("unknown-%d", i), "unknown", "unknown", day(35), 0, 0))
+				}
+				rows = append(rows, earlyCancelled, purchase)
+			case "later cancel":
+				rows = []any{lateCancel, cashDividend, purchase}
+			case "repeat original", "no cash snapshot", "missing portfolio snapshot":
+				rows = []any{cashDividend, earlyCancelled, purchase}
+			}
+			next := min(page.Options.Offset+250, len(rows))
+			res["total_investment_transactions"] = len(rows)
+			res["investment_transactions"] = rows[page.Options.Offset:next]
+			if phase == "missing page" && page.Options.Offset > 0 {
+				res["investment_transactions"] = []any{}
+			}
+			res["securities"] = []any{security}
+		default:
+			t.Errorf("unexpected mock route: %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+		if err := json.NewEncoder(w).Encode(res); err != nil {
+			t.Error(err)
+		}
+	}))
+	t.Cleanup(upstream.Close)
+
+	key := make([]byte, 32)
+	cfg := config.Config{SessionSecret: "fixture-investment-session", PlaidClientID: "fixture", PlaidSecret: "fixture", PlaidEnv: upstream.URL, PlaidTokenKey: key}
+	handler := router.New(cfg, db)
+	var cookie *http.Cookie
+	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, rec.Code, status, rec.Body)
+		}
+		return rec
+	}
+	post := func(path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		return request(http.MethodPost, path, body, status)
+	}
+	cookie = post("/auth/signin", fmt.Sprintf(`{"email":%q,"password":"fixture-investment-pass"}`, user.Email), 200).Result().Cookies()[0]
+	post("/plaid/link/exchange", `{"public_token":"fixture-public"}`, 201)
+	var item model.PlaidItem
+	check(db.Where("user_id = ? AND plaid_item_id = ?", user.ID, itemID).First(&item).Error)
+	if !item.InvestmentTransactionsEnabled {
+		t.Fatal("new exchange did not enable history")
+	}
+
+	path := "/plaid/items/" + itemID
+	post(path+"/sync", "", 204)
+	var account model.Account
+	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, portfolioID).First(&account).Error)
+	positions := func(wantCash, wantShares string) {
+		t.Helper()
+		var rows []struct {
+			Symbol    string
+			Quantity  decimal.Decimal
+			CostBasis *decimal.Decimal
+		}
+		check(db.Raw(`SELECT a.symbol, p.quantity, p.cost_basis FROM positions p JOIN assets a ON a.id=p.asset_id
+			WHERE p.user_id=? AND p.account_id=?`, user.ID, account.ID).Scan(&rows).Error)
+		values := map[string]string{}
+		for _, row := range rows {
+			values[row.Symbol] = row.Quantity.String()
+			if row.Symbol == "SIMINV" && (row.CostBasis == nil || row.CostBasis.String() != "77") {
+				t.Fatalf("broker cost basis lost: %+v", row)
+			}
+		}
+		if values["USD"] != wantCash || values["SIMINV"] != wantShares {
+			t.Fatalf("positions = %v, want cash=%s shares=%s", values, wantCash, wantShares)
+		}
+	}
+	count := func(predicate string, args ...any) int64 {
+		t.Helper()
+		var n int64
+		check(db.Model(&model.Transaction{}).Where("user_id = ?", user.ID).Where(predicate, args...).Count(&n).Error)
+		return n
+	}
+	positions("100", "10")
+	if len(requests()) != 1 || count("plaid_transaction_id = ?", prefix+"-bank credit") != 1 {
+		t.Fatal("not-ready investment history blocked bank sync or skipped investment request")
+	}
+	t.Log("not ready: bank entry and USD 100 / 10 shares already visible")
+
+	// Shift only the synthetic link date so the earliest sample is 731 days
+	// earlier, across leap day. The lower bound remains fixed across retries.
+	check(db.Model(&item).Update("created_at", time.Date(2025, 2, 28, 12, 0, 0, 0, time.UTC)).Error)
+	setPhase("partial")
+	post(path+"/sync", "", 204)
+	positions("100", "10")
+	if count("plaid_transaction_id = ?", cashDividend["investment_transaction_id"]) != 1 {
+		t.Fatal("recent history did not import")
+	}
+	t.Log("first successful response contains only the dividend; balances stay pinned")
+
+	setPhase("missing page")
+	post(path+"/sync", "", 502)
+	if count("kind = ?", model.KindTradeLeg) != 0 {
+		t.Fatal("a failed pagination batch wrote trade legs")
+	}
+	positions("100", "10")
+
+	client, err := plaid.NewSDKClient(plaid.Config{ClientID: cfg.PlaidClientID, Secret: cfg.PlaidSecret, Env: cfg.PlaidEnv})
+	check(err)
+	box, err := crypto.NewSecretBox(key)
+	check(err)
+	itemRepo := investmentHistoryItemRepo{PlaidItemRepository: repository.NewPlaidItemRepository(db), item: item}
+	accountRepo := repository.NewAccountRepository(db)
+	svc := plaid.NewService(client, box, itemRepo, accountRepo, repository.NewTransactionRepository(db),
+		repository.NewPlaidSyncErrorRepository(db), repository.NewAssetRepository(db), repository.NewPositionRepository(db),
+		service.NewPIIService(nil, nil), nil, db)
+	setPhase("full")
+	run := plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
+	if run.Synced != 1 || run.Failed != 0 {
+		t.Fatalf("scheduled retry: %+v", run)
+	}
+	p := requests()
+	if len(p) != 2 || p[0].Options.Offset != 0 || p[1].Options.Offset != 250 ||
+		p[0].Start != "2023-02-28" || p[1].Start != p[0].Start || p[0].End != p[1].End ||
+		!slices.Equal(p[0].Options.IDs, []string{portfolioID}) || !slices.Equal(p[1].Options.IDs, []string{portfolioID}) {
+		t.Fatalf("wrong historical window, offsets or selected accounts: %+v", p)
+	}
+	positions("100", "10")
+	index := fmt.Sprintf("/transactions?account_id=%d", account.ID)
+	listed := request(http.MethodGet, index, "", 200).Body.String()
+	for _, label := range []string{"historic purchase", "cash dividend", "security sale", "cash interest", "actual fee"} {
+		if !strings.Contains(listed, label) {
+			t.Fatalf("missing %q in personal register: %s", label, listed)
+		}
+	}
+	for _, label := range []string{"outside selection", "never posted", "unknown currency", "unknown amount"} {
+		if strings.Contains(listed, label) {
+			t.Fatalf("unexpected %q in the personal register", label)
+		}
+	}
+	if spending := request(http.MethodGet, index+"&spending=true", "", 200).Body.String(); strings.Contains(spending, "historic purchase") || strings.Contains(spending, "security sale") {
+		t.Fatal("a trade appeared in ordinary spending")
+	}
+	if count("account_id = ? AND kind = ? AND amount IN ?", account.ID, model.KindOpeningBalance, []int{135, 6}) != 2 {
+		t.Fatal("cash and share opening balances did not absorb the historical deltas")
+	}
+	var midHistory []struct {
+		Symbol   string
+		Quantity decimal.Decimal
+	}
+	check(db.Raw(`SELECT a.symbol, SUM(t.amount) AS quantity FROM transactions t JOIN assets a ON a.id=t.asset_id
+		WHERE t.user_id=? AND t.account_id=? AND t.deleted_at IS NULL AND t.transaction_date <= '2023-03-01'
+		GROUP BY a.symbol ORDER BY a.symbol`, user.ID, account.ID).Scan(&midHistory).Error)
+	if len(midHistory) != 2 || midHistory[0].Symbol != "SIMINV" || midHistory[0].Quantity.String() != "10" ||
+		midHistory[1].Symbol != "USD" || midHistory[1].Quantity.String() != "95" {
+		t.Fatalf("historical holdings after the buy: %+v", midHistory)
+	}
+	reconciliation := request(http.MethodGet, fmt.Sprintf("/accounts/%d/reconciliation", account.ID), "", 200).Body.String()
+	for _, checkpoint := range []string{
+		`"observed_quantity":"100","prior_fold":"-35","delta":"135"`,
+		`"observed_quantity":"10","prior_fold":"4","delta":"6"`,
+	} {
+		if !strings.Contains(reconciliation, checkpoint) {
+			t.Fatalf("wrong comparison on the broker's observation date: %s", reconciliation)
+		}
+	}
+	t.Log("scheduled full history: 2 pages, only selected brokerage, 731-day boundary, opening USD 135 / 6 shares, historical USD 95 / 10 shares, present USD 100 / 10 shares")
+
+	adjustments := count("account_id = ? AND kind = ?", account.ID, model.KindAdjustment)
+	duplicate := post(path+"/sync-investment-transactions", "", 200).Body.String()
+	for _, counter := range []string{`"paired_inserted":0`, `"cash_inserted":0`, `"cancelled":0`, `"failed":0`} {
+		if !strings.Contains(duplicate, counter) {
+			t.Fatalf("repeated sync: %s", duplicate)
+		}
+	}
+	if count("account_id = ? AND kind = ?", account.ID, model.KindAdjustment) != adjustments {
+		t.Fatal("repeat added reconciliation adjustments")
+	}
+
+	setPhase("later cancel")
+	post(path+"/sync", "", 204)
+	setPhase("repeat original")
+	post(path+"/sync", "", 204)
+	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
+		t.Fatal("the later cancellation did not remove both legs or a retry resurrected them")
+	}
+	positions("100", "10")
+	setPhase("no cash snapshot")
+	post(path+"/sync", "", 204)
+	positions("100", "10")
+	setPhase("missing portfolio snapshot")
+	post(path+"/sync", "", 502)
+	positions("100", "10")
+	t.Log("late cancellation removed both legs and survived retry; missing cash or holdings preserved the last real balances")
+
+	for _, phase := range []string{"not selected", "not enabled", "not consented"} {
+		setPhase(phase)
+		post(path+"/sync", "", 204)
+		post(path+"/sync-investment-transactions", "", 200)
+		if len(requests()) != 0 {
+			t.Fatalf("investment endpoint was called when %s", phase)
+		}
+	}
+	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
+	setPhase("full")
+	post("/plaid/link/token", fmt.Sprintf(`{"plaid_item_id":%q}`, itemID), 200)
+	post(path+"/sync", "", 204)
+	post(path+"/sync-investment-transactions", "", 200)
+	if len(requests()) != 0 {
+		t.Fatal("legacy item called investment history after reauth")
+	}
+	t.Log("normal and manual routes made zero history requests for old/reauthorized, unselected, billed-only and unconsented connections")
+}
+
+type investmentHistoryItemRepo struct {
+	repository.PlaidItemRepository
+	item model.PlaidItem
+}
+
+func (r investmentHistoryItemRepo) ListAllActive(context.Context) ([]model.PlaidItem, error) {
+	return []model.PlaidItem{r.item}, nil
+}

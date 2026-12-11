@@ -88,6 +88,8 @@ type SyncAccountsResult struct {
 	portfoliosNeedingHoldings []string
 	creditAccountIDs          []string
 	itemID                    int64
+	investmentItem            *model.PlaidItem
+	investmentAccountIDs      []string
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -374,12 +376,13 @@ func (s *Service) ExchangePublicToken(ctx context.Context, userID int64, publicT
 	}
 
 	row := &model.PlaidItem{
-		UserID:          userID,
-		PlaidItemID:     item.ItemID,
-		AccessTokenEnc:  enc,
-		InstitutionID:   item.InstitutionID,
-		InstitutionName: item.InstitutionName,
-		Status:          "active",
+		UserID:                        userID,
+		PlaidItemID:                   item.ItemID,
+		AccessTokenEnc:                enc,
+		InstitutionID:                 item.InstitutionID,
+		InstitutionName:               item.InstitutionName,
+		Status:                        "active",
+		InvestmentTransactionsEnabled: true,
 	}
 	if err := s.itemRepo.Create(ctx, row); err != nil {
 		return nil, fmt.Errorf("plaid: persist item: %w", err)
@@ -437,6 +440,9 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 
 	out.Products = result.Products
 	out.itemID = item.ID
+	if item.InvestmentTransactionsEnabled && result.InvestmentsGranted {
+		out.investmentItem = item
+	}
 	for _, da := range result.Accounts {
 		accountType := MapAccountType(da.Type, da.Subtype)
 		if accountType == "credit_card" {
@@ -459,8 +465,13 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		acct.Name = da.Name
 		acct.InstitutionSlug = institutionSlug
 		acct.AccountType = accountType
-		if model.IsPortfolioAccountType(acct.AccountType) && !da.Balances.confirmedEmpty() {
-			out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
+		if model.IsPortfolioAccountType(acct.AccountType) {
+			if !da.Balances.confirmedEmpty() {
+				out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
+			}
+			if out.investmentItem != nil && da.PlaidAccountID != "" && (da.Type == "investment" || da.Type == "brokerage") {
+				out.investmentAccountIDs = append(out.investmentAccountIDs, da.PlaidAccountID)
+			}
 		}
 		acct.Currency = da.Currency
 		acct.PrimaryQuoteAssetID = quoteAsset.ID
@@ -635,11 +646,11 @@ func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string
 		log.Printf("plaid sync: source=manual accounts=failed error=%s", syncErrorKind(err))
 		return err
 	}
-	transactionsErr, holdingsErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, "manual")
-	return errors.Join(transactionsErr, holdingsErr)
+	transactionsErr, holdingsErr, investmentErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, "manual")
+	return errors.Join(transactionsErr, holdingsErr, investmentErr)
 }
 
-func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error) {
+func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error, error) {
 	products := accounts.Products
 	var transactions SyncTransactionsResult
 	var transactionsErr, holdingsErr error
@@ -657,7 +668,22 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	}
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
-	return transactionsErr, holdingsErr
+	var investmentErr error
+	if len(accounts.investmentAccountIDs) > 0 &&
+		!isReauthRequired(transactionsErr) && !isReauthRequired(holdingsErr) {
+		result, err := s.syncInvestmentTransactions(ctx, accounts)
+		kind := syncErrorKind(err)
+		log.Printf("plaid investment sync: source=%s status=%s pairs=%d cash=%d cancelled=%d skipped=%d failed=%d",
+			source, kind, result.PairedInserted, result.CashInserted, result.Cancelled, result.Skipped, result.Failed)
+		if kind != "product_not_ready" {
+			investmentErr = err
+		}
+		if investmentErr != nil && (isReauthRequired(investmentErr) ||
+			(transactionsErr == nil && holdingsErr == nil && transactions.Failed == 0)) {
+			s.recordSyncFailure(context.WithoutCancel(ctx), accounts.investmentItem, investmentErr)
+		}
+	}
+	return transactionsErr, holdingsErr, investmentErr
 }
 
 func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, err error) {
