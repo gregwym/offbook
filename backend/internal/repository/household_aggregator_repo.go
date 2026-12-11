@@ -99,10 +99,9 @@ type HouseholdAggregatorRepository interface {
 	// of its own (account, asset) — the day-0 anchor (#528).
 	FoldByAccountSetAsOf(ctx context.Context, accountIDs []int64, asOf time.Time) ([]model.Position, error)
 
-	// AssetKinds maps asset id → asset kind (fiat/crypto/equity/…) for the
-	// per-class drill-in of the net-worth trend. Assets are a global catalog
-	// (no user data), so this is not a cross-user read of private rows.
-	AssetKinds(ctx context.Context, assetIDs []int64) (map[int64]string, error)
+	// AssetLabels returns the catalog IDs, kinds and symbols for the
+	// net-worth trend's asset allocation.
+	AssetLabels(ctx context.Context, assetIDs []int64) ([]model.Asset, error)
 
 	// HouseholdQuote returns the household owner’s reporting currency.
 	HouseholdQuote(ctx context.Context, householdID int64) (model.Asset, error)
@@ -142,6 +141,7 @@ type AllocationPosition struct {
 	AssetID            int64
 	Quantity           decimal.Decimal
 	Kind               string
+	Symbol             string
 	BalanceUnconfirmed bool
 }
 
@@ -381,23 +381,13 @@ func (r *householdAggregatorRepo) FoldByAccountSetAsOf(ctx context.Context, acco
 	return out, nil
 }
 
-func (r *householdAggregatorRepo) AssetKinds(ctx context.Context, assetIDs []int64) (map[int64]string, error) {
-	out := make(map[int64]string, len(assetIDs))
+func (r *householdAggregatorRepo) AssetLabels(ctx context.Context, assetIDs []int64) ([]model.Asset, error) {
 	if len(assetIDs) == 0 {
-		return out, nil
+		return nil, nil
 	}
-	type row struct {
-		ID   int64
-		Kind string
-	}
-	var rows []row
-	if err := r.db.WithContext(ctx).Raw(`SELECT id, kind FROM assets WHERE id IN ?`, assetIDs).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	for _, r := range rows {
-		out[r.ID] = r.Kind
-	}
-	return out, nil
+	var rows []model.Asset
+	err := r.db.WithContext(ctx).Select("id", "kind", "symbol").Find(&rows, assetIDs).Error
+	return rows, err
 }
 
 func householdReportCurrency(db *gorm.DB, householdID int64) *gorm.DB {

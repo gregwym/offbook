@@ -86,10 +86,11 @@ type UnpricedAsset struct {
 }
 
 type AccountPosition struct {
-	AssetID     int64            `json:"asset_id"`
-	Symbol      string           `json:"symbol"`
-	Kind        string           `json:"kind"`
-	DisplayName *string          `json:"display_name,omitempty"`
-	Quantity    decimal.Decimal  `json:"quantity"`
-	Value       *decimal.Decimal `json:"value"`
+	AssetID        int64            `json:"asset_id"`
+	Symbol         string           `json:"symbol"`
+	Kind           string           `json:"kind"`
+	AllocationKind string           `json:"allocation_kind"`
+	DisplayName    *string          `json:"display_name,omitempty"`
+	Quantity       decimal.Decimal  `json:"quantity"`
+	Value          *decimal.Decimal `json:"value"`
 }
