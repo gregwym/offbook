@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -83,14 +84,24 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			wantLog: []string{"source=scheduled", "provider_status=initial_update_complete", "had_cursor=false has_cursor=true", "received=0"},
 		},
 		{
-			name: "row does not map to a local account", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			name: "card row does not map to a local account", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
 			cursor: private + "_cursor", row: "unmapped", wantStatus: "ok_with_errors", wantCalls: 1, wantHTTP: 204,
-			wantLog: []string{"received=1 credit_received=0 credit_imported=0", "credit_present=no unresolved=1 mapping_failed=1"},
+			wantLog: []string{"credit_accounts=1", "received=1 credit_received=1 credit_imported=0", "credit_present=no unresolved=1 mapping_failed=1"},
 		},
 		{
 			name: "card row fails to write", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
 			cursor: private + "_cursor", row: "overflow", wantStatus: "ok_with_errors", wantCalls: 1, wantHTTP: 204,
 			wantLog: []string{"received=1 credit_received=1 credit_imported=0", "credit_present=no unresolved=1", "storage_failed=1"},
+		},
+		{
+			name: "manual pending to posted conflict", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "posted_conflict", wantStatus: "ok_with_errors", wantCalls: 2, wantRows: 2, wantHTTP: 204,
+			wantLog: []string{"source=manual", "credit_received=1 credit_imported=0", "credit_present=yes unresolved=1", "storage_failed=1"},
+		},
+		{
+			name: "scheduled pending to posted conflict", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "posted_conflict", wantStatus: "ok_with_errors", wantCalls: 2, wantRows: 2, scheduled: true,
+			wantLog: []string{"source=scheduled", "credit_received=1 credit_imported=0", "credit_present=yes unresolved=1", "storage_failed=1"},
 		},
 		{
 			name: "row imported", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
@@ -129,7 +140,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 					out["accounts"], out["item"] = []any{card}, item
 					out["holdings"], out["securities"] = []any{}, []any{}
 				case "/transactions/sync":
-					calls.Add(1)
+					call := calls.Add(1)
 					if tc.row == "provider_error" {
 						w.WriteHeader(http.StatusBadRequest)
 						out["error_type"], out["error_code"], out["error_message"] = "ITEM_ERROR", tc.status, private+"_raw_body"
@@ -140,15 +151,28 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 						}
 						added := []any{}
 						if tc.row != "" {
+							card["account_id"] = reportedAccount
+							out["accounts"] = []any{card}
 							amount := 2918.37
 							if tc.row == "overflow" {
 								amount = 2918372918372.91
 							}
-							added = append(added, map[string]any{
+							row := map[string]any{
 								"account_id": reportedAccount, "transaction_id": private + "_transaction",
 								"name": private + "_description", "merchant_name": private + "_merchant",
 								"date": "2026-08-01", "amount": amount, "iso_currency_code": "USD",
-							})
+							}
+							added = append(added, row)
+							if tc.row == "posted_conflict" {
+								pendingID := private + "_pending_transaction"
+								if call == 1 {
+									pending := maps.Clone(row)
+									pending["transaction_id"], pending["pending"] = pendingID, true
+									added = append(added, pending)
+								} else {
+									row["pending_transaction_id"] = pendingID
+								}
+							}
 						}
 						out["added"], out["modified"], out["removed"] = added, []any{}, []any{}
 						out["next_cursor"], out["has_more"], out["transactions_update_status"] = tc.cursor, false, tc.status
@@ -197,6 +221,9 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				}
 			}()
 
+			if tc.row == "posted_conflict" {
+				request(http.MethodPost, "/plaid/items/"+itemID+"/sync", "", 204)
+			}
 			logs.Reset()
 			if tc.scheduled {
 				client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: cfg.PlaidClientID, Secret: cfg.PlaidSecret, Env: cfg.PlaidEnv})
@@ -221,6 +248,12 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			itemList := request(http.MethodGet, "/plaid/items", "", 200)
 			if !strings.Contains(itemList.Body.String(), `"last_sync_status":"`+tc.wantStatus+`"`) {
 				t.Fatalf("Linked Institutions status did not show %s: %s", tc.wantStatus, itemList.Body)
+			}
+			if tc.row == "posted_conflict" {
+				failures := request(http.MethodGet, "/plaid/items/"+itemID+"/errors", "", 200)
+				if !strings.Contains(failures.Body.String(), `"error_message":"posted Plaid transaction already exists"`) {
+					t.Fatal("Linked Institutions did not return the fixed conflict message")
+				}
 			}
 			rows := request(http.MethodGet, "/transactions?search="+private+"_description", "", 200)
 			if !strings.Contains(rows.Body.String(), fmt.Sprintf(`"total":%d`, tc.wantRows)) || calls.Load() != int32(tc.wantCalls) {

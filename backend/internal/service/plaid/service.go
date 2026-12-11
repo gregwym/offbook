@@ -621,7 +621,10 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	products := accounts.Products
 	var transactions SyncTransactionsResult
 	var transactionsErr, holdingsErr error
-	diagnostic := transactionSyncLog{phase: "skipped", status: "unavailable", creditAccountIDs: accounts.creditAccountIDs}
+	diagnostic := transactionSyncLog{
+		phase: "skipped", status: "unavailable",
+		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
+	}
 	if slices.Contains(products, LinkTransactions) || len(products) == 0 {
 		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, &diagnostic)
 	}
@@ -629,7 +632,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		// Keep the bank failure or partial-sync status while saving positions.
 		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
 	}
-	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, accounts.creditAccountIDs),
+	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
 	return transactionsErr, holdingsErr
 }
@@ -674,6 +677,12 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 // partial failures.
 func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncTransactionsResult, error) {
 	return s.syncTransactions(ctx, userID, plaidItemID, &transactionSyncLog{})
+}
+
+// The live Plaid transaction key is user-scoped. Keep other Plaid writes
+// from claiming a posted ID between the pending-row check and its update.
+func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
+	return tx.WithContext(ctx).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
 }
 
 func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, diagnostic *transactionSyncLog) (result SyncTransactionsResult, retErr error) {
@@ -760,6 +769,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// statement hits the same Postgres transaction. Per-row savepoints
 	// isolate individual failures — see SAVEPOINT helper below.
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 		itemRepo := repository.NewPlaidItemRepository(tx)
 		acctRepo := repository.NewAccountRepository(tx)
@@ -926,6 +938,17 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 							merged, err := MergePlaidUpdate(pending, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 							if err != nil {
 								return err
+							}
+							var postedExists bool
+							err = tx.WithContext(ctx).Raw(`SELECT EXISTS (
+								SELECT 1 FROM transactions
+								WHERE user_id = ? AND plaid_transaction_id = ? AND deleted_at IS NULL
+							)`, userID, pt.PlaidTransactionID).Scan(&postedExists).Error
+							if err != nil {
+								return err
+							}
+							if postedExists {
+								return errors.New("posted Plaid transaction already exists")
 							}
 							id := pt.PlaidTransactionID
 							merged.PlaidTransactionID = &id

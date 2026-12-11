@@ -14,16 +14,17 @@ import (
 )
 
 type transactionSyncLog struct {
-	creditAccountIDs []string
-	phase, status    string
-	hadCursor        bool
-	hasCursor        bool
-	received         int
-	creditReceived   int
-	creditImported   int64
-	mappingFailed    int
-	validationFailed int
-	storageFailed    int
+	discoveredCreditAccounts int
+	creditAccountIDs         []string
+	phase, status            string
+	hadCursor                bool
+	hasCursor                bool
+	received                 int
+	creditReceived           int
+	creditImported           int64
+	mappingFailed            int
+	validationFailed         int
+	storageFailed            int
 }
 
 func (d *transactionSyncLog) observe(page SyncTransactionsPage) {
@@ -39,6 +40,11 @@ func (d *transactionSyncLog) observe(page SyncTransactionsPage) {
 	}
 	d.hasCursor = page.NextCursor != ""
 	d.received += len(page.Added) + len(page.Modified)
+	for _, id := range page.creditAccountIDs {
+		if !slices.Contains(d.creditAccountIDs, id) {
+			d.creditAccountIDs = append(d.creditAccountIDs, id)
+		}
+	}
 	for _, rows := range [][]PlaidTransaction{page.Added, page.Modified} {
 		for _, row := range rows {
 			if slices.Contains(d.creditAccountIDs, row.PlaidAccountID) {
@@ -67,7 +73,7 @@ func (d *transactionSyncLog) rowFailed(code string) {
 
 func (d *transactionSyncLog) write(source, creditPresent, unresolved string, transactionsErr, holdingsErr error) {
 	log.Printf("plaid sync: source=%s credit_accounts=%d transactions=%s provider_status=%s had_cursor=%t has_cursor=%t received=%d credit_received=%d credit_imported=%d credit_present=%s unresolved=%s mapping_failed=%d validation_failed=%d storage_failed=%d transactions_error=%s holdings_error=%s",
-		source, len(d.creditAccountIDs), d.phase, d.status, d.hadCursor, d.hasCursor, d.received, d.creditReceived, d.creditImported,
+		source, d.discoveredCreditAccounts, d.phase, d.status, d.hadCursor, d.hasCursor, d.received, d.creditReceived, d.creditImported,
 		creditPresent, unresolved, d.mappingFailed, d.validationFailed, d.storageFailed, syncErrorKind(transactionsErr), syncErrorKind(holdingsErr))
 }
 

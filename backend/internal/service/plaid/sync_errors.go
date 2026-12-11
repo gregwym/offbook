@@ -141,6 +141,9 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 	}
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 		acctRepo := repository.NewAccountRepository(tx)
 		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)

@@ -145,7 +145,8 @@ type SyncTransactionsPage struct {
 	NextCursor string
 	HasMore    bool
 
-	UpdateStatus plaid.TransactionsUpdateStatus
+	UpdateStatus     plaid.TransactionsUpdateStatus
+	creditAccountIDs []string
 }
 
 // PlaidTransaction is the slim view of one Plaid transaction. The
@@ -470,6 +471,11 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 		HasMore:    resp.GetHasMore(),
 
 		UpdateStatus: resp.GetTransactionsUpdateStatus(),
+	}
+	for _, account := range resp.GetAccounts() {
+		if MapAccountType(string(account.GetType()), string(account.GetSubtype())) == "credit_card" {
+			page.creditAccountIDs = append(page.creditAccountIDs, account.GetAccountId())
+		}
 	}
 	for _, t := range resp.GetAdded() {
 		page.Added = append(page.Added, convertPlaidTransaction(t))

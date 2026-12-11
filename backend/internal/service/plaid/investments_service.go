@@ -120,6 +120,9 @@ func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, 
 	}
 
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 		acctRepo := repository.NewAccountRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
