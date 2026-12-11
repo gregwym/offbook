@@ -13,7 +13,7 @@ export async function searchInstitutions(query: string): Promise<PlaidInstitutio
 }
 
 export async function createLinkToken(
-  request: { institution_id: string } | { plaid_item_id: string },
+  request: { institution_id: string } | { plaid_item_id: string; add_card_transactions?: true },
 ): Promise<LinkTokenResponse> {
   const res = await apiClient.post<ApiItem<LinkTokenResponse>>('/plaid/link/token', request)
   return res.data.data
@@ -29,8 +29,10 @@ export async function exchangePublicToken(publicToken: string): Promise<Exchange
   return res.data.data
 }
 
-export async function syncItem(itemID: string): Promise<void> {
-  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`)
+export async function syncItem(itemID: string, requireCardTransactions = false): Promise<void> {
+  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`, undefined, {
+    params: requireCardTransactions ? { require_card_transactions: true } : undefined,
+  })
 }
 
 export async function listItems(): Promise<{ items: PlaidItem[]; total: number }> {

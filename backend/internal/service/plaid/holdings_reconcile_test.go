@@ -40,7 +40,7 @@ func (f *fakePlaidClient) FetchInstitutionName(context.Context, string) (string,
 func (f *fakePlaidClient) FetchAccounts(context.Context, string) (plaidsvc.AccountsResult, error) {
 	return plaidsvc.AccountsResult{}, fmt.Errorf("not used in test")
 }
-func (f *fakePlaidClient) SyncTransactions(context.Context, string, string) (plaidsvc.SyncTransactionsPage, error) {
+func (f *fakePlaidClient) SyncTransactions(context.Context, string, string, int) (plaidsvc.SyncTransactionsPage, error) {
 	return plaidsvc.SyncTransactionsPage{}, fmt.Errorf("not used in test")
 }
 func (f *fakePlaidClient) FetchInvestmentTransactions(context.Context, string, []string, time.Time, time.Time) (plaidsvc.InvestmentTransactionsResult, error) {
@@ -49,7 +49,7 @@ func (f *fakePlaidClient) FetchInvestmentTransactions(context.Context, string, [
 func (f *fakePlaidClient) FetchHoldings(context.Context, string) (plaidsvc.HoldingsResult, error) {
 	return f.holdings, nil
 }
-func (f *fakePlaidClient) CreateUpdateLinkToken(context.Context, int64, string) (plaidsvc.LinkToken, error) {
+func (f *fakePlaidClient) CreateUpdateLinkToken(context.Context, int64, string, bool) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
 func (f *fakePlaidClient) ResetSandboxItemLogin(context.Context, string) error {

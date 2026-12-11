@@ -14,11 +14,18 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
+type observedPositionKey struct{ accountID, assetID int64 }
+
+type balanceMovement struct {
+	date   time.Time
+	amount decimal.Decimal
+}
+
 // A late movement replaces part of the balance Plaid already accounted for.
 // Absorb its delta at the first Plaid observation on or after the movement.
 // The first opening can move back to the earliest imported activity, so
 // balances between that activity and the first sync include the opening.
-func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, movements []investmentChange) error {
+func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, movements []balanceMovement) error {
 	txRepo := repository.NewTransactionRepository(tx)
 	obsRepo := repository.NewBalanceObservationRepository(tx)
 	observations, err := obsRepo.ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
@@ -144,12 +151,12 @@ func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, ke
 		}
 	}
 
-	return refreshInvestmentPosition(ctx, tx, txRepo, userID, key)
+	return nil
 }
 
 // A complete snapshot can arrive after the sale or withdrawal was imported.
 // Check the persisted position and its Plaid entries even on an empty replay.
-func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, asOf time.Time) error {
+func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, asOf time.Time) error {
 	var earliest model.Transaction
 	err := tx.WithContext(ctx).Select("transaction_date").
 		Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid' AND plaid_transaction_id IS NOT NULL",
@@ -182,7 +189,7 @@ func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID 
 	return refreshInvestmentPosition(ctx, tx, txRepo, userID, key)
 }
 
-func refreshInvestmentPosition(ctx context.Context, tx *gorm.DB, txRepo repository.TransactionRepository, userID int64, key investmentPositionKey) error {
+func refreshInvestmentPosition(ctx context.Context, tx *gorm.DB, txRepo repository.TransactionRepository, userID int64, key observedPositionKey) error {
 	quantity, err := txRepo.FoldQuantity(ctx, userID, key.accountID, key.assetID)
 	if err != nil {
 		return err

@@ -87,6 +87,8 @@ type SyncAccountsResult struct {
 	Products                  []LinkProduct `json:"products"`
 	portfoliosNeedingHoldings []string
 	creditAccountIDs          []string
+	transactionsConsented     bool
+	transactionsAvailable     bool
 	itemID                    int64
 	investmentItem            *model.PlaidItem
 	investmentAccountIDs      []string
@@ -267,7 +269,8 @@ func (s *Service) CreateLinkToken(ctx context.Context, userID int64, institution
 // a "reauth_required" item (#364). Ownership is enforced the same way as
 // every other item-scoped call: GetByPlaidItemID is userID-scoped, so a
 // caller can't request an update-mode token for someone else's item.
-func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaidItemID string) (LinkToken, error) {
+func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaidItemID string, addCardTransactions bool) (LinkToken, error) {
+	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() {
 		return LinkToken{}, ErrNotConfigured
 	}
@@ -278,12 +281,21 @@ func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaid
 		}
 		return LinkToken{}, fmt.Errorf("plaid: lookup item: %w", err)
 	}
+	if addCardTransactions {
+		eligible, err := s.canRequestCardTransactions(ctx, *item)
+		if err != nil {
+			return LinkToken{}, err
+		}
+		if !eligible {
+			return LinkToken{}, ErrCardTransactionsNotApplicable
+		}
+	}
 	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
 	if err != nil {
 		return LinkToken{}, fmt.Errorf("plaid: decrypt access_token: %w", err)
 	}
 	defer zeroBytes(tokenBytes)
-	return s.client.CreateUpdateLinkToken(ctx, userID, string(tokenBytes))
+	return s.client.CreateUpdateLinkToken(ctx, userID, string(tokenBytes), addCardTransactions)
 }
 
 // ResetSandboxItemLogin forces plaidItemID into ITEM_LOGIN_REQUIRED via
@@ -439,6 +451,8 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 	}
 
 	out.Products = result.Products
+	out.transactionsConsented = result.transactionsConsented
+	out.transactionsAvailable = result.transactionsAvailable
 	out.itemID = item.ID
 	if item.InvestmentTransactionsEnabled && result.InvestmentsGranted {
 		out.investmentItem = item
@@ -640,17 +654,25 @@ func capErrorMessage(s string) string {
 	return s
 }
 
-func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string) error {
+func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string, requireCardTransactions bool) error {
 	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
 	if err != nil {
 		log.Printf("plaid sync: source=manual accounts=failed error=%s", syncErrorKind(err))
 		return err
 	}
-	transactionsErr, holdingsErr, investmentErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, "manual")
+	if requireCardTransactions && !accounts.hasCardTransactionAccess() {
+		return ErrCardTransactionsConsentRequired
+	}
+	transactionsErr, holdingsErr, investmentErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, requireCardTransactions, "manual")
 	return errors.Join(transactionsErr, holdingsErr, investmentErr)
 }
 
-func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error, error) {
+// Plaid may confirm consent before the first call adds Transactions to products.
+func (a SyncAccountsResult) hasCardTransactionAccess() bool {
+	return len(a.creditAccountIDs) > 0 && (a.transactionsConsented || slices.Contains(a.Products, LinkTransactions))
+}
+
+func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings, startConsentedCardTransactions bool, source string) (error, error, error) {
 	products := accounts.Products
 	var transactions SyncTransactionsResult
 	var holdings HoldingsReconcileResult
@@ -659,8 +681,13 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		phase: "skipped", status: "unavailable",
 		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
 	}
-	if slices.Contains(products, LinkTransactions) || len(products) == 0 {
-		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, &diagnostic)
+	legacyTransactions := len(products) == 0 && !accounts.transactionsAvailable && !accounts.transactionsConsented
+	if slices.Contains(products, LinkTransactions) || startConsentedCardTransactions || legacyTransactions {
+		daysRequested := 0
+		if startConsentedCardTransactions {
+			daysRequested = plaidMaxTransactionHistoryDays
+		}
+		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic)
 	}
 	if slices.Contains(products, LinkInvestments) || legacyHoldings {
 		diagnostic.holdingsAttempted = true
@@ -726,7 +753,7 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 // See docs/ADR/0011 for the rationale on advancing the cursor across
 // partial failures.
 func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncTransactionsResult, error) {
-	return s.syncTransactions(ctx, userID, plaidItemID, &transactionSyncLog{})
+	return s.syncTransactions(ctx, userID, plaidItemID, 0, &transactionSyncLog{})
 }
 
 // The live Plaid transaction key is user-scoped. Keep other Plaid writes
@@ -735,7 +762,7 @@ func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
 	return tx.WithContext(logging.WithPrivateLogs(ctx)).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
 }
 
-func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, diagnostic *transactionSyncLog) (result SyncTransactionsResult, retErr error) {
+func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog) (result SyncTransactionsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	diagnostic.phase = "setup_failed"
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.syncErrRepo == nil || s.db == nil {
@@ -792,7 +819,8 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	var removed []string
 	diagnostic.phase = "provider_failed"
 	for {
-		page, err := s.client.SyncTransactions(ctx, accessToken, cursor)
+		page, err := s.client.SyncTransactions(ctx, accessToken, cursor, daysRequested)
+		daysRequested = 0
 		if err != nil {
 			return SyncTransactionsResult{}, err
 		}
@@ -828,6 +856,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)
 		obsRepo := repository.NewBalanceObservationRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
+		cardActivityIDs := changedPlaidTransactionIDs(added, modified, removed)
+		today := time.Now().UTC().Format(time.DateOnly)
+		cardBefore, err := readHistoricalCardActivity(ctx, tx, userID, plaidItemID, today, cardActivityIDs)
+		if err != nil {
+			return err
+		}
 		accountIDCache := map[string]accountRef{}
 		spIdx := 0
 
@@ -1112,6 +1146,14 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			default:
 				result.Removed++
 			}
+		}
+
+		cardAfter, err := readHistoricalCardActivity(ctx, tx, userID, plaidItemID, today, cardActivityIDs)
+		if err != nil {
+			return err
+		}
+		if err := rebaseCardBalances(ctx, tx, userID, cardBefore, cardAfter); err != nil {
+			return err
 		}
 
 		// Reconcile each account's cash position against the transaction

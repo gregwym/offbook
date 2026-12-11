@@ -871,7 +871,8 @@ function LinkedInstitutionsSection() {
   // session in "update mode" (link_token scoped to its existing item) before
   // syncing can resume. Mirrors AccountsAddPage's Plaid sub-flow, but scoped
   // to one item at a time here.
-  const [reconnectItemID, setReconnectItemID] = useState<string | null>(null)
+  const [reconnect, setReconnect] = useState<{ itemID: string; addCardTransactions?: true } | null>(null)
+  const reconnectItemID = reconnect?.itemID
   const [reconnectToken, setReconnectToken] = useState<string | null>(null)
   // Keyed by item: a failed attempt clears reconnectItemID, so the message
   // must remember which row it belongs to or it never renders (#641).
@@ -926,21 +927,21 @@ function LinkedInstitutionsSection() {
     // Update-mode Link doesn't need a public_token exchange — the item's
     // access_token is unchanged. Resuming a sync is what actually clears
     // reauth_required once the credentials verify.
-    const itemID = reconnectItemID
+    const attempt = reconnect
     clearPendingLink()
-    setReconnectItemID(null)
+    setReconnect(null)
     setReconnectToken(null)
-    if (!itemID) return
-    setSyncing(itemID)
-    syncItem(itemID)
+    if (!attempt) return
+    setSyncing(attempt.itemID)
+    syncItem(attempt.itemID, attempt.addCardTransactions)
       .then(() => refresh())
       .catch((e: unknown) => setError(errMsg(e)))
       .finally(() => setSyncing(null))
-  }, [reconnectItemID, refresh])
+  }, [reconnect, refresh])
 
   const onReconnectExit = useCallback(() => {
     clearPendingLink()
-    setReconnectItemID(null)
+    setReconnect(null)
     setReconnectToken(null)
   }, [])
 
@@ -956,11 +957,14 @@ function LinkedInstitutionsSection() {
     }
   }, [reconnectToken, reconnectLinkReady, openReconnectLink])
 
-  const onReconnect = async (item: PlaidItem) => {
+  const onReconnect = async (item: PlaidItem, addCardTransactions?: true) => {
     setReconnectError(null)
-    setReconnectItemID(item.plaid_item_id)
+    setReconnect({ itemID: item.plaid_item_id, addCardTransactions })
     try {
-      const t = await createLinkToken({ plaid_item_id: item.plaid_item_id })
+      const t = await createLinkToken({
+        plaid_item_id: item.plaid_item_id,
+        add_card_transactions: addCardTransactions,
+      })
       // OAuth banks resume on /plaid/oauth-return after a full-page
       // redirect (#502) — stash what that page needs to finish re-auth.
       savePendingLink({
@@ -968,11 +972,12 @@ function LinkedInstitutionsSection() {
         linkToken: t.link_token,
         expiration: t.expiration,
         itemId: item.plaid_item_id,
+        addCardTransactions,
       })
       setReconnectToken(t.link_token)
     } catch (e) {
       setReconnectError({ itemID: item.plaid_item_id, message: errMsg(e) })
-      setReconnectItemID(null)
+      setReconnect(null)
     }
   }
 
@@ -1043,12 +1048,12 @@ function LinkedInstitutionsSection() {
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {needsReconnect ? (
                     <button
                       type="button"
                       onClick={() => void onReconnect(it)}
-                      disabled={reconnectItemID === it.plaid_item_id || disconnecting === it.plaid_item_id}
+                      disabled={reconnect !== null || disconnecting === it.plaid_item_id}
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-amber-700 disabled:opacity-50 md:min-h-0"
                       aria-label={`Reconnect ${label}`}
                     >
@@ -1067,6 +1072,17 @@ function LinkedInstitutionsSection() {
                       {syncing === it.plaid_item_id ? 'Syncing…' : 'Sync'}
                     </button>
                   )}
+                  {!needsReconnect && it.can_request_card_transactions && (
+                    <button
+                      type="button"
+                      onClick={() => void onReconnect(it, true)}
+                      disabled={reconnect !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
+                      className="inline-flex min-h-[44px] items-center rounded-md border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 md:min-h-0"
+                      aria-label={`Add card transactions for ${label}`}
+                    >
+                      Add card transactions
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => onDisconnect(it)}
@@ -1079,9 +1095,9 @@ function LinkedInstitutionsSection() {
                   </button>
                 </div>
               </div>
-              {needsReconnect && reconnectError?.itemID === it.plaid_item_id && (
+              {reconnectError?.itemID === it.plaid_item_id && (
                 <div role="alert" className="mx-5 mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  Couldn’t start the reconnect: {reconnectError.message}
+                  {needsReconnect ? 'Couldn’t start the reconnect' : 'Couldn’t request card transactions'}: {reconnectError.message}
                 </div>
               )}
             </div>

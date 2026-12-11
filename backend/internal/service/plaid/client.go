@@ -37,7 +37,7 @@ type Client interface {
 	// "update mode" against an existing Item's accessToken — used by the
 	// #364 re-auth flow to resolve a reauth_required item. Plaid's update-
 	// mode contract omits `products`.
-	CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string) (LinkToken, error)
+	CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string, addCardTransactions bool) (LinkToken, error)
 
 	// ExchangePublicToken trades the public_token Plaid Link returns to the
 	// frontend for the durable access_token + item_id that future API calls
@@ -54,7 +54,7 @@ type Client interface {
 	// triggers the historical pull; a non-empty cursor delivers only what
 	// changed since that cursor. Callers paginate by re-calling with
 	// page.NextCursor while page.HasMore is true.
-	SyncTransactions(ctx context.Context, accessToken, cursor string) (SyncTransactionsPage, error)
+	SyncTransactions(ctx context.Context, accessToken, cursor string, daysRequested int) (SyncTransactionsPage, error)
 
 	// FetchInvestmentTransactions wraps /investments/transactions/get for
 	// the [from, to] date window. Plaid's API is not cursor-based here —
@@ -182,11 +182,13 @@ type PlaidTransaction struct {
 // AccountsResult bundles the institution descriptor and the account list
 // returned from /accounts/get + /identity/get.
 type AccountsResult struct {
-	InstitutionID      *string
-	InstitutionName    *string
-	Accounts           []DiscoveredAccount
-	Products           []LinkProduct
-	InvestmentsGranted bool
+	InstitutionID         *string
+	InstitutionName       *string
+	Accounts              []DiscoveredAccount
+	Products              []LinkProduct
+	transactionsConsented bool
+	transactionsAvailable bool
+	InvestmentsGranted    bool
 }
 
 // DiscoveredAccount is the slim view of one Plaid account that the
@@ -370,7 +372,7 @@ func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, instituti
 	case hasTransactions:
 		req.SetProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
 		transactions := plaid.NewLinkTokenTransactions()
-		transactions.SetDaysRequested(730) // Plaid's maximum for initial Transactions history.
+		transactions.SetDaysRequested(plaidMaxTransactionHistoryDays)
 		req.SetTransactions(*transactions)
 		req.SetOptionalProducts([]plaid.Products{plaid.PRODUCTS_IDENTITY})
 		if hasInvestments {
@@ -384,10 +386,13 @@ func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, instituti
 	return c.createLinkToken(ctx, req)
 }
 
-func (c *SDKClient) CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string) (LinkToken, error) {
+func (c *SDKClient) CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string, addCardTransactions bool) (LinkToken, error) {
 	req := plaid.NewLinkTokenCreateRequest(c.clientName, c.language, c.countryCode)
 	req.SetUser(*plaid.NewLinkTokenCreateRequestUser(fmt.Sprintf("user-%d", userID)))
 	req.SetAccessToken(accessToken)
+	if addCardTransactions {
+		req.SetAdditionalConsentedProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
+	}
 	// Update mode omits `products` per Plaid's Link update-mode contract.
 	return c.createLinkToken(ctx, req)
 }
@@ -425,7 +430,10 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 	}, nil
 }
 
-const invalidProductCode = "INVALID_PRODUCT"
+const (
+	invalidProductCode             = "INVALID_PRODUCT"
+	plaidMaxTransactionHistoryDays = 730
+)
 
 var (
 	linkErrorCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
@@ -481,9 +489,11 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 		rawProducts = item.GetBilledProducts()
 	}
 	out := AccountsResult{
-		Accounts:           make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
-		Products:           make([]LinkProduct, 0, 2),
-		InvestmentsGranted: investmentsGranted,
+		Accounts:              make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
+		Products:              make([]LinkProduct, 0, 2),
+		transactionsConsented: slices.Contains(consent, plaid.PRODUCTS_TRANSACTIONS),
+		transactionsAvailable: slices.Contains(item.GetAvailableProducts(), plaid.PRODUCTS_TRANSACTIONS),
+		InvestmentsGranted:    investmentsGranted,
 	}
 	hasIdentity := false
 	for _, product := range rawProducts {
@@ -545,7 +555,7 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 	return out, nil
 }
 
-func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor string) (SyncTransactionsPage, error) {
+func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor string, daysRequested int) (SyncTransactionsPage, error) {
 	req := plaid.NewTransactionsSyncRequest(accessToken)
 	if cursor != "" {
 		req.SetCursor(cursor)
@@ -555,6 +565,9 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 	// (0, false) and the row stays uncategorized — #181.
 	opts := plaid.NewTransactionsSyncRequestOptions()
 	opts.SetIncludePersonalFinanceCategory(true)
+	if cursor == "" && daysRequested > 0 {
+		opts.SetDaysRequested(int32(daysRequested))
+	}
 	req.SetOptions(*opts)
 	resp, _, err := c.api.PlaidApi.TransactionsSync(ctx).TransactionsSyncRequest(*req).Execute()
 	if err != nil {

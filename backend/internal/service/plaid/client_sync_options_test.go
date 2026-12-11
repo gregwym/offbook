@@ -47,7 +47,7 @@ func TestSyncTransactions_RequestsPersonalFinanceCategory(t *testing.T) {
 	if err != nil {
 		t.Fatalf("client: %v", err)
 	}
-	if _, err := client.SyncTransactions(context.Background(), "access-sandbox-x", ""); err != nil {
+	if _, err := client.SyncTransactions(context.Background(), "access-sandbox-x", "", 0); err != nil {
 		t.Fatalf("SyncTransactions: %v", err)
 	}
 

@@ -23,6 +23,7 @@ export type PendingPlaidLink = {
   // item after a successful exchange in new mode. Lets a reload resume the
   // syncs instead of exchanging twice.
   itemId?: string
+  addCardTransactions?: true
 }
 
 export function savePendingLink(p: PendingPlaidLink): void {
@@ -45,6 +46,7 @@ export function loadPendingLink(): PendingPlaidLink | null {
       linkToken: typeof p.linkToken === 'string' ? p.linkToken : null,
       expiration: p.expiration,
       itemId: typeof p.itemId === 'string' ? p.itemId : undefined,
+      addCardTransactions: p.mode === 'update' && p.addCardTransactions === true ? true : undefined,
     }
   } catch {
     return null
