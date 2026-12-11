@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -22,6 +23,7 @@ type SyncInvestmentTransactionsResult struct {
 	Cancelled      int `json:"cancelled"`
 	Skipped        int `json:"skipped"`
 	Failed         int `json:"failed"`
+	assetConflict  bool
 }
 
 // SyncInvestmentTransactions applies the same eligibility and account selection
@@ -34,11 +36,15 @@ func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, 
 	if err != nil || len(accounts.investmentAccountIDs) == 0 {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	holdings, err := s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, false)
-	if isReauthRequired(err) {
-		return SyncInvestmentTransactionsResult{}, err
+	holdings, holdingsErr := s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, false)
+	if isReauthRequired(holdingsErr) {
+		return SyncInvestmentTransactionsResult{}, holdingsErr
 	}
-	return s.syncInvestmentTransactions(ctx, accounts, holdings.complete)
+	result, err := s.syncInvestmentTransactions(ctx, accounts, holdings)
+	if errors.Is(holdingsErr, errInvestmentAssetConflict) && err == nil {
+		return result, holdingsErr
+	}
+	return result, err
 }
 
 func investmentHistoryStart(linked time.Time) time.Time {
@@ -49,7 +55,7 @@ func investmentHistoryStart(linked time.Time) time.Time {
 
 // Keep the original lower bound on subsequent polls. A successful response can
 // contain only recent data until Plaid finishes building the initial history.
-func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult, complete map[string]completePortfolio) (SyncInvestmentTransactionsResult, error) {
+func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult, holdings HoldingsReconcileResult) (SyncInvestmentTransactionsResult, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	item := discovery.investmentItem
 	token, err := s.box.Decrypt(item.AccessTokenEnc)
@@ -69,7 +75,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	if len(fetched.Transactions) == 0 && len(complete) == 0 {
+	if len(fetched.Transactions) == 0 && len(holdings.complete) == 0 {
 		return SyncInvestmentTransactionsResult{}, nil
 	}
 
@@ -108,7 +114,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 				}
 			}
 		}
-		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, complete, fetched, start, end)
+		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, holdings, fetched, start, end)
 		if err != nil {
 			return err
 		}
@@ -116,6 +122,9 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	})
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
+	}
+	if result.assetConflict {
+		return result, errInvestmentAssetConflict
 	}
 	return result, nil
 }
@@ -127,7 +136,7 @@ type investmentTransactionKey struct {
 
 func applyInvestmentHistory(
 	ctx context.Context, tx *gorm.DB, userID int64, accounts map[string]model.Account,
-	complete map[string]completePortfolio, fetched InvestmentTransactionsResult, start, end time.Time,
+	holdings HoldingsReconcileResult, fetched InvestmentTransactionsResult, start, end time.Time,
 ) (SyncInvestmentTransactionsResult, error) {
 	var result SyncInvestmentTransactionsResult
 	cancellations := make(map[investmentTransactionKey]time.Time)
@@ -225,7 +234,8 @@ func applyInvestmentHistory(
 	for _, security := range fetched.Securities {
 		securities[security.PlaidSecurityID] = security
 	}
-	resolvedAssets := make(map[string]int64, len(securities))
+	resolvedAssets := make(map[investmentSecurityKey]int64, len(securities))
+	maps.Copy(resolvedAssets, holdings.assetBySecurity)
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok || strings.EqualFold(row.Type, "cancel") {
@@ -253,17 +263,19 @@ func applyInvestmentHistory(
 		var assetID int64
 		if isTrade && row.PlaidSecurityID != nil {
 			id := *row.PlaidSecurityID
-			assetID = resolvedAssets[id]
-			if assetID == 0 {
-				security := securities[id]
-				if symbol := SecuritySymbol(security); symbol != "" {
-					asset, err := assetRepo.EnsureBySymbolKind(ctx, symbol, SecurityKind(security.Type, security.IsCashEquivalent), security.Name)
-					if err != nil {
-						return result, err
-					}
-					assetID = asset.ID
-					resolvedAssets[id] = assetID
+			securityKey := investmentSecurityKey{row.PlaidAccountID, id}
+			var resolved bool
+			assetID, resolved = resolvedAssets[securityKey]
+			if !resolved {
+				ref := accountRef{ID: account.ID, AssetID: account.PrimaryQuoteAssetID}
+				assetID, err = resolveInvestmentAsset(ctx, tx, assetRepo, userID, ref, securities[id])
+				if errors.Is(err, errInvestmentAssetConflict) {
+					result.assetConflict = true
+					delete(holdings.complete, row.PlaidAccountID)
+				} else if err != nil {
+					return result, err
 				}
+				resolvedAssets[securityKey] = assetID
 			}
 		}
 		plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, assetID)
@@ -303,7 +315,7 @@ func applyInvestmentHistory(
 	}
 	posRepo := repository.NewPositionRepository(tx)
 	for plaidID, account := range accounts {
-		portfolio, ok := complete[plaidID]
+		portfolio, ok := holdings.complete[plaidID]
 		if !ok || (portfolio.currency != "" && portfolio.currency != account.Currency) {
 			continue
 		}

@@ -25,6 +25,7 @@ type HoldingsReconcileResult struct {
 	PositionsAdjusted int `json:"positions_adjusted"`
 	PricesObserved    int `json:"prices_observed"`
 	complete          map[string]completePortfolio
+	assetBySecurity   map[investmentSecurityKey]int64
 }
 
 type completePortfolio struct {
@@ -96,29 +97,15 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		}
 	}
 
-	// Resolve securities to assets outside the DB transaction.
-	assetBySecurity := map[string]int64{}
-	assetCurrency := map[string]string{}
+	securities := make(map[string]PlaidSecurity, len(snapshot.Securities))
 	for _, sec := range snapshot.Securities {
-		symbol := SecuritySymbol(sec)
-		if symbol == "" {
-			continue
+		if SecuritySymbol(sec) != "" {
+			securities[sec.PlaidSecurityID] = sec
 		}
-		kind := SecurityKind(sec.Type, sec.IsCashEquivalent)
-		display := sec.Name
-		if display == "" {
-			display = symbol
-		}
-		asset, err := s.assetRepo.EnsureBySymbolKind(ctx, symbol, kind, display)
-		if err != nil {
-			return HoldingsReconcileResult{}, fmt.Errorf("plaid: ensure asset %s: %w", symbol, err)
-		}
-		assetBySecurity[sec.PlaidSecurityID] = asset.ID
-		assetCurrency[sec.PlaidSecurityID] = sec.IsoCurrencyCode
 	}
 
 	for _, h := range snapshot.Holdings {
-		if _, known := assetBySecurity[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
+		if _, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
 			delete(missing, h.PlaidAccountID)
 		}
 	}
@@ -127,6 +114,8 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	}
 	result = HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	accountIDCache := map[string]accountRef{}
+	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
+	var assetConflict bool
 
 	now := time.Now().UTC()
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -138,6 +127,7 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		priceRepo := repository.NewPriceRepository(tx)
 		txRepo := repository.NewTransactionRepository(tx)
 		obsRepo := repository.NewBalanceObservationRepository(tx)
+		assets := repository.NewAssetRepository(tx)
 
 		for _, h := range snapshot.Holdings {
 			ref, err := resolveAccount(ctx, acctRepo, userID, h.PlaidAccountID, accountIDCache)
@@ -145,10 +135,20 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 				// No local account — caller should have run sync-accounts.
 				return fmt.Errorf("plaid: holdings: %w", err)
 			}
-			assetID, ok := assetBySecurity[h.PlaidSecurityID]
+			security, ok := securities[h.PlaidSecurityID]
 			if !ok {
 				continue
 			}
+			assetID, err := resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
+			if errors.Is(err, errInvestmentAssetConflict) {
+				assetConflict = true
+				assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = 0
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = assetID
 
 			// Reconcile the holding quantity into the ledger (ADR-0017):
 			// Plaid's snapshot is the reported truth, and ReconcilePosition
@@ -191,11 +191,11 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 			// the quote asset; resolves via the account's fiat asset
 			// when matching.
 			if !h.InstitutionPrice.IsZero() {
-				currency := assetCurrency[h.PlaidSecurityID]
+				currency := security.IsoCurrencyCode
 				if currency == "" {
 					currency = "USD"
 				}
-				quoteAsset, err := s.assetRepo.EnsureBySymbolKind(ctx, currency, model.AssetKindFiat, currency)
+				quoteAsset, err := assets.EnsureBySymbolKind(ctx, currency, model.AssetKindFiat, currency)
 				if err != nil {
 					return fmt.Errorf("plaid: ensure quote asset %s: %w", currency, err)
 				}
@@ -211,7 +211,7 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 				result.PricesObserved++
 			}
 		}
-		if recordStatus {
+		if recordStatus && !assetConflict {
 			return repository.NewPlaidItemRepository(tx).MarkHoldingsSynced(ctx, userID, item.ID, now)
 		}
 		return nil
@@ -221,13 +221,17 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	}
 	if item.InvestmentTransactionsEnabled {
 		result.complete = completePortfolios(snapshot, assetBySecurity, now)
+		result.assetBySecurity = assetBySecurity
+	}
+	if assetConflict {
+		return result, errInvestmentAssetConflict
 	}
 	return result, nil
 }
 
 // A missing security is evidence of zero only if the holdings account for the
 // reported portfolio. An explicitly empty portfolio also establishes zero cash.
-func completePortfolios(snapshot HoldingsResult, assets map[string]int64, asOf time.Time) map[string]completePortfolio {
+func completePortfolios(snapshot HoldingsResult, assets map[investmentSecurityKey]int64, asOf time.Time) map[string]completePortfolio {
 	complete := make(map[string]completePortfolio)
 	values := make(map[string]decimal.Decimal)
 	for id, balance := range snapshot.PortfolioBalances {
@@ -241,7 +245,7 @@ func completePortfolios(snapshot HoldingsResult, assets map[string]int64, asOf t
 		if !ok {
 			continue
 		}
-		asset := assets[holding.PlaidSecurityID]
+		asset := assets[investmentSecurityKey{id, holding.PlaidSecurityID}]
 		if asset == 0 || holding.IsoCurrencyCode == "" ||
 			(portfolio.currency != "" && holding.IsoCurrencyCode != portfolio.currency) ||
 			(!holding.Quantity.IsZero() && holding.InstitutionValue.IsZero()) {

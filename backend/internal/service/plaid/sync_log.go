@@ -121,6 +121,8 @@ func syncErrorKind(err error) string {
 		return "not_configured"
 	case errors.Is(err, ErrItemNotFound):
 		return "item_not_found"
+	case errors.Is(err, errInvestmentAssetConflict):
+		return "investment_asset_conflict"
 	case isReauthRequired(err):
 		return "reauth_required"
 	}

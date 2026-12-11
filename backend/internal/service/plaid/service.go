@@ -727,7 +727,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	var investmentErr error
 	if len(accounts.investmentAccountIDs) > 0 &&
 		!isReauthRequired(transactionsErr) && !isReauthRequired(holdingsErr) {
-		result, err := s.syncInvestmentTransactions(ctx, accounts, holdings.complete)
+		result, err := s.syncInvestmentTransactions(ctx, accounts, holdings)
 		kind := syncErrorKind(err)
 		log.Printf("plaid investment sync: source=%s status=%s pairs=%d cash=%d cancelled=%d skipped=%d failed=%d",
 			source, kind, result.PairedInserted, result.CashInserted, result.Cancelled, result.Skipped, result.Failed)

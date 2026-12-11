@@ -163,8 +163,10 @@ func TestSecurityKind_Mapping(t *testing.T) {
 		{"etf", false, "fund"},
 		{"fixed income", false, "bond"},
 		{"cryptocurrency", false, "crypto"},
+		{"cryptocurrency", true, "crypto"},
 		{"cash", false, "fiat"},
-		{"derivative", true, "fiat"}, // is_cash_equivalent wins
+		{"cash", true, "fiat"},
+		{"derivative", true, "fiat"},
 		{"", false, "other"},
 	}
 	for _, tc := range cases {

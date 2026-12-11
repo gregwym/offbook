@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -37,6 +38,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	hash, err := auth.HashPassword("fixture-investment-pass")
 	check(err)
 	prefix := fmt.Sprintf("history-%d", time.Now().UnixNano())
+	legacyCoinSymbol, freshCoinSymbol := prefix+"-legacy-coin", prefix+"-fresh-coin"
 	user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 	check(db.Create(&user).Error)
 	t.Cleanup(func() {
@@ -49,6 +51,13 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 		}
 		if err := db.Unscoped().Delete(&user).Error; err != nil {
+			t.Error(err)
+		}
+		coins := db.Model(&model.Asset{}).Select("id").Where("symbol IN ?", []string{legacyCoinSymbol, freshCoinSymbol})
+		if err := db.Where("asset_id IN (?)", coins).Delete(&model.Price{}).Error; err != nil {
+			t.Error(err)
+		}
+		if err := db.Where("symbol IN ?", []string{legacyCoinSymbol, freshCoinSymbol}).Delete(&model.Asset{}).Error; err != nil {
 			t.Error(err)
 		}
 	})
@@ -122,6 +131,21 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		item := map[string]any{"item_id": itemID, "products": []string{"transactions", "investments"}, "consented_products": []string{"transactions", "investments"}}
 		res := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{portfolio, bank}}
+		coinPhase := strings.HasPrefix(phase, "coin ")
+		var legacyCoin, freshCoin map[string]any
+		if coinPhase {
+			cryptoPortfolio := maps.Clone(portfolio)
+			balance, legacyType := 380, "cryptocurrency"
+			if phase == "coin cash seed" {
+				balance, legacyType = 350, "cash"
+			}
+			cryptoPortfolio["balances"] = map[string]any{"current": balance, "iso_currency_code": "USD"}
+			res["accounts"] = []any{cryptoPortfolio, bank}
+			legacyCoin = map[string]any{"security_id": "legacy-coin", "ticker_symbol": legacyCoinSymbol,
+				"type": legacyType, "name": "Legacy synthetic coin", "iso_currency_code": "USD", "is_cash_equivalent": true}
+			freshCoin = map[string]any{"security_id": "fresh-coin", "ticker_symbol": freshCoinSymbol,
+				"type": "cryptocurrency", "name": "Fresh synthetic coin", "iso_currency_code": "USD", "is_cash_equivalent": true}
+		}
 		if phase == "empty portfolio" {
 			res["accounts"] = []any{portfolio, bank, emptyPortfolio}
 		}
@@ -175,6 +199,16 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				map[string]any{"security_id": "fictional-equity", "account_id": portfolioID, "quantity": 10, "institution_price": 20, "institution_value": 200, "cost_basis": 77, "iso_currency_code": "USD"},
 				map[string]any{"security_id": "fictional-cash", "account_id": portfolioID, "quantity": 100, "institution_price": 1, "institution_value": 100, "iso_currency_code": "USD"},
 			}
+			if coinPhase {
+				res["securities"] = append(res["securities"].([]any), legacyCoin)
+				res["holdings"] = append(res["holdings"].([]any),
+					map[string]any{"security_id": "legacy-coin", "account_id": portfolioID, "quantity": 5, "institution_price": 10, "institution_value": 50, "iso_currency_code": "USD"})
+				if phase != "coin cash seed" {
+					res["securities"] = append(res["securities"].([]any), freshCoin)
+					res["holdings"] = append(res["holdings"].([]any),
+						map[string]any{"security_id": "fresh-coin", "account_id": portfolioID, "quantity": 3, "institution_price": 10, "institution_value": 30, "iso_currency_code": "USD"})
+				}
+			}
 			if phase == "no cash snapshot" || phase == "closed position, partial snapshot" {
 				res["holdings"] = res["holdings"].([]any)[:1]
 			}
@@ -197,6 +231,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 			rows := []any{cashDividend}
 			switch phase {
+			case "coin legacy", "coin corrected", "coin conflict":
+				purchase := trade(phase, "buy", "buy", day(5), 1, 10)
+				purchase["security_id"] = "legacy-coin"
+				rows = append(rows, purchase)
 			case "full", "missing page", "brokerage only":
 				rows = []any{unknownAccount, noCurrency, noAmount, fee, interest, rebuy, sell, cashDividend, earlyCancel}
 				for i := 0; i < 241; i++ {
@@ -221,6 +259,12 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				res["investment_transactions"] = []any{}
 			}
 			res["securities"] = []any{security, closedSecurity}
+			if coinPhase {
+				if phase == "coin corrected" || phase == "coin conflict" {
+					legacyCoin["type"] = "cash"
+				}
+				res["securities"] = append(res["securities"].([]any), legacyCoin, freshCoin)
+			}
 		default:
 			t.Errorf("unexpected mock route: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -492,6 +536,68 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	check(err)
 	if retained.LastSyncStatus != "ok" {
 		t.Fatalf("skipped sync did not release its claim: %s", retained.LastSyncStatus)
+	}
+
+	setPhase("coin cash seed")
+	post(path+"/sync", "", 204)
+	var legacyCoin model.Asset
+	check(db.Where("symbol = ? AND kind = ?", legacyCoinSymbol, model.AssetKindFiat).First(&legacyCoin).Error)
+	positionsFor := func(kind, phase string) {
+		t.Helper()
+		var detail struct {
+			Data service.AccountResponse
+		}
+		check(json.Unmarshal(request(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &detail))
+		if !detail.Data.Balance.Equal(decimal.NewFromInt(380)) || detail.Data.Positions == nil {
+			t.Fatalf("account balance after %s: %s", phase, detail.Data.Balance)
+		}
+		var oldCount, newCount int
+		for _, position := range *detail.Data.Positions {
+			switch position.Symbol {
+			case legacyCoinSymbol:
+				oldCount++
+				if position.AssetID != legacyCoin.ID || position.Kind != kind || position.Quantity.String() != "5" || position.Value == nil || position.Value.String() != "50" {
+					t.Fatalf("legacy holding after %s: %+v", phase, position)
+				}
+			case freshCoinSymbol:
+				newCount++
+				if position.Kind != model.AssetKindCrypto || position.Quantity.String() != "3" || position.Value == nil || position.Value.String() != "30" {
+					t.Fatalf("fresh holding after %s: %+v", phase, position)
+				}
+			}
+		}
+		if oldCount != 1 || newCount != 1 || count("asset_id = ? AND plaid_transaction_id = ?", legacyCoin.ID, prefix+"-"+phase) != 1 {
+			t.Fatalf("expected one position per coin and the trade leg on the original asset after %s", phase)
+		}
+	}
+	setPhase("coin legacy")
+	post(path+"/sync", "", 204)
+	positionsFor(model.AssetKindFiat, "coin legacy")
+
+	// Simulate a previously corrected ledger. The same sync must work as a
+	// rollback against this state without recreating the old fiat position.
+	check(db.Model(&legacyCoin).Update("kind", model.AssetKindCrypto).Error)
+	setPhase("coin corrected")
+	post(path+"/sync", "", 204)
+	post(path+"/sync", "", 204)
+	positionsFor(model.AssetKindCrypto, "coin corrected")
+	t.Log("same asset ID and USD 380 account value before and after the kind correction; new coin classified as crypto on both runs")
+
+	duplicateFiat := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindFiat, Precision: 8}
+	check(db.Create(&duplicateFiat).Error)
+	check(db.Create(&model.Position{UserID: user.ID, AccountID: account.ID, AssetID: duplicateFiat.ID, Quantity: decimal.NewFromInt(2)}).Error)
+	setPhase("coin conflict")
+	post(path+"/sync", "", 502)
+	if count("plaid_transaction_id = ?", prefix+"-coin conflict") != 0 {
+		t.Fatal("a conflicted security's trade wrote a ledger row")
+	}
+	var unresolved model.Position
+	check(db.First(&unresolved, "user_id = ? AND account_id = ? AND asset_id = ?", user.ID, account.ID, duplicateFiat.ID).Error)
+	if unresolved.Quantity.String() != "2" {
+		t.Fatal("conflict modified the existing fiat holding")
+	}
+	if got := request(http.MethodGet, "/plaid/items", "", 200).Body.String(); !strings.Contains(got, "investment asset classification conflicts with existing account history") {
+		t.Fatal("the linked institution did not report the asset conflict")
 	}
 }
 
