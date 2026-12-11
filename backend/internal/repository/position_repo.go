@@ -44,11 +44,35 @@ func (r *positionRepo) GetByID(ctx context.Context, userID, id int64) (*model.Po
 	return &p, nil
 }
 
+// positionBalanceUnconfirmedSQL uses positions p and accounts a. A finite
+// Plaid activity window supplies movements, but no initial quantity.
+const positionBalanceUnconfirmedSQL = `(
+	a.plaid_item_id IS NOT NULL AND a.account_type IN ('investment', 'crypto') AND p.quantity <> 0
+	AND EXISTS (
+		SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
+		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL AND t.source = 'plaid' AND t.plaid_transaction_id IS NOT NULL
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM account_balance_observations o WHERE o.user_id = p.user_id AND o.account_id = p.account_id
+		AND o.asset_id = p.asset_id
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
+		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL AND t.kind = 'opening_balance'
+	)
+)`
+
+func (r *positionRepo) projectedPositions(ctx context.Context) *gorm.DB {
+	return r.db.WithContext(ctx).Table("positions AS p").
+		Select("p.*, " + positionBalanceUnconfirmedSQL + " AS balance_unconfirmed").
+		Joins("JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id")
+}
+
 func (r *positionRepo) ListByAccountID(ctx context.Context, userID, accountID int64) ([]model.Position, error) {
 	var rows []model.Position
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND account_id = ?", userID, accountID).
-		Order("id").
+	if err := r.projectedPositions(ctx).
+		Where("p.user_id = ? AND p.account_id = ?", userID, accountID).
+		Order("p.id").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}
@@ -57,9 +81,9 @@ func (r *positionRepo) ListByAccountID(ctx context.Context, userID, accountID in
 
 func (r *positionRepo) ListByUserID(ctx context.Context, userID int64) ([]model.Position, error) {
 	var rows []model.Position
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
-		Order("account_id, id").
+	if err := r.projectedPositions(ctx).
+		Where("p.user_id = ?", userID).
+		Order("p.account_id, p.id").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}

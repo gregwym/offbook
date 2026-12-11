@@ -163,7 +163,9 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	}
 	positions := make([]model.Position, 0, len(allocPositions))
 	for _, p := range allocPositions {
-		positions = append(positions, model.Position{AssetID: p.AssetID, Quantity: p.Quantity})
+		positions = append(positions, model.Position{
+			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
+		})
 	}
 	netWorth, err := s.val.ValuePositions(ctx, positions, s.now().UTC(), user.PrimaryCurrencyAssetID)
 	if err != nil {
@@ -402,8 +404,10 @@ func (s *DashboardService) Allocation(ctx context.Context, userID int64) ([]Asse
 	}
 	for _, p := range positions {
 		b := ensure(p.Kind)
-		v, err := s.val.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, now, user.PrimaryCurrencyAssetID)
-		if errors.Is(err, valuation.ErrStalePrice) {
+		v, err := s.val.Value(ctx, model.Position{
+			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
+		}, now, user.PrimaryCurrencyAssetID)
+		if errors.Is(err, valuation.ErrStalePrice) || errors.Is(err, valuation.ErrUnconfirmedBalance) {
 			b.complete = false
 			continue
 		}

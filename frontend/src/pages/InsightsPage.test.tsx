@@ -865,6 +865,7 @@ describe('InsightsPage cash-only hierarchy', () => {
     )
     renderPage(<InsightsPage />)
     expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
+    expect(screen.getByText('balances unconfirmed')).toBeVisible()
   })
 
   it('hides the price tools for a cash-only household', async () => {

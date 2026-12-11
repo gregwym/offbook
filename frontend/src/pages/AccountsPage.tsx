@@ -298,16 +298,7 @@ export function AccountsPage() {
                   )}
                   {!a.balance_complete && !a.holdings_pending && (
                     <>
-                      <PartialBadge />
-                      {(a.unpriced_assets ?? []).length === 0 && (
-                        <button
-                          type="button"
-                          onClick={() => setSettingPrice('blank')}
-                          className="ml-1.5 align-middle text-[11px] font-medium text-indigo-600 hover:text-indigo-800"
-                        >
-                          Set price
-                        </button>
-                      )}
+                      <PartialBadge label={a.unpriced_assets?.length ? undefined : 'balances unconfirmed'} />
                       {(a.unpriced_assets ?? []).map((u) => (
                         <div key={u.asset_id} className="mt-0.5 text-xs text-amber-700">
                           <span className="whitespace-nowrap">

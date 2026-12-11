@@ -324,7 +324,7 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	return &HouseholdDashboard{
 		Period:           PeriodWindow{Key: period, From: from, To: to},
 		NetWorth:         worth.total.String(),
-		NetWorthComplete: len(worth.unpriced) == 0,
+		NetWorthComplete: len(worth.unpriced) == 0 && !worth.hasUnconfirmedBalance,
 		NetWorthCurrency: worth.currency,
 		NetWorthUnpriced: worth.unpriced,
 		Income:           flow.Inflow.String(),
@@ -742,11 +742,12 @@ func (a *Aggregator) AllocationWithCurrency(ctx context.Context, householdID int
 }
 
 type sharedValuation struct {
-	currency   string
-	total      decimal.Decimal
-	byMember   map[int64]decimal.Decimal
-	allocation []AssetClassAllocation
-	unpriced   []UnpricedAsset
+	currency              string
+	total                 decimal.Decimal
+	byMember              map[int64]decimal.Decimal
+	allocation            []AssetClassAllocation
+	unpriced              []UnpricedAsset
+	hasUnconfirmedBalance bool
 }
 
 func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64, accountIDs []int64) (*sharedValuation, error) {
@@ -773,8 +774,13 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 	byKind := make(map[string]classTotal)
 	for _, p := range positions {
 		class := byKind[p.Kind]
-		v, err := a.val.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, now, quote.ID)
+		v, err := a.val.Value(ctx, model.Position{
+			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
+		}, now, quote.ID)
 		switch {
+		case errors.Is(err, valuation.ErrUnconfirmedBalance):
+			class.partial = true
+			out.hasUnconfirmedBalance = true
 		case errors.Is(err, valuation.ErrStalePrice):
 			class.partial = true
 			if !missing[p.AssetID] {

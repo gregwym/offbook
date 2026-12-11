@@ -156,13 +156,15 @@ func (r mcpReports) Holdings(ctx context.Context, l mcpserver.Ledger) (*holdings
 		if err != nil {
 			return nil, err
 		}
-		val, err := r.valuation.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, out.GeneratedAt, quote.ID)
+		val, err := r.valuation.Value(ctx, model.Position{
+			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
+		}, out.GeneratedAt, quote.ID)
 		row := holding{Kind: p.Kind, Symbol: asset.Symbol, Quantity: p.Quantity.String()}
 		switch {
 		case err == nil:
 			value := val.String()
 			row.Value, row.Complete = &value, true
-		case !errors.Is(err, valuation.ErrStalePrice):
+		case !errors.Is(err, valuation.ErrStalePrice) && !errors.Is(err, valuation.ErrUnconfirmedBalance):
 			return nil, err
 		}
 		out.Rows = append(out.Rows, row)

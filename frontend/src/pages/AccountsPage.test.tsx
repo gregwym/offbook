@@ -56,6 +56,17 @@ describe('AccountsPage smoke', () => {
     expect(within(row).queryByRole('button', { name: 'Set price' })).toBeNull()
   })
 
+  it('labels the subtotal when brokerage balances are unconfirmed', async () => {
+    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
+      data: [{ ...fx.account1, name: 'Brokerage', account_type: 'investment', balance: '280', balance_complete: false, unpriced_assets: [] }], total: 1,
+    })))
+    renderPage(<AccountsPage />)
+    const row = (await screen.findByRole('link', { name: 'Brokerage' })).closest('tr')!
+    expect(within(row).getByText('balances unconfirmed')).toBeVisible()
+    expect(row).toHaveTextContent('280.00')
+    expect(within(row).queryByRole('button', { name: 'Set price' })).toBeNull()
+  })
+
   it('shows plain type labels instead of wire enums', async () => {
     renderPage(<AccountsPage />)
     expect((await screen.findAllByText('Checking')).length).toBeGreaterThan(0)
