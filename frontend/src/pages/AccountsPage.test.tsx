@@ -108,8 +108,9 @@ describe('AccountsPage smoke', () => {
             { ...fx.account1, id: 2, name: 'Matched', balance: '900', last_observed_at: '2026-08-30T00:00:00Z', last_observed_source: 'manual', last_observed_balance: '1000' },
             { ...fx.account1, id: 3, name: 'Mismatch', balance: '1000', last_observed_at: '2026-08-30T00:00:00Z', last_observed_source: 'manual', last_observed_balance: '1100' },
             { ...fx.account1, id: 4, name: 'Moved', balance: '850', last_observed_at: now, last_observed_source: 'pdf', last_observed_balance: '900' },
+            { ...fx.account1, id: 5, name: 'Card', account_type: 'credit_card', balance: '-100', last_observed_at: now, last_observed_source: 'manual', last_observed_balance: '-120' },
           ],
-          total: 4,
+          total: 5,
         }),
       ),
     )
@@ -120,6 +121,7 @@ describe('AccountsPage smoke', () => {
     expect(await row('Mismatch')).toHaveTextContent(/You reported 1,100\.00 USD for Aug 30/)
     expect(await row('Mismatch')).not.toHaveTextContent(/Reported Aug 30/)
     expect(await row('Moved')).toHaveTextContent(/Your statement showed 900\.00 USD just now/)
+    expect(await row('Card')).toHaveTextContent(/You reported -120\.00 USD just now/)
   })
 
   // #530: a partial balance names the holding missing a price, and Set price
@@ -168,23 +170,30 @@ describe('AccountsPage smoke', () => {
             { ...fx.account1, id: 2, name: 'Rainy day', account_type: 'savings', balance: '2750.00', is_active: false },
             { ...fx.account1, id: 3, name: 'Visa', account_type: 'credit_card', balance: '-12341.70', institution_slug: 'ins_3', plaid_item_id: 'item-1' },
             { ...fx.account1, id: 4, name: 'Brokerage', account_type: 'investment', balance: '1200.00' },
+            { ...fx.account1, id: 5, name: 'Loan', account_type: 'loan', balance: '-100.00' },
+            { ...fx.account1, id: 6, name: 'Overpaid', account_type: 'credit_card', balance: '20.00' },
+            { ...fx.account1, id: 7, name: 'Paid off', account_type: 'credit_card', balance: '0' },
+            { ...fx.account1, id: 8, name: 'Overdraft', balance: '-30.00' },
           ],
-          total: 4,
+          total: 8,
         })),
       http.get('/api/v1/plaid/items', () =>
         HttpResponse.json({ data: [{ id: 1, user_id: 1, plaid_item_id: 'item-1', institution_name: 'Chase', status: 'active', last_sync_status: 'ok', created_at: '', updated_at: '' }], total: 1 })),
     )
     renderPage(<AccountsPage />)
     const summary = await screen.findByLabelText('Accounts summary')
-    expect(summary).toHaveTextContent('Assets24,322.30 USD')
-    expect(summary).toHaveTextContent('Liabilities12,341.70 USD')
-    expect(summary).not.toHaveTextContent('-12,341.70')
-    expect(summary).toHaveTextContent('Net worth11,980.60 USD')
-    expect(screen.getByLabelText('Cash total')).toHaveTextContent('23,122.30 USD')
-    // #674: the card's group and row read as owed, like the summary tile.
-    expect(screen.getByLabelText('Credit cards total')).toHaveTextContent(/^12,341\.70 USD$/)
-    expect(within(screen.getByRole('rowgroup', { name: 'Credit cards' })).getByRole('row', { name: /Visa/ })).toHaveTextContent('12,341.70 USD')
-    expect(screen.getByRole('rowgroup', { name: 'Credit cards' })).not.toHaveTextContent('-12,341.70')
+    expect(summary).toHaveTextContent('Assets24,292.30 USD')
+    expect(summary).toHaveTextContent('Liabilities-12,421.70 USD')
+    expect(summary).toHaveTextContent('Net worth11,870.60 USD')
+    expect(screen.getByLabelText('Cash total')).toHaveTextContent(/^23,092\.30 USD$/)
+    expect(screen.getByLabelText('Credit cards total')).toHaveTextContent(/^-12,321\.70 USD$/)
+    expect(screen.getByLabelText('Loans total')).toHaveTextContent(/^-100\.00 USD$/)
+    const row = (name: string) => screen.getByRole('link', { name }).closest('tr')
+    expect(row('Visa')).toHaveTextContent('-12,341.70 USD')
+    expect(row('Loan')).toHaveTextContent('-100.00 USD')
+    expect(row('Overpaid')).toHaveTextContent('20.00 USD credit')
+    expect(row('Paid off')).toContainElement(screen.getByText('0.00 USD'))
+    expect(row('Overdraft')).toHaveTextContent('-30.00 USD')
     expect(screen.getByLabelText('Investments total')).toHaveTextContent('1,200.00 USD')
     expect(within(screen.getByRole('rowgroup', { name: 'Cash' })).getByText('Rainy day')).toBeTruthy()
     expect(screen.getByText('Inactive')).toBeTruthy()
@@ -198,8 +207,13 @@ describe('AccountsPage smoke', () => {
     server.use(
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({
-          data: [{ ...fx.account1, id: 1 }, { ...fx.account1, id: 2, name: 'Euro', currency: 'EUR', balance: '5' }],
-          total: 2,
+          data: [
+            fx.account1,
+            { ...fx.account1, id: 2, name: 'Euro', currency: 'EUR', balance: '5' },
+            { ...fx.account1, id: 3, name: 'Dollar card', account_type: 'credit_card', balance: '-100' },
+            { ...fx.account1, id: 4, name: 'Euro card', account_type: 'credit_card', currency: 'EUR', balance: '-20' },
+          ],
+          total: 4,
         })),
     )
     renderPage(<AccountsPage />)
@@ -208,6 +222,8 @@ describe('AccountsPage smoke', () => {
     expect(screen.queryByLabelText('Accounts summary')).toBeNull()
     expect(screen.getByLabelText('Cash total')).toHaveTextContent('1,234.56 USD')
     expect(screen.getByLabelText('Cash total')).toHaveTextContent('5.00 EUR')
+    expect(screen.getByLabelText('Credit cards total')).toHaveTextContent('-100.00 USD')
+    expect(screen.getByLabelText('Credit cards total')).toHaveTextContent('-20.00 EUR')
   })
 
   it('links cash and cards to transactions, portfolios to holdings, and keeps Delete behind Edit', async () => {

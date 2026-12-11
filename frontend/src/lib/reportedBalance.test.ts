@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { reportedDay, reportedLine } from './reportedBalance'
 
 const today = '2026-10-31'
-const base = { account_type: 'checking' as const, balance: '900' }
+const base = { balance: '900' }
 
 describe('reportedLine (#673)', () => {
   it.each([
@@ -16,9 +16,9 @@ describe('reportedLine (#673)', () => {
     expect(reportedLine({ ...base, ...obs }, today)).toMatchObject(want)
   })
 
-  it('reads a liability report as the amount owed', () => {
-    expect(reportedLine({ account_type: 'credit_card' as const, balance: '-450', last_observed_at: '2026-08-30T00:00:00Z', last_observed_balance: '-512.30' }, today))
-      .toMatchObject({ kind: 'amount', amount: '512.3', reading: 'owed' })
+  it('preserves the sign on a past negative balance', () => {
+    expect(reportedLine({ balance: '-450', last_observed_at: '2026-08-30T00:00:00Z', last_observed_balance: '-512.30' }, today))
+      .toMatchObject({ kind: 'amount', amount: '-512.3' })
   })
 
   it('treats a midnight-UTC report of today as now', () => {
