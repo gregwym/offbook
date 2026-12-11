@@ -41,9 +41,9 @@ test.describe('reconnect a bank that needs re-auth', () => {
     const banner = page.getByRole('status').filter({ hasText: 'needs you to sign in again' })
     await expect(banner).toContainText(`${BANK} needs you to sign in again`)
     await expect(banner).toContainText('Last synced')
-    await expect(banner).toContainText('stop updating until you reconnect')
+    await expect(banner).toContainText('stop updating until you reauthorize')
     await expect(page.getByText(/ITEM_LOGIN_REQUIRED/)).toHaveCount(0)
-    await expectInViewport(page, banner.getByRole('link', { name: 'Reconnect' }))
+    await expectInViewport(page, banner.getByRole('link', { name: 'Reauthorize' }))
     await expectNoClipping(page, 'insights with reconnect banner')
     // #658: a book with no history shows a sentence, not an empty chart.
     const trend = page.getByRole('group', { name: 'Income vs. spending by month' })
@@ -58,7 +58,7 @@ test.describe('reconnect a bank that needs re-auth', () => {
     // Accounts: the pill is a way to fix it, not a raw-error expander.
     await page.goto('/accounts')
     const row = page.getByRole('row').filter({ hasText: 'QA Linked Checking' })
-    const pill = row.getByRole('link', { name: /Needs reconnect/ }).filter({ visible: true })
+    const pill = row.getByRole('link', { name: /Needs reauthorization/ }).filter({ visible: true })
     await expect(pill).toHaveCount(1)
     await expectNoClipping(page, 'accounts with reauth pill')
     await testInfo.attach('reconnect-accounts-pill', { body: await page.screenshot(), contentType: 'image/png' })
@@ -75,7 +75,7 @@ test.describe('reconnect a bank that needs re-auth', () => {
     // Settings: lands on Linked Institutions, no duplicate banner, plain copy.
     await page.waitForURL(/\/settings#linked-institutions$/)
     await expect(banner).toHaveCount(0)
-    const reconnect = page.getByRole('button', { name: `Reconnect ${BANK}` })
+    const reconnect = page.getByRole('button', { name: `Reauthorize ${BANK}` })
     await settingsLoaded
     await expect(page.getByText('Loading…')).toHaveCount(0)
     await expectInViewport(page, reconnect)
@@ -91,8 +91,8 @@ test.describe('reconnect a bank that needs re-auth', () => {
     // The seeded item has no real Plaid token, so Link can't open here. The
     // click must still settle on a readable message, not a stuck button.
     await reconnect.click()
-    await expect(reconnect).toHaveText('Reconnect')
-    await expect(page.getByRole('alert')).toContainText('Couldn’t start the reconnect')
+    await expect(reconnect).toHaveText('Reauthorize')
+    await expect(page.getByRole('alert')).toContainText('Couldn’t start reauthorization')
     await testInfo.attach('reconnect-settings-error', { body: await page.screenshot(), contentType: 'image/png' })
 
     // Back on Insights the banner is still there until the bank is fixed.

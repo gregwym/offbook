@@ -303,13 +303,13 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		return model.Transaction{}
 	}
 
-	if err := svc.SyncItem(ctx, userID, itemID, false); err != nil {
+	if err := svc.SyncItem(ctx, userID, itemID); err != nil {
 		t.Fatal(err)
 	}
 	bankOpening := assertOpening(bankID, recentDate, 110, 100)
 	cardOpening := assertOpening(cardID, recentDate, -40, -50)
 	for _, stage := range []string{"older history", "empty replay"} {
-		if err := svc.SyncItem(ctx, userID, itemID, false); err != nil {
+		if err := svc.SyncItem(ctx, userID, itemID); err != nil {
 			t.Fatalf("%s: %v", stage, err)
 		}
 		if got := assertOpening(bankID, olderDate, 135, 100); got.ID != bankOpening.ID || *got.CausedByObservationID != *bankOpening.CausedByObservationID {

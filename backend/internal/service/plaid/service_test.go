@@ -115,12 +115,19 @@ func (r *fakeRepo) SoftDelete(context.Context, int64, int64) error { return nil 
 func (r *fakeRepo) UpdateCursor(context.Context, int64, int64, string, time.Time) error {
 	return nil
 }
+func (r *fakeRepo) SetInvestmentTransactionsEnabled(context.Context, int64, int64, bool) error {
+	return nil
+}
 func (r *fakeRepo) MarkHoldingsSynced(context.Context, int64, int64, time.Time) error { return nil }
 func (r *fakeRepo) UpdateSyncStatus(context.Context, int64, int64, string, *string) error {
 	return nil
 }
-func (r *fakeRepo) ListAllActive(context.Context) ([]model.PlaidItem, error)   { return nil, nil }
-func (r *fakeRepo) TryStartSync(context.Context, int64, int64) (string, error) { return "never", nil }
+func (r *fakeRepo) ClearReauthorization(context.Context, *model.PlaidItem) error { return nil }
+func (r *fakeRepo) ListAllActive(context.Context) ([]model.PlaidItem, error)     { return nil, nil }
+func (r *fakeRepo) TryStartSync(context.Context, int64, int64) (string, error)   { return "never", nil }
+func (r *fakeRepo) ReleaseSyncClaim(context.Context, int64, int64, string) error {
+	return nil
+}
 
 // (fakeRepo implements PlaidItemRepository — the transaction-repo methods
 // added in #62 / #63 live on a separate interface and aren't exercised here.)
@@ -229,7 +236,7 @@ func TestService_NotConfigured(t *testing.T) {
 	if _, err := svc.ExchangePublicToken(context.Background(), 1, "p"); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("exchange: %v", err)
 	}
-	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x", false); err != plaidsvc.ErrNotConfigured {
+	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("update link token: %v", err)
 	}
 	if err := svc.ResetSandboxItemLogin(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
@@ -248,7 +255,7 @@ func TestService_NotConfigured_StillListsItems(t *testing.T) {
 	if _, err := svc.ListItems(context.Background(), 1); err != nil {
 		t.Errorf("list items: %v", err)
 	}
-	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x", false); err != plaidsvc.ErrNotConfigured {
+	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("update link token: %v", err)
 	}
 	if _, err := svc.SyncTransactions(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
@@ -274,7 +281,7 @@ func TestService_CreateUpdateLinkToken_HappyPath(t *testing.T) {
 		t.Fatalf("seed ExchangePublicToken: %v", err)
 	}
 
-	tok, err := svc.CreateUpdateLinkToken(context.Background(), 9, item.PlaidItemID, false)
+	tok, err := svc.CreateUpdateLinkToken(context.Background(), 9, item.PlaidItemID)
 	if err != nil {
 		t.Fatalf("CreateUpdateLinkToken: %v", err)
 	}
@@ -302,7 +309,7 @@ func TestService_CreateUpdateLinkToken_WrongOwner(t *testing.T) {
 		t.Fatalf("seed ExchangePublicToken: %v", err)
 	}
 
-	if _, err := svc.CreateUpdateLinkToken(context.Background(), 999, item.PlaidItemID, false); !errors.Is(err, plaidsvc.ErrItemNotFound) {
+	if _, err := svc.CreateUpdateLinkToken(context.Background(), 999, item.PlaidItemID); !errors.Is(err, plaidsvc.ErrItemNotFound) {
 		t.Fatalf("CreateUpdateLinkToken for wrong owner = %v, want ErrItemNotFound", err)
 	}
 }

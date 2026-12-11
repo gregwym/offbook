@@ -60,7 +60,7 @@ func TestCreateLinkToken_RedirectURI(t *testing.T) {
 				t.Fatalf("client: %v", err)
 			}
 			if tc.update {
-				_, err = client.CreateUpdateLinkToken(context.Background(), 7, "access-sandbox-x", false)
+				_, err = client.CreateUpdateLinkToken(context.Background(), 7, "access-sandbox-x", nil)
 			} else {
 				_, err = client.CreateLinkToken(context.Background(), 7, "ins_test")
 			}
@@ -115,7 +115,7 @@ func TestCreateUpdateLinkToken_DoesNotRetryInvalidProduct(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_, err = client.CreateUpdateLinkToken(context.Background(), 7, accessToken, false)
+	_, err = client.CreateUpdateLinkToken(context.Background(), 7, accessToken, nil)
 	srv.Close()
 	if err == nil || !strings.HasSuffix(err.Error(), "\nPlaid error: INVALID_PRODUCT\nPlaid request ID: UpdateRequest") {
 		t.Errorf("update error = %v, want safe Plaid diagnostics", err)
