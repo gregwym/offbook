@@ -37,6 +37,7 @@ export type Transaction = {
   categorization_method?: string | null
   is_transfer: boolean
   transfer_pair_id?: number | null
+  trade_partner?: Transaction
   notes?: string | null
   // caused_by_observation_id/acknowledged_* are reconciliation metadata
   // (#370), meaningful only on kind='adjustment'/'opening_balance' rows.

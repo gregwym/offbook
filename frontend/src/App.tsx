@@ -19,7 +19,7 @@ import { SignupPage } from './pages/SignupPage'
 // Suspense + chunk splits stay symmetric across pages.
 const InsightsPage = lazy(() => import('./pages/InsightsPage').then((m) => ({ default: m.InsightsPage })))
 const AccountsPage = lazy(() => import('./pages/AccountsPage').then((m) => ({ default: m.AccountsPage })))
-const AccountHoldingsPage = lazy(() => import('./pages/AccountHoldingsPage').then((m) => ({ default: m.AccountHoldingsPage })))
+const AccountActivityPage = lazy(() => import('./pages/AccountActivityPage').then((m) => ({ default: m.AccountActivityPage })))
 const AccountsAddPage = lazy(() => import('./pages/AccountsAddPage').then((m) => ({ default: m.AccountsAddPage })))
 const PlaidOAuthReturnPage = lazy(() => import('./pages/PlaidOAuthReturnPage').then((m) => ({ default: m.PlaidOAuthReturnPage })))
 const ReconciliationPage = lazy(() => import('./pages/ReconciliationPage').then((m) => ({ default: m.ReconciliationPage })))
@@ -65,7 +65,9 @@ export default function App() {
           <Route path="/dashboard" element={<Navigate to="/insights" replace />} />
           <Route path="/accounts" element={<LazyRoute><AccountsPage /></LazyRoute>} />
           <Route path="/accounts/add" element={<LazyRoute><AccountsAddPage /></LazyRoute>} />
-          <Route path="/accounts/:id" element={<LazyRoute><AccountHoldingsPage /></LazyRoute>} />
+          <Route path="/accounts/:id" element={<LazyRoute><AccountActivityPage view="transactions" /></LazyRoute>} />
+          <Route path="/accounts/:id/holdings" element={<LazyRoute><AccountActivityPage view="holdings" /></LazyRoute>} />
+          <Route path="/accounts/:id/holdings/:assetId" element={<LazyRoute><AccountActivityPage view="asset" /></LazyRoute>} />
           {/* Plaid OAuth institutions redirect the whole tab back here
               (#502). Must match config.PlaidOAuthReturnPath on the backend
               and the redirect URI registered in the Plaid dashboard. */}

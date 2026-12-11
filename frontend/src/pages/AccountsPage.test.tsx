@@ -225,8 +225,8 @@ describe('AccountsPage smoke', () => {
     )
     renderPage(<AccountsPage />)
     const link = await screen.findByRole('link', { name: 'QAM Card' })
-    expect(link).toHaveAttribute('href', '/transactions?account_id=3')
-    expect(screen.getByRole('link', { name: 'Everyday' })).toHaveAttribute('href', '/transactions?account_id=1')
+    expect(link).toHaveAttribute('href', '/accounts/3')
+    expect(screen.getByRole('link', { name: 'Everyday' })).toHaveAttribute('href', '/accounts/1')
     expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/4')
     expect(screen.getByRole('link', { name: 'Wallet' })).toHaveAttribute('href', '/accounts/5')
 

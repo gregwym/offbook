@@ -1,0 +1,80 @@
+import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { MemoryRouter, Route, Routes } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
+import { beforeEach, expect, it } from 'vitest'
+import { server } from '../test/server'
+import { account1, transaction1 } from '../test/fixtures'
+import { resetStores } from '../test/testUtils'
+import { AccountActivityPage } from './AccountActivityPage'
+
+beforeEach(resetStores)
+
+function openAccount(path: string) {
+  render(
+    <MemoryRouter initialEntries={[path]}>
+      <Routes>
+        <Route path="/accounts/:id" element={<AccountActivityPage view="transactions" />} />
+        <Route path="/accounts/:id/holdings" element={<AccountActivityPage view="holdings" />} />
+        <Route path="/accounts/:id/holdings/:assetId" element={<AccountActivityPage view="asset" />} />
+      </Routes>
+    </MemoryRouter>,
+  )
+}
+
+it('starts with account history and keeps the selected holding on every request', async () => {
+  const portfolio = {
+    ...account1, name: 'Sample brokerage', account_type: 'investment',
+    positions: [{ asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100' }],
+  }
+  const requests: URLSearchParams[] = []
+  server.use(
+    http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })),
+    http.get('/api/v1/transactions', ({ request }) => {
+      const query = new URL(request.url).searchParams
+      requests.push(query)
+      if (query.has('search') || query.get('limit') === '1') return HttpResponse.json({ data: [], total: 0 })
+      const description = query.get('offset') === '50' ? 'Second page purchase' : 'First page purchase'
+      return HttpResponse.json({
+        data: [{ ...transaction1, account_id: portfolio.id, asset_id: 22, description, merchant_name: null, description_clean: null }],
+        total: 51,
+      })
+    }),
+  )
+  openAccount('/accounts/1?account_id=777')
+  expect(await screen.findByRole('heading', { name: 'Sample brokerage' })).toHaveFocus()
+  expect(await screen.findByText('First page purchase')).toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'Back to Accounts' })).toHaveAttribute('href', '/accounts')
+  expect(requests.every((request) => request.get('account_id') === '1' && !request.has('asset_id'))).toBe(true)
+
+  fireEvent.click(screen.getByRole('link', { name: 'Holdings' }))
+  requests.length = 0
+  fireEvent.click(await screen.findByRole('link', { name: /SYN.*Stocks.*transactions/ }))
+  expect(await screen.findByRole('heading', { name: 'SYN' })).toBeInTheDocument()
+  expect(await screen.findByText('First page purchase')).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  expect(await screen.findByText('Second page purchase')).toBeInTheDocument()
+
+  fireEvent.change(screen.getByRole('textbox', { name: 'Search' }), { target: { value: 'no match' } })
+  fireEvent.click(await screen.findByRole('button', { name: 'Clear filters' }))
+  expect(await screen.findByText('First page purchase')).toBeInTheDocument()
+  expect(requests.every((request) => request.get('account_id') === '1' && request.get('asset_id') === '22')).toBe(true)
+  expect(requests.some((request) => request.get('offset') === '50')).toBe(true)
+
+  fireEvent.click(screen.getByRole('link', { name: 'Back to Holdings' }))
+  expect(await screen.findByRole('link', { name: /SYN.*Stocks.*transactions/ })).toBeInTheDocument()
+})
+
+it('shows an account error without querying transactions if account lookup fails', async () => {
+  const requests: string[] = []
+  server.use(
+    http.get('/api/v1/accounts/:id', () => new HttpResponse(null, { status: 404 })),
+    http.get('/api/v1/transactions', ({ request }) => {
+      requests.push(request.url)
+      return HttpResponse.json({ data: [], total: 0 })
+    }),
+  )
+  openAccount('/accounts/99/holdings/22')
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load this account.')
+  await waitFor(() => expect(screen.getByRole('link', { name: 'Back to Accounts' })).toBeInTheDocument())
+  expect(requests).toEqual([])
+})

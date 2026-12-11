@@ -55,57 +55,57 @@ type State = {
 
 const PAGE_SIZE = 50
 
-// Monotonic token so a slow, superseded response (e.g. the mount fetch with the
-// default filter landing after the URL-seeded ?review=1 fetch) cannot overwrite
-// the list the active filter asked for (#458).
-let fetchSeq = 0
-
 // Tail of the review-write chain (#633). Each markReviewed POST waits for the
 // previous one to settle, so an Undo and a quick re-review can't reach the
 // server out of order.
 let reviewChain: Promise<unknown> = Promise.resolve()
 
-export const useTransactionsStore = create<State>((set, get) => ({
+type TransactionScope = { account_id: number; asset_id?: number }
+
+export const createTransactionsStore = (scope?: TransactionScope) => create<State>((set, get) => ({
   transactions: [],
   total: 0,
   spendTotal: null,
-  loading: false,
+  loading: scope !== undefined,
   error: null,
-  filter: {},
+  filter: scope ?? {},
   page: 0,
   pageSize: PAGE_SIZE,
   reviewPending: 0,
 
-  fetch: async () => {
-    const { filter, page, pageSize } = get()
-    const seq = ++fetchSeq
-    set({ loading: true, error: null })
-    try {
-      const { items, total, spend_total } = await listTransactions({
-        ...filter,
-        limit: pageSize,
-        offset: page * pageSize,
-      })
-      if (seq !== fetchSeq) return
-      // A write elsewhere (review, bulk edit, delete) can shrink the list
-      // so the page we asked for no longer exists (#708). Step back to the
-      // last real page instead of showing an empty page with no way back.
-      const last = lastPage(total, pageSize)
-      if (items.length === 0 && page > last) {
-        set({ page: last })
-        return get().fetch()
+  fetch: (() => {
+    let fetchSeq = 0
+    return async () => {
+      const { filter, page, pageSize } = get()
+      const seq = ++fetchSeq
+      set({ loading: true, error: null })
+      try {
+        const { items, total, spend_total } = await listTransactions({
+          ...filter,
+          limit: pageSize,
+          offset: page * pageSize,
+        })
+        if (seq !== fetchSeq) return
+        // A write elsewhere (review, bulk edit, delete) can shrink the list
+        // so the page we asked for no longer exists (#708). Step back to the
+        // last real page instead of showing an empty page with no way back.
+        const last = lastPage(total, pageSize)
+        if (items.length === 0 && page > last) {
+          set({ page: last })
+          return get().fetch()
+        }
+        set({ transactions: items, total, spendTotal: spend_total ?? null, loading: false })
+      } catch (err) {
+        if (seq !== fetchSeq) return
+        set({ loading: false, error: errMsg(err) })
       }
-      set({ transactions: items, total, spendTotal: spend_total ?? null, loading: false })
-    } catch (err) {
-      if (seq !== fetchSeq) return
-      set({ loading: false, error: errMsg(err) })
     }
-  },
+  })(),
 
   setFilter: (f) => {
     // Reset to first page whenever filters change — pagination of stale results
     // produces ghost rows.
-    set({ filter: f, page: 0 })
+    set({ filter: { ...f, ...scope }, page: 0 })
     void get().fetch()
   },
 
@@ -248,6 +248,8 @@ export const useTransactionsStore = create<State>((set, get) => ({
     }
   },
 }))
+
+export const useTransactionsStore = createTransactionsStore()
 
 // Highest valid 0-based page for `total` rows (0 when the list is empty).
 function lastPage(total: number, pageSize: number): number {
