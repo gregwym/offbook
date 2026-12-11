@@ -719,7 +719,7 @@ export function TransactionsPage() {
       {moreFilterCount > 0 && !moreFiltersOpen && (
         <ul aria-label="Active filters" className="mt-2 flex flex-wrap gap-1.5 md:hidden">
           {activeFilterChips.map((c) => (
-            <li key={c.key}>
+            <li key={c.key} className="max-w-full">
               <button
                 type="button"
                 onClick={c.clear}
@@ -727,7 +727,7 @@ export function TransactionsPage() {
                 className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
               >
                 <span className="truncate">{c.text}</span>
-                <X size={12} aria-hidden="true" />
+                <X size={12} className="shrink-0" aria-hidden="true" />
               </button>
             </li>
           ))}
@@ -835,7 +835,8 @@ export function TransactionsPage() {
         </div>
       )}
 
-      <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      {/* Keep absolutely positioned screen-reader labels inside the scroll area. */}
+      <div className="relative mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
             <tr>
@@ -1361,7 +1362,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
         )}
       </td>
       <td className={`hidden whitespace-nowrap px-3 py-2 align-top text-gray-700 md:table-cell ${indented ? 'pl-8' : ''}`}><DateDisplay value={tx.transaction_date} /></td>
-      <td className="px-2 py-2 align-top text-gray-900 md:px-3">
+      <td className="px-2 py-2 align-top text-gray-900 max-md:wrap-anywhere md:px-3">
         {/* A phone has no Amount column: the amount sits on the name line so
             the category picker below gets the row's full width (#590). */}
         <div className="flex items-start gap-2">
