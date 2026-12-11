@@ -1,6 +1,7 @@
 package router_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -12,9 +13,13 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/shopspring/decimal"
 )
 
@@ -46,7 +51,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
 	oldItem, newItem := "old-item"+suffix, "new-item"+suffix
-	var sendLate, sendRetiredChange, changedBalance atomic.Bool
+	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -68,6 +73,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 		item := map[string]any{"item_id": request.AccessToken, "institution_id": "ins_fixture", "institution_name": "Fixture Bank", "products": []string{"transactions"}}
 		response := map[string]any{"request_id": "fixture-request"}
 		providerAccount := func(s string) string {
+			if s == "-checking" && request.AccessToken == oldItem && rotateOldChecking.Load() {
+				return oldItem + "-rotated-checking"
+			}
 			if knownIDs && s != "-checking" {
 				return oldItem + s
 			}
@@ -225,6 +233,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 		actualNet := worth.Data[0].Total
 		t.Logf("%s: visible accounts=%d net worth=%s same-day same-amount coffees=%d same card purchase=%d", label, acc.Total, worth.Data[0].Total, coffees, cards)
 		if mixed {
+			net = decimal.RequireFromString(net).Add(decimal.NewFromInt(150)).String()
 			accounts += 2
 			var summary struct {
 				Data struct {
@@ -284,6 +293,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	request("POST", "/plaid/link/token", `{"plaid_item_id":"old-item"}`, 200)
 	request("POST", "/plaid/items/old-item/sync", "", 204)
 	check("reauthorize using the original cursor and IDs", 2, 2, 1, "3635")
+	if knownIDs {
+		rotateOldChecking.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("reauthorize when Plaid changes the account ID", 2, 2, 1, "3635")
+	}
 	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
 	syncStatus := 204
@@ -372,8 +386,26 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	request("POST", "/plaid/items/old-item/sync-accounts", "", 200)
 	request("POST", "/plaid/items/old-item/sync-transactions", "", 200)
 	sendLate.Store(true)
-	request("POST", "/plaid/items/new-item/sync", "", 204)
-	request("POST", "/plaid/items/new-item/sync", "", 204)
+	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "fixture-id", Secret: "fixture-secret", Env: fixture.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := crypto.NewSecretBox(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := relinkTestItems{repository.NewPlaidItemRepository(g), user.ID}
+	accounts := repository.NewAccountRepository(g)
+	assets := repository.NewAssetRepository(g)
+	positions := repository.NewPositionRepository(g)
+	pii := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, accounts, assets, positions))
+	sync := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, pii, nil, g)
+	scheduler := plaidsvc.NewSyncScheduler(sync, items, accounts).WithJitter(0).WithPause(0)
+	for range 2 {
+		if result := scheduler.RunOnce(context.Background()); result.Failed != 0 || result.Synced < 1 {
+			t.Fatalf("scheduled relink retry failed: %+v", result)
+		}
+	}
 	check("retry both connections", 2, 2, 1, finalNet)
 	read("Retired+charge")
 	if tx.Total != 0 {
@@ -400,4 +432,13 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	if newRequestDays != 730 || updateItem != oldItem {
 		t.Errorf("new Link requested %d days, update used original item: %v", newRequestDays, updateItem == oldItem)
 	}
+}
+
+type relinkTestItems struct {
+	repository.PlaidItemRepository
+	userID int64
+}
+
+func (r relinkTestItems) ListAllActive(ctx context.Context) ([]model.PlaidItem, error) {
+	return r.ListByUser(ctx, r.userID)
 }

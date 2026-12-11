@@ -1158,9 +1158,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					return err
 				}
 				var existing model.Transaction
-				err = tx.WithContext(ctx).
-					Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PlaidTransactionID).
-					First(&existing).Error
+				query := tx.WithContext(ctx).
+					Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PlaidTransactionID)
+				if state.accounts[pt.PlaidAccountID].RelinkedAt != nil {
+					query = query.Unscoped().Order("deleted_at IS NOT NULL, id DESC")
+				}
+				err = query.First(&existing).Error
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					// Plaid sent a `modified` for something we never
 					// recorded. Treat as a fresh insert so we don't lose it.
@@ -1178,6 +1181,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				}
 				if err != nil {
 					return err
+				}
+				if existing.DeletedAt.Valid {
+					return nil
 				}
 				merged, err := MergePlaidUpdate(existing, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 				if err != nil {
