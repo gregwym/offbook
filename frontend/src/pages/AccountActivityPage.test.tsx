@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, it } from 'vitest'
@@ -24,7 +24,10 @@ function openAccount(path: string) {
 it('starts with account history and keeps the selected holding on every request', async () => {
   const portfolio = {
     ...account1, name: 'Sample brokerage', account_type: 'investment',
-    positions: [{ asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100' }],
+    positions: [
+      { asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100' },
+      { asset_id: 23, symbol: 'USDC', kind: 'crypto', allocation_kind: 'fiat', quantity: '25', value: '25' },
+    ],
   }
   const requests: URLSearchParams[] = []
   server.use(
@@ -47,6 +50,9 @@ it('starts with account history and keeps the selected holding on every request'
   expect(requests.every((request) => request.get('account_id') === '1' && !request.has('asset_id'))).toBe(true)
 
   fireEvent.click(screen.getByRole('link', { name: 'Holdings' }))
+  const cash = await screen.findByRole('rowgroup', { name: 'Cash' })
+  expect(within(cash).getByRole('link', { name: /USDC.*Crypto.*transactions/ }))
+    .toHaveAttribute('href', '/accounts/1/holdings/23')
   requests.length = 0
   fireEvent.click(await screen.findByRole('link', { name: /SYN.*Stocks.*transactions/ }))
   expect(await screen.findByRole('heading', { name: 'SYN' })).toBeInTheDocument()

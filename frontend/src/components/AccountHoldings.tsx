@@ -41,7 +41,7 @@ export function AccountHoldings({ account }: { account: Account }) {
             </tr>
           </thead>
           {ASSET_KINDS.map((kind) => {
-            const group = positions.filter((position) => position.kind === kind)
+            const group = positions.filter((position) => (position.allocation_kind ?? position.kind) === kind)
             if (group.length === 0) return null
             return (
               <tbody key={kind} aria-label={assetKindLabel(kind)} className="divide-y divide-gray-100">

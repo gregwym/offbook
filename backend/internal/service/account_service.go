@@ -490,12 +490,13 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		}
 		assets[a.ID] = a
 		details = append(details, AccountPosition{
-			AssetID:     a.ID,
-			Symbol:      a.Symbol,
-			Kind:        a.Kind,
-			DisplayName: a.DisplayName,
-			Quantity:    p.Quantity,
-			Value:       values[i],
+			AssetID:        a.ID,
+			Symbol:         a.Symbol,
+			Kind:           a.Kind,
+			AllocationKind: model.AllocationKind(a.Kind, a.Symbol),
+			DisplayName:    a.DisplayName,
+			Quantity:       p.Quantity,
+			Value:          values[i],
 		})
 	}
 	r.Positions = &details
