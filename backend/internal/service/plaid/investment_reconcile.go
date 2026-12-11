@@ -40,8 +40,18 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 	}
 	var checkpoints []checkpoint
 	byObservation := make(map[int64]int)
+	snapshotCounts := make(map[time.Time]int)
+	if investment {
+		for _, observation := range observations {
+			if observation.Source == "plaid" && observation.ImportJobID == nil {
+				snapshotCounts[observation.AsOf.UTC()]++
+			}
+		}
+	}
 	for _, observation := range observations {
-		if observation.Source != "plaid" || observation.ImportJobID != nil {
+		// Older versions recorded one observation per component. None of
+		// those same-snapshot rows establishes the total on its own.
+		if observation.Source != "plaid" || observation.ImportJobID != nil || snapshotCounts[observation.AsOf.UTC()] > 1 {
 			continue
 		}
 		day := observation.AsOf.UTC().Truncate(24 * time.Hour)

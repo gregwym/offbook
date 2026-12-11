@@ -31,6 +31,11 @@ func alignPlaidOpeningDates(ctx context.Context, tx *gorm.DB, userID int64, item
 				AND opening.deleted_at IS NULL AND opening.kind = ? AND opening.source = 'system' AND opening.import_job_id IS NULL
 				AND o.source = 'plaid' AND o.import_job_id IS NULL
 				AND NOT EXISTS (
+					SELECT 1 FROM account_balance_observations peer
+					WHERE peer.user_id = o.user_id AND peer.account_id = o.account_id AND peer.asset_id = o.asset_id
+						AND peer.as_of = o.as_of AND peer.id <> o.id AND peer.source = 'plaid' AND peer.import_job_id IS NULL
+				)
+				AND NOT EXISTS (
 					SELECT 1 FROM account_balance_observations earlier
 					WHERE earlier.user_id = o.user_id AND earlier.account_id = o.account_id AND earlier.asset_id = o.asset_id
 						AND earlier.as_of <= o.as_of AND (earlier.source <> 'plaid' OR earlier.import_job_id IS NOT NULL)

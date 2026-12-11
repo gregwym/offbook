@@ -33,13 +33,19 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 		name        string
 		staged      bool
 		unknownCash bool
+		holdingCase string
 	}{
 		{name: "full history on first sync"},
 		{name: "old connection with holdings first and history in batches", staged: true},
 		{name: "unknown cash stays unobserved", unknownCash: true},
+		{name: "identical source row is counted once", holdingCase: "duplicate"},
+		{name: "conflicting source rows stay unobserved even when their values add up", holdingCase: "conflict"},
+		{name: "unconfirmed split still imports trades", holdingCase: "unconfirmed"},
+		{name: "unconfirmed split does not replace a confirmed balance", holdingCase: "later unconfirmed"},
 	} {
 		name, staged, unknownCash := test.name, test.staged, test.unknownCash
 		t.Run(name, func(t *testing.T) {
+			unconfirmed := test.holdingCase == "unconfirmed" || test.holdingCase == "conflict"
 			check := func(err error) {
 				t.Helper()
 				if err != nil {
@@ -85,7 +91,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					cashQuantity = 10
 				}
 				total := 100 + cashQuantity
-				if unknownCash {
+				if unknownCash || test.holdingCase == "unconfirmed" || (test.holdingCase == "later unconfirmed" && step >= 4) {
 					total = 101
 				}
 				account := map[string]any{"account_id": accountID, "name": "Synthetic brokerage", "type": "investment", "subtype": "brokerage",
@@ -101,6 +107,16 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 						cashHolding["quantity"], cashHolding["institution_value"] = nil, nil
 					}
 					holdings := []any{holding(firstSecurity, 4, 10), holding(otherSecurity, 6, 10), cashHolding}
+					switch {
+					case unknownCash:
+						holdings = []any{holding(firstSecurity, 10, 10), cashHolding}
+					case test.holdingCase == "duplicate":
+						holdings = []any{holding(firstSecurity, 10, 10), holding(firstSecurity, 10, 10), cashHolding}
+					case test.holdingCase == "conflict":
+						holdings[1] = holding(firstSecurity, 6, 10)
+					case test.holdingCase == "later unconfirmed" && step >= 4:
+						holdings[1] = holding(otherSecurity, 8, 10)
+					}
 					if step%2 == 1 {
 						slices.Reverse(holdings)
 					}
@@ -176,8 +192,13 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/transactions?account_id=%d", account.ID), "", 200).Body.Bytes(), &listed))
 			opening := make(map[int64]decimal.Decimal)
 			adjustments := 0
+			stockTraded := decimal.Zero
 			for _, row := range listed.Data {
 				switch row.Kind {
+				case model.KindTradeLeg:
+					if row.AssetID == stock.ID && row.Source == "plaid" {
+						stockTraded = stockTraded.Add(row.Amount)
+					}
 				case model.KindOpeningBalance:
 					if _, exists := opening[row.AssetID]; exists || !row.TransactionDate.Equal(older) || row.CausedByObservationID == nil || row.Source != "system" {
 						t.Fatalf("unexpected opening balance: %+v", row)
@@ -200,21 +221,34 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			if unknownCash {
 				pastTotal, latestTotal, wantCashOpening, openingCount = "60", "60", decimal.Zero, 1
 			}
+			if unconfirmed {
+				pastTotal, latestTotal, wantStockOpening, openingCount = "40", "40", decimal.Zero, 1
+				if _, found := opening[stock.ID]; found {
+					t.Fatal("unconfirmed balance generated an opening")
+				}
+			}
 			if adjustments != wantAdjustments || len(listed.Data) != tradeLegs+openingCount+wantAdjustments || !opening[stock.ID].Equal(wantStockOpening) || !opening[account.PrimaryQuoteAssetID].Equal(wantCashOpening) {
 				t.Fatalf("wrong first-import ledger: %d rows, openings %v, %d adjustments", len(listed.Data), opening, adjustments)
 			}
 			var reconciliation struct{ Data service.ReconciliationReport }
 			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d/reconciliation", account.ID), "", 200).Body.Bytes(), &reconciliation))
+			stockSnapshots := make(map[time.Time]bool)
 			for _, cp := range reconciliation.Data.Checkpoints {
 				if unknownCash && cp.AssetID == account.PrimaryQuoteAssetID {
 					t.Fatal("an unknown cash balance was recorded as an observation")
 				}
-				if cp.AssetID == stock.ID && !cp.ObservedQuantity.Equal(decimal.NewFromInt(10)) {
-					t.Fatalf("a component was recorded as the entire holding: %+v", cp)
+				if cp.AssetID == stock.ID {
+					if unconfirmed || !cp.ObservedQuantity.Equal(decimal.NewFromInt(10)) || stockSnapshots[cp.AsOf] {
+						t.Fatalf("unexpected confirmed balance: %+v", cp)
+					}
+					stockSnapshots[cp.AsOf] = true
 				}
 				if cp.Kind != "" && !cp.PriorFold.Add(cp.Delta).Equal(cp.ObservedQuantity) {
 					t.Fatalf("ledger does not match the original observation: %+v", cp)
 				}
+			}
+			if test.holdingCase == "later unconfirmed" && len(stockSnapshots) != 1 {
+				t.Fatalf("expected only the original confirmed observation, got %d", len(stockSnapshots))
 			}
 			var history struct{ Data []service.NetWorthPoint }
 			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=3", "", 200).Body.Bytes(), &history))
@@ -226,6 +260,13 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			wantCurrent := latestTotal
 			if unknownCash {
 				wantCurrent = "100"
+			}
+			if unconfirmed {
+				wantCurrent = "0"
+				if accountView.Data.BalanceComplete || accountView.Data.Positions == nil ||
+					len(*accountView.Data.Positions) != 0 || !stockTraded.Equal(decimal.NewFromInt(4)) {
+					t.Fatal("unconfirmed holdings must not appear as a confirmed position, but their trades must be imported")
+				}
 			}
 			if accountView.Data.Balance.String() != wantCurrent {
 				t.Fatalf("current balance = %s, want %s", accountView.Data.Balance, wantCurrent)

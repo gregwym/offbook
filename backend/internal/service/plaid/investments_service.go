@@ -126,6 +126,9 @@ type holdingsImport struct {
 
 func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, state itemHistory) (HoldingsReconcileResult, error) {
 	snapshot, userID, plaidItemID, asOf := h.snapshot, item.UserID, item.PlaidItemID, h.asOf
+	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
+	holdings, repeated := uniqueReportedHoldings(snapshot.Holdings)
+	snapshot.Holdings = holdings
 	// The holdings response is newer than account discovery. An explicitly
 	// zero total can confirm an empty snapshot; an omitted account cannot.
 	missing := make(map[string]bool)
@@ -148,7 +151,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	}
 
 	holdingSecurities := make(map[string]string)
-	for _, h := range snapshot.Holdings {
+	for _, h := range h.snapshot.Holdings {
 		if security, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
 			delete(missing, h.PlaidAccountID)
 			symbol := SecuritySymbol(security)
@@ -159,7 +162,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			}
 		}
 	}
-	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	accountIDCache := map[string]accountRef{}
 	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
 	var assetConflict bool
@@ -177,9 +179,11 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	assets := repository.NewAssetRepository(tx)
 
 	type reportedPosition struct {
+		plaidAccountID      string
 		quantity            decimal.Decimal
 		costBasis           decimal.Decimal
-		missingQty          bool
+		unconfirmed         bool
+		needsPortfolioTotal bool
 		incompleteCostBasis bool
 	}
 	positions := make(map[observedPositionKey]reportedPosition)
@@ -196,26 +200,30 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		if !ok {
 			continue
 		}
+		securityKey := investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}
+		conflicting, duplicate := repeated[securityKey]
 		assetID, err := resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
-		if err == nil && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
+		if err == nil && !conflicting && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
 			err = repairLegacyCryptoHolding(ctx, tx, assets, userID, ref.ID, assetID,
 				holdingSecurities[SecuritySymbol(security)] == h.PlaidSecurityID)
 		}
 		if errors.Is(err, errInvestmentAssetConflict) {
 			assetConflict = true
-			assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = 0
+			assetBySecurity[securityKey] = 0
 			continue
 		}
 		if err != nil {
 			return result, err
 		}
-		assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = assetID
+		assetBySecurity[securityKey] = assetID
 
 		// A snapshot can contain several holdings for the same ledger asset.
 		key := observedPositionKey{ref.ID, assetID}
-		position := positions[key]
+		position, anotherSecurity := positions[key]
+		position.plaidAccountID = h.PlaidAccountID
 		position.quantity = position.quantity.Add(h.Quantity)
-		position.missingQty = position.missingQty || h.MissingQuantity
+		position.unconfirmed = position.unconfirmed || conflicting || h.MissingQuantity
+		position.needsPortfolioTotal = position.needsPortfolioTotal || anotherSecurity || duplicate
 		position.costBasis = position.costBasis.Add(h.CostBasis)
 		position.incompleteCostBasis = position.incompleteCostBasis || h.CostBasis.IsZero()
 		positions[key] = position
@@ -224,7 +232,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		// the holding's currency (security's IsoCurrencyCode) as
 		// the quote asset; resolves via the account's fiat asset
 		// when matching.
-		if !h.InstitutionPrice.IsZero() {
+		if !conflicting && !h.InstitutionPrice.IsZero() {
 			currency := security.IsoCurrencyCode
 			if currency == "" {
 				currency = "USD"
@@ -245,8 +253,15 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			result.PricesObserved++
 		}
 	}
+	complete := completePortfolios(snapshot, assetBySecurity, asOf)
+	for key, conflicting := range repeated {
+		if conflicting {
+			delete(complete, key.accountID)
+		}
+	}
 	for key, reported := range positions {
-		if reported.missingQty {
+		_, portfolioConfirmed := complete[reported.plaidAccountID]
+		if reported.unconfirmed || (reported.needsPortfolioTotal && !portfolioConfirmed) {
 			continue
 		}
 		existing, err := findLivePosition(ctx, tx, userID, key.accountID, key.assetID)
@@ -271,7 +286,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 	}
 	if item.InvestmentTransactionsEnabled {
-		result.complete = completePortfolios(snapshot, assetBySecurity, h.asOf)
+		result.complete = complete
 		result.assetBySecurity = assetBySecurity
 	}
 	if assetConflict {
@@ -281,6 +296,30 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		return result, repository.NewPlaidItemRepository(tx).MarkHoldingsSynced(ctx, userID, item.ID, h.asOf)
 	}
 	return result, nil
+}
+
+// Plaid's quantity is the total for a security. Keep one record per account and
+// security, and track whether repeated records disagree on any field we use.
+func uniqueReportedHoldings(holdings []PlaidHolding) ([]PlaidHolding, map[investmentSecurityKey]bool) {
+	indexBySecurity := make(map[investmentSecurityKey]int, len(holdings))
+	unique := make([]PlaidHolding, 0, len(holdings))
+	repeated := make(map[investmentSecurityKey]bool)
+	for _, holding := range holdings {
+		key := investmentSecurityKey{holding.PlaidAccountID, holding.PlaidSecurityID}
+		index, found := indexBySecurity[key]
+		if !found {
+			indexBySecurity[key] = len(unique)
+			unique = append(unique, holding)
+			continue
+		}
+		first := unique[index]
+		repeated[key] = repeated[key] ||
+			first.MissingQuantity != holding.MissingQuantity || !first.Quantity.Equal(holding.Quantity) ||
+			first.MissingValue != holding.MissingValue || !first.InstitutionValue.Equal(holding.InstitutionValue) ||
+			first.IsoCurrencyCode != holding.IsoCurrencyCode || !first.InstitutionPrice.Equal(holding.InstitutionPrice) ||
+			!first.CostBasis.Equal(holding.CostBasis)
+	}
+	return unique, repeated
 }
 
 // A missing holding can establish zero only when the reported holdings
