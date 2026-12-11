@@ -68,7 +68,7 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   const sell = screen.getByRole('row', { name: /Sell SIM/ })
   expect(buy).toHaveTextContent('0.2505 SIM')
   expect(buy).toHaveTextContent('-25.00 USD')
-  expect(sell).toHaveTextContent('-0.1250 SIM')
+  expect(sell).toHaveTextContent('-0.125 SIM')
   expect(sell).toHaveTextContent('12.50 USD')
   expect(screen.getByText('Cash withdrawal')).toBeVisible()
   expect(screen.getByText('Brokerage fee')).toBeVisible()

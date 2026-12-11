@@ -1614,6 +1614,7 @@ function PairedTradeRow({
   const securityCurrency = securityAsset?.symbol ?? '—'
   const cashCurrency = cashAsset?.symbol ?? (aIsCash !== bIsCash ? account?.currency : undefined) ?? '—'
   const quantity = securityLeg.amount
+  const quantityDecimals = quantity.trim().split('.')[1]?.replace(/0+$/, '').length ?? 0
   const direction = quantity.startsWith('-') ? 'Sell' : 'Buy'
   const title = aIsCash !== bIsCash && securityAsset && /[1-9]/.test(quantity)
     ? `${direction} ${securityAsset.symbol}`
@@ -1643,7 +1644,7 @@ function PairedTradeRow({
           </div>
           {/* No Amount column on a phone (#590): both legs under the name. */}
           <div className="mt-1 flex gap-2 text-xs tabular-nums md:hidden">
-            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={securityAsset?.precision} signed />
+            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={quantityDecimals} signed />
             <span className="text-gray-500">
               <AmountDisplay amount={cashLeg.amount} currency={cashCurrency} signed />
             </span>
@@ -1652,7 +1653,7 @@ function PairedTradeRow({
         <td className="hidden px-3 py-2 text-gray-400 md:table-cell">—</td>
         <td className="hidden px-3 py-2 text-right md:table-cell">
           <div className="tabular-nums">
-            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={securityAsset?.precision} signed />
+            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={quantityDecimals} signed />
           </div>
           <div className="tabular-nums text-xs text-gray-500">
             <AmountDisplay amount={cashLeg.amount} currency={cashCurrency} signed />
