@@ -119,6 +119,50 @@ func TestReconciliationService_Report(t *testing.T) {
 	}
 }
 
+func TestReconciliationReportKeepsSameDayPlaidActivityAfterEarlierObservation(t *testing.T) {
+	g := openTestDB(t)
+	userID := seedTestUser(t, g)
+	accountID, usdID := seedReconcileAccount(t, g, userID)
+	t.Cleanup(func() {
+		for _, row := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}} {
+			if err := g.Unscoped().Where("account_id = ?", accountID).Delete(row).Error; err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	ctx := t.Context()
+	txRepo := repository.NewTransactionRepository(g)
+	obsRepo := repository.NewBalanceObservationRepository(g)
+	day := time.Now().UTC().Truncate(24*time.Hour).AddDate(0, 0, -3)
+	morning := day.Add(10 * time.Hour)
+	evening := day.Add(17 * time.Hour)
+	opening, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, usdID,
+		decimal.NewFromInt(-10), morning, "plaid")
+	if err != nil || opening == nil {
+		t.Fatalf("morning opening: %v", err)
+	}
+	if err := txRepo.Create(ctx, &model.Transaction{
+		UserID: userID, AccountID: accountID, AssetID: usdID, Kind: model.KindFlow,
+		Source: "plaid", Amount: decimal.NewFromInt(-5), TransactionDate: day, CreatedAt: day.Add(12 * time.Hour),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if row, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, usdID,
+		decimal.NewFromInt(-15), evening, "plaid"); err != nil || row != nil {
+		t.Fatalf("evening should need no adjustment: %v, %v", row, err)
+	}
+	svc := service.NewReconciliationService(txRepo, obsRepo, repository.NewAccountRepository(g), 0.01)
+	report, err := svc.Report(ctx, userID, accountID)
+	if err != nil || len(report.Checkpoints) != 2 {
+		t.Fatalf("report: %v, %v", report, err)
+	}
+	earlier := report.Checkpoints[1]
+	if !earlier.PriorFold.IsZero() || !earlier.Delta.Equal(decimal.NewFromInt(-10)) {
+		t.Errorf("morning opening was affected by a charge imported that afternoon: prior=%s delta=%s",
+			earlier.PriorFold, earlier.Delta)
+	}
+}
+
 // TestReconciliationService_Acknowledge proves only kind=adjustment rows are
 // acknowledgeable, and that acknowledging clears the NeedsAttention flag
 // without altering the ledger amount.

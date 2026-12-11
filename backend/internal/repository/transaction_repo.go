@@ -172,14 +172,10 @@ type TransactionRepository interface {
 	// account (across all assets it holds), oldest first — the per-account
 	// reconciliation view's (#370) ledger-side half.
 	ListReconciling(ctx context.Context, userID, accountID int64) ([]model.Transaction, error)
-	// FoldQuantityBefore returns the (account, asset) fold using only rows
-	// strictly before (beforeDate, beforeID) in (transaction_date, id) order
-	// — i.e. excluding the row at that position and anything dated on/after
-	// it. Used by the reconciliation view (#370) to reconstruct "quantity
-	// immediately before this opening_balance/adjustment row was applied",
-	// independent of any observation link (robust even for legacy rows
-	// written before caused_by_observation_id existed).
-	FoldQuantityBefore(ctx context.Context, userID, accountID, assetID int64, beforeDate time.Time, beforeID int64) (decimal.Decimal, error)
+	// FoldBeforeReconciliation calculates the ledger balance before applying
+	// an opening or adjustment. Plaid rows with a linked observation use its
+	// report date and time. Other rows retain (transaction_date, id) ordering.
+	FoldBeforeReconciliation(ctx context.Context, anchor *model.Transaction) (decimal.Decimal, error)
 	// ReplaceSplits atomically replaces the category splits of one owned
 	// transaction (#438). An empty slice clears them. Returns ErrNotFound when
 	// the transaction is not the user's / is deleted.
@@ -940,15 +936,38 @@ func (r *transactionRepo) ListReconciling(ctx context.Context, userID, accountID
 	return out, nil
 }
 
-func (r *transactionRepo) FoldQuantityBefore(ctx context.Context, userID, accountID, assetID int64, beforeDate time.Time, beforeID int64) (decimal.Decimal, error) {
+func (r *transactionRepo) FoldBeforeReconciliation(ctx context.Context, anchor *model.Transaction) (decimal.Decimal, error) {
+	// A late import belongs to its booking day. A charge imported on its
+	// booking day only affects observations taken after it arrived.
 	var s string
 	if err := r.db.WithContext(ctx).Raw(`
-		SELECT COALESCE(SUM(amount), 0)::text
-		FROM transactions
-		WHERE deleted_at IS NULL
-		  AND user_id = ? AND account_id = ? AND asset_id = ?
-		  AND (transaction_date < ? OR (transaction_date = ? AND id < ?))
-	`, userID, accountID, assetID, beforeDate, beforeDate, beforeID).Scan(&s).Error; err != nil {
+		WITH checkpoint AS (
+			SELECT id, as_of, (as_of AT TIME ZONE 'UTC')::date AS day
+			FROM account_balance_observations
+			WHERE id = ? AND user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid'
+			  AND ((as_of AT TIME ZONE 'UTC')::date = ?::date OR ? = 'opening_balance')
+		)
+		SELECT COALESCE(SUM(t.amount), 0)::text
+		FROM transactions t
+		LEFT JOIN checkpoint c ON TRUE
+		LEFT JOIN account_balance_observations linked
+		  ON c.id IS NOT NULL AND linked.id = t.caused_by_observation_id
+		  AND linked.user_id = t.user_id AND linked.account_id = t.account_id AND linked.asset_id = t.asset_id
+		WHERE t.deleted_at IS NULL
+		  AND t.user_id = ? AND t.account_id = ? AND t.asset_id = ?
+		  AND t.transaction_date <= COALESCE(c.day, ?::date)
+		  AND t.id <> ?
+		  AND CASE
+			WHEN c.id IS NULL THEN (t.transaction_date, t.id) < (?::date, ?)
+			WHEN t.transaction_date < c.day THEN TRUE
+			WHEN (linked.as_of AT TIME ZONE 'UTC')::date = c.day
+				THEN (linked.as_of, linked.id) < (c.as_of, c.id)
+			WHEN linked.id IS NOT NULL THEN TRUE
+			WHEN t.source = 'plaid' AND (t.created_at AT TIME ZONE 'UTC')::date > c.day THEN TRUE
+			ELSE t.created_at <= c.as_of
+		  END
+	`, anchor.CausedByObservationID, anchor.UserID, anchor.AccountID, anchor.AssetID, anchor.TransactionDate, anchor.Kind,
+		anchor.UserID, anchor.AccountID, anchor.AssetID, anchor.TransactionDate, anchor.ID, anchor.TransactionDate, anchor.ID).Scan(&s).Error; err != nil {
 		return decimal.Zero, err
 	}
 	d, err := decimal.NewFromString(s)

@@ -22,9 +22,9 @@ type ReconciliationCheckpoint struct {
 	AsOf             time.Time       `json:"as_of"`
 	Source           string          `json:"source"`
 	ObservedQuantity decimal.Decimal `json:"observed_quantity"`
-	// PriorFold is the transaction-ledger fold for (account, asset)
-	// immediately before this checkpoint's reconciling row (if any) was
-	// applied — Σ amount strictly before it in (transaction_date, id) order.
+	// PriorFold is the ledger balance before this checkpoint's reconciling
+	// row was applied. Plaid activity is dated by day and adjustments use
+	// their linked observation order within that day.
 	PriorFold decimal.Decimal `json:"prior_fold"`
 	// Delta is ObservedQuantity - PriorFold: zero when the fold already
 	// matched the observation and no reconciling row was written.
@@ -107,8 +107,9 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		// Oldest first, so a backdated correction's own row wins over the
 		// offset it wrote at a later anchor (#669).
 		if t.CausedByObservationID != nil {
-			if _, seen := byObservation[*t.CausedByObservationID]; !seen {
-				byObservation[*t.CausedByObservationID] = t
+			id := *t.CausedByObservationID
+			if _, seen := byObservation[id]; !seen {
+				byObservation[id] = t
 			}
 		} else {
 			usedByDate[fmt.Sprintf("%d|%s", t.AssetID, t.TransactionDate.Format("2006-01-02"))] = t
@@ -136,21 +137,11 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		}
 
 		if tx != nil {
-			var priorFold decimal.Decimal
-			var err error
-			if tx.Kind == model.KindOpeningBalance && o.Source == "plaid" && tx.CausedByObservationID != nil &&
-				*tx.CausedByObservationID == o.ID && tx.TransactionDate.Before(o.AsOf.UTC().Truncate(24*time.Hour)) {
-				// Late investment activity can move an opening balance to a
-				// historical day. The comparison still belongs to the reported day.
-				fold, foldErr := s.txRepo.FoldQuantityThrough(ctx, userID, accountID, tx.AssetID, o.AsOf)
-				priorFold, err = fold.Sub(tx.Amount), foldErr
-			} else {
-				priorFold, err = s.txRepo.FoldQuantityBefore(ctx, userID, accountID, tx.AssetID, tx.TransactionDate, tx.ID)
-			}
+			fold, err := s.txRepo.FoldBeforeReconciliation(ctx, tx)
 			if err != nil {
 				return nil, fmt.Errorf("fold before checkpoint: %w", err)
 			}
-			cp.PriorFold = priorFold
+			cp.PriorFold = fold
 			cp.Delta = tx.Amount
 			id := tx.ID
 			cp.TransactionID = &id
@@ -159,7 +150,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			cp.AcknowledgedAt = tx.AcknowledgedAt
 			cp.AcknowledgedNote = tx.AcknowledgedNote
 
-			if tx.Kind == model.KindAdjustment && !cp.Acknowledged && exceedsReconciliationThreshold(cp.Delta, priorFold, s.flagPctThreshold) {
+			if tx.Kind == model.KindAdjustment && !cp.Acknowledged && exceedsReconciliationThreshold(cp.Delta, cp.PriorFold, s.flagPctThreshold) {
 				cp.NeedsAttention = true
 				anyFlagged = true
 			}
@@ -227,7 +218,7 @@ func (s *ReconciliationService) AttentionSummaries(ctx context.Context, userID i
 	out := make(map[int64]AttentionSummary)
 	for i := range adjustments {
 		t := &adjustments[i]
-		priorFold, err := s.txRepo.FoldQuantityBefore(ctx, t.UserID, t.AccountID, t.AssetID, t.TransactionDate, t.ID)
+		priorFold, err := s.txRepo.FoldBeforeReconciliation(ctx, t)
 		if err != nil {
 			return nil, fmt.Errorf("fold before adjustment %d: %w", t.ID, err)
 		}
