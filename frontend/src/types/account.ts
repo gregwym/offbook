@@ -74,6 +74,7 @@ export type Account = {
 
 export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
   kind: AssetKind
+  allocation_kind?: AssetKind
   display_name?: string
   quantity: string
   value: string | null

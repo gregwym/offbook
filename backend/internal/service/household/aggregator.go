@@ -773,7 +773,8 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 	}
 	byKind := make(map[string]classTotal)
 	for _, p := range positions {
-		class := byKind[p.Kind]
+		kind := model.AllocationKind(p.Kind, p.Symbol)
+		class := byKind[kind]
 		v, err := a.val.Value(ctx, model.Position{
 			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
 		}, now, quote.ID)
@@ -796,7 +797,7 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 			out.byMember[p.UserID] = out.byMember[p.UserID].Add(v)
 			out.total = out.total.Add(v)
 		}
-		byKind[p.Kind] = class
+		byKind[kind] = class
 	}
 	for kind, class := range byKind {
 		out.allocation = append(out.allocation, AssetClassAllocation{Kind: kind, Value: class.value.String(), Complete: !class.partial})
@@ -866,12 +867,12 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 				}
 			}
 			if len(missing) > 0 {
-				kinds, err := a.repo.AssetKinds(ctx, missing)
+				assets, err := a.repo.AssetLabels(ctx, missing)
 				if err != nil {
-					return nil, fmt.Errorf("asset kinds: %w", err)
+					return nil, fmt.Errorf("asset labels: %w", err)
 				}
-				for id, k := range kinds {
-					kindOf[id] = k
+				for _, asset := range assets {
+					kindOf[asset.ID] = model.AllocationKind(asset.Kind, asset.Symbol)
 				}
 			}
 			groups := map[string][]model.Position{}

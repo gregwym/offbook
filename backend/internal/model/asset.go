@@ -1,6 +1,9 @@
 package model
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 const (
 	AssetKindFiat      = "fiat"
@@ -29,3 +32,15 @@ type Asset struct {
 }
 
 func (Asset) TableName() string { return "assets" }
+
+// AllocationKind groups recognized stablecoins with cash while preserving the
+// asset kind for pricing and the ledger.
+func AllocationKind(kind, symbol string) string {
+	if kind == AssetKindCrypto {
+		switch strings.ToUpper(symbol) {
+		case "USDC", "USDT":
+			return AssetKindFiat
+		}
+	}
+	return kind
+}
