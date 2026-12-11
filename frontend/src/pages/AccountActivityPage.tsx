@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { Link, NavLink, Navigate, useParams } from 'react-router-dom'
 import { getAccount } from '../api/accounts'
+import { AccountBalance } from '../components/AccountBalance'
+import { PartialBadge } from '../components/PartialBadge'
 import { accountHoldingsHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { useAssetsStore } from '../store/assetsStore'
 import type { Account } from '../types/account'
@@ -67,6 +69,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   }
 
   const { account } = load
+  const refreshAccount = () => setAttempt((previous) => previous + 1)
   const transactionsPath = accountTransactionsHref(account.id)
   if (view.kind !== 'transactions' && !isBrokerage(account)) return <Navigate to={transactionsPath} replace />
   if (view.kind === 'asset') {
@@ -75,19 +78,32 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         <BackLink to={accountHoldingsHref(account.id)} label="Holdings" />
         <p role="alert" className="mt-4 text-sm text-red-700">Invalid asset.</p>
       </>
-    ) : <AssetActivity key={view.assetId} account={account} assetId={view.assetId} />
+    ) : <AssetActivity key={view.assetId} account={account} assetId={view.assetId} refreshAccount={refreshAccount} />
   }
 
   return (
     <>
       <BackLink to="/accounts" label="Accounts" />
-      <PageTitle key={view.kind} title={account.name} />
-      <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-gray-200 text-sm">
-        <NavLink end to={transactionsPath} className={viewLink}>Transactions</NavLink>
-        {isBrokerage(account) && <NavLink to={accountHoldingsHref(account.id)} className={viewLink}>Holdings</NavLink>}
-        <Link to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</Link>
-      </nav>
-      {view.kind === 'holdings' ? <AccountHoldings account={account} /> : <TransactionsPage scope={{ account }} />}
+      <section aria-label={`Account ${account.name}`}>
+        <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
+          <PageTitle key={view.kind} title={account.name} />
+          {view.kind === 'transactions' && !account.holdings_pending && (
+            <div className="flex flex-wrap items-center gap-1.5 text-sm text-gray-600">
+              <span>Balance</span>
+              <div aria-label="Account balance" className="font-semibold text-gray-900">
+                <AccountBalance accountType={account.account_type} balance={account.balance} currency={account.currency} />
+              </div>
+              {!account.balance_complete && <PartialBadge />}
+            </div>
+          )}
+        </div>
+        <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-gray-200 text-sm">
+          <NavLink end to={transactionsPath} className={viewLink}>Transactions</NavLink>
+          {isBrokerage(account) && <NavLink to={accountHoldingsHref(account.id)} className={viewLink}>Holdings</NavLink>}
+          <Link to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</Link>
+        </nav>
+      </section>
+      {view.kind === 'holdings' ? <AccountHoldings account={account} /> : <TransactionsPage scope={{ account, refreshAccount }} />}
     </>
   )
 }
@@ -108,7 +124,7 @@ function PageTitle({ title }: { title: string }) {
   return <h1 ref={heading} tabIndex={-1} className="wrap-anywhere text-2xl font-semibold text-gray-900 focus:outline-none">{title}</h1>
 }
 
-function AssetActivity({ account, assetId }: { account: Account; assetId: number }) {
+function AssetActivity({ account, assetId, refreshAccount }: { account: Account; assetId: number; refreshAccount: () => void }) {
   const { assets, loaded, error, fetch } = useAssetsStore()
   const position = account.positions?.find((item) => item.asset_id === assetId)
   const asset = position ?? assets.find((item) => item.id === assetId)
@@ -126,7 +142,7 @@ function AssetActivity({ account, assetId }: { account: Account; assetId: number
             {asset.display_name && asset.display_name !== asset.symbol ? `${asset.display_name} · ` : ''}
             {assetKindLabel(asset.kind)} · {account.name}
           </p>
-          <TransactionsPage scope={{ account, assetId }} />
+          <TransactionsPage scope={{ account, assetId, refreshAccount }} />
         </>
       ) : loaded ? (
         <p role="alert" className="mt-4 text-sm text-red-700">Asset not found.</p>

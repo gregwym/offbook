@@ -35,7 +35,7 @@ import { RowActionsMenu, type RowAction } from '../components/RowActionsMenu'
 import { txDisplayName, txSecondaryDescription } from '../lib/txName'
 import { NEW_CATEGORY, NewCategoryDialog, NewCategoryOption } from '../components/NewCategoryDialog'
 
-type Scope = { account: Account; assetId?: number }
+type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
 
 export function TransactionsPage({ scope }: { scope?: Scope }) {
   const [store] = useState(() => scope
@@ -1053,6 +1053,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onSubmit={async (input) => {
             await create(input)
             setAdding(false)
+            scope?.refreshAccount()
             refreshTransferCandidates()
           }}
         />
@@ -1076,8 +1077,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           accounts={accounts}
           initialAccountID={filteredAccount?.id}
           onClose={() => setImporting(false)}
-          onImported={() => { void fetch(); refreshTransferCandidates() }}
-          onUndone={() => { void fetch(); refreshTransferCandidates() }}
+          onImported={() => { scope?.refreshAccount(); void fetch(); refreshTransferCandidates() }}
+          onUndone={() => { scope?.refreshAccount(); void fetch(); refreshTransferCandidates() }}
         />
       )}
 
@@ -1085,7 +1086,11 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         <UpdateBalanceModal
           account={balancing}
           onClose={() => setBalancing(null)}
-          onUpdated={() => { void fetchAccounts(); void fetch() }}
+          onUpdated={() => {
+            if (scope) scope.refreshAccount()
+            else void fetchAccounts()
+            void fetch()
+          }}
         />
       )}
 
@@ -1114,6 +1119,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onClose={() => setDeleting(null)}
           onDelete={async () => {
             await remove(deleting.id)
+            scope?.refreshAccount()
             refreshTransferCandidates()
             // Refresh the total and the Needs review count, not just the list.
             void fetch()
