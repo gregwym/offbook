@@ -275,7 +275,7 @@ func buildTools[O, B, H, D any]() (toolSet, error) {
 		return toolSet{}, err
 	}
 	if ts.budgets, err = readOnlyTool[B]("budgets", "Budgets",
-		"Aggregate budget limits, remaining funds and spending for one calendar month. Personal limits and remaining funds cover active monthly budgets only. Total spending includes spending outside those budgets.", budgetsIn); err != nil {
+		"Aggregate budget limits, remaining funds and spending for one calendar month. Limits and remaining funds cover active monthly budgets only; weekly and annual limits are excluded. Total spending includes spending outside those budgets.", budgetsIn); err != nil {
 		return toolSet{}, err
 	}
 	if ts.holdings, err = readOnlyTool[H]("holdings", "Holdings",

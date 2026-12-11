@@ -74,6 +74,20 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 			t.Cleanup(func() { db.Delete(change) })
 		}
 	}
+	annualCategory := model.Category{Name: "Annual dues", Slug: "mcp-test-annual-dues"}
+	if err := db.Create(&annualCategory).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Unscoped().Delete(&annualCategory) })
+	for _, b := range []*model.Budget{
+		{UserID: &reader, CategoryID: annualCategory.ID, Amount: decimal.NewFromInt(1000), Period: "annual", IsActive: true},
+		{HouseholdID: &family.ID, CategoryID: annualCategory.ID, Amount: decimal.NewFromInt(1000), Period: "annual", IsActive: true},
+	} {
+		if err := db.Create(b).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Unscoped().Delete(b) })
+	}
 	seedTxn(t, db, owner, shared.ID, "-20", &category.ID, day)
 	seedTxn(t, db, owner, private.ID, "-900", &category.ID, day)
 	seedTxn(t, db, owner, balance.ID, "-500", &category.ID, day)
@@ -177,6 +191,14 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 		t.Fatal("household returned personal account details")
 	}
 	check("shared balance checks", health, map[string]any{"book": "household", "account_count": json.Number("3"), "shared_accounts_without_check_date": json.Number("3")})
+	// Balance-only sharing permits totals and their completeness, without asset names.
+	unpricedShared := seedAsset(t, db, "MCPBALANCEONLY", model.AssetKindEquity, usd)
+	upsertPosition(t, db, owner, balance.ID, unpricedShared, "3")
+	partial := call(sharedBook, "overview")
+	check("shared partial estimate", partial, map[string]any{"book": "household", "net_worth": "160", "net_worth_complete": false})
+	if _, present := partial["missing_prices"]; present {
+		t.Fatal("household overview included individual asset details")
+	}
 	check("previous household budget", callWith(sharedBook, "budgets", map[string]any{"month": previousMonth.Format("2006-01")}), map[string]any{"budgeted": "80", "remaining": "80", "month": previousMonth.Format("2006-01")})
 	if err := db.Model(&model.User{}).Where("id = ?", owner).Update("primary_currency_asset_id", jpy).Error; err != nil {
 		t.Fatal(err)
@@ -197,8 +219,8 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 	upsertPosition(t, db, reader, own.ID, missing, "3")
 	view := call(newPersonal, "overview")
 	check("partial overview", view, map[string]any{"net_worth": "10", "net_worth_complete": false})
-	if len(view["missing_prices"].([]any)) != 1 {
-		t.Fatal("expected one missing price")
+	if prices := view["missing_prices"].([]any); len(prices) != 1 || prices[0] != "MCPNOPRICE" {
+		t.Fatal("expected the personal book to name its own unpriced asset")
 	}
 	rows := call(newPersonal, "holdings")["holdings"].([]any)
 	unpriced := 0

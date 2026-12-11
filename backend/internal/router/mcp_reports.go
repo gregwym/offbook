@@ -39,7 +39,7 @@ type overviewReport struct {
 	GeneratedAt      time.Time `json:"generated_at"`
 	NetWorth         string    `json:"net_worth"`
 	NetWorthComplete bool      `json:"net_worth_complete"`
-	MissingPrices    []string  `json:"missing_prices"`
+	MissingPrices    []string  `json:"missing_prices,omitempty" jsonschema:"Unpriced asset symbols in a personal book."`
 	Income           string    `json:"income"`
 	Spending         string    `json:"spending"`
 	FlowComplete     bool      `json:"flow_complete"`
@@ -47,7 +47,7 @@ type overviewReport struct {
 }
 
 func (r mcpReports) Overview(ctx context.Context, l mcpserver.Ledger) (*overviewReport, error) {
-	out := &overviewReport{Book: reportBook(l), GeneratedAt: time.Now().UTC(), MissingPrices: []string{}}
+	out := &overviewReport{Book: reportBook(l), GeneratedAt: time.Now().UTC()}
 	if l.IsHousehold() {
 		s, err := r.household.Dashboard(ctx, l.HouseholdID, household.PeriodCurrentMonth)
 		if err != nil {
@@ -56,9 +56,6 @@ func (r mcpReports) Overview(ctx context.Context, l mcpserver.Ledger) (*overview
 		out.From, out.To = s.Period.From, s.Period.To
 		out.Currency, out.NetWorth, out.NetWorthComplete = s.NetWorthCurrency, s.NetWorth, s.NetWorthComplete
 		out.Income, out.Spending, out.FlowComplete, out.Accounts = s.Income, s.Spending, s.FlowComplete, int64(s.AccountCount)
-		for _, asset := range s.NetWorthUnpriced {
-			out.MissingPrices = append(out.MissingPrices, asset.Symbol)
-		}
 		return out, nil
 	}
 	s, err := r.dashboard.Summarize(ctx, l.UserID, service.PeriodCurrentMonth)

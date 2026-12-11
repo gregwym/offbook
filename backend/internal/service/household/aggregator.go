@@ -476,8 +476,7 @@ func (a *Aggregator) BudgetPace(ctx context.Context, householdID int64, period s
 }
 
 // BudgetSummary returns the current month's shared-budget totals (#589).
-// Shared budgets are tracked per calendar month, so every active budget
-// counts, with the same spend and carryover as its BudgetPace card.
+// Only active monthly limits contribute to the monthly budget total.
 func (a *Aggregator) BudgetSummary(ctx context.Context, householdID int64) (*BudgetSummary, error) {
 	return a.BudgetSummaryOn(ctx, householdID, a.now())
 }
@@ -491,7 +490,7 @@ func (a *Aggregator) BudgetSummaryOn(ctx context.Context, householdID int64, on 
 	if err != nil {
 		return nil, err
 	}
-	budgets, err := a.repo.ListSharedBudgets(ctx, householdID, "")
+	budgets, err := a.repo.ListSharedBudgets(ctx, householdID, service.BudgetPeriodMonthly)
 	if err != nil {
 		return nil, fmt.Errorf("list household budgets: %w", err)
 	}
