@@ -17,6 +17,7 @@ import (
 // UncategorizedOnly takes precedence over CategoryID — set at most one.
 type TransactionFilter struct {
 	AccountID         *int64
+	AssetID           *int64
 	CategoryID        *int64
 	UncategorizedOnly bool // matches rows with no assigned or default category
 	// CategorizationMethod, when non-empty, restricts to rows where
@@ -413,6 +414,9 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	if f.AccountID != nil {
 		q = q.Where("account_id = ?", *f.AccountID)
 	}
+	if f.AssetID != nil {
+		q = q.Where("asset_id = ?", *f.AssetID)
+	}
 	const reconciliationRow = "source = 'system' AND kind IN ?"
 	reconciliationKinds := []string{model.KindOpeningBalance, model.KindAdjustment}
 	switch {
@@ -469,12 +473,22 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	}
 
 	var out []model.Transaction
+	if f.AssetID != nil && f.AccountID != nil {
+		q = q.Preload("TransferPair", "user_id = ? AND account_id = ? AND kind = ?", userID, *f.AccountID, model.KindTradeLeg)
+	}
 	if err := q.
 		Order("transaction_date DESC, id DESC").
 		Limit(limit).
 		Offset(f.Offset).
 		Find(&out).Error; err != nil {
 		return nil, 0, err
+	}
+	for i := range out {
+		row := &out[i]
+		if partner := row.TransferPair; partner != nil &&
+			(row.Kind != model.KindTradeLeg || partner.TransferPairID == nil || *partner.TransferPairID != row.ID) {
+			row.TransferPair = nil
+		}
 	}
 	if err := r.attachSplits(ctx, out); err != nil {
 		return nil, 0, err

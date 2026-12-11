@@ -237,7 +237,7 @@ export function AccountsPage() {
               <tr key={a.id} className="hover:bg-gray-50">
                 <td className="px-4 py-2 align-top font-medium text-gray-900 max-md:wrap-anywhere">
                   <Link
-                    to={isBrokerage(a) ? `/accounts/${a.id}` : accountTransactionsHref(a.id)}
+                    to={accountTransactionsHref(a.id)}
                     className="-my-2 inline-flex min-h-10 items-center text-gray-900 underline decoration-gray-300 underline-offset-2 hover:text-indigo-700 hover:decoration-indigo-400 md:min-h-0"
                   >
                     {a.name}

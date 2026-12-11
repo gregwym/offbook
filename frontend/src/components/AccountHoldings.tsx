@@ -1,0 +1,82 @@
+import { Link } from 'react-router-dom'
+import { AccountBalance } from './AccountBalance'
+import { AmountDisplay } from './AmountDisplay'
+import { PartialBadge } from './PartialBadge'
+import { assetTransactionsHref } from '../lib/accountActions'
+import { RECONNECT_PATH } from '../lib/plaidReconnect'
+import type { Account } from '../types/account'
+import { ASSET_KINDS, assetKindLabel } from '../types/asset'
+
+export function AccountHoldings({ account }: { account: Account }) {
+  const positions = account.positions ?? []
+
+  return (
+    <section className="mt-4 rounded-lg border border-gray-200 bg-white" aria-labelledby="holdings-title">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
+        <h2 id="holdings-title" className="font-semibold text-gray-900">Holdings</h2>
+        {!account.holdings_pending && (
+          <div className="flex items-center gap-1.5 text-sm">
+            <AccountBalance accountType={account.account_type} balance={account.balance} currency={account.currency} />
+            {!account.balance_complete && (
+              <PartialBadge label={account.unpriced_assets?.length ? undefined : 'balances unconfirmed'} />
+            )}
+          </div>
+        )}
+      </div>
+      {account.holdings_pending ? (
+        <p className="border-t border-gray-100 px-3 py-4 text-sm text-amber-700 sm:px-4">
+          Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
+        </p>
+      ) : positions.length === 0 ? (
+        <p className="border-t border-gray-100 px-3 py-4 text-sm text-gray-500 sm:px-4">
+          {account.balance_complete ? 'No holdings yet.' : 'No confirmed holdings yet.'}
+        </p>
+      ) : (
+        <table aria-labelledby="holdings-title" className="w-full table-fixed border-t border-gray-100 text-sm">
+          <thead className="text-xs text-gray-500">
+            <tr>
+              <th scope="col" className="w-[37%] px-3 py-2 text-left font-medium sm:px-4">Asset</th>
+              <th scope="col" className="w-[32%] px-1 py-2 text-right font-medium sm:w-[29%]">Quantity</th>
+              <th scope="col" className="px-3 py-2 text-right font-medium sm:px-4">Value</th>
+            </tr>
+          </thead>
+          {ASSET_KINDS.map((kind) => {
+            const group = positions.filter((position) => (position.allocation_kind ?? position.kind) === kind)
+            if (group.length === 0) return null
+            return (
+              <tbody key={kind} aria-label={assetKindLabel(kind)} className="divide-y divide-gray-100">
+                <tr className="border-t border-gray-100 bg-gray-50">
+                  <th scope="rowgroup" colSpan={3} className="px-3 py-1.5 text-left text-xs font-semibold text-gray-600 sm:px-4">
+                    {assetKindLabel(kind)}
+                  </th>
+                </tr>
+                {group.map((position) => (
+                  <tr key={position.asset_id} className="align-top">
+                    <th scope="row" className="break-words px-3 text-left font-medium text-gray-900 sm:px-4">
+                      <Link
+                        to={assetTransactionsHref(account.id, position.asset_id)}
+                        aria-label={`${position.symbol} ${position.display_name ?? ''} (${assetKindLabel(position.kind)}) transactions`}
+                        className="flex min-h-11 flex-col justify-center rounded-sm text-indigo-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                      >
+                        {position.symbol}
+                        {position.display_name && position.display_name !== position.symbol && (
+                          <span className="block text-xs font-normal text-gray-600 no-underline">{position.display_name}</span>
+                        )}
+                      </Link>
+                    </th>
+                    <td className="break-all px-1 py-2 text-right text-xs tabular-nums text-gray-700 sm:text-sm">{position.quantity}</td>
+                    <td className="px-3 py-2 text-right tabular-nums text-gray-900 sm:px-4">
+                      {position.value === null
+                        ? <span className="text-xs text-amber-700">Needs a price</span>
+                        : <AmountDisplay amount={position.value} currency={account.currency} className="!whitespace-normal" />}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            )
+          })}
+        </table>
+      )}
+    </section>
+  )
+}

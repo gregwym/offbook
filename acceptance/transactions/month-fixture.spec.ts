@@ -195,15 +195,17 @@ test.describe('acceptance month fixture', () => {
     await expect(page.getByRole('rowgroup', { name: 'Credit cards' })).toContainText('QAM Card')
     await expect(page.getByText('manual', { exact: true })).toHaveCount(0)
 
-    // #657: an account name opens that account's transactions, with its
-    // balance and a way into reconciliation; the filter survives a reload.
+    // An account name opens its own transaction view with its balance and
+    // links back to Accounts and to Reconciliation. Reload keeps the account.
     const cardRows = rows.filter((r) => r.account === 'card').length
     const cardList = await get(cookie, `/transactions?account_id=${acct.card}&limit=200`)
     expect(cardList.total, 'card rows incl. transfer legs').toBe(cardRows)
     for (const t of cardList.data) expect(t.account_id).toBe(acct.card)
     await page.getByRole('link', { name: 'QAM Card', exact: true }).click()
-    await page.waitForURL(new RegExp(`/transactions\\?account_id=${acct.card}$`))
+    await page.waitForURL(new RegExp(`/accounts/${acct.card}$`))
     const header = page.getByRole('region', { name: 'Account QAM Card' })
+    await expect(header.getByRole('heading', { name: 'QAM Card' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'Back to Accounts' })).toHaveAttribute('href', '/accounts')
     await expect(header.getByLabel('Account balance')).toHaveText(`${fmt(per.card)} USD`)
     await expect(page.getByText(`${cardRows} total`, { exact: true })).toBeVisible()
     await expect(page.getByText(`${PREFIX} `).locator('visible=true').first()).toBeVisible()
