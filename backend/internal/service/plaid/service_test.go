@@ -26,6 +26,10 @@ func fakePlaid(t *testing.T) (*httptest.Server, *recordedRequests) {
 	rec := &recordedRequests{}
 
 	mux := http.NewServeMux()
+	mux.HandleFunc("/institutions/get_by_id", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"institution":{"institution_id":"ins_test","products":["transactions"]}}`))
+	})
 	mux.HandleFunc("/link/token/create", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		_ = json.NewDecoder(r.Body).Decode(&body)
@@ -142,7 +146,7 @@ func TestService_CreateLinkToken_HappyPath(t *testing.T) {
 	}
 	svc := plaidsvc.NewService(client, box, &fakeRepo{}, nil, nil, nil, nil, nil, nil, nil, nil)
 
-	tok, err := svc.CreateLinkToken(context.Background(), 42, plaidsvc.LinkTransactions)
+	tok, err := svc.CreateLinkToken(context.Background(), 42, "ins_test")
 	if err != nil {
 		t.Fatalf("CreateLinkToken: %v", err)
 	}
@@ -216,7 +220,7 @@ func TestService_NotConfigured(t *testing.T) {
 	if svc.Configured() {
 		t.Fatal("expected !Configured")
 	}
-	if _, err := svc.CreateLinkToken(context.Background(), 1, plaidsvc.LinkTransactions); err != plaidsvc.ErrNotConfigured {
+	if _, err := svc.CreateLinkToken(context.Background(), 1, "ins_test"); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("link: %v", err)
 	}
 	if _, err := svc.ExchangePublicToken(context.Background(), 1, "p"); err != plaidsvc.ErrNotConfigured {

@@ -43,6 +43,8 @@ var (
 	// item_id that doesn't exist or doesn't belong to the session user.
 	// Handlers should 404.
 	ErrItemNotFound = errors.New("plaid item not found")
+
+	ErrUnsupportedInstitution = errors.New("plaid institution lacks transactions and investment holdings")
 )
 
 // reauthErrorCodes are Plaid `error_code` values that mean the stored
@@ -243,17 +245,19 @@ func (s *Service) Configured() bool {
 	return s != nil && s.client != nil && s.box != nil && s.itemRepo != nil
 }
 
-var ErrInvalidLinkProduct = errors.New("select transactions or investments")
+func (s *Service) SearchInstitutions(ctx context.Context, query string) ([]Institution, error) {
+	if !s.Configured() {
+		return nil, ErrNotConfigured
+	}
+	return s.client.SearchInstitutions(ctx, query)
+}
 
 // CreateLinkToken returns a one-shot token for the institution picker.
-func (s *Service) CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error) {
+func (s *Service) CreateLinkToken(ctx context.Context, userID int64, institutionID string) (LinkToken, error) {
 	if !s.Configured() {
 		return LinkToken{}, ErrNotConfigured
 	}
-	if product == "" {
-		product = LinkTransactions
-	}
-	return s.client.CreateLinkToken(ctx, userID, product)
+	return s.client.CreateLinkToken(ctx, userID, institutionID)
 }
 
 // CreateUpdateLinkToken returns a link_token that launches Plaid Link in

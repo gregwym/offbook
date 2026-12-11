@@ -50,4 +50,8 @@ export type ExchangeResponse = {
   status: string
 }
 
-export type PlaidLinkProduct = 'transactions' | 'investments'
+export type PlaidInstitution = {
+  id: string
+  name: string
+  products: Array<'transactions' | 'investments'>
+}
