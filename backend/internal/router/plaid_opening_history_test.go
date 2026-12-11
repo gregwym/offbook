@@ -1,0 +1,235 @@
+package router_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/auth"
+)
+
+func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := openTestDB(t)
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	recent := month.AddDate(0, -1, 3)
+	older := month.AddDate(0, -2, 3)
+
+	for _, test := range []struct {
+		name        string
+		staged      bool
+		unknownCash bool
+	}{
+		{name: "full history on first sync"},
+		{name: "old connection with holdings first and history in batches", staged: true},
+		{name: "unknown cash stays unobserved", unknownCash: true},
+	} {
+		name, staged, unknownCash := test.name, test.staged, test.unknownCash
+		t.Run(name, func(t *testing.T) {
+			check := func(err error) {
+				t.Helper()
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			prefix := fmt.Sprintf("first-opening-%d", time.Now().UnixNano())
+			password := "fixture-opening-pass"
+			hash, err := auth.HashPassword(password)
+			check(err)
+			user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
+			check(db.Create(&user).Error)
+			t.Cleanup(func() {
+				for _, row := range []any{&model.Session{}, &model.PlaidSyncError{}, &model.Transaction{}, &model.AccountBalanceObservation{}, &model.Position{}, &model.Account{}, &model.PlaidItem{}} {
+					check(db.Unscoped().Where("user_id = ?", user.ID).Delete(row).Error)
+				}
+				check(db.Unscoped().Delete(&user).Error)
+				assets := db.Model(&model.Asset{}).Select("id").Where("symbol = ?", prefix)
+				check(db.Where("asset_id IN (?)", assets).Delete(&model.Price{}).Error)
+				check(db.Where("symbol = ?", prefix).Delete(&model.Asset{}).Error)
+			})
+
+			itemID, accountID := prefix+"-item", prefix+"-portfolio"
+			item := map[string]any{"item_id": itemID, "products": []string{"investments"}, "consented_products": []string{"investments"}}
+			firstSecurity, otherSecurity, cash := "first-stock", "other-stock", "cash"
+			security := func(id, ticker, kind string) map[string]any {
+				return map[string]any{"security_id": id, "ticker_symbol": ticker, "type": kind, "iso_currency_code": "USD"}
+			}
+			securities := []any{security(firstSecurity, prefix, "equity"), security(otherSecurity, prefix, "equity"), security(cash, "USD", "cash")}
+			holding := func(id string, quantity, price int) map[string]any {
+				return map[string]any{"security_id": id, "account_id": accountID, "quantity": quantity, "institution_price": price, "institution_value": quantity * price, "iso_currency_code": "USD"}
+			}
+			trade := func(id, security string, date time.Time) map[string]any {
+				return map[string]any{"investment_transaction_id": prefix + id, "account_id": accountID, "security_id": security,
+					"type": "buy", "subtype": "buy", "date": date.Format(time.DateOnly), "quantity": 2, "amount": 20, "price": 10, "name": id, "iso_currency_code": "USD"}
+			}
+			var phase atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				step := phase.Load()
+				cashQuantity := 0
+				if staged && step >= 2 {
+					cashQuantity = 10
+				}
+				total := 100 + cashQuantity
+				if unknownCash {
+					total = 101
+				}
+				account := map[string]any{"account_id": accountID, "name": "Synthetic brokerage", "type": "investment", "subtype": "brokerage",
+					"balances": map[string]any{"current": total, "iso_currency_code": "USD"}}
+				response := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{account}}
+				switch r.URL.Path {
+				case "/item/public_token/exchange":
+					response["item_id"], response["access_token"] = itemID, "synthetic-access"
+				case "/item/get", "/accounts/get":
+				case "/investments/holdings/get":
+					cashHolding := holding(cash, cashQuantity, 1)
+					if unknownCash {
+						cashHolding["quantity"], cashHolding["institution_value"] = nil, nil
+					}
+					holdings := []any{holding(firstSecurity, 4, 10), holding(otherSecurity, 6, 10), cashHolding}
+					if step%2 == 1 {
+						slices.Reverse(holdings)
+					}
+					response["securities"], response["holdings"] = securities, holdings
+				case "/investments/transactions/get":
+					if staged && step < 2 {
+						w.WriteHeader(http.StatusBadRequest)
+						_ = json.NewEncoder(w).Encode(map[string]string{"error_type": "ITEM_ERROR", "error_code": "PRODUCT_NOT_READY"})
+						return
+					}
+					rows := []any{trade("recent", otherSecurity, recent)}
+					if !staged || step >= 3 {
+						rows = append(rows, trade("older", firstSecurity, older))
+					}
+					if staged && step >= 4 {
+						rows = append([]any{trade("same-day late history", firstSecurity, now)}, rows...)
+					}
+					response["securities"], response["investment_transactions"], response["total_investment_transactions"] = securities, rows, len(rows)
+				default:
+					t.Errorf("unexpected upstream path %s", r.URL.Path)
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				check(json.NewEncoder(w).Encode(response))
+			}))
+			t.Cleanup(upstream.Close)
+
+			app := router.New(config.Config{SessionSecret: "fixture-session", PlaidClientID: "fixture", PlaidSecret: "fixture", PlaidEnv: upstream.URL, PlaidTokenKey: make([]byte, 32)}, db)
+			var session *http.Cookie
+			call := func(method, path, body string, status int) *httptest.ResponseRecorder {
+				t.Helper()
+				request := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+				request.Header.Set("Content-Type", "application/json")
+				if session != nil {
+					request.AddCookie(session)
+				}
+				reply := httptest.NewRecorder()
+				app.ServeHTTP(reply, request)
+				if reply.Code != status {
+					t.Fatalf("%s %s got %d want %d: %s", method, path, reply.Code, status, reply.Body)
+				}
+				return reply
+			}
+			session = call(http.MethodPost, "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, user.Email, password), 200).Result().Cookies()[0]
+			call(http.MethodPost, "/plaid/link/exchange", `{"public_token":"synthetic-public"}`, 201)
+			itemPath := "/plaid/items/" + itemID
+			sync := func() { call(http.MethodPost, itemPath+"/sync", "", 204) }
+			if staged {
+				call(http.MethodPost, itemPath+"/sync-accounts", "", 200)
+				check(db.Model(&model.PlaidItem{}).Where("user_id = ? AND plaid_item_id = ?", user.ID, itemID).
+					Update("investment_transactions_enabled", false).Error)
+				call(http.MethodPost, itemPath+"/sync-holdings", "", 200)
+				phase.Store(1)
+				sync()
+				phase.Store(2)
+				sync()
+				phase.Store(3)
+				sync()
+			} else {
+				sync()
+			}
+			phase.Store(4)
+			sync()
+			sync()
+
+			var account model.Account
+			check(db.First(&account, "user_id = ? AND plaid_account_id = ?", user.ID, accountID).Error)
+			var stock model.Asset
+			check(db.First(&stock, "symbol = ?", prefix).Error)
+			check(db.Create(&model.Price{AssetID: stock.ID, QuoteAssetID: account.PrimaryQuoteAssetID, Price: decimal.NewFromInt(10), AsOf: older, Source: "plaid"}).Error)
+
+			var listed struct{ Data []model.Transaction }
+			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/transactions?account_id=%d", account.ID), "", 200).Body.Bytes(), &listed))
+			opening := make(map[int64]decimal.Decimal)
+			adjustments := 0
+			for _, row := range listed.Data {
+				switch row.Kind {
+				case model.KindOpeningBalance:
+					if _, exists := opening[row.AssetID]; exists || !row.TransactionDate.Equal(older) || row.CausedByObservationID == nil || row.Source != "system" {
+						t.Fatalf("unexpected opening balance: %+v", row)
+					}
+					opening[row.AssetID] = row.Amount
+				case model.KindAdjustment:
+					adjustments++
+					if !staged || row.AssetID != account.PrimaryQuoteAssetID || !row.Amount.Equal(decimal.NewFromInt(10)) {
+						t.Fatalf("unexpected adjustment after first investment history: asset=%d amount=%s", row.AssetID, row.Amount)
+					}
+				}
+			}
+			wantAdjustments, latestTotal := 0, "100"
+			pastTotal, wantCashOpening, openingCount := "100", decimal.NewFromInt(40), 2
+			tradeLegs, wantStockOpening := 4, decimal.NewFromInt(6)
+			if staged {
+				wantAdjustments, latestTotal = 1, "110"
+				tradeLegs, wantStockOpening, wantCashOpening = 6, decimal.NewFromInt(4), decimal.NewFromInt(60)
+			}
+			if unknownCash {
+				pastTotal, latestTotal, wantCashOpening, openingCount = "60", "60", decimal.Zero, 1
+			}
+			if adjustments != wantAdjustments || len(listed.Data) != tradeLegs+openingCount+wantAdjustments || !opening[stock.ID].Equal(wantStockOpening) || !opening[account.PrimaryQuoteAssetID].Equal(wantCashOpening) {
+				t.Fatalf("wrong first-import ledger: %d rows, openings %v, %d adjustments", len(listed.Data), opening, adjustments)
+			}
+			var reconciliation struct{ Data service.ReconciliationReport }
+			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d/reconciliation", account.ID), "", 200).Body.Bytes(), &reconciliation))
+			for _, cp := range reconciliation.Data.Checkpoints {
+				if unknownCash && cp.AssetID == account.PrimaryQuoteAssetID {
+					t.Fatal("an unknown cash balance was recorded as an observation")
+				}
+				if cp.AssetID == stock.ID && !cp.ObservedQuantity.Equal(decimal.NewFromInt(10)) {
+					t.Fatalf("a component was recorded as the entire holding: %+v", cp)
+				}
+				if cp.Kind != "" && !cp.PriorFold.Add(cp.Delta).Equal(cp.ObservedQuantity) {
+					t.Fatalf("ledger does not match the original observation: %+v", cp)
+				}
+			}
+			var history struct{ Data []service.NetWorthPoint }
+			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=3", "", 200).Body.Bytes(), &history))
+			if len(history.Data) != 3 || history.Data[0].Total != pastTotal || history.Data[1].Total != pastTotal || history.Data[2].Total != latestTotal {
+				t.Fatalf("wrong month-end history: %+v", history.Data)
+			}
+			var accountView struct{ Data service.AccountResponse }
+			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &accountView))
+			wantCurrent := latestTotal
+			if unknownCash {
+				wantCurrent = "100"
+			}
+			if accountView.Data.Balance.String() != wantCurrent {
+				t.Fatalf("current balance = %s, want %s", accountView.Data.Balance, wantCurrent)
+			}
+		})
+	}
+}

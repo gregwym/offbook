@@ -963,15 +963,17 @@ func (r *transactionRepo) ListReconciling(ctx context.Context, userID, accountID
 }
 
 func (r *transactionRepo) FoldBeforeReconciliation(ctx context.Context, anchor *model.Transaction) (decimal.Decimal, error) {
-	// A late import belongs to its booking day. A charge imported on its
-	// booking day only affects observations taken after it arrived.
+	// Investment history uses the provider's booking day. For bank and card
+	// activity imported on its booking day, keep the same-day arrival order.
 	var s string
 	if err := r.db.WithContext(ctx).Raw(`
 		WITH checkpoint AS (
-			SELECT id, as_of, (as_of AT TIME ZONE 'UTC')::date AS day
-			FROM account_balance_observations
-			WHERE id = ? AND user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid'
-			  AND ((as_of AT TIME ZONE 'UTC')::date = ?::date OR ? = 'opening_balance')
+			SELECT o.id, o.as_of, (o.as_of AT TIME ZONE 'UTC')::date AS day,
+				a.account_type IN ('investment', 'crypto') AS portfolio
+			FROM account_balance_observations o
+			JOIN accounts a ON a.id = o.account_id AND a.user_id = o.user_id
+			WHERE o.id = ? AND o.user_id = ? AND o.account_id = ? AND o.asset_id = ? AND o.source = 'plaid'
+			  AND ((o.as_of AT TIME ZONE 'UTC')::date = ?::date OR ? = 'opening_balance')
 		)
 		SELECT COALESCE(SUM(t.amount), 0)::text
 		FROM transactions t
@@ -989,7 +991,7 @@ func (r *transactionRepo) FoldBeforeReconciliation(ctx context.Context, anchor *
 			WHEN (linked.as_of AT TIME ZONE 'UTC')::date = c.day
 				THEN (linked.as_of, linked.id) < (c.as_of, c.id)
 			WHEN linked.id IS NOT NULL THEN TRUE
-			WHEN t.source = 'plaid' AND (t.created_at AT TIME ZONE 'UTC')::date > c.day THEN TRUE
+			WHEN t.source = 'plaid' AND (c.portfolio OR (t.created_at AT TIME ZONE 'UTC')::date > c.day) THEN TRUE
 			ELSE t.created_at <= c.as_of
 		  END
 	`, anchor.CausedByObservationID, anchor.UserID, anchor.AccountID, anchor.AssetID, anchor.TransactionDate, anchor.Kind,

@@ -143,6 +143,8 @@ type PlaidHolding struct {
 	InstitutionValue decimal.Decimal
 	CostBasis        decimal.Decimal // 0 when Plaid returns null
 	IsoCurrencyCode  string
+	MissingQuantity  bool
+	MissingValue     bool
 }
 
 // SyncTransactionsPage is one page of /transactions/sync output. The cursor
@@ -743,16 +745,29 @@ func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken
 // full snapshot — no pagination.
 func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (HoldingsResult, error) {
 	req := plaid.NewInvestmentsHoldingsGetRequest(accessToken)
-	resp, _, err := c.api.PlaidApi.InvestmentsHoldingsGet(ctx).
+	resp, httpResponse, err := c.api.PlaidApi.InvestmentsHoldingsGet(ctx).
 		InvestmentsHoldingsGetRequest(*req).Execute()
 	if err != nil {
 		return HoldingsResult{}, fmt.Errorf("plaid: investments/holdings/get: %w", err)
 	}
+	holdings := resp.GetHoldings()
+	// As with investment transactions, the SDK collapses a null quantity to zero.
+	var amounts struct {
+		Holdings []struct {
+			Quantity *decimal.Decimal `json:"quantity"`
+			Value    *decimal.Decimal `json:"institution_value"`
+		} `json:"holdings"`
+	}
+	err = json.NewDecoder(httpResponse.Body).Decode(&amounts)
+	_ = httpResponse.Body.Close()
+	if err != nil || len(amounts.Holdings) != len(holdings) {
+		return HoldingsResult{}, errors.New("plaid: invalid investment holding amounts")
+	}
 	out := HoldingsResult{
-		Holdings:   make([]PlaidHolding, 0, len(resp.GetHoldings())),
+		Holdings:   make([]PlaidHolding, 0, len(holdings)),
 		Securities: make([]PlaidSecurity, 0, len(resp.GetSecurities())),
 	}
-	for _, h := range resp.GetHoldings() {
+	for i, h := range holdings {
 		costBasis := decimal.Zero
 		if cb, ok := h.GetCostBasisOk(); ok && cb != nil {
 			costBasis = decimal.NewFromFloat(*cb)
@@ -761,15 +776,23 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 		if iso, ok := h.GetIsoCurrencyCodeOk(); ok && iso != nil && *iso != "" {
 			currency = *iso
 		}
-		out.Holdings = append(out.Holdings, PlaidHolding{
+		known := amounts.Holdings[i]
+		holding := PlaidHolding{
 			PlaidAccountID:   h.GetAccountId(),
 			PlaidSecurityID:  h.GetSecurityId(),
-			Quantity:         decimal.NewFromFloat(h.GetQuantity()),
 			InstitutionPrice: decimal.NewFromFloat(h.GetInstitutionPrice()),
-			InstitutionValue: decimal.NewFromFloat(h.GetInstitutionValue()),
 			CostBasis:        costBasis,
 			IsoCurrencyCode:  currency,
-		})
+			MissingQuantity:  known.Quantity == nil,
+			MissingValue:     known.Value == nil,
+		}
+		if known.Quantity != nil {
+			holding.Quantity = *known.Quantity
+		}
+		if known.Value != nil {
+			holding.InstitutionValue = *known.Value
+		}
+		out.Holdings = append(out.Holdings, holding)
 	}
 	for _, s := range resp.GetSecurities() {
 		out.Securities = append(out.Securities, convertPlaidSecurity(s))

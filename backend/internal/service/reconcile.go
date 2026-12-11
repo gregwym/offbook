@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -37,7 +38,20 @@ func ReconcilePosition(
 	asOf time.Time,
 	source string,
 ) (*model.Transaction, error) {
-	return reconcilePositionForJob(ctx, txRepo, obsRepo, userID, accountID, assetID, reported, asOf, source, nil, nil)
+	return reconcilePositionForJob(ctx, txRepo, obsRepo, userID, accountID, assetID, reported, asOf, source, nil, nil, false)
+}
+
+// ReconcilePlaidInvestmentPosition treats an earlier reported position as the
+// opening checkpoint, even when it matched the ledger and needed no entry.
+func ReconcilePlaidInvestmentPosition(
+	ctx context.Context,
+	txRepo repository.TransactionRepository,
+	obsRepo repository.BalanceObservationRepository,
+	userID, accountID, assetID int64,
+	reported decimal.Decimal,
+	asOf time.Time,
+) (*model.Transaction, error) {
+	return reconcilePositionForJob(ctx, txRepo, obsRepo, userID, accountID, assetID, reported, asOf, "plaid", nil, nil, true)
 }
 
 // insertedRow is a ledger row the caller added to the (account, asset)
@@ -62,6 +76,7 @@ func reconcilePositionForJob(
 	source string,
 	jobID *int64,
 	inserted []insertedRow,
+	openingFromFirstObservation bool,
 ) (*model.Transaction, error) {
 	obs := &model.AccountBalanceObservation{
 		UserID:           userID,
@@ -95,6 +110,15 @@ func reconcilePositionForJob(
 	hasAnchor, err := txRepo.HasReconcilingTxn(ctx, userID, accountID, assetID)
 	if err != nil {
 		return nil, fmt.Errorf("reconcile: anchor check: %w", err)
+	}
+	if !hasAnchor && openingFromFirstObservation {
+		observations, err := obsRepo.ListByAccountAsset(ctx, userID, accountID, assetID)
+		if err != nil {
+			return nil, fmt.Errorf("reconcile: earlier observations: %w", err)
+		}
+		hasAnchor = slices.ContainsFunc(observations, func(prior model.AccountBalanceObservation) bool {
+			return prior.ID != obs.ID && !prior.AsOf.After(obs.AsOf)
+		})
 	}
 	kind := model.KindAdjustment
 	desc := "Reconciliation adjustment"

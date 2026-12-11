@@ -255,7 +255,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 			if t.assetID == account.PrimaryQuoteAssetID {
 				rows = inserted
 			}
-			rec, err := reconcilePositionForJob(ctx, txRepo, obsRepo, userID, account.ID, t.assetID, t.quantity, t.asOf, "statement", jobID, rows)
+			rec, err := reconcilePositionForJob(ctx, txRepo, obsRepo, userID, account.ID, t.assetID, t.quantity, t.asOf, "statement", jobID, rows, false)
 			if err != nil {
 				return err
 			}
