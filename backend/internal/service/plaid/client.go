@@ -252,14 +252,17 @@ type DiscoveredAccount struct {
 }
 
 // ReportedBalances keeps a missing account total distinct from an explicit zero.
-// Available funds can contradict an empty portfolio but cannot value it.
+// Available funds or margin can contradict an empty portfolio but cannot value it.
 type ReportedBalances struct {
-	Current           decimal.NullDecimal
-	hasAvailableFunds bool
+	Current         decimal.NullDecimal
+	currency        string
+	hasCashOrMargin bool
 }
 
 func readBalances(b plaid.AccountBalance) ReportedBalances {
-	result := ReportedBalances{hasAvailableFunds: b.GetAvailable() != 0}
+	// The current Plaid SDK exposes margin loans as an additional response field.
+	marginLoan, _ := b.AdditionalProperties["margin_loan_amount"].(float64)
+	result := ReportedBalances{currency: b.GetIsoCurrencyCode(), hasCashOrMargin: b.GetAvailable() != 0 || marginLoan != 0}
 	if current, _ := b.GetCurrentOk(); current != nil {
 		result.Current = decimal.NewNullDecimal(decimal.NewFromFloat(*current))
 	}
@@ -267,7 +270,7 @@ func readBalances(b plaid.AccountBalance) ReportedBalances {
 }
 
 func (b ReportedBalances) confirmedEmpty() bool {
-	return b.Current.Valid && b.Current.Decimal.IsZero() && !b.hasAvailableFunds
+	return b.Current.Valid && b.Current.Decimal.IsZero() && !b.hasCashOrMargin
 }
 
 type LinkProduct string

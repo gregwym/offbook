@@ -274,34 +274,18 @@ func (r *dashboardRepo) TradeSummaryByKind(ctx context.Context, userID int64, fr
 }
 
 func (r *dashboardRepo) ListPositionsForAllocation(ctx context.Context, userID int64) ([]AllocationPosition, error) {
-	type rawRow struct {
-		AssetID  int64
-		Quantity string
-		Kind     string
-	}
-	var rows []rawRow
+	var rows []AllocationPosition
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT p.asset_id  AS asset_id,
-		       p.quantity::text AS quantity,
-		       ass.kind    AS kind
+		       p.quantity, ass.kind,
+		       `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed
 		FROM positions p
-		JOIN accounts a ON a.id = p.account_id AND a.deleted_at IS NULL
+		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
 		JOIN assets   ass ON ass.id = p.asset_id
 		WHERE p.deleted_at IS NULL AND p.user_id = ?
 		ORDER BY ass.kind, p.asset_id
 	`, userID).Scan(&rows).Error
-	if err != nil {
-		return nil, err
-	}
-	out := make([]AllocationPosition, 0, len(rows))
-	for _, row := range rows {
-		q, err := decimal.NewFromString(row.Quantity)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, AllocationPosition{AssetID: row.AssetID, Quantity: q, Kind: row.Kind})
-	}
-	return out, nil
+	return rows, err
 }
 
 // CategoryTrend: outflows only, transfers excluded, grouped by (category,

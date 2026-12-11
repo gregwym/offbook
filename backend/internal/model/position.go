@@ -23,6 +23,9 @@ type Position struct {
 	CostBasis *decimal.Decimal `gorm:"type:numeric(30,18)" json:"cost_basis,omitempty"`
 	UpdatedAt time.Time        `json:"updated_at"`
 	DeletedAt gorm.DeletedAt   `gorm:"index" json:"-"`
+	// BalanceUnconfirmed marks a current projection backed only by imported
+	// activity whose starting or current balance was never confirmed.
+	BalanceUnconfirmed bool `gorm:"->;-:migration" json:"-"`
 }
 
 func (Position) TableName() string { return "positions" }

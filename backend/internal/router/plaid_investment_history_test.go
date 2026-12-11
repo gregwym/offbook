@@ -98,10 +98,25 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	fee := trade("actual fee", "fee", "fee", day(6), 0, 2)
 	security := map[string]any{"security_id": "fictional-equity", "ticker_symbol": "SIMINV", "type": "equity", "name": "Fictional equity", "iso_currency_code": "USD"}
 	dollars := map[string]any{"security_id": "fictional-cash", "ticker_symbol": "USD", "type": "cash", "name": "USD", "iso_currency_code": "USD", "is_cash_equivalent": true}
-	bank := map[string]any{"account_id": bankID, "name": "Fictional checking", "type": "depository", "subtype": "checking", "balances": map[string]any{"current": 45, "iso_currency_code": "USD"}}
+	bank := map[string]any{"account_id": bankID, "name": "Fictional credit card", "type": "credit", "subtype": "credit card", "balances": map[string]any{"current": 45, "iso_currency_code": "USD"}}
 	portfolio := map[string]any{"account_id": portfolioID, "name": "Fictional investing", "type": "investment", "subtype": "brokerage", "balances": map[string]any{"current": 300, "iso_currency_code": "USD"}}
 	emptyPortfolio := map[string]any{"account_id": emptyPortfolioID, "name": "Fictional empty brokerage", "type": "investment",
 		"subtype": "brokerage", "balances": map[string]any{"current": 0, "available": 0, "iso_currency_code": "USD"}}
+	exchangeID := prefix + "-exchange"
+	exchangeBuy := trade("funded crypto purchase", "buy", "buy", day(20), 30, 300)
+	exchangeBuy["account_id"], exchangeBuy["security_id"] = exchangeID, "fixture-crypto-0"
+	exchangeSale := trade("earlier crypto sold", "sell", "sell", day(19), -1, -10)
+	exchangeSale["account_id"], exchangeSale["security_id"] = exchangeID, "fixture-crypto-closed"
+	cryptoClosed := map[string]any{"security_id": "fixture-crypto-closed", "ticker_symbol": "SIMFORMERCOIN",
+		"type": "cryptocurrency", "name": "Fictional former holding", "iso_currency_code": "USD"}
+	var exchangeSecurities, exchangeHoldings []any
+	for i := range 7 {
+		securityID := fmt.Sprintf("fixture-crypto-%d", i)
+		exchangeSecurities = append(exchangeSecurities, map[string]any{"security_id": securityID, "ticker_symbol": fmt.Sprintf("SIMCOIN%d", i),
+			"type": "cryptocurrency", "name": "Fictional crypto", "iso_currency_code": "USD"})
+		exchangeHoldings = append(exchangeHoldings, map[string]any{"security_id": securityID, "account_id": exchangeID,
+			"quantity": i + 1, "institution_price": 10, "institution_value": 10 * (i + 1), "iso_currency_code": "USD"})
+	}
 
 	type pageRequest struct {
 		Start   string `json:"start_date"`
@@ -149,6 +164,27 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		if phase == "empty portfolio" {
 			res["accounts"] = []any{portfolio, bank, emptyPortfolio}
 		}
+		if strings.HasPrefix(phase, "exchange ") {
+			balances := map[string]any{"current": 280, "available": 0, "iso_currency_code": "USD"}
+			switch phase {
+			case "exchange incomplete":
+				balances["current"] = 281
+			case "exchange cash available":
+				balances["available"] = 1
+			case "exchange margin loan":
+				balances["margin_loan_amount"] = 10
+			case "exchange unknown total":
+				balances["current"] = nil
+			case "exchange different balance currency":
+				if r.URL.Path == "/investments/holdings/get" {
+					balances["iso_currency_code"] = "EUR"
+				}
+			case "exchange negative cash reported":
+				balances["current"] = -30
+			}
+			res["accounts"] = []any{portfolio, bank, map[string]any{"account_id": exchangeID, "name": "Fictional exchange",
+				"type": "investment", "subtype": "crypto exchange", "balances": balances}}
+		}
 		if phase == "brokerage only" || phase == "no grant" {
 			res["accounts"] = []any{portfolio}
 			item["products"] = []string{"investments"}
@@ -187,8 +223,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				t.Error("an investment-only connection called bank transactions")
 			}
 			res["next_cursor"], res["has_more"] = "fixture-cursor", false
-			res["added"] = []any{map[string]any{"account_id": bankID, "transaction_id": prefix + "-bank credit", "date": day(5),
-				"name": "bank credit", "amount": -45, "iso_currency_code": "USD", "pending": false}}
+			res["added"] = []any{map[string]any{"account_id": bankID, "transaction_id": prefix + "-card purchase", "date": day(5),
+				"name": "card purchase", "amount": 45, "iso_currency_code": "USD", "pending": false}}
 			res["modified"], res["removed"] = []any{}, []any{}
 		case "/investments/holdings/get":
 			if phase == "no grant" {
@@ -209,6 +245,16 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 					res["securities"] = append(res["securities"].([]any), freshCoin)
 					res["holdings"] = append(res["holdings"].([]any),
 						map[string]any{"security_id": "fresh-coin", "account_id": portfolioID, "quantity": 3, "institution_price": 10, "institution_value": 30, "iso_currency_code": "USD"})
+				}
+			}
+			if strings.HasPrefix(phase, "exchange ") {
+				res["securities"] = append(res["securities"].([]any), exchangeSecurities...)
+				res["holdings"] = append(res["holdings"].([]any), exchangeHoldings...)
+				if phase == "exchange negative cash reported" {
+					res["holdings"] = append(res["holdings"].([]any), map[string]any{
+						"security_id": "fictional-cash", "account_id": exchangeID, "quantity": -310,
+						"institution_price": 1, "institution_value": -310, "iso_currency_code": "USD",
+					})
 				}
 			}
 			if phase == "no cash snapshot" || phase == "closed position, partial snapshot" {
@@ -257,6 +303,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				rows = []any{withdrawal}
 			case "repeat original", "no cash snapshot", "missing portfolio snapshot":
 				rows = []any{cashDividend, earlyCancelled, purchase}
+			case "exchange incomplete", "exchange cash available", "exchange margin loan",
+				"exchange unknown total", "exchange different balance currency", "exchange complete":
+				rows = []any{exchangeBuy, exchangeSale}
 			}
 			next := min(page.Options.Offset+250, len(rows))
 			res["total_investment_transactions"] = len(rows)
@@ -270,6 +319,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 					legacyCoin["type"] = "cash"
 				}
 				res["securities"] = append(res["securities"].([]any), legacyCoin, freshCoin)
+			}
+			if strings.HasPrefix(phase, "exchange ") {
+				res["securities"] = append(append(res["securities"].([]any), exchangeSecurities...), cryptoClosed)
 			}
 		default:
 			t.Errorf("unexpected mock route: %s", r.URL.Path)
@@ -342,10 +394,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		return n
 	}
 	positions("100", "10")
-	if len(requests()) != 1 || count("plaid_transaction_id = ?", prefix+"-bank credit") != 1 {
-		t.Fatal("not-ready investment history blocked bank sync or skipped investment request")
+	if len(requests()) != 1 || count("plaid_transaction_id = ?", prefix+"-card purchase") != 1 {
+		t.Fatal("not-ready investment history blocked card sync or skipped investment request")
 	}
-	t.Log("not ready: bank entry and USD 100 / 10 shares already visible")
+	t.Log("not ready: card entry and USD 100 / 10 shares already visible")
 
 	// Shift only the synthetic link date so the earliest sample is 731 days
 	// earlier, across leap day. The lower bound remains fixed across retries.
@@ -505,6 +557,76 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	} else {
 		t.Log("explicitly empty portfolio: 100 USD opening, one 100 USD withdrawal, zero current cash")
 	}
+
+	setPhase("exchange incomplete")
+	post(path+"/sync", "", 204)
+	var exchange model.Account
+	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, exchangeID).First(&exchange).Error)
+	check(db.Model(&user).Update("primary_currency_asset_id", exchange.PrimaryQuoteAssetID).Error)
+	exchangeDetail := fmt.Sprintf("/accounts/%d", exchange.ID)
+	checkExchangeBalance := func(total, cash, closed string, holdings int, complete bool) {
+		t.Helper()
+		var detail struct{ Data service.AccountResponse }
+		check(json.Unmarshal(request(http.MethodGet, exchangeDetail, "", 200).Body.Bytes(), &detail))
+		if detail.Data.Positions == nil {
+			t.Fatal("exchange detail returned no holdings")
+		}
+		if detail.Data.Balance.String() != total || len(*detail.Data.Positions) != holdings || detail.Data.BalanceComplete != complete {
+			t.Errorf("exchange balance=%s with %d holdings, complete=%t, want balance=%s with %d holdings, complete=%t",
+				detail.Data.Balance, len(*detail.Data.Positions), detail.Data.BalanceComplete, total, holdings, complete)
+		}
+		if len(detail.Data.UnpricedAssets) != 0 {
+			t.Errorf("unconfirmed positions should not be reported as missing prices: %+v", detail.Data.UnpricedAssets)
+		}
+		var list struct{ Data []service.AccountResponse }
+		check(json.Unmarshal(request(http.MethodGet, "/accounts", "", 200).Body.Bytes(), &list))
+		idx := slices.IndexFunc(list.Data, func(account service.AccountResponse) bool { return account.ID == exchange.ID })
+		if idx < 0 || list.Data[idx].Balance.String() != total || list.Data[idx].BalanceComplete != complete {
+			t.Errorf("account list did not report exchange balance %s complete=%t", total, complete)
+		}
+		var dashboard struct{ Data service.DashboardSummary }
+		check(json.Unmarshal(request(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &dashboard))
+		// In addition to the exchange, the account list contains a $300
+		// brokerage, an empty portfolio, and $45 owed on the linked card.
+		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(255)).String()
+		if dashboard.Data.NetWorth != wantNetWorth || dashboard.Data.NetWorthComplete != complete {
+			t.Errorf("net worth=%s complete=%t, want %s complete=%t",
+				dashboard.Data.NetWorth, dashboard.Data.NetWorthComplete, wantNetWorth, complete)
+		}
+		for symbol, want := range map[string]string{"USD": cash, "SIMFORMERCOIN": closed} {
+			row := readLedger(exchange.ID, symbol)
+			if row.Quantity.String() != want || row.Ledger.String() != want {
+				t.Errorf("exchange %s position and ledger: %+v, want %s", symbol, row, want)
+			}
+		}
+	}
+	checkExchangeBalance("280", "-290", "-1", 7, false)
+	for _, phase := range []string{"exchange cash available", "exchange margin loan", "exchange unknown total", "exchange different balance currency"} {
+		setPhase(phase)
+		post(path+"/sync", "", 204)
+		checkExchangeBalance("280", "-290", "-1", 7, false)
+	}
+	t.Log("incomplete exchange: 280 USD confirmed subtotal, both historical balances retained in the ledger")
+	setPhase("exchange complete")
+	post(path+"/sync", "", 204)
+	checkExchangeBalance("280", "0", "0", 7, true)
+	t.Log("complete exchange: 280 USD confirmed total, missing cash and former holding reconciled, historical trades still present")
+	reconciliation = request(http.MethodGet, exchangeDetail+"/reconciliation", "", 200).Body.String()
+	if !strings.Contains(reconciliation, `"observed_quantity":"0","prior_fold":"-290","delta":"290"`) {
+		t.Errorf("cash anchor was not exposed in account reconciliation: %s", reconciliation)
+	}
+	countExchangeHistory := func() int64 {
+		return count("account_id = ? AND source = 'plaid' AND plaid_transaction_id IS NOT NULL", exchange.ID)
+	}
+	anchors := count("account_id = ? AND source = 'system'", exchange.ID)
+	post(path+"/sync", "", 204)
+	checkExchangeBalance("280", "0", "0", 7, true)
+	if countExchangeHistory() != 4 || count("account_id = ? AND source = 'system'", exchange.ID) != anchors {
+		t.Error("replay changed the original activity or added another reconciliation entry")
+	}
+	setPhase("exchange negative cash reported")
+	post(path+"/sync", "", 204)
+	checkExchangeBalance("-30", "-310", "0", 8, true)
 
 	for _, phase := range []string{"not selected", "available only", "not consented"} {
 		setPhase(phase)
