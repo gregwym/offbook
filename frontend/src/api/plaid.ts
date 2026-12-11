@@ -1,9 +1,12 @@
-import { apiClient, type ApiItem, type ApiList } from './client'
+import { isAxiosError } from 'axios'
+import { apiClient, type ApiError, type ApiItem, type ApiList } from './client'
 import type {
   ExchangeResponse,
   LinkTokenResponse,
   PlaidInstitution,
   PlaidItem,
+  PlaidRelinkReview,
+  PlaidRelinkSelection,
   PlaidSyncError,
 } from '../types/plaid'
 
@@ -70,4 +73,19 @@ export async function dismissSyncError(errorID: number): Promise<void> {
 // deterministically, never a normal-user code path.
 export async function resetSandboxItemLogin(itemID: string): Promise<void> {
   await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sandbox/reset-login`)
+}
+
+export function needsPlaidRelinkReview(err: unknown): boolean {
+  return isAxiosError<ApiError>(err) && err.response?.data.code === 'PLAID_RELINK_REVIEW'
+}
+
+export async function getRelinkReview(itemID: string): Promise<PlaidRelinkReview | null> {
+  const res = await apiClient.get<ApiItem<PlaidRelinkReview | null>>(
+    `/plaid/items/${encodeURIComponent(itemID)}/relink`,
+  )
+  return res.data.data
+}
+
+export async function confirmRelink(itemID: string, decision: PlaidRelinkSelection): Promise<void> {
+  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/relink`, decision)
 }

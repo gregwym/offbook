@@ -150,12 +150,17 @@ type PlaidHolding struct {
 type SyncTransactionsPage struct {
 	Added      []PlaidTransaction
 	Modified   []PlaidTransaction
-	Removed    []string // plaid_transaction_id values to soft-delete
+	Removed    []RemovedPlaidTransaction
 	NextCursor string
 	HasMore    bool
 
 	UpdateStatus     plaid.TransactionsUpdateStatus
 	creditAccountIDs []string
+}
+
+type RemovedPlaidTransaction struct {
+	PlaidAccountID     string
+	PlaidTransactionID string
 }
 
 // PlaidTransaction is the slim view of one Plaid transaction. The
@@ -241,6 +246,7 @@ func toLinkProducts(products []plaid.Products) []LinkProduct {
 // discovery flow needs. Holder names land here (from /identity/get) and
 // are routed into pii_store — never persisted on the accounts row.
 type DiscoveredAccount struct {
+	PersistentID   string
 	PlaidAccountID string
 	Name           string  // official_name preferred, then name — never a holder
 	Mask           *string // last 4 (Plaid `mask`)
@@ -593,6 +599,7 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 			currency = "USD"
 		}
 		out.Accounts = append(out.Accounts, DiscoveredAccount{
+			PersistentID:   a.GetPersistentAccountId(),
 			PlaidAccountID: a.GetAccountId(),
 			Name:           name,
 			Mask:           mask,
@@ -628,7 +635,7 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 	page := SyncTransactionsPage{
 		Added:      make([]PlaidTransaction, 0, len(resp.GetAdded())),
 		Modified:   make([]PlaidTransaction, 0, len(resp.GetModified())),
-		Removed:    make([]string, 0, len(resp.GetRemoved())),
+		Removed:    make([]RemovedPlaidTransaction, 0, len(resp.GetRemoved())),
 		NextCursor: resp.GetNextCursor(),
 		HasMore:    resp.GetHasMore(),
 
@@ -647,7 +654,9 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 	}
 	for _, r := range resp.GetRemoved() {
 		if id, ok := r.GetTransactionIdOk(); ok && id != nil && *id != "" {
-			page.Removed = append(page.Removed, *id)
+			page.Removed = append(page.Removed, RemovedPlaidTransaction{
+				PlaidAccountID: r.GetAccountId(), PlaidTransactionID: *id,
+			})
 		}
 	}
 	return page, nil

@@ -75,11 +75,13 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	if len(fetched.Transactions) == 0 && len(holdings.complete) == 0 {
+	if len(fetched.Transactions) == 0 && len(holdings.complete) == 0 && holdings.deferred == nil {
 		return SyncInvestmentTransactionsResult{}, nil
 	}
 
 	var result SyncInvestmentTransactionsResult
+	var reviewPending bool
+	var holdingsErr error
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, item.UserID); err != nil {
 			return err
@@ -114,6 +116,39 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 				}
 			}
 		}
+		state, err := loadItemHistory(tx, item.UserID, item.ID)
+		if err != nil {
+			return err
+		}
+		entries := make([]historyEntry, 0, len(fetched.Transactions))
+		for _, row := range fetched.Transactions {
+			if _, ok := selected[row.PlaidAccountID]; !ok {
+				continue
+			}
+			id := row.PlaidTransactionID
+			if strings.EqualFold(row.Type, "cancel") && row.CancelTransactionID != nil {
+				id = *row.CancelTransactionID
+			}
+			entries = append(entries, historyEntry{row.PlaidAccountID, id, "", row.Date, row.Name, row.Amount.Neg()})
+		}
+		reviewPending, err = state.check(tx, entries, true, true)
+		if err != nil || reviewPending {
+			return err
+		}
+		if holdings.deferred != nil {
+			holdings, holdingsErr = holdings.deferred.apply(ctx, tx, activeItem, state)
+			if holdingsErr != nil && !errors.Is(holdingsErr, errInvestmentAssetConflict) {
+				return holdingsErr
+			}
+		}
+		for i := range fetched.Transactions {
+			row := &fetched.Transactions[i]
+			row.PlaidTransactionID = state.canonical(row.PlaidAccountID, row.PlaidTransactionID)
+			if row.CancelTransactionID != nil {
+				canonical := state.canonical(row.PlaidAccountID, *row.CancelTransactionID)
+				row.CancelTransactionID = &canonical
+			}
+		}
 		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, holdings, fetched, start, end)
 		if err != nil {
 			return err
@@ -123,7 +158,10 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
 	}
-	if result.assetConflict {
+	if reviewPending {
+		return result, ErrRelinkReview
+	}
+	if result.assetConflict || errors.Is(holdingsErr, errInvestmentAssetConflict) {
 		return result, errInvestmentAssetConflict
 	}
 	return result, nil

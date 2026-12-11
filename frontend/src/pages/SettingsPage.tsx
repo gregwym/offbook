@@ -4,6 +4,7 @@ import { usePlaidLink } from 'react-plaid-link'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import { AlertTriangle, Bot, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { PlaidRelinkModal } from '../components/PlaidRelinkModal'
 import { MCPKeySection } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
 import {
@@ -12,6 +13,7 @@ import {
   dismissSyncError,
   listItems,
   listSyncErrors,
+  needsPlaidRelinkReview,
   retrySyncError,
   syncItem,
 } from '../api/plaid'
@@ -865,6 +867,7 @@ function LinkedInstitutionsSection() {
   const [error, setError] = useState<string | null>(null)
   const [disconnecting, setDisconnecting] = useState<string | null>(null)
   const [syncing, setSyncing] = useState<string | null>(null)
+  const [relinkItem, setRelinkItem] = useState<PlaidItem | null>(null)
   const [errorModalItem, setErrorModalItem] = useState<PlaidItem | null>(null)
 
   const [reconnectItemID, setReconnectItemID] = useState<string | null>(null)
@@ -896,7 +899,12 @@ function LinkedInstitutionsSection() {
       await syncItem(item.plaid_item_id)
       await refresh()
     } catch (e) {
-      setError(errMsg(e))
+      if (needsPlaidRelinkReview(e)) {
+        await refresh()
+        setRelinkItem(item)
+      } else {
+        setError(errMsg(e))
+      }
     } finally {
       setSyncing(null)
     }
@@ -929,7 +937,10 @@ function LinkedInstitutionsSection() {
     setSyncing(reconnectItemID)
     syncItem(reconnectItemID)
       .then(() => refresh())
-      .catch((e: unknown) => setError(errMsg(e)))
+      .catch((e: unknown) => {
+        if (needsPlaidRelinkReview(e)) return refresh()
+        setError(errMsg(e))
+      })
       .finally(() => setSyncing(null))
   }, [reconnectItemID, refresh])
 
@@ -1044,6 +1055,16 @@ function LinkedInstitutionsSection() {
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {it.needs_relink_review && (
+                    <button
+                      type="button"
+                      onClick={() => setRelinkItem(it)}
+                      className="min-h-[44px] rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-800 md:min-h-0"
+                      aria-label={`Review connection for ${label}`}
+                    >
+                      Review connection
+                    </button>
+                  )}
                   {!needsReconnect && (
                     <button
                       type="button"
@@ -1093,6 +1114,15 @@ function LinkedInstitutionsSection() {
           )
         })}
       </div>
+      {relinkItem && (
+        <PlaidRelinkModal
+          item={relinkItem}
+          onClose={() => {
+            setRelinkItem(null)
+            void refresh()
+          }}
+        />
+      )}
       {errorModalItem && (
         <SyncErrorsModal
           item={errorModalItem}
