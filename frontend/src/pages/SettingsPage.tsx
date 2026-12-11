@@ -867,10 +867,7 @@ function LinkedInstitutionsSection() {
   const [syncing, setSyncing] = useState<string | null>(null)
   const [errorModalItem, setErrorModalItem] = useState<PlaidItem | null>(null)
 
-  // Reauthorization uses Plaid Link update mode on the existing item to
-  // restore sign-in or request access to card transactions.
-  const [reconnect, setReconnect] = useState<{ itemID: string; addCardTransactions?: true } | null>(null)
-  const reconnectItemID = reconnect?.itemID
+  const [reconnectItemID, setReconnectItemID] = useState<string | null>(null)
   const [reconnectToken, setReconnectToken] = useState<string | null>(null)
   // Keyed by item: a failed attempt clears reconnectItemID, so the message
   // must remember which row it belongs to or it never renders (#641).
@@ -925,21 +922,20 @@ function LinkedInstitutionsSection() {
     // Update-mode Link doesn't need a public_token exchange — the item's
     // access_token is unchanged. Resuming a sync is what actually clears
     // reauth_required once the credentials verify.
-    const attempt = reconnect
     clearPendingLink()
-    setReconnect(null)
+    setReconnectItemID(null)
     setReconnectToken(null)
-    if (!attempt) return
-    setSyncing(attempt.itemID)
-    syncItem(attempt.itemID, attempt.addCardTransactions)
+    if (!reconnectItemID) return
+    setSyncing(reconnectItemID)
+    syncItem(reconnectItemID)
       .then(() => refresh())
       .catch((e: unknown) => setError(errMsg(e)))
       .finally(() => setSyncing(null))
-  }, [reconnect, refresh])
+  }, [reconnectItemID, refresh])
 
   const onReconnectExit = useCallback(() => {
     clearPendingLink()
-    setReconnect(null)
+    setReconnectItemID(null)
     setReconnectToken(null)
   }, [])
 
@@ -955,14 +951,11 @@ function LinkedInstitutionsSection() {
     }
   }, [reconnectToken, reconnectLinkReady, openReconnectLink])
 
-  const onReconnect = async (item: PlaidItem, addCardTransactions?: true) => {
+  const onReconnect = async (item: PlaidItem) => {
     setReconnectError(null)
-    setReconnect({ itemID: item.plaid_item_id, addCardTransactions })
+    setReconnectItemID(item.plaid_item_id)
     try {
-      const t = await createLinkToken({
-        plaid_item_id: item.plaid_item_id,
-        add_card_transactions: addCardTransactions,
-      })
+      const t = await createLinkToken({ plaid_item_id: item.plaid_item_id })
       // OAuth banks resume on /plaid/oauth-return after a full-page
       // redirect (#502) — stash what that page needs to finish re-auth.
       savePendingLink({
@@ -970,12 +963,11 @@ function LinkedInstitutionsSection() {
         linkToken: t.link_token,
         expiration: t.expiration,
         itemId: item.plaid_item_id,
-        addCardTransactions,
       })
       setReconnectToken(t.link_token)
     } catch (e) {
       setReconnectError({ itemID: item.plaid_item_id, message: errMsg(e) })
-      setReconnect(null)
+      setReconnectItemID(null)
     }
   }
 
@@ -1012,7 +1004,8 @@ function LinkedInstitutionsSection() {
         {items.map((it) => {
           const errCount = it.unresolved_sync_errors ?? 0
           const needsReconnect = it.last_sync_status === 'reauth_required'
-          const addCardTransactions = !needsReconnect && it.can_request_card_transactions
+          const reauthorizationData = it.reauthorize_for?.map((product) =>
+            product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
           const label = it.institution_name ?? it.plaid_item_id
           return (
             <div key={it.id} className={needsReconnect ? 'bg-amber-50/50' : undefined}>
@@ -1045,8 +1038,8 @@ function LinkedInstitutionsSection() {
                           what to do, so only other statuses show it (#641). */}
                       {it.last_sync_error && !needsReconnect ? ` · ${it.last_sync_error}` : ''}
                     </div>
-                    {addCardTransactions && (
-                      <p className="mt-0.5 text-xs text-gray-500">Reauthorize to share card transactions.</p>
+                    {reauthorizationData && (
+                      <p className="mt-0.5 text-xs text-gray-500">Reauthorize to share {reauthorizationData}.</p>
                     )}
                   </div>
                 </div>
@@ -1063,11 +1056,11 @@ function LinkedInstitutionsSection() {
                       {syncing === it.plaid_item_id ? 'Syncing…' : 'Sync'}
                     </button>
                   )}
-                  {(needsReconnect || addCardTransactions) && (
+                  {(needsReconnect || reauthorizationData) && (
                     <button
                       type="button"
-                      onClick={() => void onReconnect(it, addCardTransactions || undefined)}
-                      disabled={reconnect !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
+                      onClick={() => void onReconnect(it)}
+                      disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
                       className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
                         needsReconnect
                           ? 'bg-amber-600 text-white hover:bg-amber-700'

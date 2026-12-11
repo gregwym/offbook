@@ -84,7 +84,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	})
 
 	var exchanges, linkCalls, syncCalls, holdingsCalls atomic.Int32
-	var consented, omitAddedProducts atomic.Bool
+	var consented, omitAddedProducts, loginRequired, itemGetRequiresLogin, bothScopesMissing atomic.Bool
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		out := map[string]any{"request_id": "synthetic-request"}
@@ -107,13 +107,31 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 			delete(item, "products")
 		}
 		if consented.Load() {
-			item["consented_products"] = []string{"transactions"}
+			item["consented_products"] = []string{"transactions", "investments"}
 		}
 		switch r.URL.Path {
 		case "/item/public_token/exchange":
 			exchanges.Add(1)
 			out["item_id"], out["access_token"] = itemID, "consent-access"
+		case "/item/get":
+			if itemGetRequiresLogin.Load() {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error_type": "ITEM_ERROR", "error_code": "ITEM_LOGIN_REQUIRED", "error_message": "fixture session expired"})
+				return
+			}
+			out["item"] = item
+			if loginRequired.Load() {
+				item["error"] = map[string]string{"error_type": "ITEM_ERROR", "error_code": "ITEM_LOGIN_REQUIRED"}
+			}
+			if bothScopesMissing.Load() {
+				item["consented_products"] = []string{}
+			}
 		case "/accounts/get":
+			if loginRequired.Load() {
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]string{"error_type": "ITEM_ERROR", "error_code": "ITEM_LOGIN_REQUIRED", "error_message": "fixture session expired"})
+				return
+			}
 			out["accounts"], out["item"] = []any{card, manualCard, brokerage}, item
 		case "/investments/holdings/get":
 			out["accounts"], out["item"] = []any{card, manualCard, brokerage}, item
@@ -122,6 +140,8 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 				"quantity": 1, "institution_price": 4, "institution_value": 4, "iso_currency_code": "USD"}}
 			out["securities"] = []any{map[string]any{"security_id": "consent-security", "ticker_symbol": "CONSENTSTOCK",
 				"type": "equity", "name": "Synthetic Holding", "close_price": 4, "iso_currency_code": "USD"}}
+		case "/investments/transactions/get":
+			out["investment_transactions"], out["securities"], out["accounts"], out["total_investment_transactions"] = []any{}, []any{}, []any{brokerage}, 0
 		case "/link/token/create":
 			call := linkCalls.Add(1)
 			var req struct {
@@ -131,8 +151,11 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 				AdditionalProducts []string `json:"additional_consented_products"`
 			}
 			var want []string
-			if call == 2 {
+			switch call {
+			case 1:
 				want = []string{"transactions"}
+			case 2:
+				want = []string{"transactions", "investments"}
 			}
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.AccessToken != "consent-access" ||
 				req.RedirectURI != redirect || req.Products != nil || !slices.Equal(req.AdditionalProducts, want) {
@@ -239,8 +262,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		request(http.MethodPost, "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, users[index].Email, password), 200)
 	}
 	const normal = "/plaid/items/" + itemID + "/sync"
-	const callback = normal + "?require_card_transactions=true"
-	const update = `{"plaid_item_id":"consent-item","add_card_transactions":true}`
+	const update = `{"plaid_item_id":"consent-item"}`
 	signIn(0)
 	original := request(http.MethodPost, "/plaid/link/exchange", `{"public_token":"link-sandbox-synthetic"}`, 201)
 	if err := db.Model(&model.PlaidItem{}).Where("user_id = ? AND plaid_item_id = ?", users[0].ID, itemID).
@@ -248,7 +270,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		t.Fatal(err)
 	}
 	request(http.MethodPost, normal, "", 204)
-	if !strings.Contains(request(http.MethodGet, "/plaid/items", "", 200), `"can_request_card_transactions":true`) {
+	if !strings.Contains(request(http.MethodGet, "/plaid/items", "", 200), `"reauthorize_for":["transactions"]`) {
 		t.Error("Linked Institutions did not offer access for the original unsynced card")
 	}
 	accounts := repository.NewAccountRepository(db)
@@ -286,12 +308,19 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 
 	signIn(1)
 	request(http.MethodPost, "/plaid/link/token", update, 404)
-	request(http.MethodPost, callback, "", 404)
+	request(http.MethodPost, normal, "", 404)
 
 	signIn(0)
-	request(http.MethodPost, "/plaid/link/token", `{"plaid_item_id":"consent-item"}`, 200)
+	loginRequired.Store(true)
+	request(http.MethodPost, normal, "", 502)
 	request(http.MethodPost, "/plaid/link/token", update, 200)
-	request(http.MethodPost, callback, "", 422)
+	bothScopesMissing.Store(true)
+	request(http.MethodPost, "/plaid/link/token", update, 200)
+	bothScopesMissing.Store(false)
+	itemGetRequiresLogin.Store(true)
+	request(http.MethodPost, "/plaid/link/token", update, 200)
+	itemGetRequiresLogin.Store(false)
+	loginRequired.Store(false)
 	request(http.MethodPost, normal, "", 204)
 	omitAddedProducts.Store(true)
 	request(http.MethodPost, normal, "", 204)
@@ -302,13 +331,10 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 
 	consented.Store(true)
 	request(http.MethodPost, normal, "", 204)
-	if syncCalls.Load() != 0 {
-		t.Error("ordinary Sync initialized a product before the explicit card callback")
-	}
-	request(http.MethodPost, callback, "", 204)
 	if syncCalls.Load() != 1 {
-		t.Error("the completed Link did not initialize Transactions")
+		t.Error("the normal sync after Link did not initialize Transactions")
 	}
+	request(http.MethodPost, "/plaid/link/token", update, 200)
 	assertBalances := func(wantOpening, wantCurrent, morningAdjustment int64) {
 		t.Helper()
 		anchors, err := txRepo.ListReconciling(t.Context(), users[0].ID, cardBefore.ID)
@@ -442,7 +468,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	scheduler.RunOnce(t.Context())
 	assertBalances(-7, eveningBalance-4, scenario.backfillAdjustment)
 	assertHistory(laterObservation, eveningBalance)
-	if syncCalls.Load() != 5 || exchanges.Load() != 1 || linkCalls.Load() != 2 {
+	if syncCalls.Load() != 5 || exchanges.Load() != 1 || linkCalls.Load() != 4 {
 		t.Errorf("unexpected upstream counts: syncs=%d exchanges=%d links=%d", syncCalls.Load(), exchanges.Load(), linkCalls.Load())
 	}
 	if holdingsCalls.Load() == 0 {
@@ -453,7 +479,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	}
 	after := request(http.MethodGet, "/plaid/items", "", 200)
 	if !strings.Contains(original, itemID) || !strings.Contains(after, itemID) ||
-		!strings.Contains(after, `"total":1`) || strings.Contains(after, `"can_request_card_transactions":true`) {
+		!strings.Contains(after, `"total":1`) || strings.Contains(after, `"reauthorize_for":["transactions"]`) {
 		t.Error("original Item was replaced or still asks for Transactions after sync")
 	}
 	manualRows, err := txRepo.ListReconciling(t.Context(), users[0].ID, manuallyAnchored.ID)

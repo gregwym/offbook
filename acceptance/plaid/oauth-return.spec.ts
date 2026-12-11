@@ -53,15 +53,15 @@ test.describe('Plaid OAuth return', () => {
     calls.length = 0
     await page.goto('/settings')
     const bankReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus OAuth Bank' })
-    const cardReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus Credit Card' })
+    const cardReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus Mixed Connection' })
     await expect(bankReauthorization).toBeVisible()
     await expect(cardReauthorization).toBeVisible()
     await expect(page.getByRole('button', { name: /^Reauthorize / })).toHaveCount(2)
     await expect(page.getByText('Your bank needs you to sign in again')).toBeVisible()
-    await expect(page.getByText('Reauthorize to share card transactions.')).toBeVisible()
+    await expect(page.getByText('Reauthorize to share investment activity.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Sync Platypus OAuth Bank' })).toHaveCount(0)
     await expect(page.getByRole('button', { name: 'Sync Healthy Bank' })).toBeEnabled()
-    await page.getByRole('button', { name: 'Sync Platypus Credit Card' }).click()
+    await page.getByRole('button', { name: 'Sync Platypus Mixed Connection' }).click()
     await expect.poll(() => calls).toEqual(['sync:item-card'])
     await expect(cardReauthorization).toBeEnabled()
     await expectNoOverflow(page)
@@ -76,7 +76,7 @@ test.describe('Plaid OAuth return', () => {
 
     calls.length = 0
     await cardReauthorization.click()
-    await expect.poll(() => calls).toEqual(['link-token:update:item-card:card-transactions=true', 'sync:item-card:card-transactions=true'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-card', 'sync:item-card'])
     await page.waitForURL(/\/settings$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
@@ -171,10 +171,9 @@ async function stubPlaid(page: Page) {
     ].filter(({ name }) => name === query) } })
   })
   await page.route('**/api/v1/plaid/link/token', async (r) => {
-    const body: { plaid_item_id?: string; institution_id?: string; add_card_transactions?: boolean } = r.request().postDataJSON()
-    const update = `link-token:update:${body.plaid_item_id}`
-    const scope = body.add_card_transactions === undefined ? '' : `:card-transactions=${body.add_card_transactions}`
-    calls.push(body.plaid_item_id ? update + scope : `link-token:new:${body.institution_id}`)
+    const body: { plaid_item_id?: string; institution_id?: string } = r.request().postDataJSON()
+    expect(Object.keys(body)).toEqual([body.plaid_item_id ? 'plaid_item_id' : 'institution_id'])
+    calls.push(body.plaid_item_id ? `link-token:update:${body.plaid_item_id}` : `link-token:new:${body.institution_id}`)
     await r.fulfill({ json: { data: { link_token: 'link-stub-1', expiration: inOneHour() } } })
   })
   await page.route('**/api/v1/plaid/link/exchange', async (r) => {
@@ -184,8 +183,8 @@ async function stubPlaid(page: Page) {
   await page.route(/\/api\/v1\/plaid\/items\/[^/]+\/sync(?:\?.*)?$/, async (r) => {
     const url = new URL(r.request().url())
     const item = url.pathname.split('/').at(-2)
-    const requireCard = url.searchParams.get('require_card_transactions')
-    calls.push(requireCard === null ? `sync:${item}` : `sync:${item}:card-transactions=${requireCard}`)
+    expect(url.search).toBe('')
+    calls.push(`sync:${item}`)
     await r.fulfill({ status: 204 })
   })
   await page.route('**/api/v1/plaid/items', (r) =>
@@ -197,8 +196,8 @@ async function stubPlaid(page: Page) {
             last_sync_error: 'ITEM_LOGIN_REQUIRED', last_sync_status: 'reauth_required',
           },
           {
-            id: 2, plaid_item_id: 'item-card', institution_name: 'Platypus Credit Card',
-            last_sync_status: 'ok', can_request_card_transactions: true,
+            id: 2, plaid_item_id: 'item-card', institution_name: 'Platypus Mixed Connection',
+            last_sync_status: 'ok', reauthorize_for: ['investments'],
           },
           { id: 3, plaid_item_id: 'item-healthy', institution_name: 'Healthy Bank', last_sync_status: 'ok' },
         ].map((item) => ({

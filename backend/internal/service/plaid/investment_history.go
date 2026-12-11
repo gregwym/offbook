@@ -25,20 +25,10 @@ type SyncInvestmentTransactionsResult struct {
 }
 
 // SyncInvestmentTransactions applies the same eligibility and account selection
-// as the combined sync. The manual endpoint cannot opt existing Items in.
+// as the combined sync.
 func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncInvestmentTransactionsResult, error) {
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return SyncInvestmentTransactionsResult{}, ErrNotConfigured
-	}
-	item, err := s.itemRepo.GetByPlaidItemID(ctx, userID, plaidItemID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return SyncInvestmentTransactionsResult{}, ErrItemNotFound
-	}
-	if err != nil {
-		return SyncInvestmentTransactionsResult{}, err
-	}
-	if !item.InvestmentTransactionsEnabled {
-		return SyncInvestmentTransactionsResult{}, nil
 	}
 	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
 	if err != nil || len(accounts.investmentAccountIDs) == 0 {

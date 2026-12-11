@@ -37,7 +37,9 @@ type Client interface {
 	// "update mode" against an existing Item's accessToken — used by the
 	// #364 re-auth flow to resolve a reauth_required item. Plaid's update-
 	// mode contract omits `products`.
-	CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string, addCardTransactions bool) (LinkToken, error)
+	CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string, additional []LinkProduct) (LinkToken, error)
+
+	FetchItemProducts(ctx context.Context, accessToken string) (ItemProducts, error)
 
 	// ExchangePublicToken trades the public_token Plaid Link returns to the
 	// frontend for the durable access_token + item_id that future API calls
@@ -182,13 +184,57 @@ type PlaidTransaction struct {
 // AccountsResult bundles the institution descriptor and the account list
 // returned from /accounts/get + /identity/get.
 type AccountsResult struct {
-	InstitutionID         *string
-	InstitutionName       *string
-	Accounts              []DiscoveredAccount
-	Products              []LinkProduct
-	transactionsConsented bool
-	transactionsAvailable bool
-	InvestmentsGranted    bool
+	InstitutionID   *string
+	InstitutionName *string
+	Accounts        []DiscoveredAccount
+	ItemProducts
+}
+
+type ItemProducts struct {
+	Products  []LinkProduct
+	Available []LinkProduct
+	Consented []LinkProduct
+}
+
+func (p ItemProducts) granted(product LinkProduct) bool {
+	if p.Consented != nil {
+		return slices.Contains(p.Consented, product)
+	}
+	// Items without Data Transparency Messaging omit consent metadata.
+	return slices.Contains(p.Products, product)
+}
+
+func (p ItemProducts) unknown() bool {
+	return p.Products == nil && p.Available == nil && p.Consented == nil
+}
+
+// AccountsGet and ItemGet return different SDK models with these same fields.
+func readItemProducts(item interface {
+	GetProducts() []plaid.Products
+	GetBilledProducts() []plaid.Products
+	GetAvailableProducts() []plaid.Products
+	GetConsentedProducts() []plaid.Products
+}) ItemProducts {
+	products := item.GetProducts()
+	if products == nil {
+		products = item.GetBilledProducts()
+	}
+	return ItemProducts{
+		Products:  toLinkProducts(products),
+		Available: toLinkProducts(item.GetAvailableProducts()),
+		Consented: toLinkProducts(item.GetConsentedProducts()),
+	}
+}
+
+func toLinkProducts(products []plaid.Products) []LinkProduct {
+	if products == nil {
+		return nil
+	}
+	result := make([]LinkProduct, len(products))
+	for i, product := range products {
+		result[i] = LinkProduct(product)
+	}
+	return result
 }
 
 // DiscoveredAccount is the slim view of one Plaid account that the
@@ -386,12 +432,16 @@ func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, instituti
 	return c.createLinkToken(ctx, req)
 }
 
-func (c *SDKClient) CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string, addCardTransactions bool) (LinkToken, error) {
+func (c *SDKClient) CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string, additional []LinkProduct) (LinkToken, error) {
 	req := plaid.NewLinkTokenCreateRequest(c.clientName, c.language, c.countryCode)
 	req.SetUser(*plaid.NewLinkTokenCreateRequestUser(fmt.Sprintf("user-%d", userID)))
 	req.SetAccessToken(accessToken)
-	if addCardTransactions {
-		req.SetAdditionalConsentedProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
+	if len(additional) > 0 {
+		products := make([]plaid.Products, len(additional))
+		for i, product := range additional {
+			products[i] = plaid.Products(product)
+		}
+		req.SetAdditionalConsentedProducts(products)
 	}
 	// Update mode omits `products` per Plaid's Link update-mode contract.
 	return c.createLinkToken(ctx, req)
@@ -473,6 +523,21 @@ func (c *SDKClient) ExchangePublicToken(ctx context.Context, publicToken string)
 	}, nil
 }
 
+func (c *SDKClient) FetchItemProducts(ctx context.Context, accessToken string) (ItemProducts, error) {
+	req := plaid.NewItemGetRequest(accessToken)
+	resp, _, err := c.api.PlaidApi.ItemGet(ctx).ItemGetRequest(*req).Execute()
+	if err != nil {
+		details, _ := plaid.ToPlaidError(err)
+		if reauthErrorCodes[details.ErrorCode] {
+			// Plaid may require renewal before it can report additional scopes.
+			return ItemProducts{}, nil
+		}
+		return ItemProducts{}, safePlaidDiagnostic("Plaid couldn’t check the connection’s permissions. Try again.", details)
+	}
+	item := resp.GetItem()
+	return readItemProducts(&item), nil
+}
+
 func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (AccountsResult, error) {
 	accReq := plaid.NewAccountsGetRequest(accessToken)
 	accResp, _, err := c.api.PlaidApi.AccountsGet(ctx).AccountsGetRequest(*accReq).Execute()
@@ -481,28 +546,11 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 	}
 
 	item := accResp.GetItem()
-	consent := item.GetConsentedProducts()
-	investmentsGranted := slices.Contains(item.GetProducts(), plaid.PRODUCTS_INVESTMENTS) &&
-		(consent == nil || slices.Contains(consent, plaid.PRODUCTS_INVESTMENTS))
-	rawProducts := item.GetProducts()
-	if rawProducts == nil {
-		rawProducts = item.GetBilledProducts()
-	}
+	access := readItemProducts(&item)
+	hasIdentity := slices.Contains(access.Products, LinkProduct(plaid.PRODUCTS_IDENTITY))
 	out := AccountsResult{
-		Accounts:              make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
-		Products:              make([]LinkProduct, 0, 2),
-		transactionsConsented: slices.Contains(consent, plaid.PRODUCTS_TRANSACTIONS),
-		transactionsAvailable: slices.Contains(item.GetAvailableProducts(), plaid.PRODUCTS_TRANSACTIONS),
-		InvestmentsGranted:    investmentsGranted,
-	}
-	hasIdentity := false
-	for _, product := range rawProducts {
-		switch product {
-		case plaid.PRODUCTS_TRANSACTIONS, plaid.PRODUCTS_INVESTMENTS:
-			out.Products = append(out.Products, LinkProduct(product))
-		case plaid.PRODUCTS_IDENTITY:
-			hasIdentity = true
-		}
+		Accounts:     make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
+		ItemProducts: access,
 	}
 	holderNamesByAcct := map[string][]string{}
 	if hasIdentity {

@@ -26,6 +26,7 @@ type PlaidItemRepository interface {
 	// 'ok' and clears last_sync_error — the cursor only advances on a
 	// successful drain.
 	UpdateCursor(ctx context.Context, userID, id int64, cursor string, lastSyncedAt time.Time) error
+	SetInvestmentTransactionsEnabled(ctx context.Context, userID, id int64, enabled bool) error
 	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
 	// start of a sync ('syncing') and on failure ('error' with the message).
@@ -44,6 +45,7 @@ type PlaidItemRepository interface {
 	// or an outstanding reauthorization request keeps the item unavailable.
 	// It returns the status before the claim, or "" if the item was skipped.
 	TryStartSync(ctx context.Context, userID, id int64) (string, error)
+	ReleaseSyncClaim(ctx context.Context, userID, id int64, previousStatus string) error
 }
 
 type plaidItemRepo struct {
@@ -93,6 +95,19 @@ func (r *plaidItemRepo) ListByUser(ctx context.Context, userID int64) ([]model.P
 		return nil, err
 	}
 	return items, nil
+}
+
+func (r *plaidItemRepo) SetInvestmentTransactionsEnabled(ctx context.Context, userID, id int64, enabled bool) error {
+	result := r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		Update("investment_transactions_enabled", enabled)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
 }
 
 func (r *plaidItemRepo) FillInstitution(ctx context.Context, userID, id int64, institutionID, name *string) error {
@@ -206,6 +221,12 @@ func (r *plaidItemRepo) TryStartSync(ctx context.Context, userID, id int64) (str
 		FROM eligible WHERE item.id = eligible.id
 		RETURNING eligible.last_sync_status`, userID, id).Scan(&previous).Error
 	return previous, err
+}
+
+func (r *plaidItemRepo) ReleaseSyncClaim(ctx context.Context, userID, id int64, previousStatus string) error {
+	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ? AND last_sync_status = 'syncing'", userID, id).
+		Update("last_sync_status", previousStatus).Error
 }
 
 func (r *plaidItemRepo) SoftDelete(ctx context.Context, userID, id int64) error {

@@ -87,8 +87,8 @@ type SyncAccountsResult struct {
 	Products                  []LinkProduct `json:"products"`
 	portfoliosNeedingHoldings []string
 	creditAccountIDs          []string
-	transactionsConsented     bool
-	transactionsAvailable     bool
+	productAccess             ItemProducts
+	hasBankAccounts           bool
 	itemID                    int64
 	investmentItem            *model.PlaidItem
 	investmentAccountIDs      []string
@@ -269,7 +269,7 @@ func (s *Service) CreateLinkToken(ctx context.Context, userID int64, institution
 // a "reauth_required" item (#364). Ownership is enforced the same way as
 // every other item-scoped call: GetByPlaidItemID is userID-scoped, so a
 // caller can't request an update-mode token for someone else's item.
-func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaidItemID string, addCardTransactions bool) (LinkToken, error) {
+func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaidItemID string) (LinkToken, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() {
 		return LinkToken{}, ErrNotConfigured
@@ -281,21 +281,30 @@ func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaid
 		}
 		return LinkToken{}, fmt.Errorf("plaid: lookup item: %w", err)
 	}
-	if addCardTransactions {
-		eligible, err := s.canRequestCardTransactions(ctx, *item)
-		if err != nil {
-			return LinkToken{}, err
-		}
-		if !eligible {
-			return LinkToken{}, ErrCardTransactionsNotApplicable
-		}
+	products, err := s.linkedAccountProducts(ctx, *item)
+	if err != nil {
+		return LinkToken{}, err
 	}
 	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
 	if err != nil {
 		return LinkToken{}, fmt.Errorf("plaid: decrypt access_token: %w", err)
 	}
 	defer zeroBytes(tokenBytes)
-	return s.client.CreateUpdateLinkToken(ctx, userID, string(tokenBytes), addCardTransactions)
+	token := string(tokenBytes)
+	var additional []LinkProduct
+	if len(products) > 0 {
+		access, err := s.client.FetchItemProducts(ctx, token)
+		if err != nil {
+			return LinkToken{}, err
+		}
+		for _, product := range products {
+			supported := slices.Contains(access.Available, product) || slices.Contains(access.Products, product)
+			if supported && !access.granted(product) {
+				additional = append(additional, product)
+			}
+		}
+	}
+	return s.client.CreateUpdateLinkToken(ctx, userID, token, additional)
 }
 
 // ResetSandboxItemLogin forces plaidItemID into ITEM_LOGIN_REQUIRED via
@@ -450,15 +459,19 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		institutionSlug = *result.InstitutionID
 	}
 
-	out.Products = result.Products
-	out.transactionsConsented = result.transactionsConsented
-	out.transactionsAvailable = result.transactionsAvailable
-	out.itemID = item.ID
-	if item.InvestmentTransactionsEnabled && result.InvestmentsGranted {
-		out.investmentItem = item
+	out.Products = make([]LinkProduct, 0, 2)
+	for _, product := range result.Products {
+		if product == LinkTransactions || product == LinkInvestments {
+			out.Products = append(out.Products, product)
+		}
 	}
+	out.productAccess = result.ItemProducts
+	out.itemID = item.ID
+	investmentsGranted := result.granted(LinkInvestments)
+	var hasInvestmentAccounts bool
 	for _, da := range result.Accounts {
 		accountType := MapAccountType(da.Type, da.Subtype)
+		out.hasBankAccounts = out.hasBankAccounts || supportsBankTransactions(accountType)
 		if accountType == "credit_card" {
 			out.creditAccountIDs = append(out.creditAccountIDs, da.PlaidAccountID)
 		}
@@ -483,8 +496,11 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 			if !da.Balances.confirmedEmpty() {
 				out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
 			}
-			if out.investmentItem != nil && da.PlaidAccountID != "" && (da.Type == "investment" || da.Type == "brokerage") {
-				out.investmentAccountIDs = append(out.investmentAccountIDs, da.PlaidAccountID)
+			if da.PlaidAccountID != "" && (da.Type == "investment" || da.Type == "brokerage") {
+				hasInvestmentAccounts = true
+				if investmentsGranted {
+					out.investmentAccountIDs = append(out.investmentAccountIDs, da.PlaidAccountID)
+				}
 			}
 		}
 		acct.Currency = da.Currency
@@ -503,6 +519,15 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		if err := s.writeHolderNames(ctx, userID, acct.ID, da.HolderNames); err != nil {
 			return out, err
 		}
+	}
+	if hasInvestmentAccounts && !result.unknown() && item.InvestmentTransactionsEnabled != investmentsGranted {
+		if err := s.itemRepo.SetInvestmentTransactionsEnabled(ctx, userID, item.ID, investmentsGranted); err != nil {
+			return out, fmt.Errorf("plaid: update investment sync status: %w", err)
+		}
+		item.InvestmentTransactionsEnabled = investmentsGranted
+	}
+	if len(out.investmentAccountIDs) > 0 {
+		out.investmentItem = item
 	}
 	s.fillInstitution(ctx, item, result)
 	return out, nil
@@ -654,26 +679,22 @@ func capErrorMessage(s string) string {
 	return s
 }
 
-func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string, requireCardTransactions bool) error {
+func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string) error {
 	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
 	if err != nil {
 		log.Printf("plaid sync: source=manual accounts=failed error=%s", syncErrorKind(err))
 		return err
 	}
-	if requireCardTransactions && !accounts.hasCardTransactionAccess() {
-		return ErrCardTransactionsConsentRequired
-	}
-	transactionsErr, holdingsErr, investmentErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, requireCardTransactions, "manual")
+	transactionsErr, holdingsErr, investmentErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, "manual")
 	return errors.Join(transactionsErr, holdingsErr, investmentErr)
 }
 
-// Plaid may confirm consent before the first call adds Transactions to products.
-func (a SyncAccountsResult) hasCardTransactionAccess() bool {
-	return len(a.creditAccountIDs) > 0 && (a.transactionsConsented || slices.Contains(a.Products, LinkTransactions))
+func (a SyncAccountsResult) syncsBankTransactions() bool {
+	return a.hasBankAccounts && (a.productAccess.granted(LinkTransactions) || a.productAccess.unknown())
 }
 
-func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings, startConsentedCardTransactions bool, source string) (error, error, error) {
-	products := accounts.Products
+func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error, error) {
+	access := accounts.productAccess
 	var transactions SyncTransactionsResult
 	var holdings HoldingsReconcileResult
 	var transactionsErr, holdingsErr error
@@ -681,15 +702,14 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		phase: "skipped", status: "unavailable",
 		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
 	}
-	legacyTransactions := len(products) == 0 && !accounts.transactionsAvailable && !accounts.transactionsConsented
-	if slices.Contains(products, LinkTransactions) || startConsentedCardTransactions || legacyTransactions {
+	if accounts.syncsBankTransactions() {
 		daysRequested := 0
-		if startConsentedCardTransactions {
+		if !slices.Contains(access.Products, LinkTransactions) && !access.unknown() {
 			daysRequested = plaidMaxTransactionHistoryDays
 		}
 		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic)
 	}
-	if slices.Contains(products, LinkInvestments) || legacyHoldings {
+	if access.granted(LinkInvestments) || legacyHoldings {
 		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
 		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)

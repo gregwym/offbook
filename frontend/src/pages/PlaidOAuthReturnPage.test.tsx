@@ -107,7 +107,7 @@ describe('PlaidOAuthReturnPage', () => {
     expect(synced).toEqual(['item'])
   })
 
-  it('finishes card permission on the original connection after the bank redirects', async () => {
+  it('syncs the original mixed connection after the bank redirects', async () => {
     const calls: string[] = []
     server.use(
       http.post(`${API}/plaid/link/exchange`, () => {
@@ -115,23 +115,23 @@ describe('PlaidOAuthReturnPage', () => {
         return HttpResponse.json({ data: { item_id: 'new-item' } })
       }),
       http.post(`${API}/plaid/items/original-card-item/sync`, ({ request }) => {
-        calls.push(new URL(request.url).searchParams.get('require_card_transactions') ?? '')
+        calls.push(new URL(request.url).search)
         return new HttpResponse(null, { status: 204 })
       }),
     )
     savePendingLink({
       mode: 'update', linkToken: 'link-card-update', expiration: future(),
-      itemId: 'original-card-item', addCardTransactions: true,
+      itemId: 'original-card-item',
     })
 
     renderReturn()
 
     expect(await screen.findByText('Settings landing')).toBeInTheDocument()
-    expect(calls).toEqual(['true'])
+    expect(calls).toEqual([''])
     expect(loadPendingLink()).toBeNull()
   })
 
-  it('leaves the existing connection alone when card permission is cancelled', async () => {
+  it('leaves the existing connection alone when reauthorization is cancelled', async () => {
     let attemptedSync = false
     server.use(http.post(`${API}/plaid/items/original-card-item/sync`, () => {
       attemptedSync = true
@@ -139,7 +139,7 @@ describe('PlaidOAuthReturnPage', () => {
     }))
     savePendingLink({
       mode: 'update', linkToken: 'link-card-update', expiration: future(),
-      itemId: 'original-card-item', addCardTransactions: true,
+      itemId: 'original-card-item',
     })
     link.behavior = { kind: 'exit', error: null }
 

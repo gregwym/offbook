@@ -49,7 +49,11 @@ func (f *fakePlaidClient) FetchInvestmentTransactions(context.Context, string, [
 func (f *fakePlaidClient) FetchHoldings(context.Context, string) (plaidsvc.HoldingsResult, error) {
 	return f.holdings, nil
 }
-func (f *fakePlaidClient) CreateUpdateLinkToken(context.Context, int64, string, bool) (plaidsvc.LinkToken, error) {
+func (f *fakePlaidClient) FetchItemProducts(context.Context, string) (plaidsvc.ItemProducts, error) {
+	return plaidsvc.ItemProducts{}, nil
+}
+
+func (f *fakePlaidClient) CreateUpdateLinkToken(context.Context, int64, string, []plaidsvc.LinkProduct) (plaidsvc.LinkToken, error) {
 	return plaidsvc.LinkToken{}, fmt.Errorf("not used in test")
 }
 func (f *fakePlaidClient) ResetSandboxItemLogin(context.Context, string) error {

@@ -14,7 +14,7 @@ export type PlaidItem = {
   last_sync_error?: string | null
   last_sync_status: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' | 'reauth_required'
   unresolved_sync_errors?: number
-  can_request_card_transactions?: boolean
+  reauthorize_for?: PlaidInstitution["products"]
   created_at: string
   updated_at: string
 }

@@ -95,14 +95,14 @@ describe('SettingsPage smoke', () => {
     expect(screen.getByRole('button', { name: 'Reauthorize Test Bank' })).toHaveTextContent('Reauthorize')
   })
 
-  it('requests card transactions through Link for the existing card only', async () => {
+  it('reauthorizes the original mixed connection using only its item ID', async () => {
     const calls: unknown[] = []
     const connection = { user_id: 1, status: 'active', last_sync_status: 'ok' }
     server.use(
       http.get(`${API}/plaid/items`, () => HttpResponse.json({
         data: [
-          { ...connection, id: 1, plaid_item_id: 'card-item', institution_name: 'Test Card', can_request_card_transactions: true },
-          { ...connection, id: 2, plaid_item_id: 'broker-item', institution_name: 'Test Brokerage' },
+          { ...connection, id: 1, plaid_item_id: 'card-item', institution_name: 'Mixed Institution', reauthorize_for: ['investments'] },
+          { ...connection, id: 2, plaid_item_id: 'broker-item', institution_name: 'Healthy Bank' },
         ],
         total: 2,
       })),
@@ -114,19 +114,19 @@ describe('SettingsPage smoke', () => {
         } })
       }),
       http.post(`${API}/plaid/items/card-item/sync`, ({ request }) => {
-        calls.push(new URL(request.url).searchParams.get('require_card_transactions'))
+        calls.push(new URL(request.url).search)
         return new HttpResponse(null, { status: 204 })
       }),
     )
 
     renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Test Card' }))
-    expect(screen.queryByRole('button', { name: /reauthorize test brokerage/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sync Test Brokerage' })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Mixed Institution' }))
+    expect(screen.queryByRole('button', { name: /reauthorize healthy bank/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sync Healthy Bank' })).toBeInTheDocument()
     await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
-    expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item', addCardTransactions: true })
+    expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item' })
     act(() => plaid.onSuccess?.())
-    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item', add_card_transactions: true }, 'true']))
+    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item' }, '']))
   })
 
   // #366: the AI categorization opt-in persists via PATCH /me/settings, same

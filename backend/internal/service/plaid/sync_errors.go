@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,9 +22,6 @@ var (
 	// rows. Handlers map to 404.
 	ErrSyncErrorNotFound = errors.New("plaid sync error not found")
 
-	ErrCardTransactionsNotApplicable   = errors.New("connection cannot request credit card transaction access")
-	ErrCardTransactionsConsentRequired = errors.New("plaid has not confirmed credit card transaction access")
-
 	// ErrSyncErrorReplay is returned when the raw_payload can't be replayed
 	// (e.g., its account_id no longer maps to a local account). Handlers
 	// surface this as 422 — the row stays unresolved so the owner can
@@ -36,8 +34,8 @@ var (
 // fanning out N+1 follow-up calls.
 type PlaidItemSummary struct {
 	model.PlaidItem
-	UnresolvedSyncErrors       int64 `json:"unresolved_sync_errors"`
-	CanRequestCardTransactions bool  `json:"can_request_card_transactions"`
+	UnresolvedSyncErrors int64         `json:"unresolved_sync_errors"`
+	ReauthorizeFor       []LinkProduct `json:"reauthorize_for,omitempty"`
 }
 
 // ListItemsWithSyncErrors returns every linked item for the user along
@@ -67,35 +65,60 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 		}
 	}
 	for _, it := range items {
-		canRequest, err := s.canRequestCardTransactions(ctx, it)
+		canRequest, err := s.linkedAccountProducts(ctx, it)
 		if err != nil {
 			return nil, err
 		}
+		canRequest = slices.DeleteFunc(canRequest, func(product LinkProduct) bool {
+			if product == LinkTransactions {
+				return it.Cursor != nil && *it.Cursor != ""
+			}
+			return it.InvestmentTransactionsEnabled
+		})
 		out = append(out, PlaidItemSummary{
-			PlaidItem:                  it,
-			UnresolvedSyncErrors:       counts[it.ID],
-			CanRequestCardTransactions: canRequest,
+			PlaidItem:            it,
+			UnresolvedSyncErrors: counts[it.ID],
+			ReauthorizeFor:       canRequest,
 		})
 	}
 	return out, nil
 }
 
-// The cursor is evidence the normal Transactions path has already run.
-// This hint controls the Settings action; Plaid verifies consent separately.
-func (s *Service) canRequestCardTransactions(ctx context.Context, item model.PlaidItem) (bool, error) {
-	if s.acctRepo == nil || (item.Cursor != nil && *item.Cursor != "") {
-		return false, nil
+// The last discovered accounts are the local hint. Link verifies which
+// products are actually available on the same Item before requesting them.
+func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidItem) ([]LinkProduct, error) {
+	if s.acctRepo == nil {
+		return nil, nil
 	}
 	accounts, err := s.acctRepo.ListByPlaidItemID(logging.WithPrivateLogs(ctx), item.UserID, item.PlaidItemID)
 	if err != nil {
-		return false, fmt.Errorf("plaid: check linked card: %w", err)
+		return nil, fmt.Errorf("plaid: check linked accounts: %w", err)
 	}
+	var bank, investment bool
 	for _, account := range accounts {
-		if account.IsActive && account.AccountType == "credit_card" {
-			return true, nil
+		if !account.IsActive {
+			continue
 		}
+		bank = bank || supportsBankTransactions(account.AccountType)
+		investment = investment || model.IsPortfolioAccountType(account.AccountType)
 	}
-	return false, nil
+	var products []LinkProduct
+	if bank {
+		products = append(products, LinkTransactions)
+	}
+	if investment {
+		products = append(products, LinkInvestments)
+	}
+	return products, nil
+}
+
+func supportsBankTransactions(accountType string) bool {
+	switch accountType {
+	case "checking", "savings", "credit_card", "loan":
+		return true
+	default:
+		return false
+	}
 }
 
 // ListSyncErrors returns DLQ rows for the given item. unresolvedOnly = true
