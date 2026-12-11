@@ -313,7 +313,7 @@ func (s *AccountService) GetResponse(ctx context.Context, userID, id int64) (*Ac
 		return nil, err
 	}
 	resp := s.buildResponse(a, items)
-	if err := s.fillBalances(ctx, userID, []*AccountResponse{&resp}); err != nil {
+	if err := s.fillDetailBalance(ctx, userID, &resp); err != nil {
 		return nil, err
 	}
 	if err := s.fillObservations(ctx, userID, []*AccountResponse{&resp}); err != nil {
@@ -449,15 +449,66 @@ func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps [
 		if err != nil {
 			return fmt.Errorf("value account %d: %w", r.ID, err)
 		}
-		r.Balance = val.Value
-		r.HoldingsPending = len(byAccount[r.ID]) == 0 && model.IsPortfolioAccountType(r.AccountType) &&
-			r.LastSyncStatus != nil && *r.LastSyncStatus != "ok"
-		r.BalanceComplete = val.Complete() && !r.HoldingsPending
-		r.UnpricedAssets, err = s.unpricedAssets(ctx, val.Unpriced, assets)
-		if err != nil {
-			return fmt.Errorf("name unpriced assets for account %d: %w", r.ID, err)
+		if err := s.setBalance(ctx, r, len(byAccount[r.ID]), val, assets); err != nil {
+			return err
 		}
 	}
+	return nil
+}
+
+func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r *AccountResponse) error {
+	if s.valuationSvc == nil {
+		r.UnpricedAssets = []UnpricedAsset{}
+		return nil
+	}
+	positions, err := s.positionRepo.ListByAccountID(ctx, userID, r.ID)
+	if err != nil {
+		return fmt.Errorf("list account %d positions: %w", r.ID, err)
+	}
+	now := time.Now().UTC()
+	assets := make(map[int64]*model.Asset)
+	if !model.IsPortfolioAccountType(r.AccountType) {
+		val, err := s.valuationSvc.ValuePositions(ctx, positions, now, r.PrimaryQuoteAssetID)
+		if err != nil {
+			return fmt.Errorf("value account %d: %w", r.ID, err)
+		}
+		return s.setBalance(ctx, r, len(positions), val, assets)
+	}
+
+	val, values, err := s.valuationSvc.ValuePositionsWithDetails(ctx, positions, now, r.PrimaryQuoteAssetID)
+	if err != nil {
+		return fmt.Errorf("value account %d: %w", r.ID, err)
+	}
+	details := make([]AccountPosition, 0, len(positions))
+	for i, p := range positions {
+		a, err := s.assetRepo.GetByID(ctx, p.AssetID)
+		if err != nil {
+			return fmt.Errorf("load asset %d: %w", p.AssetID, err)
+		}
+		assets[a.ID] = a
+		details = append(details, AccountPosition{
+			AssetID:     a.ID,
+			Symbol:      a.Symbol,
+			Kind:        a.Kind,
+			DisplayName: a.DisplayName,
+			Quantity:    p.Quantity,
+			Value:       values[i],
+		})
+	}
+	r.Positions = &details
+	return s.setBalance(ctx, r, len(positions), val, assets)
+}
+
+func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, positionCount int, val valuation.SetValuation, assets map[int64]*model.Asset) error {
+	r.Balance = val.Value
+	r.HoldingsPending = positionCount == 0 && model.IsPortfolioAccountType(r.AccountType) &&
+		r.LastSyncStatus != nil && *r.LastSyncStatus != "ok"
+	r.BalanceComplete = val.Complete() && !r.HoldingsPending
+	unpriced, err := s.unpricedAssets(ctx, val.Unpriced, assets)
+	if err != nil {
+		return fmt.Errorf("name unpriced assets for account %d: %w", r.ID, err)
+	}
+	r.UnpricedAssets = unpriced
 	return nil
 }
 
