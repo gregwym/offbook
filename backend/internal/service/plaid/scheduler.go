@@ -6,6 +6,7 @@ import (
 	"math/rand"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -68,6 +69,7 @@ type SyncScheduleResult struct {
 // on the next scheduled pass. TryStartSync skips items that are already
 // syncing or need the owner to reconnect.
 func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
+	ctx = logging.WithPrivateLogs(ctx)
 	var res SyncScheduleResult
 	if s.jitter > 0 {
 		select {
@@ -79,7 +81,7 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 
 	items, err := s.itemRepo.ListAllActive(ctx)
 	if err != nil {
-		s.logf("plaid sync scheduler: list items: %v", err)
+		s.logf("plaid sync scheduler: error=list_items")
 		return res
 	}
 
@@ -94,7 +96,7 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 
 		previousStatus, err := s.itemRepo.TryStartSync(ctx, item.UserID, item.ID)
 		if err != nil {
-			s.logf("plaid sync scheduler: item %s (user %d): try-start: %v", item.PlaidItemID, item.UserID, err)
+			s.logf("plaid sync scheduler: error=try_start")
 			res.Failed++
 			continue
 		}
@@ -106,24 +108,16 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		attempt := s.svc.forScheduledSync(previousStatus)
 		accounts, err := attempt.SyncAccounts(ctx, item.UserID, item.PlaidItemID)
 		if err != nil {
-			s.logf("plaid sync scheduler: item %s (user %d): sync-accounts: %v", item.PlaidItemID, item.UserID, err)
+			s.logf("plaid sync: source=scheduled accounts=failed error=%s", syncErrorKind(err))
 			res.AccountsFailed++
 			res.Failed++
 			continue
 		}
 
 		legacyHoldings := len(accounts.Products) == 0 && s.itemHasHoldings(ctx, item)
-		result, transactionsErr, holdingsErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings)
-		if transactionsErr != nil {
-			s.logf("plaid sync scheduler: item %s (user %d): sync-transactions: %v", item.PlaidItemID, item.UserID, transactionsErr)
-		}
+		transactionsErr, holdingsErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings, "scheduled")
 		if holdingsErr != nil {
-			s.logf("plaid sync scheduler: item %s (user %d): sync-holdings: %v", item.PlaidItemID, item.UserID, holdingsErr)
 			res.HoldingsFailed++
-		}
-		if result.Inserted > 0 || result.Modified > 0 || result.Removed > 0 || result.Failed > 0 {
-			s.logf("plaid sync scheduler: item %s (user %d): %d inserted, %d modified, %d removed, %d failed",
-				item.PlaidItemID, item.UserID, result.Inserted, result.Modified, result.Removed, result.Failed)
 		}
 		if transactionsErr != nil || holdingsErr != nil {
 			res.Failed++
@@ -151,7 +145,7 @@ func (s *SyncScheduler) itemHasHoldings(ctx context.Context, item model.PlaidIte
 	}
 	accounts, err := s.acctRepo.ListByPlaidItemID(ctx, item.UserID, item.PlaidItemID)
 	if err != nil {
-		s.logf("plaid sync scheduler: item %s (user %d): list accounts for holdings gate: %v", item.PlaidItemID, item.UserID, err)
+		s.logf("plaid sync scheduler: error=list_holdings_accounts")
 		return false
 	}
 	for _, a := range accounts {

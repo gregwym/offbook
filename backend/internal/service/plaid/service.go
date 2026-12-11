@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
+	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -82,6 +84,8 @@ type SyncAccountsResult struct {
 	Updated                   int           `json:"updated"`
 	Products                  []LinkProduct `json:"products"`
 	portfoliosNeedingHoldings []string
+	creditAccountIDs          []string
+	itemID                    int64
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -393,6 +397,7 @@ func (s *Service) ExchangePublicToken(ctx context.Context, userID int64, publicT
 // through the repo abstraction, which is a broader refactor (filed as
 // follow-up if needed).
 func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (out SyncAccountsResult, retErr error) {
+	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.piiSvc == nil {
 		return SyncAccountsResult{}, ErrNotConfigured
 	}
@@ -436,7 +441,12 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 	}
 
 	out.Products = result.Products
+	out.itemID = item.ID
 	for _, da := range result.Accounts {
+		accountType := MapAccountType(da.Type, da.Subtype)
+		if accountType == "credit_card" {
+			out.creditAccountIDs = append(out.creditAccountIDs, da.PlaidAccountID)
+		}
 		// Resolve the fiat asset for the account's currency before the
 		// account write — both the account row and its cash position need it.
 		quoteAsset, err := s.assetRepo.EnsureBySymbolKind(ctx, da.Currency, model.AssetKindFiat, da.Currency)
@@ -453,7 +463,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		}
 		acct.Name = da.Name
 		acct.InstitutionSlug = institutionSlug
-		acct.AccountType = MapAccountType(da.Type, da.Subtype)
+		acct.AccountType = accountType
 		if model.IsPortfolioAccountType(acct.AccountType) && !da.Balances.confirmedEmpty() {
 			out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
 		}
@@ -600,24 +610,32 @@ func capErrorMessage(s string) string {
 func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string) error {
 	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
 	if err != nil {
+		log.Printf("plaid sync: source=manual accounts=failed error=%s", syncErrorKind(err))
 		return err
 	}
-	_, transactionsErr, holdingsErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false)
+	transactionsErr, holdingsErr := s.syncItemData(ctx, userID, plaidItemID, accounts, false, "manual")
 	return errors.Join(transactionsErr, holdingsErr)
 }
 
-func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool) (SyncTransactionsResult, error, error) {
+func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error) {
 	products := accounts.Products
 	var transactions SyncTransactionsResult
 	var transactionsErr, holdingsErr error
+	diagnostic := transactionSyncLog{
+		phase: "skipped", status: "unavailable",
+		discoveredCreditAccounts: len(accounts.creditAccountIDs), creditAccountIDs: accounts.creditAccountIDs,
+	}
 	if slices.Contains(products, LinkTransactions) || len(products) == 0 {
-		transactions, transactionsErr = s.SyncTransactions(ctx, userID, plaidItemID)
+		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, &diagnostic)
 	}
 	if slices.Contains(products, LinkInvestments) || legacyHoldings {
+		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
 		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
 	}
-	return transactions, transactionsErr, holdingsErr
+	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
+		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
+	return transactionsErr, holdingsErr
 }
 
 func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, err error) {
@@ -658,7 +676,19 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 //
 // See docs/ADR/0011 for the rationale on advancing the cursor across
 // partial failures.
-func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemID string) (result SyncTransactionsResult, retErr error) {
+func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncTransactionsResult, error) {
+	return s.syncTransactions(ctx, userID, plaidItemID, &transactionSyncLog{})
+}
+
+// The live Plaid transaction key is user-scoped. Keep other Plaid writes
+// from claiming a posted ID between the pending-row check and its update.
+func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
+	return tx.WithContext(logging.WithPrivateLogs(ctx)).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
+}
+
+func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, diagnostic *transactionSyncLog) (result SyncTransactionsResult, retErr error) {
+	ctx = logging.WithPrivateLogs(ctx)
+	diagnostic.phase = "setup_failed"
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.syncErrRepo == nil || s.db == nil {
 		return SyncTransactionsResult{}, ErrNotConfigured
 	}
@@ -705,11 +735,13 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 	if item.Cursor != nil {
 		cursor = *item.Cursor
 	}
+	diagnostic.hadCursor = cursor != ""
 
 	// Phase 1: drain every page from Plaid into memory. No DB writes
 	// happen here so a Plaid failure can't leave the DB half-updated.
 	var added, modified []PlaidTransaction
 	var removed []string
+	diagnostic.phase = "provider_failed"
 	for {
 		page, err := s.client.SyncTransactions(ctx, accessToken, cursor)
 		if err != nil {
@@ -718,11 +750,13 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 		added = append(added, page.Added...)
 		modified = append(modified, page.Modified...)
 		removed = append(removed, page.Removed...)
+		diagnostic.observe(page)
 		cursor = page.NextCursor
 		if !page.HasMore {
 			break
 		}
 	}
+	diagnostic.phase = "import_failed"
 
 	// Load the user's categorization rules once for the whole drain.
 	// Doing this before the DB transaction means a rule-repo failure
@@ -736,6 +770,9 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 	// statement hits the same Postgres transaction. Per-row savepoints
 	// isolate individual failures — see SAVEPOINT helper below.
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+			return err
+		}
 		txRepo := repository.NewTransactionRepository(tx)
 		itemRepo := repository.NewPlaidItemRepository(tx)
 		acctRepo := repository.NewAccountRepository(tx)
@@ -792,6 +829,7 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 				return fmt.Errorf("plaid: write DLQ row: %w", err)
 			}
 			result.Failed++
+			diagnostic.rowFailed(code)
 			return nil
 		}
 
@@ -866,6 +904,7 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 				}
 				resurrectedIDs[ptxID] = struct{}{}
 				result.Resurrected++
+				diagnostic.imported(incoming, 1)
 			}
 
 			for _, pt := range added {
@@ -901,6 +940,17 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 							if err != nil {
 								return err
 							}
+							var postedExists bool
+							err = tx.WithContext(ctx).Raw(`SELECT EXISTS (
+								SELECT 1 FROM transactions
+								WHERE user_id = ? AND plaid_transaction_id = ? AND deleted_at IS NULL
+							)`, userID, pt.PlaidTransactionID).Scan(&postedExists).Error
+							if err != nil {
+								return err
+							}
+							if postedExists {
+								return errors.New("posted Plaid transaction already exists")
+							}
 							id := pt.PlaidTransactionID
 							merged.PlaidTransactionID = &id
 							if pending.DeletedAt.Valid {
@@ -913,12 +963,14 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 									return repository.ErrNotFound
 								}
 								result.Resurrected++
+								diagnostic.imported(pt, 1)
 								return nil
 							}
 							if err := txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PendingTransactionID, merged); err != nil {
 								return err
 							}
 							result.Modified++
+							diagnostic.imported(pt, 1)
 							return nil
 						} else if !errors.Is(perr, gorm.ErrRecordNotFound) {
 							return perr
@@ -933,6 +985,7 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 						return err
 					}
 					result.Inserted += n
+					diagnostic.imported(pt, n)
 					return nil
 				})
 				if perRowErr != nil {
@@ -964,9 +1017,11 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 					if mapErr != nil {
 						return mapErr
 					}
-					if _, batchErr := txRepo.CreateBatch(ctx, []model.Transaction{row}); batchErr != nil {
+					n, batchErr := txRepo.CreateBatch(ctx, []model.Transaction{row})
+					if batchErr != nil {
 						return batchErr
 					}
+					diagnostic.imported(pt, n)
 					insertedAsNew = true
 					return nil
 				}
@@ -989,6 +1044,7 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 				result.Inserted++
 			} else {
 				result.Modified++
+				diagnostic.imported(pt, 1)
 			}
 		}
 
@@ -1032,8 +1088,10 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 		return nil
 	})
 	if err != nil {
+		diagnostic.creditImported = 0 // The transaction rolled back.
 		return SyncTransactionsResult{}, err
 	}
+	diagnostic.phase = "complete"
 
 	// Post-commit status fix-up: if any rows DLQ'd, mark the item
 	// 'ok_with_errors' with a summary message. Done outside the tx so a

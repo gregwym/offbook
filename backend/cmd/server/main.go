@@ -244,7 +244,12 @@ func main() {
 			Name:         "plaid-transaction-sync",
 			Interval:     24 * time.Hour,
 			InitialDelay: 3 * time.Minute,
-			Run: func(ctx context.Context) (string, error) {
+			Run: func(ctx context.Context) (outcome string, err error) {
+				defer func() {
+					if recover() != nil {
+						err = errors.New("plaid sync scheduler: panic")
+					}
+				}()
 				res := plaidScheduler.RunOnce(ctx)
 				return fmt.Sprintf("synced %d, skipped %d, failed %d (accounts failed %d, holdings failed %d)",
 					res.Synced, res.Skipped, res.Failed, res.AccountsFailed, res.HoldingsFailed), nil

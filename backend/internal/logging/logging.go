@@ -6,6 +6,7 @@
 package logging
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"log"
@@ -13,6 +14,18 @@ import (
 	"strings"
 	"time"
 )
+
+type privateLogsKey struct{}
+
+// WithPrivateLogs marks work whose errors and query arguments may contain
+// account details. Log only fixed events and aggregate counts for this work.
+func WithPrivateLogs(ctx context.Context) context.Context {
+	return context.WithValue(ctx, privateLogsKey{}, true)
+}
+
+func PrivateLogs(ctx context.Context) bool {
+	return ctx.Value(privateLogsKey{}) == true
+}
 
 // Init installs a JSON-line writer as the destination for the standard
 // library's global logger. Call once, as the first line of main(), in every
