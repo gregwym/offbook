@@ -41,7 +41,7 @@ describe('SyncStatusPill', () => {
         />
       </MemoryRouter>,
     )
-    const link = screen.getByRole('link', { name: /Needs reconnect/ })
+    const link = screen.getByRole('link', { name: /Needs reauthorization/ })
     expect(link).toHaveAttribute('href', '/settings#linked-institutions')
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
   })

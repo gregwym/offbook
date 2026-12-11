@@ -26,7 +26,7 @@ function isStale(status: SyncStatus, lastSyncedAt: string | null, nowMs: number)
 //
 // `error` and `ok_with_errors` are click-to-expand so the message stays
 // inline without blowing up the table row by default. `reauth_required` is
-// a link to the Reconnect action instead (#641) — the raw Plaid error tells
+// a link to the Reauthorize action instead (#641) — the raw Plaid error tells
 // the user nothing they can act on, and the fix lives in Settings.
 export function SyncStatusPill({ account, now }: { account: Account; now?: () => number }) {
   const [open, setOpen] = useState(false)
@@ -40,7 +40,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
       <Link
         to={RECONNECT_PATH}
         className={`inline-flex items-center gap-1.5 rounded-full px-2 py-0.5 text-xs font-medium underline-offset-2 hover:underline ${tone}`}
-        title="This bank stopped syncing until you sign in again. Reconnect it in Settings."
+        title="This bank stopped syncing until you sign in again. Reauthorize it in Settings."
       >
         <span aria-hidden="true" className={`h-1.5 w-1.5 rounded-full ${dotTone(status)}`} />
         {label}
@@ -86,7 +86,7 @@ function pillLabel(status: NonNullable<Account['last_sync_status']>, lastSyncedA
     case 'error':
       return 'Sync failed'
     case 'reauth_required':
-      return 'Needs reconnect'
+      return 'Needs reauthorization'
     case 'never':
       return 'Not synced'
     case 'ok':

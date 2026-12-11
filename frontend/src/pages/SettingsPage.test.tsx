@@ -31,9 +31,9 @@ describe('SettingsPage smoke', () => {
   })
 
   // #364: a plaid_item stuck in reauth_required is an expected, actionable
-  // state — not a page error — so it must render a "Reconnect" CTA without
+  // state — not a page error — so it must render a "Reauthorize" CTA without
   // tripping the shared error-banner smoke check.
-  it('shows a Reconnect CTA for a reauth_required item, not an error banner', async () => {
+  it('shows a Reauthorize CTA for a reauth_required item, not an error banner', async () => {
     server.use(
       http.get(`${API}/plaid/items`, () =>
         HttpResponse.json({
@@ -58,7 +58,7 @@ describe('SettingsPage smoke', () => {
 
     renderPage(<SettingsPage />)
 
-    expect(await screen.findByRole('button', { name: 'Reconnect Test Bank' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Reauthorize Test Bank' })).toBeInTheDocument()
     expect(screen.getByText(/needs you to sign in again/)).toBeInTheDocument()
     // #641: the raw Plaid code tells the user nothing they can act on.
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
@@ -66,9 +66,9 @@ describe('SettingsPage smoke', () => {
     await expectHealthySmoke()
   })
 
-  // #641: a failed Reconnect used to clear its own message (the error was
+  // #641: a failed reauthorization used to clear its own message (the error was
   // tied to the in-flight item id, which the failure resets).
-  it('keeps a failed Reconnect message on the row', async () => {
+  it('keeps a failed reauthorization message on the row', async () => {
     server.use(
       http.get(`${API}/plaid/items`, () =>
         HttpResponse.json({
@@ -88,21 +88,21 @@ describe('SettingsPage smoke', () => {
     )
     renderPage(<SettingsPage />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Test Bank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Test Bank' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Couldn’t start the reconnect: Plaid is not configured on this instance.',
+      'Couldn’t start reauthorization: Plaid is not configured on this instance.',
     )
-    expect(screen.getByRole('button', { name: 'Reconnect Test Bank' })).toHaveTextContent('Reconnect')
+    expect(screen.getByRole('button', { name: 'Reauthorize Test Bank' })).toHaveTextContent('Reauthorize')
   })
 
-  it('requests card transactions through Link for the existing card only', async () => {
+  it('reauthorizes the original mixed connection using only its item ID', async () => {
     const calls: unknown[] = []
     const connection = { user_id: 1, status: 'active', last_sync_status: 'ok' }
     server.use(
       http.get(`${API}/plaid/items`, () => HttpResponse.json({
         data: [
-          { ...connection, id: 1, plaid_item_id: 'card-item', institution_name: 'Test Card', can_request_card_transactions: true },
-          { ...connection, id: 2, plaid_item_id: 'broker-item', institution_name: 'Test Brokerage' },
+          { ...connection, id: 1, plaid_item_id: 'card-item', institution_name: 'Mixed Institution', reauthorize_for: ['investments'] },
+          { ...connection, id: 2, plaid_item_id: 'broker-item', institution_name: 'Healthy Bank' },
         ],
         total: 2,
       })),
@@ -114,19 +114,19 @@ describe('SettingsPage smoke', () => {
         } })
       }),
       http.post(`${API}/plaid/items/card-item/sync`, ({ request }) => {
-        calls.push(new URL(request.url).searchParams.get('require_card_transactions'))
+        calls.push(new URL(request.url).search)
         return new HttpResponse(null, { status: 204 })
       }),
     )
 
     renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add card transactions for Test Card' }))
-    expect(screen.queryByRole('button', { name: /add card transactions for test brokerage/i })).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Sync Test Brokerage' })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Mixed Institution' }))
+    expect(screen.queryByRole('button', { name: /reauthorize healthy bank/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sync Healthy Bank' })).toBeInTheDocument()
     await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
-    expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item', addCardTransactions: true })
+    expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item' })
     act(() => plaid.onSuccess?.())
-    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item', add_card_transactions: true }, 'true']))
+    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item' }, '']))
   })
 
   // #366: the AI categorization opt-in persists via PATCH /me/settings, same
