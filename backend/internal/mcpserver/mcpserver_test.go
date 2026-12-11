@@ -163,7 +163,7 @@ func TestHandler_RejectsMissingOrMalformedCredential(t *testing.T) {
 				t.Fatalf("status = %d, want 401", resp.StatusCode)
 			}
 			if got := resp.Header.Values("WWW-Authenticate"); !slices.Equal(got, []string{"Bearer"}) {
-				t.Fatalf("WWW-Authenticate = %q, want exactly [Bearer]: no OAuth metadata, so OpenBot asks for a key", got)
+				t.Fatalf("WWW-Authenticate = %q, want exactly [Bearer] for a preconfigured key without OAuth discovery", got)
 			}
 			var body map[string]string
 			if err := json.NewDecoder(resp.Body).Decode(&body); err != nil || body["code"] != "MCP_UNAUTHORIZED" {
