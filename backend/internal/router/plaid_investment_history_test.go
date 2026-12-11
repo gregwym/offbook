@@ -450,6 +450,33 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Fatalf("unexpected %q in the personal register", label)
 		}
 	}
+	t.Run("activity pages keep both ledger legs together", func(t *testing.T) {
+		page := func(query string) ([]model.Transaction, int64) {
+			t.Helper()
+			var result struct {
+				Data  []model.Transaction
+				Total int64
+			}
+			res := request(http.MethodGet, index+query, "", 200)
+			if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
+				t.Fatal(err)
+			}
+			return result.Data, result.Total
+		}
+		legacy := "&search=security%20sale&limit=1"
+		rows, total := page(legacy)
+		if len(rows) != 1 || total != 2 {
+			t.Fatalf("raw list returned %d rows, total %d", len(rows), total)
+		}
+		rows, total = page(legacy + "&group_trades=true")
+		if total != 1 || len(rows) != 2 || rows[0].TransferPairID == nil || rows[1].TransferPairID == nil ||
+			*rows[0].TransferPairID != rows[1].ID || *rows[1].TransferPairID != rows[0].ID || rows[0].AssetID == rows[1].AssetID {
+			t.Fatalf("activity list returned %d rows, total %d, want both legs of one sale", len(rows), total)
+		}
+		if after, total := page(legacy + "&group_trades=true&offset=1"); len(after) != 0 || total != 1 {
+			t.Fatalf("next page repeated the sale: %d rows, total %d", len(after), total)
+		}
+	})
 	if spending := request(http.MethodGet, index+"&spending=true", "", 200).Body.String(); strings.Contains(spending, "historic purchase") || strings.Contains(spending, "security sale") {
 		t.Fatal("a trade appeared in ordinary spending")
 	}

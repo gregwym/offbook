@@ -60,7 +60,7 @@ const PAGE_SIZE = 50
 // server out of order.
 let reviewChain: Promise<unknown> = Promise.resolve()
 
-type TransactionScope = { account_id: number; asset_id?: number }
+type TransactionScope = { account_id: number; asset_id?: number; group_trades?: boolean }
 
 export const createTransactionsStore = (scope?: TransactionScope) => create<State>((set, get) => ({
   transactions: [],
