@@ -34,6 +34,9 @@ func (f *fakePlaidClient) CreateLinkToken(context.Context, int64, string) (plaid
 func (f *fakePlaidClient) ExchangePublicToken(context.Context, string) (plaidsvc.Item, error) {
 	return plaidsvc.Item{}, fmt.Errorf("not used in test")
 }
+func (f *fakePlaidClient) FetchInstitutionName(context.Context, string) (string, error) {
+	return "", nil
+}
 func (f *fakePlaidClient) FetchAccounts(context.Context, string) (plaidsvc.AccountsResult, error) {
 	return plaidsvc.AccountsResult{}, fmt.Errorf("not used in test")
 }
