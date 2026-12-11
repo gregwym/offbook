@@ -425,7 +425,11 @@ func (s *Service) ExchangePublicToken(ctx context.Context, userID int64, publicT
 // self-heals on the next sync. Wrapping would require threading a *gorm.DB
 // through the repo abstraction, which is a broader refactor (filed as
 // follow-up if needed).
-func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (out SyncAccountsResult, retErr error) {
+func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (SyncAccountsResult, error) {
+	return s.syncAccounts(ctx, userID, plaidItemID, false)
+}
+
+func (s *Service) syncAccounts(ctx context.Context, userID int64, plaidItemID string, reauthorized bool) (out SyncAccountsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.piiSvc == nil {
 		return SyncAccountsResult{}, ErrNotConfigured
@@ -472,7 +476,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 	if institutionSlug == "" && item.InstitutionID != nil {
 		institutionSlug = *item.InstitutionID
 	}
-	bindings, err := s.bindDiscoveredAccounts(ctx, item, institutionSlug, result.Accounts)
+	bindings, err := s.bindDiscoveredAccounts(ctx, item, institutionSlug, result.Accounts, reauthorized)
 	if err != nil {
 		return out, err
 	}
@@ -687,7 +691,15 @@ func capErrorMessage(s string) string {
 }
 
 func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string) error {
-	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
+	return s.syncItem(ctx, userID, plaidItemID, false)
+}
+
+func (s *Service) SyncReauthorizedItem(ctx context.Context, userID int64, plaidItemID string) error {
+	return s.syncItem(ctx, userID, plaidItemID, true)
+}
+
+func (s *Service) syncItem(ctx context.Context, userID int64, plaidItemID string, reauthorized bool) error {
+	accounts, err := s.syncAccounts(ctx, userID, plaidItemID, reauthorized)
 	if err != nil {
 		log.Printf("plaid sync: source=manual accounts=failed error=%s", syncErrorKind(err))
 		return err

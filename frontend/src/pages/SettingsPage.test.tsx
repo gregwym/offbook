@@ -159,12 +159,12 @@ describe('SettingsPage smoke', () => {
 
     renderPage(<SettingsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Mixed Institution' }))
-    expect(screen.queryByRole('button', { name: /reauthorize healthy bank/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reauthorize Healthy Bank' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sync Healthy Bank' })).toBeInTheDocument()
     await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
     expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item' })
     act(() => plaid.onSuccess?.())
-    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item' }, '']))
+    await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item' }, '?reauthorized=true']))
   })
 
   // #366: the AI categorization opt-in persists via PATCH /me/settings, same

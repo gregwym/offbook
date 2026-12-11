@@ -32,8 +32,9 @@ export async function exchangePublicToken(publicToken: string): Promise<Exchange
   return res.data.data
 }
 
-export async function syncItem(itemID: string): Promise<void> {
-  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`)
+export async function syncItem(itemID: string, mode: 'sync' | 'reauthorized' = 'sync'): Promise<void> {
+  const suffix = mode === 'reauthorized' ? '?reauthorized=true' : ''
+  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync${suffix}`)
 }
 
 export async function listItems(): Promise<{ items: PlaidItem[]; total: number }> {

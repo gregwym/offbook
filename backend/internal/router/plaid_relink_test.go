@@ -29,16 +29,18 @@ func TestPlaidRelinkPreservesTheLedger(t *testing.T) {
 		mixed        bool
 		knownIDs     bool
 		emptyHistory bool
+		resume       bool
 	}{
-		{"known_identity", false, true, false},
-		{"empty_bank_history", false, true, true},
-		{"changed_ids", true, false, false},
+		{"known_identity", false, true, false, false},
+		{"empty_bank_history", false, true, true, false},
+		{"changed_ids", true, false, false, false},
+		{"reauthorize_original_while_replacement_is_pending", true, false, false, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory) })
+		t.Run(tc.name, func(t *testing.T) { testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory, tc.resume) })
 	}
 }
 
-func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
+func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume bool) {
 	t.Helper()
 	g := openTestDB(t)
 	const password = "synthetic-only-password"
@@ -61,6 +63,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking, rotateCard atomic.Bool
 	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
 	var reportPreauthorization, revokePreauthorization atomic.Bool
+	var sendOriginalIncrement atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -169,6 +172,12 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 			}
 			removed := []any{}
 			next := request.AccessToken + "-cursor"
+			if request.AccessToken == oldItem && sendOriginalIncrement.Load() {
+				if request.Cursor != oldItem+"-cursor" {
+					t.Errorf("reauthorizing the original item lost its cursor: %q", request.Cursor)
+				}
+				rows = append(rows, transaction("-checking", "-resumed-charge", "Original connection resumed", 1, 13))
+			}
 			if reportPreauthorization.Load() {
 				pending := transaction("-checking", "-preauth", "Fixture Gas Preauthorization", 4, 40)
 				pending["pending"] = true
@@ -432,6 +441,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 		request("POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, other.Email, password), 200)
 		request("GET", "/plaid/items/new-item/relink", "", 404)
 		request("POST", "/plaid/items/new-item/relink", `{"kind":"account","review_id":1,"new":true}`, 404)
+		request("POST", "/plaid/items/old-item/sync?reauthorized=true", "", 404)
 		session = originalSession
 		original := append([]model.Account(nil), acc.Data...)
 		var accountMatches, recordedMatches int
@@ -493,6 +503,48 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 				if rows := systemRows(); rows != originalRows {
 					t.Fatalf("pending holdings changed the count of system entries from %d to %d", originalRows, rows)
 				}
+				if resume {
+					for _, a := range acc.Data {
+						if a.PlaidItemID == nil || *a.PlaidItemID != newItem {
+							t.Fatal("the pending replacement must have attached to the ledger accounts")
+						}
+					}
+					request("POST", "/plaid/items/old-item/sync", "", 204)
+					check("ordinary sync leaves the pending replacement attached", 2, 2, 1, "3635")
+					for _, a := range acc.Data {
+						if a.PlaidItemID == nil || *a.PlaidItemID != newItem {
+							t.Fatal("ordinary sync must not reclaim the account bindings")
+						}
+					}
+					request("POST", "/plaid/link/token", `{"plaid_item_id":"old-item"}`, 200)
+					if updateItem != oldItem {
+						t.Fatal("recovery must reauthorize the original upstream Item")
+					}
+					rotateOldChecking.Store(true)
+					sendOriginalIncrement.Store(true)
+					for range 2 {
+						request("POST", "/plaid/items/old-item/sync?reauthorized=true", "", 204)
+					}
+					sendOriginalIncrement.Store(false)
+					check("resume the original connection", 2, 2, 1, "3635")
+					for _, a := range acc.Data {
+						if a.PlaidItemID == nil || *a.PlaidItemID != oldItem {
+							t.Fatal("reauthorization did not restore the original account bindings")
+						}
+					}
+					read("Original+connection+resumed")
+					if tx.Total != 1 {
+						t.Fatalf("expected the original incremental transaction once, got %d", tx.Total)
+					}
+					request("POST", "/plaid/items/new-item/sync", "", 204)
+					request("DELETE", "/plaid/items/new-item", "", 204)
+					check("disconnect the pending replacement", 2, 2, 1, "3635")
+					var saved model.Transaction
+					if err := g.First(&saved, markedID).Error; err != nil || saved.Notes == nil || *saved.Notes != "keep this" || saved.CategoryID == nil || *saved.CategoryID != categoryID {
+						t.Fatalf("reauthorization did not preserve the original ledger edit: %v", err)
+					}
+					return
+				}
 			}
 		}
 		if accountMatches != 3 || recordedMatches != 7 {
@@ -514,6 +566,13 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 	finalNet := "3635"
 	if !knownIDs {
 		finalNet = "3645"
+	}
+	request("POST", "/plaid/items/old-item/sync?reauthorized=true", "", 204)
+	check("reauthorization leaves a fully synced replacement attached", 2, 2, 1, finalNet)
+	for _, a := range acc.Data {
+		if a.PlaidItemID == nil || *a.PlaidItemID != newItem {
+			t.Fatal("reauthorization must not replace a connection that already imported history")
+		}
 	}
 	sendRetiredChange.Store(true)
 	request("POST", "/plaid/items/old-item/sync-accounts", "", 200)

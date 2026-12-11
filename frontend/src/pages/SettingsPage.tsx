@@ -935,7 +935,7 @@ function LinkedInstitutionsSection() {
     setReconnectToken(null)
     if (!reconnectItemID) return
     setSyncing(reconnectItemID)
-    syncItem(reconnectItemID)
+    syncItem(reconnectItemID, 'reauthorized')
       .then(() => refresh())
       .catch((e: unknown) => {
         if (needsPlaidRelinkReview(e)) return refresh()
@@ -1018,6 +1018,9 @@ function LinkedInstitutionsSection() {
           const reauthorizationData = it.reauthorize_for?.map((product) =>
             product === 'transactions' ? 'account transactions' : 'investment activity').join(' and ')
           const label = it.institution_name ?? it.plaid_item_id
+          const duplicate = items.some((other) => other.id !== it.id && (other.institution_name ?? other.plaid_item_id) === label)
+          const connectionDate = duplicate ? new Date(it.created_at).toLocaleString() : null
+          const connectionLabel = connectionDate ? `${label}, connected ${connectionDate}` : label
           return (
             <div key={it.id} className={needsReconnect ? 'bg-amber-50/50' : undefined}>
               {/* Wraps on narrow screens so the actions drop below the name
@@ -1043,6 +1046,7 @@ function LinkedInstitutionsSection() {
                       )}
                     </div>
                     <div className="mt-0.5 text-xs text-gray-500">
+                      {connectionDate && `Connected ${connectionDate} · `}
                       {statusSummary(it)}
                       {/* A reauth row's error is the raw Plaid code
                           (ITEM_LOGIN_REQUIRED: …) — the summary already says
@@ -1077,28 +1081,26 @@ function LinkedInstitutionsSection() {
                       {syncing === it.plaid_item_id ? 'Syncing…' : 'Sync'}
                     </button>
                   )}
-                  {(needsReconnect || reauthorizationData) && (
-                    <button
-                      type="button"
-                      onClick={() => void onReconnect(it)}
-                      disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
-                      className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
-                        needsReconnect
-                          ? 'bg-amber-600 text-white hover:bg-amber-700'
-                          : 'border border-gray-300 text-gray-700 hover:bg-gray-50'
-                      }`}
-                      aria-label={`Reauthorize ${label}`}
-                    >
-                      {needsReconnect && <AlertTriangle size={14} aria-hidden="true" />}
-                      {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onReconnect(it)}
+                    disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
+                    className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
+                      needsReconnect
+                        ? 'bg-amber-600 text-white hover:bg-amber-700'
+                        : 'border border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                    aria-label={`Reauthorize ${connectionLabel}`}
+                  >
+                    {needsReconnect && <AlertTriangle size={14} aria-hidden="true" />}
+                    {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => onDisconnect(it)}
                     disabled={disconnecting === it.plaid_item_id || syncing === it.plaid_item_id}
                     className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 md:min-h-0"
-                    aria-label={`Disconnect ${label}`}
+                    aria-label={`Disconnect ${connectionLabel}`}
                   >
                     <Trash2 size={14} />
                     {disconnecting === it.plaid_item_id ? 'Disconnecting…' : 'Disconnect'}

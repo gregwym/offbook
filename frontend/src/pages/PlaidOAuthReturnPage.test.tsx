@@ -127,7 +127,7 @@ describe('PlaidOAuthReturnPage', () => {
     renderReturn()
 
     expect(await screen.findByText('Settings landing')).toBeInTheDocument()
-    expect(calls).toEqual([''])
+    expect(calls).toEqual(['?reauthorized=true'])
     expect(loadPendingLink()).toBeNull()
   })
 

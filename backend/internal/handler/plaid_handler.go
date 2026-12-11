@@ -155,7 +155,11 @@ func (h *PlaidHandler) ExchangePublicToken(c *gin.Context) {
 
 func (h *PlaidHandler) SyncItem(c *gin.Context) {
 	userID := auth.MustUserID(c.Request.Context())
-	if err := h.svc.SyncItem(c.Request.Context(), userID, c.Param("item_id")); err != nil {
+	sync := h.svc.SyncItem
+	if c.Query("reauthorized") == "true" {
+		sync = h.svc.SyncReauthorizedItem
+	}
+	if err := sync(c.Request.Context(), userID, c.Param("item_id")); err != nil {
 		h.writeError(c, err)
 		return
 	}
