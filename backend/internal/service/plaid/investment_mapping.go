@@ -44,8 +44,7 @@ type InvestmentPlan struct {
 
 // MapInvestmentTransaction translates one Plaid investment-transaction
 // row into an InvestmentPlan. The mapper is pure: no DB, no I/O. The
-// asset id for the security leg is resolved by the caller via
-// assetRepo.EnsureBySymbolKind ahead of time — passed as securityAssetID.
+// caller resolves the security leg's asset ID and passes it as securityAssetID.
 // For non-security legs (cash, fee, dividend without security_id),
 // securityAssetID may be 0.
 //
@@ -158,18 +157,20 @@ func MapInvestmentTransaction(
 // asset kind enum (model.AssetKind*). Falls back to "other" for values
 // we don't recognize — keeps the asset row writable without erroring.
 func SecurityKind(plaidType string, isCashEquivalent bool) string {
+	kind := strings.ToLower(strings.TrimSpace(plaidType))
+	if kind == "cryptocurrency" {
+		return model.AssetKindCrypto
+	}
 	if isCashEquivalent {
 		return model.AssetKindFiat
 	}
-	switch strings.ToLower(strings.TrimSpace(plaidType)) {
+	switch kind {
 	case "equity":
 		return model.AssetKindEquity
 	case "mutual fund", "etf":
 		return model.AssetKindFund
 	case "fixed income":
 		return model.AssetKindBond
-	case "cryptocurrency":
-		return model.AssetKindCrypto
 	case "cash":
 		return model.AssetKindFiat
 	default:
