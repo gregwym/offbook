@@ -197,7 +197,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	).WithHouseholdAccess(newAIHouseholdAccess(memberRepo, aggregator))
 	aiHandler := handler.NewAIHandler(aiSvc, memberRepo)
 
-	readKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), memberRepo, cfg.SessionSecret)
+	readKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
 	v1 := r.Group("/api/v1")
 	{
 		// Open routes — no session required.

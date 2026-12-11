@@ -2,6 +2,7 @@ package household_test
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"gorm.io/gorm"
@@ -79,4 +81,48 @@ func TestMCPKeySettings_SessionAndBook(t *testing.T) {
 	}
 	change(http.MethodDelete, "", http.StatusNoContent)
 	change(http.MethodGet, "", http.StatusOK)
+}
+
+func TestMCPKeysAfterHouseholdDissolves(t *testing.T) {
+	ctx := t.Context()
+	households, _, db := newSvc(t)
+	owner := seedUser(t, db, "dissolve-owner")
+	member := seedUser(t, db, "dissolve-member")
+	book := seedHouseholdRow(t, db, owner, "Closing household", 30)
+	addMember(t, db, book.ID, owner, model.RoleOwner, nil)
+	addMember(t, db, book.ID, member, model.RoleContributor, nil)
+
+	cfg := config.Config{SessionSecret: testSecret, FrontendURL: "http://localhost"}
+	engine := router.New(cfg, db)
+	ownerSettings := readKeySession(t, db, engine, testSecret, owner)
+	memberSettings := readKeySession(t, db, engine, testSecret, member)
+	householdKey := ownerSettings(http.MethodPut, model.ScopeHousehold, http.StatusOK)
+	personalKey := memberSettings(http.MethodPut, model.ScopePersonal, http.StatusOK)
+	keys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret)
+	grant, err := keys.Authenticate(ctx, householdKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := households.Dissolve(ctx, owner, book.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	ownerSettings(http.MethodGet, "", http.StatusOK)
+	ownerSettings(http.MethodPut, model.ScopeHousehold, http.StatusForbidden)
+	if _, err := keys.Authenticate(ctx, householdKey); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("authentication after dissolution: %v", err)
+	}
+	if err := keys.CheckReadBook(ctx, owner, book.ID, grant.KeyHash); !errors.Is(err, auth.ErrInvalidCredentials) {
+		t.Fatalf("previous grant after dissolution: %v", err)
+	}
+
+	memberSettings(http.MethodPut, model.ScopeHousehold, http.StatusForbidden)
+	memberSettings(http.MethodGet, model.ScopePersonal, http.StatusOK)
+	personalGrant, err := keys.Authenticate(ctx, personalKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := keys.CheckReadBook(ctx, member, 0, personalGrant.KeyHash); err != nil {
+		t.Fatalf("personal book after dissolution: %v", err)
+	}
 }

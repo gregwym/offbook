@@ -25,7 +25,7 @@ func TestMCPReadKeyBindsBookAndRevokes(t *testing.T) {
 	users := repository.NewUserRepository(g)
 	households := repository.NewHouseholdRepository(g)
 	members := repository.NewHouseholdMemberRepository(g)
-	keys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(g), members, "integration-test-secret")
+	keys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(g), "integration-test-secret")
 	memberUser := &model.User{Email: fmt.Sprintf("mcp-%d@example.invalid", time.Now().UnixNano()), PasswordHash: "x"}
 	if err := users.Create(ctx, memberUser); err != nil {
 		t.Fatal(err)

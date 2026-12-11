@@ -21,10 +21,22 @@ func NewMCPKeyRepository(db *gorm.DB) *MCPKeyRepository {
 	return &MCPKeyRepository{db: db}
 }
 
-func (r *MCPKeyRepository) Set(ctx context.Context, userID int64, hash *string, householdID *int64) error {
-	result := r.db.WithContext(ctx).Model(&model.User{}).
-		Where("id = ?", userID).
-		UpdateColumns(map[string]any{"mcp_key_hash": hash, "mcp_household_id": householdID})
+// eligibleHousehold selects the live household of the user in the outer query.
+func (r *MCPKeyRepository) eligibleHousehold() *gorm.DB {
+	return r.db.Model(&model.Household{}).Select("households.id").
+		Joins("JOIN household_members m ON m.household_id = households.id").
+		Where("m.user_id = users.id AND m.left_at IS NULL AND m.purged_at IS NULL")
+}
+
+func (r *MCPKeyRepository) Set(ctx context.Context, userID int64, hash *string, household bool) error {
+	user := r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID)
+	values := map[string]any{"mcp_key_hash": hash, "mcp_household_id": nil}
+	if household {
+		eligible := r.eligibleHousehold()
+		user = user.Where("EXISTS (?)", eligible)
+		values["mcp_household_id"] = gorm.Expr("(?)", eligible)
+	}
+	result := user.UpdateColumns(values)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -47,6 +59,7 @@ func (r *MCPKeyRepository) find(ctx context.Context, condition string, arg any) 
 	err := r.db.WithContext(ctx).Model(&model.User{}).
 		Select("id AS user_id, mcp_key_hash AS key_hash, mcp_household_id AS household_id").
 		Where("mcp_key_hash IS NOT NULL").Where(condition, arg).
+		Where("mcp_household_id IS NULL OR mcp_household_id IN (?)", r.eligibleHousehold()).
 		Take(&grant).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = ErrNotFound

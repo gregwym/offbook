@@ -14,17 +14,16 @@ var ErrMCPHouseholdUnavailable = errors.New("an active household membership is r
 const mcpKeyPrefix = "offbook_read_"
 
 type MCPKeyService struct {
-	keys    *repository.MCPKeyRepository
-	members repository.HouseholdMemberRepository
-	secret  string
+	keys   *repository.MCPKeyRepository
+	secret string
 }
 
-func NewMCPKeyService(keys *repository.MCPKeyRepository, members repository.HouseholdMemberRepository, secret string) *MCPKeyService {
-	return &MCPKeyService{keys: keys, members: members, secret: secret}
+func NewMCPKeyService(keys *repository.MCPKeyRepository, secret string) *MCPKeyService {
+	return &MCPKeyService{keys: keys, secret: secret}
 }
 
 // Status returns the book selected for the current key. An empty scope means
-// the user has no key.
+// the user has no usable key.
 func (s *MCPKeyService) Status(ctx context.Context, userID int64) (string, error) {
 	grant, err := s.keys.ActiveFor(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {
@@ -40,22 +39,7 @@ func (s *MCPKeyService) Status(ctx context.Context, userID int64) (string, error
 }
 
 func (s *MCPKeyService) Issue(ctx context.Context, userID int64, scope string) (string, error) {
-	var householdID *int64
-	switch scope {
-	case model.ScopePersonal:
-	case model.ScopeHousehold:
-		m, err := s.members.GetMembershipForUser(ctx, userID)
-		if errors.Is(err, repository.ErrNotFound) {
-			return "", ErrMCPHouseholdUnavailable
-		}
-		if err != nil {
-			return "", err
-		}
-		if m.LeftAt != nil {
-			return "", ErrMCPHouseholdUnavailable
-		}
-		householdID = &m.HouseholdID
-	default:
+	if scope != model.ScopePersonal && scope != model.ScopeHousehold {
 		return "", ErrInvalidScope
 	}
 
@@ -65,14 +49,17 @@ func (s *MCPKeyService) Issue(ctx context.Context, userID int64, scope string) (
 	}
 	token := mcpKeyPrefix + raw
 	hash := HashToken(token, s.secret)
-	if err := s.keys.Set(ctx, userID, &hash, householdID); err != nil {
+	if err := s.keys.Set(ctx, userID, &hash, scope == model.ScopeHousehold); err != nil {
+		if scope == model.ScopeHousehold && errors.Is(err, repository.ErrNotFound) {
+			return "", ErrMCPHouseholdUnavailable
+		}
 		return "", err
 	}
 	return token, nil
 }
 
 func (s *MCPKeyService) Revoke(ctx context.Context, userID int64) error {
-	return s.keys.Set(ctx, userID, nil, nil)
+	return s.keys.Set(ctx, userID, nil, false)
 }
 
 func (s *MCPKeyService) Authenticate(ctx context.Context, token string) (repository.MCPReadGrant, error) {
@@ -83,13 +70,7 @@ func (s *MCPKeyService) Authenticate(ctx context.Context, token string) (reposit
 	if errors.Is(err, repository.ErrNotFound) {
 		return repository.MCPReadGrant{}, ErrInvalidCredentials
 	}
-	if err != nil {
-		return repository.MCPReadGrant{}, err
-	}
-	if err := s.checkMembership(ctx, grant); err != nil {
-		return repository.MCPReadGrant{}, err
-	}
-	return grant, nil
+	return grant, err
 }
 
 // CheckReadBook rechecks eligibility immediately before reading a report.
@@ -108,16 +89,5 @@ func (s *MCPKeyService) CheckReadBook(ctx context.Context, userID, householdID i
 	if activeHousehold != householdID || grant.KeyHash != keyHash {
 		return ErrInvalidCredentials
 	}
-	return s.checkMembership(ctx, grant)
-}
-
-func (s *MCPKeyService) checkMembership(ctx context.Context, grant repository.MCPReadGrant) error {
-	if grant.HouseholdID == nil {
-		return nil
-	}
-	_, err := s.members.GetActive(ctx, *grant.HouseholdID, grant.UserID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return ErrInvalidCredentials
-	}
-	return err
+	return nil
 }
