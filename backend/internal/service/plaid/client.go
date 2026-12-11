@@ -25,6 +25,7 @@ import (
 // land here as new milestones come online (accounts, transactions sync).
 type Client interface {
 	SearchInstitutions(ctx context.Context, query string) ([]Institution, error)
+	FetchInstitutionName(ctx context.Context, institutionID string) (string, error)
 
 	// CreateLinkToken returns a short-lived link_token for the frontend to
 	// hand to Plaid Link. userID is opaque to Plaid but Plaid requires *some*
@@ -338,14 +339,23 @@ func institutionProducts(supported []plaid.Products) []LinkProduct {
 	return products
 }
 
+func (c *SDKClient) getInstitution(ctx context.Context, institutionID string) (plaid.Institution, error) {
+	req := plaid.NewInstitutionsGetByIdRequest(institutionID, c.countryCode)
+	result, _, err := c.api.PlaidApi.InstitutionsGetById(ctx).InstitutionsGetByIdRequest(*req).Execute()
+	return result.GetInstitution(), err
+}
+
+func (c *SDKClient) FetchInstitutionName(ctx context.Context, institutionID string) (string, error) {
+	institution, err := c.getInstitution(ctx, institutionID)
+	return institution.GetName(), err
+}
+
 func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, institutionID string) (LinkToken, error) {
-	get := plaid.NewInstitutionsGetByIdRequest(institutionID, c.countryCode)
-	result, _, err := c.api.PlaidApi.InstitutionsGetById(ctx).InstitutionsGetByIdRequest(*get).Execute()
+	institution, err := c.getInstitution(ctx, institutionID)
 	if err != nil {
 		details, _ := plaid.ToPlaidError(err)
 		return LinkToken{}, safePlaidDiagnostic("Plaid couldn’t look up the selected institution. Try again.", details)
 	}
-	institution := result.GetInstitution()
 	supported := institution.GetProducts()
 	hasTransactions := slices.Contains(supported, plaid.PRODUCTS_TRANSACTIONS)
 	hasInvestments := slices.Contains(supported, plaid.PRODUCTS_INVESTMENTS)

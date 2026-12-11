@@ -105,6 +105,9 @@ func (r *fakeRepo) GetByPlaidItemID(_ context.Context, userID int64, plaidItemID
 	return nil, repository.ErrNotFound
 }
 func (r *fakeRepo) ListByUser(context.Context, int64) ([]model.PlaidItem, error) { return nil, nil }
+func (r *fakeRepo) FillInstitution(context.Context, int64, int64, *string, *string) error {
+	return nil
+}
 func (r *fakeRepo) UpdateStatus(context.Context, int64, int64, string, *string) error {
 	return nil
 }

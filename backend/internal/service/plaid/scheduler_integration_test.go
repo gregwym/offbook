@@ -425,6 +425,9 @@ func (f *schedulerFakeClient) CreateUpdateLinkToken(context.Context, int64, stri
 func (f *schedulerFakeClient) ExchangePublicToken(context.Context, string) (plaidsvc.Item, error) {
 	return plaidsvc.Item{}, fmt.Errorf("not used in test")
 }
+func (f *schedulerFakeClient) FetchInstitutionName(context.Context, string) (string, error) {
+	return "", nil
+}
 func (f *schedulerFakeClient) FetchAccounts(_ context.Context, accessToken string) (plaidsvc.AccountsResult, error) {
 	res, ok := f.accounts[accessToken]
 	if !ok {
