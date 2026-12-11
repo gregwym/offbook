@@ -683,7 +683,7 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 // The live Plaid transaction key is user-scoped. Keep other Plaid writes
 // from claiming a posted ID between the pending-row check and its update.
 func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
-	return tx.WithContext(ctx).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
+	return tx.WithContext(logging.WithPrivateLogs(ctx)).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
 }
 
 func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, diagnostic *transactionSyncLog) (result SyncTransactionsResult, retErr error) {

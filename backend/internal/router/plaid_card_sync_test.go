@@ -2,6 +2,7 @@ package router_test
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -14,6 +15,8 @@ import (
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
@@ -27,7 +30,13 @@ import (
 )
 
 func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
-	g := openTestDB(t)
+	var sqlLogs bytes.Buffer
+	g := func() *gorm.DB {
+		oldLogger := gormlogger.Default
+		defer func() { gormlogger.Default = oldLogger }()
+		gormlogger.Default = gormlogger.New(log.New(&sqlLogs, "", 0), gormlogger.Config{LogLevel: gormlogger.Error})
+		return openTestDB(t)
+	}()
 	const private = "PRIVATE_CARD_FIXTURE"
 	var logs bytes.Buffer
 	oldGinWriter, oldLogWriter := gin.DefaultWriter, log.Writer()
@@ -276,6 +285,65 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 					t.Errorf("sync logs contain synthetic private data (%q)", secret)
 				}
 			}
+			if tc.row == "unmapped" {
+				sqlLogs.Reset()
+				cancelRetryWhilePlaidLedgerIsLocked(t, g, engine, session, user.ID)
+				if strings.Contains(sqlLogs.String(), "plaid-ledger:") {
+					t.Error("canceled retry logged the private lock query")
+				}
+			}
 		})
+	}
+}
+
+func cancelRetryWhilePlaidLedgerIsLocked(t *testing.T, g *gorm.DB, handler http.Handler, session *http.Cookie, userID int64) {
+	t.Helper()
+	var failure model.PlaidSyncError
+	if err := g.Where("user_id = ? AND resolved_at IS NULL", userID).First(&failure).Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	holder := g.WithContext(t.Context()).Begin()
+	defer holder.Rollback()
+	var pid int
+	if err := holder.Raw("SELECT pg_backend_pid()").Scan(&pid).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := holder.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error; err != nil {
+		t.Fatal(err)
+	}
+	path := fmt.Sprintf("/api/v1/plaid/errors/%d/retry", failure.ID)
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, path, nil)
+	req.AddCookie(session)
+	response := httptest.NewRecorder()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		handler.ServeHTTP(response, req)
+	}()
+	defer func() { cancel(); <-done }()
+	for {
+		var waiting bool
+		err := g.WithContext(ctx).Raw(`SELECT EXISTS (
+			SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted AND ? = ANY(pg_blocking_pids(pid))
+		)`, pid).Scan(&waiting).Error
+		if err != nil {
+			t.Fatalf("retry did not wait for the Plaid ledger lock: %v", err)
+		}
+		if waiting {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	cancel()
+	<-done
+	if response.Code != http.StatusBadGateway {
+		t.Errorf("canceled retry status = %d, want %d", response.Code, http.StatusBadGateway)
+	}
+	var unresolved int64
+	err := g.Model(&model.PlaidSyncError{}).Where("id = ? AND resolved_at IS NULL", failure.ID).Count(&unresolved).Error
+	if err != nil || unresolved != 1 {
+		t.Fatalf("canceled retry left %d unresolved failures, err=%v", unresolved, err)
 	}
 }
