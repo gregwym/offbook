@@ -186,7 +186,7 @@ export function AccountsPage() {
         </p>
       )}
 
-      <div className="mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <div className="table-scroll mt-4 rounded-lg border border-gray-200 bg-white">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
             <tr>
@@ -237,7 +237,7 @@ export function AccountsPage() {
             </tr>
             {g.accounts.map((a) => (
               <tr key={a.id} className="hover:bg-gray-50">
-                <td className="px-4 py-2 align-top font-medium text-gray-900">
+                <td className="px-4 py-2 align-top font-medium text-gray-900 max-md:wrap-anywhere">
                   {/* The name opens this account's transactions (#657). */}
                   <Link
                     to={accountTransactionsHref(a.id)}
