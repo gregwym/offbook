@@ -182,7 +182,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			case "exchange negative cash reported":
 				balances["current"] = -30
 			}
-			res["accounts"] = []any{portfolio, bank, map[string]any{"account_id": exchangeID, "name": "Fictional exchange",
+			res["accounts"] = []any{portfolio, bank, emptyPortfolio, map[string]any{"account_id": exchangeID, "name": "Fictional exchange",
 				"type": "investment", "subtype": "crypto exchange", "balances": balances}}
 		}
 		if phase == "brokerage only" || phase == "no grant" {

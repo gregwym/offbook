@@ -6,10 +6,12 @@ import { useAccountsStore } from '../store/accountsStore'
 import {
   createLinkToken,
   exchangePublicToken,
+  needsPlaidRelinkReview,
   searchInstitutions,
   syncItem,
 } from '../api/plaid'
 import type { PlaidInstitution } from '../types/plaid'
+import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { ledgerFromEntry } from '../lib/liabilityEntry'
 import { LiabilityReading } from '../components/LiabilityReading'
@@ -60,6 +62,10 @@ export function AccountsAddPage() {
         setPlaidStep('done')
         navigate('/accounts')
       } catch (e) {
+        if (needsPlaidRelinkReview(e)) {
+          navigate(RECONNECT_PATH)
+          return
+        }
         setPlaidError(errMsg(e))
         setPlaidStep('idle')
       }

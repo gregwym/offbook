@@ -18,7 +18,7 @@ type historicalCashActivity struct {
 	Amount          decimal.Decimal
 }
 
-func changedPlaidTransactionIDs(added, modified []PlaidTransaction, removed []string) []string {
+func changedPlaidTransactionIDs(added, modified []PlaidTransaction, removed []RemovedPlaidTransaction) []string {
 	ids := make(map[string]struct{}, len(added)+len(modified)+len(removed))
 	for _, row := range added {
 		ids[row.PlaidTransactionID] = struct{}{}
@@ -27,8 +27,8 @@ func changedPlaidTransactionIDs(added, modified []PlaidTransaction, removed []st
 	for _, row := range modified {
 		ids[row.PlaidTransactionID] = struct{}{}
 	}
-	for _, id := range removed {
-		ids[id] = struct{}{}
+	for _, row := range removed {
+		ids[row.PlaidTransactionID] = struct{}{}
 	}
 	delete(ids, "")
 	out := make([]string, 0, len(ids))

@@ -35,6 +35,8 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.GET("/plaid/items", h.ListItems)
 	g.DELETE("/plaid/items/:item_id", h.DisconnectItem)
 	g.POST("/plaid/items/:item_id/sync", h.SyncItem)
+	g.GET("/plaid/items/:item_id/relink", h.RelinkReview)
+	g.POST("/plaid/items/:item_id/relink", h.ConfirmRelink)
 	g.POST("/plaid/items/:item_id/sync-accounts", h.SyncAccounts)
 	g.POST("/plaid/items/:item_id/sync-transactions", h.SyncTransactions)
 	g.POST("/plaid/items/:item_id/sync-investment-transactions", h.SyncInvestmentTransactions)
@@ -346,8 +348,34 @@ func (h *PlaidHandler) DisconnectItem(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (h *PlaidHandler) RelinkReview(c *gin.Context) {
+	userID := auth.MustUserID(c.Request.Context())
+	review, err := h.svc.RelinkReview(c.Request.Context(), userID, c.Param("item_id"))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": review})
+}
+
+func (h *PlaidHandler) ConfirmRelink(c *gin.Context) {
+	var input plaidsvc.RelinkSelection
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid match", "code": "INVALID_REQUEST"})
+		return
+	}
+	userID := auth.MustUserID(c.Request.Context())
+	if err := h.svc.ConfirmRelink(c.Request.Context(), userID, c.Param("item_id"), input); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, plaidsvc.ErrRelinkReview), errors.Is(err, plaidsvc.ErrRelinkSelection):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_RELINK_REVIEW"})
 	case errors.Is(err, plaidsvc.ErrNotConfigured):
 		c.JSON(http.StatusServiceUnavailable, gin.H{
 			"error": err.Error(),

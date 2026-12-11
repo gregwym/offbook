@@ -1,0 +1,585 @@
+package router_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/crypto"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/auth"
+	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/shopspring/decimal"
+)
+
+func TestPlaidRelinkPreservesTheLedger(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		mixed        bool
+		knownIDs     bool
+		emptyHistory bool
+	}{
+		{"known_identity", false, true, false},
+		{"empty_bank_history", false, true, true},
+		{"changed_ids", true, false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory) })
+	}
+}
+
+func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
+	t.Helper()
+	g := openTestDB(t)
+	const password = "synthetic-only-password"
+	hash, err := auth.HashPassword(password)
+	if err != nil {
+		t.Fatal(err)
+	}
+	user := model.User{Email: fmt.Sprintf("plaid-relink-%d@example.test", time.Now().UnixNano()), PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
+	if err := g.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := g.Where("user_id = ?", user.ID).Delete(&model.PlaidItem{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
+
+	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
+	oldItem, newItem := "old-item"+suffix, "new-item"+suffix
+	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking, rotateCard atomic.Bool
+	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
+	var reportPreauthorization, revokePreauthorization atomic.Bool
+	var newRequestDays int
+	var updateItem string
+	today := time.Now().UTC()
+	fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		var request struct {
+			AccessToken  string `json:"access_token"`
+			PublicToken  string `json:"public_token"`
+			Cursor       string `json:"cursor"`
+			Transactions struct {
+				DaysRequested int `json:"days_requested"`
+			} `json:"transactions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+			t.Error(err)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		item := map[string]any{"item_id": request.AccessToken, "institution_id": "ins_fixture", "institution_name": "Fixture Bank", "products": []string{"transactions"}}
+		response := map[string]any{"request_id": "fixture-request"}
+		providerAccount := func(s string) string {
+			if s == "-checking" && request.AccessToken == oldItem && rotateOldChecking.Load() {
+				return oldItem + "-rotated-checking"
+			}
+			if s == "-checking" && request.AccessToken == newItem && rotateNewChecking.Load() {
+				return newItem + "-rotated-checking"
+			}
+			if s == "-card" && rotateCard.Load() {
+				return oldItem + "-rotated-card"
+			}
+			if knownIDs && s != "-checking" {
+				return oldItem + s
+			}
+			return request.AccessToken + s
+		}
+		providerTransaction := func(s string) string {
+			if knownIDs {
+				return oldItem + s
+			}
+			return request.AccessToken + s
+		}
+		portfolios := []struct {
+			suffix, name, subtype, security, symbol, kind string
+			quantity                                      int
+		}{
+			{"-investment", "Fixture Brokerage", "brokerage", "fixture-equity", "FTEQ", "equity", 10},
+			{"-crypto", "Fixture Exchange", "crypto exchange", "fixture-coin", "FTCOIN", "cryptocurrency", 5},
+		}
+		var securities, portfolioAccounts, holdings, trades []any
+		if mixed {
+			item["products"] = []string{"transactions", "investments"}
+			for _, portfolio := range portfolios {
+				accountID := providerAccount(portfolio.suffix)
+				quantity := portfolio.quantity
+				if request.AccessToken == newItem && portfolio.suffix == "-investment" && changedHoldings.Load() {
+					quantity = 1
+				}
+				portfolioAccounts = append(portfolioAccounts, map[string]any{"account_id": accountID, "name": portfolio.name, "type": "investment", "subtype": portfolio.subtype, "balances": map[string]any{"current": quantity * 10, "iso_currency_code": "USD"}})
+				securities = append(securities, map[string]any{"security_id": portfolio.security, "name": portfolio.name, "type": portfolio.kind, "ticker_symbol": portfolio.symbol, "iso_currency_code": "USD", "close_price": 10})
+				holdings = append(holdings, map[string]any{"account_id": accountID, "security_id": portfolio.security, "quantity": quantity, "institution_price": 10, "institution_value": quantity * 10, "iso_currency_code": "USD"})
+				trades = append(trades, map[string]any{"account_id": accountID, "security_id": portfolio.security, "investment_transaction_id": providerTransaction(portfolio.suffix + "-purchase"), "name": "Fixture trade " + portfolio.name, "type": "buy", "subtype": "buy", "price": 10, "quantity": portfolio.quantity, "amount": portfolio.quantity * 10, "fees": 0, "iso_currency_code": "USD", "date": today.AddDate(0, 0, -7).Format(time.DateOnly)})
+			}
+		}
+		switch r.URL.Path {
+		case "/item/public_token/exchange":
+			response["access_token"], response["item_id"] = request.PublicToken, request.PublicToken
+		case "/item/get":
+			response["item"] = item
+		case "/institutions/get_by_id":
+			response["institution"] = map[string]any{"institution_id": "ins_fixture", "name": "Fixture Bank", "products": []string{"transactions"}}
+		case "/accounts/get":
+			account := func(suffix, name, mask, kind, subtype string, value int) map[string]any {
+				return map[string]any{"account_id": providerAccount(suffix), "name": name, "mask": mask, "type": kind, "subtype": subtype, "balances": map[string]any{"current": value, "iso_currency_code": "USD"}}
+			}
+			balance := 4095
+			if request.AccessToken == newItem && changedBalance.Load() {
+				balance = 4105
+			}
+			checking := account("-checking", "Fixture Checking", "0200", "depository", "checking", balance)
+			checking["persistent_account_id"] = "fixture-stable-checking"
+			response["item"] = item
+			response["accounts"] = append([]any{checking, account("-card", "Fixture Card", "0300", "credit", "credit card", 460)}, portfolioAccounts...)
+		case "/investments/holdings/get":
+			response["item"], response["accounts"], response["holdings"], response["securities"] = item, portfolioAccounts, holdings, securities
+		case "/investments/transactions/get":
+			response["item"], response["accounts"], response["securities"], response["investment_transactions"], response["total_investment_transactions"] = item, portfolioAccounts, securities, trades, len(trades)
+		case "/link/token/create":
+			if request.AccessToken == "" {
+				newRequestDays = request.Transactions.DaysRequested
+			} else {
+				updateItem = request.AccessToken
+			}
+			response["link_token"], response["expiration"] = "fixture-link", today.Add(time.Hour).Format(time.RFC3339)
+		case "/transactions/sync":
+			transaction := func(account, id, name string, age, value int) map[string]any {
+				return map[string]any{"account_id": providerAccount(account), "transaction_id": providerTransaction(id), "name": name, "merchant_name": name, "date": today.AddDate(0, 0, -age).Format(time.DateOnly), "amount": value, "iso_currency_code": "USD", "pending": false}
+			}
+			rows := []any{}
+			if request.Cursor == "" {
+				rows = append(rows, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5),
+					transaction("-checking", "-coffee-2", "Fixture Cafe", 20, 5),
+					transaction("-card", "-card-charge", "Fixture Card Purchase", 18, 15))
+				if request.AccessToken == newItem {
+					rows = append(rows, transaction("-checking", "-historical", "Fixture Older Purchase", 240, 25), transaction("-checking", "-new-charge", "Fixture New Purchase", 1, 4))
+				}
+			}
+			removed := []any{}
+			next := request.AccessToken + "-cursor"
+			if reportPreauthorization.Load() {
+				pending := transaction("-checking", "-preauth", "Fixture Gas Preauthorization", 4, 40)
+				pending["pending"] = true
+				rows = append(rows, pending)
+			}
+			if request.AccessToken == oldItem && revokePreauthorization.Load() {
+				removed = append(removed, map[string]any{"transaction_id": providerTransaction("-preauth"), "account_id": providerAccount("-checking")})
+			}
+			if request.AccessToken == oldItem && removeOldChecking.Load() {
+				removed = append(removed, map[string]any{"transaction_id": oldItem + "-coffee-1", "account_id": oldItem + "-checking"})
+			}
+			if request.AccessToken == newItem && removeCurrentChecking.Load() {
+				removed = append(removed, map[string]any{"transaction_id": providerTransaction("-late-charge"), "account_id": providerAccount("-checking")})
+			}
+			if request.AccessToken == newItem && emptyBankHistory.Load() {
+				rows = nil
+			}
+			if request.AccessToken == oldItem && sendRetiredChange.Load() {
+				rows = append(rows, transaction("-checking", "-retired-charge", "Retired charge", 0, 100))
+				removed = append(removed, map[string]any{"transaction_id": oldItem + "-coffee-1", "account_id": providerAccount("-checking")})
+			}
+			if request.AccessToken == newItem && request.Cursor == next && sendLate.Load() {
+				rows = append(rows, transaction("-checking", "-late-charge", "Later purchase", 0, 10))
+				next += "-next"
+			}
+			if request.AccessToken == newItem && strings.HasSuffix(request.Cursor, "-next") {
+				next = request.Cursor
+			}
+			modified := []any{}
+			if request.AccessToken == newItem && rotateNewChecking.Load() {
+				modified = append(modified, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5))
+			}
+			response["added"], response["modified"], response["removed"] = rows, modified, removed
+			response["next_cursor"], response["has_more"], response["transactions_update_status"] = next, false, "HISTORICAL_UPDATE_COMPLETE"
+		default:
+			t.Errorf("unexpected provider route %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+		if err := json.NewEncoder(w).Encode(response); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer fixture.Close()
+	gin.SetMode(gin.TestMode)
+	engine := router.New(config.Config{SessionSecret: "synthetic-only-session-secret", PlaidClientID: "fixture-id", PlaidSecret: "fixture-secret", PlaidEnv: fixture.URL, PlaidTokenKey: make([]byte, 32)}, g)
+	var session *http.Cookie
+	request := func(method, path, body string, want int) []byte {
+		t.Helper()
+		for original, rendered := range map[string]string{"old-item": oldItem, "new-item": newItem} {
+			path = strings.ReplaceAll(path, original, rendered)
+			body = strings.ReplaceAll(body, original, rendered)
+		}
+		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if session != nil {
+			req.AddCookie(session)
+		}
+		res := httptest.NewRecorder()
+		engine.ServeHTTP(res, req)
+		if res.Code != want {
+			t.Fatalf("%s %s: got %d want %d: %s", method, path, res.Code, want, res.Body.String())
+		}
+		if path == "/auth/signin" {
+			session = res.Result().Cookies()[0]
+		}
+		return res.Body.Bytes()
+	}
+	var acc struct {
+		Data  []model.Account `json:"data"`
+		Total int             `json:"total"`
+	}
+	var tx struct {
+		Data  []model.Transaction `json:"data"`
+		Total int                 `json:"total"`
+	}
+	var worth struct {
+		Data []struct {
+			Total string `json:"total"`
+		} `json:"data"`
+	}
+	read := func(search string) {
+		t.Helper()
+		if err := json.Unmarshal(request("GET", "/transactions?search="+search, "", 200), &tx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	systemRows := func() int64 {
+		var rows int64
+		if err := g.Model(&model.Transaction{}).Where("user_id = ? AND source = 'system'", user.ID).Count(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	expectedEquity := int64(10)
+	check := func(label string, accounts, coffee, card int, net string) {
+		t.Helper()
+		if err := json.Unmarshal(request("GET", "/accounts", "", 200), &acc); err != nil {
+			t.Fatal(err)
+		}
+		if err := json.Unmarshal(request("GET", "/dashboard/net-worth?months=1", "", 200), &worth); err != nil {
+			t.Fatal(err)
+		}
+		if len(worth.Data) != 1 {
+			t.Fatalf("expected one net worth point, got %+v", worth)
+		}
+		read("Fixture+Cafe")
+		coffees := tx.Total
+		read("Fixture+Card+Purchase")
+		cards := tx.Total
+		actualNet := worth.Data[0].Total
+		t.Logf("%s: visible accounts=%d net worth=%s same-day same-amount coffees=%d same card purchase=%d", label, acc.Total, worth.Data[0].Total, coffees, cards)
+		if mixed {
+			net = decimal.RequireFromString(net).Add(decimal.NewFromInt(expectedEquity*10 + 50)).String()
+			accounts += 2
+			var summary struct {
+				Data struct {
+					NetWorth         string `json:"net_worth"`
+					NetWorthComplete bool   `json:"net_worth_complete"`
+				} `json:"data"`
+			}
+			if err := json.Unmarshal(request("GET", "/dashboard/summary", "", 200), &summary); err != nil || !summary.Data.NetWorthComplete {
+				t.Fatalf("current net worth unavailable: %v, %+v", err, summary.Data)
+			}
+			actualNet = summary.Data.NetWorth
+			quantity := map[string]decimal.Decimal{}
+			for _, account := range acc.Data {
+				if account.AccountType != "investment" && account.AccountType != "crypto" {
+					continue
+				}
+				var detail struct {
+					Data struct {
+						Positions []struct {
+							Symbol   string
+							Quantity decimal.Decimal
+						}
+					}
+				}
+				if err := json.Unmarshal(request("GET", fmt.Sprintf("/accounts/%d", account.ID), "", 200), &detail); err != nil {
+					t.Fatal(err)
+				}
+				for _, position := range detail.Data.Positions {
+					quantity[position.Symbol] = quantity[position.Symbol].Add(position.Quantity)
+				}
+			}
+			t.Logf("%s: current net worth=%s equity=%s crypto=%s", label, actualNet, quantity["FTEQ"], quantity["FTCOIN"])
+			if !quantity["FTEQ"].Equal(decimal.NewFromInt(expectedEquity)) || !quantity["FTCOIN"].Equal(decimal.NewFromInt(5)) {
+				t.Fatalf("%s: unexpected holding quantity %+v", label, quantity)
+			}
+			var trades int64
+			if err := g.Model(&model.Transaction{}).Where("user_id = ? AND plaid_transaction_id LIKE ?", user.ID, "%-purchase").Count(&trades).Error; err != nil || trades != 2 {
+				t.Fatalf("%s investments: %d equity/crypto trade rows, %v", label, trades, err)
+			}
+			t.Logf("%s: investment and crypto trades=%d", label, trades)
+		}
+		if acc.Total != accounts || !decimal.RequireFromString(actualNet).Equal(decimal.RequireFromString(net)) || coffees != coffee || cards != card {
+			t.Fatalf("%s did not match the expected ledger result", label)
+		}
+	}
+	request("POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, user.Email, password), 200)
+	request("POST", "/plaid/link/exchange", `{"public_token":"old-item"}`, 201)
+	reportPreauthorization.Store(knownIDs && !emptyHistory)
+	request("POST", "/plaid/items/old-item/sync", "", 204)
+	if reportPreauthorization.Swap(false) {
+		read("Fixture+Gas+Preauthorization")
+		if tx.Total != 1 {
+			t.Fatal("expected the authorized charge on the original connection")
+		}
+		revokePreauthorization.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		revokePreauthorization.Store(false)
+		read("Fixture+Gas+Preauthorization")
+		if tx.Total != 0 {
+			t.Fatal("the original institution removed the authorization")
+		}
+	}
+	check("original", 2, 2, 1, "3635")
+	read("Fixture+Cafe")
+	markedID := tx.Data[0].ID
+	var categoryID int64
+	if err := g.Table("categories").Where("is_system AND slug = ?", "reconciliation").Select("id").Scan(&categoryID).Error; err != nil || categoryID == 0 {
+		t.Fatal(err)
+	}
+	request("PATCH", fmt.Sprintf("/transactions/%d", markedID), fmt.Sprintf(`{"notes":"keep this","category_id":%d,"reviewed":true}`, categoryID), 200)
+	request("POST", "/plaid/link/token", `{"plaid_item_id":"old-item"}`, 200)
+	if updateItem != oldItem {
+		t.Fatal("reauthorization must use the original Item")
+	}
+	request("POST", "/plaid/items/old-item/sync", "", 204)
+	check("reauthorize using the original cursor and IDs", 2, 2, 1, "3635")
+	if knownIDs && !emptyHistory {
+		rotateOldChecking.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("reauthorize when Plaid changes the account ID", 2, 2, 1, "3635")
+		removeOldChecking.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("reauthorize ignores removals from the retired account ID", 2, 2, 1, "3635")
+		removeOldChecking.Store(false)
+		var cardID int64
+		for _, account := range acc.Data {
+			if account.AccountType == "credit_card" {
+				cardID = account.ID
+			}
+		}
+		rotateCard.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 409)
+		var pending struct {
+			Data struct{ Account struct{ ID int64 } }
+		}
+		if err := json.Unmarshal(request("GET", "/plaid/items/old-item/relink", "", 200), &pending); err != nil {
+			t.Fatal(err)
+		}
+		request("POST", "/plaid/items/old-item/relink", fmt.Sprintf(`{"kind":"account","review_id":%d,"match_id":%d}`, pending.Data.Account.ID, cardID), 204)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("reauthorize using an explicitly confirmed changed card ID", 2, 2, 1, "3635")
+	}
+	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
+	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
+	if emptyHistory {
+		originalRows := systemRows()
+		emptyBankHistory.Store(true)
+		changedBalance.Store(true)
+		request("POST", "/plaid/items/new-item/sync", "", 502)
+		check("empty new history leaves existing bank balance in place", 2, 2, 1, "3635")
+		if rows := systemRows(); rows != originalRows {
+			t.Fatalf("pending history changed the count of system entries from %d to %d", originalRows, rows)
+		}
+		var item model.PlaidItem
+		if err := g.Where("user_id = ? AND plaid_item_id = ?", user.ID, newItem).First(&item).Error; err != nil || item.Cursor != nil {
+			t.Fatalf("pending history must leave the initial cursor intact: %v, %+v", err, item.Cursor)
+		}
+		emptyBankHistory.Store(false)
+		changedBalance.Store(false)
+	}
+	syncStatus := 204
+	if !knownIDs {
+		syncStatus = 409
+		changedBalance.Store(true)
+	}
+	request("POST", "/plaid/items/new-item/sync", "", syncStatus)
+	check("relink with both connections live", 2, 2, 1, "3635")
+	if knownIDs && !emptyHistory {
+		read("Fixture+New+Purchase")
+		if tx.Total != 1 {
+			t.Fatal("a revoked authorization must not block a new charge")
+		}
+		reportPreauthorization.Store(true)
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		reportPreauthorization.Store(false)
+		read("Fixture+Gas+Preauthorization")
+		if tx.Total != 0 {
+			t.Fatal("replayed history revived the revoked authorization")
+		}
+	}
+	if !knownIDs {
+		originalSession := session
+		other := model.User{Email: "other-" + user.Email, PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
+		if err := g.Create(&other).Error; err != nil {
+			t.Fatal(err)
+		}
+		session = nil
+		request("POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, other.Email, password), 200)
+		request("GET", "/plaid/items/new-item/relink", "", 404)
+		request("POST", "/plaid/items/new-item/relink", `{"kind":"account","review_id":1,"new":true}`, 404)
+		session = originalSession
+		original := append([]model.Account(nil), acc.Data...)
+		var accountMatches, recordedMatches int
+		for stage := 0; stage < 2; stage++ {
+			for range 10 {
+				var pending struct {
+					Data *struct {
+						Kind    string
+						Account struct {
+							ID   int64
+							Name string
+						}
+						Transaction struct{ ID int64 }
+					}
+				}
+				if err := json.Unmarshal(request("GET", "/plaid/items/new-item/relink", "", 200), &pending); err != nil {
+					t.Fatal(err)
+				}
+				if pending.Data == nil {
+					break
+				}
+				review := pending.Data
+				var body string
+				switch review.Kind {
+				case "account":
+					for _, a := range original {
+						if a.Name == review.Account.Name {
+							body = fmt.Sprintf(`{"kind":"account","review_id":%d,"match_id":%d}`, review.Account.ID, a.ID)
+						}
+					}
+					accountMatches++
+				case "transaction":
+					// Fixture IDs identify the real correspondence independently
+					// of the identical merchant, date, and amount on both coffees.
+					var upstream string
+					if err := g.Table("plaid_transaction_links").Where("id = ?", review.Transaction.ID).Select("external_id").Scan(&upstream).Error; err != nil {
+						t.Fatal(err)
+					}
+					var previous model.Transaction
+					err := g.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, strings.Replace(upstream, newItem, oldItem, 1)).First(&previous).Error
+					if err == nil {
+						body = fmt.Sprintf(`{"kind":"transaction","review_id":%d,"match_id":%d}`, review.Transaction.ID, previous.ID)
+					} else {
+						body = fmt.Sprintf(`{"kind":"transaction","review_id":%d,"new":true}`, review.Transaction.ID)
+					}
+					recordedMatches++
+				default:
+					t.Fatalf("unexpected review %s", review.Kind)
+				}
+				request("POST", "/plaid/items/new-item/relink", body, 204)
+			}
+			if stage == 0 {
+				changedHoldings.Store(true)
+				originalRows := systemRows()
+				request("POST", "/plaid/items/new-item/sync", "", 409)
+				check("uncertain history held out of the ledger", 2, 2, 1, "3635")
+				request("POST", "/plaid/items/new-item/sync-holdings", "", 502)
+				check("holdings-only sync also defers the pending snapshots", 2, 2, 1, "3635")
+				if rows := systemRows(); rows != originalRows {
+					t.Fatalf("pending holdings changed the count of system entries from %d to %d", originalRows, rows)
+				}
+			}
+		}
+		if accountMatches != 3 || recordedMatches != 7 {
+			t.Fatalf("unexpected review totals: accounts=%d records=%d", accountMatches, recordedMatches)
+		}
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		expectedEquity = 1
+		check("verified investment history releases the held snapshot", 2, 2, 1, "3645")
+		expectedEquity = 10
+		changedHoldings.Store(false)
+		rotateNewChecking.Store(true)
+		request("POST", "/plaid/link/token", `{"plaid_item_id":"new-item"}`, 200)
+		if updateItem != newItem {
+			t.Fatal("reauthorizing the replacement connection must use its existing Item")
+		}
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		check("reauthorizing after matching transactions reuses their recorded IDs", 2, 2, 1, "3645")
+	}
+	finalNet := "3635"
+	if !knownIDs {
+		finalNet = "3645"
+	}
+	sendRetiredChange.Store(true)
+	request("POST", "/plaid/items/old-item/sync-accounts", "", 200)
+	request("POST", "/plaid/items/old-item/sync-transactions", "", 200)
+	sendLate.Store(true)
+	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "fixture-id", Secret: "fixture-secret", Env: fixture.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := crypto.NewSecretBox(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := relinkTestItems{repository.NewPlaidItemRepository(g), user.ID}
+	accounts := repository.NewAccountRepository(g)
+	assets := repository.NewAssetRepository(g)
+	positions := repository.NewPositionRepository(g)
+	pii := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, accounts, assets, positions))
+	sync := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, pii, nil, g)
+	scheduler := plaidsvc.NewSyncScheduler(sync, items, accounts).WithJitter(0).WithPause(0)
+	for range 2 {
+		if result := scheduler.RunOnce(context.Background()); result.Failed != 0 || result.Synced < 1 {
+			t.Fatalf("scheduled relink retry failed: %+v", result)
+		}
+	}
+	check("retry both connections", 2, 2, 1, finalNet)
+	read("Retired+charge")
+	if tx.Total != 0 {
+		t.Fatal("the superseded source still wrote to the ledger")
+	}
+	read("Later+purchase")
+	if tx.Total != 1 {
+		t.Fatal("expected one transaction from a subsequent sync")
+	}
+	if knownIDs {
+		removeCurrentChecking.Store(true)
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		read("Later+purchase")
+		if tx.Total != 0 {
+			t.Fatal("the current linked account must still be able to remove its own transaction")
+		}
+	}
+	request("DELETE", "/plaid/items/old-item", "", 204)
+	check("disconnect old connection only", 2, 2, 1, finalNet)
+	read("Fixture+Older+Purchase")
+	if tx.Total != 1 {
+		t.Fatal("expected one older purchase")
+	}
+	read("Fixture+New+Purchase")
+	if tx.Total != 1 {
+		t.Fatal("expected one new purchase")
+	}
+	var saved model.Transaction
+	if err := g.First(&saved, markedID).Error; err != nil || saved.Notes == nil || *saved.Notes != "keep this" || saved.CategoryID == nil || *saved.CategoryID != categoryID || saved.ReviewedAt == nil {
+		t.Fatalf("original classification and note were not retained: %v", err)
+	}
+	if newRequestDays != 730 {
+		t.Errorf("new Link requested %d days, want 730", newRequestDays)
+	}
+}
+
+type relinkTestItems struct {
+	repository.PlaidItemRepository
+	userID int64
+}
+
+func (r relinkTestItems) ListAllActive(ctx context.Context) ([]model.PlaidItem, error) {
+	return r.ListByUser(ctx, r.userID)
+}

@@ -92,6 +92,7 @@ type SyncAccountsResult struct {
 	itemID                    int64
 	investmentItem            *model.PlaidItem
 	investmentAccountIDs      []string
+	relinkCash                map[string]decimal.Decimal
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -468,56 +469,50 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 	out.productAccess = result.ItemProducts
 	out.itemID = item.ID
 	investmentsGranted := result.granted(LinkInvestments)
+	if institutionSlug == "" && item.InstitutionID != nil {
+		institutionSlug = *item.InstitutionID
+	}
+	bindings, err := s.bindDiscoveredAccounts(ctx, item, institutionSlug, result.Accounts)
+	if err != nil {
+		return out, err
+	}
 	var hasInvestmentAccounts bool
-	for _, da := range result.Accounts {
-		accountType := MapAccountType(da.Type, da.Subtype)
+	for _, binding := range bindings {
+		da, acct := binding.discovered, binding.account
+		accountType := acct.AccountType
+		if !acct.IsActive {
+			continue
+		}
 		out.hasBankAccounts = out.hasBankAccounts || supportsBankTransactions(accountType)
 		if accountType == "credit_card" {
 			out.creditAccountIDs = append(out.creditAccountIDs, da.PlaidAccountID)
 		}
-		// Resolve the fiat asset for the account's currency before the
-		// account write — both the account row and its cash position need it.
-		quoteAsset, err := s.assetRepo.EnsureBySymbolKind(ctx, da.Currency, model.AssetKindFiat, da.Currency)
-		if err != nil {
-			return out, fmt.Errorf("plaid: resolve currency %s: %w", da.Currency, err)
-		}
-
-		acct, err := s.acctRepo.FindByPlaidAccountID(ctx, userID, da.PlaidAccountID)
-		created := errors.Is(err, repository.ErrNotFound)
-		if created {
-			acct = &model.Account{UserID: userID, PlaidAccountID: strPtr(da.PlaidAccountID)}
-		} else if err != nil {
-			return out, fmt.Errorf("plaid: lookup account %s: %w", da.PlaidAccountID, err)
-		}
-		acct.Name = da.Name
-		acct.InstitutionSlug = institutionSlug
-		acct.AccountType = accountType
-		if model.IsPortfolioAccountType(acct.AccountType) {
+		if model.IsPortfolioAccountType(accountType) {
 			if !da.Balances.confirmedEmpty() {
 				out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
 			}
-			if da.PlaidAccountID != "" && (da.Type == "investment" || da.Type == "brokerage") {
+			if da.Type == "investment" || da.Type == "brokerage" {
 				hasInvestmentAccounts = true
 				if investmentsGranted {
 					out.investmentAccountIDs = append(out.investmentAccountIDs, da.PlaidAccountID)
 				}
 			}
 		}
-		acct.Currency = da.Currency
-		acct.PrimaryQuoteAssetID = quoteAsset.ID
-		acct.LastFour = da.Mask
-		acct.PlaidItemID = strPtr(plaidItemID)
-		acct.IsActive = true
-		if err := s.saveDiscoveredAccount(ctx, acct, da.Balances.Current.Decimal); err != nil {
-			return out, fmt.Errorf("plaid: sync account %s: %w", da.PlaidAccountID, err)
-		}
-		if created {
+		if binding.created {
 			out.Created++
 		} else {
 			out.Updated++
 		}
-		if err := s.writeHolderNames(ctx, userID, acct.ID, da.HolderNames); err != nil {
-			return out, err
+		if binding.deferCash {
+			if out.relinkCash == nil {
+				out.relinkCash = make(map[string]decimal.Decimal)
+			}
+			out.relinkCash[da.PlaidAccountID] = cashQuantity(accountType, da.Balances.Current.Decimal)
+		}
+		if !binding.keepHolder {
+			if err := s.writeHolderNames(ctx, userID, acct.ID, da.HolderNames); err != nil {
+				return out, err
+			}
 		}
 	}
 	// Plaid can accept the renewed credentials before reflecting the new
@@ -579,29 +574,33 @@ func cashQuantity(accountType string, reported decimal.Decimal) decimal.Decimal 
 	return reported
 }
 
-func (s *Service) saveDiscoveredAccount(ctx context.Context, acct *model.Account, reported decimal.Decimal) error {
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		repo := repository.NewAccountRepository(tx)
-		var err error
-		if acct.ID == 0 {
-			err = repo.Create(ctx, acct)
-		} else {
-			err = repo.Update(ctx, acct)
-		}
-		if err != nil {
-			return err
-		}
-		// balances.current includes securities for a portfolio. SyncHoldings
-		// records its individual positions, including any reported cash.
-		if model.IsPortfolioAccountType(acct.AccountType) {
-			return nil
-		}
-		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
-			UserID:    acct.UserID,
-			AccountID: acct.ID,
-			AssetID:   acct.PrimaryQuoteAssetID,
-			Quantity:  cashQuantity(acct.AccountType, reported),
-		})
+func saveDiscoveredAccount(ctx context.Context, tx *gorm.DB, acct *model.Account, reported decimal.Decimal, deferCash bool) error {
+	repo := repository.NewAccountRepository(tx)
+	var err error
+	if acct.ID == 0 {
+		err = repo.Create(ctx, acct)
+	} else {
+		err = tx.WithContext(ctx).Model(&model.Account{}).
+			Where("user_id = ? AND id = ?", acct.UserID, acct.ID).
+			Updates(map[string]any{
+				"plaid_account_id":    acct.PlaidAccountID,
+				"plaid_item_id":       acct.PlaidItemID,
+				"plaid_persistent_id": acct.PlaidPersistentID,
+			}).Error
+	}
+	if err != nil {
+		return err
+	}
+	// balances.current includes securities for a portfolio. SyncHoldings
+	// records its individual positions, including any reported cash.
+	if model.IsPortfolioAccountType(acct.AccountType) || !acct.IsActive || deferCash {
+		return nil
+	}
+	return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
+		UserID:    acct.UserID,
+		AccountID: acct.ID,
+		AssetID:   acct.PrimaryQuoteAssetID,
+		Quantity:  cashQuantity(acct.AccountType, reported),
 	})
 }
 
@@ -715,7 +714,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		if !slices.Contains(access.Products, LinkTransactions) && !access.unknown() {
 			daysRequested = plaidMaxTransactionHistoryDays
 		}
-		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic)
+		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic, accounts.relinkCash)
 	}
 	if access.granted(LinkInvestments) || legacyHoldings {
 		diagnostic.holdingsAttempted = true
@@ -781,7 +780,7 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 // See docs/ADR/0011 for the rationale on advancing the cursor across
 // partial failures.
 func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncTransactionsResult, error) {
-	return s.syncTransactions(ctx, userID, plaidItemID, 0, &transactionSyncLog{})
+	return s.syncTransactions(ctx, userID, plaidItemID, 0, &transactionSyncLog{}, nil)
 }
 
 // The live Plaid transaction key is user-scoped. Keep other Plaid writes
@@ -790,7 +789,7 @@ func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
 	return tx.WithContext(logging.WithPrivateLogs(ctx)).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
 }
 
-func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog) (result SyncTransactionsResult, retErr error) {
+func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog, relinkCash map[string]decimal.Decimal) (result SyncTransactionsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	diagnostic.phase = "setup_failed"
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.syncErrRepo == nil || s.db == nil {
@@ -844,7 +843,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// Phase 1: drain every page from Plaid into memory. No DB writes
 	// happen here so a Plaid failure can't leave the DB half-updated.
 	var added, modified []PlaidTransaction
-	var removed []string
+	var removed []RemovedPlaidTransaction
+	historyComplete := false
+	startingCursor := cursor
 	diagnostic.phase = "provider_failed"
 	for {
 		page, err := s.client.SyncTransactions(ctx, accessToken, cursor, daysRequested)
@@ -856,6 +857,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		modified = append(modified, page.Modified...)
 		removed = append(removed, page.Removed...)
 		diagnostic.observe(page)
+		historyComplete = page.UpdateStatus == "HISTORICAL_UPDATE_COMPLETE"
 		cursor = page.NextCursor
 		if !page.HasMore {
 			break
@@ -874,6 +876,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// Phase 2: one transaction for all writes. Tx-bound repos so every
 	// statement hits the same Postgres transaction. Per-row savepoints
 	// isolate individual failures — see SAVEPOINT helper below.
+	var reviewPending bool
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
 			return err
@@ -884,6 +887,35 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)
 		obsRepo := repository.NewBalanceObservationRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
+		currentItem, err := itemRepo.GetByID(ctx, userID, item.ID)
+		if err != nil {
+			return err
+		}
+		if currentItem.Cursor != nil && *currentItem.Cursor != startingCursor {
+			return nil // a concurrent sync already committed this cursor
+		}
+		state, err := loadItemHistory(tx, userID, item.ID)
+		if err != nil {
+			return err
+		}
+		if state.awaitingHistory(false) && !historyComplete {
+			return errRelinkLoading
+		}
+		entries := make([]historyEntry, 0, len(added)+len(modified))
+		for _, rows := range [][]PlaidTransaction{added, modified} {
+			for _, row := range rows {
+				entries = append(entries, historyEntry{row.PlaidAccountID, row.PlaidTransactionID, row.PendingTransactionID, row.Date, row.Name, row.Amount.Neg()})
+			}
+		}
+		reviewPending, err = state.check(tx, entries, historyComplete, false)
+		if err != nil || reviewPending {
+			return err // commit saved review entries, without advancing the cursor
+		}
+		added = state.bankRows(added)
+		modified = state.bankRows(modified)
+		activeRemovals := state.bankRemovals(removed)
+		result.Removed += len(removed) - len(activeRemovals)
+		removed = activeRemovals
 		cashActivityIDs := changedPlaidTransactionIDs(added, modified, removed)
 		today := time.Now().UTC().Format(time.DateOnly)
 		cashBefore, err := readHistoricalCashActivity(ctx, tx, userID, plaidItemID, today, cashActivityIDs)
@@ -992,10 +1024,17 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if !ok {
 					continue
 				}
+				if state.accounts[incoming.PlaidAccountID].RelinkedAt != nil {
+					resurrectedIDs[ptxID] = struct{}{}
+					continue
+				}
 				perRowErr := withSavepoint(func() error {
-					ref, err := resolveAccount(ctx, acctRepo, userID, incoming.PlaidAccountID, accountIDCache)
+					ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, incoming.PlaidAccountID, accountIDCache)
 					if err != nil {
 						return err
+					}
+					if existing.AccountID != ref.ID {
+						return errors.New("transaction belongs to another Plaid account")
 					}
 					merged, err := MergePlaidUpdate(existing, incoming, ref.ID, ref.AssetID, s.catMapper, userRules)
 					if err != nil {
@@ -1023,7 +1062,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					continue
 				}
 				perRowErr := withSavepoint(func() error {
-					ref, err := resolveAccount(ctx, acctRepo, userID, pt.PlaidAccountID, accountIDCache)
+					ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, pt.PlaidAccountID, accountIDCache)
 					if err != nil {
 						return err
 					}
@@ -1043,7 +1082,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					if pt.PendingTransactionID != "" && pt.PendingTransactionID != pt.PlaidTransactionID {
 						var pending model.Transaction
 						perr := tx.WithContext(ctx).Unscoped().
-							Where("user_id = ? AND plaid_transaction_id = ?", userID, pt.PendingTransactionID).
+							Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PendingTransactionID).
 							Order("deleted_at IS NOT NULL, id DESC").
 							First(&pending).Error
 						if perr == nil {
@@ -1113,14 +1152,17 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		for _, pt := range modified {
 			var insertedAsNew bool
 			perRowErr := withSavepoint(func() error {
-				ref, err := resolveAccount(ctx, acctRepo, userID, pt.PlaidAccountID, accountIDCache)
+				ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, pt.PlaidAccountID, accountIDCache)
 				if err != nil {
 					return err
 				}
 				var existing model.Transaction
-				err = tx.WithContext(ctx).
-					Where("user_id = ? AND plaid_transaction_id = ?", userID, pt.PlaidTransactionID).
-					First(&existing).Error
+				query := tx.WithContext(ctx).
+					Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PlaidTransactionID)
+				if state.accounts[pt.PlaidAccountID].RelinkedAt != nil {
+					query = query.Unscoped().Order("deleted_at IS NOT NULL, id DESC")
+				}
+				err = query.First(&existing).Error
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					// Plaid sent a `modified` for something we never
 					// recorded. Treat as a fresh insert so we don't lose it.
@@ -1138,6 +1180,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				}
 				if err != nil {
 					return err
+				}
+				if existing.DeletedAt.Valid {
+					return nil
 				}
 				merged, err := MergePlaidUpdate(existing, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 				if err != nil {
@@ -1162,7 +1207,31 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// Removals: soft-delete. ErrNotFound is benign (already deleted
 		// or never seen). A real DB error here is rare and almost always
 		// systemic — abort rather than DLQ a string ID with no payload.
-		for _, ptxID := range removed {
+		var retiredAccountIDs []int64
+		for _, link := range state.accounts {
+			if link.Retired && link.AccountID != nil {
+				retiredAccountIDs = append(retiredAccountIDs, *link.AccountID)
+			}
+		}
+		for _, removal := range removed {
+			ptxID := removal.PlaidTransactionID
+			ownedAccounts := tx.Model(&model.Account{}).Select("id").
+				Where("user_id = ? AND (plaid_item_id = ? OR plaid_item_id IS NULL)", userID, plaidItemID)
+			if removal.PlaidAccountID != "" {
+				ownedAccounts = ownedAccounts.Where("plaid_account_id = ?", removal.PlaidAccountID)
+			} else if len(retiredAccountIDs) > 0 {
+				ownedAccounts = ownedAccounts.Where("id NOT IN ?", retiredAccountIDs)
+			}
+			var belongs bool
+			if err := tx.Model(&model.Transaction{}).Select("count(*) > 0").
+				Where("user_id = ? AND plaid_transaction_id = ? AND account_id IN (?)", userID, ptxID, ownedAccounts).
+				Scan(&belongs).Error; err != nil {
+				return err
+			}
+			if !belongs {
+				result.Removed++
+				continue
+			}
 			err := txRepo.SoftDeleteByPlaidTransactionID(ctx, userID, ptxID)
 			switch {
 			case errors.Is(err, repository.ErrNotFound):
@@ -1191,6 +1260,20 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// or an adjustment (later drift) for the delta so
 		// Σ transactions.amount == positions.quantity holds per cash asset.
 		// Runs after all row writes so opening_balance = balance − Σ flows.
+		for externalID, quantity := range relinkCash {
+			if state.accounts[externalID].Retired {
+				continue
+			}
+			ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, externalID, accountIDCache)
+			if err != nil {
+				return err
+			}
+			if err := posRepo.Upsert(ctx, &model.Position{
+				UserID: userID, AccountID: ref.ID, AssetID: ref.AssetID, Quantity: quantity,
+			}); err != nil {
+				return err
+			}
+		}
 		if err := s.reconcileItemCashPositions(ctx, txRepo, obsRepo, posRepo, acctRepo, userID, plaidItemID); err != nil {
 			return err
 		}
@@ -1213,6 +1296,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	if err != nil {
 		diagnostic.creditImported = 0 // The transaction rolled back.
 		return SyncTransactionsResult{}, err
+	}
+	if reviewPending {
+		return SyncTransactionsResult{}, ErrRelinkReview
 	}
 	diagnostic.phase = "complete"
 
@@ -1301,7 +1387,7 @@ func resolveAccount(
 	ctx context.Context,
 	repo repository.AccountRepository,
 	userID int64,
-	plaidAcctID string,
+	plaidItemID, plaidAcctID string,
 	cache map[string]accountRef,
 ) (accountRef, error) {
 	if ref, ok := cache[plaidAcctID]; ok {
@@ -1313,6 +1399,9 @@ func resolveAccount(
 			return accountRef{}, fmt.Errorf("plaid: no local account for plaid_account_id=%s (run sync-accounts first)", plaidAcctID)
 		}
 		return accountRef{}, fmt.Errorf("plaid: lookup account %s: %w", plaidAcctID, err)
+	}
+	if a.PlaidItemID != nil && *a.PlaidItemID != plaidItemID {
+		return accountRef{}, errors.New("account is synced by a different Plaid connection")
 	}
 	ref := accountRef{ID: a.ID, AssetID: a.PrimaryQuoteAssetID}
 	cache[plaidAcctID] = ref
