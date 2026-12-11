@@ -698,18 +698,37 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Fatalf("expected one position per coin and the trade leg on the original asset after %s", phase)
 		}
 	}
+	placeholder := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindCrypto}
+	check(db.Create(&placeholder).Error)
+	quoteConflict := model.Price{AssetID: placeholder.ID, QuoteAssetID: account.PrimaryQuoteAssetID,
+		Price: decimal.NewFromInt(15), AsOf: now, Source: "manual"}
+	check(db.Create(&quoteConflict).Error)
 	setPhase("coin legacy")
+	post(path+"/sync", "", 502)
+	var retainedLegacy model.Asset
+	check(db.First(&retainedLegacy, legacyCoin.ID).Error)
+	if retainedLegacy.Kind != model.AssetKindFiat || count("plaid_transaction_id = ?", prefix+"-coin legacy") != 0 {
+		t.Fatal("conflicting quote changed the old asset or added a second trade")
+	}
+	var retainedQuote model.Price
+	check(db.First(&retainedQuote, quoteConflict.ID).Error)
+	if retainedQuote.AssetID != placeholder.ID || !retainedQuote.Price.Equal(quoteConflict.Price) {
+		t.Fatal("the existing crypto quote was modified")
+	}
+	check(db.Delete(&quoteConflict).Error)
 	post(path+"/sync", "", 204)
-	positionsFor(model.AssetKindFiat, "coin legacy")
+	positionsFor(model.AssetKindCrypto, "coin legacy")
+	var emptyAssets int64
+	check(db.Model(&model.Asset{}).Where("id = ?", placeholder.ID).Count(&emptyAssets).Error)
+	if emptyAssets != 0 {
+		t.Fatal("the unreferenced crypto placeholder was not removed")
+	}
 
-	// Simulate a previously corrected ledger. The same sync must work as a
-	// rollback against this state without recreating the old fiat position.
-	check(db.Model(&legacyCoin).Update("kind", model.AssetKindCrypto).Error)
 	setPhase("coin corrected")
 	post(path+"/sync", "", 204)
 	post(path+"/sync", "", 204)
 	positionsFor(model.AssetKindCrypto, "coin corrected")
-	t.Log("same asset ID and USD 380 account value before and after the kind correction; new coin classified as crypto on both runs")
+	t.Log("a referenced crypto asset blocked correction; after the collision cleared, the original ID, USD 380 account value, and new crypto holding were preserved on replay")
 
 	for _, phase := range []string{"coin missing holding", "coin holding restored"} {
 		setPhase(phase)

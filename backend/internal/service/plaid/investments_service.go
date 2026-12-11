@@ -104,9 +104,16 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 		}
 	}
 
+	holdingSecurities := make(map[string]string)
 	for _, h := range snapshot.Holdings {
-		if _, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
+		if security, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
 			delete(missing, h.PlaidAccountID)
+			symbol := SecuritySymbol(security)
+			if id, seen := holdingSecurities[symbol]; !seen {
+				holdingSecurities[symbol] = h.PlaidSecurityID
+			} else if id != h.PlaidSecurityID {
+				holdingSecurities[symbol] = ""
+			}
 		}
 	}
 	if len(missing) != 0 {
@@ -140,6 +147,10 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 				continue
 			}
 			assetID, err := resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
+			if err == nil && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
+				err = repairLegacyCryptoHolding(ctx, tx, assets, userID, ref.ID, assetID,
+					holdingSecurities[SecuritySymbol(security)] == h.PlaidSecurityID)
+			}
 			if errors.Is(err, errInvestmentAssetConflict) {
 				assetConflict = true
 				assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = 0
