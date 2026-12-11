@@ -18,6 +18,11 @@ const (
 	KindAdjustment     = "adjustment"
 )
 
+func (t Transaction) NeedsReconciliationCategory() bool {
+	return t.CategoryID == nil && t.Source == "system" &&
+		(t.Kind == KindOpeningBalance || t.Kind == KindAdjustment)
+}
+
 // Transaction is a movement of `Amount` units of `AssetID` in or out of
 // `AccountID`. Per ADR-0013, `Amount` is the quantity (positive = in,
 // negative = out) and `AssetID` is the unit. For cash transactions

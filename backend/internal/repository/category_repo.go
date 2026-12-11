@@ -21,6 +21,7 @@ type CategoryRepository interface {
 	// List returns the system taxonomy (user_id NULL) plus the caller's
 	// own categories.
 	List(ctx context.Context, userID int64) ([]model.Category, error)
+	ReconciliationID(ctx context.Context) (int64, error)
 	// NameTaken reports whether a live category the user can see already
 	// has this name (case-insensitive), ignoring exceptID when non-zero.
 	NameTaken(ctx context.Context, userID int64, name string, exceptID int64) (bool, error)
@@ -82,6 +83,17 @@ func (r *categoryRepo) List(ctx context.Context, userID int64) ([]model.Category
 		return nil, err
 	}
 	return out, nil
+}
+
+func reconciliationCategory(db *gorm.DB) *gorm.DB {
+	return db.Model(&model.Category{}).Select("id").
+		Where("user_id IS NULL AND is_system AND slug = ?", model.ReconciliationCategorySlug)
+}
+
+func (r *categoryRepo) ReconciliationID(ctx context.Context) (int64, error) {
+	var category model.Category
+	err := reconciliationCategory(r.db.WithContext(ctx)).Take(&category).Error
+	return category.ID, err
 }
 
 func (r *categoryRepo) NameTaken(ctx context.Context, userID int64, name string, exceptID int64) (bool, error) {

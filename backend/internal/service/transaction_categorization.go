@@ -91,6 +91,9 @@ func RunCategorizationPass(
 	idBySlug := make(map[string]int64, len(categories))
 	options := make([]categorization.CategoryOption, 0, len(categories))
 	for _, c := range categories {
+		if c.IsReconciliationCategory() {
+			continue
+		}
 		idBySlug[c.Slug] = c.ID
 		options = append(options, categorization.CategoryOption{ID: c.ID, Slug: c.Slug})
 	}
