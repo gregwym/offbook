@@ -430,15 +430,6 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		return SyncAccountsResult{}, err
 	}
 
-	// Backfill institution metadata if Plaid surfaces it for the first time.
-	// (Often populated on first /accounts/get rather than /item/get/exchange.)
-	if item.InstitutionID == nil && result.InstitutionID != nil {
-		item.InstitutionID = result.InstitutionID
-	}
-	if item.InstitutionName == nil && result.InstitutionName != nil {
-		item.InstitutionName = result.InstitutionName
-	}
-
 	institutionSlug := ""
 	if result.InstitutionID != nil {
 		institutionSlug = *result.InstitutionID
@@ -488,7 +479,34 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 			return out, err
 		}
 	}
+	s.fillInstitution(ctx, item, result)
 	return out, nil
+}
+
+func (s *Service) fillInstitution(ctx context.Context, item *model.PlaidItem, accounts AccountsResult) {
+	if item.InstitutionID != nil && item.InstitutionName != nil {
+		return
+	}
+	id, name := item.InstitutionID, item.InstitutionName
+	if id == nil {
+		id = accounts.InstitutionID
+	}
+	if name == nil {
+		name = accounts.InstitutionName
+		if name == nil && id != nil {
+			lookupCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			found, err := s.client.FetchInstitutionName(lookupCtx, *id)
+			cancel()
+			if err == nil {
+				name = strPtr(strings.TrimSpace(found))
+			}
+		}
+	}
+
+	// Metadata is best effort. Leave missing fields for the next sync to retry.
+	if (item.InstitutionID == nil && id != nil) || (item.InstitutionName == nil && name != nil) {
+		_ = s.itemRepo.FillInstitution(ctx, item.UserID, item.ID, id, name)
+	}
 }
 
 // cashQuantity converts Plaid's reported balances.current into the signed

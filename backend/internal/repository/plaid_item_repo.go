@@ -18,6 +18,7 @@ type PlaidItemRepository interface {
 	GetByID(ctx context.Context, userID, id int64) (*model.PlaidItem, error)
 	GetByPlaidItemID(ctx context.Context, userID int64, plaidItemID string) (*model.PlaidItem, error)
 	ListByUser(ctx context.Context, userID int64) ([]model.PlaidItem, error)
+	FillInstitution(ctx context.Context, userID, id int64, institutionID, name *string) error
 	UpdateStatus(ctx context.Context, userID, id int64, status string, lastSyncError *string) error
 	// UpdateCursor persists the /transactions/sync cursor + last sync time.
 	// Called after each successful pagination flush so a crash mid-pull
@@ -92,6 +93,16 @@ func (r *plaidItemRepo) ListByUser(ctx context.Context, userID int64) ([]model.P
 		return nil, err
 	}
 	return items, nil
+}
+
+func (r *plaidItemRepo) FillInstitution(ctx context.Context, userID, id int64, institutionID, name *string) error {
+	return r.db.WithContext(ctx).
+		Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		Updates(map[string]any{
+			"institution_id":   gorm.Expr("COALESCE(institution_id, ?)", institutionID),
+			"institution_name": gorm.Expr("COALESCE(institution_name, ?)", name),
+		}).Error
 }
 
 func (r *plaidItemRepo) UpdateStatus(ctx context.Context, userID, id int64, status string, lastSyncError *string) error {
