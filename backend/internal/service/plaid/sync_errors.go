@@ -21,8 +21,8 @@ var (
 	// rows. Handlers map to 404.
 	ErrSyncErrorNotFound = errors.New("plaid sync error not found")
 
-	ErrCardTransactionsNotApplicable   = errors.New("This connection cannot request credit card transaction access.")
-	ErrCardTransactionsConsentRequired = errors.New("Plaid has not confirmed transaction access for this credit card. If you just granted access, try again shortly.")
+	ErrCardTransactionsNotApplicable   = errors.New("connection cannot request credit card transaction access")
+	ErrCardTransactionsConsentRequired = errors.New("plaid has not confirmed credit card transaction access")
 
 	// ErrSyncErrorReplay is returned when the raw_payload can't be replayed
 	// (e.g., its account_id no longer maps to a local account). Handlers

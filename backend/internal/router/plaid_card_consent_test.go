@@ -177,9 +177,10 @@ func TestPlaidCardConsentOnExistingConnection(t *testing.T) {
 			}
 			out["accounts"], out["added"], out["removed"], out["modified"] = []any{card, manualCard}, added, []any{}, []any{}
 			out["has_more"], out["transactions_update_status"] = false, "HISTORICAL_UPDATE_COMPLETE"
-			if call == 1 {
+			switch call {
+			case 1:
 				out["transactions_update_status"] = "NOT_READY"
-			} else if call == 2 {
+			case 2:
 				out["transactions_update_status"] = "INITIAL_UPDATE_COMPLETE"
 			}
 		default:

@@ -371,9 +371,15 @@ func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 			"code":  "PLAID_ITEM_NOT_FOUND",
 		})
 	case errors.Is(err, plaidsvc.ErrCardTransactionsNotApplicable):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "PLAID_CARD_TRANSACTIONS_NOT_APPLICABLE"})
+		c.JSON(http.StatusBadRequest, gin.H{
+			"error": "This connection cannot request credit card transaction access.",
+			"code":  "PLAID_CARD_TRANSACTIONS_NOT_APPLICABLE",
+		})
 	case errors.Is(err, plaidsvc.ErrCardTransactionsConsentRequired):
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "PLAID_CARD_TRANSACTIONS_CONSENT_REQUIRED"})
+		c.JSON(http.StatusUnprocessableEntity, gin.H{
+			"error": "Plaid has not confirmed transaction access for this credit card. If you just granted access, try again shortly.",
+			"code":  "PLAID_CARD_TRANSACTIONS_CONSENT_REQUIRED",
+		})
 	case errors.Is(err, plaidsvc.ErrSyncErrorNotFound):
 		c.JSON(http.StatusNotFound, gin.H{
 			"error": err.Error(),
