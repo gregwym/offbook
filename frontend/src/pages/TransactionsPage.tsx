@@ -30,7 +30,7 @@ import { ModalShell } from '../components/ModalShell'
 import { PartialBadge } from '../components/PartialBadge'
 import { AccountBalance } from '../components/AccountBalance'
 import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
-import { canUpdateBalance } from '../lib/accountActions'
+import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { RowActionsMenu, type RowAction } from '../components/RowActionsMenu'
 import { txDisplayName, txSecondaryDescription } from '../lib/txName'
 import { NEW_CATEGORY, NewCategoryDialog, NewCategoryOption } from '../components/NewCategoryDialog'
@@ -39,7 +39,11 @@ type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
 
 export function TransactionsPage({ scope }: { scope?: Scope }) {
   const [store] = useState(() => scope
-    ? createTransactionsStore({ account_id: scope.account.id, asset_id: scope.assetId })
+    ? createTransactionsStore({
+        account_id: scope.account.id,
+        asset_id: scope.assetId,
+        group_trades: scope.assetId === undefined && isBrokerage(scope.account),
+      })
     : useTransactionsStore)
   const {
     transactions, total, spendTotal, loading, error,
@@ -206,6 +210,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // clicked on Insights or Budgets. Category and dates stay in the URL so a
   // reload or shared link keeps the same view.
   const spending = !scope && searchParams.get('spending') === '1'
+  const groupTrades = !spending && filteredAccount != null && isBrokerage(filteredAccount)
   const merchant = spending ? searchParams.get('merchant') ?? '' : ''
   useEffect(() => {
     if (!spending) return
@@ -321,6 +326,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   useEffect(() => {
     setFilter({
       account_id: accountID === '' ? undefined : Number(accountID),
+      group_trades: groupTrades || undefined,
       category_id: categoryID === '' ? undefined : categoryID === 'null' ? null : Number(categoryID),
       reviewed: needsReview ? false : undefined,
       from: from === '' ? undefined : from,
@@ -332,7 +338,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       subcategory_ids: spending && subcategoryIDs.length ? subcategoryIDs : undefined,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountID, categoryID, subcategoryIDs, from, to, search, tag, needsReview, spending, merchant])
+  }, [accountID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, needsReview, spending, merchant])
 
   // Recent-import signal: the most recent last_synced_at across all
   // Plaid-linked accounts. The banner key is built off this so a new
@@ -536,26 +542,20 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     })
   const accountByID = useMemo(() => mapByID(accounts), [accounts])
   const assetByID = useMemo(() => mapByID(assets), [assets])
-  const transactionByID = useMemo(() => mapByID(transactions), [transactions])
-  // partnerSkip: ids that render inside a paired-trade row (so we don't
-  // also render them as a stand-alone row). Pairing is detected when two
-  // visible legs reference each other via transfer_pair_id AND share an
-  // account_id — cross-account transfers stay as two separate rows.
-  // The lower id is treated as the primary leg.
-  const partnerSkip = useMemo(() => {
-    const skip = new Set<number>()
+  const tradePartners = useMemo(() => {
+    const byID = mapByID(transactions)
+    const partners = new Map<number, Transaction>()
     for (const t of transactions) {
-      const partnerID = t.transfer_pair_id ?? null
-      if (partnerID == null) continue
-      const partner = transactionByID.get(partnerID)
-      if (!partner) continue
-      if (partner.account_id !== t.account_id) continue
-      // Skip the higher-id leg; render the lower-id leg as primary.
-      const higher = t.id > partner.id ? t.id : partner.id
-      skip.add(higher)
+      if (t.kind !== 'trade_leg' || t.transfer_pair_id == null) continue
+      const partner = t.trade_partner ?? byID.get(t.transfer_pair_id)
+      if (partner?.kind === 'trade_leg' && partner.transfer_pair_id === t.id &&
+          partner.account_id === t.account_id && partner.asset_id !== t.asset_id &&
+          partner.transaction_date === t.transaction_date) {
+        partners.set(t.id, partner)
+      }
     }
-    return skip
-  }, [transactions, transactionByID])
+    return partners
+  }, [transactions])
 
   return (
     <div>
@@ -962,13 +962,10 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               </tr>
             )}
             {transactions.map((t) => {
-              if (partnerSkip.has(t.id)) return null
-              const partnerID = t.transfer_pair_id ?? null
-              const partner = t.trade_partner ?? (partnerID != null ? transactionByID.get(partnerID) : undefined)
+              const partner = tradePartners.get(t.id)
               const account = t.account_id ? accountByID.get(t.account_id) : undefined
-              if (partner && partner.account_id === t.account_id) {
-                // Both legs visible AND same account → collapse into a
-                // single trade row, expandable to show both legs.
+              if (partner) {
+                if (partner.id > t.id && tradePartners.has(partner.id)) return null
                 return (
                   <PairedTradeRow
                     key={t.id}
@@ -985,6 +982,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                       }).catch(() => { /* store.error renders the failure */ })
                     }}
                     onCreateRule={openRuleFromTxn}
+                    onEditDetails={setEditing}
                     onDelete={async (legID) => {
                       const leg = legID === t.id ? t : partner
                       setDeleting(leg)
@@ -1268,6 +1266,7 @@ type RowProps = {
   // false when the list is filtered to this one account (#675).
   showAccount?: boolean
   asset?: Asset
+  fractionDigits?: number
   categories: Category[]
   currentCategory?: Category
   onCategoryChange: (catID: number | null) => void
@@ -1299,11 +1298,12 @@ type RowProps = {
 
 const PENDING_HINT = 'Your bank hasn’t posted this yet. Your edits will carry over when it posts.'
 
-function TransactionRow({ tx, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
+function TransactionRow({ tx, account, showAccount = true, asset, fractionDigits, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
   // Per ADR-0013, the unit on a transaction is asset_id. Display currency
   // = asset.symbol when available; fall back to the parent account's
   // currency for older rows that haven't been backfilled.
   const currency = asset?.symbol ?? account?.currency ?? 'USD'
+  const amount = <AmountDisplay amount={tx.amount} currency={currency} fractionDigits={fractionDigits} signed />
   // opening_balance/adjustment rows are reconciliation facts (ADR-0017), not
   // ordinary flow — flag them visually and link to the per-account
   // reconciliation view (#370) rather than letting them blend into spending.
@@ -1487,7 +1487,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
             )}
           </div>
           <div className="shrink-0 whitespace-nowrap text-right md:hidden">
-            <AmountDisplay amount={tx.amount} currency={currency} signed />
+            {amount}
           </div>
         </div>
         {/* Narrow screens drop the Merchant/Account/Category columns; show
@@ -1542,7 +1542,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
         {rawDescription && <div className="truncate" title={rawDescription}>{rawDescription}</div>}
       </td>
       <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top md:table-cell">
-        <AmountDisplay amount={tx.amount} currency={currency} signed />
+        {amount}
       </td>
       {showAccount && <td className="hidden px-3 py-2 align-top text-gray-700 md:table-cell">{account?.name ?? `#${tx.account_id}`}</td>}
       <td className="hidden px-3 py-2 align-top md:table-cell">{categorySelect}</td>
@@ -1583,6 +1583,7 @@ type PairedTradeRowProps = {
   categoryByID: Map<number, Category>
   onCategoryChange: (legID: number, catID: number | null) => void
   onCreateRule: (tx: Transaction) => void
+  onEditDetails: (tx: Transaction) => void
   onDelete: (legID: number) => Promise<void>
 }
 
@@ -1600,34 +1601,26 @@ function PairedTradeRow({
   categoryByID,
   onCategoryChange,
   onCreateRule,
+  onEditDetails,
   onDelete,
 }: PairedTradeRowProps) {
   const [expanded, setExpanded] = useState(false)
 
-  // Classify legs: the cash leg's asset matches the account's primary
-  // quote asset. If the account is missing (rare — partner from another
-  // page), fall back to "leg with the smaller asset_id wins as cash" —
-  // good enough since we still display both on expand.
   const cashAssetID = account?.primary_quote_asset_id
-  let cashLeg: Transaction
-  let securityLeg: Transaction
-  if (cashAssetID != null && legA.asset_id === cashAssetID) {
-    cashLeg = legA
-    securityLeg = legB
-  } else if (cashAssetID != null && legB.asset_id === cashAssetID) {
-    cashLeg = legB
-    securityLeg = legA
-  } else {
-    // Fallback: the leg whose absolute amount value is "round" cash —
-    // we can't reliably guess, so just pick legA as security.
-    securityLeg = legA
-    cashLeg = legB
-  }
+  const aIsCash = legA.asset_id === cashAssetID
+  const bIsCash = legB.asset_id === cashAssetID
+  const [securityLeg, cashLeg] = aIsCash && !bIsCash ? [legB, legA] : [legA, legB]
 
   const securityAsset = assetByID.get(securityLeg.asset_id)
   const cashAsset = assetByID.get(cashLeg.asset_id)
   const securityCurrency = securityAsset?.symbol ?? '—'
-  const cashCurrency = cashAsset?.symbol ?? account?.currency ?? 'USD'
+  const cashCurrency = cashAsset?.symbol ?? (aIsCash !== bIsCash ? account?.currency : undefined) ?? '—'
+  const quantity = securityLeg.amount
+  const quantityDecimals = quantity.trim().split('.')[1]?.replace(/0+$/, '').length ?? 0
+  const direction = quantity.startsWith('-') ? 'Sell' : 'Buy'
+  const title = aIsCash !== bIsCash && securityAsset && /[1-9]/.test(quantity)
+    ? `${direction} ${securityAsset.symbol}`
+    : 'Trade'
 
   return (
     <>
@@ -1646,17 +1639,14 @@ function PairedTradeRow({
           >
             {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </button>
-          {securityLeg.description ?? '—'}
-          <span className="ml-2 inline-flex items-center rounded bg-indigo-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-indigo-700">
-            trade
-          </span>
+          <span className="font-medium">{title}</span>
           <div className="mt-1 text-xs text-gray-500 md:hidden">
             <DateDisplay value={securityLeg.transaction_date} />
             {showAccount && ` · ${account?.name ?? `#${securityLeg.account_id}`}`}
           </div>
           {/* No Amount column on a phone (#590): both legs under the name. */}
           <div className="mt-1 flex gap-2 text-xs tabular-nums md:hidden">
-            <AmountDisplay amount={securityLeg.amount} currency={securityCurrency} signed />
+            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={quantityDecimals} signed />
             <span className="text-gray-500">
               <AmountDisplay amount={cashLeg.amount} currency={cashCurrency} signed />
             </span>
@@ -1665,7 +1655,7 @@ function PairedTradeRow({
         <td className="hidden px-3 py-2 text-gray-400 md:table-cell">—</td>
         <td className="hidden px-3 py-2 text-right md:table-cell">
           <div className="tabular-nums">
-            <AmountDisplay amount={securityLeg.amount} currency={securityCurrency} signed />
+            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={quantityDecimals} signed />
           </div>
           <div className="tabular-nums text-xs text-gray-500">
             <AmountDisplay amount={cashLeg.amount} currency={cashCurrency} signed />
@@ -1682,10 +1672,12 @@ function PairedTradeRow({
             account={account}
             showAccount={showAccount}
             asset={securityAsset}
+            fractionDigits={quantityDecimals}
             categories={categories}
             currentCategory={securityLeg.category_id ? categoryByID.get(securityLeg.category_id) : undefined}
             onCategoryChange={(catID) => onCategoryChange(securityLeg.id, catID)}
             onCreateRule={() => onCreateRule(securityLeg)}
+            onEditDetails={() => onEditDetails(securityLeg)}
             onDelete={() => onDelete(securityLeg.id)}
             indented
           />
@@ -1698,6 +1690,7 @@ function PairedTradeRow({
             currentCategory={cashLeg.category_id ? categoryByID.get(cashLeg.category_id) : undefined}
             onCategoryChange={(catID) => onCategoryChange(cashLeg.id, catID)}
             onCreateRule={() => onCreateRule(cashLeg)}
+            onEditDetails={() => onEditDetails(cashLeg)}
             onDelete={() => onDelete(cashLeg.id)}
             indented
           />

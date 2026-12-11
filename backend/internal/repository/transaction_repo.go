@@ -45,9 +45,10 @@ type TransactionFilter struct {
 	SubcategoryIDs []int64
 	// Merchant, with Spending, restricts to rows whose merchant label
 	// (merchantLabelSQL) equals it exactly — the Top merchants grouping.
-	Merchant string
-	Limit    int
-	Offset   int
+	Merchant    string
+	GroupTrades bool
+	Limit       int
+	Offset      int
 }
 
 // merchantLabelSQL is the merchant label Top merchants groups by, over
@@ -459,11 +460,6 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error) {
 	q := r.filtered(ctx, userID, f)
 
-	var total int64
-	if err := q.Count(&total).Error; err != nil {
-		return nil, 0, err
-	}
-
 	limit := f.Limit
 	if limit <= 0 {
 		limit = 50
@@ -472,15 +468,25 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 		limit = 200
 	}
 
+	var total int64
+	if f.GroupTrades && f.AccountID != nil && f.AssetID == nil && !f.Spending {
+		var err error
+		q, total, err = r.tradeActivityPage(ctx, q, limit, f.Offset)
+		if err != nil {
+			return nil, 0, err
+		}
+	} else {
+		if err := q.Count(&total).Error; err != nil {
+			return nil, 0, err
+		}
+		q = q.Order("transaction_date DESC, id DESC").Limit(limit).Offset(f.Offset)
+	}
+
 	var out []model.Transaction
 	if f.AssetID != nil && f.AccountID != nil {
 		q = q.Preload("TransferPair", "user_id = ? AND account_id = ? AND kind = ?", userID, *f.AccountID, model.KindTradeLeg)
 	}
-	if err := q.
-		Order("transaction_date DESC, id DESC").
-		Limit(limit).
-		Offset(f.Offset).
-		Find(&out).Error; err != nil {
+	if err := q.Find(&out).Error; err != nil {
 		return nil, 0, err
 	}
 	for i := range out {
@@ -494,6 +500,29 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 		return nil, 0, err
 	}
 	return out, total, nil
+}
+
+// Keep reciprocal trade legs on one page and leave individual ledger rows
+// intact for filters and edits. A filter may still select only one side.
+func (r *transactionRepo) tradeActivityPage(ctx context.Context, matches *gorm.DB, limit, offset int) (*gorm.DB, int64, error) {
+	db := r.db.WithContext(ctx)
+	activities := db.Table("(?) AS matches", matches.Select("id, user_id, account_id, asset_id, kind, transfer_pair_id, transaction_date")).
+		Joins(`LEFT JOIN transactions partner ON matches.kind = ? AND partner.id = matches.transfer_pair_id
+			AND partner.transfer_pair_id = matches.id AND partner.kind = ? AND partner.deleted_at IS NULL
+			AND partner.user_id = matches.user_id AND partner.account_id = matches.account_id
+			AND partner.asset_id <> matches.asset_id AND partner.transaction_date = matches.transaction_date`, model.KindTradeLeg, model.KindTradeLeg).
+		Select("matches.id, matches.transaction_date, GREATEST(matches.id, COALESCE(partner.id, matches.id)) AS activity_id")
+	grouped := db.Table("(?) AS activities", activities)
+	var total int64
+	if err := grouped.Distinct("activity_id").Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+	page := db.Table("(?) AS activities", activities).Select("activity_id").Group("activity_id").
+		Order("MAX(transaction_date) DESC, activity_id DESC").Limit(limit).Offset(offset)
+	return db.Model(&model.Transaction{}).
+		Joins("JOIN (?) AS activity ON activity.id = transactions.id", activities).
+		Where("activity.activity_id IN (?)", page).
+		Order("activity.transaction_date DESC, activity.activity_id DESC, transactions.id DESC"), total, nil
 }
 
 // SpendTotal sums the spending-lens allocations (positive = spent, refunds

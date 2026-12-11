@@ -88,6 +88,7 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 //	merchant     — with spending=true, the exact Top merchants label
 //	subcategory_ids — with spending=true and category_id, comma-separated
 //	               extra categories to match: a group budget's covered set (#596)
+//	group_trades — with account_id, paginate matching trade pairs as one activity
 //	limit        — default 50, clamped to [1, 200]
 //	offset       — default 0, must be non-negative
 func (h *TransactionHandler) List(c *gin.Context) {
@@ -109,6 +110,7 @@ func (h *TransactionHandler) List(c *gin.Context) {
 		}
 		f.AssetID = &id
 	}
+	f.GroupTrades = f.AccountID != nil && f.AssetID == nil && c.Query("group_trades") == "true"
 	if v := c.Query("category_id"); v != "" {
 		if v == "null" {
 			f.UncategorizedOnly = true
