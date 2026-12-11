@@ -25,6 +25,7 @@ type transactionSyncLog struct {
 	mappingFailed            int
 	validationFailed         int
 	storageFailed            int
+	holdingsAttempted        bool
 }
 
 func (d *transactionSyncLog) observe(page SyncTransactionsPage) {
@@ -72,9 +73,9 @@ func (d *transactionSyncLog) rowFailed(code string) {
 }
 
 func (d *transactionSyncLog) write(source, creditPresent, unresolved string, transactionsErr, holdingsErr error) {
-	log.Printf("plaid sync: source=%s credit_accounts=%d transactions=%s provider_status=%s had_cursor=%t has_cursor=%t received=%d credit_received=%d credit_imported=%d credit_present=%s unresolved=%s mapping_failed=%d validation_failed=%d storage_failed=%d transactions_error=%s holdings_error=%s",
+	log.Printf("plaid sync: source=%s credit_accounts=%d transactions=%s provider_status=%s had_cursor=%t has_cursor=%t received=%d credit_received=%d credit_imported=%d credit_present=%s unresolved=%s mapping_failed=%d validation_failed=%d storage_failed=%d transactions_error=%s holdings_attempted=%t holdings_error=%s",
 		source, d.discoveredCreditAccounts, d.phase, d.status, d.hadCursor, d.hasCursor, d.received, d.creditReceived, d.creditImported,
-		creditPresent, unresolved, d.mappingFailed, d.validationFailed, d.storageFailed, syncErrorKind(transactionsErr), syncErrorKind(holdingsErr))
+		creditPresent, unresolved, d.mappingFailed, d.validationFailed, d.storageFailed, syncErrorKind(transactionsErr), d.holdingsAttempted, syncErrorKind(holdingsErr))
 }
 
 func (s *Service) unresolvedSyncErrors(ctx context.Context, userID int64, accounts SyncAccountsResult) string {

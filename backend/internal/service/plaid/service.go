@@ -629,6 +629,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, &diagnostic)
 	}
 	if slices.Contains(products, LinkInvestments) || legacyHoldings {
+		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
 		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
 	}

@@ -72,11 +72,11 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 	}{
 		{
 			name: "transactions skipped after discovering card", product: "investments", wantStatus: "ok",
-			wantLog: []string{"source=manual", "credit_accounts=1", "transactions=skipped", "credit_present=no"}, wantHTTP: 204,
+			wantLog: []string{"source=manual", "credit_accounts=1", "transactions=skipped", "credit_present=no", "holdings_attempted=true holdings_error=none"}, wantHTTP: 204,
 		},
 		{
 			name: "Plaid not ready", product: "transactions", status: "NOT_READY", wantStatus: "ok",
-			wantLog: []string{"provider_status=not_ready", "had_cursor=false has_cursor=false", "received=0"}, wantCalls: 1, wantHTTP: 204,
+			wantLog: []string{"provider_status=not_ready", "had_cursor=false has_cursor=false", "received=0", "holdings_attempted=false holdings_error=none"}, wantCalls: 1, wantHTTP: 204,
 		},
 		{
 			name: "Plaid ready without rows", product: "transactions", status: "INITIAL_UPDATE_COMPLETE",
