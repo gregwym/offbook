@@ -9,7 +9,9 @@ package plaid
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"regexp"
 	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
@@ -303,18 +305,7 @@ func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, product L
 	default:
 		return LinkToken{}, ErrInvalidLinkProduct
 	}
-	if c.redirectURI != "" {
-		req.SetRedirectUri(c.redirectURI)
-	}
-
-	resp, _, err := c.api.PlaidApi.LinkTokenCreate(ctx).LinkTokenCreateRequest(*req).Execute()
-	if err != nil {
-		return LinkToken{}, fmt.Errorf("plaid: link/token/create: %w", err)
-	}
-	return LinkToken{
-		Token:      resp.GetLinkToken(),
-		Expiration: resp.GetExpiration(),
-	}, nil
+	return c.createLinkToken(ctx, req)
 }
 
 func (c *SDKClient) CreateUpdateLinkToken(ctx context.Context, userID int64, accessToken string) (LinkToken, error) {
@@ -322,19 +313,46 @@ func (c *SDKClient) CreateUpdateLinkToken(ctx context.Context, userID int64, acc
 	req.SetUser(*plaid.NewLinkTokenCreateRequestUser(fmt.Sprintf("user-%d", userID)))
 	req.SetAccessToken(accessToken)
 	// Update mode omits `products` per Plaid's Link update-mode contract.
-	// OAuth institutions still need the redirect to resume re-auth.
+	return c.createLinkToken(ctx, req)
+}
+
+func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCreateRequest) (LinkToken, error) {
 	if c.redirectURI != "" {
 		req.SetRedirectUri(c.redirectURI)
 	}
 
 	resp, _, err := c.api.PlaidApi.LinkTokenCreate(ctx).LinkTokenCreateRequest(*req).Execute()
 	if err != nil {
-		return LinkToken{}, fmt.Errorf("plaid: link/token/create (update mode): %w", err)
+		return LinkToken{}, safeLinkTokenError(err)
 	}
 	return LinkToken{
 		Token:      resp.GetLinkToken(),
 		Expiration: resp.GetExpiration(),
 	}, nil
+}
+
+var (
+	linkErrorCodePattern = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+	linkRequestIDPattern = regexp.MustCompile(`^[A-Za-z0-9]{1,32}$`)
+)
+
+// Link errors are displayed in the connection picker. Keep only machine
+// diagnostics from Plaid; the SDK error and free-text fields can carry secrets.
+func safeLinkTokenError(err error) error {
+	message := "Plaid couldn’t start the connection. Try again. If it still fails, share this message with your Offbook administrator."
+	details, parseErr := plaid.ToPlaidError(err)
+	if parseErr != nil {
+		return errors.New(message)
+	}
+	if code := details.GetErrorCode(); linkErrorCodePattern.MatchString(code) {
+		message += "\nPlaid error: " + code
+	} else if details.ErrorType.IsValid() {
+		message += "\nPlaid error: " + string(details.ErrorType)
+	}
+	if id := details.GetRequestId(); linkRequestIDPattern.MatchString(id) {
+		message += "\nPlaid request ID: " + id
+	}
+	return errors.New(message)
 }
 
 func (c *SDKClient) ExchangePublicToken(ctx context.Context, publicToken string) (Item, error) {
