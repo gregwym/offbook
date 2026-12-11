@@ -42,7 +42,13 @@ export function TransactionsPage() {
   } = useTransactionsStore()
   const { accounts, fetch: fetchAccounts } = useAccountsStore()
   const { assets, fetch: fetchAssets } = useAssetsStore()
-  const { categories, fetch: fetchCategories } = useCategoriesStore()
+  const { categories: savedCategories, fetch: fetchCategories } = useCategoriesStore()
+  const categories = useMemo(() => {
+    const personalNames = new Set(savedCategories.filter((c) => !c.is_system).map((c) => c.name.toLowerCase()))
+    return savedCategories.map((c) =>
+      c.is_system && personalNames.has(c.name.toLowerCase()) ? { ...c, name: `${c.name} (system)` } : c,
+    )
+  }, [savedCategories])
   const {
     rules,
     fetch: fetchRules,
