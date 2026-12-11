@@ -41,7 +41,7 @@ export function ModalShell({
         aria-modal="true"
         aria-label={ariaLabel}
         aria-labelledby={ariaLabelledBy}
-        className={`flex w-full ${widths[size]} ${panel} flex-col overflow-y-auto bg-white shadow-xl`}
+        className={`flex w-full ${widths[size]} ${panel} flex-col overflow-y-auto wrap-anywhere bg-white shadow-xl`}
       >
         {children}
       </div>

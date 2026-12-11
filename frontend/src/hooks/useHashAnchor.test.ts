@@ -47,7 +47,6 @@ describe('useHashAnchor', () => {
   it('scrolls on landing and again when the page grows above it', () => {
     renderHook(() => useHashAnchor('#linked-institutions'))
     expect(scroll).toHaveBeenCalledTimes(1)
-    // The page content, not <body>: AppShell scrolls inside <main>.
     expect(observed).toBe(page)
     resize?.()
     expect(scroll).toHaveBeenCalledTimes(2)
