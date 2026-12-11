@@ -6,6 +6,8 @@ import (
 	"gorm.io/gorm"
 )
 
+const ReconciliationCategorySlug = "reconciliation"
+
 type Category struct {
 	ID int64 `gorm:"primaryKey" json:"id"`
 	// UserID owns a user-created category; NULL means a system category
@@ -28,3 +30,7 @@ type Category struct {
 }
 
 func (Category) TableName() string { return "categories" }
+
+func (c Category) IsReconciliationCategory() bool {
+	return c.IsSystem && c.UserID == nil && c.Slug == ReconciliationCategorySlug
+}

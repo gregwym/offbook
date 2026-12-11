@@ -237,7 +237,42 @@ func (s *TransactionService) inTx(ctx context.Context, fn func(ts *TransactionSe
 }
 
 func (s *TransactionService) List(ctx context.Context, userID int64, f repository.TransactionFilter) ([]model.Transaction, int64, error) {
-	return s.repo.List(ctx, userID, f)
+	rows, total, err := s.repo.List(ctx, userID, f)
+	if err != nil {
+		return nil, 0, err
+	}
+	if err := s.applyReconciliationCategory(ctx, rows); err != nil {
+		return nil, 0, err
+	}
+	return rows, total, nil
+}
+
+// The category on a legacy row is a read default. Apply it to the response
+// after any write so editing an unrelated field doesn't store the default.
+func (s *TransactionService) applyReconciliationCategory(ctx context.Context, rows []model.Transaction) error {
+	var categoryID *int64
+	for i := range rows {
+		if !rows[i].NeedsReconciliationCategory() {
+			continue
+		}
+		if categoryID == nil {
+			id, err := s.categoryRepo.ReconciliationID(ctx)
+			if err != nil {
+				return fmt.Errorf("load reconciliation category: %w", err)
+			}
+			categoryID = &id
+		}
+		rows[i].CategoryID = categoryID
+	}
+	return nil
+}
+
+func (s *TransactionService) transactionForDisplay(ctx context.Context, t *model.Transaction) (*model.Transaction, error) {
+	rows := []model.Transaction{*t}
+	if err := s.applyReconciliationCategory(ctx, rows); err != nil {
+		return nil, err
+	}
+	return &rows[0], nil
 }
 
 // SpendTotal is the spending figure behind a spending-lens List (#571).
@@ -253,7 +288,7 @@ func (s *TransactionService) Get(ctx context.Context, userID, id int64) (*model.
 		}
 		return nil, err
 	}
-	return t, nil
+	return s.transactionForDisplay(ctx, t)
 }
 
 func (s *TransactionService) Update(ctx context.Context, userID, id int64, in UpdateTransactionInput) (*model.Transaction, error) {
@@ -361,7 +396,7 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 			return nil, err
 		}
 	}
-	return t, nil
+	return s.transactionForDisplay(ctx, t)
 }
 
 // SplitInput is one requested split line (#438).

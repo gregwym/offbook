@@ -18,14 +18,16 @@ import (
 // called with), and counts how many times Categorize was invoked so tests
 // can assert the AI call count / budget accounting.
 type fakeCategorizer struct {
-	calls int
+	calls   int
+	options []categorization.CategoryOption
 	// verdicts, if set, is returned verbatim for every call (ignoring the
 	// candidates); callers can index by Ref.
 	respond func(candidates []categorization.Candidate) []categorization.Verdict
 }
 
-func (f *fakeCategorizer) Categorize(_ context.Context, candidates []categorization.Candidate, _ []categorization.CategoryOption) ([]categorization.Verdict, error) {
+func (f *fakeCategorizer) Categorize(_ context.Context, candidates []categorization.Candidate, options []categorization.CategoryOption) ([]categorization.Verdict, error) {
 	f.calls++
+	f.options = options
 	if f.respond == nil {
 		return nil, nil
 	}
@@ -141,6 +143,11 @@ func TestRunCategorizationPass_CacheMiss_CallsAIAndPopulatesCache(t *testing.T) 
 	}
 	if fake.calls != 1 {
 		t.Errorf("categorizer called %d times, want 1", fake.calls)
+	}
+	for _, option := range fake.options {
+		if option.Slug == model.ReconciliationCategorySlug {
+			t.Error("the built-in reconciliation category was offered for a normal transaction")
+		}
 	}
 	if res.AICalls != 1 || res.Categorized != 1 || res.CacheHits != 0 {
 		t.Errorf("res = %+v", res)
