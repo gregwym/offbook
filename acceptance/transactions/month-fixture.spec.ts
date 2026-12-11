@@ -152,12 +152,13 @@ test.describe('acceptance month fixture', () => {
     }
     // #659: the accounts band names an account the way Accounts does.
     const feeding = page.locator('section', { has: page.getByRole('heading', { name: 'Accounts feeding this' }) })
-    const checkingRow = feeding.locator('div', { hasText: 'QAM Checking' }).last()
+    const checkingRow = feeding.getByRole('listitem').filter({ hasText: 'QAM Checking' })
     await expect(checkingRow.getByText('Checking', { exact: true })).toBeVisible()
     await expect(checkingRow.getByText('Manual', { exact: true })).toBeVisible()
-    await expect(feeding.locator('div', { hasText: 'QAM Card' }).last().getByText('Credit card', { exact: true })).toBeVisible()
+    const insightCard = feeding.getByRole('listitem').filter({ hasText: 'QAM Card' })
+    await expect(insightCard.getByText('Credit card', { exact: true })).toBeVisible()
     // #674: so is its balance, matching Accounts.
-    await expect(feeding.locator('div', { hasText: 'QAM Card' }).last()).toContainText(`${fmt(-per.card)} USD`)
+    await expect(insightCard).toContainText(`${fmt(-per.card)} USD`)
     await expect(feeding.getByText(/^(checking|savings|credit_card|investment|manual)$/)).toHaveCount(0)
     await expectNoClipping(page, 'insights')
     await snap(page, testInfo, 'insights')

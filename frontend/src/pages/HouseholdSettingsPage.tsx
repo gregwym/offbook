@@ -191,14 +191,14 @@ export function HouseholdSettingsPage() {
               </p>
             ) : (
               <>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
                   <select
                     value={transferTarget === '' ? '' : String(transferTarget)}
                     onChange={(e) =>
                       setTransferTarget(e.target.value === '' ? '' : Number.parseInt(e.target.value, 10))
                     }
                     disabled={transferring}
-                    className="flex-1 max-w-xs rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+                    className="w-full min-w-0 max-w-xs rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:opacity-50 sm:flex-1"
                   >
                     <option value="">Transfer ownership to…</option>
                     {otherActive.map((m) => (

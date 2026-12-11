@@ -288,10 +288,10 @@ describe('InsightsPage accounts band labels', () => {
       total: 2,
     })))
     renderPage(<InsightsPage />)
-    const dated = (await screen.findByText('Shared savings')).parentElement
+    const dated = (await screen.findByText('Shared savings')).closest('li')
     expect(dated).toHaveTextContent('200.00')
     expect(dated?.querySelector('time')).toHaveAttribute('datetime', '2026-11-03')
-    expect(screen.getByText('Undated').parentElement).not.toHaveTextContent('Balance checked')
+    expect(screen.getByText('Undated').closest('li')).not.toHaveTextContent('Balance checked')
   })
 
   it('labels account type and institution the way Accounts does', async () => {

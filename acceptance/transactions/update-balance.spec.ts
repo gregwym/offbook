@@ -91,14 +91,17 @@ test.describe('update manual account balance', () => {
     expect(Number(summary.data.spending)).toBe(100)
     expect(Number(summary.data.income)).toBe(1200)
 
-    // The reconciliation view explains both and lets the user acknowledge.
-    await attention.click()
+    // The account summary must keep the review entry usable at narrow widths.
+    const mobile = page.viewportSize()!.width < 768
+    await page.setViewportSize(mobile ? { width: 320, height: 720 } : { width: 900, height: 768 })
+    await page.goto('/insights')
+    const insightsAttention = page.getByRole('link', { name: 'needs attention', exact: true })
+    await insightsAttention.click()
     await expect(page).toHaveURL(new RegExp(`/accounts/${accountID}/reconciliation$`))
     await expect(page.getByRole('heading', { name: 'Reconciliation: Balance Checking' })).toBeVisible()
     // #512: plain language, no raw enum names, on every width.
     await expect(page.getByText(/compares it with what your transactions add up/)).toBeVisible()
     await expect(page.getByText('opening_balance')).toHaveCount(0)
-    const mobile = page.viewportSize()!.width < 768
     if (mobile) {
       // Stacked cards: every figure, the note input and both buttons are on
       // screen, not clipped behind a sideways-scrolling table.
@@ -121,6 +124,13 @@ test.describe('update manual account balance', () => {
       await expect(adj).toContainText('Reviewed')
     } else {
       const table = page.getByRole('table')
+      const wideTable = await table.evaluate((element) => {
+        const wrapper = element.parentElement!
+        wrapper.scrollBy(500, 0)
+        return { outside: document.scrollingElement!.scrollWidth - innerWidth, inside: wrapper.scrollLeft }
+      })
+      expect(wideTable.outside).toBe(0)
+      expect(wideTable.inside).toBeGreaterThan(0)
       await expect(table.getByRole('columnheader', { name: 'Your transactions' })).toBeVisible()
       await expect(table.getByRole('row').filter({ hasText: 'Opening balance' })).toContainText('You')
       const adj = table.getByRole('row').filter({ hasText: 'Adjustment' })
