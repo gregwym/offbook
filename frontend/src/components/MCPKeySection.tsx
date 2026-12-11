@@ -51,9 +51,9 @@ export function MCPKeySection() {
 
   return (
     <section aria-labelledby="mcp-heading" className="space-y-3">
-      <h2 id="mcp-heading" className="text-lg font-semibold text-gray-900">OpenBot read access</h2>
+      <h2 id="mcp-heading" className="text-lg font-semibold text-gray-900">MCP report access</h2>
       <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
-        <p className="text-sm text-gray-600">Give OpenBot read-only access to one book. A household key reads shared totals.</p>
+        <p className="text-sm text-gray-600">Connect an MCP client to read reports from one book. A household key reads shared totals.</p>
         {active !== null && (
           <>
             <p aria-live="polite" className="text-sm">{active ? `Active read key: ${bookName[active]} book.` : 'No active read key.'}</p>
@@ -66,14 +66,16 @@ export function MCPKeySection() {
                 {books.map((book) => <option key={book} value={book}>{bookName[book]}</option>)}
               </select>
             </label>
-            {active && <p className="break-all text-sm">MCP endpoint: <code>{mcpEndpoint()}</code></p>}
+            {active && <p className="text-sm">
+              Streamable HTTP endpoint: <code className="break-all">{mcpEndpoint()}</code>.
+              {' '}Set the HTTP header <code>Authorization: Bearer &lt;key&gt;</code> in your MCP client.
+            </p>}
             {active && <p className="text-sm text-gray-600">Replacing or revoking the key immediately stops access with the old key.</p>}
             <div className="flex flex-wrap gap-2">
               <button type="button" className={button} disabled={busy || !books.includes(selected)} onClick={() => void change('issue')}>{active ? 'Replace read key' : 'Create read key'}</button>
               {active && <button type="button" className={button} disabled={busy} onClick={() => void change('revoke')}>Revoke read key</button>}
             </div>
             {key && <div className="space-y-2 rounded bg-gray-50 p-3 text-sm">
-              <p>Select the allowed assistants in OpenBot before saving this key in the protected Authorization header as <code>Bearer &lt;key&gt;</code>.</p>
               <label className="block">New read key
                 <input type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} readOnly value={key}
                   onFocus={(e) => e.target.select()} className="mt-1 w-full rounded border border-gray-300 px-2 py-1 font-mono" />
