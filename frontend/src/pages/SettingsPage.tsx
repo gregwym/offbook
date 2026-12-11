@@ -485,9 +485,9 @@ function AboutSection() {
         <h2 className="text-base font-medium text-gray-900">About</h2>
       </div>
       <div className="px-5 py-4">
-        <div className="flex items-center justify-between text-sm">
-          <span className="text-gray-500">Build version</span>
-          <span className="font-mono text-gray-900">{version ?? '…'}</span>
+        <div className="grid gap-2 text-sm sm:flex sm:items-baseline sm:justify-between">
+          <span className="shrink-0 text-gray-500">Build version</span>
+          <span className="font-mono wrap-anywhere text-gray-900">{version ?? '…'}</span>
         </div>
         <p className="mt-1 text-xs text-gray-500">
           Short git SHA of the running server build. Compare against{' '}
@@ -612,13 +612,13 @@ function AISettingsSection() {
         {/* Endpoint URL */}
         <div>
           <label className="block text-sm font-medium text-gray-800 mb-1">Endpoint URL</label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="text"
               placeholder={PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}
               value={endpointDraft}
               onChange={(e) => setEndpointDraft(e.target.value)}
-              className="flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+              className="min-w-0 basis-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none sm:basis-0 sm:flex-1"
             />
             <button
               type="button"
@@ -648,13 +648,13 @@ function AISettingsSection() {
         {/* Token */}
         <div>
           <label className="block text-sm font-medium text-gray-800 mb-1">API token</label>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <input
               type="password"
               placeholder={settings.api_token_set ? '••••••••  (token set)' : 'sk-…'}
               value={tokenDraft}
               onChange={(e) => setTokenDraft(e.target.value)}
-              className="flex-1 rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none"
+              className="min-w-0 basis-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none sm:basis-0 sm:flex-1"
             />
             <button
               type="button"

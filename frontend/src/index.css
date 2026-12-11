@@ -1,5 +1,11 @@
 @import "tailwindcss";
 
+/* Wide tables own their horizontal overflow and their hidden labels. */
+@utility table-scroll {
+  position: relative;
+  overflow-x: auto;
+}
+
 html,
 body,
 #root {
