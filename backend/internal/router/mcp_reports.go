@@ -24,12 +24,19 @@ type mcpReports struct {
 	valuation *valuation.Service
 }
 
+func reportBook(l mcpserver.Ledger) string {
+	if l.IsHousehold() {
+		return model.ScopeHousehold
+	}
+	return model.ScopePersonal
+}
+
 type overviewReport struct {
 	Book             string    `json:"book"`
 	Currency         string    `json:"currency"`
 	From             time.Time `json:"from"`
 	To               time.Time `json:"to_exclusive"`
-	AsOf             time.Time `json:"as_of"`
+	GeneratedAt      time.Time `json:"generated_at"`
 	NetWorth         string    `json:"net_worth"`
 	NetWorthComplete bool      `json:"net_worth_complete"`
 	MissingPrices    []string  `json:"missing_prices"`
@@ -40,13 +47,12 @@ type overviewReport struct {
 }
 
 func (r mcpReports) Overview(ctx context.Context, l mcpserver.Ledger) (*overviewReport, error) {
-	out := &overviewReport{Book: model.ScopePersonal, AsOf: time.Now().UTC(), MissingPrices: []string{}}
+	out := &overviewReport{Book: reportBook(l), GeneratedAt: time.Now().UTC(), MissingPrices: []string{}}
 	if l.IsHousehold() {
 		s, err := r.household.Dashboard(ctx, l.HouseholdID, household.PeriodCurrentMonth)
 		if err != nil {
 			return nil, err
 		}
-		out.Book = model.ScopeHousehold
 		out.From, out.To = s.Period.From, s.Period.To
 		out.Currency, out.NetWorth, out.NetWorthComplete = s.NetWorthCurrency, s.NetWorth, s.NetWorthComplete
 		out.Income, out.Spending, out.FlowComplete, out.Accounts = s.Income, s.Spending, s.FlowComplete, int64(s.AccountCount)
@@ -69,6 +75,7 @@ func (r mcpReports) Overview(ctx context.Context, l mcpserver.Ledger) (*overview
 }
 
 type budgetReport struct {
+	Book           string `json:"book"`
 	Month          string `json:"month"`
 	Currency       string `json:"currency"`
 	BudgetCount    int    `json:"budget_count"`
@@ -98,13 +105,13 @@ func (r mcpReports) Budgets(ctx context.Context, l mcpserver.Ledger, month strin
 		if err != nil {
 			return nil, err
 		}
-		return &budgetReport{Month: b.Month, Currency: b.Currency, BudgetCount: b.BudgetCount, Budgeted: b.Budgeted, Carryover: b.Carryover, SpentInBudgets: b.SpentInBudgets, Remaining: b.Remaining, TotalSpending: b.TotalSpending, Complete: b.SpendingComplete}, nil
+		return &budgetReport{Book: reportBook(l), Month: b.Month, Currency: b.Currency, BudgetCount: b.BudgetCount, Budgeted: b.Budgeted, Carryover: b.Carryover, SpentInBudgets: b.SpentInBudgets, Remaining: b.Remaining, TotalSpending: b.TotalSpending, Complete: b.SpendingComplete}, nil
 	}
 	b, err := r.budgets.MonthSummary(ctx, l.UserID, on)
 	if err != nil {
 		return nil, err
 	}
-	return &budgetReport{Month: b.Month, Currency: b.Currency, BudgetCount: b.BudgetCount, Budgeted: b.Budgeted.String(), Carryover: b.Carryover.String(), SpentInBudgets: b.SpentInBudgets.String(), Remaining: b.Remaining.String(), TotalSpending: b.TotalSpending.String(), Complete: b.SpendingComplete}, nil
+	return &budgetReport{Book: reportBook(l), Month: b.Month, Currency: b.Currency, BudgetCount: b.BudgetCount, Budgeted: b.Budgeted.String(), Carryover: b.Carryover.String(), SpentInBudgets: b.SpentInBudgets.String(), Remaining: b.Remaining.String(), TotalSpending: b.TotalSpending.String(), Complete: b.SpendingComplete}, nil
 }
 
 type holding struct {
@@ -115,13 +122,14 @@ type holding struct {
 	Complete bool    `json:"complete"`
 }
 type holdingsReport struct {
-	Currency string    `json:"currency"`
-	AsOf     time.Time `json:"as_of"`
-	Rows     []holding `json:"holdings"`
+	Book        string    `json:"book"`
+	Currency    string    `json:"currency"`
+	GeneratedAt time.Time `json:"generated_at"`
+	Rows        []holding `json:"holdings"`
 }
 
 func (r mcpReports) Holdings(ctx context.Context, l mcpserver.Ledger) (*holdingsReport, error) {
-	out := &holdingsReport{Rows: []holding{}, AsOf: time.Now().UTC()}
+	out := &holdingsReport{Book: reportBook(l), Rows: []holding{}, GeneratedAt: time.Now().UTC()}
 	if l.IsHousehold() {
 		rows, quote, err := r.household.AllocationWithCurrency(ctx, l.HouseholdID)
 		if err != nil {
@@ -151,7 +159,7 @@ func (r mcpReports) Holdings(ctx context.Context, l mcpserver.Ledger) (*holdings
 		if err != nil {
 			return nil, err
 		}
-		val, err := r.valuation.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, out.AsOf, quote.ID)
+		val, err := r.valuation.Value(ctx, model.Position{AssetID: p.AssetID, Quantity: p.Quantity}, out.GeneratedAt, quote.ID)
 		row := holding{Kind: p.Kind, Symbol: asset.Symbol, Quantity: p.Quantity.String()}
 		switch {
 		case err == nil:
@@ -176,34 +184,35 @@ type accountHealth struct {
 	AdjustmentAmount *string `json:"adjustment_amount,omitempty"`
 }
 type healthReport struct {
-	AsOf               time.Time       `json:"as_of"`
-	AccountCount       int             `json:"account_count"`
-	PartialBalances    int             `json:"partial_balances"`
-	SharedWithoutCheck *int            `json:"shared_without_balance_check,omitempty"`
-	OldestSharedCheck  *string         `json:"oldest_shared_balance_check,omitempty"`
-	Accounts           []accountHealth `json:"personal_accounts,omitempty"`
+	Book                   string          `json:"book"`
+	GeneratedAt            time.Time       `json:"generated_at"`
+	AccountCount           int             `json:"account_count"`
+	PartialBalances        int             `json:"partial_balances"`
+	SharedWithoutCheckDate *int            `json:"shared_accounts_without_check_date,omitempty"`
+	OldestSharedCheck      *string         `json:"oldest_shared_balance_check,omitempty"`
+	Accounts               []accountHealth `json:"personal_accounts,omitempty"`
 }
 
 func (r mcpReports) DataHealth(ctx context.Context, l mcpserver.Ledger) (*healthReport, error) {
-	out := &healthReport{AsOf: time.Now().UTC(), Accounts: []accountHealth{}}
+	out := &healthReport{Book: reportBook(l), GeneratedAt: time.Now().UTC(), Accounts: []accountHealth{}}
 	if l.IsHousehold() {
 		rows, err := r.household.AccountSummaries(ctx, l.HouseholdID)
 		if err != nil {
 			return nil, err
 		}
 		out.AccountCount = len(rows)
-		unchecked := 0
+		withoutDate := 0
 		for _, row := range rows {
 			if !row.Complete {
 				out.PartialBalances++
 			}
 			if row.BalanceCheckedOn == nil {
-				unchecked++
+				withoutDate++
 			} else if out.OldestSharedCheck == nil || *row.BalanceCheckedOn < *out.OldestSharedCheck {
 				out.OldestSharedCheck = row.BalanceCheckedOn
 			}
 		}
-		out.SharedWithoutCheck = &unchecked
+		out.SharedWithoutCheckDate = &withoutDate
 		return out, nil
 	}
 	for offset := 0; ; {

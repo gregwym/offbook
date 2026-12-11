@@ -134,21 +134,40 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 	personal := client(keyRequest(http.MethodPut, "personal", 200))
 	insertPrice(t, db, jpy, usd, "0.01", day.UTC().Truncate(24*time.Hour).Add(-time.Hour))
 	check("personal overview", call(personal, "overview"), map[string]any{"book": "personal", "spending": "8", "currency": "USD", "net_worth": "10", "flow_complete": true})
-	check("personal budgets", call(personal, "budgets"), map[string]any{"budgeted": "100", "spent_in_budgets": "8", "remaining": "92", "spending_complete": true})
-	perHold := call(personal, "holdings")["holdings"].([]any)
+	check("personal budgets", call(personal, "budgets"), map[string]any{"book": "personal", "budgeted": "100", "spent_in_budgets": "8", "remaining": "92", "spending_complete": true})
+	perHoldings := call(personal, "holdings")
+	check("personal holdings", perHoldings, map[string]any{"book": "personal"})
+	perHold := perHoldings["holdings"].([]any)
 	if len(perHold) != 1 {
 		t.Fatalf("personal positions=%v", perHold)
 	}
 	check("personal holding", perHold[0].(map[string]any), map[string]any{"symbol": "JPY", "quantity": "1000", "value": "10", "complete": true})
+	observation := model.AccountBalanceObservation{
+		UserID: reader, AccountID: own.ID, AssetID: jpy, Source: "plaid",
+		ObservedQuantity: decimal.NewFromInt(1000), AsOf: time.Now().UTC().AddDate(0, 0, -7),
+	}
+	if err := db.Create(&observation).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Delete(&observation) })
 	health := call(personal, "data_health")
+	check("personal data health", health, map[string]any{"book": "personal"})
 	if len(health["personal_accounts"].([]any)) != 1 {
 		t.Fatal("unexpected personal accounts")
+	}
+	check("personal observation date", health["personal_accounts"].([]any)[0].(map[string]any), map[string]any{"last_observed_on": observation.AsOf.Format(time.DateOnly)})
+	generatedAt, _ := health["generated_at"].(string)
+	generated, err := time.Parse(time.RFC3339Nano, generatedAt)
+	if err != nil || !generated.After(observation.AsOf) {
+		t.Fatalf("report generation time %q must follow the stored observation", generatedAt)
 	}
 	sharedBook := client(keyRequest(http.MethodPut, "household", 200))
 	refused(personal)
 	check("shared overview", call(sharedBook, "overview"), map[string]any{"book": "household", "spending": "28", "currency": "USD", "net_worth": "160", "flow_complete": true})
-	check("shared budgets", call(sharedBook, "budgets"), map[string]any{"budgeted": "100", "spent_in_budgets": "28", "remaining": "72", "spending_complete": true})
-	hhHold := call(sharedBook, "holdings")["holdings"].([]any)
+	check("shared budgets", call(sharedBook, "budgets"), map[string]any{"book": "household", "budgeted": "100", "spent_in_budgets": "28", "remaining": "72", "spending_complete": true})
+	sharedHoldings := call(sharedBook, "holdings")
+	check("shared holdings", sharedHoldings, map[string]any{"book": "household"})
+	hhHold := sharedHoldings["holdings"].([]any)
 	if len(hhHold) != 1 {
 		t.Fatalf("shared holdings=%v", hhHold)
 	}
@@ -157,7 +176,7 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 	if _, ok := health["personal_accounts"]; ok {
 		t.Fatal("household returned personal account details")
 	}
-	check("shared balance checks", health, map[string]any{"account_count": json.Number("3"), "shared_without_balance_check": json.Number("3")})
+	check("shared balance checks", health, map[string]any{"book": "household", "account_count": json.Number("3"), "shared_accounts_without_check_date": json.Number("3")})
 	check("previous household budget", callWith(sharedBook, "budgets", map[string]any{"month": previousMonth.Format("2006-01")}), map[string]any{"budgeted": "80", "remaining": "80", "month": previousMonth.Format("2006-01")})
 	if err := db.Model(&model.User{}).Where("id = ?", owner).Update("primary_currency_asset_id", jpy).Error; err != nil {
 		t.Fatal(err)

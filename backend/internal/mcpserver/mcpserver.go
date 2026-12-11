@@ -32,7 +32,8 @@ const (
 	serverName      = "offbook"
 	instructions    = "Read-only access to one Offbook ledger, chosen when the credential was issued. " +
 		"Tools cannot select another user or household and cannot change any data. " +
-		"Amounts are exact decimal strings."
+		"Each report identifies its book as personal or household. Amounts are exact decimal strings. " +
+		"The generated_at timestamp is when Offbook prepared the report. Use data_health for available balance observation dates."
 )
 
 // Ledger is the one book a credential reads. It is fixed when the credential
@@ -274,7 +275,7 @@ func buildTools[O, B, H, D any]() (toolSet, error) {
 		return toolSet{}, err
 	}
 	if ts.budgets, err = readOnlyTool[B]("budgets", "Budgets",
-		"Budget limits and spending for one calendar month of this credential's ledger.", budgetsIn); err != nil {
+		"Aggregate budget limits, remaining funds and spending for one calendar month. Personal limits and remaining funds cover active monthly budgets only. Total spending includes spending outside those budgets.", budgetsIn); err != nil {
 		return toolSet{}, err
 	}
 	if ts.holdings, err = readOnlyTool[H]("holdings", "Holdings",
@@ -282,7 +283,7 @@ func buildTools[O, B, H, D any]() (toolSet, error) {
 		return toolSet{}, err
 	}
 	if ts.dataHealth, err = readOnlyTool[D]("data_health", "Data health",
-		"Personal account sync, balance observations and reconciliation flags, or a household summary of shared balance checks and incomplete valuations.", empty); err != nil {
+		"Personal account sync, balance observations and reconciliation flags, or a household summary of shared balance check dates and incomplete valuations. A shared account can lack a check date even after a successful sync, including accounts with only Plaid cash observations.", empty); err != nil {
 		return toolSet{}, err
 	}
 	return ts, nil
