@@ -178,10 +178,15 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	obsRepo := repository.NewBalanceObservationRepository(tx)
 	assets := repository.NewAssetRepository(tx)
 
+	type reportedPrice struct {
+		currency string
+		amount   decimal.Decimal
+	}
 	type reportedPosition struct {
 		plaidAccountID      string
 		quantity            decimal.Decimal
 		costBasis           decimal.Decimal
+		prices              []reportedPrice
 		unconfirmed         bool
 		needsPortfolioTotal bool
 		incompleteCostBasis bool
@@ -226,32 +231,14 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		position.needsPortfolioTotal = position.needsPortfolioTotal || anotherSecurity || duplicate
 		position.costBasis = position.costBasis.Add(h.CostBasis)
 		position.incompleteCostBasis = position.incompleteCostBasis || h.CostBasis.IsZero()
-		positions[key] = position
-
-		// Persist a Plaid-fed price observation when present. Use
-		// the holding's currency (security's IsoCurrencyCode) as
-		// the quote asset; resolves via the account's fiat asset
-		// when matching.
-		if !conflicting && !h.InstitutionPrice.IsZero() {
+		if !h.InstitutionPrice.IsZero() {
 			currency := security.IsoCurrencyCode
 			if currency == "" {
 				currency = "USD"
 			}
-			quoteAsset, err := assets.EnsureBySymbolKind(ctx, currency, model.AssetKindFiat, currency)
-			if err != nil {
-				return result, fmt.Errorf("plaid: ensure quote asset %s: %w", currency, err)
-			}
-			if err := priceRepo.Insert(ctx, &model.Price{
-				AssetID:      assetID,
-				QuoteAssetID: quoteAsset.ID,
-				AsOf:         time.Now().UTC(),
-				Price:        h.InstitutionPrice,
-				Source:       "plaid",
-			}); err != nil {
-				return result, fmt.Errorf("insert price: %w", err)
-			}
-			result.PricesObserved++
+			position.prices = append(position.prices, reportedPrice{currency, h.InstitutionPrice})
 		}
+		positions[key] = position
 	}
 	complete := completePortfolios(snapshot, assetBySecurity, asOf)
 	for key, conflicting := range repeated {
@@ -259,6 +246,11 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			delete(complete, key.accountID)
 		}
 	}
+	type quoteKey struct {
+		assetID  int64
+		currency string
+	}
+	prices := make(map[quoteKey]decimal.Decimal)
 	for key, reported := range positions {
 		_, portfolioConfirmed := complete[reported.plaidAccountID]
 		if reported.unconfirmed || (reported.needsPortfolioTotal && !portfolioConfirmed) {
@@ -284,6 +276,34 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		if err := posRepo.Upsert(ctx, position); err != nil {
 			return result, fmt.Errorf("upsert position: %w", err)
 		}
+		for _, quote := range reported.prices {
+			market := quoteKey{key.assetID, quote.currency}
+			if previous, found := prices[market]; found && !previous.Equal(quote.amount) {
+				// A shared market price cannot be chosen from conflicting quotes.
+				prices[market] = decimal.Zero
+			} else {
+				prices[market] = quote.amount
+			}
+		}
+	}
+	for key, price := range prices {
+		if price.IsZero() {
+			continue
+		}
+		quoteAsset, err := assets.EnsureBySymbolKind(ctx, key.currency, model.AssetKindFiat, key.currency)
+		if err != nil {
+			return result, fmt.Errorf("plaid: ensure quote asset %s: %w", key.currency, err)
+		}
+		if err := priceRepo.Insert(ctx, &model.Price{
+			AssetID:      key.assetID,
+			QuoteAssetID: quoteAsset.ID,
+			AsOf:         asOf,
+			Price:        price,
+			Source:       "plaid",
+		}); err != nil {
+			return result, fmt.Errorf("insert price: %w", err)
+		}
+		result.PricesObserved++
 	}
 	if item.InvestmentTransactionsEnabled {
 		result.complete = complete

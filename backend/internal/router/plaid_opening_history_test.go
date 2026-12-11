@@ -115,7 +115,8 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					case test.holdingCase == "conflict":
 						holdings[1] = holding(firstSecurity, 6, 10)
 					case test.holdingCase == "later unconfirmed" && step >= 4:
-						holdings[1] = holding(otherSecurity, 8, 10)
+						holdings[0] = holding(firstSecurity, 4, 20)
+						holdings[1] = holding(otherSecurity, 8, 30)
 					}
 					if step%2 == 1 {
 						slices.Reverse(holdings)
@@ -178,12 +179,23 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			} else {
 				sync()
 			}
-			phase.Store(4)
-			sync()
-			sync()
-
 			var account model.Account
 			check(db.First(&account, "user_id = ? AND plaid_account_id = ?", user.ID, accountID).Error)
+			readAccount := func() service.AccountResponse {
+				var reply struct{ Data service.AccountResponse }
+				check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &reply))
+				return reply.Data
+			}
+			for step := int32(4); step <= 5; step++ {
+				phase.Store(step)
+				sync()
+				if test.holdingCase == "later unconfirmed" {
+					if current := readAccount().Balance; !current.Equal(decimal.NewFromInt(100)) {
+						t.Fatalf("unconfirmed quotes changed the account balance on snapshot %d: %s, want 100", step, current)
+					}
+				}
+			}
+
 			var stock model.Asset
 			check(db.First(&stock, "symbol = ?", prefix).Error)
 			check(db.Create(&model.Price{AssetID: stock.ID, QuoteAssetID: account.PrimaryQuoteAssetID, Price: decimal.NewFromInt(10), AsOf: older, Source: "plaid"}).Error)
@@ -255,21 +267,20 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			if len(history.Data) != 3 || history.Data[0].Total != pastTotal || history.Data[1].Total != pastTotal || history.Data[2].Total != latestTotal {
 				t.Fatalf("wrong month-end history: %+v", history.Data)
 			}
-			var accountView struct{ Data service.AccountResponse }
-			check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &accountView))
+			accountView := readAccount()
 			wantCurrent := latestTotal
 			if unknownCash {
 				wantCurrent = "100"
 			}
 			if unconfirmed {
 				wantCurrent = "0"
-				if accountView.Data.BalanceComplete || accountView.Data.Positions == nil ||
-					len(*accountView.Data.Positions) != 0 || !stockTraded.Equal(decimal.NewFromInt(4)) {
+				if accountView.BalanceComplete || accountView.Positions == nil ||
+					len(*accountView.Positions) != 0 || !stockTraded.Equal(decimal.NewFromInt(4)) {
 					t.Fatal("unconfirmed holdings must not appear as a confirmed position, but their trades must be imported")
 				}
 			}
-			if accountView.Data.Balance.String() != wantCurrent {
-				t.Fatalf("current balance = %s, want %s", accountView.Data.Balance, wantCurrent)
+			if accountView.Balance.String() != wantCurrent {
+				t.Fatalf("current balance = %s, want %s", accountView.Balance, wantCurrent)
 			}
 		})
 	}
