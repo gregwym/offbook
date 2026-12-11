@@ -27,7 +27,7 @@ import (
 
 func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	r := gin.New()
-	r.Use(gin.Logger(), gin.Recovery(), corsMiddleware(cfg.FrontendURL))
+	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Skip: plaidSyncRequest}), requestRecovery(), corsMiddleware(cfg.FrontendURL))
 
 	health := handler.NewHealthHandler(gormDB)
 

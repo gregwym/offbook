@@ -18,6 +18,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -322,6 +323,7 @@ func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID st
 }
 
 func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, portfoliosNeedingHoldings []string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
+	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return HoldingsReconcileResult{}, ErrNotConfigured
 	}
@@ -437,8 +439,6 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 				return fmt.Errorf("plaid: reconcile holding (acct=%d asset=%d): %w", ref.ID, assetID, err)
 			}
 			if rec != nil {
-				log.Printf("plaid: holdings reconcile drift (acct=%d asset=%d plaid=%s) — wrote %s of %s",
-					ref.ID, assetID, h.Quantity.String(), rec.Kind, rec.Amount.String())
 				result.PositionsAdjusted++
 			}
 			pos := &model.Position{

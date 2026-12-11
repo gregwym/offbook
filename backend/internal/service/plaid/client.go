@@ -144,6 +144,8 @@ type SyncTransactionsPage struct {
 	Removed    []string // plaid_transaction_id values to soft-delete
 	NextCursor string
 	HasMore    bool
+
+	UpdateStatus plaid.TransactionsUpdateStatus
 }
 
 // PlaidTransaction is the slim view of one Plaid transaction. The
@@ -466,6 +468,8 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 		Removed:    make([]string, 0, len(resp.GetRemoved())),
 		NextCursor: resp.GetNextCursor(),
 		HasMore:    resp.GetHasMore(),
+
+		UpdateStatus: resp.GetTransactionsUpdateStatus(),
 	}
 	for _, t := range resp.GetAdded() {
 		page.Added = append(page.Added, convertPlaidTransaction(t))
