@@ -31,9 +31,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 )
 
-// systemCategoryCount is the number of seeded system categories (migration
-// 000002). The round-trip asserts every one re-appears after a fresh up.
-const systemCategoryCount = 20
+// The round-trip asserts the seeded system categories re-appear after a fresh up.
+const systemCategoryCount = 21
 
 func main() {
 	path := flag.String("path", "migrations", "migrations directory")
