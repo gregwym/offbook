@@ -20,7 +20,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	g := openPlaidTestDB(t)
 	ctx := context.Background()
 	userID := seedPlaidTestUser(t, g)
-	var bankCalls, holdingsCalls atomic.Int64
+	var bankCalls, holdingsCalls, investmentCalls atomic.Int64
 	var balances atomic.Value
 	var accountsFail, loginRequired atomic.Bool
 	balances.Store(map[string]any{"current": nil, "available": 2100, "iso_currency_code": "USD"})
@@ -35,9 +35,14 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"error_type": "ITEM_ERROR", "error_code": code, "error_message": "synthetic failure", "request_id": "test"})
 		}
 		account := map[string]any{"account_id": "review-broker", "name": "Brokerage", "type": "investment", "subtype": "brokerage", "balances": balances.Load()}
+		linkedAccounts := []any{account}
 		products := []string{"investments"}
 		if loginRequired.Load() {
 			products = append(products, "transactions")
+			linkedAccounts = append(linkedAccounts, map[string]any{
+				"account_id": "review-checking", "name": "Checking", "type": "depository", "subtype": "checking",
+				"balances": map[string]any{"current": 0, "iso_currency_code": "USD"},
+			})
 		}
 		switch r.URL.Path {
 		case "/accounts/get":
@@ -45,7 +50,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 				failure("INTERNAL_SERVER_ERROR")
 				return
 			}
-			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []any{account}, "item": map[string]any{"item_id": "review", "products": products}, "request_id": "test"})
+			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": linkedAccounts, "item": map[string]any{"item_id": "review", "products": products}, "request_id": "test"})
 		case "/investments/holdings/get":
 			holdingsCalls.Add(1)
 			if loginRequired.Load() {
@@ -53,6 +58,12 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 				return
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": []any{account}, "holdings": []any{}, "securities": []any{}, "item": map[string]any{"item_id": "review"}, "request_id": "test"})
+		case "/investments/transactions/get":
+			investmentCalls.Add(1)
+			_ = json.NewEncoder(w).Encode(map[string]any{
+				"accounts": []any{account}, "investment_transactions": []any{}, "securities": []any{},
+				"total_investment_transactions": 0, "request_id": "test",
+			})
 		case "/transactions/sync":
 			bankCalls.Add(1)
 			failure("INTERNAL_SERVER_ERROR")
@@ -130,9 +141,12 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 
 	accountsFail.Store(true)
 	before := holdingsCalls.Load()
+	beforeInvestments := investmentCalls.Load()
 	run := plaidsvc.NewSyncScheduler(svc, items, accounts).WithJitter(0).WithPause(0).RunOnce(ctx)
-	if run.AccountsFailed != 1 || run.Failed != 1 || bankCalls.Load() != 0 || holdingsCalls.Load() != before {
-		t.Fatalf("product calls after failed discovery: bank=%d holdings=%d, result=%+v", bankCalls.Load(), holdingsCalls.Load()-before, run)
+	if run.AccountsFailed != 1 || run.Failed != 1 || bankCalls.Load() != 0 || holdingsCalls.Load() != before ||
+		investmentCalls.Load() != beforeInvestments {
+		t.Fatalf("product calls after failed discovery: bank=%d holdings=%d investments=%d, result=%+v",
+			bankCalls.Load(), holdingsCalls.Load()-before, investmentCalls.Load()-beforeInvestments, run)
 	}
 	item, err = items.GetByPlaidItemID(ctx, userID, "review")
 	if err != nil {
@@ -151,7 +165,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if bankCalls.Load() != 1 || item.LastSyncStatus != "reauth_required" {
-		t.Fatalf("bank calls=%d, final status=%s", bankCalls.Load(), item.LastSyncStatus)
+	if bankCalls.Load() != 1 || item.LastSyncStatus != "reauth_required" || investmentCalls.Load() != beforeInvestments {
+		t.Fatalf("bank calls=%d, final status=%s, investment calls=%d", bankCalls.Load(), item.LastSyncStatus, investmentCalls.Load()-beforeInvestments)
 	}
 }
