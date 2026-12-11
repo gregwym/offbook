@@ -2,6 +2,7 @@ package plaid
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -17,26 +18,12 @@ import (
 // Absorb its delta at the first Plaid observation on or after the movement.
 // The first opening can move back to the earliest imported activity, so
 // balances between that activity and the first sync include the opening.
-func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, movements []investmentChange, absentAt time.Time) error {
+func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, movements []investmentChange) error {
 	txRepo := repository.NewTransactionRepository(tx)
 	obsRepo := repository.NewBalanceObservationRepository(tx)
 	observations, err := obsRepo.ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
 	if err != nil {
 		return err
-	}
-	if len(observations) != 0 && observations[0].AsOf.After(absentAt) {
-		absentAt = time.Time{}
-	}
-	if len(observations) == 0 && !absentAt.IsZero() {
-		zero := model.AccountBalanceObservation{
-			UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
-			ObservedQuantity: decimal.Zero, AsOf: absentAt, Source: "plaid",
-		}
-		if err := obsRepo.Insert(ctx, &zero); err != nil {
-			return err
-		}
-		observations = append(observations, zero)
-		absentAt = time.Time{}
 	}
 	slices.Reverse(observations)
 
@@ -157,11 +144,45 @@ func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, ke
 		}
 	}
 
-	if !absentAt.IsZero() {
-		if _, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, absentAt, "plaid"); err != nil {
+	return refreshInvestmentPosition(ctx, tx, txRepo, userID, key)
+}
+
+// A complete snapshot can arrive after the sale or withdrawal was imported.
+// Check the persisted position and its Plaid entries even on an empty replay.
+func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, asOf time.Time) error {
+	var earliest model.Transaction
+	err := tx.WithContext(ctx).Select("transaction_date").
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid' AND plaid_transaction_id IS NOT NULL",
+			userID, key.accountID, key.assetID).
+		Order("transaction_date").Take(&earliest).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	obsRepo := repository.NewBalanceObservationRepository(tx)
+	observations, err := obsRepo.ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
+	if err != nil {
+		return err
+	}
+	if len(observations) != 0 && observations[0].AsOf.After(asOf) {
+		return nil
+	}
+	txRepo := repository.NewTransactionRepository(tx)
+	anchor, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, asOf, "plaid")
+	if err != nil {
+		return err
+	}
+	if len(observations) == 0 && anchor != nil && anchor.Kind == model.KindOpeningBalance && earliest.TransactionDate.Before(anchor.TransactionDate) {
+		if err := tx.WithContext(ctx).Model(anchor).Update("transaction_date", earliest.TransactionDate).Error; err != nil {
 			return err
 		}
 	}
+	return refreshInvestmentPosition(ctx, tx, txRepo, userID, key)
+}
+
+func refreshInvestmentPosition(ctx context.Context, tx *gorm.DB, txRepo repository.TransactionRepository, userID int64, key investmentPositionKey) error {
 	quantity, err := txRepo.FoldQuantity(ctx, userID, key.accountID, key.assetID)
 	if err != nil {
 		return err

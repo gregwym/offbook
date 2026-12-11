@@ -31,6 +31,7 @@ type completePortfolio struct {
 	asOf     time.Time
 	currency string
 	held     map[int64]bool
+	empty    bool
 }
 
 // SyncHoldings pulls /investments/holdings/get and reconciles each
@@ -224,14 +225,14 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	return result, nil
 }
 
-// A missing security is evidence of zero only if the returned holdings
-// account for the broker's entire reported portfolio. Cash needs its own row.
+// A missing security is evidence of zero only if the holdings account for the
+// reported portfolio. An explicitly empty portfolio also establishes zero cash.
 func completePortfolios(snapshot HoldingsResult, assets map[string]int64, asOf time.Time) map[string]completePortfolio {
 	complete := make(map[string]completePortfolio)
 	values := make(map[string]decimal.Decimal)
 	for id, balance := range snapshot.PortfolioBalances {
 		if balance.Current.Valid && (!balance.Current.Decimal.IsZero() || balance.confirmedEmpty()) {
-			complete[id] = completePortfolio{asOf: asOf, held: make(map[int64]bool)}
+			complete[id] = completePortfolio{asOf: asOf, held: make(map[int64]bool), empty: balance.confirmedEmpty()}
 		}
 	}
 	for _, holding := range snapshot.Holdings {
@@ -249,6 +250,7 @@ func completePortfolios(snapshot HoldingsResult, assets map[string]int64, asOf t
 		}
 		portfolio.currency = holding.IsoCurrencyCode
 		portfolio.held[asset] = true
+		portfolio.empty = portfolio.empty && holding.Quantity.IsZero()
 		complete[id] = portfolio
 		values[id] = values[id].Add(holding.InstitutionValue)
 	}

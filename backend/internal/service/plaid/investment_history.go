@@ -79,7 +79,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	if len(fetched.Transactions) == 0 {
+	if len(fetched.Transactions) == 0 && len(complete) == 0 {
 		return SyncInvestmentTransactionsResult{}, nil
 	}
 
@@ -196,12 +196,8 @@ func applyInvestmentHistory(
 		changes[key] = append(changes[key], investmentChange{row.TransactionDate, amount})
 	}
 	quotes := make(map[int64]int64, len(accounts))
-	completeByAccount := make(map[int64]completePortfolio, len(complete))
-	for plaidID, account := range accounts {
+	for _, account := range accounts {
 		quotes[account.ID] = account.PrimaryQuoteAssetID
-		if portfolio, ok := complete[plaidID]; ok && (portfolio.currency == "" || portfolio.currency == account.Currency) {
-			completeByAccount[account.ID] = portfolio
-		}
 	}
 	txRepo := repository.NewTransactionRepository(tx)
 	deletedAt := time.Now().UTC()
@@ -312,12 +308,29 @@ func applyInvestmentHistory(
 		}
 	}
 	for key, movements := range changes {
-		var absentAt time.Time
-		if portfolio, ok := completeByAccount[key.accountID]; ok && key.assetID != quotes[key.accountID] && !portfolio.held[key.assetID] {
-			absentAt = portfolio.asOf
-		}
-		if err := rebaseInvestmentPosition(ctx, tx, userID, key, movements, absentAt); err != nil {
+		if err := rebaseInvestmentPosition(ctx, tx, userID, key, movements); err != nil {
 			return result, err
+		}
+	}
+	posRepo := repository.NewPositionRepository(tx)
+	for plaidID, account := range accounts {
+		portfolio, ok := complete[plaidID]
+		if !ok || (portfolio.currency != "" && portfolio.currency != account.Currency) {
+			continue
+		}
+		positions, err := posRepo.ListByAccountID(ctx, userID, account.ID)
+		if err != nil {
+			return result, err
+		}
+		for _, position := range positions {
+			if position.Quantity.IsZero() || portfolio.held[position.AssetID] ||
+				(position.AssetID == account.PrimaryQuoteAssetID && !portfolio.empty) {
+				continue
+			}
+			key := investmentPositionKey{account.ID, position.AssetID}
+			if err := reconcileAbsentInvestmentPosition(ctx, tx, userID, key, portfolio.asOf); err != nil {
+				return result, err
+			}
 		}
 	}
 	return result, nil
