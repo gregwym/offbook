@@ -62,7 +62,7 @@ function AccountHoldings({ accountId }: { accountId: number }) {
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
-        <h1 className="break-words text-2xl font-semibold text-gray-900">{account.name}</h1>
+        <h1 className="wrap-anywhere text-2xl font-semibold text-gray-900">{account.name}</h1>
         <Link to={accountTransactionsHref(account.id)} className="inline-flex min-h-10 items-center text-sm font-medium text-indigo-700 underline">
           View transactions
         </Link>

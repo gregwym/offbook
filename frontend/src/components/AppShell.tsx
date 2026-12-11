@@ -11,8 +11,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { NavLink, Outlet, useNavigate } from 'react-router-dom'
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { HouseholdJoinModal } from './HouseholdJoinModal'
 import { ReconnectBanner } from './ReconnectBanner'
 import { useAuthStore } from '../store/authStore'
@@ -54,6 +54,11 @@ export function AppShell() {
   const { active, available, hydrated, hydrate, setScope } = useScopeStore()
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
+  const { pathname } = useLocation()
+
+  useLayoutEffect(() => {
+    if (!window.location.hash) window.scrollTo(0, 0)
+  }, [pathname])
 
   useEffect(() => {
     if (!hydrated) {
@@ -134,9 +139,9 @@ export function AppShell() {
   )
 
   return (
-    <div className="flex h-screen w-screen bg-gray-50">
+    <div className="flex min-h-dvh bg-gray-50 [--app-header-height:3.8125rem] md:[--app-header-height:0px]">
       {/* Desktop sidebar (md+). Always visible, takes its slot in the flex row. */}
-      <aside className="hidden w-60 flex-col border-r border-gray-200 bg-white md:flex">
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start border-r border-gray-200 bg-white md:flex">
         {sidebar}
       </aside>
 
@@ -159,10 +164,12 @@ export function AppShell() {
         </>
       )}
 
-      <main className="flex-1 overflow-auto">
+      {/* The document scrolls vertically. Clip stray horizontal overflow
+          without creating another scroll container for sticky elements. */}
+      <main className="relative min-w-0 flex-1 overflow-x-clip">
         {/* Mobile top bar with hamburger + brand. Hidden md+ since the
             sidebar already shows the brand. */}
-        <div className="sticky top-0 z-30 flex items-center gap-2 border-b border-gray-200 bg-white px-3 py-2 md:hidden">
+        <div className="sticky top-0 z-30 flex h-(--app-header-height) items-center gap-2 border-b border-gray-200 bg-white px-3 md:hidden">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}

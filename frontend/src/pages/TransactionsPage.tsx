@@ -778,7 +778,7 @@ export function TransactionsPage() {
         <div
           role="region"
           aria-label="Bulk actions"
-          className="sticky top-0 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"
+          className="sticky top-(--app-header-height) z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"
         >
           <span className="font-medium">{selectedIDs.length} selected</span>
           <button
@@ -842,7 +842,7 @@ export function TransactionsPage() {
       )}
 
       {/* Keep absolutely positioned screen-reader labels inside the scroll area. */}
-      <div className="relative mt-4 overflow-x-auto rounded-lg border border-gray-200 bg-white">
+      <div className="table-scroll mt-4 rounded-lg border border-gray-200 bg-white">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
             <tr>

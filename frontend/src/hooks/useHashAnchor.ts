@@ -9,9 +9,8 @@ const USER_SCROLL_EVENTS = ['wheel', 'touchstart', 'keydown', 'pointerdown'] as 
 // there while the page settles: sections above it that finish loading later
 // grow and would otherwise push it down, off-screen on mobile (#647). It
 // re-scrolls whenever the target's parent (the page content) resizes, until
-// the user scrolls or taps, or HASH_ANCHOR_SETTLE_MS passes. The parent, not
-// <body>, because AppShell scrolls inside <main> and body never grows. Falls
-// back to the single scroll where ResizeObserver is missing.
+// the user scrolls or taps, or HASH_ANCHOR_SETTLE_MS passes. Observe the
+// content closest to the target so it can settle as sections above it load.
 export function useHashAnchor(hash: string) {
   useEffect(() => {
     if (!hash) return
