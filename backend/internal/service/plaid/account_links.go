@@ -45,7 +45,7 @@ type discoveredAccountBinding struct {
 
 // Bind a whole discovery result before saving account snapshots. A different
 // provider ID is only an account match with a persistent ID or user confirmation.
-func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidItem, institution string, incoming []DiscoveredAccount, needsBankHistory bool) ([]discoveredAccountBinding, error) {
+func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidItem, institution string, incoming []DiscoveredAccount) ([]discoveredAccountBinding, error) {
 	var bindings []discoveredAccountBinding
 	var needsReview bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -133,7 +133,13 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 		for i := range bindings {
 			b := &bindings[i]
 			a, row := &b.account, b.discovered
+			var sameItem bool
+			var previous accountLink
 			if b.relinked {
+				sameItem = *a.PlaidItemID == item.PlaidItemID
+				if sameItem && a.PlaidAccountID != nil {
+					previous = byExternal[*a.PlaidAccountID]
+				}
 				if err := rememberPriorAccount(ctx, tx, a); err != nil {
 					return err
 				}
@@ -170,9 +176,23 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 			if b.relinked {
 				now := time.Now().UTC()
 				link.RelinkedAt = &now
+				// Reauthorization keeps the Item's bank cursor and provider
+				// transaction IDs. Carry the old ID's decisions to its new binding.
+				if sameItem && supportsBankTransactions(a.AccountType) && item.Cursor != nil && *item.Cursor != "" {
+					link.HistoryVerified = previous.RelinkedAt == nil || previous.HistoryVerified
+					if previous.RelinkedAt != nil {
+						link.RelinkedAt = previous.RelinkedAt
+					}
+				}
 			}
 			if err := tx.Save(&link).Error; err != nil {
 				return err
+			}
+			if previous.ID != 0 {
+				if err := tx.Model(&transactionLink{}).Where("user_id = ? AND account_link_id = ?", item.UserID, previous.ID).
+					Update("account_link_id", link.ID).Error; err != nil {
+					return err
+				}
 			}
 		}
 		return nil

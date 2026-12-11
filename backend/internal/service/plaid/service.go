@@ -472,8 +472,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 	if institutionSlug == "" && item.InstitutionID != nil {
 		institutionSlug = *item.InstitutionID
 	}
-	bankHistory := result.granted(LinkTransactions) || result.unknown()
-	bindings, err := s.bindDiscoveredAccounts(ctx, item, institutionSlug, result.Accounts, bankHistory)
+	bindings, err := s.bindDiscoveredAccounts(ctx, item, institutionSlug, result.Accounts)
 	if err != nil {
 		return out, err
 	}
@@ -844,7 +843,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// Phase 1: drain every page from Plaid into memory. No DB writes
 	// happen here so a Plaid failure can't leave the DB half-updated.
 	var added, modified []PlaidTransaction
-	var removed []string
+	var removed []RemovedPlaidTransaction
 	historyComplete := false
 	startingCursor := cursor
 	diagnostic.phase = "provider_failed"
@@ -899,7 +898,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err != nil {
 			return err
 		}
-		if state.awaitingBankHistory() && !historyComplete {
+		if state.awaitingHistory(false) && !historyComplete {
 			return errRelinkLoading
 		}
 		entries := make([]historyEntry, 0, len(added)+len(modified))
@@ -914,9 +913,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		}
 		added = state.bankRows(added)
 		modified = state.bankRows(modified)
-		for i, id := range removed {
-			removed[i] = state.inputID(id)
-		}
+		activeRemovals := state.bankRemovals(removed)
+		result.Removed += len(removed) - len(activeRemovals)
+		removed = activeRemovals
 		cashActivityIDs := changedPlaidTransactionIDs(added, modified, removed)
 		today := time.Now().UTC().Format(time.DateOnly)
 		cashBefore, err := readHistoricalCashActivity(ctx, tx, userID, plaidItemID, today, cashActivityIDs)
@@ -1208,9 +1207,21 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// Removals: soft-delete. ErrNotFound is benign (already deleted
 		// or never seen). A real DB error here is rare and almost always
 		// systemic — abort rather than DLQ a string ID with no payload.
-		ownedAccounts := tx.Model(&model.Account{}).Select("id").
-			Where("user_id = ? AND (plaid_item_id = ? OR plaid_item_id IS NULL)", userID, plaidItemID)
-		for _, ptxID := range removed {
+		var retiredAccountIDs []int64
+		for _, link := range state.accounts {
+			if link.Retired && link.AccountID != nil {
+				retiredAccountIDs = append(retiredAccountIDs, *link.AccountID)
+			}
+		}
+		for _, removal := range removed {
+			ptxID := removal.PlaidTransactionID
+			ownedAccounts := tx.Model(&model.Account{}).Select("id").
+				Where("user_id = ? AND (plaid_item_id = ? OR plaid_item_id IS NULL)", userID, plaidItemID)
+			if removal.PlaidAccountID != "" {
+				ownedAccounts = ownedAccounts.Where("plaid_account_id = ?", removal.PlaidAccountID)
+			} else if len(retiredAccountIDs) > 0 {
+				ownedAccounts = ownedAccounts.Where("id NOT IN ?", retiredAccountIDs)
+			}
 			var belongs bool
 			if err := tx.Model(&model.Transaction{}).Select("count(*) > 0").
 				Where("user_id = ? AND plaid_transaction_id = ? AND account_id IN (?)", userID, ptxID, ownedAccounts).

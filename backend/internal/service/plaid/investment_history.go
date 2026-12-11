@@ -75,12 +75,13 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	if len(fetched.Transactions) == 0 && len(holdings.complete) == 0 {
+	if len(fetched.Transactions) == 0 && len(holdings.complete) == 0 && holdings.deferred == nil {
 		return SyncInvestmentTransactionsResult{}, nil
 	}
 
 	var result SyncInvestmentTransactionsResult
 	var reviewPending bool
+	var holdingsErr error
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, item.UserID); err != nil {
 			return err
@@ -134,6 +135,12 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err != nil || reviewPending {
 			return err
 		}
+		if holdings.deferred != nil {
+			holdings, holdingsErr = holdings.deferred.apply(ctx, tx, activeItem, state)
+			if holdingsErr != nil && !errors.Is(holdingsErr, errInvestmentAssetConflict) {
+				return holdingsErr
+			}
+		}
 		for i := range fetched.Transactions {
 			row := &fetched.Transactions[i]
 			row.PlaidTransactionID = state.canonical(row.PlaidAccountID, row.PlaidTransactionID)
@@ -154,7 +161,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if reviewPending {
 		return result, ErrRelinkReview
 	}
-	if result.assetConflict {
+	if result.assetConflict || errors.Is(holdingsErr, errInvestmentAssetConflict) {
 		return result, errInvestmentAssetConflict
 	}
 	return result, nil

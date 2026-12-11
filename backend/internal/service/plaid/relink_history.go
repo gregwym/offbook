@@ -76,7 +76,8 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 	for _, entry := range entries {
 		byAccount[entry.account] = append(byAccount[entry.account], entry)
 	}
-	var blocked bool
+	var verified []int64
+	var incomplete, needsReview bool
 	for externalID, account := range h.accounts {
 		if account.Retired || account.RelinkedAt == nil || account.AccountID == nil {
 			continue
@@ -112,13 +113,6 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 		for _, id := range oldIDs {
 			prior[id] = false
 		}
-		for _, d := range decisions {
-			if d.CanonicalID != nil {
-				if _, seen := prior[*d.CanonicalID]; seen {
-					prior[*d.CanonicalID] = true
-				}
-			}
-		}
 		known := make(map[string]bool)
 		snapshot := byAccount[externalID]
 		canonicalInput := make(map[string]string)
@@ -143,13 +137,10 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 			covered = covered && found
 		}
 		if covered && complete {
-			if err := tx.Model(&accountLink{}).Where("user_id = ? AND id = ?", account.UserID, account.ID).
-				Update("history_verified", true).Error; err != nil {
-				return false, err
-			}
-			// Explicitly linked rows still need their aliases on future polls.
+			verified = append(verified, account.ID)
 			continue
 		}
+		incomplete = true
 		for _, entry := range snapshot {
 			d := byID[entry.id]
 			if entry.id == "" || known[entry.id] || d.ConfirmedNew || d.TransactionID != nil {
@@ -158,7 +149,7 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 			if _, err := time.Parse(time.DateOnly, entry.date); err != nil {
 				continue // the existing importer handles invalid dates
 			}
-			blocked = true
+			needsReview = true
 			draft := transactionLink{
 				UserID: account.UserID, AccountLinkID: account.ID, ExternalID: entry.id,
 				Date: entry.date, Description: entry.description, Amount: entry.amount,
@@ -171,18 +162,43 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 			}
 		}
 	}
-	return blocked, nil
+	switch {
+	case needsReview:
+		return true, nil
+	case incomplete:
+		return false, errRelinkLoading
+	case len(verified) != 0:
+		return false, tx.Model(&accountLink{}).Where("id IN ?", verified).Update("history_verified", true).Error
+	default:
+		return false, nil
+	}
 }
 
 var errRelinkLoading = errors.New("transaction history is still loading from Plaid; sync again in Linked Institutions")
 
-func (h itemHistory) awaitingBankHistory() bool {
+func (h itemHistory) awaitingHistory(portfolios bool) bool {
 	for _, link := range h.accounts {
-		if !link.Retired && link.RelinkedAt != nil && !link.HistoryVerified && !model.IsPortfolioAccountType(link.AccountType) {
+		if !link.Retired && link.RelinkedAt != nil && !link.HistoryVerified && model.IsPortfolioAccountType(link.AccountType) == portfolios {
 			return true
 		}
 	}
 	return false
+}
+
+func (h itemHistory) bankRemovals(rows []RemovedPlaidTransaction) []RemovedPlaidTransaction {
+	active := rows[:0]
+	for _, row := range rows {
+		if row.PlaidAccountID == "" {
+			row.PlaidTransactionID = h.inputID(row.PlaidTransactionID)
+		} else {
+			if h.accounts[row.PlaidAccountID].Retired {
+				continue
+			}
+			row.PlaidTransactionID = h.canonical(row.PlaidAccountID, row.PlaidTransactionID)
+		}
+		active = append(active, row)
+	}
+	return active
 }
 
 func (h itemHistory) bankRows(rows []PlaidTransaction) []PlaidTransaction {

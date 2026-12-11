@@ -25,18 +25,20 @@ import (
 
 func TestPlaidRelinkPreservesTheLedger(t *testing.T) {
 	for _, tc := range []struct {
-		name     string
-		mixed    bool
-		knownIDs bool
+		name         string
+		mixed        bool
+		knownIDs     bool
+		emptyHistory bool
 	}{
-		{"known_identity", false, true},
-		{"changed_ids", true, false},
+		{"known_identity", false, true, false},
+		{"empty_bank_history", false, true, true},
+		{"changed_ids", true, false, false},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testPlaidRelink(t, tc.mixed, tc.knownIDs) })
+		t.Run(tc.name, func(t *testing.T) { testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory) })
 	}
 }
 
-func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
+func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 	t.Helper()
 	g := openTestDB(t)
 	const password = "synthetic-only-password"
@@ -57,6 +59,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
 	oldItem, newItem := "old-item"+suffix, "new-item"+suffix
 	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking, rotateCard atomic.Bool
+	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -80,6 +83,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 		providerAccount := func(s string) string {
 			if s == "-checking" && request.AccessToken == oldItem && rotateOldChecking.Load() {
 				return oldItem + "-rotated-checking"
+			}
+			if s == "-checking" && request.AccessToken == newItem && rotateNewChecking.Load() {
+				return newItem + "-rotated-checking"
 			}
 			if s == "-card" && rotateCard.Load() {
 				return oldItem + "-rotated-card"
@@ -107,9 +113,13 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 			item["products"] = []string{"transactions", "investments"}
 			for _, portfolio := range portfolios {
 				accountID := providerAccount(portfolio.suffix)
-				portfolioAccounts = append(portfolioAccounts, map[string]any{"account_id": accountID, "name": portfolio.name, "type": "investment", "subtype": portfolio.subtype, "balances": map[string]any{"current": portfolio.quantity * 10, "iso_currency_code": "USD"}})
+				quantity := portfolio.quantity
+				if request.AccessToken == newItem && portfolio.suffix == "-investment" && changedHoldings.Load() {
+					quantity = 1
+				}
+				portfolioAccounts = append(portfolioAccounts, map[string]any{"account_id": accountID, "name": portfolio.name, "type": "investment", "subtype": portfolio.subtype, "balances": map[string]any{"current": quantity * 10, "iso_currency_code": "USD"}})
 				securities = append(securities, map[string]any{"security_id": portfolio.security, "name": portfolio.name, "type": portfolio.kind, "ticker_symbol": portfolio.symbol, "iso_currency_code": "USD", "close_price": 10})
-				holdings = append(holdings, map[string]any{"account_id": accountID, "security_id": portfolio.security, "quantity": portfolio.quantity, "institution_price": 10, "institution_value": portfolio.quantity * 10, "iso_currency_code": "USD"})
+				holdings = append(holdings, map[string]any{"account_id": accountID, "security_id": portfolio.security, "quantity": quantity, "institution_price": 10, "institution_value": quantity * 10, "iso_currency_code": "USD"})
 				trades = append(trades, map[string]any{"account_id": accountID, "security_id": portfolio.security, "investment_transaction_id": providerTransaction(portfolio.suffix + "-purchase"), "name": "Fixture trade " + portfolio.name, "type": "buy", "subtype": "buy", "price": 10, "quantity": portfolio.quantity, "amount": portfolio.quantity * 10, "fees": 0, "iso_currency_code": "USD", "date": today.AddDate(0, 0, -7).Format(time.DateOnly)})
 			}
 		}
@@ -158,6 +168,15 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 			}
 			removed := []any{}
 			next := request.AccessToken + "-cursor"
+			if request.AccessToken == oldItem && removeOldChecking.Load() {
+				removed = append(removed, map[string]any{"transaction_id": oldItem + "-coffee-1", "account_id": oldItem + "-checking"})
+			}
+			if request.AccessToken == newItem && removeCurrentChecking.Load() {
+				removed = append(removed, map[string]any{"transaction_id": providerTransaction("-late-charge"), "account_id": providerAccount("-checking")})
+			}
+			if request.AccessToken == newItem && emptyBankHistory.Load() {
+				rows = nil
+			}
 			if request.AccessToken == oldItem && sendRetiredChange.Load() {
 				rows = append(rows, transaction("-checking", "-retired-charge", "Retired charge", 0, 100))
 				removed = append(removed, map[string]any{"transaction_id": oldItem + "-coffee-1", "account_id": providerAccount("-checking")})
@@ -169,7 +188,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 			if request.AccessToken == newItem && strings.HasSuffix(request.Cursor, "-next") {
 				next = request.Cursor
 			}
-			response["added"], response["modified"], response["removed"] = rows, []any{}, removed
+			modified := []any{}
+			if request.AccessToken == newItem && rotateNewChecking.Load() {
+				modified = append(modified, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5))
+			}
+			response["added"], response["modified"], response["removed"] = rows, modified, removed
 			response["next_cursor"], response["has_more"], response["transactions_update_status"] = next, false, "HISTORICAL_UPDATE_COMPLETE"
 		default:
 			t.Errorf("unexpected provider route %s", r.URL.Path)
@@ -223,6 +246,14 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 			t.Fatal(err)
 		}
 	}
+	systemRows := func() int64 {
+		var rows int64
+		if err := g.Model(&model.Transaction{}).Where("user_id = ? AND source = 'system'", user.ID).Count(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	expectedEquity := int64(10)
 	check := func(label string, accounts, coffee, card int, net string) {
 		t.Helper()
 		if err := json.Unmarshal(request("GET", "/accounts", "", 200), &acc); err != nil {
@@ -241,7 +272,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 		actualNet := worth.Data[0].Total
 		t.Logf("%s: visible accounts=%d net worth=%s same-day same-amount coffees=%d same card purchase=%d", label, acc.Total, worth.Data[0].Total, coffees, cards)
 		if mixed {
-			net = decimal.RequireFromString(net).Add(decimal.NewFromInt(150)).String()
+			net = decimal.RequireFromString(net).Add(decimal.NewFromInt(expectedEquity*10 + 50)).String()
 			accounts += 2
 			var summary struct {
 				Data struct {
@@ -274,7 +305,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 				}
 			}
 			t.Logf("%s: current net worth=%s equity=%s crypto=%s", label, actualNet, quantity["FTEQ"], quantity["FTCOIN"])
-			if !quantity["FTEQ"].Equal(decimal.NewFromInt(10)) || !quantity["FTCOIN"].Equal(decimal.NewFromInt(5)) {
+			if !quantity["FTEQ"].Equal(decimal.NewFromInt(expectedEquity)) || !quantity["FTCOIN"].Equal(decimal.NewFromInt(5)) {
 				t.Fatalf("%s: unexpected holding quantity %+v", label, quantity)
 			}
 			var trades int64
@@ -299,12 +330,19 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	}
 	request("PATCH", fmt.Sprintf("/transactions/%d", markedID), fmt.Sprintf(`{"notes":"keep this","category_id":%d,"reviewed":true}`, categoryID), 200)
 	request("POST", "/plaid/link/token", `{"plaid_item_id":"old-item"}`, 200)
+	if updateItem != oldItem {
+		t.Fatal("reauthorization must use the original Item")
+	}
 	request("POST", "/plaid/items/old-item/sync", "", 204)
 	check("reauthorize using the original cursor and IDs", 2, 2, 1, "3635")
-	if knownIDs {
+	if knownIDs && !emptyHistory {
 		rotateOldChecking.Store(true)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
 		check("reauthorize when Plaid changes the account ID", 2, 2, 1, "3635")
+		removeOldChecking.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("reauthorize ignores removals from the retired account ID", 2, 2, 1, "3635")
+		removeOldChecking.Store(false)
 		var cardID int64
 		for _, account := range acc.Data {
 			if account.AccountType == "credit_card" {
@@ -325,6 +363,22 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	}
 	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
+	if emptyHistory {
+		originalRows := systemRows()
+		emptyBankHistory.Store(true)
+		changedBalance.Store(true)
+		request("POST", "/plaid/items/new-item/sync", "", 502)
+		check("empty new history leaves existing bank balance in place", 2, 2, 1, "3635")
+		if rows := systemRows(); rows != originalRows {
+			t.Fatalf("pending history changed the count of system entries from %d to %d", originalRows, rows)
+		}
+		var item model.PlaidItem
+		if err := g.Where("user_id = ? AND plaid_item_id = ?", user.ID, newItem).First(&item).Error; err != nil || item.Cursor != nil {
+			t.Fatalf("pending history must leave the initial cursor intact: %v, %+v", err, item.Cursor)
+		}
+		emptyBankHistory.Store(false)
+		changedBalance.Store(false)
+	}
 	syncStatus := 204
 	if !knownIDs {
 		syncStatus = 409
@@ -394,14 +448,32 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 				request("POST", "/plaid/items/new-item/relink", body, 204)
 			}
 			if stage == 0 {
+				changedHoldings.Store(true)
+				originalRows := systemRows()
 				request("POST", "/plaid/items/new-item/sync", "", 409)
 				check("uncertain history held out of the ledger", 2, 2, 1, "3635")
+				request("POST", "/plaid/items/new-item/sync-holdings", "", 502)
+				check("holdings-only sync also defers the pending snapshots", 2, 2, 1, "3635")
+				if rows := systemRows(); rows != originalRows {
+					t.Fatalf("pending holdings changed the count of system entries from %d to %d", originalRows, rows)
+				}
 			}
 		}
 		if accountMatches != 3 || recordedMatches != 7 {
 			t.Fatalf("unexpected review totals: accounts=%d records=%d", accountMatches, recordedMatches)
 		}
 		request("POST", "/plaid/items/new-item/sync", "", 204)
+		expectedEquity = 1
+		check("verified investment history releases the held snapshot", 2, 2, 1, "3645")
+		expectedEquity = 10
+		changedHoldings.Store(false)
+		rotateNewChecking.Store(true)
+		request("POST", "/plaid/link/token", `{"plaid_item_id":"new-item"}`, 200)
+		if updateItem != newItem {
+			t.Fatal("reauthorizing the replacement connection must use its existing Item")
+		}
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		check("reauthorizing after matching transactions reuses their recorded IDs", 2, 2, 1, "3645")
 	}
 	finalNet := "3635"
 	if !knownIDs {
@@ -440,6 +512,14 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	if tx.Total != 1 {
 		t.Fatal("expected one transaction from a subsequent sync")
 	}
+	if knownIDs {
+		removeCurrentChecking.Store(true)
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		read("Later+purchase")
+		if tx.Total != 0 {
+			t.Fatal("the current linked account must still be able to remove its own transaction")
+		}
+	}
 	request("DELETE", "/plaid/items/old-item", "", 204)
 	check("disconnect old connection only", 2, 2, 1, finalNet)
 	read("Fixture+Older+Purchase")
@@ -454,8 +534,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	if err := g.First(&saved, markedID).Error; err != nil || saved.Notes == nil || *saved.Notes != "keep this" || saved.CategoryID == nil || *saved.CategoryID != categoryID || saved.ReviewedAt == nil {
 		t.Fatalf("original classification and note were not retained: %v", err)
 	}
-	if newRequestDays != 730 || updateItem != oldItem {
-		t.Errorf("new Link requested %d days, update used original item: %v", newRequestDays, updateItem == oldItem)
+	if newRequestDays != 730 {
+		t.Errorf("new Link requested %d days, want 730", newRequestDays)
 	}
 }
 
