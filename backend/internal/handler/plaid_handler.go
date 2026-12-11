@@ -5,7 +5,6 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -216,8 +215,7 @@ func (h *PlaidHandler) SyncInvestmentTransactions(c *gin.Context) {
 		return
 	}
 	userID := auth.MustUserID(c.Request.Context())
-	// Empty from/to → service default (2-year lookback).
-	result, err := h.svc.SyncInvestmentTransactions(c.Request.Context(), userID, plaidItemID, time.Time{}, time.Time{})
+	result, err := h.svc.SyncInvestmentTransactions(c.Request.Context(), userID, plaidItemID)
 	if err != nil {
 		h.writeError(c, err)
 		return

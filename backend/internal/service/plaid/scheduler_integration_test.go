@@ -439,7 +439,7 @@ func (f *schedulerFakeClient) SyncTransactions(context.Context, string, string) 
 	f.transactionsCalls++
 	return plaidsvc.SyncTransactionsPage{}, f.transactionsErr
 }
-func (f *schedulerFakeClient) FetchInvestmentTransactions(context.Context, string, time.Time, time.Time) (plaidsvc.InvestmentTransactionsResult, error) {
+func (f *schedulerFakeClient) FetchInvestmentTransactions(context.Context, string, []string, time.Time, time.Time) (plaidsvc.InvestmentTransactionsResult, error) {
 	return plaidsvc.InvestmentTransactionsResult{}, nil
 }
 func (f *schedulerFakeClient) FetchHoldings(_ context.Context, accessToken string) (plaidsvc.HoldingsResult, error) {

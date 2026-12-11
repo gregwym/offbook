@@ -9,6 +9,7 @@ package plaid
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
@@ -61,7 +62,7 @@ type Client interface {
 	// page by passing the response's TotalCount + Offset on subsequent
 	// calls; this client method fans out the pagination and returns the
 	// flattened result.
-	FetchInvestmentTransactions(ctx context.Context, accessToken string, from, to time.Time) (InvestmentTransactionsResult, error)
+	FetchInvestmentTransactions(ctx context.Context, accessToken string, accountIDs []string, from, to time.Time) (InvestmentTransactionsResult, error)
 
 	// FetchHoldings wraps /investments/holdings/get. The response is a
 	// point-in-time snapshot — the reconciliation layer compares it to
@@ -113,6 +114,8 @@ type PlaidInvestmentTransaction struct {
 	Type                string // "buy" | "sell" | "cancel" | "cash" | "fee" | "transfer"
 	Subtype             string // "dividend", "interest", "buy", etc.
 	IsoCurrencyCode     string
+	MissingAmount       bool
+	MissingQuantity     bool
 }
 
 // PlaidSecurity is the slim view of one security. Used to resolve a
@@ -179,10 +182,11 @@ type PlaidTransaction struct {
 // AccountsResult bundles the institution descriptor and the account list
 // returned from /accounts/get + /identity/get.
 type AccountsResult struct {
-	InstitutionID   *string
-	InstitutionName *string
-	Accounts        []DiscoveredAccount
-	Products        []LinkProduct
+	InstitutionID      *string
+	InstitutionName    *string
+	Accounts           []DiscoveredAccount
+	Products           []LinkProduct
+	InvestmentsGranted bool
 }
 
 // DiscoveredAccount is the slim view of one Plaid account that the
@@ -469,13 +473,17 @@ func (c *SDKClient) FetchAccounts(ctx context.Context, accessToken string) (Acco
 	}
 
 	item := accResp.GetItem()
+	consent := item.GetConsentedProducts()
+	investmentsGranted := slices.Contains(item.GetProducts(), plaid.PRODUCTS_INVESTMENTS) &&
+		(consent == nil || slices.Contains(consent, plaid.PRODUCTS_INVESTMENTS))
 	rawProducts := item.GetProducts()
 	if rawProducts == nil {
 		rawProducts = item.GetBilledProducts()
 	}
 	out := AccountsResult{
-		Accounts: make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
-		Products: make([]LinkProduct, 0, 2),
+		Accounts:           make([]DiscoveredAccount, 0, len(accResp.GetAccounts())),
+		Products:           make([]LinkProduct, 0, 2),
+		InvestmentsGranted: investmentsGranted,
 	}
 	hasIdentity := false
 	for _, product := range rawProducts {
@@ -586,28 +594,60 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 // exhausted. Plaid limits one response to 500 rows; we use 250 to stay
 // well under and tolerate occasional slow pages. The transactions and
 // securities slices come back flattened across all pages.
-func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken string, from, to time.Time) (InvestmentTransactionsResult, error) {
+func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken string, accountIDs []string, from, to time.Time) (InvestmentTransactionsResult, error) {
 	const pageSize = int32(250)
 	startDate := from.UTC().Format("2006-01-02")
 	endDate := to.UTC().Format("2006-01-02")
 
 	var out InvestmentTransactionsResult
 	seenSecurities := map[string]struct{}{}
-	offset := int32(0)
+	var offset, total int32
 	for {
 		req := plaid.NewInvestmentsTransactionsGetRequest(accessToken, startDate, endDate)
 		opts := plaid.NewInvestmentsTransactionsGetRequestOptions()
 		opts.SetCount(pageSize)
 		opts.SetOffset(offset)
+		opts.SetAccountIds(accountIDs)
 		req.SetOptions(*opts)
 
-		resp, _, err := c.api.PlaidApi.InvestmentsTransactionsGet(ctx).
+		resp, httpResponse, err := c.api.PlaidApi.InvestmentsTransactionsGet(ctx).
 			InvestmentsTransactionsGetRequest(*req).Execute()
 		if err != nil {
 			return InvestmentTransactionsResult{}, fmt.Errorf("plaid: investments/transactions/get: %w", err)
 		}
-		for _, it := range resp.GetInvestmentTransactions() {
-			out.Transactions = append(out.Transactions, convertPlaidInvestmentTransaction(it))
+		if offset == 0 {
+			total = resp.GetTotalInvestmentTransactions()
+		}
+		page := resp.GetInvestmentTransactions()
+		if total < 0 || resp.GetTotalInvestmentTransactions() != total ||
+			int32(len(page)) != min(pageSize, total-offset) {
+			return InvestmentTransactionsResult{}, errors.New("plaid: investment history changed during pagination")
+		}
+		// This SDK version decodes null money and quantities as zero. Check
+		// the source fields to distinguish missing values and keep decimal precision.
+		var amounts struct {
+			Rows []struct {
+				Amount   *decimal.Decimal `json:"amount"`
+				Quantity *decimal.Decimal `json:"quantity"`
+			} `json:"investment_transactions"`
+		}
+		err = json.NewDecoder(httpResponse.Body).Decode(&amounts)
+		_ = httpResponse.Body.Close()
+		if err != nil || len(amounts.Rows) != len(page) {
+			return InvestmentTransactionsResult{}, errors.New("plaid: invalid investment amounts")
+		}
+		for i, it := range page {
+			row := convertPlaidInvestmentTransaction(it)
+			known := amounts.Rows[i]
+			row.MissingAmount = known.Amount == nil
+			row.MissingQuantity = known.Quantity == nil
+			if known.Amount != nil {
+				row.Amount = *known.Amount
+			}
+			if known.Quantity != nil {
+				row.Quantity = *known.Quantity
+			}
+			out.Transactions = append(out.Transactions, row)
 		}
 		for _, s := range resp.GetSecurities() {
 			id := s.GetSecurityId()
@@ -618,9 +658,8 @@ func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken
 			out.Securities = append(out.Securities, convertPlaidSecurity(s))
 		}
 
-		total := int(resp.GetTotalInvestmentTransactions())
-		offset += pageSize
-		if int(offset) >= total {
+		offset += int32(len(page))
+		if offset >= total {
 			break
 		}
 	}
@@ -687,8 +726,6 @@ func convertPlaidInvestmentTransaction(it plaid.InvestmentTransaction) PlaidInve
 		PlaidAccountID:     it.GetAccountId(),
 		Date:               it.GetDate(),
 		Name:               it.GetName(),
-		Quantity:           decimal.NewFromFloat(it.GetQuantity()),
-		Amount:             decimal.NewFromFloat(it.GetAmount()),
 		Price:              decimal.NewFromFloat(it.GetPrice()),
 		Type:               string(it.GetType()),
 		Subtype:            string(it.GetSubtype()),
@@ -706,9 +743,6 @@ func convertPlaidInvestmentTransaction(it plaid.InvestmentTransaction) PlaidInve
 	}
 	if iso, ok := it.GetIsoCurrencyCodeOk(); ok && iso != nil {
 		out.IsoCurrencyCode = *iso
-	}
-	if out.IsoCurrencyCode == "" {
-		out.IsoCurrencyCode = "USD"
 	}
 	return out
 }

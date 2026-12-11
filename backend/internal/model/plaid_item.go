@@ -14,16 +14,17 @@ import (
 // invisible to API queries but stays around for historical reconciliation
 // until a hard purge.
 type PlaidItem struct {
-	ID              int64      `gorm:"primaryKey" json:"id"`
-	UserID          int64      `gorm:"not null" json:"user_id"`
-	PlaidItemID     string     `gorm:"column:plaid_item_id;not null" json:"plaid_item_id"`
-	AccessTokenEnc  []byte     `gorm:"column:access_token_enc;type:bytea;not null" json:"-"`
-	InstitutionID   *string    `gorm:"column:institution_id" json:"institution_id,omitempty"`
-	InstitutionName *string    `gorm:"column:institution_name" json:"institution_name,omitempty"`
-	Status          string     `gorm:"not null;default:active" json:"status"`
-	Cursor          *string    `json:"-"`
-	LastSyncedAt    *time.Time `gorm:"column:last_synced_at" json:"last_synced_at,omitempty"`
-	LastSyncError   *string    `gorm:"column:last_sync_error" json:"last_sync_error,omitempty"`
+	ID                            int64      `gorm:"primaryKey" json:"id"`
+	UserID                        int64      `gorm:"not null" json:"user_id"`
+	PlaidItemID                   string     `gorm:"column:plaid_item_id;not null" json:"plaid_item_id"`
+	AccessTokenEnc                []byte     `gorm:"column:access_token_enc;type:bytea;not null" json:"-"`
+	InstitutionID                 *string    `gorm:"column:institution_id" json:"institution_id,omitempty"`
+	InstitutionName               *string    `gorm:"column:institution_name" json:"institution_name,omitempty"`
+	Status                        string     `gorm:"not null;default:active" json:"status"`
+	Cursor                        *string    `json:"-"`
+	InvestmentTransactionsEnabled bool       `gorm:"not null;default:false" json:"-"`
+	LastSyncedAt                  *time.Time `gorm:"column:last_synced_at" json:"last_synced_at,omitempty"`
+	LastSyncError                 *string    `gorm:"column:last_sync_error" json:"last_sync_error,omitempty"`
 	// LastSyncStatus: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' |
 	// 'reauth_required'. The lifecycle is owned by service/plaid — handlers
 	// should not write this directly.
