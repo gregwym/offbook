@@ -10,18 +10,33 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // A late movement replaces part of the balance Plaid already accounted for.
 // Absorb its delta at the first Plaid observation on or after the movement.
 // The first opening can move back to the earliest imported activity, so
 // balances between that activity and the first sync include the opening.
-func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, movements []investmentChange) error {
+func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key investmentPositionKey, movements []investmentChange, absentAt time.Time) error {
 	txRepo := repository.NewTransactionRepository(tx)
-	observations, err := repository.NewBalanceObservationRepository(tx).
-		ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
+	obsRepo := repository.NewBalanceObservationRepository(tx)
+	observations, err := obsRepo.ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
 	if err != nil {
 		return err
+	}
+	if len(observations) != 0 && observations[0].AsOf.After(absentAt) {
+		absentAt = time.Time{}
+	}
+	if len(observations) == 0 && !absentAt.IsZero() {
+		zero := model.AccountBalanceObservation{
+			UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
+			ObservedQuantity: decimal.Zero, AsOf: absentAt, Source: "plaid",
+		}
+		if err := obsRepo.Insert(ctx, &zero); err != nil {
+			return err
+		}
+		observations = append(observations, zero)
+		absentAt = time.Time{}
 	}
 	slices.Reverse(observations)
 
@@ -142,6 +157,11 @@ func rebaseInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, ke
 		}
 	}
 
+	if !absentAt.IsZero() {
+		if _, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, absentAt, "plaid"); err != nil {
+			return err
+		}
+	}
 	quantity, err := txRepo.FoldQuantity(ctx, userID, key.accountID, key.assetID)
 	if err != nil {
 		return err

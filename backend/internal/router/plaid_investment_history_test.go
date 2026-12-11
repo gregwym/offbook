@@ -77,6 +77,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	noAmount := trade("unknown amount", "cash", "dividend", day(1), 0, -88)
 	noAmount["amount"] = nil
 	sell := trade("security sale", "sell", "sell", day(9), -1, -10)
+	fullySold := trade("previous holding sold", "sell", "sell", day(19), -1, -10)
+	fullySold["security_id"] = "fixture-closed-equity"
+	closedSecurity := map[string]any{"security_id": "fixture-closed-equity", "ticker_symbol": "SIMCLOSED", "type": "equity",
+		"name": "Synthetic closed equity", "iso_currency_code": "USD"}
 	rebuy := trade("restored share", "buy", "buy", day(8), 1, 10)
 	interest := trade("cash interest", "cash", "interest", day(7), 0, -2)
 	fee := trade("actual fee", "fee", "fee", day(6), 0, 2)
@@ -169,6 +173,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				rows = append(rows, earlyCancelled, purchase)
 			case "later cancel":
 				rows = []any{lateCancel, cashDividend, purchase}
+			case "closed position":
+				rows = []any{fullySold}
 			case "repeat original", "no cash snapshot", "missing portfolio snapshot":
 				rows = []any{cashDividend, earlyCancelled, purchase}
 			}
@@ -178,7 +184,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			if phase == "missing page" && page.Options.Offset > 0 {
 				res["investment_transactions"] = []any{}
 			}
-			res["securities"] = []any{security}
+			res["securities"] = []any{security, closedSecurity}
 		default:
 			t.Errorf("unexpected mock route: %s", r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -360,6 +366,23 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	post(path+"/sync", "", 502)
 	positions("100", "10")
 	t.Log("late cancellation removed both legs and survived retry; missing cash or holdings preserved the last real balances")
+
+	setPhase("closed position")
+	post(path+"/sync", "", 204)
+	post(path+"/sync", "", 204)
+	positions("100", "10")
+	var closed struct {
+		Quantity decimal.Decimal
+		Opening  decimal.Decimal
+	}
+	check(db.Raw(`SELECT p.quantity, t.amount AS opening FROM positions p JOIN assets a ON a.id=p.asset_id
+		JOIN transactions t ON t.account_id=p.account_id AND t.asset_id=p.asset_id
+		WHERE p.account_id=? AND a.symbol='SIMCLOSED' AND t.kind='opening_balance' AND t.deleted_at IS NULL`, account.ID).Scan(&closed).Error)
+	if !closed.Quantity.IsZero() || !closed.Opening.Equal(decimal.NewFromInt(1)) ||
+		count("plaid_transaction_id IN ?", []string{prefix + "-previous holding sold", prefix + "-previous holding sold:cash"}) != 2 {
+		t.Fatalf("after the sole in-window sale, want a one-share opening and no current holding: %+v", closed)
+	}
+	t.Log("a fully sold security now has a one-share opening and zero present shares despite the buy being outside history")
 
 	for _, phase := range []string{"not selected", "not enabled", "not consented"} {
 		setPhase(phase)

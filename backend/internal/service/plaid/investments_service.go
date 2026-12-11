@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/logging"
@@ -23,6 +24,13 @@ type HoldingsReconcileResult struct {
 	Holdings          int `json:"holdings"`
 	PositionsAdjusted int `json:"positions_adjusted"`
 	PricesObserved    int `json:"prices_observed"`
+	complete          map[string]completePortfolio
+}
+
+type completePortfolio struct {
+	asOf     time.Time
+	currency string
+	held     map[int64]bool
 }
 
 // SyncHoldings pulls /investments/holdings/get and reconciles each
@@ -210,7 +218,46 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	if err != nil {
 		return HoldingsReconcileResult{}, err
 	}
+	if item.InvestmentTransactionsEnabled {
+		result.complete = completePortfolios(snapshot, assetBySecurity, now)
+	}
 	return result, nil
+}
+
+// A missing security is evidence of zero only if the returned holdings
+// account for the broker's entire reported portfolio. Cash needs its own row.
+func completePortfolios(snapshot HoldingsResult, assets map[string]int64, asOf time.Time) map[string]completePortfolio {
+	complete := make(map[string]completePortfolio)
+	values := make(map[string]decimal.Decimal)
+	for id, balance := range snapshot.PortfolioBalances {
+		if balance.Current.Valid && (!balance.Current.Decimal.IsZero() || balance.confirmedEmpty()) {
+			complete[id] = completePortfolio{asOf: asOf, held: make(map[int64]bool)}
+		}
+	}
+	for _, holding := range snapshot.Holdings {
+		id := holding.PlaidAccountID
+		portfolio, ok := complete[id]
+		if !ok {
+			continue
+		}
+		asset := assets[holding.PlaidSecurityID]
+		if asset == 0 || holding.IsoCurrencyCode == "" ||
+			(portfolio.currency != "" && holding.IsoCurrencyCode != portfolio.currency) ||
+			(!holding.Quantity.IsZero() && holding.InstitutionValue.IsZero()) {
+			delete(complete, id)
+			continue
+		}
+		portfolio.currency = holding.IsoCurrencyCode
+		portfolio.held[asset] = true
+		complete[id] = portfolio
+		values[id] = values[id].Add(holding.InstitutionValue)
+	}
+	for id := range complete {
+		if !values[id].Equal(snapshot.PortfolioBalances[id].Current.Decimal) {
+			delete(complete, id)
+		}
+	}
+	return complete
 }
 
 // findLivePosition returns the position row for (user, account, asset)

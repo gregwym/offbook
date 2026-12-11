@@ -653,6 +653,7 @@ func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string
 func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error, error) {
 	products := accounts.Products
 	var transactions SyncTransactionsResult
+	var holdings HoldingsReconcileResult
 	var transactionsErr, holdingsErr error
 	diagnostic := transactionSyncLog{
 		phase: "skipped", status: "unavailable",
@@ -664,14 +665,14 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	if slices.Contains(products, LinkInvestments) || legacyHoldings {
 		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
-		_, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
+		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
 	}
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
 	var investmentErr error
 	if len(accounts.investmentAccountIDs) > 0 &&
 		!isReauthRequired(transactionsErr) && !isReauthRequired(holdingsErr) {
-		result, err := s.syncInvestmentTransactions(ctx, accounts)
+		result, err := s.syncInvestmentTransactions(ctx, accounts, holdings.complete)
 		kind := syncErrorKind(err)
 		log.Printf("plaid investment sync: source=%s status=%s pairs=%d cash=%d cancelled=%d skipped=%d failed=%d",
 			source, kind, result.PairedInserted, result.CashInserted, result.Cancelled, result.Skipped, result.Failed)

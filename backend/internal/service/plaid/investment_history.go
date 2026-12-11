@@ -44,7 +44,11 @@ func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, 
 	if err != nil || len(accounts.investmentAccountIDs) == 0 {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	return s.syncInvestmentTransactions(ctx, accounts)
+	holdings, err := s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, false)
+	if isReauthRequired(err) {
+		return SyncInvestmentTransactionsResult{}, err
+	}
+	return s.syncInvestmentTransactions(ctx, accounts, holdings.complete)
 }
 
 func investmentHistoryStart(linked time.Time) time.Time {
@@ -55,7 +59,7 @@ func investmentHistoryStart(linked time.Time) time.Time {
 
 // Keep the original lower bound on subsequent polls. A successful response can
 // contain only recent data until Plaid finishes building the initial history.
-func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult) (SyncInvestmentTransactionsResult, error) {
+func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult, complete map[string]completePortfolio) (SyncInvestmentTransactionsResult, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	item := discovery.investmentItem
 	token, err := s.box.Decrypt(item.AccessTokenEnc)
@@ -114,7 +118,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 				}
 			}
 		}
-		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, fetched, start, end)
+		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, complete, fetched, start, end)
 		return err
 	})
 	if err != nil {
@@ -137,7 +141,7 @@ type investmentChange struct {
 
 func applyInvestmentHistory(
 	ctx context.Context, tx *gorm.DB, userID int64, accounts map[string]model.Account,
-	fetched InvestmentTransactionsResult, start, end time.Time,
+	complete map[string]completePortfolio, fetched InvestmentTransactionsResult, start, end time.Time,
 ) (SyncInvestmentTransactionsResult, error) {
 	var result SyncInvestmentTransactionsResult
 	cancellations := make(map[investmentTransactionKey]time.Time)
@@ -192,8 +196,12 @@ func applyInvestmentHistory(
 		changes[key] = append(changes[key], investmentChange{row.TransactionDate, amount})
 	}
 	quotes := make(map[int64]int64, len(accounts))
-	for _, account := range accounts {
+	completeByAccount := make(map[int64]completePortfolio, len(complete))
+	for plaidID, account := range accounts {
 		quotes[account.ID] = account.PrimaryQuoteAssetID
+		if portfolio, ok := complete[plaidID]; ok && (portfolio.currency == "" || portfolio.currency == account.Currency) {
+			completeByAccount[account.ID] = portfolio
+		}
 	}
 	txRepo := repository.NewTransactionRepository(tx)
 	deletedAt := time.Now().UTC()
@@ -304,7 +312,11 @@ func applyInvestmentHistory(
 		}
 	}
 	for key, movements := range changes {
-		if err := rebaseInvestmentPosition(ctx, tx, userID, key, movements); err != nil {
+		var absentAt time.Time
+		if portfolio, ok := completeByAccount[key.accountID]; ok && key.assetID != quotes[key.accountID] && !portfolio.held[key.assetID] {
+			absentAt = portfolio.asOf
+		}
+		if err := rebaseInvestmentPosition(ctx, tx, userID, key, movements, absentAt); err != nil {
 			return result, err
 		}
 	}
