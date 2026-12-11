@@ -50,7 +50,6 @@ export function PlaidOAuthReturnPage() {
   const [error, setError] = useState<string | null>(null)
   const [itemId, setItemId] = useState<string | null>(pending?.itemId ?? null)
   const mode = pending?.mode ?? 'new'
-  const addCardTransactions = pending?.addCardTransactions === true
   const backTo = mode === 'update' ? '/settings' : '/accounts/add'
   const backLabel = mode === 'update' ? 'Back to Settings' : 'Back to Add account'
 
@@ -64,7 +63,7 @@ export function PlaidOAuthReturnPage() {
       setError(null)
       try {
         setStep('syncing')
-        await syncItem(id, addCardTransactions)
+        await syncItem(id)
         clearPendingLink()
         setStep('done')
         navigate(mode === 'update' ? '/settings' : '/accounts', { replace: true })
@@ -73,7 +72,7 @@ export function PlaidOAuthReturnPage() {
         setStep('failed')
       }
     },
-    [addCardTransactions, mode, navigate],
+    [mode, navigate],
   )
 
   const onSuccess = useCallback(
@@ -144,7 +143,7 @@ export function PlaidOAuthReturnPage() {
   return (
     <div className="max-w-xl">
       <h1 className="text-2xl font-semibold text-gray-900">
-        {addCardTransactions ? 'Adding card transactions' : mode === 'update' ? 'Reconnecting your bank' : 'Connecting your bank'}
+        {mode === 'update' ? 'Reauthorizing your connection' : 'Connecting your bank'}
       </h1>
       <div className="mt-6 rounded-lg border border-gray-200 bg-white p-5">
         <div className="flex items-start gap-3">

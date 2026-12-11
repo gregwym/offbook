@@ -10,7 +10,7 @@ import { TimeAgo } from './TimeAgo'
 // user signs in again through Plaid Link, so every personal page says so —
 // not just Settings — instead of quietly showing numbers that stopped
 // updating. Refetches on navigation so a finished reconnect clears it.
-// Settings itself hosts the Reconnect button, so the banner stays out of it.
+// Settings itself hosts the Reauthorize button, so the banner stays out of it.
 // A failed fetch renders nothing: this is a secondary signal and must never
 // blank the page it sits on.
 export function ReconnectBanner() {
@@ -54,14 +54,14 @@ export function ReconnectBanner() {
               Last synced <TimeAgo when={first.last_synced_at} />.{' '}
             </>
           ) : null}
-          Balances and transactions from {items.length === 1 ? 'it' : 'them'} stop updating until you reconnect.
+          Balances and transactions from {items.length === 1 ? 'it' : 'them'} stop updating until you reauthorize.
         </div>
       </div>
       <Link
         to={RECONNECT_PATH}
         className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-md bg-amber-600 px-4 text-sm font-medium text-white hover:bg-amber-700 md:min-h-0 md:py-1.5"
       >
-        Reconnect
+        Reauthorize
       </Link>
     </div>
   )

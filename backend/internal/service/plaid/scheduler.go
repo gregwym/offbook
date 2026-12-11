@@ -114,8 +114,17 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 			continue
 		}
 
-		legacyHoldings := len(accounts.Products) == 0 && s.itemHasHoldings(ctx, item)
-		transactionsErr, holdingsErr, investmentErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings, false, "scheduled")
+		legacyHoldings := accounts.productAccess.unknown() && s.itemHasHoldings(ctx, item)
+		if !accounts.syncsBankTransactions() && !accounts.productAccess.granted(LinkInvestments) && !legacyHoldings {
+			if err := s.itemRepo.ReleaseSyncClaim(context.WithoutCancel(ctx), item.UserID, item.ID, previousStatus); err != nil {
+				s.logf("plaid sync scheduler: error=release_claim")
+				res.Failed++
+			} else {
+				res.Skipped++
+			}
+			continue
+		}
+		transactionsErr, holdingsErr, investmentErr := attempt.syncItemData(ctx, item.UserID, item.PlaidItemID, accounts, legacyHoldings, "scheduled")
 		if holdingsErr != nil {
 			res.HoldingsFailed++
 		}

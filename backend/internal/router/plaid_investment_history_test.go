@@ -125,27 +125,51 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		if phase == "empty portfolio" {
 			res["accounts"] = []any{portfolio, bank, emptyPortfolio}
 		}
+		if phase == "brokerage only" || phase == "no grant" {
+			res["accounts"] = []any{portfolio}
+			item["products"] = []string{"investments"}
+			item["consented_products"] = []string{"investments"}
+		}
+		if phase == "no grant" {
+			item["consented_products"] = []string{}
+		}
 		switch r.URL.Path {
 		case "/item/public_token/exchange":
 			res["item_id"], res["access_token"] = itemID, "fixture-access"
+		case "/item/get":
+			// The mixed Item already has both grants, including an existing bank cursor.
 		case "/link/token/create":
+			var req struct {
+				Products   []string `json:"products"`
+				Additional []string `json:"additional_consented_products"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Products != nil || req.Additional != nil {
+				t.Error("renewal requested products already granted on the mixed Item")
+			}
 			res["link_token"], res["expiration"] = "fixture-link", now.Add(time.Hour).Format(time.RFC3339)
 		case "/accounts/get":
 			switch phase {
 			case "not selected":
 				res["accounts"] = []any{bank}
-			case "not enabled":
-				delete(item, "products")
-				item["billed_products"] = []string{"transactions", "investments"}
+			case "available only":
+				item["products"] = []string{"transactions"}
+				item["available_products"] = []string{"investments"}
+				item["consented_products"] = []string{"transactions"}
 			case "not consented":
 				item["consented_products"] = []string{"transactions"}
 			}
 		case "/transactions/sync":
+			if phase == "brokerage only" || phase == "no grant" {
+				t.Error("an investment-only connection called bank transactions")
+			}
 			res["next_cursor"], res["has_more"] = "fixture-cursor", false
 			res["added"] = []any{map[string]any{"account_id": bankID, "transaction_id": prefix + "-bank credit", "date": day(5),
 				"name": "bank credit", "amount": -45, "iso_currency_code": "USD", "pending": false}}
 			res["modified"], res["removed"] = []any{}, []any{}
 		case "/investments/holdings/get":
+			if phase == "no grant" {
+				t.Error("holdings were fetched without a current grant")
+			}
 			res["securities"] = []any{security, dollars}
 			res["holdings"] = []any{
 				map[string]any{"security_id": "fictional-equity", "account_id": portfolioID, "quantity": 10, "institution_price": 20, "institution_value": 200, "cost_basis": 77, "iso_currency_code": "USD"},
@@ -173,7 +197,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 			rows := []any{cashDividend}
 			switch phase {
-			case "full", "missing page":
+			case "full", "missing page", "brokerage only":
 				rows = []any{unknownAccount, noCurrency, noAmount, fee, interest, rebuy, sell, cashDividend, earlyCancel}
 				for i := 0; i < 241; i++ {
 					rows = append(rows, trade(fmt.Sprintf("unknown-%d", i), "unknown", "unknown", day(35), 0, 0))
@@ -432,7 +456,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		t.Log("explicitly empty portfolio: 100 USD opening, one 100 USD withdrawal, zero current cash")
 	}
 
-	for _, phase := range []string{"not selected", "not enabled", "not consented"} {
+	for _, phase := range []string{"not selected", "available only", "not consented"} {
 		setPhase(phase)
 		post(path+"/sync", "", 204)
 		post(path+"/sync-investment-transactions", "", 200)
@@ -442,13 +466,33 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
 	setPhase("full")
+	const missingInvestmentScope = `"reauthorize_for":["investments"]`
+	if got := request(http.MethodGet, "/plaid/items", "", 200).Body.String(); !strings.Contains(got, missingInvestmentScope) {
+		t.Fatal("the mixed item with a bank cursor did not offer reauthorization for investments")
+	}
 	post("/plaid/link/token", fmt.Sprintf(`{"plaid_item_id":%q}`, itemID), 200)
 	post(path+"/sync", "", 204)
-	post(path+"/sync-investment-transactions", "", 200)
-	if len(requests()) != 0 {
-		t.Fatal("legacy item called investment history after reauth")
+	if len(requests()) == 0 {
+		t.Fatal("the original mixed item did not reuse its existing investment authorization")
 	}
-	t.Log("normal and manual routes made zero history requests for old/reauthorized, unselected, billed-only and unconsented connections")
+	positions("100", "10")
+	setPhase("brokerage only")
+	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
+	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
+	if run.Synced != 1 || run.Failed != 0 || len(requests()) == 0 {
+		t.Fatalf("scheduled sync did not reuse the existing grant: %+v", run)
+	}
+	positions("100", "10")
+	setPhase("no grant")
+	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
+	if run.Skipped != 1 || run.Failed != 0 || len(requests()) != 0 {
+		t.Fatalf("sync without a grant did not skip: %+v", run)
+	}
+	retained, err := itemRepo.GetByID(t.Context(), user.ID, item.ID)
+	check(err)
+	if retained.LastSyncStatus != "ok" {
+		t.Fatalf("skipped sync did not release its claim: %s", retained.LastSyncStatus)
+	}
 }
 
 type investmentHistoryItemRepo struct {
