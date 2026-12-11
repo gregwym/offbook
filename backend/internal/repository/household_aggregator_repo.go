@@ -139,18 +139,20 @@ type HouseholdAggregatorRepository interface {
 // valuation derivation for the household allocation rollup. AssetID + Quantity
 // are what valuation.Value needs; Kind buckets the result.
 type AllocationPosition struct {
-	AssetID  int64
-	Quantity decimal.Decimal
-	Kind     string
+	AssetID            int64
+	Quantity           decimal.Decimal
+	Kind               string
+	BalanceUnconfirmed bool
 }
 
 // SharedPosition includes the owner for per-member totals and catalog labels for missing prices.
 type SharedPosition struct {
-	UserID   int64
-	AssetID  int64
-	Quantity decimal.Decimal
-	Kind     string
-	Symbol   string
+	UserID             int64
+	AssetID            int64
+	Quantity           decimal.Decimal
+	Kind               string
+	Symbol             string
+	BalanceUnconfirmed bool
 }
 
 // AccountBalanceRow is the per-account balance contribution from
@@ -329,7 +331,8 @@ func (r *householdAggregatorRepo) SharedPositions(ctx context.Context, accountID
 	}
 	var rows []SharedPosition
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT a.user_id, p.asset_id, p.quantity, asset.kind, asset.symbol
+		SELECT a.user_id, p.asset_id, p.quantity, asset.kind, asset.symbol,
+		       `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed
 		FROM positions p
 		JOIN accounts a ON a.id = p.account_id AND a.deleted_at IS NULL
 		JOIN assets asset ON asset.id = p.asset_id
@@ -441,17 +444,20 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		       a.account_type AS account_type,
 		       qa.symbol      AS currency,
 		       a.user_id      AS owner_user_id,
-		       COALESCE(SUM(CASE WHEN p.asset_id = qa.id THEN p.quantity
+		       COALESCE(SUM(CASE WHEN valuation.balance_unconfirmed THEN NULL
+		                         WHEN p.asset_id = qa.id THEN p.quantity
 		                         ELSE p.quantity * rate.price END), 0)::text AS balance,
 		       CASE WHEN COUNT(p.id) = COUNT(obs.checked_on)
 		                  AND MIN(obs.checked_on) = MAX(obs.checked_on)
 		            THEN TO_CHAR(MIN(obs.checked_on), 'YYYY-MM-DD')
 		       END AS balance_checked_on,
-		       BOOL_AND(p.id IS NULL OR p.asset_id = qa.id
-		                OR COALESCE(rate.as_of >= ?, FALSE)) AS complete
+		       BOOL_AND(p.id IS NULL OR (NOT valuation.balance_unconfirmed
+		                AND (p.quantity = 0 OR p.asset_id = qa.id
+		                     OR COALESCE(rate.as_of >= ?, FALSE)))) AS complete
 		FROM accounts a
 		JOIN assets qa ON qa.id = a.primary_quote_asset_id
 		LEFT JOIN positions p ON p.deleted_at IS NULL AND p.account_id = a.id
+		CROSS JOIN LATERAL (SELECT `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed) valuation
 		LEFT JOIN LATERAL (
 		       SELECT pr.price, pr.as_of
 		       FROM prices pr

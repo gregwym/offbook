@@ -28,6 +28,8 @@ const DefaultStaleWindow = 7 * 24 * time.Hour
 // decide whether to surface as a warning or treat as 0.
 var ErrStalePrice = errors.New("valuation: no fresh price within stale window")
 
+var ErrUnconfirmedBalance = errors.New("valuation: no confirmed balance")
+
 // Service computes monetary values from positions × prices. It does
 // one-hop FX through the asset's native quote currency when no direct
 // (asset → user quote) price exists — e.g. AAPL is quoted in USD; to
@@ -83,9 +85,11 @@ func (s *Service) StaleWindow() time.Duration { return s.staleWindow }
 //     neither the asset nor quoteAssetID, walk the two hops
 //     asset → native quote → quoteAssetID.
 //
-// Returns ErrStalePrice if no fresh price chain is found. The
-// returned error wraps ErrStalePrice so errors.Is callers work.
+// An unconfirmed balance or missing price cannot contribute to the total.
 func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time, quoteAssetID int64) (decimal.Decimal, error) {
+	if pos.BalanceUnconfirmed {
+		return decimal.Zero, ErrUnconfirmedBalance
+	}
 	if pos.Quantity.IsZero() || pos.AssetID == quoteAssetID {
 		return pos.Quantity, nil
 	}
@@ -135,13 +139,12 @@ type SetValuation struct {
 	// Value is the sum of every position that priced fresh, in the quote asset.
 	Value decimal.Decimal
 	// Unpriced lists the asset_ids whose price chain was stale/missing at asOf.
-	// A nil/empty slice means the total is complete.
-	Unpriced []int64
+	Unpriced              []int64
+	HasUnconfirmedBalance bool
 }
 
-// Complete reports whether every position in the set had a fresh price — i.e.
-// Value is the whole story, not a partial sum.
-func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 }
+// Complete reports whether all quantities are confirmed and priced.
+func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 && !v.HasUnconfirmedBalance }
 
 // ValuePositions values an arbitrary set of positions in quoteAssetID at asOf
 // and reports which ones could not be priced. This is the single derivation
@@ -150,8 +153,8 @@ func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 }
 // historical fold quantity for a past asOf — and differ only in that set and
 // the quote currency.
 //
-// Missing prices are NOT coerced to $0: a stale/absent price chain drops the
-// position from Value and records its asset in Unpriced. Other errors abort.
+// Stale or missing prices and unconfirmed quantities are left out of Value.
+// Other errors abort.
 func (s *Service) ValuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, error) {
 	return s.valuePositions(ctx, positions, asOf, quoteAssetID, nil)
 }
@@ -170,6 +173,10 @@ func (s *Service) valuePositions(ctx context.Context, positions []model.Position
 		v, err := s.Value(ctx, p, asOf, quoteAssetID)
 		if errors.Is(err, ErrStalePrice) {
 			out.Unpriced = append(out.Unpriced, p.AssetID)
+			continue
+		}
+		if errors.Is(err, ErrUnconfirmedBalance) {
+			out.HasUnconfirmedBalance = true
 			continue
 		}
 		if err != nil {

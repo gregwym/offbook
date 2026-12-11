@@ -276,18 +276,7 @@ function NetWorthBand({
           <div className="mt-1 text-3xl font-semibold text-gray-900">
             <AmountDisplay amount={data.net_worth} currency={data.net_worth_currency} />
             {!data.net_worth_complete && (
-              <>
-                <PartialBadge title="Some assets have no recent price or exchange rate — this net worth is a partial sum. Try Refresh prices." />
-                {unpriced.length === 0 && (
-                  <button
-                    type="button"
-                    onClick={() => onSetPrice()}
-                    className="ml-1.5 align-middle text-[11px] font-medium text-indigo-600 hover:text-indigo-800"
-                  >
-                    Set price
-                  </button>
-                )}
-              </>
+              <PartialBadge label={unpriced.length > 0 ? undefined : 'balances unconfirmed'} />
             )}
           </div>
           {unpriced.length > 0 && (
@@ -453,7 +442,7 @@ function KindBreakdown({ trend, currency }: { trend: InsightsData['net_worth_tre
               <tr key={k.kind} className="border-t border-gray-100">
                 <th scope="row" className="py-1 text-left font-normal text-gray-700">
                   {assetKindLabel(k.kind)}
-                  {!k.complete && <PartialBadge title="Some holdings of this class have no price — partial." />}
+                  {!k.complete && <PartialBadge />}
                 </th>
                 <td className="py-1 text-right"><AmountDisplay amount={before} currency={currency} /></td>
                 <td className="py-1 text-right"><AmountDisplay amount={k.value} currency={currency} /></td>
@@ -488,7 +477,7 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
           {assetKindLabel(only.kind)} · <AmountDisplay amount={only.value} currency={data.net_worth_currency} /> · 100%
           {!only.complete && (
             <>
-              <PartialBadge title="Some positions of this kind have no recent price — this value understates the true total." />
+              <PartialBadge />
               <button
                 type="button"
                 onClick={() => onSetPrice()}
@@ -562,7 +551,7 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
                   <span className="text-gray-500">
                     <AmountDisplay amount={r.value} currency={data.net_worth_currency} /> · {pct.toFixed(1)}%
                     {!r.complete && (
-                      <PartialBadge title="Some positions of this kind have no recent price — this value (and the percentages) understate the true allocation." />
+                      <PartialBadge />
                     )}
                   </span>
                 </li>

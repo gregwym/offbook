@@ -73,7 +73,9 @@ function AccountHoldings({ accountId }: { accountId: number }) {
           {!account.holdings_pending && (
             <div className="flex items-center gap-1.5 text-sm">
               <AccountBalance accountType={account.account_type} balance={account.balance} currency={account.currency} />
-              {!account.balance_complete && <PartialBadge />}
+              {!account.balance_complete && (
+                <PartialBadge label={account.unpriced_assets?.length ? undefined : 'balances unconfirmed'} />
+              )}
             </div>
           )}
         </div>
@@ -82,7 +84,9 @@ function AccountHoldings({ accountId }: { accountId: number }) {
             Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
           </p>
         ) : positions.length === 0 ? (
-          <p className="border-t border-gray-100 px-3 py-4 text-sm text-gray-500 sm:px-4">No holdings yet.</p>
+          <p className="border-t border-gray-100 px-3 py-4 text-sm text-gray-500 sm:px-4">
+            {account.balance_complete ? 'No holdings yet.' : 'No confirmed holdings yet.'}
+          </p>
         ) : (
           <table aria-labelledby="holdings-title" className="w-full table-fixed border-t border-gray-100 text-sm">
             <thead className="text-xs text-gray-500">

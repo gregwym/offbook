@@ -575,6 +575,15 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Errorf("exchange balance=%s with %d holdings, complete=%t, want balance=%s with %d holdings, complete=%t",
 				detail.Data.Balance, len(*detail.Data.Positions), detail.Data.BalanceComplete, total, holdings, complete)
 		}
+		if len(detail.Data.UnpricedAssets) != 0 {
+			t.Errorf("unconfirmed positions should not be reported as missing prices: %+v", detail.Data.UnpricedAssets)
+		}
+		var list struct{ Data []service.AccountResponse }
+		check(json.Unmarshal(request(http.MethodGet, "/accounts", "", 200).Body.Bytes(), &list))
+		idx := slices.IndexFunc(list.Data, func(account service.AccountResponse) bool { return account.ID == exchange.ID })
+		if idx < 0 || list.Data[idx].Balance.String() != total || list.Data[idx].BalanceComplete != complete {
+			t.Errorf("account list did not report exchange balance %s complete=%t", total, complete)
+		}
 		var dashboard struct{ Data service.DashboardSummary }
 		check(json.Unmarshal(request(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &dashboard))
 		// In addition to the exchange, the account list contains a $300
@@ -591,15 +600,17 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 		}
 	}
-	checkExchangeBalance("-10", "-290", "-1", 9, false)
+	checkExchangeBalance("280", "-290", "-1", 7, false)
 	for _, phase := range []string{"exchange cash available", "exchange margin loan", "exchange unknown total", "exchange different balance currency"} {
 		setPhase(phase)
 		post(path+"/sync", "", 204)
-		checkExchangeBalance("-10", "-290", "-1", 9, false)
+		checkExchangeBalance("280", "-290", "-1", 7, false)
 	}
+	t.Log("incomplete exchange: 280 USD confirmed subtotal, both historical balances retained in the ledger")
 	setPhase("exchange complete")
 	post(path+"/sync", "", 204)
 	checkExchangeBalance("280", "0", "0", 7, true)
+	t.Log("complete exchange: 280 USD confirmed total, missing cash and former holding reconciled, historical trades still present")
 	reconciliation = request(http.MethodGet, exchangeDetail+"/reconciliation", "", 200).Body.String()
 	if !strings.Contains(reconciliation, `"observed_quantity":"0","prior_fold":"-290","delta":"290"`) {
 		t.Errorf("cash anchor was not exposed in account reconciliation: %s", reconciliation)
