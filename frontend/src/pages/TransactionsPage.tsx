@@ -1266,6 +1266,7 @@ type RowProps = {
   // false when the list is filtered to this one account (#675).
   showAccount?: boolean
   asset?: Asset
+  fractionDigits?: number
   categories: Category[]
   currentCategory?: Category
   onCategoryChange: (catID: number | null) => void
@@ -1297,11 +1298,12 @@ type RowProps = {
 
 const PENDING_HINT = 'Your bank hasn’t posted this yet. Your edits will carry over when it posts.'
 
-function TransactionRow({ tx, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
+function TransactionRow({ tx, account, showAccount = true, asset, fractionDigits, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
   // Per ADR-0013, the unit on a transaction is asset_id. Display currency
   // = asset.symbol when available; fall back to the parent account's
   // currency for older rows that haven't been backfilled.
   const currency = asset?.symbol ?? account?.currency ?? 'USD'
+  const amount = <AmountDisplay amount={tx.amount} currency={currency} fractionDigits={fractionDigits} signed />
   // opening_balance/adjustment rows are reconciliation facts (ADR-0017), not
   // ordinary flow — flag them visually and link to the per-account
   // reconciliation view (#370) rather than letting them blend into spending.
@@ -1485,7 +1487,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
             )}
           </div>
           <div className="shrink-0 whitespace-nowrap text-right md:hidden">
-            <AmountDisplay amount={tx.amount} currency={currency} signed />
+            {amount}
           </div>
         </div>
         {/* Narrow screens drop the Merchant/Account/Category columns; show
@@ -1540,7 +1542,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
         {rawDescription && <div className="truncate" title={rawDescription}>{rawDescription}</div>}
       </td>
       <td className="hidden whitespace-nowrap px-3 py-2 text-right align-top md:table-cell">
-        <AmountDisplay amount={tx.amount} currency={currency} signed />
+        {amount}
       </td>
       {showAccount && <td className="hidden px-3 py-2 align-top text-gray-700 md:table-cell">{account?.name ?? `#${tx.account_id}`}</td>}
       <td className="hidden px-3 py-2 align-top md:table-cell">{categorySelect}</td>
@@ -1670,6 +1672,7 @@ function PairedTradeRow({
             account={account}
             showAccount={showAccount}
             asset={securityAsset}
+            fractionDigits={quantityDecimals}
             categories={categories}
             currentCategory={securityLeg.category_id ? categoryByID.get(securityLeg.category_id) : undefined}
             onCategoryChange={(catID) => onCategoryChange(securityLeg.id, catID)}

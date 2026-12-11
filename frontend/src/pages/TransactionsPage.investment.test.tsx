@@ -32,7 +32,7 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
     { ...imported, id: 14, transfer_pair_id: 13, amount: '12.50' },
     { ...imported, id: 13, transfer_pair_id: 14, asset_id: security.id, amount: '-0.125' },
     { ...imported, id: 12, transfer_pair_id: 11, amount: '-25.00' },
-    { ...imported, id: 11, transfer_pair_id: 12, asset_id: security.id, amount: '0.2505', notes: 'Keep this note' },
+    { ...imported, id: 11, transfer_pair_id: 12, asset_id: security.id, amount: '0.000125500000', notes: 'Keep this note' },
     { ...imported, id: 15, kind: 'flow', amount: '-45', description: 'Cash withdrawal' },
     { ...imported, id: 16, kind: 'flow', amount: '-2', description: 'Brokerage fee' },
     { ...imported, id: 17, kind: 'adjustment', amount: '4', description: 'Reconciliation adjustment' },
@@ -66,7 +66,7 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   )
   const buy = await screen.findByRole('row', { name: /Buy SIM/ })
   const sell = screen.getByRole('row', { name: /Sell SIM/ })
-  expect(buy).toHaveTextContent('0.2505 SIM')
+  expect(buy).toHaveTextContent('0.0001255 SIM')
   expect(buy).toHaveTextContent('-25.00 USD')
   expect(sell).toHaveTextContent('-0.125 SIM')
   expect(sell).toHaveTextContent('12.50 USD')
@@ -79,6 +79,9 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   fireEvent.click(within(buy).getByRole('button', { name: 'Expand trade' }))
   const executionRows = screen.getAllByRole('row', { name: /Execution/ })
   expect(executionRows).toHaveLength(2)
+  const [securityRow, cashRow] = executionRows
+  expect(within(securityRow).getAllByText('0.0001255 SIM')).toHaveLength(2)
+  expect(within(cashRow).getAllByText('-25.00 USD')).toHaveLength(2)
   for (const row of executionRows) {
     expect(within(row).getAllByRole('combobox', { name: 'Category for Execution' }).length).toBeGreaterThan(0)
   }
