@@ -102,16 +102,23 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 			continue
 		}
 
-		var oldIDs []string
-		if err := tx.Unscoped().Model(&model.Transaction{}).Distinct("plaid_transaction_id").
+		// A provider-removed entry can identify a replay, but the new
+		// history will normally omit it. User-deleted entries may still be
+		// live upstream, and still need a match to preserve the deletion.
+		var oldIDs []struct {
+			PlaidTransactionID string
+			Required           bool
+		}
+		if err := tx.Unscoped().Model(&model.Transaction{}).
+			Select("plaid_transaction_id, bool_or(deleted_at IS NULL OR deleted_by IS DISTINCT FROM ?) AS required", model.DeletedBySync).
 			Where("user_id = ? AND account_id = ? AND source = 'plaid' AND created_at <= ? AND plaid_transaction_id IS NOT NULL AND plaid_transaction_id NOT LIKE '%:cash'",
 				account.UserID, *account.AccountID, account.RelinkedAt).
-			Pluck("plaid_transaction_id", &oldIDs).Error; err != nil {
+			Group("plaid_transaction_id").Scan(&oldIDs).Error; err != nil {
 			return false, err
 		}
 		prior := make(map[string]bool, len(oldIDs))
-		for _, id := range oldIDs {
-			prior[id] = false
+		for _, row := range oldIDs {
+			prior[row.PlaidTransactionID] = !row.Required
 		}
 		known := make(map[string]bool)
 		snapshot := byAccount[externalID]

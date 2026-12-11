@@ -60,6 +60,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 	oldItem, newItem := "old-item"+suffix, "new-item"+suffix
 	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking, rotateCard atomic.Bool
 	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
+	var reportPreauthorization, revokePreauthorization atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -168,6 +169,14 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 			}
 			removed := []any{}
 			next := request.AccessToken + "-cursor"
+			if reportPreauthorization.Load() {
+				pending := transaction("-checking", "-preauth", "Fixture Gas Preauthorization", 4, 40)
+				pending["pending"] = true
+				rows = append(rows, pending)
+			}
+			if request.AccessToken == oldItem && revokePreauthorization.Load() {
+				removed = append(removed, map[string]any{"transaction_id": providerTransaction("-preauth"), "account_id": providerAccount("-checking")})
+			}
 			if request.AccessToken == oldItem && removeOldChecking.Load() {
 				removed = append(removed, map[string]any{"transaction_id": oldItem + "-coffee-1", "account_id": oldItem + "-checking"})
 			}
@@ -320,7 +329,21 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 	}
 	request("POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":%q}`, user.Email, password), 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"old-item"}`, 201)
+	reportPreauthorization.Store(knownIDs && !emptyHistory)
 	request("POST", "/plaid/items/old-item/sync", "", 204)
+	if reportPreauthorization.Swap(false) {
+		read("Fixture+Gas+Preauthorization")
+		if tx.Total != 1 {
+			t.Fatal("expected the authorized charge on the original connection")
+		}
+		revokePreauthorization.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		revokePreauthorization.Store(false)
+		read("Fixture+Gas+Preauthorization")
+		if tx.Total != 0 {
+			t.Fatal("the original institution removed the authorization")
+		}
+	}
 	check("original", 2, 2, 1, "3635")
 	read("Fixture+Cafe")
 	markedID := tx.Data[0].ID
@@ -386,6 +409,19 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory bool) {
 	}
 	request("POST", "/plaid/items/new-item/sync", "", syncStatus)
 	check("relink with both connections live", 2, 2, 1, "3635")
+	if knownIDs && !emptyHistory {
+		read("Fixture+New+Purchase")
+		if tx.Total != 1 {
+			t.Fatal("a revoked authorization must not block a new charge")
+		}
+		reportPreauthorization.Store(true)
+		request("POST", "/plaid/items/new-item/sync", "", 204)
+		reportPreauthorization.Store(false)
+		read("Fixture+Gas+Preauthorization")
+		if tx.Total != 0 {
+			t.Fatal("replayed history revived the revoked authorization")
+		}
+	}
 	if !knownIDs {
 		originalSession := session
 		other := model.User{Email: "other-" + user.Email, PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
