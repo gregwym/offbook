@@ -1,0 +1,58 @@
+import { fireEvent, screen } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { beforeEach, expect, it } from 'vitest'
+import { server } from '../test/server'
+import { renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { MCPKeySection } from './MCPKeySection'
+
+const route = '/api/v1/me/mcp-key'
+
+beforeEach(resetStores)
+
+it('creates a key for the selected book, hides it after dismissal, replaces it, and revokes it', async () => {
+  setHouseholdScope(1)
+  let scope = ''
+  let issued = 0
+  server.use(
+    http.get(route, () => HttpResponse.json({ data: { scope } })),
+    http.put(route, async ({ request }) => {
+      const payload = await request.json()
+      if (typeof payload !== 'object' || !payload || !('scope' in payload) || payload.scope !== 'household') {
+        return new HttpResponse(null, { status: 400 })
+      }
+      scope = payload.scope
+      issued += 1
+      return HttpResponse.json({ data: { scope, key: `sample-${issued}` } })
+    }),
+    http.delete(route, () => { scope = ''; return new HttpResponse(null, { status: 204 }) }),
+  )
+  const first = renderPage(<MCPKeySection />)
+  const select = await screen.findByRole('combobox', { name: 'Book for the new key' })
+  fireEvent.change(select, { target: { value: 'household' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create read key' }))
+  expect(await screen.findByText('Active read key: Household book.')).toBeInTheDocument()
+  const key = screen.getByLabelText('New read key')
+  expect(key).toHaveAttribute('type', 'password')
+  expect(key).toHaveValue('sample-1')
+  fireEvent.click(screen.getByRole('button', { name: 'Show key' }))
+  expect(key).toHaveAttribute('type', 'text')
+  expect(screen.getByText(/\/api\/v1\/mcp$/)).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+  expect(screen.queryByLabelText('New read key')).not.toBeInTheDocument()
+  first.unmount()
+  renderPage(<MCPKeySection />)
+  await screen.findByText('Active read key: Household book.')
+  expect(screen.queryByLabelText('New read key')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Replace read key' }))
+  expect(await screen.findByLabelText('New read key')).toHaveValue('sample-2')
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke read key' }))
+  expect(await screen.findByText('No active read key.')).toBeInTheDocument()
+  expect(screen.queryByLabelText('New read key')).not.toBeInTheDocument()
+})
+
+it('shows only the personal book without a household membership', async () => {
+  renderPage(<MCPKeySection />)
+  await screen.findByRole('combobox')
+  expect(screen.getByRole('option', { name: 'Personal' })).toBeInTheDocument()
+  expect(screen.queryByRole('option', { name: 'Household' })).not.toBeInTheDocument()
+})

@@ -8,9 +8,11 @@ import (
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/build"
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/handler"
+	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
@@ -198,9 +200,16 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	aiHandler := handler.NewAIHandler(aiSvc, memberRepo)
 
 	readKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
+	reports := mcpReports{dashboard: dashboardSvc, budgets: budgetSvc, accounts: accountSvc, household: aggregator,
+		positions: dashboardRepo, users: userRepo, assets: assetRepo, valuation: valuationSvc}
+	mcp, err := mcpserver.NewHandler(mcpGrants{readKeys}, reports, mcpserver.Options{Version: build.Version, Logf: log.Printf})
+	if err != nil {
+		panic(err)
+	}
 	v1 := r.Group("/api/v1")
 	{
 		// Open routes — no session required.
+		mcp.Register(v1)
 		health.Register(v1)
 		authHandler.RegisterPublic(v1)
 

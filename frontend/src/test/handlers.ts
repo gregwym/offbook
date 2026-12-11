@@ -15,6 +15,7 @@ export const handlers = [
   http.get(`${API}/me`, () => item({ id: 1, user_id: 1 })),
   http.get(`${API}/me/scope`, () => item({ active: 'personal', available: ['personal'], household_id: null })),
   http.patch(`${API}/me/scope`, () => item({ active: 'personal', available: ['personal'], household_id: null })),
+  http.get(`${API}/me/mcp-key`, () => item({ scope: '' })),
   http.get(`${API}/me/settings`, () => item(fx.userSettings)),
   http.patch(`${API}/me/settings`, () => item(fx.userSettings)),
   http.get(`${API}/health`, () => item({ status: 'ok', version: 'test-sha' })),
