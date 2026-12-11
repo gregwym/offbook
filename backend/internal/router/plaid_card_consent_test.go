@@ -31,8 +31,8 @@ func TestPlaidCardConsentOnExistingConnection(t *testing.T) {
 	historicalDate := today.AddDate(0, 0, -65).Format("2006-01-02")
 	earlierDate := today.AddDate(0, 0, -90).Format("2006-01-02")
 	firstObservation := today.AddDate(0, 0, -75)
-	historyObservation := today.AddDate(0, 0, -55)
-	laterObservation := today.AddDate(0, 0, -45)
+	historyObservation := today.AddDate(0, 0, -55).Truncate(24 * time.Hour).Add(10 * time.Hour)
+	laterObservation := historyObservation.Add(7 * time.Hour)
 	hash, err := auth.HashPassword(password)
 	if err != nil {
 		t.Fatal(err)
@@ -320,9 +320,44 @@ func TestPlaidCardConsentOnExistingConnection(t *testing.T) {
 			t.Errorf("ledger through %s = %s, want %d, error=%v", day.Format(time.DateOnly), got, want, err)
 		}
 	}
+	assertSameDayCheckpoints := func(earlyPrior, earlyDelta int64) {
+		t.Helper()
+		var response struct {
+			Data service.ReconciliationReport `json:"data"`
+		}
+		body := request(http.MethodGet, fmt.Sprintf("/accounts/%d/reconciliation", cardBefore.ID), "", 200)
+		if err := json.Unmarshal([]byte(body), &response); err != nil {
+			t.Fatal(err)
+		}
+		var checked int
+		for _, checkpoint := range response.Data.Checkpoints {
+			switch {
+			case checkpoint.AsOf.Equal(historyObservation):
+				checked++
+				if !checkpoint.PriorFold.Equal(decimal.NewFromInt(earlyPrior)) ||
+					!checkpoint.Delta.Equal(decimal.NewFromInt(earlyDelta)) ||
+					(earlyDelta == 0 && checkpoint.TransactionID != nil) {
+					t.Errorf("morning checkpoint prior=%s, delta=%s, adjustment=%v; want %d, %d",
+						checkpoint.PriorFold, checkpoint.Delta, checkpoint.TransactionID != nil, earlyPrior, earlyDelta)
+				}
+			case checkpoint.AsOf.Equal(laterObservation):
+				checked++
+				if !checkpoint.PriorFold.Equal(decimal.NewFromInt(-15)) ||
+					!checkpoint.Delta.Equal(decimal.NewFromInt(-4)) ||
+					checkpoint.TransactionID == nil || *checkpoint.TransactionID != genuineAdjustmentID {
+					t.Errorf("evening checkpoint prior=%s, delta=%s; want -15, -4 with the original adjustment",
+						checkpoint.PriorFold, checkpoint.Delta)
+				}
+			}
+		}
+		if checked != 2 {
+			t.Fatalf("reconciliation returned %d of the 2 same-day checkpoints", checked)
+		}
+	}
 	assertBalances(-10, -19, true)
+	assertSameDayCheckpoints(-10, -5)
 	assertHistory(today.AddDate(0, 0, -60), -10)
-	assertHistory(historyObservation, -15)
+	assertHistory(laterObservation, -19)
 	afterFirst := request(http.MethodGet, "/transactions?search=Consent+fixture", "", 200)
 	if !strings.Contains(afterFirst, `"total":0`) {
 		t.Error("history appeared before Plaid made it available")
@@ -347,18 +382,18 @@ func TestPlaidCardConsentOnExistingConnection(t *testing.T) {
 		t.Error("the scheduler did not import the historical row")
 	}
 	assertBalances(-10, -19, false)
+	assertSameDayCheckpoints(-15, 0)
 	assertHistory(firstObservation, -10)
 	assertHistory(today.AddDate(0, 0, -60), -15)
-	assertHistory(historyObservation, -15)
 	assertHistory(laterObservation, -19)
 	scheduler.RunOnce(t.Context())
 	assertBalances(-7, -19, false)
 	assertHistory(today.AddDate(0, 0, -80), -10)
 	assertHistory(firstObservation, -10)
-	assertHistory(historyObservation, -15)
 	assertHistory(laterObservation, -19)
 	scheduler.RunOnce(t.Context())
 	assertBalances(-7, -23, false)
+	assertSameDayCheckpoints(-15, 0)
 	scheduler.RunOnce(t.Context())
 	assertBalances(-7, -23, false)
 	assertHistory(laterObservation, -19)

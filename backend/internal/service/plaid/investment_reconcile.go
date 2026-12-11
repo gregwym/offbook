@@ -34,34 +34,34 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 	}
 	slices.Reverse(observations)
 
-	type observedDay struct {
+	type checkpoint struct {
 		date        time.Time
 		observation int64
 		offset      decimal.Decimal
 		earliest    time.Time
 	}
-	var days []observedDay
-	plaidDay := make(map[int64]int)
+	var checkpoints []checkpoint
+	byObservation := make(map[int64]int)
 	for _, observation := range observations {
 		if observation.Source != "plaid" || observation.ImportJobID != nil {
 			continue
 		}
 		day := observation.AsOf.UTC().Truncate(24 * time.Hour)
-		if len(days) == 0 || !day.Equal(days[len(days)-1].date) {
-			days = append(days, observedDay{date: day, observation: observation.ID})
-		}
-		plaidDay[observation.ID] = len(days) - 1
+		byObservation[observation.ID] = len(checkpoints)
+		checkpoints = append(checkpoints, checkpoint{date: day, observation: observation.ID})
 	}
 
 	for _, movement := range movements {
 		day := movement.date.UTC().Truncate(24 * time.Hour)
-		index, _ := slices.BinarySearchFunc(days, day, func(o observedDay, d time.Time) int {
+		// Activity is dated by day, so use the first observation on that day
+		// or later. Keep later observations on the same day independent.
+		index, _ := slices.BinarySearchFunc(checkpoints, day, func(o checkpoint, d time.Time) int {
 			return o.date.Compare(d)
 		})
-		if index == len(days) {
+		if index == len(checkpoints) {
 			continue
 		}
-		current := &days[index]
+		current := &checkpoints[index]
 		current.offset = current.offset.Sub(movement.amount)
 		if current.earliest.IsZero() || day.Before(current.earliest) {
 			current.earliest = day
@@ -69,7 +69,7 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 	}
 
 	var anchors []model.Transaction
-	if len(days) != 0 {
+	if len(checkpoints) != 0 {
 		err := tx.WithContext(ctx).
 			Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'system' AND kind IN ? AND import_job_id IS NULL",
 				userID, key.accountID, key.assetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
@@ -86,25 +86,25 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		if row.CausedByObservationID == nil {
 			continue
 		}
-		index, ok := plaidDay[*row.CausedByObservationID]
+		index, ok := byObservation[*row.CausedByObservationID]
 		if !ok {
 			continue
 		}
 		if row.Kind == model.KindOpeningBalance && index == 0 {
 			opening = row
 		}
-		if row.Kind == model.KindAdjustment && row.AcknowledgedAt == nil && row.TransactionDate.Equal(days[index].date) {
+		if row.Kind == model.KindAdjustment && row.AcknowledgedAt == nil && row.TransactionDate.Equal(checkpoints[index].date) {
 			adjustments[index] = *row
 		}
 	}
-	for i, day := range days {
+	for i, day := range checkpoints {
 		if day.earliest.IsZero() {
 			continue
 		}
 
 		// Earlier manual or imported observations are a boundary for moving
 		// the Plaid opening. Their own reconciliation rows are left intact.
-		canOpen := i == 0 && days[0].observation == observations[0].ID
+		canOpen := i == 0 && day.observation == observations[0].ID
 		if canOpen && opening != nil && (day.earliest.Before(day.date) || opening.TransactionDate.Equal(day.date)) {
 			start := opening.TransactionDate
 			if day.earliest.Before(start) {

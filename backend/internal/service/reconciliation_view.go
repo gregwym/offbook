@@ -110,8 +110,9 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			if _, seen := byObservation[*t.CausedByObservationID]; !seen {
 				byObservation[*t.CausedByObservationID] = t
 			}
+		} else {
+			usedByDate[fmt.Sprintf("%d|%s", t.AssetID, t.TransactionDate.Format("2006-01-02"))] = t
 		}
-		usedByDate[fmt.Sprintf("%d|%s", t.AssetID, t.TransactionDate.Format("2006-01-02"))] = t
 	}
 
 	checkpoints := make([]ReconciliationCheckpoint, 0, len(observations))
