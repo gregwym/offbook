@@ -365,6 +365,9 @@ func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, instituti
 	switch {
 	case hasTransactions:
 		req.SetProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
+		transactions := plaid.NewLinkTokenTransactions()
+		transactions.SetDaysRequested(730) // Plaid's maximum for initial Transactions history.
+		req.SetTransactions(*transactions)
 		req.SetOptionalProducts([]plaid.Products{plaid.PRODUCTS_IDENTITY})
 		if hasInvestments {
 			req.SetRequiredIfSupportedProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
