@@ -5,16 +5,14 @@
 // Aug 30". The current balance sits right above, so pairing a bare date with
 // it would claim the user reported a figure they never typed.
 import type { Account } from '../types/account'
-import { isLiabilityType } from '../types/account'
-import { liabilityBalance } from './liabilityEntry'
 import { subDecimal } from './decimal'
 
 export type ReportedLine =
   | { kind: 'none' }
   | { kind: 'when'; at: string }
-  | { kind: 'amount'; at: string; amount: string; reading: '' | 'owed' | 'credit'; day: string | null }
+  | { kind: 'amount'; at: string; amount: string; day: string | null }
 
-type Fields = Pick<Account, 'account_type' | 'balance' | 'last_observed_at' | 'last_observed_balance'>
+type Fields = Pick<Account, 'balance' | 'last_observed_at' | 'last_observed_balance'>
 
 export function reportedLine(a: Fields, today: string = localToday()): ReportedLine {
   const at = a.last_observed_at
@@ -22,13 +20,9 @@ export function reportedLine(a: Fields, today: string = localToday()): ReportedL
   const day = reportedDay(at, today)
   const reported = a.last_observed_balance
   if (reported == null) return { kind: 'when', at }
-  const moved = subDecimal(reported, a.balance).replace(/^-/, '') !== '0'
+  const moved = subDecimal(reported, a.balance) !== '0'
   if (!day && !moved) return { kind: 'when', at }
-  if (isLiabilityType(a.account_type)) {
-    const r = liabilityBalance(reported)
-    return { kind: 'amount', at, amount: r.amount, reading: r.kind === 'zero' ? '' : r.kind, day }
-  }
-  return { kind: 'amount', at, amount: subDecimal(reported, '0'), reading: '', day }
+  return { kind: 'amount', at, amount: subDecimal(reported, '0'), day }
 }
 
 // reportedDay is the YYYY-MM-DD a report is for, or null when it was taken

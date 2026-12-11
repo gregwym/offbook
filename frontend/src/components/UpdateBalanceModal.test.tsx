@@ -120,7 +120,7 @@ describe('Update balance (#504)', () => {
     expect(screen.getByText(/You owe/)).toHaveTextContent('You owe 512.30 USD.')
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
     const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('You now owe 512.30 USD.')
+    expect(status).toHaveTextContent('Balance is now -512.30 USD.')
     expect(posted).toEqual({ balance: '-512.3' })
   })
 
