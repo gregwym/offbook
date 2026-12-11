@@ -32,10 +32,8 @@ export async function exchangePublicToken(publicToken: string): Promise<Exchange
   return res.data.data
 }
 
-export async function syncItem(itemID: string, mode: 'sync' | 'reauthorized' = 'sync'): Promise<void> {
-  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`, undefined, {
-    params: mode === 'reauthorized' ? { reauthorized: true } : undefined,
-  })
+export async function syncItem(itemID: string): Promise<void> {
+  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sync`)
 }
 
 export async function listItems(): Promise<{ items: PlaidItem[]; total: number }> {
@@ -45,6 +43,13 @@ export async function listItems(): Promise<{ items: PlaidItem[]; total: number }
 
 export async function disconnectItem(itemID: string): Promise<void> {
   await apiClient.delete(`/plaid/items/${encodeURIComponent(itemID)}`)
+}
+
+export async function undoReplacement(itemID: string): Promise<string> {
+  const res = await apiClient.delete<ApiItem<{ item_id: string }>>(`/plaid/items/${encodeURIComponent(itemID)}`, {
+    params: { undo_replacement: true },
+  })
+  return res.data.data.item_id
 }
 
 // listSyncErrors returns DLQ rows for one Plaid item. Default

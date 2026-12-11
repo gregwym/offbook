@@ -70,20 +70,20 @@ test.describe('Plaid OAuth return', () => {
     await bankReauthorization.click()
     // The tab is already on /settings, so waitForURL alone returns before the
     // redirect (#559). Wait for the round-trip's syncs, then for the way back.
-    await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth?reauthorized=true'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth'])
     await page.waitForURL(/\/settings$/)
     await expect(page.getByText('Platypus OAuth Bank').first()).toBeVisible()
     await shot(page, testInfo, 'settings-after-reauth')
 
     calls.length = 0
     await cardReauthorization.click()
-    await expect.poll(() => calls).toEqual(['link-token:update:item-card', 'sync:item-card?reauthorized=true'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-card', 'sync:item-card'])
     await page.waitForURL(/\/settings$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
     calls.length = 0
     await healthyReauthorization.click()
-    await expect.poll(() => calls).toEqual(['link-token:update:item-healthy', 'sync:item-healthy?reauthorized=true'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-healthy', 'sync:item-healthy'])
     await page.waitForURL(/\/settings$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 

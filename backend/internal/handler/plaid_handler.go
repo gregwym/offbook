@@ -155,11 +155,7 @@ func (h *PlaidHandler) ExchangePublicToken(c *gin.Context) {
 
 func (h *PlaidHandler) SyncItem(c *gin.Context) {
 	userID := auth.MustUserID(c.Request.Context())
-	sync := h.svc.SyncItem
-	if c.Query("reauthorized") == "true" {
-		sync = h.svc.SyncReauthorizedItem
-	}
-	if err := sync(c.Request.Context(), userID, c.Param("item_id")); err != nil {
+	if err := h.svc.SyncItem(c.Request.Context(), userID, c.Param("item_id")); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -336,8 +332,8 @@ func parseErrorID(c *gin.Context) (int64, bool) {
 	return id, true
 }
 
-// DisconnectItem soft-deletes the link. Accounts previously synced remain
-// visible; only the upstream connection is severed. 204 on success.
+// DisconnectItem stops syncing an Item. An explicit undo returns the original
+// connection so the caller can resume its normal sync.
 func (h *PlaidHandler) DisconnectItem(c *gin.Context) {
 	plaidItemID := c.Param("item_id")
 	if plaidItemID == "" {
@@ -345,6 +341,15 @@ func (h *PlaidHandler) DisconnectItem(c *gin.Context) {
 		return
 	}
 	userID := auth.MustUserID(c.Request.Context())
+	if c.Query("undo_replacement") == "true" {
+		originalID, err := h.svc.UndoReplacement(c.Request.Context(), userID, plaidItemID)
+		if err != nil {
+			h.writeError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": gin.H{"item_id": originalID}})
+		return
+	}
 	if err := h.svc.DisconnectItem(c.Request.Context(), userID, plaidItemID); err != nil {
 		h.writeError(c, err)
 		return
@@ -378,6 +383,8 @@ func (h *PlaidHandler) ConfirmRelink(c *gin.Context) {
 
 func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, plaidsvc.ErrUndoReplacementRequired), errors.Is(err, plaidsvc.ErrUndoReplacementChanged), errors.Is(err, plaidsvc.ErrOriginalConnectionUnavailable):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_REPLACEMENT_UNDO"})
 	case errors.Is(err, plaidsvc.ErrRelinkReview), errors.Is(err, plaidsvc.ErrRelinkSelection):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_RELINK_REVIEW"})
 	case errors.Is(err, plaidsvc.ErrNotConfigured):

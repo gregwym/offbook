@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -39,14 +40,13 @@ type discoveredAccountBinding struct {
 	account    model.Account
 	created    bool
 	relinked   bool
-	restore    accountLink
 	deferCash  bool
 	keepHolder bool
 }
 
 // Bind a whole discovery result before saving account snapshots. A different
 // provider ID is only an account match with a persistent ID or user confirmation.
-func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidItem, institution string, incoming []DiscoveredAccount, reauthorized bool) ([]discoveredAccountBinding, error) {
+func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidItem, institution string, incoming []DiscoveredAccount) ([]discoveredAccountBinding, error) {
 	var bindings []discoveredAccountBinding
 	var needsReview bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -101,34 +101,11 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 			}
 			relinked := account.ID != 0 && account.PlaidItemID != nil &&
 				(*account.PlaidItemID != item.PlaidItemID || account.PlaidAccountID == nil || *account.PlaidAccountID != row.PlaidAccountID)
-			oldBinding := link
-			if link.ID == 0 && relinked && row.PersistentID != "" && account.PlaidPersistentID != nil && *account.PlaidPersistentID == row.PersistentID {
-				for _, prior := range remembered {
-					if !prior.Retired || prior.AccountID == nil || *prior.AccountID != account.ID {
-						continue
-					}
-					if present[prior.ExternalID] || oldBinding.Retired {
-						oldBinding = accountLink{Retired: true}
-						break
-					}
-					oldBinding = prior
-				}
-			}
-			var restore accountLink
-			if oldBinding.Retired {
-				if reauthorized && oldBinding.ID != 0 && relinked && account.IsActive && *account.PlaidItemID != item.PlaidItemID &&
-					(oldBinding.RelinkedAt == nil || oldBinding.HistoryVerified) {
-					pending, err := hasPendingReplacement(tx, account)
-					if err != nil {
-						return err
-					}
-					if pending {
-						restore = oldBinding
-					}
-				}
-				if restore.ID == 0 {
-					continue
-				}
+			if link.Retired || (link.ID == 0 && relinked && *account.PlaidItemID != item.PlaidItemID &&
+				slices.ContainsFunc(remembered, func(prior accountLink) bool {
+					return prior.Retired && prior.AccountID != nil && *prior.AccountID == account.ID
+				})) {
+				continue
 			}
 			if relinked && link.AccountID != nil && *account.PlaidItemID == item.PlaidItemID &&
 				account.PlaidAccountID != nil && present[*account.PlaidAccountID] {
@@ -147,7 +124,7 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 				selected[account.ID] = true
 			}
 			bindings = append(bindings, discoveredAccountBinding{
-				discovered: row, account: account, created: account.ID == 0, relinked: relinked, restore: restore,
+				discovered: row, account: account, created: account.ID == 0, relinked: relinked,
 				keepHolder: relinked || link.RelinkedAt != nil,
 				deferCash:  supportsBankTransactions(account.AccountType) && (relinked || (link.RelinkedAt != nil && !link.HistoryVerified)),
 			})
@@ -198,12 +175,7 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 				}
 			}
 			link.AccountID = &a.ID
-			if b.restore.ID != 0 {
-				link.Retired = false
-				link.RelinkedAt = b.restore.RelinkedAt
-				link.HistoryVerified = b.restore.HistoryVerified
-				previous = b.restore
-			} else if b.relinked {
+			if b.relinked {
 				now := time.Now().UTC()
 				link.RelinkedAt = &now
 				// Reauthorization keeps the Item's bank cursor and provider
@@ -234,19 +206,6 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 		return nil, ErrRelinkReview
 	}
 	return bindings, nil
-}
-
-func hasPendingReplacement(tx *gorm.DB, account model.Account) (bool, error) {
-	var pending bool
-	err := tx.Raw(`SELECT EXISTS (
-		SELECT 1 FROM plaid_account_links l
-		JOIN plaid_items i ON i.id = l.plaid_item_id AND i.user_id = l.user_id
-		WHERE l.user_id = ? AND l.account_id = ? AND i.plaid_item_id = ? AND l.external_id = ?
-			AND NOT l.retired AND l.relinked_at IS NOT NULL AND NOT l.history_verified
-			AND (NOT ? OR COALESCE(i.cursor, '') = '')
-	)`, account.UserID, account.ID, account.PlaidItemID, account.PlaidAccountID,
-		supportsBankTransactions(account.AccountType)).Scan(&pending).Error
-	return pending, err
 }
 
 func matchAccount(item *model.PlaidItem, institution string, row DiscoveredAccount, link accountLink, accounts []model.Account, present map[string]bool) (model.Account, bool) {

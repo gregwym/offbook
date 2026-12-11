@@ -64,7 +64,7 @@ export function PlaidOAuthReturnPage() {
       setError(null)
       try {
         setStep('syncing')
-        await syncItem(id, mode === 'update' ? 'reauthorized' : 'sync')
+        await syncItem(id)
         clearPendingLink()
         setStep('done')
         navigate(mode === 'update' ? '/settings' : '/accounts', { replace: true })
