@@ -54,9 +54,10 @@ test.describe('Plaid OAuth return', () => {
     await page.goto('/settings')
     const bankReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus OAuth Bank' })
     const cardReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus Mixed Connection' })
+    const healthyReauthorization = page.getByRole('button', { name: 'Reauthorize Healthy Bank' })
     await expect(bankReauthorization).toBeVisible()
     await expect(cardReauthorization).toBeVisible()
-    await expect(page.getByRole('button', { name: /^Reauthorize / })).toHaveCount(2)
+    await expect(healthyReauthorization).toBeEnabled()
     await expect(page.getByText('Your bank needs you to sign in again')).toBeVisible()
     await expect(page.getByText('Reauthorize to share investment activity.')).toBeVisible()
     await expect(page.getByRole('button', { name: 'Sync Platypus OAuth Bank' })).toHaveCount(0)
@@ -69,14 +70,20 @@ test.describe('Plaid OAuth return', () => {
     await bankReauthorization.click()
     // The tab is already on /settings, so waitForURL alone returns before the
     // redirect (#559). Wait for the round-trip's syncs, then for the way back.
-    await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth?reauthorized=true'])
     await page.waitForURL(/\/settings$/)
     await expect(page.getByText('Platypus OAuth Bank').first()).toBeVisible()
     await shot(page, testInfo, 'settings-after-reauth')
 
     calls.length = 0
     await cardReauthorization.click()
-    await expect.poll(() => calls).toEqual(['link-token:update:item-card', 'sync:item-card'])
+    await expect.poll(() => calls).toEqual(['link-token:update:item-card', 'sync:item-card?reauthorized=true'])
+    await page.waitForURL(/\/settings$/)
+    expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
+
+    calls.length = 0
+    await healthyReauthorization.click()
+    await expect.poll(() => calls).toEqual(['link-token:update:item-healthy', 'sync:item-healthy?reauthorized=true'])
     await page.waitForURL(/\/settings$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
@@ -183,8 +190,7 @@ async function stubPlaid(page: Page) {
   await page.route(/\/api\/v1\/plaid\/items\/[^/]+\/sync(?:\?.*)?$/, async (r) => {
     const url = new URL(r.request().url())
     const item = url.pathname.split('/').at(-2)
-    expect(url.search).toBe('')
-    calls.push(`sync:${item}`)
+    calls.push(`sync:${item}${url.search}`)
     await r.fulfill({ status: 204 })
   })
   await page.route('**/api/v1/plaid/items', (r) =>
