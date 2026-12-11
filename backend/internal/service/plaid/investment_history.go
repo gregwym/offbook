@@ -119,7 +119,10 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 			}
 		}
 		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, complete, fetched, start, end)
-		return err
+		if err != nil {
+			return err
+		}
+		return alignPlaidOpeningDates(ctx, tx, item.UserID, item.PlaidItemID)
 	})
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
