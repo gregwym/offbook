@@ -341,16 +341,15 @@ var (
 func safeLinkTokenError(err error) error {
 	message := "Plaid couldn’t start the connection. Try again. If it still fails, share this message with your Offbook administrator."
 	details, parseErr := plaid.ToPlaidError(err)
-	if parseErr != nil {
-		return errors.New(message)
-	}
-	if code := details.GetErrorCode(); linkErrorCodePattern.MatchString(code) {
-		message += "\nPlaid error: " + code
-	} else if details.ErrorType.IsValid() {
-		message += "\nPlaid error: " + string(details.ErrorType)
-	}
-	if id := details.GetRequestId(); linkRequestIDPattern.MatchString(id) {
-		message += "\nPlaid request ID: " + id
+	if parseErr == nil {
+		if code := details.GetErrorCode(); linkErrorCodePattern.MatchString(code) {
+			message += "\nPlaid error: " + code
+		} else if details.ErrorType.IsValid() {
+			message += "\nPlaid error: " + string(details.ErrorType)
+		}
+		if id := details.GetRequestId(); linkRequestIDPattern.MatchString(id) {
+			message += "\nPlaid request ID: " + id
+		}
 	}
 	return errors.New(message)
 }
