@@ -79,7 +79,7 @@ test.describe('manual credit card balance', () => {
     await testInfo.attach('card-transactions-header', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // A card in credit says "credit" everywhere instead of a bare sign.
-    await header.getByRole('button', { name: 'Update balance' }).click()
+    await page.getByRole('button', { name: 'Update balance', exact: true }).click()
     const credit = page.getByRole('dialog', { name: /Update balance/ })
     await credit.getByLabel('Amount owed (USD)').fill('-20')
     await credit.getByRole('button', { name: 'Save balance' }).click()
