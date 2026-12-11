@@ -23,8 +23,6 @@ type balanceMovement struct {
 
 // A late movement replaces part of the balance Plaid already accounted for.
 // Absorb its delta at the first Plaid observation on or after the movement.
-// The first opening can move back to the earliest imported activity, so
-// balances between that activity and the first sync include the opening.
 func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, movements []balanceMovement) error {
 	txRepo := repository.NewTransactionRepository(tx)
 	obsRepo := repository.NewBalanceObservationRepository(tx)
@@ -106,13 +104,7 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		// the Plaid opening. Their own reconciliation rows are left intact.
 		canOpen := i == 0 && day.observation == observations[0].ID
 		if canOpen && opening != nil && (day.earliest.Before(day.date) || opening.TransactionDate.Equal(day.date)) {
-			start := opening.TransactionDate
-			if day.earliest.Before(start) {
-				start = day.earliest
-			}
-			if err := tx.WithContext(ctx).Model(opening).Updates(map[string]any{
-				"amount": opening.Amount.Add(day.offset), "transaction_date": start,
-			}).Error; err != nil {
+			if err := tx.WithContext(ctx).Model(opening).Update("amount", opening.Amount.Add(day.offset)).Error; err != nil {
 				return err
 			}
 			continue
@@ -132,19 +124,19 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 			continue
 		}
 
-		kind, description, date := model.KindAdjustment, "Reconciliation adjustment", day.date
+		kind, description := model.KindAdjustment, "Reconciliation adjustment"
 		if canOpen && len(anchors) == 0 {
 			hasAnchor, err := txRepo.HasReconcilingTxn(ctx, userID, key.accountID, key.assetID)
 			if err != nil {
 				return err
 			}
 			if !hasAnchor {
-				kind, description, date = model.KindOpeningBalance, "Opening balance", day.earliest
+				kind, description = model.KindOpeningBalance, "Opening balance"
 			}
 		}
 		if err := txRepo.Create(ctx, &model.Transaction{
 			UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
-			Kind: kind, Amount: day.offset, TransactionDate: date, Source: "system",
+			Kind: kind, Amount: day.offset, TransactionDate: day.date, Source: "system",
 			Description: &description, CausedByObservationID: &day.observation,
 		}); err != nil {
 			return err
@@ -157,11 +149,11 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 // A complete snapshot can arrive after the sale or withdrawal was imported.
 // Check the persisted position and its Plaid entries even on an empty replay.
 func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, asOf time.Time) error {
-	var earliest model.Transaction
-	err := tx.WithContext(ctx).Select("transaction_date").
+	var activity model.Transaction
+	err := tx.WithContext(ctx).Select("id").
 		Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid' AND plaid_transaction_id IS NOT NULL",
 			userID, key.accountID, key.assetID).
-		Order("transaction_date").Take(&earliest).Error
+		Take(&activity).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil
 	}
@@ -177,14 +169,9 @@ func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID 
 		return nil
 	}
 	txRepo := repository.NewTransactionRepository(tx)
-	anchor, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, asOf, "plaid")
+	_, err = service.ReconcilePosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, asOf, "plaid")
 	if err != nil {
 		return err
-	}
-	if len(observations) == 0 && anchor != nil && anchor.Kind == model.KindOpeningBalance && earliest.TransactionDate.Before(anchor.TransactionDate) {
-		if err := tx.WithContext(ctx).Model(anchor).Update("transaction_date", earliest.TransactionDate).Error; err != nil {
-			return err
-		}
 	}
 	return refreshInvestmentPosition(ctx, tx, txRepo, userID, key)
 }
