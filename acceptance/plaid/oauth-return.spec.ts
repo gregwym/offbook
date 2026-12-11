@@ -52,13 +52,33 @@ test.describe('Plaid OAuth return', () => {
     // 2. Re-auth from Settings (update mode) → bank redirect → back to Settings, no exchange.
     calls.length = 0
     await page.goto('/settings')
-    await page.getByRole('button', { name: /Reconnect Platypus OAuth Bank/ }).click()
+    const bankReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus OAuth Bank' })
+    const cardReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus Credit Card' })
+    await expect(bankReauthorization).toBeVisible()
+    await expect(cardReauthorization).toBeVisible()
+    await expect(page.getByRole('button', { name: /^Reauthorize / })).toHaveCount(2)
+    await expect(page.getByText('Your bank needs you to sign in again')).toBeVisible()
+    await expect(page.getByText('Reauthorize to share card transactions.')).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Sync Platypus OAuth Bank' })).toHaveCount(0)
+    await expect(page.getByRole('button', { name: 'Sync Healthy Bank' })).toBeEnabled()
+    await page.getByRole('button', { name: 'Sync Platypus Credit Card' }).click()
+    await expect.poll(() => calls).toEqual(['sync:item-card'])
+    await expect(cardReauthorization).toBeEnabled()
+    await expectNoOverflow(page)
+    calls.length = 0
+    await bankReauthorization.click()
     // The tab is already on /settings, so waitForURL alone returns before the
     // redirect (#559). Wait for the round-trip's syncs, then for the way back.
     await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth'])
     await page.waitForURL(/\/settings$/)
     await expect(page.getByText('Platypus OAuth Bank').first()).toBeVisible()
     await shot(page, testInfo, 'settings-after-reauth')
+
+    calls.length = 0
+    await cardReauthorization.click()
+    await expect.poll(() => calls).toEqual(['link-token:update:item-card:card-transactions=true', 'sync:item-card:card-transactions=true'])
+    await page.waitForURL(/\/settings$/)
+    expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
     // 3. Return page re-inits Link with the stored token + receivedRedirectUri.
     await seedPending(page, { mode: 'new', linkToken: 'link-stub-new', expiration: inOneHour() })
@@ -88,6 +108,7 @@ test.describe('Plaid OAuth return', () => {
     await page.evaluate(() => window.localStorage.setItem('stub.plaid', 'invalid-token'))
     await page.goto('/plaid/oauth-return?oauth_state_id=bad')
     await expect(page.getByRole('alert')).toHaveText('Your bank sign-in session expired')
+    await expect(page.getByRole('heading', { name: 'Reauthorizing your connection' })).toBeVisible()
     await expect(page.getByRole('link', { name: 'Back to Settings' })).toBeVisible()
 
     // 6. Opened in a different tab / storage gone.
@@ -150,29 +171,42 @@ async function stubPlaid(page: Page) {
     ].filter(({ name }) => name === query) } })
   })
   await page.route('**/api/v1/plaid/link/token', async (r) => {
-    const body: { plaid_item_id?: string; institution_id?: string } = r.request().postDataJSON()
-    calls.push(body.plaid_item_id ? `link-token:update:${body.plaid_item_id}` : `link-token:new:${body.institution_id}`)
+    const body: { plaid_item_id?: string; institution_id?: string; add_card_transactions?: boolean } = r.request().postDataJSON()
+    const update = `link-token:update:${body.plaid_item_id}`
+    const scope = body.add_card_transactions === undefined ? '' : `:card-transactions=${body.add_card_transactions}`
+    calls.push(body.plaid_item_id ? update + scope : `link-token:new:${body.institution_id}`)
     await r.fulfill({ json: { data: { link_token: 'link-stub-1', expiration: inOneHour() } } })
   })
   await page.route('**/api/v1/plaid/link/exchange', async (r) => {
     calls.push('exchange')
     await r.fulfill({ json: { data: { item_id: 'item-oauth' } } })
   })
-  await page.route(/\/api\/v1\/plaid\/items\/[^/]+\/sync$/, async (r) => {
-    const item = new URL(r.request().url()).pathname.split('/').at(-2)
-    calls.push(`sync:${item}`)
+  await page.route(/\/api\/v1\/plaid\/items\/[^/]+\/sync(?:\?.*)?$/, async (r) => {
+    const url = new URL(r.request().url())
+    const item = url.pathname.split('/').at(-2)
+    const requireCard = url.searchParams.get('require_card_transactions')
+    calls.push(requireCard === null ? `sync:${item}` : `sync:${item}:card-transactions=${requireCard}`)
     await r.fulfill({ status: 204 })
   })
   await page.route('**/api/v1/plaid/items', (r) =>
     r.fulfill({
       json: {
-        data: [{
-          id: 1, user_id: 1, plaid_item_id: 'item-reauth', institution_id: 'ins_127287',
-          institution_name: 'Platypus OAuth Bank', status: 'active', last_synced_at: null,
-          last_sync_error: 'ITEM_LOGIN_REQUIRED', last_sync_status: 'reauth_required',
+        data: [
+          {
+            id: 1, plaid_item_id: 'item-reauth', institution_name: 'Platypus OAuth Bank',
+            last_sync_error: 'ITEM_LOGIN_REQUIRED', last_sync_status: 'reauth_required',
+          },
+          {
+            id: 2, plaid_item_id: 'item-card', institution_name: 'Platypus Credit Card',
+            last_sync_status: 'ok', can_request_card_transactions: true,
+          },
+          { id: 3, plaid_item_id: 'item-healthy', institution_name: 'Healthy Bank', last_sync_status: 'ok' },
+        ].map((item) => ({
+          user_id: 1, institution_id: 'ins_127287', status: 'active', last_synced_at: null,
           unresolved_sync_errors: 0, created_at: '2026-10-01T00:00:00Z', updated_at: '2026-10-01T00:00:00Z',
-        }],
-        total: 1,
+          ...item,
+        })),
+        total: 3,
       },
     }),
   )

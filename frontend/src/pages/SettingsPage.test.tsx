@@ -31,9 +31,9 @@ describe('SettingsPage smoke', () => {
   })
 
   // #364: a plaid_item stuck in reauth_required is an expected, actionable
-  // state — not a page error — so it must render a "Reconnect" CTA without
+  // state — not a page error — so it must render a "Reauthorize" CTA without
   // tripping the shared error-banner smoke check.
-  it('shows a Reconnect CTA for a reauth_required item, not an error banner', async () => {
+  it('shows a Reauthorize CTA for a reauth_required item, not an error banner', async () => {
     server.use(
       http.get(`${API}/plaid/items`, () =>
         HttpResponse.json({
@@ -58,7 +58,7 @@ describe('SettingsPage smoke', () => {
 
     renderPage(<SettingsPage />)
 
-    expect(await screen.findByRole('button', { name: 'Reconnect Test Bank' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Reauthorize Test Bank' })).toBeInTheDocument()
     expect(screen.getByText(/needs you to sign in again/)).toBeInTheDocument()
     // #641: the raw Plaid code tells the user nothing they can act on.
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
@@ -66,9 +66,9 @@ describe('SettingsPage smoke', () => {
     await expectHealthySmoke()
   })
 
-  // #641: a failed Reconnect used to clear its own message (the error was
+  // #641: a failed reauthorization used to clear its own message (the error was
   // tied to the in-flight item id, which the failure resets).
-  it('keeps a failed Reconnect message on the row', async () => {
+  it('keeps a failed reauthorization message on the row', async () => {
     server.use(
       http.get(`${API}/plaid/items`, () =>
         HttpResponse.json({
@@ -88,11 +88,11 @@ describe('SettingsPage smoke', () => {
     )
     renderPage(<SettingsPage />)
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Reconnect Test Bank' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Test Bank' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
-      'Couldn’t start the reconnect: Plaid is not configured on this instance.',
+      'Couldn’t start reauthorization: Plaid is not configured on this instance.',
     )
-    expect(screen.getByRole('button', { name: 'Reconnect Test Bank' })).toHaveTextContent('Reconnect')
+    expect(screen.getByRole('button', { name: 'Reauthorize Test Bank' })).toHaveTextContent('Reauthorize')
   })
 
   it('requests card transactions through Link for the existing card only', async () => {
@@ -120,8 +120,8 @@ describe('SettingsPage smoke', () => {
     )
 
     renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Add card transactions for Test Card' }))
-    expect(screen.queryByRole('button', { name: /add card transactions for test brokerage/i })).not.toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Test Card' }))
+    expect(screen.queryByRole('button', { name: /reauthorize test brokerage/i })).not.toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sync Test Brokerage' })).toBeInTheDocument()
     await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
     expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item', addCardTransactions: true })

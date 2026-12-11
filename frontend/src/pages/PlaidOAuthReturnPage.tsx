@@ -144,7 +144,7 @@ export function PlaidOAuthReturnPage() {
   return (
     <div className="max-w-xl">
       <h1 className="text-2xl font-semibold text-gray-900">
-        {addCardTransactions ? 'Adding card transactions' : mode === 'update' ? 'Reconnecting your bank' : 'Connecting your bank'}
+        {mode === 'update' ? 'Reauthorizing your connection' : 'Connecting your bank'}
       </h1>
       <div className="mt-6 rounded-lg border border-gray-200 bg-white p-5">
         <div className="flex items-start gap-3">

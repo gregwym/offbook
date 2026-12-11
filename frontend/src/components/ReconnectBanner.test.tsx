@@ -1,5 +1,5 @@
 // #641: a bank in reauth_required must be visible from every personal page,
-// not only Settings, with a path to the Reconnect action.
+// not only Settings, with a path to the Reauthorize action.
 import { screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
@@ -49,15 +49,15 @@ describe('ReconnectBanner', () => {
     expect(container).toBeEmptyDOMElement()
   })
 
-  it('names the one bank that needs reconnecting and links to Settings', async () => {
+  it('names the one bank that needs reauthorization and links to Settings', async () => {
     serveItems([item(1, 'Chase', 'reauth_required'), item(2, 'Ally', 'ok')])
     renderPage(<ReconnectBanner />, '/insights')
 
     expect(await screen.findByText('Chase needs you to sign in again')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent(
-      'Last synced 3h ago. Balances and transactions from it stop updating until you reconnect.',
+      'Last synced 3h ago. Balances and transactions from it stop updating until you reauthorize.',
     )
-    expect(screen.getByRole('link', { name: 'Reconnect' })).toHaveAttribute('href', '/settings#linked-institutions')
+    expect(screen.getByRole('link', { name: 'Reauthorize' })).toHaveAttribute('href', '/settings#linked-institutions')
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
   })
 
@@ -69,7 +69,7 @@ describe('ReconnectBanner', () => {
     expect(screen.queryByText(/Last synced/)).not.toBeInTheDocument()
   })
 
-  it('stays out of Settings, which hosts the Reconnect button itself', () => {
+  it('stays out of Settings, which hosts the Reauthorize button itself', () => {
     const calls = serveItems([item(1, 'Chase', 'reauth_required')])
     const { container } = renderPage(<ReconnectBanner />, '/settings')
     expect(container).toBeEmptyDOMElement()
