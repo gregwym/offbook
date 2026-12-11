@@ -1279,26 +1279,28 @@ function AccountsBand({ data }: { data: InsightsData }) {
             : 'No accounts yet — add your first account to start.'}
         </div>
       ) : (
-        <div className="divide-y divide-gray-100">
+        <ul className="divide-y divide-gray-100">
           {data.accounts.map((a) => (
-            <div
+            <li
               key={a.id}
-              className="grid grid-cols-[1fr_auto_auto_auto] items-center gap-x-3 px-5 py-2 text-sm"
+              className="grid grid-cols-[minmax(0,1fr)_auto] items-start gap-x-3 px-5 py-2 text-sm"
             >
-              <span className="truncate text-gray-900">
-                {a.name}
+              <div>
+                <div className="text-gray-900 [overflow-wrap:anywhere]">{a.name}</div>
+                <div className="flex flex-wrap gap-x-3 text-xs text-gray-400 [overflow-wrap:anywhere]">
+                  <span>{accountTypeLabel(a.account_type)}</span>
+                  {a.institution && <span>{a.institution}</span>}
+                </div>
                 {a.needs_attention && (
                   <Link
                     to={`/accounts/${a.id}/reconciliation`}
                     title="An adjustment on this account needs review — see the reconciliation view."
-                    className="ml-1.5 inline-flex items-center gap-1 rounded border border-amber-200 bg-amber-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-amber-700 hover:bg-amber-100"
+                    className="mt-1 inline-flex min-h-10 items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 text-xs font-medium text-amber-700 hover:bg-amber-100 md:min-h-6"
                   >
-                    <AlertTriangle size={10} /> needs attention
+                    <AlertTriangle size={12} className="shrink-0" /> needs attention
                   </Link>
                 )}
-              </span>
-              <span className="text-xs text-gray-400">{accountTypeLabel(a.account_type)}</span>
-              <span className="text-xs text-gray-400">{a.institution}</span>
+              </div>
               <span className="text-right">
                 <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency || 'USD'} />
                 {!a.balance_complete && <PartialBadge />}
@@ -1308,9 +1310,9 @@ function AccountsBand({ data }: { data: InsightsData }) {
                   Balance checked <DateDisplay value={a.balance_checked_on} hideYearWhenCurrent={false} />
                 </span>
               )}
-            </div>
+            </li>
           ))}
-        </div>
+        </ul>
       )}
     </section>
   )

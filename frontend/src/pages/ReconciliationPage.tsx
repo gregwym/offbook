@@ -79,7 +79,7 @@ export function ReconciliationPage() {
         <ArrowLeft size={14} /> Back to Accounts
       </Link>
       <div className="mt-2">
-        <h1 className="text-2xl font-semibold text-gray-900">
+        <h1 className="text-2xl font-semibold text-gray-900 [overflow-wrap:anywhere]">
           Reconciliation{account ? `: ${account.name}` : ''}
         </h1>
         <p className="mt-1 text-sm text-gray-500">{RECONCILIATION_INTRO}</p>
@@ -101,7 +101,7 @@ export function ReconciliationPage() {
       )}
 
       {!loading && report && report.checkpoints.length > 0 && wide && (
-        <div className="mt-6 rounded-lg border border-gray-200 bg-white">
+        <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-white">
           <table className="min-w-full divide-y divide-gray-200 text-sm">
             <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
               <tr>
