@@ -48,6 +48,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs bool) {
 	if err := g.Create(&user).Error; err != nil {
 		t.Fatal(err)
 	}
+	t.Cleanup(func() {
+		if err := g.Where("user_id = ?", user.ID).Delete(&model.PlaidItem{}).Error; err != nil {
+			t.Error(err)
+		}
+	})
 
 	suffix := fmt.Sprintf("-%d", time.Now().UnixNano())
 	oldItem, newItem := "old-item"+suffix, "new-item"+suffix
