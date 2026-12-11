@@ -18,7 +18,7 @@ import (
 type TransactionFilter struct {
 	AccountID         *int64
 	CategoryID        *int64
-	UncategorizedOnly bool // matches rows where category_id IS NULL
+	UncategorizedOnly bool // matches rows with no assigned or default category
 	// CategorizationMethod, when non-empty, restricts to rows where
 	// categorization_method matches exactly. Used by the v6 "Needs review"
 	// filter chip to surface rows auto-assigned via plaid_default that the
@@ -323,6 +323,13 @@ func NewTransactionRepository(db *gorm.DB) TransactionRepository {
 }
 
 func (r *transactionRepo) Create(ctx context.Context, t *model.Transaction) error {
+	if t.NeedsReconciliationCategory() {
+		id, err := NewCategoryRepository(r.db).ReconciliationID(ctx)
+		if err != nil {
+			return err
+		}
+		t.CategoryID = &id
+	}
 	return r.db.WithContext(ctx).Create(t).Error
 }
 
@@ -406,14 +413,18 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	if f.AccountID != nil {
 		q = q.Where("account_id = ?", *f.AccountID)
 	}
+	const reconciliationRow = "source = 'system' AND kind IN ?"
+	reconciliationKinds := []string{model.KindOpeningBalance, model.KindAdjustment}
 	switch {
 	case f.Spending:
 		cond, args := spendLineCond(userID, f)
 		q = q.Where("id IN (SELECT s.id FROM spend_lines s JOIN transactions m ON m.id = s.id WHERE "+cond+")", args...)
 	case f.UncategorizedOnly:
-		q = q.Where("category_id IS NULL")
+		q = q.Where("category_id IS NULL AND (NOT ("+reconciliationRow+") OR NOT EXISTS (?))",
+			reconciliationKinds, reconciliationCategory(r.db))
 	case f.CategoryID != nil:
-		q = q.Where("category_id = ?", *f.CategoryID)
+		q = q.Where("category_id = ? OR (category_id IS NULL AND ("+reconciliationRow+") AND ? = (?))",
+			*f.CategoryID, reconciliationKinds, *f.CategoryID, reconciliationCategory(r.db))
 	}
 	if m := f.CategorizationMethod; m != "" {
 		q = q.Where("categorization_method = ?", m)
