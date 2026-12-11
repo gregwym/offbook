@@ -153,8 +153,20 @@ func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 }
 // Missing prices are NOT coerced to $0: a stale/absent price chain drops the
 // position from Value and records its asset in Unpriced. Other errors abort.
 func (s *Service) ValuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, error) {
+	return s.valuePositions(ctx, positions, asOf, quoteAssetID, nil)
+}
+
+// ValuePositionsWithDetails returns each position's value in input order.
+// An unpriced position has a nil value and is left out of the total.
+func (s *Service) ValuePositionsWithDetails(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, []*decimal.Decimal, error) {
+	values := make([]*decimal.Decimal, len(positions))
+	total, err := s.valuePositions(ctx, positions, asOf, quoteAssetID, values)
+	return total, values, err
+}
+
+func (s *Service) valuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64, values []*decimal.Decimal) (SetValuation, error) {
 	out := SetValuation{Value: decimal.Zero}
-	for _, p := range positions {
+	for i, p := range positions {
 		v, err := s.Value(ctx, p, asOf, quoteAssetID)
 		if errors.Is(err, ErrStalePrice) {
 			out.Unpriced = append(out.Unpriced, p.AssetID)
@@ -162,6 +174,9 @@ func (s *Service) ValuePositions(ctx context.Context, positions []model.Position
 		}
 		if err != nil {
 			return SetValuation{}, err
+		}
+		if values != nil {
+			values[i] = &v
 		}
 		out.Value = out.Value.Add(v)
 	}

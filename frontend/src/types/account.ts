@@ -1,3 +1,5 @@
+import type { AssetKind } from './asset'
+
 // Account mirrors backend model.Account. Money fields arrive as decimal
 // strings (NUMERIC(30,18)) — never parse into Number; format via AmountDisplay.
 //
@@ -35,6 +37,8 @@ export type Account = {
   // unpriced_assets names each holding behind balance_complete=false (#530)
   // so the UI can say which one needs a price. [] when complete.
   unpriced_assets?: UnpricedAsset[]
+  // Included only when reading one investment or crypto account.
+  positions?: AccountPosition[]
   last_four?: string | null
   plaid_account_id?: string | null
   plaid_item_id?: string | null
@@ -66,6 +70,13 @@ export type Account = {
   // flagged or the adjustment is in a holding's units.
   attention_count?: number
   attention_amount?: string | null
+}
+
+export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
+  kind: AssetKind
+  display_name?: string
+  quantity: string
+  value: string | null
 }
 
 // SyncStatus mirrors the CHECK constraint in migration 000027 on
