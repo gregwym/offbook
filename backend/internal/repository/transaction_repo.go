@@ -164,9 +164,9 @@ type TransactionRepository interface {
 	// the pair's first row on; before it, history shows no data (#680).
 	// Takes the position lock first (see lockPosition).
 	FoldQuantityThrough(ctx context.Context, userID, accountID, assetID int64, through time.Time) (decimal.Decimal, error)
-	// EarliestReconcilingAfter returns the date of the earliest
-	// opening_balance/adjustment row dated after `after`'s calendar day
-	// (UTC), or nil when none exists.
+	// EarliestReconcilingAfter returns the date of the earliest ledger
+	// checkpoint after the given UTC date. The caller checks observations
+	// separately, so a linked opening's ledger date is ignored here.
 	EarliestReconcilingAfter(ctx context.Context, userID, accountID, assetID int64, after time.Time) (*time.Time, error)
 	// ListReconciling returns every opening_balance/adjustment row for the
 	// account (across all assets it holds), oldest first — the per-account
@@ -900,6 +900,7 @@ func (r *transactionRepo) EarliestReconcilingAfter(ctx context.Context, userID, 
 		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ? AND transaction_date > ?::date",
 			userID, accountID, assetID, []string{model.KindOpeningBalance, model.KindAdjustment},
 			after.UTC().Format("2006-01-02")).
+		Where("(kind <> ? OR caused_by_observation_id IS NULL)", model.KindOpeningBalance).
 		Order("transaction_date ASC").
 		Limit(1).
 		Pluck("transaction_date", &out).Error; err != nil {

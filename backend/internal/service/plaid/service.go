@@ -876,9 +876,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)
 		obsRepo := repository.NewBalanceObservationRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
-		cardActivityIDs := changedPlaidTransactionIDs(added, modified, removed)
+		cashActivityIDs := changedPlaidTransactionIDs(added, modified, removed)
 		today := time.Now().UTC().Format(time.DateOnly)
-		cardBefore, err := readHistoricalCardActivity(ctx, tx, userID, plaidItemID, today, cardActivityIDs)
+		cashBefore, err := readHistoricalCashActivity(ctx, tx, userID, plaidItemID, today, cashActivityIDs)
 		if err != nil {
 			return err
 		}
@@ -1168,11 +1168,11 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 
-		cardAfter, err := readHistoricalCardActivity(ctx, tx, userID, plaidItemID, today, cardActivityIDs)
+		cashAfter, err := readHistoricalCashActivity(ctx, tx, userID, plaidItemID, today, cashActivityIDs)
 		if err != nil {
 			return err
 		}
-		if err := rebaseCardBalances(ctx, tx, userID, cardBefore, cardAfter); err != nil {
+		if err := rebaseCashBalances(ctx, tx, userID, cashBefore, cashAfter); err != nil {
 			return err
 		}
 
@@ -1184,6 +1184,10 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// Σ transactions.amount == positions.quantity holds per cash asset.
 		// Runs after all row writes so opening_balance = balance − Σ flows.
 		if err := s.reconcileItemCashPositions(ctx, txRepo, obsRepo, posRepo, acctRepo, userID, plaidItemID); err != nil {
+			return err
+		}
+
+		if err := alignPlaidOpeningDates(ctx, tx, userID, plaidItemID); err != nil {
 			return err
 		}
 

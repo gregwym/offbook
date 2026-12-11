@@ -10,7 +10,7 @@ import (
 	"gorm.io/gorm"
 )
 
-type historicalCardActivity struct {
+type historicalCashActivity struct {
 	ID              int64
 	AccountID       int64
 	AssetID         int64
@@ -38,12 +38,12 @@ func changedPlaidTransactionIDs(added, modified []PlaidTransaction, removed []st
 	return out
 }
 
-// Snapshot only rows this batch may change, on cards whose opening was
+// Snapshot only rows this batch may change, on cash positions whose opening was
 // established by Plaid. Same-day rows are handled by the current reconciliation.
-func readHistoricalCardActivity(ctx context.Context, tx *gorm.DB, userID int64, itemID, today string, ids []string) (map[int64]historicalCardActivity, error) {
-	rows := make(map[int64]historicalCardActivity)
+func readHistoricalCashActivity(ctx context.Context, tx *gorm.DB, userID int64, itemID, today string, ids []string) (map[int64]historicalCashActivity, error) {
+	rows := make(map[int64]historicalCashActivity)
 	for batch := range slices.Chunk(ids, 1000) {
-		var matches []historicalCardActivity
+		var matches []historicalCashActivity
 		err := tx.WithContext(ctx).Raw(`
 			SELECT t.id, t.account_id, t.asset_id, t.transaction_date, t.amount
 			FROM transactions t
@@ -51,7 +51,7 @@ func readHistoricalCardActivity(ctx context.Context, tx *gorm.DB, userID int64, 
 			WHERE t.user_id = ? AND t.plaid_transaction_id IN ? AND t.deleted_at IS NULL
 				AND t.transaction_date < ?::date AND t.source = 'plaid'
 				AND a.plaid_item_id = ? AND a.deleted_at IS NULL AND a.is_active
-				AND a.account_type = 'credit_card' AND t.asset_id = a.primary_quote_asset_id
+				AND a.account_type NOT IN ('investment', 'crypto') AND t.asset_id = a.primary_quote_asset_id
 				AND EXISTS (
 					SELECT 1 FROM transactions opening
 					JOIN account_balance_observations o ON o.id = opening.caused_by_observation_id
@@ -77,9 +77,9 @@ func readHistoricalCardActivity(ctx context.Context, tx *gorm.DB, userID int64, 
 	return rows, nil
 }
 
-func rebaseCardBalances(ctx context.Context, tx *gorm.DB, userID int64, before, after map[int64]historicalCardActivity) error {
+func rebaseCashBalances(ctx context.Context, tx *gorm.DB, userID int64, before, after map[int64]historicalCashActivity) error {
 	movements := make(map[observedPositionKey][]balanceMovement)
-	record := func(row historicalCardActivity, amount decimal.Decimal) {
+	record := func(row historicalCashActivity, amount decimal.Decimal) {
 		key := observedPositionKey{row.AccountID, row.AssetID}
 		movements[key] = append(movements[key], balanceMovement{row.TransactionDate, amount})
 	}
