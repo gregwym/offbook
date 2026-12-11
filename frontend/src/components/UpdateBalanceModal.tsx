@@ -5,6 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { updateAccountBalance } from '../api/accounts'
+import { AccountBalance } from './AccountBalance'
 import { AmountDisplay } from './AmountDisplay'
 import { isLiabilityType, type Account, type UpdateBalanceResult } from '../types/account'
 import { absDecimal } from '../lib/decimal'
@@ -30,7 +31,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
   const [result, setResult] = useState<UpdateBalanceResult | null>(null)
   // A past-dated save (#669) is the balance on that day, not today's: the
   // confirmation shows both, since later transactions still apply.
-  const [saved, setSaved] = useState<{ entered: string; asOf: string | null } | null>(null)
+  const [saved, setSaved] = useState<{ balance: string; asOf: string } | null>(null)
   const liability = isLiabilityType(account.account_type)
 
   const submit = async () => {
@@ -49,11 +50,12 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
       return
     }
     const value = ledgerFromEntry(account.account_type, entered)
+    const pastDate = asOf === todayISO() ? null : asOf
     setSubmitting(true)
     try {
       // Leave as_of off for today so the backend stamps the observation "now".
-      const res = await updateAccountBalance(account.id, asOf === todayISO() ? { balance: value } : { balance: value, as_of: asOf })
-      setSaved({ entered, asOf: asOf === todayISO() ? null : asOf })
+      const res = await updateAccountBalance(account.id, pastDate ? { balance: value, as_of: pastDate } : { balance: value })
+      setSaved(pastDate ? { balance: value, asOf: pastDate } : null)
       setResult(res)
       onUpdated?.(res)
     } catch (err) {
@@ -71,31 +73,21 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
       {result ? (
         <>
           <div className="space-y-2 px-5 py-4 text-sm text-gray-700" role="status">
-            {saved?.asOf && (
+            {saved && (
               <p>
                 Saved{' '}
-                <AmountDisplay amount={saved.entered} currency={account.currency} className="font-semibold" />
-                {liability ? ' owed' : ''} as your balance on {formatDay(saved.asOf)}. Transactions after that date
+                <span className="font-semibold">
+                  <AccountBalance balance={saved.balance} currency={account.currency} liability={liability} />
+                </span>{' '}
+                as your balance on {formatDay(saved.asOf)}. Transactions after that date
                 still count.
               </p>
             )}
             <p>
-              {saved?.asOf
-                ? !liability
-                  ? 'Balance today is '
-                  : inCredit(result.account.balance)
-                    ? 'Today you’re in credit by '
-                    : 'Today you owe '
-                : !liability
-                  ? 'Balance is now '
-                  : inCredit(result.account.balance)
-                    ? 'In credit by '
-                    : 'You now owe '}
-              <AmountDisplay
-                amount={liability ? absDecimal(result.account.balance) : entryFromLedger(account.account_type, result.account.balance)}
-                currency={account.currency}
-                className="font-semibold"
-              />
+              {saved ? 'Balance today is ' : 'Balance is now '}
+              <span className="font-semibold">
+                <AccountBalance balance={result.account.balance} currency={account.currency} liability={liability} />
+              </span>
               .
             </p>
             {result.recorded ? (
@@ -104,7 +96,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
                   amount={result.recorded.amount}
                   currency={account.currency}
                   liability={liability}
-                  day={saved?.asOf ? formatDay(saved.asOf) : null}
+                  day={saved ? formatDay(saved.asOf) : null}
                 />{' '}
                 {/* #673: one name per row, the Reconciliation page's. The
                     +delta is a correction, never "an opening balance of". */}
@@ -114,7 +106,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
               </p>
             ) : (
               <p>
-                Your transactions{saved?.asOf ? ` up to ${formatDay(saved.asOf)}` : ''} already add up to this balance,
+                Your transactions{saved ? ` up to ${formatDay(saved.asOf)}` : ''} already add up to this balance,
                 so nothing was adjusted.
               </p>
             )}
@@ -213,11 +205,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {children}
     </label>
   )
-}
-
-// inCredit: a stored liability balance above zero means the lender owes the user.
-function inCredit(balance: string): boolean {
-  return !balance.trim().startsWith('-') && absDecimal(balance) !== '0'
 }
 
 // RecordedDifference says what Offbook changed to match the reported balance,

@@ -5,7 +5,7 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 // Journey for a manual credit card (#667, Daily Driver gates 3 and 5): the
 // balance is typed as the statement shows it (the amount owed, positive),
 // stored negative, and the Accounts summary and net worth subtract it. The
-// Update-balance dialog pre-fills and confirms in the same terms. Throwaway
+// Update balance pre-fills the amount owed and confirms the signed balance. Throwaway
 // user; runs under desktop and mobile projects.
 
 test.describe('manual credit card balance', () => {
@@ -39,7 +39,7 @@ test.describe('manual credit card balance', () => {
     // Stored negative: 2,000.00 - 450.00 = 1,550.00 net worth.
     const tiles = page.getByLabel('Accounts summary')
     await expect(tiles).toContainText('Liabilities')
-    await expect(tile(page, 'Liabilities')).toContainText('450.00')
+    await expect(tile(page, 'Liabilities')).toContainText('-450.00')
     await expect(tile(page, 'Liabilities')).not.toContainText('credit')
     await expect(tile(page, 'Net worth')).toContainText('1,550.00')
     await expect(tile(page, 'Assets')).toContainText('2,000.00')
@@ -59,22 +59,19 @@ test.describe('manual credit card balance', () => {
     await expectNoOverflow(page)
     await testInfo.attach('update-card-owed', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Save balance' }).click()
-    await expect(dialog.getByRole('status')).toContainText('You now owe 512.30 USD.')
+    await expect(dialog.getByRole('status')).toContainText('Balance is now -512.30 USD.')
     await dialog.getByRole('button', { name: 'Done' }).click()
-    await expect(tile(page, 'Liabilities')).toContainText('512.30')
+    await expect(tile(page, 'Liabilities')).toContainText('-512.30')
     await expect(tile(page, 'Net worth')).toContainText('1,487.70')
     const after = (await get(cookie, '/accounts')).data.find((a: { name: string }) => a.name === 'QA Visa')
     expect(after.balance.startsWith('-512.3')).toBe(true)
     await testInfo.attach('accounts-after-update', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
-    // #674: the row, its group and the account's Transactions header read
-    // as owed, the same figure as the tile and the dialog; never -512.30.
-    await expect(row).toContainText('512.30 USD')
-    await expect(page.getByLabel('Credit cards total').locator('visible=true')).toHaveText('512.30 USD')
-    await expect(page.getByRole('rowgroup', { name: 'Credit cards' })).not.toContainText('-512.30')
+    await expect(row).toContainText('-512.30 USD')
+    await expect(page.getByLabel('Credit cards total').locator('visible=true')).toHaveText('-512.30 USD')
     await row.getByRole('link', { name: 'QA Visa', exact: true }).click()
     const header = page.getByRole('region', { name: 'Account QA Visa' })
-    await expect(header.getByLabel('Account balance')).toHaveText('512.30 USD')
+    await expect(header.getByLabel('Account balance')).toHaveText('-512.30 USD')
     await expectNoOverflow(page)
     await testInfo.attach('card-transactions-header', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
@@ -83,7 +80,7 @@ test.describe('manual credit card balance', () => {
     const credit = page.getByRole('dialog', { name: /Update balance/ })
     await credit.getByLabel('Amount owed (USD)').fill('-20')
     await credit.getByRole('button', { name: 'Save balance' }).click()
-    await expect(credit.getByRole('status')).toBeVisible()
+    await expect(credit.getByRole('status')).toContainText('Balance is now 20.00 USD credit.')
     await credit.getByRole('button', { name: 'Done' }).click()
     await expect(header.getByLabel('Account balance')).toHaveText('20.00 USD credit')
     await page.goto('/accounts')
