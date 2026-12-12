@@ -1,12 +1,10 @@
-# Deploy & Rollback Runbook
+# Deploy and rollback
 
-Every Offbook deploy is `command make deploy` — first boot, routine updates, and
-rollback all go through one target (ADR-0016). This page covers the operational
-side: what a normal deploy does, how to tell a deploy failed, how to roll back
-to a known-good build, and how rollback interacts with backups and migrations.
-See [`infra/auto-deploy/README.md`](../../infra/auto-deploy/README.md) for the
-poll-and-redeploy timer this all sits under, and
-[`docs/ops/backup-restore.md`](backup-restore.md) for the backup half.
+For the managed NAS, operations deploys a [verified image pair](../../README.md#prebuilt-images-for-an-x86-64-nas) through the existing deployment service. Record both running digests before updating. Check health and the release commit afterwards. Restore the previous pair if needed, subject to migration compatibility.
+
+## Source-based deployments
+
+The following commands apply to a self-hosted source checkout with the Tailscale overlay. See the [optional update timer](../../infra/auto-deploy/README.md) and [backup and restore](backup-restore.md). Following main can include unreleased work.
 
 ## What a normal deploy does
 
@@ -22,15 +20,15 @@ In order:
    existing one).
 2. **`pre-deploy-backup`** — if Postgres is already running (i.e. this isn't
    first boot), takes a backup *before* touching anything (migration safety,
-   [AGENTS.md § Migration Safety](../../AGENTS.md)). A backup failure aborts
+   [AGENTS.md § Migration Safety](../../AGENTS.md#migration-safety)). A backup failure aborts
    the deploy — don't migrate what you can't restore.
 3. **Build + bring up** — `docker compose up -d --build`, stamping the image
-   with `GIT_SHA=$(git rev-parse --short HEAD)` (surfaced at `GET /health` and
+   with `GIT_SHA=$(git rev-parse --short HEAD)` (surfaced at `GET /api/v1/health` and
    Settings → About, #310). If the Tailscale sidecar is already up this only
    recreates `backend`+`frontend` (`--no-deps`); first boot brings up the full
    stack and needs `TS_AUTHKEY`/`TS_HOSTNAME` once.
 4. **Prune** dangling images (keeps the disk from filling on repeated deploys).
-5. **Post-deploy smoke** (#361) — polls `/health` *inside* the backend
+5. **Post-deploy smoke** (#361) — polls `/api/v1/health` *inside* the backend
    container (a container exec, so it works even when no host ports are
    published, i.e. prod) up to 10 times, 3s apart. Passes only when the
    response is `{"data":{"status":"ok","version":"<the SHA just deployed>"}}`.
@@ -58,7 +56,7 @@ which stage failed:
   (compose leaves the prior container running until the new one is healthy
   enough to replace it, but an outright build failure means no new container
   was even created).
-- *Post-deploy smoke failed* — containers came up but `/health` never reported
+- *Post-deploy smoke failed* — containers came up but `/api/v1/health` never reported
   the new SHA within ~30s. Most common causes: a migration panicked on boot
   (`docker compose ... logs backend` — look for a migration error before the
   HTTP server starts), the backend is crash-looping, or a config value is
@@ -134,7 +132,7 @@ dropped will itself error. In that case:
    [`docs/ops/backup-restore.md`](backup-restore.md) § Restoring.
 
 This is the same expand→migrate→contract discipline from
-[AGENTS.md § Migration Safety](../../AGENTS.md): a migration is designed to be
+[AGENTS.md § Migration Safety](../../AGENTS.md#migration-safety): a migration is designed to be
 safe for the *currently deployed* code, so a same-stage rollback (code only,
 no schema change in flight) should never need a restore. Reach for restore
 only when a contract-stage migration already dropped something the rolled-back

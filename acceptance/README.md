@@ -1,7 +1,6 @@
 # Offbook Acceptance Tests
 
-Acceptance tests are manual QA suites that run against the isolated `offbook-qa`
-compose stack. They are separate from unit tests and `backend/ make verify`.
+PR CI runs baseline smoke and the default journeys against the isolated `offbook-qa` Compose stack. See [QA setup](../docs/QA.md) for local runs. Cold start and stability soak are opt-in.
 
 ## Layout
 
@@ -29,7 +28,7 @@ For discoverability, the repo root exposes:
 ```sh
 command make help
 command make qa-smoke
-command make qa-journeys   # every spec; the `QA acceptance journeys` PR check
+command make qa-journeys   # default specs in the `QA acceptance journeys` PR check
 command make qa-suite QA_SUITE=plaid
 ```
 
@@ -89,7 +88,7 @@ OFFBOOK_ROLE=qa node acceptance/fixtures/cold-start.mjs
 
 ## On-demand CI evidence (QA blocker #426)
 
-When a Cloud QA session cannot run Docker (Docker Hub 429s), trigger the
+For additional evidence from a pinned commit, use the
 **QA journeys** workflow (`.github/workflows/qa-journeys.yml`,
 `workflow_dispatch` with `ref` and `suite`). It boots the isolated QA stack on a
 GitHub runner, runs the suite on desktop + mobile Chromium with

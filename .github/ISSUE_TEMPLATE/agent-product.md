@@ -32,6 +32,3 @@ As a user, I can...
 ## Dependencies
 
 ## Out of Scope
-
-## Research Status
-<!-- Product Agent sets agent:research until evidence/criteria are ready; then agent:ready. -->
