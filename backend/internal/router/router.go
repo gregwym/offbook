@@ -218,6 +218,9 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugHousehold(t, memberRepo, householdSvc, aggregator)
 			registerDebugAdvisor(t, memberRepo, aiSvc)
 			registerDebugPreferences(t, userRepo, userSettingsSvc, scopeSvc, assetRepo, householdSvc)
+			registerDebugImports(t, gormDB, transactionSvc)
+			registerDebugHistory(t, gormDB, transferMatchingSvc)
+			registerDebugSync(t, gormDB, plaidSvc)
 		},
 	})
 	if err != nil {
