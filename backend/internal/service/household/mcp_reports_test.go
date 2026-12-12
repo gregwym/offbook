@@ -200,8 +200,15 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 	if err := db.Model(item).Update("last_sync_status", "ok").Error; err != nil {
 		t.Fatal(err)
 	}
+	check("other product synced", call(sharedBook, "overview"), map[string]any{"net_worth": "160", "net_worth_complete": false})
+	upsertPosition(t, db, reader, broker.ID, usd, "0")
 	check("confirmed zero", call(sharedBook, "overview"), map[string]any{"net_worth": "160", "net_worth_complete": true})
 	check("shared zero health", call(sharedBook, "data_health"), map[string]any{"partial_balances": json.Number("0")})
+	if err := db.Model(item).Update("last_sync_status", "error").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("failed retry after zero", call(sharedBook, "overview"), map[string]any{"net_worth": "160", "net_worth_complete": true})
+	check("failed retry health", call(sharedBook, "data_health"), map[string]any{"partial_balances": json.Number("0")})
 	// Balance-only sharing permits totals and their completeness, without asset names.
 	unpricedShared := seedAsset(t, db, "MCPBALANCEONLY", model.AssetKindEquity, usd)
 	upsertPosition(t, db, owner, balance.ID, unpricedShared, "3")

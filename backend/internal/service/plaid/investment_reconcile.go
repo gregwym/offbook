@@ -78,6 +78,27 @@ func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID 
 	return refreshInvestmentPosition(ctx, tx, txRepo, userID, key)
 }
 
+// completePortfolios requires a matching zero total and no available cash
+// or margin when there are no holdings. Materialize the ledger fold only
+// for a new portfolio. The total is not a cash report or an opening.
+func projectEmptyPortfolio(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, id, currency string) error {
+	var account model.Account
+	err := tx.WithContext(ctx).Raw(`
+		SELECT a.id, a.primary_quote_asset_id
+		FROM accounts a JOIN assets q ON q.id = a.primary_quote_asset_id
+		WHERE a.user_id = ? AND a.plaid_item_id = ? AND a.plaid_account_id = ?
+		  AND a.deleted_at IS NULL AND a.is_active AND a.account_type IN ('investment','crypto')
+		  AND q.kind = 'fiat' AND q.symbol = ?
+		  AND NOT EXISTS (SELECT 1 FROM positions p WHERE p.account_id = a.id AND p.deleted_at IS NULL)
+		  AND NOT EXISTS (SELECT 1 FROM transactions t WHERE t.account_id = a.id AND t.deleted_at IS NULL)
+	`, item.UserID, item.PlaidItemID, id, currency).Scan(&account).Error
+	if err != nil || account.ID == 0 {
+		return err
+	}
+	key := observedPositionKey{account.ID, account.PrimaryQuoteAssetID}
+	return refreshInvestmentPosition(ctx, tx, repository.NewTransactionRepository(tx), item.UserID, key)
+}
+
 func refreshInvestmentPosition(ctx context.Context, tx *gorm.DB, txRepo repository.TransactionRepository, userID int64, key observedPositionKey) error {
 	quantity, err := txRepo.FoldQuantity(ctx, userID, key.accountID, key.assetID)
 	if err != nil {

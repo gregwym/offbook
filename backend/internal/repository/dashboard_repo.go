@@ -73,7 +73,7 @@ type DashboardRepository interface {
 	// Returns rows ordered by gross DESC.
 	TradeSummaryByKind(ctx context.Context, userID int64, from, to time.Time) ([]TradeKindAggregate, error)
 	HasPendingHoldings(ctx context.Context, userID int64) (bool, error)
-	// ListPositionsForAllocation returns every live position owned by the
+	// ListPositionsForAllocation returns every nonzero live position owned by the
 	// user with its asset kind, for the personal allocation rollup (#341) —
 	// the user-scoped analogue of the household aggregator repo method of
 	// the same name. Pricing is NOT done in SQL: the caller values each
@@ -294,7 +294,7 @@ func (r *dashboardRepo) ListPositionsForAllocation(ctx context.Context, userID i
 		FROM positions p
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
 		JOIN assets   ass ON ass.id = p.asset_id
-		WHERE p.deleted_at IS NULL AND p.user_id = ?
+		WHERE p.deleted_at IS NULL AND p.user_id = ? AND p.quantity <> 0
 		ORDER BY ass.kind, p.asset_id
 	`, userID).Scan(&rows).Error
 	return rows, err

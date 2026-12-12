@@ -507,8 +507,9 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, positionCount int, val valuation.SetValuation, assets map[int64]*model.Asset) error {
 	r.Balance = val.Value
 	r.Unconfirmed = val.HasUnconfirmedBalance
-	r.HoldingsPending = positionCount == 0 && model.IsPortfolioAccountType(r.AccountType) &&
-		r.LastSyncStatus != nil && *r.LastSyncStatus != "ok"
+	// The item status includes bank syncs. Only this account's positions
+	// establish that its first portfolio was received, including a confirmed zero.
+	r.HoldingsPending = positionCount == 0 && model.IsPortfolioAccountType(r.AccountType) && r.LastSyncStatus != nil
 	r.BalanceComplete = val.Complete() && !r.HoldingsPending
 	unpriced, err := s.unpricedAssets(ctx, val.Unpriced, assets)
 	if err != nil {

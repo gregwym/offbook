@@ -53,7 +53,7 @@ const holdingsPendingSQL = `(
 	AND EXISTS (
 		SELECT 1 FROM plaid_items i
 		WHERE i.user_id = a.user_id AND i.plaid_item_id = a.plaid_item_id
-		  AND i.deleted_at IS NULL AND i.last_sync_status <> 'ok'
+		  AND i.deleted_at IS NULL
 	)
 	AND NOT EXISTS (
 		SELECT 1 FROM positions held

@@ -321,14 +321,17 @@ func TestNetWorthPendingPortfolio(t *testing.T) {
 	if err := db.Model(item).Update("last_sync_status", "ok").Error; err != nil {
 		t.Fatal(err)
 	}
+	check(false, false, "100")
+	upsertPosition(t, db, user, broker.ID, usd, "0")
 	check(true, true, "100")
-	upsertPosition(t, db, user, broker.ID, usd, "20")
-	seedHoldingTxn(t, db, user, broker.ID, usd, model.KindOpeningBalance, time.Now().UTC(), "20")
-	check(true, true, "120")
-	// A later sync error cannot turn a populated account back into a missing first snapshot.
 	if err := db.Model(item).Update("last_sync_status", "error").Error; err != nil {
 		t.Fatal(err)
 	}
+	check(true, true, "100")
+	if err := db.Model(&model.Position{}).Where("account_id = ? AND asset_id = ?", broker.ID, usd).Update("quantity", "20").Error; err != nil {
+		t.Fatal(err)
+	}
+	seedHoldingTxn(t, db, user, broker.ID, usd, model.KindOpeningBalance, time.Now().UTC(), "20")
 	check(true, true, "120")
 }
 

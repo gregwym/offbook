@@ -22,6 +22,14 @@ A later Plaid portfolio can establish a zero report for a previously reported se
 
 For example, if a portfolio with cash and nine shares later reports only cash covering the whole account, the owner sees a zero report against nine booked shares. Only a booked sale or an owner-confirmed correction changes the ledger. See `TestBrokerageClosedHolding` and `TestPlaidInvestmentHistory_CombinedAndScheduledSync`.
 
+## First empty portfolio (#749)
+
+The last sync status and timestamp cover an entire connection. A bank transaction sync can advance both before a brokerage has sent any holdings. A later connection error can also hide a successful empty snapshot.
+
+For an active linked portfolio with no positions or ledger entries, materialize the existing ledger fold in the account currency when the complete holdings response explicitly reports a matching zero total with no holdings, available cash or margin loan. This gives the account a zero position without recording a cash observation or touching the ledger. Zero quantities stay out of allocation and holdings lists. A later error remains visible independently. See `TestBrokerageSyncReportsMissingHoldingsAndRecovery`.
+
+Without a position, the account awaits holdings. Older empty portfolios with no saved position can show as pending until the next confirmed snapshot. Do not backfill them from connection status. Apply this coverage only to the current overview and latest month, within the visible account set. See `TestNetWorthPendingPortfolio` and `TestMCPReports_MemberBooks`.
+
 ## Consequences
 
 A difference can persist across pulls. No delay or amount threshold authorizes a write. Reconciliation history and acknowledgments remain available. Acknowledging a previous adjustment changes only its review metadata. A confirmed adjustment affects quantity and net worth from its date and remains excluded from spending and income.
