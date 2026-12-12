@@ -27,19 +27,20 @@ type priorHolding struct {
 	AccountID, AssetID, PrimaryQuoteAssetID int64
 	PlaidAccountID, Currency                string
 	AsOf                                    time.Time
+	Closed                                  bool
 }
 
 func priorHoldings(ctx context.Context, tx *gorm.DB, item *model.PlaidItem) ([]priorHolding, error) {
 	var previous []priorHolding
 	err := tx.WithContext(ctx).Raw(`SELECT a.id AS account_id, a.plaid_account_id, a.primary_quote_asset_id,
-		q.symbol AS currency, last.asset_id, last.as_of
+		q.symbol AS currency, last.asset_id, last.as_of, last.observed_quantity = 0 AS closed
 		FROM accounts a JOIN assets q ON q.id = a.primary_quote_asset_id
 		JOIN LATERAL (
 			SELECT DISTINCT ON (asset_id) asset_id, as_of, source, observed_quantity
 			FROM account_balance_observations
 			WHERE user_id = a.user_id AND account_id = a.id
 			ORDER BY asset_id, as_of DESC, id DESC
-		) last ON last.source = 'plaid' AND last.observed_quantity <> 0
+		) last ON last.source = 'plaid'
 		JOIN assets s ON s.id = last.asset_id AND s.kind NOT IN ('fiat', 'other')
 		WHERE a.user_id = ? AND a.plaid_item_id = ? AND a.is_active AND a.deleted_at IS NULL
 		  AND a.account_type IN ('investment','crypto')`, item.UserID, item.PlaidItemID).Scan(&previous).Error

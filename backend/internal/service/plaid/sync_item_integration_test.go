@@ -185,11 +185,13 @@ func brokerageServices(t *testing.T, g *gorm.DB, userID int64, endpoint string) 
 
 func TestBrokerageClosedHolding(t *testing.T) {
 	for _, mode := range []string{"combined", "holdings only"} {
-		t.Run(mode, func(t *testing.T) { checkBrokerageClosedHolding(t, mode) })
+		for _, closing := range []string{"cash only", "reported zero"} {
+			t.Run(mode+"/"+closing, func(t *testing.T) { checkBrokerageClosedHolding(t, mode, closing) })
+		}
 	}
 }
 
-func checkBrokerageClosedHolding(t *testing.T, mode string) {
+func checkBrokerageClosedHolding(t *testing.T, mode, closing string) {
 	t.Helper()
 	g := openPlaidTestDB(t)
 	ctx := context.Background()
@@ -200,7 +202,7 @@ func checkBrokerageClosedHolding(t *testing.T, mode string) {
 		w.Header().Set("Content-Type", "application/json")
 		step := phase.Load().(string)
 		total := 100
-		if step == "initial" || step == "partial" {
+		if step == "initial" || step == "partial" || step == "zero total mismatch" {
 			total = 190
 		}
 		const id = "closed-broker"
@@ -230,6 +232,12 @@ func checkBrokerageClosedHolding(t *testing.T, mode string) {
 				response["accounts"] = []any{account, account}
 			case "currency":
 				cash["iso_currency_code"] = "EUR"
+			case "zero missing value", "zero total mismatch", "reported zero":
+				stock["quantity"], stock["institution_value"] = 0, 0
+				if step == "zero missing value" {
+					stock["institution_value"] = nil
+				}
+				response["holdings"] = []any{cash, stock}
 			}
 		default:
 			t.Errorf("unexpected path %s", r.URL.Path)
@@ -265,10 +273,14 @@ func checkBrokerageClosedHolding(t *testing.T, mode string) {
 			t.Fatal(err)
 		}
 	}
-	for _, step := range []string{"omitted", "partial", "ambiguous", "currency", "duplicate", "complete", "repeat"} {
+	for _, step := range []string{"omitted", "partial", "ambiguous", "currency", "duplicate", "zero missing value", "zero total mismatch", "complete", "repeat"} {
 		t.Run(step, func(t *testing.T) {
-			phase.Store(step)
 			complete := step == "complete" || step == "repeat"
+			if complete {
+				phase.Store(closing)
+			} else {
+				phase.Store(step)
+			}
 			var err error
 			if mode == "holdings only" {
 				_, err = svc.SyncHoldings(ctx, userID, "review")
@@ -290,7 +302,7 @@ func checkBrokerageClosedHolding(t *testing.T, mode string) {
 				wantStatus = "error"
 			}
 			if item.LastSyncStatus != wantStatus || (!complete && item.LastSyncError == nil) {
-				t.Fatalf("sync status=%s want %s", item.LastSyncStatus, wantStatus)
+				t.Errorf("sync status=%s want %s", item.LastSyncStatus, wantStatus)
 			}
 			rows, err := obs.ListByAccountAsset(ctx, userID, initial.AccountID, initial.AssetID)
 			if err != nil || len(rows) == 0 || rows[0].ObservedQuantity.IsZero() != complete {

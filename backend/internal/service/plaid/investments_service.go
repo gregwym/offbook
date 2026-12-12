@@ -337,6 +337,43 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			portfolio.held[alias] = true
 		}
 	}
+	previous, err := priorHoldings(ctx, tx, item)
+	if err != nil {
+		return result, err
+	}
+	incomplete := false
+	for _, prior := range previous {
+		id := prior.PlaidAccountID
+		if state.accounts[id].Retired {
+			continue
+		}
+		if h.required != nil && !slices.Contains(h.required, id) {
+			continue
+		}
+		key := observedPositionKey{prior.AccountID, prior.AssetID}
+		portfolio, ok := complete[id]
+		position, present := positions[key]
+		if present && !position.quantity.IsZero() {
+			if position.unconfirmed || (position.needsPortfolioTotal && !ok) {
+				incomplete = true
+			}
+			continue
+		}
+		// A zero row and an omitted security need the same proof. Neither
+		// may go through the individual holding path below.
+		delete(positions, key)
+		if !present && prior.Closed {
+			continue
+		}
+		if !ok || !portfolio.covers(prior.Currency, prior.PrimaryQuoteAssetID) {
+			incomplete = true
+			continue
+		}
+		if !prior.AsOf.After(asOf) {
+			portfolio.closed = append(portfolio.closed, key)
+			complete[id] = portfolio
+		}
+	}
 	type quoteKey struct {
 		assetID  int64
 		currency string
@@ -385,36 +422,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	result.assetBySecurity = assetBySecurity
 	if assetConflict {
 		return result, errInvestmentAssetConflict
-	}
-	previous, err := priorHoldings(ctx, tx, item)
-	if err != nil {
-		return result, err
-	}
-	incomplete := false
-	for _, prior := range previous {
-		id := prior.PlaidAccountID
-		if state.accounts[id].Retired {
-			continue
-		}
-		if h.required != nil && !slices.Contains(h.required, id) {
-			continue
-		}
-		key := observedPositionKey{prior.AccountID, prior.AssetID}
-		portfolio, ok := complete[id]
-		if position, present := positions[key]; present {
-			if position.unconfirmed || (position.needsPortfolioTotal && !ok) {
-				incomplete = true
-			}
-			continue
-		}
-		if !ok || !portfolio.covers(prior.Currency, prior.PrimaryQuoteAssetID) {
-			incomplete = true
-			continue
-		}
-		if !prior.AsOf.After(asOf) {
-			portfolio.closed = append(portfolio.closed, key)
-			complete[id] = portfolio
-		}
 	}
 	if h.recordStatus {
 		if incomplete {
