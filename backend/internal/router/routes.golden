@@ -129,6 +129,8 @@ POST /api/v1/mcp
 POST /api/v1/plaid/errors/:error_id/dismiss
 POST /api/v1/plaid/errors/:error_id/retry
 POST /api/v1/plaid/institutions/search
+POST /api/v1/plaid/items/:item_id/archived-history
+POST /api/v1/plaid/items/:item_id/archived-history/undo
 POST /api/v1/plaid/items/:item_id/relink
 POST /api/v1/plaid/items/:item_id/sandbox/reset-login
 POST /api/v1/plaid/items/:item_id/sync

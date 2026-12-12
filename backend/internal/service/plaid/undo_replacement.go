@@ -132,7 +132,10 @@ func (s *Service) UndoReplacement(ctx context.Context, userID int64, replacement
 		if err := restoreBindings(tx, originalID, undo.accounts, visible.Accounts); err != nil {
 			return err
 		}
-		return items.SoftDelete(ctx, userID, replacement.ID)
+		if err := items.SoftDelete(ctx, userID, replacement.ID); err != nil {
+			return err
+		}
+		return queueArchivedBankHistory(tx, userID, replacement.ID)
 	})
 	return originalID, err
 }

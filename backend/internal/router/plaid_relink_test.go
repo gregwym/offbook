@@ -21,6 +21,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 )
 
 func TestPlaidRelinkPreservesTheLedger(t *testing.T) {
@@ -178,9 +179,17 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			}
 			rows := []any{}
 			if request.Cursor == "" {
+				cardCharge := 15
+				if resume {
+					// The card starts exactly balanced, with no opening to update.
+					cardCharge = 460
+					if request.AccessToken == newItem {
+						rows = append(rows, transaction("-card", "-early-card", "Fixture Archived Card", 210, 7))
+					}
+				}
 				rows = append(rows, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5),
 					transaction("-checking", "-coffee-2", "Fixture Cafe", 20, 5),
-					transaction("-card", "-card-charge", "Fixture Card Purchase", 18, 15))
+					transaction("-card", "-card-charge", "Fixture Card Purchase", 18, cardCharge))
 				if request.AccessToken == newItem {
 					rows = append(rows, transaction("-checking", "-historical", "Fixture Older Purchase", 240, 25), transaction("-checking", "-new-charge", "Fixture New Purchase", 1, 4))
 				}
@@ -259,6 +268,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	gin.SetMode(gin.TestMode)
 	engine := router.New(config.Config{SessionSecret: "synthetic-only-session-secret", PlaidClientID: "fixture-id", PlaidSecret: "fixture-secret", PlaidEnv: fixture.URL, PlaidTokenKey: make([]byte, 32)}, g)
 	var session *http.Cookie
+	var requestContext context.Context
 	request := func(method, path, body string, want int) []byte {
 		t.Helper()
 		for original, rendered := range map[string]string{"old-item": oldItem, "new-item": newItem} {
@@ -266,6 +276,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			body = strings.ReplaceAll(body, original, rendered)
 		}
 		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+		if requestContext != nil {
+			req = req.WithContext(requestContext)
+		}
 		req.Header.Set("Content-Type", "application/json")
 		if session != nil {
 			req.AddCookie(session)
@@ -483,8 +496,193 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		request("POST", "/plaid/items/new-item/relink", `{"kind":"account","review_id":1,"new":true}`, 404)
 		request("POST", "/plaid/items/old-item/sync?reauthorized=true", "", 404)
 		request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 404)
+		otherSession := session
 		session = originalSession
 		original := append([]model.Account(nil), acc.Data...)
+		recoverArchive := func(a model.Account, target string, report plaidsvc.ArchivedBankPreview) {
+			t.Helper()
+			selected := plaidsvc.ArchivedBankSelection{AccountID: a.ID, ReplacementID: report.ReplacementID,
+				From: today.AddDate(0, 0, -365).Format(time.DateOnly), To: today.AddDate(0, 0, -21).Format(time.DateOnly), Preview: report.Digest}
+			var card plaidsvc.ArchivedBankSelection
+			for _, candidate := range original {
+				if candidate.AccountType == "credit_card" {
+					var result struct{ Data plaidsvc.ArchivedBankPreview }
+					path := fmt.Sprintf("/accounts/%d/plaid-sources/preview?archived_history=true&from=%s&to=%s", candidate.ID, selected.From, selected.To)
+					if err := json.Unmarshal(request("GET", path, "", 200), &result); err != nil || result.Data.Sources != 1 ||
+						len(result.Data.Changes) != 2 || result.Data.Changes[1].Before != nil || result.Data.Changes[1].After.Kind != model.KindOpeningBalance {
+						t.Fatalf("expected a new opening on the previously balanced card: %v, %+v", err, result.Data)
+					}
+					card = plaidsvc.ArchivedBankSelection{AccountID: candidate.ID, ReplacementID: result.Data.ReplacementID, From: selected.From, To: selected.To, Preview: result.Data.Digest}
+				}
+			}
+			if card.AccountID == 0 {
+				t.Fatal("fixture card missing")
+			}
+			apply := func(selected ...plaidsvc.ArchivedBankSelection) string {
+				body, err := json.Marshal(map[string]any{"accounts": selected})
+				if err != nil {
+					t.Fatal(err)
+				}
+				return string(body)
+			}
+			session = otherSession
+			request("POST", "/plaid/items/old-item/archived-history", apply(card, selected), 404)
+			session = originalSession
+			stale := selected
+			stale.Preview += "-changed"
+			request("POST", "/plaid/items/old-item/archived-history", apply(card, stale), 409)
+			request("POST", "/plaid/items/old-item/archived-history", apply(selected, selected), 409)
+			var existing model.Transaction
+			if err := g.Where("account_id = ? AND kind = ? AND id <> ?", a.ID, model.KindFlow, markedID).First(&existing).Error; err != nil {
+				t.Fatal(err)
+			}
+			editPath := fmt.Sprintf("/transactions/%d", existing.ID)
+			editBody := fmt.Sprintf(`{"transaction_date":%q}`, report.Changes[0].After.Date)
+			// Race an ordinary edit against the first insert after preview validation.
+			// Cancel the recovery once PostgreSQL confirms the edit is waiting on it.
+			editCtx, cancelEdit := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancelEdit()
+			edit := httptest.NewRequestWithContext(editCtx, "PATCH", "/api/v1"+editPath, strings.NewReader(editBody))
+			edit.Header.Set("Content-Type", "application/json")
+			edit.AddCookie(session)
+			result := httptest.NewRecorder()
+			done := make(chan struct{})
+			raceCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			blocked := false
+			if err := g.Callback().Create().Before("gorm:create").Register("fixture:date_edit", func(stmt *gorm.DB) {
+				if stmt.Statement.Table != "transactions" || blocked {
+					return
+				}
+				go func() {
+					defer close(done)
+					engine.ServeHTTP(result, edit)
+				}()
+				for !blocked {
+					select {
+					case <-done:
+						t.Fatal("date edit committed between preview validation and insert")
+					case <-raceCtx.Done():
+						t.Fatal("date edit did not reach the ledger")
+					case <-time.After(5 * time.Millisecond):
+					}
+					query := stmt.Session(&gorm.Session{NewDB: true})
+					if err := query.Raw("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&blocked).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				stop()
+			}); err != nil {
+				t.Fatal(err)
+			}
+			requestContext = raceCtx
+			request("POST", "/plaid/items/old-item/archived-history", apply(selected, card), 502)
+			requestContext = nil
+			if !blocked {
+				t.Fatal("date edit was not serialized")
+			}
+			<-done
+			if err := g.Callback().Create().Remove("fixture:date_edit"); err != nil {
+				t.Fatal(err)
+			}
+			if result.Code != 200 {
+				t.Fatalf("edit after rollback: %d %s", result.Code, result.Body)
+			}
+			var moved model.Transaction
+			if err := g.First(&moved, existing.ID).Error; err != nil || moved.TransactionDate.Format(time.DateOnly) != report.Changes[0].After.Date {
+				t.Fatalf("edit did not move the protected date: %v", err)
+			}
+			request("POST", "/plaid/items/old-item/archived-history", apply(card, selected), 409)
+			read("Fixture+Archived+Card")
+			if tx.Total != 0 {
+				t.Fatal("stale second account left the first account partially booked")
+			}
+			request("PATCH", editPath, fmt.Sprintf(`{"transaction_date":%q}`, existing.TransactionDate.Format(time.DateOnly)), 200)
+			if err := g.Model(&model.Transaction{}).Where("id = ?", existing.ID).Update("notes", "edited since preview").Error; err != nil {
+				t.Fatal(err)
+			}
+			request("POST", "/plaid/items/old-item/archived-history", apply(card, selected), 409)
+			var refreshed struct{ Data plaidsvc.ArchivedBankPreview }
+			if err := json.Unmarshal(request("GET", target, "", 200), &refreshed); err != nil {
+				t.Fatal(err)
+			}
+			selected.Preview = refreshed.Data.Digest
+			beforeOpening := report.Changes[len(report.Changes)-1].Before
+			cancelCtx, cancel := context.WithCancel(context.Background())
+			sawInsert := false
+			callback := g.Callback().Create().After("gorm:create")
+			if err := callback.Register("fixture:cancel_archive_recovery", func(stmt *gorm.DB) {
+				if stmt.Statement.Table == "transactions" && stmt.RowsAffected > 0 {
+					sawInsert = true
+					cancel()
+				}
+			}); err != nil {
+				t.Fatal(err)
+			}
+			requestContext = cancelCtx
+			request("POST", "/plaid/items/old-item/archived-history", apply(selected, card), 502)
+			requestContext = nil
+			cancel()
+			if err := g.Callback().Create().Remove("fixture:cancel_archive_recovery"); err != nil || !sawInsert {
+				t.Fatalf("did not cancel active recovery: inserted=%t, unregister=%v", sawInsert, err)
+			}
+			read("Fixture+Older+Purchase")
+			if tx.Total != 0 {
+				t.Fatal("a failed batch left a partially recovered entry")
+			}
+			var recovery struct{ Data plaidsvc.ArchivedBankRecovery }
+			if err := json.Unmarshal(request("POST", "/plaid/items/old-item/archived-history", apply(card, selected), 200), &recovery); err != nil ||
+				recovery.Data.Inserted != 2 || recovery.Data.ReceiptID <= 0 {
+				t.Fatalf("recover exactly the previewed entry: %+v, %v", recovery, err)
+			}
+			request("POST", "/plaid/items/old-item/archived-history", apply(card, selected), 409)
+			read("Fixture+Older+Purchase")
+			if tx.Total != 1 {
+				t.Fatal("recovery did not add the previewed entry once")
+			}
+			undo := fmt.Sprintf(`{"receipt_id":%d}`, recovery.Data.ReceiptID)
+			session = otherSession
+			request("POST", "/plaid/items/old-item/archived-history/undo", undo, 404)
+			session = originalSession
+			var recovered model.Transaction
+			if err := g.Where("account_id = ? AND description = ?", a.ID, "Fixture Older Purchase").First(&recovered).Error; err != nil {
+				t.Fatal(err)
+			}
+			recoveryFixtureTimestamp := recovered.UpdatedAt
+			if err := g.Model(&recovered).Update("notes", "keep this too").Error; err != nil {
+				t.Fatal(err)
+			}
+			request("POST", "/plaid/items/old-item/archived-history/undo", undo, 409)
+			read("Fixture+Older+Purchase")
+			if tx.Total != 1 {
+				t.Fatal("undo after an edit withdrew the recovered entry")
+			}
+			read("Fixture+Archived+Card")
+			if tx.Total != 1 {
+				t.Fatal("a rejected reversal withdrew the other account's entry")
+			}
+			if err := g.Model(&recovered).UpdateColumns(map[string]any{"updated_at": recoveryFixtureTimestamp, "notes": nil}).Error; err != nil {
+				t.Fatal(err)
+			}
+			request("POST", "/plaid/items/old-item/archived-history/undo", undo, 204)
+			read("Fixture+Older+Purchase")
+			if tx.Total != 0 {
+				t.Fatal("undo did not withdraw the recovered entry")
+			}
+			if err := g.First(&existing, existing.ID).Error; err != nil || existing.Notes == nil || *existing.Notes != "edited since preview" {
+				t.Fatal("the pre-existing edit changed during recovery or reversal")
+			}
+			var afterOpening model.Transaction
+			if beforeOpening == nil || g.First(&afterOpening, beforeOpening.ID).Error != nil ||
+				!afterOpening.Amount.Equal(beforeOpening.Amount) || afterOpening.TransactionDate.Format(time.DateOnly) != beforeOpening.Date {
+				t.Fatal("reversal failed to restore the original opening")
+			}
+			read("Fixture+Archived+Card")
+			var openings int64
+			if tx.Total != 0 || g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", card.AccountID, model.KindOpeningBalance).Count(&openings).Error != nil || openings != 0 {
+				t.Fatal("reversal left the recovered card transaction or opening in the ledger")
+			}
+		}
 		var accountMatches, recordedMatches int
 		for stage := 0; stage < 2; stage++ {
 			for range 10 {
@@ -613,6 +811,13 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 200)
 					request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 404)
 					check("undo preserves ledger and balance before normal sync", 2, 2, 1, "3635")
+					if !rotateBeforeReplacement {
+						// Simulate a replacement disabled in an older version.
+						if err := g.Table("plaid_source_rows").Where("user_id = ? AND reason = ?", user.ID, "archived_history_ready").
+							Update("reason", "account_or_history_review").Error; err != nil {
+							t.Fatal(err)
+						}
+					}
 					for _, a := range original {
 						if a.AccountType != "checking" {
 							continue
@@ -654,6 +859,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						if tx.Total != 0 {
 							t.Fatal("read-only archived preview wrote a ledger entry")
 						}
+						if !rotateBeforeReplacement {
+							recoverArchive(a, target, preview.Data)
+						}
 					}
 					sendOriginalIncrement.Store(true)
 					for range 2 {
@@ -665,6 +873,18 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						if a.PlaidItemID == nil || *a.PlaidItemID != oldItem {
 							t.Fatal("undo did not restore the original account bindings")
 						}
+					}
+					read("Fixture+Older+Purchase")
+					wantReplayed := 0
+					if rotateBeforeReplacement {
+						wantReplayed = 1
+					}
+					if tx.Total != wantReplayed {
+						t.Fatalf("ordinary sync replayed %d pending rows, expected %d", tx.Total, wantReplayed)
+					}
+					read("Fixture+Archived+Card")
+					if tx.Total != wantReplayed {
+						t.Fatalf("ordinary sync replayed %d card entries, expected %d", tx.Total, wantReplayed)
 					}
 					read("Original+connection+resumed")
 					if tx.Total != 1 {

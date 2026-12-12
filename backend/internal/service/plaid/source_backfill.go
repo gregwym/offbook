@@ -32,6 +32,7 @@ type ArchivedBankPreview struct {
 	Changes       []SourcePreviewEntry `json:"changes"`
 	Balances      []SourceBalancePoint `json:"balances"`
 	Reason        string               `json:"reason,omitempty"`
+	Digest        string               `json:"preview,omitempty"`
 }
 
 func (s *SourceService) PreviewArchivedBankHistory(ctx context.Context, userID, accountID int64, from, to string) (ArchivedBankPreview, error) {
@@ -63,20 +64,20 @@ func (s *SourceService) PreviewArchivedBankHistory(ctx context.Context, userID, 
 			return nil
 		}
 		out.ReplacementID = binding.ReplacementID
-		plan, reason, err := planArchivedBankHistory(ctx, tx, item, *binding, from, to)
+		plan, reason, err := planArchivedBankHistory(ctx, tx, item, *binding, from, to, false)
 		if err != nil {
 			return err
 		}
 		out.Reason = reason
 		out.Sources = plan.sources
-		out.Ambiguous = plan.ambiguous
-		for _, change := range plan.entries {
-			out.Changes = append(out.Changes, SourcePreviewEntry{
-				SourceID: change.sourceID,
-				Before:   archivedPreviewLine(change.before, binding.Currency),
-				After:    archivedPreviewLine(change.after, binding.Currency),
-			})
+		if out.Sources != 0 {
+			out.Digest, err = archivePlanDigest(*binding, plan)
+			if err != nil {
+				return err
+			}
 		}
+		out.Ambiguous = plan.ambiguous
+		out.Changes = plan.previewEntries(binding.Currency)
 		for _, balance := range plan.balances {
 			balance.Symbol = binding.Currency
 			out.Balances = append(out.Balances, balance)
@@ -133,14 +134,30 @@ func retiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64) (*b
 }
 
 type archivedBankPlan struct {
-	sources   int
-	ambiguous int
-	entries   []sourceLedgerChange
-	balances  []SourceBalancePoint
+	inputs        map[int64]PlaidTransaction
+	ledger        []model.Transaction
+	observations  []model.AccountBalanceObservation
+	protectedFrom string
+	sources       int
+	ambiguous     int
+	entries       []sourceLedgerChange
+	balances      []SourceBalancePoint
+}
+
+func (plan archivedBankPlan) previewEntries(currency string) []SourcePreviewEntry {
+	entries := make([]SourcePreviewEntry, 0, len(plan.entries))
+	for _, change := range plan.entries {
+		entries = append(entries, SourcePreviewEntry{
+			SourceID: change.sourceID,
+			Before:   archivedPreviewLine(change.before, currency),
+			After:    archivedPreviewLine(change.after, currency),
+		})
+	}
+	return entries
 }
 
 func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, account bankBackfillAccount,
-	from, to string,
+	from, to string, readyOnly bool,
 ) (archivedBankPlan, string, error) {
 	var plan archivedBankPlan
 	obs, err := repository.NewBalanceObservationRepository(tx).ListByAccountAsset(ctx, item.UserID, account.AccountID, account.AssetID)
@@ -210,7 +227,8 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 			AND draft.external_id = r.provider_id AND draft.transaction_id IS NULL
 			AND draft.canonical_id IS NULL AND NOT draft.confirmed_new
 		WHERE r.revision = 1 AND r.account_id = @account
-			AND r.outcome = 'pending_review' AND r.reason = 'account_or_history_review'
+			AND r.outcome = 'pending_review'
+			AND (r.reason = @ready OR (NOT @ready_only AND r.reason = 'account_or_history_review'))
 			AND r.transaction_id IS NULL AND r.cash_transaction_id IS NULL AND r.provider_id <> '' AND r.booked_date BETWEEN @from AND @to AND r.booked_date < @before
 			AND NOT EXISTS (SELECT 1 FROM plaid_source_rows removed
 				WHERE removed.user_id = @user AND removed.product = 'bank' AND removed.provider_id = r.provider_id
@@ -221,13 +239,14 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 				WHERE t.user_id = @user AND t.plaid_transaction_id = r.provider_id)
 		ORDER BY r.booked_date, r.provider_id
 	`, map[string]any{"user": item.UserID, "original": item.ID, "active_account": account.ActiveAccountID, "account": account.AccountID,
-		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": before, "from": from, "to": to}).Scan(&rows).Error
+		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": before, "from": from, "to": to, "ready": archivedHistoryReady, "ready_only": readyOnly}).Scan(&rows).Error
 	if err != nil {
 		return plan, "", err
 	}
 	pii := repository.NewPIIRepository(tx)
 	var changes []sourceLedgerChange
 	var movements []balanceMovement
+	plan.inputs = make(map[int64]PlaidTransaction)
 	for _, row := range rows {
 		if row.EventVersions != 1 || row.ID != row.NewestPayloadID || (row.Event == "modified" && row.LegacyRetry) {
 			plan.ambiguous++
@@ -254,6 +273,7 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 			continue
 		}
 		mapped.Kind = model.KindFlow
+		plan.inputs[row.ID] = input
 		changes = append(changes, sourceLedgerChange{ledgerPreviewChange{after: &mapped}, row.ID})
 		movements = append(movements, balanceMovement{mapped.TransactionDate, mapped.Amount})
 	}
@@ -282,5 +302,6 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		}
 	}
 	plan.entries, plan.balances = changes, balances
+	plan.ledger, plan.observations, plan.protectedFrom = ledger, obs, before
 	return plan, "", nil
 }
