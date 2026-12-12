@@ -26,6 +26,12 @@ import (
 )
 
 func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
+	// Pin the one approved replay independently of all request and preview data.
+	const scope = "ab11a05354b789bceb18116864aff0e48ae7bd9e47695e60ee98af45b045e6e6"
+	return newRouter(cfg, gormDB, scope)
+}
+
+func newRouter(cfg config.Config, gormDB *gorm.DB, replayScope string) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Skip: plaidSyncRequest}), requestRecovery(), corsMiddleware(cfg.FrontendURL))
 
@@ -152,7 +158,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	// this just upgrades it with the invite acceptor.
 	authSvc.WithInviteAcceptor(householdSvc)
 
-	plaidSourceSvc := plaidsvc.NewSourceService(gormDB)
+	plaidSourceSvc := plaidsvc.NewSourceService(gormDB, replayScope)
 
 	householdInsightsRepo := repository.NewHouseholdAggregatorRepository(gormDB)
 	aggregator := household.NewAggregator(
