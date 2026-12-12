@@ -1,6 +1,6 @@
 # ADR-0023: Confirm reconciliation differences before posting
 
-**Status:** Accepted for #804, 2026-12-12. Partially supersedes [ADR-0017](0017-event-sourced-quantity.md). The [polling schedule](0021-plaid-polling-sync.md) is unchanged.
+**Status:** Accepted for #804, 2026-12-12. Partially supersedes [ADR-0017](0017-event-sourced-quantity.md). [ADR-0024](0024-first-bank-report.md) replaces only the first-report timing in decision 2 for linked bank and card activity. The [polling schedule](0021-plaid-polling-sync.md) is unchanged.
 
 ## Why change
 

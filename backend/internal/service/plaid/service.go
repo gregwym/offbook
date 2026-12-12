@@ -542,7 +542,8 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 			out.reportedCash[da.PlaidAccountID] = quantity
 			if !binding.deferCash && (!combined || !out.syncsBankTransactions()) {
 				err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-					return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx), repository.NewPositionRepository(tx), acct, &quantity)
+					awaitHistory := supportsBankTransactions(accountType) && out.productAccess.granted(LinkTransactions)
+					return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx), repository.NewPositionRepository(tx), acct, &quantity, awaitHistory)
 				})
 				if err != nil {
 					return out, err
@@ -872,7 +873,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	var added, modified []PlaidTransaction
 	var removed []RemovedPlaidTransaction
 	var sources []*sourceCapture
-	historyComplete := false
+	var historyStatus plaid.TransactionsUpdateStatus
 	startingCursor := cursor
 	diagnostic.phase = "provider_failed"
 	for {
@@ -890,12 +891,13 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 		diagnostic.observe(page)
-		historyComplete = page.UpdateStatus == "HISTORICAL_UPDATE_COMPLETE"
+		historyStatus = page.UpdateStatus
 		cursor = page.NextCursor
 		if !page.HasMore {
 			break
 		}
 	}
+	historyComplete := historyStatus == plaid.TRANSACTIONSUPDATESTATUS_HISTORICAL_UPDATE_COMPLETE
 	diagnostic.phase = "import_failed"
 
 	// Load the user's categorization rules once for the whole drain.
@@ -1344,7 +1346,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			if qty, ok := reportedCash[*acct.PlaidAccountID]; ok {
 				report = &qty
 			}
-			if err := reconcileCash(ctx, txRepo, obsRepo, posRepo, acct, report); err != nil {
+			// Older responses without an update status keep their existing behavior.
+			awaitHistory := historyStatus != "" && !historyComplete
+			if err := reconcileCash(ctx, txRepo, obsRepo, posRepo, acct, report, awaitHistory); err != nil {
 				return err
 			}
 		}
@@ -1395,12 +1399,41 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	return result, nil
 }
 
+// A first observation fixes the opening, even for an exact match. Wait until
+// the opening no longer depends on whether current includes pending activity.
+// Established accounts still record every report for comparison (ADR-0024).
+func cashReportReady(ctx context.Context, rows repository.TransactionRepository, acct model.Account, asOf time.Time, awaitHistory bool) (bool, error) {
+	anchored, err := rows.HasBalanceHistory(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
+	if err != nil || anchored || awaitHistory {
+		return anchored, err
+	}
+	entries, err := rows.ListByAccountAndAsset(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
+	if err != nil {
+		return false, err
+	}
+	pending := decimal.Zero
+	day := asOf.UTC().Format(time.DateOnly)
+	for _, row := range entries {
+		if row.Pending && row.Source == "plaid" && row.TransactionDate.Format(time.DateOnly) <= day {
+			pending = pending.Add(row.Amount)
+		}
+	}
+	return pending.IsZero(), nil
+}
+
 // A transactions-only drain has no new report. Never recycle a cached
 // ledger position as if it came from the institution.
-func reconcileCash(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, positions repository.PositionRepository, acct model.Account, report *decimal.Decimal) error {
+func reconcileCash(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, positions repository.PositionRepository, acct model.Account, report *decimal.Decimal, awaitHistory bool) error {
 	if report != nil {
-		if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, time.Now().UTC(), "plaid"); err != nil {
+		now := time.Now().UTC()
+		ready, err := cashReportReady(ctx, rows, acct, now, awaitHistory)
+		if err != nil {
 			return err
+		}
+		if ready {
+			if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, now, "plaid"); err != nil {
+				return err
+			}
 		}
 	}
 	qty, err := rows.FoldQuantity(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)

@@ -3,8 +3,10 @@ package plaid_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -16,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -186,6 +189,33 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 	}
 }
 
+func newOpeningService(t *testing.T, db *gorm.DB, userID int64, itemID, url string) *plaidsvc.Service {
+	t.Helper()
+	ctx := t.Context()
+	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "test", Secret: "test", Env: url})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := crypto.NewSecretBox(newTestKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	encoded, err := box.Encrypt([]byte("synthetic-item"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := repository.NewPlaidItemRepository(db)
+	if err := items.Create(ctx, &model.PlaidItem{UserID: userID, PlaidItemID: itemID, AccessTokenEnc: encoded, Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	accounts := repository.NewAccountRepository(db)
+	transactions := repository.NewTransactionRepository(db)
+	positions := repository.NewPositionRepository(db)
+	svc := plaidsvc.NewService(client, box, items, accounts, transactions, repository.NewPlaidSyncErrorRepository(db),
+		repository.NewAssetRepository(db), positions, service.NewPIIService(repository.NewPIIRepository(db), nil), nil, db)
+	return svc
+}
+
 func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 	db := openPlaidTestDB(t)
 	ctx := t.Context()
@@ -239,28 +269,10 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "test", Secret: "test", Env: upstream.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	box, err := crypto.NewSecretBox(newTestKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	encoded, err := box.Encrypt([]byte("synthetic-item"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	items := repository.NewPlaidItemRepository(db)
-	if err := items.Create(ctx, &model.PlaidItem{UserID: userID, PlaidItemID: itemID, AccessTokenEnc: encoded, Status: "active"}); err != nil {
-		t.Fatal(err)
-	}
+	svc := newOpeningService(t, db, userID, itemID, upstream.URL)
 	accounts := repository.NewAccountRepository(db)
 	transactions := repository.NewTransactionRepository(db)
 	observations := repository.NewBalanceObservationRepository(db)
-	positions := repository.NewPositionRepository(db)
-	svc := plaidsvc.NewService(client, box, items, accounts, transactions, repository.NewPlaidSyncErrorRepository(db),
-		repository.NewAssetRepository(db), positions, service.NewPIIService(repository.NewPIIRepository(db), nil), nil, db)
 
 	assertOpening := func(externalID, date string, amount, current int64) model.Transaction {
 		t.Helper()
@@ -330,5 +342,125 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 	fold, err := transactions.FoldQuantity(ctx, userID, bankOpening.AccountID, usdID)
 	if err != nil || !fold.Equal(decimal.NewFromInt(75)) {
 		t.Errorf("current balance after backdated statement = %s, want 75: %v", fold, err)
+	}
+}
+
+func TestService_SyncItem_FirstBankReport(t *testing.T) {
+	t.Run("reported before posting", func(t *testing.T) { testFirstBankReport(t, true) })
+	t.Run("reported after posting", func(t *testing.T) { testFirstBankReport(t, false) })
+}
+
+func testFirstBankReport(t *testing.T, includesPending bool) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	userID := seedPlaidTestUser(t, db)
+	usdID := testutil.LookupUSDAssetID(t, db)
+	const itemID = "first-report"
+	day := time.Now().UTC().AddDate(0, 0, -2).Format(time.DateOnly)
+	activity := func(acct, id string, amount int) map[string]any {
+		return map[string]any{"transaction_id": id, "account_id": acct, "date": day, "name": "Test", "amount": amount, "iso_currency_code": "USD"}
+	}
+	var round atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		n := round.Load()
+		switch r.URL.Path {
+		case "/accounts/get":
+			bank, card := 100, 50
+			if n >= 3 || (n == 2 && includesPending) {
+				bank, card = 120, 58
+			}
+			fmt.Fprintf(w, `{"accounts":[
+            {"account_id":"bank","name":"Bank","type":"depository","subtype":"checking","balances":{"current":%d,"iso_currency_code":"USD"}},
+            {"account_id":"card","name":"Card","type":"credit","subtype":"credit card","balances":{"current":%d,"iso_currency_code":"USD"}}],
+            "item":{"item_id":"first-report","products":["transactions"]}}`, bank, card)
+		case "/transactions/sync":
+			status := "HISTORICAL_UPDATE_COMPLETE"
+			added := []map[string]any{}
+			removed := []map[string]any{}
+			switch n {
+			case 0:
+				status = "NOT_READY"
+			case 1:
+				status = "INITIAL_UPDATE_COMPLETE"
+				added = append(added, activity("bank", "recent-bank", 10), activity("card", "recent-card", 30))
+			case 2:
+				deposit, charge := activity("bank", "deposit", -20), activity("card", "charge", 8)
+				deposit["pending"], charge["pending"] = true, true
+				added = append(added, activity("bank", "older-bank", 15), activity("card", "older-card", 20), deposit, charge)
+			case 3:
+				deposit, charge := activity("bank", "posted-deposit", -20), activity("card", "posted-charge", 8)
+				deposit["pending_transaction_id"], charge["pending_transaction_id"] = "deposit", "charge"
+				added = append(added, deposit, charge)
+				removed = append(removed, map[string]any{"account_id": "bank", "transaction_id": "deposit"}, map[string]any{"account_id": "card", "transaction_id": "charge"})
+			case 4:
+				// Established accounts must keep new reports even with pending activity.
+				later := activity("card", "later", 2)
+				later["pending"] = true
+				added = append(added, later)
+			}
+			if err := json.NewEncoder(w).Encode(map[string]any{"added": added, "modified": []any{}, "removed": removed, "next_cursor": fmt.Sprint(n + 1), "has_more": false, "transactions_update_status": status}); err != nil {
+				t.Error(err)
+			}
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer upstream.Close()
+	svc := newOpeningService(t, db, userID, itemID, upstream.URL)
+	accounts := repository.NewAccountRepository(db)
+	transactions := repository.NewTransactionRepository(db)
+	observations := repository.NewBalanceObservationRepository(db)
+	positions := repository.NewPositionRepository(db)
+	assets := repository.NewAssetRepository(db)
+	details := service.NewAccountService(db, accounts, assets, positions).WithValuation(
+		valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts))
+	if _, err := svc.SyncAccounts(ctx, userID, itemID); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 6; i++ {
+		round.Store(int32(i))
+		if err := svc.SyncItem(ctx, userID, itemID); err != nil {
+			t.Fatal(err)
+		}
+		for _, tc := range []struct {
+			id       string
+			opening  int64
+			balances []int64
+			report   int64
+		}{
+			{"bank", 125, []int64{0, -10, -5, 120, 120, 120}, 120},
+			{"card", 0, []int64{0, -30, -58, -58, -60, -60}, -58},
+		} {
+			acct, err := accounts.FindByPlaidAccountID(ctx, userID, tc.id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fold, err := transactions.FoldQuantity(ctx, userID, acct.ID, usdID)
+			if err != nil || !fold.Equal(decimal.NewFromInt(tc.balances[i])) {
+				t.Errorf("round %d %s ledger = %s, want %d: %v", i, tc.id, fold, tc.balances[i], err)
+			}
+			summary, err := details.GetResponse(ctx, userID, acct.ID)
+			if err != nil || summary.Unconfirmed != (i < 3) || summary.BalanceComplete != (i >= 3) || !summary.Balance.Equal(fold) {
+				t.Errorf("round %d %s account = %+v: %v", i, tc.id, summary, err)
+			}
+			reports, err := observations.ListByAccountAsset(ctx, userID, acct.ID, usdID)
+			if err != nil || len(reports) != max(0, i-2) || len(reports) > 0 && !reports[0].ObservedQuantity.Equal(decimal.NewFromInt(tc.report)) {
+				t.Errorf("round %d %s reports = %+v: %v", i, tc.id, reports, err)
+			}
+			rows, err := transactions.ListReconciling(ctx, userID, acct.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if i < 3 || tc.opening == 0 {
+				if len(rows) != 0 {
+					t.Errorf("round %d %s unexpected opening or adjustment", i, tc.id)
+				}
+			} else if len(rows) != 1 || rows[0].Kind != model.KindOpeningBalance ||
+				!rows[0].Amount.Equal(decimal.NewFromInt(tc.opening)) || rows[0].CausedByObservationID == nil ||
+				len(reports) == 0 || *rows[0].CausedByObservationID != reports[len(reports)-1].ID {
+				t.Errorf("round %d %s want one opening %d tied to first ready report", i, tc.id, tc.opening)
+			}
+		}
 	}
 }

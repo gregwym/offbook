@@ -93,7 +93,11 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   return (
     <div>
       {notice && <p role="status" className="mb-2 text-sm">{notice}</p>}
-      {account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">Some holdings have no reported quantity. Their ledger values are unverified.</p>}
+      {account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">
+        {account.account_type === 'investment' || account.account_type === 'crypto'
+          ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
+          : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
+      </p>}
       {report && !account.balance_unconfirmed && !differences.length && report.checkpoints.length > 0 && (
         <p className="mb-3 font-medium text-emerald-800">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>
       )}

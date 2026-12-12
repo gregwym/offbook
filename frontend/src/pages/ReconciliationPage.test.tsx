@@ -88,6 +88,17 @@ describe('ReconciliationPage', () => {
     expect(screen.queryByText('Confirm adjustment')).toBeNull()
   })
 
+  it.each(['checking', 'credit_card'])('explains an unconfirmed %s opening', async (account_type) => {
+    server.use(
+      http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: { ...account1, account_type, balance_unconfirmed: true, balance_complete: false } })),
+      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, checkpoints: [] } })),
+    )
+    renderReconciliation()
+    expect(await screen.findByText(/Opening balance unconfirmed/)).toBeVisible()
+    expect(await screen.findByText(/No balances reported yet/)).toBeVisible()
+    expect(screen.queryByText(/Reported balances match|Preview adjustment|Some holdings/)).toBeNull()
+  })
+
   it.each(['investment', 'crypto', 'checking', 'credit_card'])('keeps the %s account navigation on a direct link', async (account_type) => {
     server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: { ...account1, account_type } })))
     renderReconciliation()
