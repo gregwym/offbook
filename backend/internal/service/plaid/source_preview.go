@@ -236,7 +236,7 @@ func projectSourceBalances(account *model.Account, ledger []model.Transaction, a
 		for _, plan := range planPlaidRebase(account.UserID, key, rebaseMovements, investment, observed, anchors) {
 			changes = append(changes, sourceLedgerChange{ledgerPreviewChange: plan})
 		}
-		if investment {
+		if account.IsActive && account.PlaidItemID != nil {
 			changes = alignPreviewOpenings(assetID, existing, observed, changes)
 		}
 		balances = append(balances, previewBalancePoints(assetID, existing, observed, changes, to)...)

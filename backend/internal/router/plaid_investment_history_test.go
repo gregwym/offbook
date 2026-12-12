@@ -99,7 +99,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	fee := trade("actual fee", "fee", "fee", day(6), 0, 2)
 	security := map[string]any{"security_id": "fictional-equity", "ticker_symbol": "SIMINV", "type": "equity", "name": "Fictional equity", "iso_currency_code": "USD"}
 	dollars := map[string]any{"security_id": "fictional-cash", "ticker_symbol": "USD", "type": "cash", "name": "USD", "iso_currency_code": "USD", "is_cash_equivalent": true}
-	bank := map[string]any{"account_id": bankID, "name": "Fictional credit card", "type": "credit", "subtype": "credit card", "balances": map[string]any{"current": 45, "iso_currency_code": "USD"}}
+	bank := map[string]any{"account_id": bankID, "name": "Fictional credit card", "type": "credit", "subtype": "credit card", "balances": map[string]any{"current": 95, "iso_currency_code": "USD"}}
 	portfolio := map[string]any{"account_id": portfolioID, "name": "Fictional investing", "type": "investment", "subtype": "brokerage", "balances": map[string]any{"current": 300, "iso_currency_code": "USD"}}
 	emptyPortfolio := map[string]any{"account_id": emptyPortfolioID, "name": "Fictional empty brokerage", "type": "investment",
 		"subtype": "brokerage", "balances": map[string]any{"current": 0, "available": 0, "iso_currency_code": "USD"}}
@@ -196,6 +196,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		if phase == "no grant" {
 			item["consented_products"] = []string{}
 		}
+		if phase == "card balance changed" || phase == "later cancel" || phase == "repeat original" {
+			cardWithNewBalance := maps.Clone(bank)
+			cardWithNewBalance["balances"] = map[string]any{"current": 99, "iso_currency_code": "USD"}
+			res["accounts"] = []any{portfolio, cardWithNewBalance}
+		}
 		switch r.URL.Path {
 		case "/item/public_token/exchange":
 			res["item_id"], res["access_token"] = itemID, "fixture-access"
@@ -231,8 +236,15 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				"fixture_exact": json.Number("0.123456789012345678")}
 			res["added"] = []any{cardPurchase}
 			res["modified"], res["removed"] = []any{}, []any{}
-			if phase == "later cancel" {
+			switch phase {
+			case "later cancel", "repeat prior correction as added", "apply prior correction again":
 				cardPurchase["fixture_exact"] = json.Number("0.123456789012345679")
+				cardPurchase["date"], cardPurchase["amount"] = day(12), 55
+				if phase != "repeat prior correction as added" {
+					res["added"], res["modified"] = []any{}, []any{cardPurchase}
+				}
+			case "further card correction":
+				cardPurchase["date"], cardPurchase["amount"] = day(11), 60
 				res["added"], res["modified"] = []any{}, []any{cardPurchase}
 			}
 		case "/investments/holdings/get":
@@ -540,6 +552,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	var cardSource, investmentSource struct {
 		Data plaidsource.Detail `json:"data"`
 	}
+	setPhase("card balance changed")
+	post(path+"/sync", "", 204)
 	get(cardSources, &cardList)
 	if cardList.Total != 1 || cardList.Data[0].Outcome != "booked" || cardList.Data[0].TransactionID == nil {
 		t.Fatalf("card source was not retained once and linked: %+v", cardList)
@@ -591,8 +605,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		"name": "corrected card purchase", "amount": 50, "iso_currency_code": "USD", "pending": false}
 	savePreviewInput(card, "bank", day(4), now.Add(time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
 	// A relink can return a new provider ID for the same ledger entry.
-	cardPayload["transaction_id"], cardPayload["date"], cardPayload["amount"] = prefix+"-relinked card purchase", day(2), 55
-	savePreviewInput(card, "bank", day(2), now.Add(2*time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
+	cardPayload["transaction_id"], cardPayload["date"], cardPayload["amount"] = prefix+"-relinked card purchase", day(12), 55
+	savePreviewInput(card, "bank", day(12), now.Add(2*time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
 	previewTrade := trade("unbooked preview", "buy", "buy", day(3), 2, 20)
 	rawSecurity, err := json.Marshal(security)
 	check(err)
@@ -633,12 +647,25 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if preview.Data.Sources != 0 {
 		t.Fatalf("replayed an older provider identity for the same ledger entry: %+v", preview.Data)
 	}
-	getPreview(previewURL(cardSources, day(2), day(2)))
+	getPreview(previewURL(cardSources, day(12), day(12)))
 	if len(preview.Data.Changes) == 0 || preview.Data.Changes[0].Before == nil ||
 		preview.Data.Changes[0].Before.Amount.String() != "-45" || preview.Data.Changes[0].Before.Date != day(5) ||
-		preview.Data.Changes[0].After.Amount.String() != "-55" || preview.Data.Changes[0].After.Date != day(2) {
+		preview.Data.Changes[0].After.Amount.String() != "-55" || preview.Data.Changes[0].After.Date != day(12) {
 		t.Fatalf("card preview did not give the stored and corrected entries: %+v", preview.Data)
 	}
+	t.Run("preview moves the card opening to the corrected date", func(t *testing.T) {
+		if !slices.ContainsFunc(preview.Data.Changes, func(row plaid.SourcePreviewEntry) bool {
+			return row.Before != nil && row.After != nil && row.Before.Kind == model.KindOpeningBalance &&
+				row.Before.Date == day(5) && row.Before.Amount.String() == "-50" &&
+				row.After.Date == day(12) && row.After.Amount.String() == "-40"
+		}) || !slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
+			return row.Date == day(12) && row.Before == nil && row.After != nil && row.After.String() == "-95"
+		}) || slices.ContainsFunc(preview.Data.Changes, func(row plaid.SourcePreviewEntry) bool {
+			return row.Before != nil && row.Before.Kind == model.KindAdjustment
+		}) {
+			t.Fatalf("preview did not move the opening, preserve the later adjustment and value the corrected date: %+v", preview.Data)
+		}
+	})
 	getPreview(previewURL(portfolioSources, day(3), day(3)))
 	buyURL := previewURL(portfolioSources, day(3), day(3))
 	proposal := request(http.MethodGet, buyURL, "", 200)
@@ -672,16 +699,59 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	setPhase("later cancel")
 	post(path+"/sync", "", 204)
 	get(cardSources, &cardList)
-	if cardList.Total != 2 || cardList.Data[0].Event != "modified" || cardList.Data[0].TransactionID == nil ||
-		*cardList.Data[0].TransactionID != *cardList.Data[1].TransactionID {
+	if cardList.Total != 2 || cardList.Data[1].Event != "modified" || cardList.Data[1].TransactionID == nil ||
+		cardList.Data[0].TransactionID == nil || *cardList.Data[0].TransactionID != *cardList.Data[1].TransactionID {
 		t.Fatalf("card correction should retain both originals for one ledger entry: %+v", cardList)
 	}
-	get(fmt.Sprintf("%s/%d", cardSources, cardList.Data[0].ID), &cardSource)
+	get(fmt.Sprintf("%s/%d", cardSources, cardList.Data[1].ID), &cardSource)
 	if !strings.Contains(cardSource.Data.Payload, `"fixture_exact":0.123456789012345679`) {
 		t.Fatalf("card correction lost exact payload: %+v", cardSource)
 	}
 	setPhase("repeat original")
 	post(path+"/sync", "", 204)
+	t.Run("retransmitted original does not undo the card correction", func(t *testing.T) {
+		var opening, entry, adjustment model.Transaction
+		check(db.Where("user_id = ? AND account_id = ? AND kind = ?", user.ID, card.ID, model.KindOpeningBalance).First(&opening).Error)
+		check(db.Where("user_id = ? AND account_id = ? AND kind = ?", user.ID, card.ID, model.KindAdjustment).First(&adjustment).Error)
+		check(db.First(&entry, *cardList.Data[1].TransactionID).Error)
+		if opening.TransactionDate.Format(time.DateOnly) != day(12) || entry.TransactionDate.Format(time.DateOnly) != day(12) ||
+			opening.Amount.Add(entry.Amount).String() != "-95" || adjustment.Amount.String() != "-4" {
+			t.Fatalf("the real sync disagrees with the preview: opening=%s on %s, entry=%s on %s, adjustment=%s",
+				opening.Amount, opening.TransactionDate, entry.Amount, entry.TransactionDate, adjustment.Amount)
+		}
+		get(cardSources, &cardList)
+		if cardList.Total != 2 || !cardList.Data[0].LastSeenAt.After(cardList.Data[1].LastSeenAt) {
+			t.Fatal("the duplicate was not retained as a new sighting of the original")
+		}
+		getPreview(previewURL(cardSources, day(5), day(5)))
+		if preview.Data.Sources != 0 || len(preview.Data.Changes) != 0 {
+			t.Errorf("the duplicate displaced the effective correction: %+v", preview.Data)
+		}
+		getPreview(previewURL(cardSources, day(12), day(12)))
+		if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 {
+			t.Errorf("the effective correction was not selected: %+v", preview.Data)
+		}
+	})
+	t.Run("only an applied correction can make a known payload current again", func(t *testing.T) {
+		for _, fixture := range []struct {
+			phase, effective, superseded string
+		}{
+			{"further card correction", day(11), day(12)},
+			{"repeat prior correction as added", day(11), day(12)},
+			{"apply prior correction again", day(12), day(11)},
+		} {
+			setPhase(fixture.phase)
+			post(path+"/sync", "", 204)
+			getPreview(previewURL(cardSources, fixture.effective, fixture.effective))
+			if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 {
+				t.Errorf("%s: current source disagrees with the ledger: %+v", fixture.phase, preview.Data)
+			}
+			getPreview(previewURL(cardSources, fixture.superseded, fixture.superseded))
+			if preview.Data.Sources != 0 || len(preview.Data.Changes) != 0 {
+				t.Errorf("%s: superseded source proposed a change: %+v", fixture.phase, preview.Data)
+			}
+		}
+	})
 	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
 		t.Fatal("the later cancellation did not remove both legs or a retry resurrected them")
 	}
@@ -776,8 +846,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		var dashboard struct{ Data service.DashboardSummary }
 		check(json.Unmarshal(request(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &dashboard))
 		// In addition to the exchange, the account list contains a $300
-		// brokerage, an empty portfolio, and $45 owed on the linked card.
-		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(255)).String()
+		// brokerage, an empty portfolio, and $95 owed on the linked card.
+		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(205)).String()
 		if dashboard.Data.NetWorth != wantNetWorth || dashboard.Data.NetWorthComplete != complete {
 			t.Errorf("net worth=%s complete=%t, want %s complete=%t",
 				dashboard.Data.NetWorth, dashboard.Data.NetWorthComplete, wantNetWorth, complete)
