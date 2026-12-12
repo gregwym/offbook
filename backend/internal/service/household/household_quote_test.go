@@ -176,3 +176,61 @@ func TestHouseholdDashboard_PriceVisibility(t *testing.T) {
 	insertPrice(t, db, currency, usd, "2", time.Now())
 	check("144", true)
 }
+
+func TestHouseholdDashboard_StockNeedsBalanceCurrencyRate(t *testing.T) {
+	agg, db := newAggregator(t)
+	owner := seedUser(t, db, "yen-owner")
+	reader := seedUser(t, db, "yen-reader")
+	family := seedHouseholdRow(t, db, owner, "Rates", 30)
+	addMember(t, db, family.ID, owner, model.RoleOwner, nil)
+	addMember(t, db, family.ID, reader, model.RoleContributor, nil)
+	cash := seedAccount(t, db, reader, "USD")
+	broker := seedAccount(t, db, owner, "JPY")
+	usd := cash.PrimaryQuoteAssetID
+	jpy := testutil.LookupAssetID(t, db, "JPY", model.AssetKindFiat)
+	if err := db.Model(broker).Update("primary_quote_asset_id", jpy).Error; err != nil {
+		t.Fatal(err)
+	}
+	stock := seedAsset(t, db, "HIDDENJPY", model.AssetKindEquity, jpy)
+	upsertPosition(t, db, reader, cash.ID, usd, "100")
+	upsertPosition(t, db, owner, broker.ID, stock, "3")
+	setShare(t, db, cash.ID, family.ID, model.VisibilityBalanceOnly)
+	setShare(t, db, broker.ID, family.ID, model.VisibilityBalanceOnly)
+	now := time.Date(2002, 2, 1, 12, 0, 0, 0, time.UTC)
+	agg.SetClock(func() time.Time { return now })
+
+	router := gin.New()
+	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(router.Group("/api/v1"))
+	read := func(path string, out any) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/h/"+path, nil)
+		router.ServeHTTP(res, req.WithContext(auth.WithUser(t.Context(), reader)))
+		if err := json.Unmarshal(res.Body.Bytes(), out); err != nil || res.Code != http.StatusOK || strings.Contains(res.Body.String(), "HIDDENJPY") {
+			t.Fatalf("%s: unexpected response %s", path, res.Body.String())
+		}
+	}
+	var dashboard struct{ Data household.HouseholdDashboard }
+	read("dashboard", &dashboard)
+	if dashboard.Data.NetWorthComplete || len(dashboard.Data.NetWorthUnpriced) != 0 {
+		t.Fatalf("no local price yet: %+v", dashboard.Data)
+	}
+
+	insertPrice(t, db, stock, jpy, "200", now)
+	var accounts struct{ Data []household.AccountSummary }
+	read("insights/accounts", &accounts)
+	if len(accounts.Data) != 2 || accounts.Data[1].Balance != "600" || accounts.Data[1].Currency != "JPY" || !accounts.Data[1].Complete {
+		t.Fatalf("expected a complete 600 JPY balance: %+v", accounts.Data)
+	}
+	read("dashboard", &dashboard)
+	want := household.UnpricedAsset{AssetID: jpy, Symbol: "JPY", Kind: model.AssetKindFiat, Quote: "USD", QuoteAssetID: usd}
+	if d := dashboard.Data; d.NetWorth != "100" || d.NetWorthComplete || !slices.Equal(d.NetWorthUnpriced, []household.UnpricedAsset{want}) {
+		t.Errorf("want partial 100 USD and only JPY → USD, got %s %v %v", d.NetWorth, d.NetWorthComplete, d.NetWorthUnpriced)
+	}
+
+	insertPrice(t, db, jpy, usd, "0.01", now)
+	read("dashboard", &dashboard)
+	if d := dashboard.Data; d.NetWorth != "106" || !d.NetWorthComplete || len(d.NetWorthUnpriced) != 0 {
+		t.Errorf("after FX: %+v", d)
+	}
+}

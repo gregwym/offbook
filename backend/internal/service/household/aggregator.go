@@ -749,6 +749,22 @@ type sharedValuation struct {
 	partial    bool
 }
 
+// A visible balance can need FX even when it contains no cash. Only name
+// that currency when valuation actually reached the conversion step.
+func priceSuggestion(p repository.SharedPosition, err error, quote model.Asset, detailAccountIDs []int64) (UnpricedAsset, bool) {
+	target := UnpricedAsset{Quote: quote.Symbol, QuoteAssetID: quote.ID}
+	rate, missingFX := errors.AsType[*valuation.MissingExchangeRate](err)
+	if p.BalanceCurrency != "" && (p.AssetID == p.PrimaryQuoteAssetID || (missingFX && rate.From == p.PrimaryQuoteAssetID)) {
+		target.AssetID, target.Kind, target.Symbol = p.PrimaryQuoteAssetID, model.AssetKindFiat, p.BalanceCurrency
+		return target, true
+	}
+	if slices.Contains(detailAccountIDs, p.AccountID) {
+		target.AssetID, target.Kind, target.Symbol = p.AssetID, p.Kind, p.Symbol
+		return target, true
+	}
+	return UnpricedAsset{}, false
+}
+
 func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64, accountIDs, detailAccountIDs []int64) (*sharedValuation, error) {
 	quote, err := a.repo.HouseholdQuote(ctx, householdID)
 	if err != nil {
@@ -782,14 +798,9 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 			class.partial = true
 		case errors.Is(err, valuation.ErrStalePrice):
 			class.partial = true
-			// A shared balance already displays its currency. Other assets
-			// need a detail share before they can identify a missing price.
-			balanceCurrency := p.Kind == model.AssetKindFiat && p.AssetID == p.PrimaryQuoteAssetID
-			if !missing[p.AssetID] && (balanceCurrency || slices.Contains(detailAccountIDs, p.AccountID)) {
-				missing[p.AssetID] = true
-				out.unpriced = append(out.unpriced, UnpricedAsset{
-					AssetID: p.AssetID, Kind: p.Kind, Symbol: p.Symbol, Quote: quote.Symbol, QuoteAssetID: quote.ID,
-				})
+			if target, visible := priceSuggestion(p, err, quote, detailAccountIDs); visible && !missing[target.AssetID] {
+				missing[target.AssetID] = true
+				out.unpriced = append(out.unpriced, target)
 			}
 		case err != nil:
 			return nil, fmt.Errorf("value asset %d: %w", p.AssetID, err)
