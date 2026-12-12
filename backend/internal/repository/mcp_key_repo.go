@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -13,6 +14,7 @@ type MCPReadGrant struct {
 	KeyHash     string `json:"-"`
 	UserID      int64
 	HouseholdID *int64
+	Debug       bool
 }
 
 type MCPKeyRepository struct{ db *gorm.DB }
@@ -52,6 +54,36 @@ func (r *MCPKeyRepository) ActiveFor(ctx context.Context, userID int64) (MCPRead
 
 func (r *MCPKeyRepository) Find(ctx context.Context, hash string) (MCPReadGrant, error) {
 	return r.find(ctx, "mcp_key_hash = ?", hash)
+}
+
+func (r *MCPKeyRepository) SetDebug(ctx context.Context, userID int64, hash *string) error {
+	result := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).Where("id = ?", userID).
+		UpdateColumn("mcp_debug_key_hash", hash)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
+func (r *MCPKeyRepository) DebugFor(ctx context.Context, userID int64) (MCPReadGrant, error) {
+	return r.findDebug(ctx, "id = ?", userID)
+}
+
+func (r *MCPKeyRepository) FindDebug(ctx context.Context, hash string) (MCPReadGrant, error) {
+	return r.findDebug(ctx, "mcp_debug_key_hash = ?", hash)
+}
+
+func (r *MCPKeyRepository) findDebug(ctx context.Context, condition string, arg any) (MCPReadGrant, error) {
+	var grant MCPReadGrant
+	err := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).Select("id AS user_id, mcp_debug_key_hash AS key_hash, TRUE AS debug").
+		Where("mcp_debug_key_hash IS NOT NULL").Where(condition, arg).Take(&grant).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		err = ErrNotFound
+	}
+	return grant, err
 }
 
 func (r *MCPKeyRepository) find(ctx context.Context, condition string, arg any) (MCPReadGrant, error) {
