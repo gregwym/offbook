@@ -270,4 +270,11 @@ func TestReplayOnce(t *testing.T) {
 	if snapshot() != before {
 		t.Fatal("did not restore original rows")
 	}
+	run("restore", http.StatusConflict)
+	// Recreate the service to ensure rejection survives a process restart.
+	engine = router.NewWithReplayScope(cfg, db, scope(account, false))
+	run("apply", http.StatusConflict)
+	if snapshot() != before {
+		t.Fatal("resubmission changed the restored ledger")
+	}
 }

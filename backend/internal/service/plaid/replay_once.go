@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -42,6 +43,7 @@ type ReplayReport struct {
 type replayPlan struct {
 	ReplayReport
 	user, account, usd int64
+	openingVersion     string
 	cash               decimal.Decimal
 	pins               []string
 	edits              map[int64]map[string]any
@@ -66,6 +68,11 @@ func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in 
 			}
 		}
 		undo := in.Action == "restore"
+		if undo {
+			// Restore checks the original receipt against the reconstructed
+			// before-image. An apply never takes its version from the caller.
+			p.openingVersion, _, _ = strings.Cut(in.Revision, ":")
+		}
 		if err := p.build(tx, undo, !preview, s.replayScope); err != nil {
 			return err
 		}
@@ -80,7 +87,7 @@ func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in 
 		}
 		// Reconstruct the opposite operation before committing. Its normalized
 		// before-image must match the preview, including the position quantities.
-		check := replayPlan{user: user, account: account}
+		check := replayPlan{user: user, account: account, openingVersion: p.openingVersion}
 		check.Batch = p.Batch
 		if err := check.build(tx, !undo, false, s.replayScope); err != nil {
 			return err
@@ -199,11 +206,19 @@ func (p *replayPlan) build(tx *gorm.DB, undo, lock bool, approved string) error 
 	p.cash = balances[p.usd]
 	// The only reversible fields have fixed original values or an exact
 	// inverse. Include every other ledger field and original row version.
-	raw, err := json.Marshal([]any{p.Batch, p.user, p.account, itemID, ledger, positions, observations, receipts, p.Transfers, p.Adjustments, p.Openings})
+	// Every successful apply and restore updates this opening. PostgreSQL
+	// gives its new row version a different xmin even when all business
+	// fields are restored. A rolled-back write leaves the preview valid.
+	if p.openingVersion == "" {
+		if err := tx.Raw("SELECT xmin::text FROM transactions WHERE user_id=? AND account_id=? AND id=?", p.user, p.account, p.Openings[0]).Row().Scan(&p.openingVersion); err != nil {
+			return err
+		}
+	}
+	raw, err := json.Marshal([]any{p.openingVersion, p.Batch, p.user, p.account, itemID, ledger, positions, observations, receipts, p.Transfers, p.Adjustments, p.Openings})
 	if err != nil {
 		return err
 	}
-	p.Revision = fmt.Sprintf("%x", sha256.Sum256(raw))
+	p.Revision = fmt.Sprintf("%s:%x", p.openingVersion, sha256.Sum256(raw))
 	return nil
 }
 
