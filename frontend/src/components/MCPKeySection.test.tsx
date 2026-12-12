@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
-import { MCPKeySection } from './MCPKeySection'
+import { MCPDebugKeySection, MCPKeySection } from './MCPKeySection'
 
 const route = '/api/v1/me/mcp-key'
 
@@ -58,4 +58,35 @@ it('shows only the personal book without a household membership', async () => {
   await screen.findByRole('combobox')
   expect(screen.getByRole('option', { name: 'Personal' })).toBeInTheDocument()
   expect(screen.queryByRole('option', { name: 'Household' })).not.toBeInTheDocument()
+})
+
+it('manages its own debug key and only shows the value on issuance', async () => {
+  const debugRoute = '/api/v1/me/mcp-debug-key'
+  let active = false
+  let issued = 0
+  server.use(
+    http.get(debugRoute, () => HttpResponse.json({ data: { active } })),
+    http.put(debugRoute, () => {
+      active = true
+      issued += 1
+      return HttpResponse.json({ data: { key: `debug-sample-${issued}` } })
+    }),
+    http.delete(debugRoute, () => { active = false; return new HttpResponse(null, { status: 204 }) }),
+  )
+  const first = renderPage(<><MCPKeySection /><MCPDebugKeySection /></>)
+  fireEvent.click(await screen.findByRole('button', { name: 'Create debug key' }))
+  const key = await screen.findByLabelText('New debug key')
+  expect(key).toHaveAttribute('type', 'password')
+  expect(key).toHaveValue('debug-sample-1')
+  expect(screen.getByText('Authorization: Bearer <key>')).toBeInTheDocument()
+  expect(screen.getByText('No active read key.')).toBeInTheDocument()
+  first.unmount()
+  renderPage(<MCPDebugKeySection />)
+  await screen.findByText('Debug key active.')
+  expect(screen.queryByLabelText('New debug key')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Replace debug key' }))
+  expect(await screen.findByLabelText('New debug key')).toHaveValue('debug-sample-2')
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke debug key' }))
+  expect(await screen.findByText('No active debug key.')).toBeInTheDocument()
+  expect(screen.queryByLabelText('New debug key')).not.toBeInTheDocument()
 })

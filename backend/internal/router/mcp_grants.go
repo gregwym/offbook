@@ -22,11 +22,16 @@ func (g mcpGrants) Resolve(ctx context.Context, token string) (mcpserver.Grant, 
 	if grant.HouseholdID != nil {
 		ledger.HouseholdID = *grant.HouseholdID
 	}
-	return mcpserver.Grant{KeyHash: grant.KeyHash, CredentialID: grant.UserID, Ledger: ledger}, nil
+	return mcpserver.Grant{KeyHash: grant.KeyHash, CredentialID: grant.UserID, Ledger: ledger, Debug: grant.Debug}, nil
 }
 
 func (g mcpGrants) Authorize(ctx context.Context, grant mcpserver.Grant) error {
-	err := g.keys.CheckReadBook(ctx, grant.Ledger.UserID, grant.Ledger.HouseholdID, grant.KeyHash)
+	var err error
+	if grant.Debug {
+		err = g.keys.CheckDebug(ctx, grant.Ledger.UserID, grant.KeyHash)
+	} else {
+		err = g.keys.CheckReadBook(ctx, grant.Ledger.UserID, grant.Ledger.HouseholdID, grant.KeyHash)
+	}
 	if errors.Is(err, auth.ErrInvalidCredentials) {
 		return mcpserver.ErrNotAllowed
 	}
