@@ -81,6 +81,8 @@ func TestMCPDebugPlanning_PersonalBudgetsGoalsAndRules(t *testing.T) {
 	create(rule)
 	create(foreignRule)
 	seedTxn(t, db, user, ownAccount.ID, "-6", &ownCat.ID, day)
+	olderAccount := seedAccount(t, db, user, "older-account")
+	seedTxn(t, db, user, olderAccount.ID, "1", nil, day.AddDate(-5, 0, 0))
 	historyDay := day.AddDate(0, -1, 0)
 	seedTxn(t, db, user, ownAccount.ID, "15", nil, historyDay)
 	foreignAccount := seedAccount(t, db, other, "foreign-balance")
@@ -128,4 +130,35 @@ func TestMCPDebugPlanning_PersonalBudgetsGoalsAndRules(t *testing.T) {
 			}
 		}
 	}
+	for _, view := range []string{"net_worth", "cash_flow", "category_trend"} {
+		result, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "offbook_dashboard", Arguments: map[string]any{
+			"view": view, "months": 48, "to": day.Format(time.DateOnly),
+		}})
+		if err != nil || result.IsError {
+			t.Fatalf("%s trend failed: %v (%+v)", view, err, result)
+		}
+		raw, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var trend struct {
+			Data []struct {
+				Months []json.RawMessage `json:"months"`
+			} `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &trend); err != nil {
+			t.Fatal(err)
+		}
+		count := len(trend.Data)
+		if view == "category_trend" {
+			if count == 0 {
+				t.Fatal("category trend did not contain the sample category")
+			}
+			count = len(trend.Data[0].Months)
+		}
+		if count != 36 {
+			t.Errorf("%s returned %d months; want the web limit of 36", view, count)
+		}
+	}
+
 }

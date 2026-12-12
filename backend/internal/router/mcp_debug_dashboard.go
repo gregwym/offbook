@@ -12,7 +12,7 @@ type debugDashboardInput struct {
 	debugDateRange
 	View   string `json:"view" jsonschema:"Select summary, allocation, net_worth, cash_flow, spend_by_category, category_trend, top_merchants, recurring, or trades."`
 	Period string `json:"period,omitempty" jsonschema:"Relative month period for summary."`
-	Months int    `json:"months,omitempty" jsonschema:"Number of calendar months included in a trend."`
+	Months int    `json:"months,omitempty" jsonschema:"Number of calendar months included in a trend, capped at the dashboard limit of 36."`
 }
 
 func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardService) {
@@ -22,6 +22,10 @@ func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardServi
 			if err != nil {
 				return mcpserver.DebugResult{}, err
 			}
+			if in.Months < 0 {
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Provide a positive number of months, or omit it for the default.")
+			}
+			months := min(in.Months, service.MaxDashboardTrendMonths)
 			start, through, end := debugDashboardDates(from, to)
 			switch in.View {
 			case "summary":
@@ -29,13 +33,13 @@ func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardServi
 			case "allocation":
 				return debugRecord(svc.Allocation(ctx, userID))
 			case "net_worth":
-				return debugRecord(svc.NetWorth(ctx, userID, in.Months))
+				return debugRecord(svc.NetWorth(ctx, userID, months))
 			case "cash_flow":
-				return debugRecord(svc.CashFlowThrough(ctx, userID, through, in.Months))
+				return debugRecord(svc.CashFlowThrough(ctx, userID, through, months))
 			case "spend_by_category":
 				return debugRecord(svc.SpendByCategory(ctx, userID, start, end))
 			case "category_trend":
-				return debugRecord(svc.CategoryTrendThrough(ctx, userID, through, in.Months))
+				return debugRecord(svc.CategoryTrendThrough(ctx, userID, through, months))
 			case "top_merchants":
 				return debugRecord(svc.TopMerchants(ctx, userID, start, end, 0))
 			case "recurring":
