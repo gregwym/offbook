@@ -1,0 +1,63 @@
+package router
+
+import (
+	"context"
+	"time"
+
+	"github.com/gregwym/offbook/backend/internal/mcpserver"
+	"github.com/gregwym/offbook/backend/internal/service"
+)
+
+type debugDashboardInput struct {
+	debugDateRange
+	View   string `json:"view" jsonschema:"Select summary, allocation, net_worth, cash_flow, spend_by_category, category_trend, top_merchants, recurring, or trades."`
+	Period string `json:"period,omitempty" jsonschema:"Relative month period for summary."`
+	Months int    `json:"months,omitempty" jsonschema:"Number of calendar months included in a trend."`
+}
+
+func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardService) {
+	mcpserver.AddDebugTool(t, "offbook_dashboard", "Read your personal financial summaries and trends from Offbook.",
+		func(ctx context.Context, userID int64, in debugDashboardInput) (mcpserver.DebugResult, error) {
+			from, to, err := in.parse()
+			if err != nil {
+				return mcpserver.DebugResult{}, err
+			}
+			start, through, end := debugDashboardDates(from, to)
+			switch in.View {
+			case "summary":
+				return debugRecord(svc.Summarize(ctx, userID, in.Period))
+			case "allocation":
+				return debugRecord(svc.Allocation(ctx, userID))
+			case "net_worth":
+				return debugRecord(svc.NetWorth(ctx, userID, in.Months))
+			case "cash_flow":
+				return debugRecord(svc.CashFlowThrough(ctx, userID, through, in.Months))
+			case "spend_by_category":
+				return debugRecord(svc.SpendByCategory(ctx, userID, start, end))
+			case "category_trend":
+				return debugRecord(svc.CategoryTrendThrough(ctx, userID, through, in.Months))
+			case "top_merchants":
+				return debugRecord(svc.TopMerchants(ctx, userID, start, end, 0))
+			case "recurring":
+				return debugRecord(svc.Recurring(ctx, userID))
+			case "trades":
+				return debugRecord(svc.Trades(ctx, userID, start, end))
+			default:
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Choose one of the dashboard views listed by this tool.")
+			}
+		})
+}
+
+func debugDashboardDates(from, to *time.Time) (start, through, end time.Time) {
+	through = time.Now().UTC()
+	end = through
+	if to != nil {
+		through = *to
+		end = through.AddDate(0, 0, 1)
+	}
+	start = time.Date(through.Year(), through.Month(), 1, 0, 0, 0, 0, time.UTC)
+	if from != nil {
+		start = *from
+	}
+	return start, through, end
+}

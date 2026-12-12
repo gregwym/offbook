@@ -157,6 +157,14 @@ func (s *BudgetService) Get(ctx context.Context, owner repository.PlanOwner, id 
 	return b, nil
 }
 
+// LimitHistory returns the saved limit changes for an owned budget.
+func (s *BudgetService) LimitHistory(ctx context.Context, owner repository.PlanOwner, id int64) ([]model.BudgetAmount, error) {
+	if _, err := s.Get(ctx, owner, id); err != nil {
+		return nil, err
+	}
+	return s.repo.AmountHistory(ctx, id)
+}
+
 func (s *BudgetService) List(ctx context.Context, owner repository.PlanOwner) ([]model.Budget, error) {
 	return s.repo.List(ctx, owner)
 }
