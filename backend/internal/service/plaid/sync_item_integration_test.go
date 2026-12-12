@@ -7,6 +7,10 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -73,27 +77,9 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		}
 	}))
 	t.Cleanup(server.Close)
-	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "test", Secret: "test", Env: server.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	box, err := crypto.NewSecretBox(newTestKey())
-	if err != nil {
-		t.Fatal(err)
-	}
-	token, err := box.Encrypt([]byte("synthetic"))
-	if err != nil {
-		t.Fatal(err)
-	}
+	svc, acctSvc := brokerageServices(t, g, userID, server.URL)
 	items := repository.NewPlaidItemRepository(g)
 	accounts := repository.NewAccountRepository(g)
-	assets := repository.NewAssetRepository(g)
-	positions := repository.NewPositionRepository(g)
-	acctSvc := service.NewAccountService(g, accounts, assets, positions).WithPlaidItemRepo(items).WithValuation(valuation.NewService(positions, repository.NewPriceRepository(g), assets, accounts))
-	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, service.NewPIIService(repository.NewPIIRepository(g), acctSvc), nil, g)
-	if err := items.Create(ctx, &model.PlaidItem{UserID: userID, PlaidItemID: "review", AccessTokenEnc: token, Status: "active"}); err != nil {
-		t.Fatal(err)
-	}
 
 	if err := svc.SyncItem(ctx, userID, "review"); err == nil {
 		t.Fatal("unknown portfolio total and $2,100 available without holdings reported success")
@@ -168,4 +154,173 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	if bankCalls.Load() != 1 || item.LastSyncStatus != "reauth_required" || investmentCalls.Load() != beforeInvestments {
 		t.Fatalf("bank calls=%d, final status=%s, investment calls=%d", bankCalls.Load(), item.LastSyncStatus, investmentCalls.Load()-beforeInvestments)
 	}
+}
+
+func brokerageServices(t *testing.T, g *gorm.DB, userID int64, endpoint string) (*plaidsvc.Service, *service.AccountService) {
+	t.Helper()
+	ctx := context.Background()
+	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "test", Secret: "test", Env: endpoint})
+	if err != nil {
+		t.Fatal(err)
+	}
+	box, err := crypto.NewSecretBox(newTestKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := box.Encrypt([]byte("synthetic"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	items := repository.NewPlaidItemRepository(g)
+	accounts := repository.NewAccountRepository(g)
+	assets := repository.NewAssetRepository(g)
+	positions := repository.NewPositionRepository(g)
+	acctSvc := service.NewAccountService(g, accounts, assets, positions).WithPlaidItemRepo(items).WithValuation(valuation.NewService(positions, repository.NewPriceRepository(g), assets, accounts))
+	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, service.NewPIIService(repository.NewPIIRepository(g), acctSvc), nil, g)
+	if err := items.Create(ctx, &model.PlaidItem{UserID: userID, PlaidItemID: "review", AccessTokenEnc: token, Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	return svc, acctSvc
+}
+
+func TestBrokerageClosedHolding(t *testing.T) {
+	for _, mode := range []string{"combined", "holdings only"} {
+		t.Run(mode, func(t *testing.T) { checkBrokerageClosedHolding(t, mode) })
+	}
+}
+
+func checkBrokerageClosedHolding(t *testing.T, mode string) {
+	t.Helper()
+	g := openPlaidTestDB(t)
+	ctx := context.Background()
+	userID := seedPlaidTestUser(t, g)
+	var phase atomic.Value
+	phase.Store("initial")
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		step := phase.Load().(string)
+		total := 100
+		if step == "initial" || step == "partial" {
+			total = 190
+		}
+		const id = "closed-broker"
+		account := map[string]any{"account_id": id, "name": "Broker", "type": "investment", "subtype": "brokerage",
+			"balances": map[string]any{"current": total, "iso_currency_code": "USD"}}
+		response := map[string]any{"accounts": []any{account}, "item": map[string]any{"item_id": "review", "products": []string{"investments"}}, "request_id": "test"}
+		switch r.URL.Path {
+		case "/accounts/get":
+		case "/investments/transactions/get":
+			response["investment_transactions"], response["total_investment_transactions"], response["securities"] = []any{}, 0, []any{}
+		case "/investments/holdings/get":
+			response["securities"] = []any{
+				map[string]any{"security_id": "cash", "ticker_symbol": "USD", "type": "cash", "iso_currency_code": "USD"},
+				map[string]any{"security_id": "stock", "ticker_symbol": "SIMNINE", "type": "equity", "iso_currency_code": "USD"},
+			}
+			cash := map[string]any{"account_id": id, "security_id": "cash", "quantity": 100, "institution_price": 1, "institution_value": 100, "iso_currency_code": "USD"}
+			stock := map[string]any{"account_id": id, "security_id": "stock", "quantity": 9, "institution_price": 10, "institution_value": 90, "iso_currency_code": "USD"}
+			response["holdings"] = []any{cash}
+			switch step {
+			case "initial":
+				response["holdings"] = []any{cash, stock}
+			case "omitted":
+				response["accounts"], response["holdings"] = []any{}, []any{}
+			case "ambiguous":
+				cash["institution_value"] = nil
+			case "duplicate":
+				response["accounts"] = []any{account, account}
+			case "currency":
+				cash["iso_currency_code"] = "EUR"
+			}
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+		}
+		_ = json.NewEncoder(w).Encode(response)
+	}))
+	t.Cleanup(server.Close)
+	svc, _ := brokerageServices(t, g, userID, server.URL)
+	if err := svc.SyncItem(ctx, userID, "review"); err != nil {
+		t.Fatal(err)
+	}
+	var initial model.AccountBalanceObservation
+	if err := g.Where("user_id = ? AND observed_quantity = 9", userID).First(&initial).Error; err != nil {
+		t.Fatal(err)
+	}
+	obs := repository.NewBalanceObservationRepository(g)
+	assets := repository.NewAssetRepository(g)
+	coin, err := assets.EnsureBySymbolKind(ctx, "SIMTRANSFER", model.AssetKindCrypto, "Transfer only")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := "transfer-only"
+	movement := model.Transaction{UserID: userID, AccountID: initial.AccountID, AssetID: coin.ID, Amount: decimal.NewFromInt(-2),
+		Source: "plaid", PlaidTransactionID: &id, Kind: model.KindFlow, IsTransfer: true, TransactionDate: time.Now().UTC()}
+	if err := g.Create(&movement).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := repository.NewPositionRepository(g).Upsert(ctx, &model.Position{UserID: userID, AccountID: initial.AccountID, AssetID: coin.ID, Quantity: movement.Amount}); err != nil {
+		t.Fatal(err)
+	}
+	if mode == "holdings only" {
+		if err := g.Model(&model.PlaidItem{}).Where("user_id = ?", userID).Update("investment_transactions_enabled", false).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, step := range []string{"omitted", "partial", "ambiguous", "currency", "duplicate", "complete", "repeat"} {
+		t.Run(step, func(t *testing.T) {
+			phase.Store(step)
+			complete := step == "complete" || step == "repeat"
+			var err error
+			if mode == "holdings only" {
+				_, err = svc.SyncHoldings(ctx, userID, "review")
+			} else {
+				err = svc.SyncItem(ctx, userID, "review")
+			}
+			failed := step == "duplicate" || (step == "omitted" && mode == "combined")
+			if (err != nil) != failed {
+				t.Errorf("complete=%v sync error=%v", complete, err)
+			}
+			item, err := repository.NewPlaidItemRepository(g).GetByPlaidItemID(ctx, userID, "review")
+			if err != nil {
+				t.Fatal(err)
+			}
+			wantStatus := "ok_with_errors"
+			if complete {
+				wantStatus = "ok"
+			} else if failed {
+				wantStatus = "error"
+			}
+			if item.LastSyncStatus != wantStatus || (!complete && item.LastSyncError == nil) {
+				t.Fatalf("sync status=%s want %s", item.LastSyncStatus, wantStatus)
+			}
+			rows, err := obs.ListByAccountAsset(ctx, userID, initial.AccountID, initial.AssetID)
+			if err != nil || len(rows) == 0 || rows[0].ObservedQuantity.IsZero() != complete {
+				t.Errorf("observations: %+v, %v", rows, err)
+			}
+			diff, err := obs.LatestDifferences(ctx, userID)
+			if err != nil || (complete && (len(diff) != 1 || diff[0].AssetID != initial.AssetID || diff[0].Delta.String() != "-9")) || (!complete && len(diff) != 0) {
+				t.Errorf("differences: %+v, %v", diff, err)
+			}
+			unconfirmed, err := obs.ListByAccountAsset(ctx, userID, initial.AccountID, coin.ID)
+			if err != nil || len(unconfirmed) != 0 {
+				t.Fatalf("transfer alone generated a report: %+v %v", unconfirmed, err)
+			}
+			var ledger []model.Transaction
+			if err := g.Where("user_id = ? AND asset_id = ?", userID, initial.AssetID).Find(&ledger).Error; err != nil || len(ledger) != 1 || ledger[0].Kind != model.KindOpeningBalance || ledger[0].Amount.String() != "9" || ledger[0].CausedByObservationID == nil || *ledger[0].CausedByObservationID != initial.ID {
+				t.Fatalf("ledger changed: %+v, %v", ledger, err)
+			}
+		})
+	}
+
+	recon := service.NewReconciliationService(repository.NewTransactionRepository(g), obs, repository.NewAccountRepository(g), 0)
+	report, err := recon.Report(ctx, userID, initial.AccountID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cp := range report.Checkpoints {
+		if cp.Latest && cp.AssetID == initial.AssetID && cp.ObservedQuantity.IsZero() && cp.Ledger.String() == "9" &&
+			cp.Difference.String() == "-9" && cp.CanConfirm && cp.TransactionID == nil && report.NeedsAttention {
+			return
+		}
+	}
+	t.Fatal("expected an owner-confirmable difference for the nine shares")
 }

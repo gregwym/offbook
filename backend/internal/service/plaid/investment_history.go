@@ -435,12 +435,7 @@ func applyInvestmentHistory(
 	posRepo := repository.NewPositionRepository(tx)
 	for plaidID, account := range accounts {
 		portfolio, ok := holdings.complete[plaidID]
-		if !ok || portfolio.currency != account.Currency {
-			continue
-		}
-		// When the cash position is missing, cash available to withdraw or
-		// a margin loan leaves the portfolio's positions unaccounted for.
-		if portfolio.hasCashOrMargin && !portfolio.held[account.PrimaryQuoteAssetID] {
+		if !ok || !portfolio.covers(account.Currency, account.PrimaryQuoteAssetID) {
 			continue
 		}
 		positions, err := posRepo.ListByAccountID(ctx, userID, account.ID)

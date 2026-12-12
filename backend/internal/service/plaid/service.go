@@ -491,6 +491,9 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 	}
 
 	out.Products = make([]LinkProduct, 0, 2)
+	// A discovery that selected no portfolios differs from a holdings-only
+	// pull with no discovery. Only the latter covers every linked portfolio.
+	out.portfoliosNeedingHoldings = []string{}
 	for _, product := range result.Products {
 		if product == LinkTransactions || product == LinkInvestments {
 			out.Products = append(out.Products, product)
@@ -518,9 +521,7 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 			out.creditAccountIDs = append(out.creditAccountIDs, da.PlaidAccountID)
 		}
 		if model.IsPortfolioAccountType(accountType) {
-			if !da.Balances.confirmedEmpty() {
-				out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
-			}
+			out.portfoliosNeedingHoldings = append(out.portfoliosNeedingHoldings, da.PlaidAccountID)
 			if da.Type == "investment" || da.Type == "brokerage" {
 				hasInvestmentAccounts = true
 				if investmentsGranted {

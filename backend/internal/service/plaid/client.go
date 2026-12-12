@@ -846,7 +846,11 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	for _, account := range resp.GetAccounts() {
 		kind := MapAccountType(string(account.GetType()), string(account.GetSubtype()))
 		if model.IsPortfolioAccountType(kind) {
-			out.PortfolioBalances[account.GetAccountId()] = readBalances(account.GetBalances())
+			id := account.GetAccountId()
+			if _, duplicate := out.PortfolioBalances[id]; duplicate {
+				return HoldingsResult{}, errors.New("plaid: duplicate investment account in holdings response")
+			}
+			out.PortfolioBalances[id] = readBalances(account.GetBalances())
 		}
 	}
 	return out, nil
