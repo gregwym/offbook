@@ -90,7 +90,7 @@ type debugPriceInput struct {
 func registerDebugPrices(t *mcpserver.DebugTools, accounts *service.AccountService, positions repository.PositionRepository, prices repository.PriceRepository, transactions *service.TransactionService) {
 	mcpserver.AddDebugTool(t, "offbook_positions", "Read your current holding quantities, recorded cost basis, and whether a balance remains unconfirmed.",
 		func(ctx context.Context, userID int64, in debugPositionInput) (mcpserver.DebugResult, error) {
-			if err := in.debugPage.validate(); err != nil {
+			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
 			}
 			if in.AccountID < 0 {
@@ -111,13 +111,13 @@ func registerDebugPrices(t *mcpserver.DebugTools, accounts *service.AccountServi
 		})
 	mcpserver.AddDebugTool(t, "offbook_prices", "Read existing Offbook price history for an asset in your account's holdings or ledger, quoted in the account currency. Both dates are required.",
 		func(ctx context.Context, userID int64, in debugPriceInput) (mcpserver.DebugResult, error) {
-			if err := in.debugPage.validate(); err != nil {
+			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
 			}
 			if in.AccountID <= 0 || in.AssetID <= 0 || in.From == "" || in.To == "" {
 				return mcpserver.DebugResult{}, mcpserver.DebugError("Provide positive account and asset IDs and both dates.")
 			}
-			from, to, err := in.debugDateRange.parse()
+			from, to, err := in.parse()
 			if err != nil {
 				return mcpserver.DebugResult{}, err
 			}
@@ -168,7 +168,7 @@ func registerDebugTransactions(t *mcpserver.DebugTools, transactions *service.Tr
 	mcpserver.AddDebugTool(t, "offbook_transactions",
 		"Read your ledger entries, including transaction splits, notes, tags, and links to imported and reconciling records. Specify a transaction ID for details, or use filters to search.",
 		func(ctx context.Context, userID int64, in debugTransactionInput) (mcpserver.DebugResult, error) {
-			if err := in.debugPage.validate(); err != nil {
+			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
 			}
 			hasFilters := in.AccountID != nil || in.AssetID != nil || in.CategoryID != nil ||
@@ -191,7 +191,7 @@ func registerDebugTransactions(t *mcpserver.DebugTools, transactions *service.Tr
 			if in.AssetID != nil && in.AccountID == nil {
 				return mcpserver.DebugResult{}, mcpserver.DebugError("Filtering by asset requires an account ID.")
 			}
-			from, to, err := in.debugDateRange.parse()
+			from, to, err := in.parse()
 			if err != nil {
 				return mcpserver.DebugResult{}, err
 			}
@@ -222,13 +222,13 @@ func registerDebugReconciliation(t *mcpserver.DebugTools, reconciliations *servi
 	mcpserver.AddDebugTool(t, "offbook_reconciliation",
 		"Read the stored observation history for your account, including reported quantities, ledger balances before reconciliation, and linked adjustment entries.",
 		func(ctx context.Context, userID int64, in debugReconciliationInput) (mcpserver.DebugResult, error) {
-			if err := in.debugPage.validate(); err != nil {
+			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
 			}
 			if in.AccountID <= 0 || in.AssetID < 0 {
 				return mcpserver.DebugResult{}, mcpserver.DebugError("Provide a positive account ID and an optional positive asset ID.")
 			}
-			from, to, err := in.debugDateRange.parse()
+			from, to, err := in.parse()
 			if err != nil {
 				return mcpserver.DebugResult{}, err
 			}
