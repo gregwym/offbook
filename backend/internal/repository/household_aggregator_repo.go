@@ -148,12 +148,14 @@ type AllocationPosition struct {
 
 // SharedPosition includes the owner for per-member totals and catalog labels for missing prices.
 type SharedPosition struct {
-	UserID             int64
-	AssetID            int64
-	Quantity           decimal.Decimal
-	Kind               string
-	Symbol             string
-	BalanceUnconfirmed bool
+	AccountID           int64
+	PrimaryQuoteAssetID int64
+	UserID              int64
+	AssetID             int64
+	Quantity            decimal.Decimal
+	Kind                string
+	Symbol              string
+	BalanceUnconfirmed  bool
 }
 
 // AccountBalanceRow is the per-account balance contribution from
@@ -346,7 +348,7 @@ func (r *householdAggregatorRepo) SharedPositions(ctx context.Context, accountID
 	}
 	var rows []SharedPosition
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT a.user_id, p.asset_id, p.quantity, asset.kind, asset.symbol,
+		SELECT a.id AS account_id, a.primary_quote_asset_id, a.user_id, p.asset_id, p.quantity, asset.kind, asset.symbol,
 		       `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed
 		FROM positions p
 		JOIN accounts a ON a.id = p.account_id AND a.deleted_at IS NULL

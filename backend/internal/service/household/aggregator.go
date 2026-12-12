@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"time"
 
@@ -63,10 +64,8 @@ type HouseholdDashboard struct {
 	// Coverage includes pending first snapshots of live, shared accounts.
 	NetWorthComplete bool   `json:"net_worth_complete"`
 	NetWorthCurrency string `json:"net_worth_currency"`
-	// NetWorthUnpriced names each asset left out of NetWorth (#601), so the
-	// UI can say which price or exchange rate is missing; [] when complete.
-	// Quote is the household reporting currency. Catalog data
-	// only — never which member or account holds it.
+	// NetWorthUnpriced only names visible missing prices (#601, #751).
+	// A partial total can have no shareable price suggestions.
 	NetWorthUnpriced []UnpricedAsset               `json:"net_worth_unpriced"`
 	Income           string                        `json:"income"`            // period; balance_and_txns only
 	Spending         string                        `json:"spending"`          // period; balance_and_txns only
@@ -290,7 +289,7 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	if err != nil {
 		return nil, err
 	}
-	worth, err := a.valueSharedPositions(ctx, householdID, netWorthAccounts)
+	worth, err := a.valueSharedPositions(ctx, householdID, netWorthAccounts, txAccounts)
 	if err != nil {
 		return nil, err
 	}
@@ -324,7 +323,7 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	return &HouseholdDashboard{
 		Period:           PeriodWindow{Key: period, From: from, To: to},
 		NetWorth:         worth.total.String(),
-		NetWorthComplete: len(worth.unpriced) == 0 && !worth.hasUnconfirmedBalance && !pending,
+		NetWorthComplete: !worth.partial && !pending,
 		NetWorthCurrency: worth.currency,
 		NetWorthUnpriced: worth.unpriced,
 		Income:           flow.Inflow.String(),
@@ -677,7 +676,7 @@ func (a *Aggregator) AIContext(ctx context.Context, householdID, requesterUserID
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
-	worth, err := a.valueSharedPositions(ctx, householdID, nwAccounts)
+	worth, err := a.valueSharedPositions(ctx, householdID, nwAccounts, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -734,7 +733,7 @@ func (a *Aggregator) AllocationWithCurrency(ctx context.Context, householdID int
 	}
 	accountIDs := filterAccountsByUsers(shares, liveUserIDs)
 
-	worth, err := a.valueSharedPositions(ctx, householdID, accountIDs)
+	worth, err := a.valueSharedPositions(ctx, householdID, accountIDs, nil)
 	if err != nil {
 		return nil, "", err
 	}
@@ -742,15 +741,15 @@ func (a *Aggregator) AllocationWithCurrency(ctx context.Context, householdID int
 }
 
 type sharedValuation struct {
-	currency              string
-	total                 decimal.Decimal
-	byMember              map[int64]decimal.Decimal
-	allocation            []AssetClassAllocation
-	unpriced              []UnpricedAsset
-	hasUnconfirmedBalance bool
+	currency   string
+	total      decimal.Decimal
+	byMember   map[int64]decimal.Decimal
+	allocation []AssetClassAllocation
+	unpriced   []UnpricedAsset
+	partial    bool
 }
 
-func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64, accountIDs []int64) (*sharedValuation, error) {
+func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64, accountIDs, detailAccountIDs []int64) (*sharedValuation, error) {
 	quote, err := a.repo.HouseholdQuote(ctx, householdID)
 	if err != nil {
 		return nil, fmt.Errorf("household quote currency: %w", err)
@@ -781,10 +780,12 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 		switch {
 		case errors.Is(err, valuation.ErrUnconfirmedBalance):
 			class.partial = true
-			out.hasUnconfirmedBalance = true
 		case errors.Is(err, valuation.ErrStalePrice):
 			class.partial = true
-			if !missing[p.AssetID] {
+			// A shared balance already displays its currency. Other assets
+			// need a detail share before they can identify a missing price.
+			balanceCurrency := p.Kind == model.AssetKindFiat && p.AssetID == p.PrimaryQuoteAssetID
+			if !missing[p.AssetID] && (balanceCurrency || slices.Contains(detailAccountIDs, p.AccountID)) {
 				missing[p.AssetID] = true
 				out.unpriced = append(out.unpriced, UnpricedAsset{
 					AssetID: p.AssetID, Kind: p.Kind, Symbol: p.Symbol, Quote: quote.Symbol, QuoteAssetID: quote.ID,
@@ -800,6 +801,7 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 		byKind[kind] = class
 	}
 	for kind, class := range byKind {
+		out.partial = out.partial || class.partial
 		out.allocation = append(out.allocation, AssetClassAllocation{Kind: kind, Value: class.value.String(), Complete: !class.partial})
 	}
 	sort.Slice(out.allocation, func(i, j int) bool { return out.allocation[i].Kind < out.allocation[j].Kind })

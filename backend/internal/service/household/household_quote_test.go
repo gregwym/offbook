@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -122,4 +124,55 @@ func TestHouseholdDashboard_MemberCurrency(t *testing.T) {
 			t.Fatalf("reader %d: expected 102 USD for the mixed account, got %+v", reader, row)
 		}
 	}
+}
+
+func TestHouseholdDashboard_PriceVisibility(t *testing.T) {
+	agg, db := newAggregator(t)
+	owner := seedUser(t, db, "price-owner")
+	reader := seedUser(t, db, "price-reader")
+	family := seedHouseholdRow(t, db, owner, "Prices", 30)
+	addMember(t, db, family.ID, owner, model.RoleOwner, nil)
+	addMember(t, db, family.ID, reader, model.RoleContributor, nil)
+	broker := seedAccount(t, db, owner, "broker")
+	usd := broker.PrimaryQuoteAssetID
+	stock := seedAsset(t, db, "SHAREDTEST", model.AssetKindEquity, usd)
+	currency := seedAsset(t, db, "TESTFX", model.AssetKindFiat, usd)
+	upsertPosition(t, db, owner, broker.ID, usd, "100")
+	upsertPosition(t, db, owner, broker.ID, stock, "3")
+	upsertPosition(t, db, owner, broker.ID, currency, "2")
+	setShare(t, db, broker.ID, family.ID, model.VisibilityBalanceOnly)
+
+	router := gin.New()
+	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(router.Group("/api/v1"))
+	check := func(total string, complete bool, notices ...household.UnpricedAsset) {
+		t.Helper()
+		res := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/h/dashboard", nil)
+		router.ServeHTTP(res, req.WithContext(auth.WithUser(t.Context(), reader)))
+		var body struct{ Data household.HouseholdDashboard }
+		if err := json.Unmarshal(res.Body.Bytes(), &body); err != nil || res.Code != http.StatusOK {
+			t.Fatalf("dashboard: HTTP %d, %v", res.Code, err)
+		}
+		got := body.Data
+		if got.NetWorth != total || got.NetWorthComplete != complete || got.NetWorthUnpriced == nil || !slices.Equal(got.NetWorthUnpriced, notices) {
+			t.Errorf("want %s complete=%t notices=%v, got %s complete=%t notices=%v", total, complete, notices, got.NetWorth, got.NetWorthComplete, got.NetWorthUnpriced)
+		}
+		if strings.Contains(res.Body.String(), "TESTFX") || (len(notices) == 0 && strings.Contains(res.Body.String(), "SHAREDTEST")) {
+			t.Error("dashboard exposed a holding from a balance-only account")
+		}
+	}
+	check("100", false)
+	// The same security may also be visible in a different account.
+	full := seedAccount(t, db, reader, "shared")
+	setShare(t, db, full.ID, family.ID, model.VisibilityBalanceAndTxns)
+	upsertPosition(t, db, reader, full.ID, stock, "1")
+	check("100", false, household.UnpricedAsset{AssetID: stock, Symbol: "SHAREDTEST", Kind: model.AssetKindEquity, Quote: "USD", QuoteAssetID: usd})
+	if err := db.Model(&model.AccountShare{}).Where("account_id = ?", full.ID).Update("visibility", model.VisibilityBalanceOnly).Error; err != nil {
+		t.Fatal(err)
+	}
+	check("100", false)
+	insertPrice(t, db, stock, usd, "10", time.Now())
+	check("140", false)
+	insertPrice(t, db, currency, usd, "2", time.Now())
+	check("144", true)
 }

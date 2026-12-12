@@ -9,6 +9,7 @@ Use the [vision and delivery order](../ROADMAP.md) and [monthly scenario](DAILY-
 - Import retry, account resync and pending-to-posted updates are idempotent and preserve user overrides.
 - Transfers, credit-card payments, refunds and trade legs do not double-count spending or net worth.
 - Missing/stale prices and partial aggregates are explicitly visible; never silently coerce them to $0.
+- In household Insights, a balance-only share can show a missing exchange rate for its displayed balance currency. Keep other holdings out of price suggestions unless also shared with detail. The known total stays marked partial until coverage is complete. See [ADR 0008](../ADR/0008-household-aggregation-layer.md) and `InsightsPage.test.tsx`.
 - While the first linked portfolio snapshot is pending, show the known subtotal as partial in the overview and current trend month. Apply this only where the balance is visible. A confirmed empty portfolio contributes zero even if the next sync fails. Keep the connection error visible. See [ADR 0023](../ADR/0023-confirm-reconciliation-differences.md#first-empty-portfolio-749). Leave earlier months and unknown history alone. See `TestBrokerageSyncReportsMissingHoldingsAndRecovery`, `TestNetWorthPendingPortfolio` and `TestMCPReports_MemberBooks`.
 - Monetary calculations use exact decimal arithmetic.
 - Simplify household UX over time, but preserve current ownership checks and PII isolation until a tested migration is implemented.

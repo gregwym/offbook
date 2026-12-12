@@ -59,8 +59,7 @@ export type HouseholdDashboard = {
   net_worth_currency: string
   // False for missing holdings, unconfirmed quantities or missing prices.
   net_worth_complete: boolean
-  // Each asset the partial headline left out, with the currency its rate
-  // is missing into (#601). [] when complete.
+  // Only visible missing prices. Even a partial total may have no suggestions (#751).
   net_worth_unpriced?: UnpricedAsset[]
   income: string
   spending: string
