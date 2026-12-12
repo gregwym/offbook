@@ -52,6 +52,7 @@ describe('AccountsPage smoke', () => {
     })))
     renderPage(<AccountsPage />)
     const row = (await screen.findByText('Holdings unavailable.')).closest('tr')!
+    expect(within(row).getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/1/holdings')
     expect(within(row).getByRole('link', { name: 'Check connection' })).toHaveAttribute('href', '/settings#linked-institutions')
     expect(within(row).queryByRole('button', { name: 'Set price' })).toBeNull()
   })
@@ -226,7 +227,7 @@ describe('AccountsPage smoke', () => {
     expect(screen.getByLabelText('Credit cards total')).toHaveTextContent('-20.00 EUR')
   })
 
-  it('links cash, cards and portfolios to account transactions and keeps Delete behind Edit', async () => {
+  it('opens portfolios on holdings and cash and cards on transactions, keeping Delete behind Edit', async () => {
     server.use(
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({
@@ -243,8 +244,8 @@ describe('AccountsPage smoke', () => {
     const link = await screen.findByRole('link', { name: 'QAM Card' })
     expect(link).toHaveAttribute('href', '/accounts/3')
     expect(screen.getByRole('link', { name: 'Everyday' })).toHaveAttribute('href', '/accounts/1')
-    expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/4')
-    expect(screen.getByRole('link', { name: 'Wallet' })).toHaveAttribute('href', '/accounts/5')
+    expect(screen.getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/4/holdings')
+    expect(screen.getByRole('link', { name: 'Wallet' })).toHaveAttribute('href', '/accounts/5/holdings')
 
     expect(screen.queryByRole('button', { name: /delete/i })).toBeNull()
     expect(screen.queryByRole('columnheader', { name: 'Last 4' })).toBeNull()
