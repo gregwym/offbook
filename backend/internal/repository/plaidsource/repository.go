@@ -125,6 +125,7 @@ func (r *Repository) LinkRetry(ctx context.Context, source Row, accountID int64,
 }
 
 type Filter struct {
+	ProviderID    string
 	TransactionID int64
 	From          string
 	To            string
@@ -135,6 +136,9 @@ type Filter struct {
 
 func (r *Repository) List(ctx context.Context, userID, accountID int64, f Filter) ([]Row, int64, error) {
 	q := r.db.WithContext(ctx).Model(&Row{}).Where("user_id = ? AND account_id = ?", userID, accountID)
+	if f.ProviderID != "" {
+		q = q.Where("provider_id = ?", f.ProviderID)
+	}
 	if f.TransactionID != 0 {
 		q = q.Where("(transaction_id = ? OR cash_transaction_id = ?)", f.TransactionID, f.TransactionID)
 	}
