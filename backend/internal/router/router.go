@@ -206,6 +206,9 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 		Version: build.Version, Logf: log.Printf,
 		DebugTools: func(t *mcpserver.DebugTools) {
 			registerDebugAccounts(t, accountSvc)
+			registerDebugTransactions(t, transactionSvc)
+			registerDebugReconciliation(t, reconciliationSvc)
+			registerDebugPrices(t, accountSvc, positionRepo, priceRepo, transactionSvc)
 		},
 	})
 	if err != nil {
