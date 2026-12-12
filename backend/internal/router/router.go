@@ -203,7 +203,12 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	readKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
 	reports := mcpReports{dashboard: dashboardSvc, budgets: budgetSvc, accounts: accountSvc, household: aggregator,
 		positions: dashboardRepo, users: userRepo, assets: assetRepo, valuation: valuationSvc}
-	mcp, err := mcpserver.NewHandler(mcpGrants{readKeys}, reports, mcpserver.Options{Version: build.Version, Logf: log.Printf})
+	mcp, err := mcpserver.NewHandler(mcpGrants{readKeys}, reports, mcpserver.Options{
+		Version: build.Version, Logf: log.Printf,
+		DebugTools: func(t *mcpserver.DebugTools) {
+			registerDebugAccounts(t, accountSvc)
+		},
+	})
 	if err != nil {
 		panic(err)
 	}

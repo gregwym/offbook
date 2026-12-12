@@ -8,6 +8,7 @@ DELETE /api/v1/households/:id/members/me
 DELETE /api/v1/households/:id/shared-budgets/:budgetID
 DELETE /api/v1/households/:id/shared-goals/:goalID
 DELETE /api/v1/mcp
+DELETE /api/v1/me/mcp-debug-key
 DELETE /api/v1/me/mcp-key
 DELETE /api/v1/plaid/items/:item_id
 DELETE /api/v1/savings-goals/:id
@@ -64,6 +65,7 @@ GET /api/v1/households/:id/shared-goals
 GET /api/v1/households/:id/shared-goals/:goalID/contributions
 GET /api/v1/mcp
 GET /api/v1/me
+GET /api/v1/me/mcp-debug-key
 GET /api/v1/me/mcp-key
 GET /api/v1/me/scope
 GET /api/v1/me/settings
@@ -148,5 +150,6 @@ POST /api/v1/transfers/confirm
 POST /api/v1/transfers/dismiss
 PUT /api/v1/accounts/:id/pii
 PUT /api/v1/accounts/:id/shares/:householdID
+PUT /api/v1/me/mcp-debug-key
 PUT /api/v1/me/mcp-key
 PUT /api/v1/transactions/:id/splits

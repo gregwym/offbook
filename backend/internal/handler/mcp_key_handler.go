@@ -21,6 +21,45 @@ func (h *MCPKeyHandler) Register(g *gin.RouterGroup) {
 	g.GET("/me/mcp-key", h.status)
 	g.PUT("/me/mcp-key", h.issue)
 	g.DELETE("/me/mcp-key", h.revoke)
+	g.GET("/me/mcp-debug-key", h.debugStatus)
+	g.PUT("/me/mcp-debug-key", h.issueDebug)
+	g.DELETE("/me/mcp-debug-key", h.revokeDebug)
+}
+
+func (h *MCPKeyHandler) debugStatus(c *gin.Context) {
+	ctx := c.Request.Context()
+	c.Header("Cache-Control", "no-store")
+	active, err := h.keys.DebugStatus(ctx, auth.MustUserID(ctx))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"active": active}})
+}
+
+func (h *MCPKeyHandler) issueDebug(c *gin.Context) {
+	ctx := c.Request.Context()
+	c.Header("Cache-Control", "no-store")
+	if c.ContentType() != "application/json" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "A JSON request is required.", "code": "INVALID_REQUEST"})
+		return
+	}
+	key, err := h.keys.IssueDebug(ctx, auth.MustUserID(ctx))
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"key": key}})
+}
+
+func (h *MCPKeyHandler) revokeDebug(c *gin.Context) {
+	ctx := c.Request.Context()
+	c.Header("Cache-Control", "no-store")
+	if err := h.keys.RevokeDebug(ctx, auth.MustUserID(ctx)); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func (h *MCPKeyHandler) status(c *gin.Context) {

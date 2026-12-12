@@ -11,7 +11,10 @@ import (
 
 var ErrMCPHouseholdUnavailable = errors.New("an active household membership is required")
 
-const mcpKeyPrefix = "offbook_read_"
+const (
+	mcpKeyPrefix      = "offbook_read_"
+	mcpDebugKeyPrefix = "offbook_debug_"
+)
 
 type MCPKeyService struct {
 	keys   *repository.MCPKeyRepository
@@ -62,15 +65,57 @@ func (s *MCPKeyService) Revoke(ctx context.Context, userID int64) error {
 	return s.keys.Set(ctx, userID, nil, false)
 }
 
+func (s *MCPKeyService) DebugStatus(ctx context.Context, userID int64) (bool, error) {
+	_, err := s.keys.DebugFor(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+func (s *MCPKeyService) IssueDebug(ctx context.Context, userID int64) (string, error) {
+	raw, err := NewToken()
+	if err != nil {
+		return "", err
+	}
+	token := mcpDebugKeyPrefix + raw
+	hash := HashToken(token, s.secret)
+	if err := s.keys.SetDebug(ctx, userID, &hash); err != nil {
+		return "", err
+	}
+	return token, nil
+}
+
+func (s *MCPKeyService) RevokeDebug(ctx context.Context, userID int64) error {
+	return s.keys.SetDebug(ctx, userID, nil)
+}
+
 func (s *MCPKeyService) Authenticate(ctx context.Context, token string) (repository.MCPReadGrant, error) {
-	if len(token) != len(mcpKeyPrefix)+64 || !strings.HasPrefix(token, mcpKeyPrefix) {
+	var grant repository.MCPReadGrant
+	var err error
+	switch {
+	case len(token) == len(mcpKeyPrefix)+64 && strings.HasPrefix(token, mcpKeyPrefix):
+		grant, err = s.keys.Find(ctx, HashToken(token, s.secret))
+	case len(token) == len(mcpDebugKeyPrefix)+64 && strings.HasPrefix(token, mcpDebugKeyPrefix):
+		grant, err = s.keys.FindDebug(ctx, HashToken(token, s.secret))
+	default:
 		return repository.MCPReadGrant{}, ErrInvalidCredentials
 	}
-	grant, err := s.keys.Find(ctx, HashToken(token, s.secret))
 	if errors.Is(err, repository.ErrNotFound) {
 		return repository.MCPReadGrant{}, ErrInvalidCredentials
 	}
 	return grant, err
+}
+
+func (s *MCPKeyService) CheckDebug(ctx context.Context, userID int64, keyHash string) error {
+	grant, err := s.keys.DebugFor(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return ErrInvalidCredentials
+	}
+	if err == nil && grant.KeyHash != keyHash {
+		return ErrInvalidCredentials
+	}
+	return err
 }
 
 // CheckReadBook rechecks eligibility immediately before reading a report.

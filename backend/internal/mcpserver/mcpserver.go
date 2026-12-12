@@ -1,12 +1,9 @@
 // Package mcpserver serves Offbook's read-only Model Context Protocol
 // endpoint (Streamable HTTP, stateless, JSON responses).
 //
-// A bearer credential is issued for exactly one ledger: a user's personal
-// book or one household book. The server resolves the credential on every
-// HTTP request and re-checks the user's eligibility before every read, so
-// revocation and membership changes apply to the next request. No tool
-// argument can name a user, a household, an account or a query, and every
-// tool is read-only.
+// Report credentials grant one book. Debug credentials grant named reads
+// for their owner under Offbook's usual visibility rules. Both credentials
+// are resolved on each HTTP request and checked again before each read.
 package mcpserver
 
 import (
@@ -52,6 +49,7 @@ type Grant struct {
 	KeyHash      string `json:"-"`
 	CredentialID int64
 	Ledger       Ledger
+	Debug        bool
 }
 
 var (
@@ -94,6 +92,8 @@ type Options struct {
 	Version string
 	// Logf receives failures. Secrets are never passed to it.
 	Logf func(format string, args ...any)
+	// DebugTools registers the reads offered to a debug credential.
+	DebugTools func(*DebugTools)
 }
 
 // Handler is the MCP endpoint as an http.Handler.
@@ -157,11 +157,21 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 	// is stateless, so every HTTP request gets its own server and nothing
 	// carries over from one credential to the next.
 	build := func(g Grant) *mcp.Server {
+		text := instructions
+		if g.Debug {
+			text = "Read-only troubleshooting for the Offbook user who issued this credential. Use the named tools and their filters to read records visible to that user."
+		}
 		s := mcp.NewServer(
 			&mcp.Implementation{Name: serverName, Version: version},
-			&mcp.ServerOptions{Instructions: instructions, SchemaCache: cache},
+			&mcp.ServerOptions{Instructions: text, SchemaCache: cache},
 		)
 		read := reader{grants: grants, grant: g, logf: logf}
+		if g.Debug {
+			if opts.DebugTools != nil {
+				opts.DebugTools(&DebugTools{server: s, reader: read})
+			}
+			return s
+		}
 		mcp.AddTool(s, tools.overview, func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, O, error) {
 			return readReport(ctx, read, "overview", func(ctx context.Context) (O, error) { return reports.Overview(ctx, g.Ledger) })
 		})
@@ -204,6 +214,7 @@ func tryBuild(build func(Grant) *mcp.Server) (err error) {
 		}
 	}()
 	build(Grant{})
+	build(Grant{Debug: true})
 	return nil
 }
 
