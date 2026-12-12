@@ -102,45 +102,31 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		return nil, fmt.Errorf("list reconciling transactions: %w", err)
 	}
 
-	// Index reconciling rows by their causing observation (explicit link,
-	// written at reconcile time — see ReconcilePosition). A second pass
-	// below falls back to (asset, date) matching for legacy rows written
-	// before the link existed.
+	// Migration 000030 linked unambiguous legacy rows. A date alone
+	// cannot tell us which report caused an opening or adjustment.
 	byObservation := make(map[int64]*model.Transaction, len(reconciling))
-	usedByDate := make(map[string]*model.Transaction, len(reconciling))
+	confirmed := make(map[int64]bool)
 	for i := range reconciling {
-		t := &reconciling[i]
-		// Oldest first, so a backdated correction's own row wins over the
-		// offset it wrote at a later anchor (#669).
-		if t.CausedByObservationID != nil {
-			id := *t.CausedByObservationID
-			if _, seen := byObservation[id]; !seen {
-				byObservation[id] = t
-			}
-		} else {
-			usedByDate[fmt.Sprintf("%d|%s", t.AssetID, t.TransactionDate.Format("2006-01-02"))] = t
+		row := &reconciling[i]
+		if row.CausedByObservationID == nil {
+			continue
+		}
+		id := *row.CausedByObservationID
+		// A historical correction precedes its offset in this list.
+		if byObservation[id] == nil {
+			byObservation[id] = row
+		}
+		if row.Kind == model.KindAdjustment {
+			confirmed[id] = true
 		}
 	}
 
 	related := make(map[int64][]RelatedEntry)
 	comparisons := make(map[int64]*ledgerComparison)
-	confirmed := make(map[int64]bool)
-	for _, row := range reconciling {
-		if row.Kind == model.KindAdjustment && row.CausedByObservationID != nil {
-			confirmed[*row.CausedByObservationID] = true
-		}
-	}
 	checkpoints := make([]ReconciliationCheckpoint, 0, len(observations))
 	anyFlagged := false
 	for _, o := range observations {
-		var tx *model.Transaction
-		if t, ok := byObservation[o.ID]; ok {
-			tx = t
-		} else if t, ok := usedByDate[fmt.Sprintf("%d|%s", o.AssetID, o.AsOf.Format("2006-01-02"))]; ok {
-			tx = t
-			delete(usedByDate, fmt.Sprintf("%d|%s", o.AssetID, o.AsOf.Format("2006-01-02")))
-		}
-
+		tx := byObservation[o.ID]
 		cp := ReconciliationCheckpoint{
 			ObservationID:    o.ID,
 			AssetID:          o.AssetID,
