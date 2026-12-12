@@ -85,7 +85,18 @@ func (h *PlaidSourceHandler) preview(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a valid date range", "code": "INVALID_REQUEST"})
 		return
 	}
-	report, err := h.svc.Preview(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, from, to)
+	ctx, userID := c.Request.Context(), auth.MustUserID(c.Request.Context())
+	if c.Query("archived_history") == "true" {
+		report, err := h.svc.PreviewArchivedBankHistory(ctx, userID, accountID, from, to)
+		if err != nil {
+			sourceReadError(c, err)
+			return
+		}
+		c.Header("Cache-Control", "no-store")
+		c.JSON(http.StatusOK, gin.H{"data": report})
+		return
+	}
+	report, err := h.svc.Preview(ctx, userID, accountID, from, to)
 	if err != nil {
 		sourceReadError(c, err)
 		return
