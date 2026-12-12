@@ -14,7 +14,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -256,7 +255,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 		aggregatorHandler.Register(secured)
 		scopeHandler.Register(secured)
 		plaidHandler.Register(secured)
-		handler.NewPlaidSourceHandler(plaidsvc.NewSourceService(accountRepo, plaidsource.New(gormDB))).Register(secured)
+		handler.NewPlaidSourceHandler(plaidsvc.NewSourceService(gormDB)).Register(secured)
 		aiHandler.Register(secured)
 		userSettingsHandler.Register(secured)
 	}

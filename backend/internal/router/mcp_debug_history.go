@@ -46,7 +46,7 @@ type debugDeletedPosition struct {
 }
 
 func registerDebugHistory(t *mcpserver.DebugTools, db *gorm.DB, transfers *service.TransferMatchingService) {
-	mcpserver.AddDebugTool(t, "offbook_history", "Read saved diagnostic history of your deleted ledger records, transfer matching, and rule applications.",
+	mcpserver.AddDebugTool(t, "offbook_history", "Read saved diagnostic history of your deleted ledger records, transfer matching, and rule applications. Date filters apply to deleted records by deletion date.",
 		func(ctx context.Context, userID int64, in debugHistoryInput) (mcpserver.DebugResult, error) {
 			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
