@@ -15,6 +15,7 @@ The research agent maintains `docs/product/MONARCH-BEHAVIOR-MATRIX.md` when the 
 
 ## Financial invariants
 - Transactions, balances, positions, prices and reconciliation adjustments are auditable facts.
+- The ledger determines current and historical balances. A first report may anchor an opening. Later reports reveal differences without changing the ledger. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).
 - Review state, categorization, splitting, visibility, tags and reports must not silently alter account holdings or balances.
 - Import retry, account resync and pending-to-posted updates are idempotent and preserve user overrides.
 - Transfers, credit-card payments, refunds and trade legs do not double-count spending or net worth.

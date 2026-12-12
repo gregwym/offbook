@@ -116,18 +116,22 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	}
 	assertFold(t, txRepo, userID, accountID, usdID(t, g, accountID), "100")
 
-	// A later statement reports a different quantity → an adjustment (never a trade).
+	// A later statement reports a different quantity without altering the ledger.
 	prev, _ = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), false)
-	if e := prev.Positions[0].Effect; prev.Positions[0].AssetStatus != service.AssetExisting || e.Kind != model.KindAdjustment || !e.Adjustment.Equal(decimal.RequireFromString("2.5")) {
+	if e := prev.Positions[0].Effect; prev.Positions[0].AssetStatus != service.AssetExisting || e.Kind != "pending" || !e.Adjustment.Equal(decimal.RequireFromString("2.5")) {
 		t.Errorf("drift preview effect = %+v", e)
 	}
 	if _, err = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), true); err != nil {
 		t.Fatal(err)
 	}
-	assertFold(t, txRepo, userID, accountID, asset.ID, "15")
-	var adj model.Transaction
-	if err := g.Where("account_id = ? AND asset_id = ? AND kind = ?", accountID, asset.ID, model.KindAdjustment).First(&adj).Error; err != nil || adj.CausedByObservationID == nil {
-		t.Errorf("adjustment missing or unlinked: %+v err=%v", adj, err)
+	assertFold(t, txRepo, userID, accountID, asset.ID, "12.5")
+	n = 0
+	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", accountID, model.KindAdjustment).Count(&n).Error; err != nil || n != 0 {
+		t.Fatalf("adjustments = %d err=%v", n, err)
+	}
+	var obs model.AccountBalanceObservation
+	if err := g.Where("account_id = ? AND asset_id = ?", accountID, asset.ID).Last(&obs).Error; err != nil || !obs.ObservedQuantity.Equal(decimal.NewFromInt(15)) {
+		t.Fatalf("latest observation = %+v err=%v", obs, err)
 	}
 }
 

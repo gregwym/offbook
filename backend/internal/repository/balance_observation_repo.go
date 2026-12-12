@@ -2,8 +2,8 @@ package repository
 
 import (
 	"context"
-	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -13,6 +13,7 @@ import (
 // account_balance_observations audit log (ADR-0017). Observations are never
 // mutated or deleted; they record what a sync source reported over time.
 type BalanceObservationRepository interface {
+	LatestDifferences(ctx context.Context, userID int64) ([]BalanceDifference, error)
 	Insert(ctx context.Context, o *model.AccountBalanceObservation) error
 	// ListByAccountAsset returns observations for (account, asset), newest
 	// first. Used for audit/debugging the reconciliation trail.
@@ -32,11 +33,6 @@ type BalanceObservationRepository interface {
 	// reverses the ledger rows, so the balance claim they anchored no longer
 	// holds (#483).
 	DeleteByImportJob(ctx context.Context, userID, jobID int64) error
-	// EarliestAfter returns the as_of of the earliest observation for
-	// (account, asset) on a calendar day (UTC) after `after`'s, or nil when
-	// none exists. A backdated balance must not move the balance such a
-	// later observation already pinned (#669).
-	EarliestAfter(ctx context.Context, userID, accountID, assetID int64, after time.Time) (*time.Time, error)
 }
 
 type balanceObservationRepo struct {
@@ -92,19 +88,23 @@ func (r *balanceObservationRepo) DeleteByImportJob(ctx context.Context, userID, 
 		Delete(&model.AccountBalanceObservation{}).Error
 }
 
-func (r *balanceObservationRepo) EarliestAfter(ctx context.Context, userID, accountID, assetID int64, after time.Time) (*time.Time, error) {
-	var out []time.Time
-	if err := r.db.WithContext(ctx).
-		Model(&model.AccountBalanceObservation{}).
-		Where("user_id = ? AND account_id = ? AND asset_id = ? AND (as_of AT TIME ZONE 'UTC')::date > ?::date",
-			userID, accountID, assetID, after.UTC().Format("2006-01-02")).
-		Order("as_of ASC").
-		Limit(1).
-		Pluck("as_of", &out).Error; err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, nil
-	}
-	return &out[0], nil
+// Compare only the newest report per asset, including every opening and
+// movements through the report's UTC day, just like FoldQuantityThrough.
+type BalanceDifference struct {
+	AccountID, AssetID int64
+	Delta              decimal.Decimal
+}
+
+func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID int64) ([]BalanceDifference, error) {
+	var differences []BalanceDifference
+	err := r.db.WithContext(ctx).Raw(`WITH latest AS (
+ SELECT DISTINCT ON (account_id,asset_id) * FROM account_balance_observations
+ WHERE user_id=? ORDER BY account_id,asset_id,as_of DESC,id DESC
+ )
+ SELECT o.account_id,o.asset_id,o.observed_quantity-COALESCE(SUM(t.amount),0) AS delta
+ FROM latest o LEFT JOIN transactions t ON t.user_id=o.user_id AND t.account_id=o.account_id AND t.asset_id=o.asset_id
+ AND t.deleted_at IS NULL AND (t.kind='opening_balance' OR t.transaction_date <= (o.as_of AT TIME ZONE 'UTC')::date)
+ GROUP BY o.account_id,o.asset_id,o.observed_quantity
+ HAVING o.observed_quantity <> COALESCE(SUM(t.amount),0)`, userID).Scan(&differences).Error
+	return differences, err
 }

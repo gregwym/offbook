@@ -158,7 +158,7 @@ export type ReconcileEffect = {
   current_quantity: string
   // reported − current_quantity; "0" means no ledger row is written.
   adjustment: string
-  kind: 'opening_balance' | 'adjustment' | ''
+  kind: 'opening_balance' | 'pending' | ''
 }
 
 export type PositionPreview = {

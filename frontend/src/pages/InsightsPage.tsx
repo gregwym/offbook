@@ -1283,7 +1283,7 @@ function AccountsBand({ data }: { data: InsightsData }) {
                 {a.needs_attention && (
                   <Link
                     to={`/accounts/${a.id}/reconciliation`}
-                    title="An adjustment on this account needs review — see the reconciliation view."
+                    title="The report differs from the ledger. Review the difference."
                     className="mt-1 inline-flex min-h-10 items-center gap-1 rounded border border-amber-200 bg-amber-50 px-2 text-xs font-medium text-amber-700 hover:bg-amber-100 md:min-h-6"
                   >
                     <AlertTriangle size={12} className="shrink-0" /> needs attention

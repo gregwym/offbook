@@ -279,7 +279,11 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	mu.Unlock()
 	for range 2 {
 		request("POST", syncPath, "", 204)
-		assertLedger("45", 1)
+		assertLedger(expectedCurrent, 0)
+		body := request("GET", fmt.Sprintf("/accounts/%d/reconciliation", account.ID), "", 200).Body.String()
+		if !strings.Contains(body, `"observed_quantity":"45"`) || !strings.Contains(body, `"difference":"-5"`) {
+			t.Fatal("missing difference for transfer")
+		}
 	}
 
 	// Delete account hides the old account, but its ledger and source IDs

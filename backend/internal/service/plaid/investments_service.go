@@ -25,6 +25,38 @@ type HoldingsReconcileResult struct {
 	complete          map[string]completePortfolio
 	assetBySecurity   map[investmentSecurityKey]int64
 	deferred          *holdingsImport
+	reports           []reportedHolding
+}
+
+type reportedHolding struct {
+	key      observedPositionKey
+	quantity decimal.Decimal
+	cost     *decimal.Decimal
+	asOf     time.Time
+}
+
+func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB, userID int64) error {
+	rows := repository.NewTransactionRepository(tx)
+	obs := repository.NewBalanceObservationRepository(tx)
+	positions := repository.NewPositionRepository(tx)
+	for _, p := range r.reports {
+		key := p.key
+		rec, err := service.ReconcilePosition(ctx, rows, obs, userID, key.accountID, key.assetID, p.quantity, p.asOf, "plaid")
+		if err != nil {
+			return fmt.Errorf("plaid: reconcile holding: %w", err)
+		}
+		if rec != nil {
+			r.PositionsAdjusted++
+		}
+		qty, err := rows.FoldQuantity(ctx, userID, key.accountID, key.assetID)
+		if err != nil {
+			return err
+		}
+		if err := positions.Upsert(ctx, &model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: qty, CostBasis: p.cost}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 type completePortfolio struct {
@@ -36,14 +68,14 @@ type completePortfolio struct {
 
 // SyncHoldings reconciles one reported balance per account and resolved asset.
 func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID string) (HoldingsReconcileResult, error) {
-	result, err := s.syncHoldings(ctx, userID, plaidItemID, nil, true)
+	result, err := s.syncHoldings(ctx, userID, plaidItemID, nil, false, true)
 	if err == nil && result.deferred != nil {
 		return HoldingsReconcileResult{}, errRelinkLoading
 	}
 	return result, err
 }
 
-func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, portfoliosNeedingHoldings []string, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
+func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, portfoliosNeedingHoldings []string, withHistory, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return HoldingsReconcileResult{}, ErrNotConfigured
@@ -79,8 +111,20 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	}
 
 	plan := holdingsImport{snapshot, portfoliosNeedingHoldings, time.Now().UTC(), recordStatus}
+	if withHistory {
+		// Resolve asset IDs in the history transaction. Record the quantities
+		// only after its trades, so the initial opening excludes those flows.
+		result.deferred = &plan
+		return result, nil
+	}
+	return s.saveHoldings(ctx, item, plan)
+}
+
+func (s *Service) saveHoldings(ctx context.Context, item *model.PlaidItem, plan holdingsImport) (HoldingsReconcileResult, error) {
+	userID, recordStatus := item.UserID, plan.recordStatus
+	var result HoldingsReconcileResult
 	var reconcileErr error
-	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
 			return err
 		}
@@ -106,6 +150,11 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 			return nil
 		}
 		result, reconcileErr = plan.apply(ctx, tx, item, state)
+		if reconcileErr == nil || errors.Is(reconcileErr, errInvestmentAssetConflict) {
+			if err := result.recordReports(ctx, tx, userID); err != nil {
+				return err
+			}
+		}
 		if errors.Is(reconcileErr, errInvestmentAssetConflict) {
 			return nil
 		}
@@ -173,10 +222,9 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 	}
 	acctRepo := repository.NewAccountRepository(tx)
-	posRepo := repository.NewPositionRepository(tx)
+
 	priceRepo := repository.NewPriceRepository(tx)
-	txRepo := repository.NewTransactionRepository(tx)
-	obsRepo := repository.NewBalanceObservationRepository(tx)
+
 	assets := repository.NewAssetRepository(tx)
 
 	type reportedPrice struct {
@@ -220,7 +268,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			if !conflicting && !h.MissingQuantity {
 				assetBySecurity[securityKey] = ref.AssetID
 				cashAliases[h.PlaidAccountID] = assetID
-				if err := obsRepo.Insert(ctx, &model.AccountBalanceObservation{
+				if err := repository.NewBalanceObservationRepository(tx).Insert(ctx, &model.AccountBalanceObservation{
 					UserID: userID, AccountID: ref.ID, AssetID: assetID,
 					ObservedQuantity: h.Quantity, AsOf: asOf, Source: "plaid",
 				}); err != nil {
@@ -283,26 +331,11 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		if reported.unconfirmed || (reported.needsPortfolioTotal && !portfolioConfirmed) {
 			continue
 		}
-		existing, err := findLivePosition(ctx, tx, userID, key.accountID, key.assetID)
-		if err != nil {
-			return result, err
-		}
-		rec, err := service.ReconcilePlaidInvestmentPosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, reported.quantity, asOf)
-		if err != nil {
-			return result, fmt.Errorf("plaid: reconcile holding (acct=%d asset=%d): %w", key.accountID, key.assetID, err)
-		}
-		if rec != nil {
-			result.PositionsAdjusted++
-		}
-		position := &model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: reported.quantity}
+		p := reportedHolding{key: key, quantity: reported.quantity, asOf: asOf}
 		if !reported.incompleteCostBasis {
-			position.CostBasis = &reported.costBasis
-		} else if existing != nil {
-			position.CostBasis = existing.CostBasis
+			p.cost = &reported.costBasis
 		}
-		if err := posRepo.Upsert(ctx, position); err != nil {
-			return result, fmt.Errorf("upsert position: %w", err)
-		}
+		result.reports = append(result.reports, p)
 		for _, quote := range reported.prices {
 			market := quoteKey{key.assetID, quote.currency}
 			if previous, found := prices[market]; found && !previous.Equal(quote.amount) {

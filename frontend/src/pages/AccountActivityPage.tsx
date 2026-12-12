@@ -88,7 +88,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       <section aria-label={`Account ${account.name}`}>
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1">
           <PageTitle key={view.kind} title={account.name} />
-          {view.kind === 'transactions' && !account.holdings_pending && (
+          {view.kind !== 'holdings' && !account.holdings_pending && (
             <div className="flex flex-wrap items-center gap-1.5 text-sm text-gray-600">
               <span>Balance</span>
               <div aria-label="Account balance" className="font-semibold text-gray-900">
@@ -101,12 +101,27 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-gray-200 text-sm">
           <NavLink end to={transactionsPath} className={viewLink}>Transactions</NavLink>
           {isBrokerage(account) && <NavLink to={accountHoldingsHref(account.id)} className={viewLink}>Holdings</NavLink>}
-          <NavLink to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</NavLink>
+          {view.kind === 'reconciliation' && (
+            <NavLink to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</NavLink>
+          )}
         </nav>
+        {view.kind !== 'reconciliation' && (
+          <Link to={`${transactionsPath}/reconciliation`} className={`mb-3 flex min-h-10 flex-wrap items-center gap-x-2 rounded-md px-3 py-2 text-sm ${account.needs_attention ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-600'}`}>
+            {account.last_observed_balance != null && (
+              <span className="wrap-anywhere">{isBrokerage(account) ? 'Reported cash' : 'Reported'} {account.last_observed_balance} {account.currency}</span>
+            )}
+            {account.balance_unconfirmed && <span>Missing report · unverified</span>}
+            <span className="font-medium underline">{account.needs_attention
+              ? 'Review differences'
+              : account.last_observed_at && !account.balance_unconfirmed
+                ? `Matched · ${account.last_observed_at.slice(0, 10)}`
+                : 'Reconciliation history'}</span>
+          </Link>
+        )}
       </section>
       {view.kind === 'transactions' && <TransactionsPage scope={{ account, refreshAccount }} />}
       {view.kind === 'holdings' && <AccountHoldings account={account} />}
-      {view.kind === 'reconciliation' && <ReconciliationPage accountId={accountId} />}
+      {view.kind === 'reconciliation' && <ReconciliationPage key={account.id} account={account} refreshAccount={refreshAccount} />}
     </>
   )
 }

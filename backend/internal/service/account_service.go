@@ -354,7 +354,7 @@ func (s *AccountService) ListResponse(ctx context.Context, userID int64, f repos
 }
 
 // fillReconciliation sets each response's NeedsAttention (and the #697
-// reason fields) from the #370 unacknowledged-adjustment flag, computed once
+// reason fields) from pending differences, computed once
 // per request across every account rather than per-account. A nil
 // reconcileSvc (no wiring, or a unit test) leaves every response at the zero
 // value (false / 0 / nil).
@@ -481,7 +481,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 	}
 	details := make([]AccountPosition, 0, len(positions))
 	for i, p := range positions {
-		if p.Quantity.IsZero() || p.BalanceUnconfirmed {
+		if p.Quantity.IsZero() {
 			continue
 		}
 		a, err := s.assetRepo.GetByID(ctx, p.AssetID)
@@ -505,6 +505,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 
 func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, positionCount int, val valuation.SetValuation, assets map[int64]*model.Asset) error {
 	r.Balance = val.Value
+	r.Unconfirmed = val.HasUnconfirmedBalance
 	r.HoldingsPending = positionCount == 0 && model.IsPortfolioAccountType(r.AccountType) &&
 		r.LastSyncStatus != nil && *r.LastSyncStatus != "ok"
 	r.BalanceComplete = val.Complete() && !r.HoldingsPending

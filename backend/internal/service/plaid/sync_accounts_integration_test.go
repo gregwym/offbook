@@ -429,7 +429,11 @@ func TestService_SyncAccounts_LiabilitySignConvention(t *testing.T) {
 	if err := g.Where("account_id = ? AND asset_id = ?", acct.ID, acct.PrimaryQuoteAssetID).First(&pos2).Error; err != nil {
 		t.Fatalf("load cash position #2: %v", err)
 	}
-	if !pos2.Quantity.Equal(decimal.NewFromFloat(-300.00)) {
-		t.Errorf("position.quantity after paydown = %s, want -300", pos2.Quantity.String())
+	reports, err := repository.NewBalanceObservationRepository(g).ListByAccountAsset(t.Context(), userID, acct.ID, acct.PrimaryQuoteAssetID)
+	if err != nil || len(reports) != 2 || !reports[0].ObservedQuantity.Equal(decimal.NewFromInt(-300)) {
+		t.Fatalf("reported paydown: %+v %v", reports, err)
+	}
+	if !pos2.Quantity.Equal(decimal.NewFromInt(-500)) {
+		t.Errorf("position.quantity before paydown transaction = %s, want -500", pos2.Quantity.String())
 	}
 }

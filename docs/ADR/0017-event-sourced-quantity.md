@@ -2,6 +2,8 @@
 
 **Status:** Accepted (amends [ADR-0013](0013-position-based-account-model.md))
 
+[ADR-0023](0023-confirm-reconciliation-differences.md) replaces only the automatic adjustment policy and how unresolved differences are surfaced. The ledger, first opening, observation log and flow exclusions remain in force. The original decision and its UI addendum below are historical.
+
 **Context date:** 2026-05-31
 
 ## Context

@@ -425,18 +425,18 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	check(db.Model(&item).Update("created_at", time.Date(2025, 2, 28, 12, 0, 0, 0, time.UTC)).Error)
 	setPhase("partial")
 	post(path+"/sync", "", 204)
-	positions("100", "10")
+	positions("105", "10")
 	if count("plaid_transaction_id = ?", cashDividend["investment_transaction_id"]) != 1 {
 		t.Fatal("recent history did not import")
 	}
-	t.Log("first successful response contains only the dividend; balances stay pinned")
+	t.Log("first successful response contains only the dividend; ledger includes the late dividend")
 
 	setPhase("missing page")
 	post(path+"/sync", "", 502)
 	if count("kind = ?", model.KindTradeLeg) != 0 {
 		t.Fatal("a failed pagination batch wrote trade legs")
 	}
-	positions("100", "10")
+	positions("105", "10")
 
 	client, err := plaid.NewSDKClient(plaid.Config{ClientID: cfg.PlaidClientID, Secret: cfg.PlaidSecret, Env: cfg.PlaidEnv})
 	check(err)
@@ -458,7 +458,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		!slices.Equal(p[0].Options.IDs, []string{portfolioID}) || !slices.Equal(p[1].Options.IDs, []string{portfolioID}) {
 		t.Fatalf("wrong historical window, offsets or selected accounts: %+v", p)
 	}
-	positions("100", "10")
+	positions("65", "14")
 	index := fmt.Sprintf("/transactions?account_id=%d", account.ID)
 	listed := request(http.MethodGet, index, "", 200).Body.String()
 	for _, label := range []string{"historic purchase", "cash dividend", "security sale", "cash interest", "actual fee"} {
@@ -501,30 +501,26 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if spending := request(http.MethodGet, index+"&spending=true", "", 200).Body.String(); strings.Contains(spending, "historic purchase") || strings.Contains(spending, "security sale") {
 		t.Fatal("a trade appeared in ordinary spending")
 	}
-	if count("account_id = ? AND kind = ? AND amount IN ?", account.ID, model.KindOpeningBalance, []int{135, 6}) != 2 {
-		t.Fatal("cash and share opening balances did not absorb the historical deltas")
+	if count("account_id = ? AND kind = ? AND amount IN ?", account.ID, model.KindOpeningBalance, []int{100, 10}) != 2 {
+		t.Fatal("cash and share opening balances were rewritten after history arrived")
 	}
 	var midHistory []struct {
 		Symbol   string
 		Quantity decimal.Decimal
 	}
 	check(db.Raw(`SELECT a.symbol, SUM(t.amount) AS quantity FROM transactions t JOIN assets a ON a.id=t.asset_id
-		WHERE t.user_id=? AND t.account_id=? AND t.deleted_at IS NULL AND t.transaction_date <= '2023-03-01'
+		WHERE t.user_id=? AND t.account_id=? AND t.deleted_at IS NULL AND (t.transaction_date <= '2023-03-01' OR t.kind='opening_balance')
 		GROUP BY a.symbol ORDER BY a.symbol`, user.ID, account.ID).Scan(&midHistory).Error)
-	if len(midHistory) != 2 || midHistory[0].Symbol != "SIMINV" || midHistory[0].Quantity.String() != "10" ||
-		midHistory[1].Symbol != "USD" || midHistory[1].Quantity.String() != "95" {
+	if len(midHistory) != 2 || midHistory[0].Symbol != "SIMINV" || midHistory[0].Quantity.String() != "14" ||
+		midHistory[1].Symbol != "USD" || midHistory[1].Quantity.String() != "60" {
 		t.Fatalf("historical holdings after the buy: %+v", midHistory)
 	}
 	reconciliation := request(http.MethodGet, fmt.Sprintf("/accounts/%d/reconciliation", account.ID), "", 200).Body.String()
-	for _, checkpoint := range []string{
-		`"observed_quantity":"100","prior_fold":"-35","delta":"135"`,
-		`"observed_quantity":"10","prior_fold":"4","delta":"6"`,
-	} {
-		if !strings.Contains(reconciliation, checkpoint) {
-			t.Fatalf("wrong comparison on the broker's observation date: %s", reconciliation)
+	for _, delta := range []string{`"difference":"35"`, `"difference":"-4"`} {
+		if !strings.Contains(reconciliation, delta) {
+			t.Fatalf("missing difference %s", delta)
 		}
 	}
-	t.Log("scheduled full history: 2 pages, only selected brokerage, 731-day boundary, opening USD 135 / 6 shares, historical USD 95 / 10 shares, present USD 100 / 10 shares")
 
 	adjustments := count("account_id = ? AND kind = ?", account.ID, model.KindAdjustment)
 	duplicate := post(path+"/sync-investment-transactions", "", 200).Body.String()
@@ -653,17 +649,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		preview.Data.Changes[0].After.Amount.String() != "-55" || preview.Data.Changes[0].After.Date != day(12) {
 		t.Fatalf("card preview did not give the stored and corrected entries: %+v", preview.Data)
 	}
-	t.Run("preview moves the card opening to the corrected date", func(t *testing.T) {
-		if !slices.ContainsFunc(preview.Data.Changes, func(row plaid.SourcePreviewEntry) bool {
-			return row.Before != nil && row.After != nil && row.Before.Kind == model.KindOpeningBalance &&
-				row.Before.Date == day(5) && row.Before.Amount.String() == "-50" &&
-				row.After.Date == day(12) && row.After.Amount.String() == "-40"
-		}) || !slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
-			return row.Date == day(12) && row.Before == nil && row.After != nil && row.After.String() == "-95"
-		}) || slices.ContainsFunc(preview.Data.Changes, func(row plaid.SourcePreviewEntry) bool {
-			return row.Before != nil && row.Before.Kind == model.KindAdjustment
+	t.Run("preview changes only the source transaction", func(t *testing.T) {
+		if len(preview.Data.Changes) != 1 || !slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
+			return row.Date == day(5) && row.Before != nil && row.Before.String() == "-95" && row.After != nil && row.After.String() == "-105"
 		}) {
-			t.Fatalf("preview did not move the opening, preserve the later adjustment and value the corrected date: %+v", preview.Data)
+			t.Fatalf("preview should preserve the opening and expose the change: %+v", preview.Data)
 		}
 	})
 	getPreview(previewURL(portfolioSources, day(3), day(3)))
@@ -673,10 +663,10 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		len(preview.Data.Changes) < 2 || preview.Data.Changes[0].Before != nil || preview.Data.Changes[0].After.Amount.String() != "2" ||
 		preview.Data.Changes[1].Before != nil || preview.Data.Changes[1].After.Amount.String() != "-20" ||
 		!slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
-			return row.Symbol == "SIMINV" && row.Difference.String() == "0" &&
-				row.Before != nil && row.After != nil && row.After.String() == "10"
+			return row.Symbol == "SIMINV" && row.Difference.String() == "2" &&
+				row.Before != nil && row.Before.String() == "14" && row.After != nil && row.After.String() == "16"
 		}) {
-		t.Fatalf("portfolio preview did not give both legs and an anchored final balance: %+v", preview.Data)
+		t.Fatalf("portfolio preview did not give both legs and the actual ledger change: %+v", preview.Data)
 	}
 	if snapshot() != beforePreview || requestCount() != beforeRequests {
 		t.Fatal("preview mutated the ledger, its source, observations, positions or cursor, or called Plaid")
@@ -710,14 +700,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	setPhase("repeat original")
 	post(path+"/sync", "", 204)
 	t.Run("retransmitted original does not undo the card correction", func(t *testing.T) {
-		var opening, entry, adjustment model.Transaction
+		var opening, entry model.Transaction
 		check(db.Where("user_id = ? AND account_id = ? AND kind = ?", user.ID, card.ID, model.KindOpeningBalance).First(&opening).Error)
-		check(db.Where("user_id = ? AND account_id = ? AND kind = ?", user.ID, card.ID, model.KindAdjustment).First(&adjustment).Error)
 		check(db.First(&entry, *cardList.Data[1].TransactionID).Error)
-		if opening.TransactionDate.Format(time.DateOnly) != day(12) || entry.TransactionDate.Format(time.DateOnly) != day(12) ||
-			opening.Amount.Add(entry.Amount).String() != "-95" || adjustment.Amount.String() != "-4" {
-			t.Fatalf("the real sync disagrees with the preview: opening=%s on %s, entry=%s on %s, adjustment=%s",
-				opening.Amount, opening.TransactionDate, entry.Amount, entry.TransactionDate, adjustment.Amount)
+		if opening.TransactionDate.Format(time.DateOnly) != day(5) || opening.Amount.String() != "-50" || entry.TransactionDate.Format(time.DateOnly) != day(12) || entry.Amount.String() != "-55" || count("account_id=? AND kind=?", card.ID, model.KindAdjustment) != 0 {
+			t.Fatalf("ledger changed outside the correction: opening=%+v entry=%+v", opening, entry)
 		}
 		get(cardSources, &cardList)
 		if cardList.Total != 2 || !cardList.Data[0].LastSeenAt.After(cardList.Data[1].LastSeenAt) {
@@ -793,13 +780,13 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
 		t.Fatal("the later cancellation did not remove both legs or a retry resurrected them")
 	}
-	positions("100", "10")
+	positions("105", "10")
 	setPhase("no cash snapshot")
 	post(path+"/sync", "", 204)
-	positions("100", "10")
+	positions("105", "10")
 	setPhase("missing portfolio snapshot")
 	post(path+"/sync", "", 502)
-	positions("100", "10")
+	positions("105", "10")
 	t.Log("late cancellation removed both legs and survived retry; missing cash or holdings preserved the last real balances")
 
 	setPhase("closed position, partial snapshot")
@@ -813,7 +800,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	setPhase("complete snapshot, empty history")
 	post(path+"/sync", "", 204)
-	positions("100", "10")
+	positions("115", "10")
 	type positionAndLedger struct {
 		Quantity decimal.Decimal
 		Ledger   decimal.Decimal
@@ -848,11 +835,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	var empty model.Account
 	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, emptyPortfolioID).First(&empty).Error)
 	emptyCash := readLedger(empty.ID, "USD")
-	if !emptyCash.Quantity.IsZero() || !emptyCash.Ledger.IsZero() || !emptyCash.Opening.Equal(decimal.NewFromInt(100)) ||
+	if emptyCash.Quantity.String() != "-100" || emptyCash.Ledger.String() != "-100" || !emptyCash.Opening.IsZero() ||
 		count("account_id = ? AND plaid_transaction_id = ?", empty.ID, withdrawal["investment_transaction_id"]) != 1 {
-		t.Errorf("an explicitly empty portfolio should show 100 USD opening and zero current cash: %+v", emptyCash)
-	} else {
-		t.Log("explicitly empty portfolio: 100 USD opening, one 100 USD withdrawal, zero current cash")
+		t.Errorf("missing cash must not imply a zero report: %+v", emptyCash)
 	}
 
 	setPhase("exchange incomplete")
@@ -872,8 +857,8 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Errorf("exchange balance=%s with %d holdings, complete=%t, want balance=%s with %d holdings, complete=%t",
 				detail.Data.Balance, len(*detail.Data.Positions), detail.Data.BalanceComplete, total, holdings, complete)
 		}
-		if len(detail.Data.UnpricedAssets) != 0 {
-			t.Errorf("unconfirmed positions should not be reported as missing prices: %+v", detail.Data.UnpricedAssets)
+		if holdings == 9 && (len(detail.Data.UnpricedAssets) != 1 || detail.Data.UnpricedAssets[0].Symbol != "SIMFORMERCOIN") || holdings != 9 && len(detail.Data.UnpricedAssets) != 0 {
+			t.Errorf("missing quotes: %+v", detail.Data.UnpricedAssets)
 		}
 		var list struct{ Data []service.AccountResponse }
 		check(json.Unmarshal(request(http.MethodGet, "/accounts", "", 200).Body.Bytes(), &list))
@@ -883,12 +868,12 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		}
 		var dashboard struct{ Data service.DashboardSummary }
 		check(json.Unmarshal(request(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &dashboard))
-		// In addition to the exchange, the account list contains a $300
-		// brokerage, an empty portfolio, and $95 owed on the linked card.
-		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(205)).String()
-		if dashboard.Data.NetWorth != wantNetWorth || dashboard.Data.NetWorthComplete != complete {
+		// Ledger includes the $315 brokerage, $100 withdrawal without a
+		// cash report, and $105 owed on the linked card.
+		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(110)).String()
+		if dashboard.Data.NetWorth != wantNetWorth || dashboard.Data.NetWorthComplete {
 			t.Errorf("net worth=%s complete=%t, want %s complete=%t",
-				dashboard.Data.NetWorth, dashboard.Data.NetWorthComplete, wantNetWorth, complete)
+				dashboard.Data.NetWorth, dashboard.Data.NetWorthComplete, wantNetWorth, false)
 		}
 		for symbol, want := range map[string]string{"USD": cash, "SIMFORMERCOIN": closed} {
 			row := readLedger(exchange.ID, symbol)
@@ -897,27 +882,29 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 		}
 	}
-	checkExchangeBalance("280", "-290", "-1", 7, false)
+	checkExchangeBalance("-10", "-290", "-1", 9, false)
 	for _, phase := range []string{"exchange cash available", "exchange margin loan", "exchange unknown total", "exchange different balance currency"} {
 		setPhase(phase)
 		post(path+"/sync", "", 204)
-		checkExchangeBalance("280", "-290", "-1", 7, false)
+		checkExchangeBalance("-10", "-290", "-1", 9, false)
 	}
 	t.Log("incomplete exchange: 280 USD confirmed subtotal, both historical balances retained in the ledger")
 	setPhase("exchange complete")
 	post(path+"/sync", "", 204)
-	checkExchangeBalance("280", "0", "0", 7, true)
-	t.Log("complete exchange: 280 USD confirmed total, missing cash and former holding reconciled, historical trades still present")
-	reconciliation = request(http.MethodGet, exchangeDetail+"/reconciliation", "", 200).Body.String()
-	if !strings.Contains(reconciliation, `"observed_quantity":"0","prior_fold":"-290","delta":"290"`) {
-		t.Errorf("cash anchor was not exposed in account reconciliation: %s", reconciliation)
+	checkExchangeBalance("-10", "-290", "0", 8, false)
+	var exchangeReports struct{ Data service.ReconciliationReport }
+	check(json.Unmarshal(request(http.MethodGet, exchangeDetail+"/reconciliation", "", 200).Body.Bytes(), &exchangeReports))
+	for _, cp := range exchangeReports.Data.Checkpoints {
+		if cp.AssetID == exchange.PrimaryQuoteAssetID {
+			t.Fatal("absent cash treated as reported zero")
+		}
 	}
 	countExchangeHistory := func() int64 {
 		return count("account_id = ? AND source = 'plaid' AND plaid_transaction_id IS NOT NULL", exchange.ID)
 	}
 	anchors := count("account_id = ? AND source = 'system'", exchange.ID)
 	post(path+"/sync", "", 204)
-	checkExchangeBalance("280", "0", "0", 7, true)
+	checkExchangeBalance("-10", "-290", "0", 8, false)
 	if countExchangeHistory() != 4 || count("account_id = ? AND source = 'system'", exchange.ID) != anchors {
 		t.Error("replay changed the original activity or added another reconciliation entry")
 	}
@@ -944,14 +931,14 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if len(requests()) == 0 {
 		t.Fatal("the original mixed item did not reuse its existing investment authorization")
 	}
-	positions("100", "10")
+	positions("115", "10")
 	setPhase("brokerage only")
 	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
 	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
 	if run.Synced != 1 || run.Failed != 0 || len(requests()) == 0 {
 		t.Fatalf("scheduled sync did not reuse the existing grant: %+v", run)
 	}
-	positions("100", "10")
+	positions("115", "10")
 	setPhase("no grant")
 	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
 	if run.Skipped != 1 || run.Failed != 0 || len(requests()) != 0 {
@@ -973,15 +960,16 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			Data service.AccountResponse
 		}
 		check(json.Unmarshal(request(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &detail))
-		if !detail.Data.Balance.Equal(decimal.NewFromInt(380)) || detail.Data.Positions == nil {
+		if !detail.Data.Balance.Equal(decimal.NewFromInt(395)) || detail.Data.Positions == nil {
 			t.Fatalf("account balance after %s: %s", phase, detail.Data.Balance)
 		}
+		wantCoin := map[string]string{"coin legacy": "6", "coin corrected": "7", "coin late trade": "8"}[phase]
 		var oldCount, newCount int
 		for _, position := range *detail.Data.Positions {
 			switch position.Symbol {
 			case legacyCoinSymbol:
 				oldCount++
-				if position.AssetID != legacyCoin.ID || position.Kind != kind || position.Quantity.String() != "5" || position.Value == nil || position.Value.String() != "50" {
+				if position.AssetID != legacyCoin.ID || position.Kind != kind || position.Quantity.String() != wantCoin || position.Value == nil || position.Value.String() != wantCoin+"0" {
 					t.Fatalf("legacy holding after %s: %+v", phase, position)
 				}
 			case freshCoinSymbol:
@@ -1025,7 +1013,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	post(path+"/sync", "", 204)
 	post(path+"/sync", "", 204)
 	positionsFor(model.AssetKindCrypto, "coin corrected")
-	t.Log("a referenced crypto asset blocked correction; after the collision cleared, the original ID, USD 380 account value, and new crypto holding were preserved on replay")
+	t.Log("a referenced crypto asset blocked correction; after the collision cleared, the original ID, USD 395 account value, and new crypto holding were preserved on replay")
 
 	for _, phase := range []string{"coin missing holding", "coin holding restored"} {
 		setPhase(phase)
@@ -1037,7 +1025,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if fiatCoins != 0 {
 		t.Fatal("a late trade recreated the legacy cash asset")
 	}
-	t.Log("a stale cash label during a partial snapshot used the original asset ID; restoring the holding and replaying the trade kept one position and USD 380")
+	t.Log("a stale cash label during a partial snapshot used the original asset ID; restoring the holding and replaying the trade kept one position and USD 395")
 
 	duplicateFiat := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindFiat, Precision: 8}
 	check(db.Create(&duplicateFiat).Error)

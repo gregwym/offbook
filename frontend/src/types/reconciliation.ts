@@ -9,8 +9,12 @@ export type ReconciliationCheckpoint = {
   observed_quantity: string
   prior_fold: string
   delta: string
-  // transaction_id/kind are absent when delta is "0" — the observation
-  // matched the ledger fold and no reconciling row was written.
+  ledger?: string
+  difference?: string
+  current?: string
+  after?: string
+  latest?: boolean
+  can_confirm?: boolean
   transaction_id?: number | null
   kind?: string
   acknowledged: boolean
@@ -21,6 +25,18 @@ export type ReconciliationCheckpoint = {
 
 export type ReconciliationReport = {
   account_id: number
+  related?: Record<number, RelatedEntry[]>
   checkpoints: ReconciliationCheckpoint[]
   needs_attention: boolean
+}
+
+export type RelatedEntry = {
+  id: number
+  date: string
+  amount: string
+  description?: string
+  source: string
+  pending?: boolean
+  late?: boolean
+  possible_duplicate?: boolean
 }

@@ -72,13 +72,13 @@ func TestUndoImport_RestoresPreImportBalance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	if res.AdjustmentsWritten != 1 || !fold().Equal(decimal.NewFromInt(900)) || !posQty().Equal(decimal.NewFromInt(900)) {
-		t.Fatalf("after import adj=%d fold=%s pos=%s, want 1/900/900", res.AdjustmentsWritten, fold(), posQty())
+	if res.AdjustmentsWritten != 0 || !fold().Equal(decimal.NewFromInt(850)) || !posQty().Equal(decimal.NewFromInt(850)) {
+		t.Fatalf("after import adj=%d fold=%s pos=%s, want 0/850/850", res.AdjustmentsWritten, fold(), posQty())
 	}
 	var tagged int64
 	g.Model(&model.Transaction{}).Where("import_job_id = ?", *res.JobID).Count(&tagged)
-	if tagged != 3 { // two flow rows + the adjustment
-		t.Errorf("rows tagged with job = %d, want 3 (set at insert, incl. adjustment)", tagged)
+	if tagged != 2 { // only the two flows
+		t.Errorf("rows tagged with job = %d, want 2 (flows only)", tagged)
 	}
 
 	if _, err := svc.UndoImport(ctx, userID, accountID, *res.JobID); err != nil {
@@ -98,8 +98,8 @@ func TestUndoImport_RestoresPreImportBalance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("re-import: %v", err)
 	}
-	if res2.InsertedCount != 2 || !fold().Equal(decimal.NewFromInt(900)) {
-		t.Errorf("re-import inserted=%d fold=%s, want 2/900", res2.InsertedCount, fold())
+	if res2.InsertedCount != 2 || !fold().Equal(decimal.NewFromInt(850)) {
+		t.Errorf("re-import inserted=%d fold=%s, want 2/850", res2.InsertedCount, fold())
 	}
 }
 

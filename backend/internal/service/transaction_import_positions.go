@@ -29,7 +29,7 @@ const (
 	AssetNew      AssetStatus = "new"
 )
 
-// ReconcileEffect is the ledger row a commit would write for a reported value.
+// ReconcileEffect previews an initial opening or a difference to investigate.
 type ReconcileEffect struct {
 	// CurrentQuantity is the ledger fold the reported value is compared with
 	// (for the cash asset it already includes this statement's new rows).
@@ -37,7 +37,7 @@ type ReconcileEffect struct {
 	// Adjustment is reported − CurrentQuantity; zero means no row is written.
 	Adjustment decimal.Decimal `json:"adjustment"`
 	// Kind is "opening_balance" (first reconciling row for the asset),
-	// "adjustment", or "" when Adjustment is zero.
+	// "pending" (no ledger write), or "" when Adjustment is zero.
 	Kind string `json:"kind"`
 }
 
@@ -102,11 +102,11 @@ func (s *TransactionService) effectFor(ctx context.Context, userID, accountID, a
 	if e.Adjustment.IsZero() {
 		return e, nil
 	}
-	has, err := s.repo.HasReconcilingTxn(ctx, userID, accountID, assetID)
+	has, err := s.repo.HasBalanceHistory(ctx, userID, accountID, assetID)
 	if err != nil {
 		return e, err
 	}
-	e.Kind = model.KindAdjustment
+	e.Kind = "pending"
 	if !has {
 		e.Kind = model.KindOpeningBalance
 	}
@@ -151,7 +151,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 			pv.AssetStatus = AssetNew
 			if asset != nil {
 				pv.AssetStatus, assetID = AssetExisting, asset.ID
-				if fold, _, err = reconcileFold(ctx, s.repo, userID, account.ID, assetID, p.AsOf); err != nil {
+				if fold, err = s.repo.FoldQuantityThrough(ctx, userID, account.ID, assetID, p.AsOf); err != nil {
 					return fmt.Errorf("fold %s: %w", p.Symbol, err)
 				}
 			}
@@ -181,7 +181,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		// when owed, positive when a card or loan is in credit) — the extractor
 		// contract — so it is the position quantity as-is (#670).
 		reported := *ext.ClosingBalance
-		fold, _, err := reconcileFold(ctx, s.repo, userID, account.ID, cash.ID, *ext.ClosingBalanceAt)
+		fold, err := s.repo.FoldQuantityThrough(ctx, userID, account.ID, cash.ID, *ext.ClosingBalanceAt)
 		if err != nil {
 			return err
 		}
@@ -238,24 +238,12 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	if len(targets) == 0 {
 		return nil
 	}
-	// The statement's new flows are already in the cash ledger. A backdated
-	// reconcile must not let them move a balance a later anchor pinned (#680).
-	var inserted []insertedRow
-	for _, r := range res.Rows {
-		if r.Status == ImportNew {
-			inserted = append(inserted, insertedRow{date: r.Date, amount: r.Amount})
-		}
-	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txRepo := repository.NewTransactionRepository(tx)
 		obsRepo := repository.NewBalanceObservationRepository(tx)
 		posRepo := repository.NewPositionRepository(tx)
 		for _, t := range targets {
-			var rows []insertedRow
-			if t.assetID == account.PrimaryQuoteAssetID {
-				rows = inserted
-			}
-			rec, err := reconcilePositionForJob(ctx, txRepo, obsRepo, userID, account.ID, t.assetID, t.quantity, t.asOf, "statement", jobID, rows, false)
+			rec, err := reconcilePositionForJob(ctx, txRepo, obsRepo, userID, account.ID, t.assetID, t.quantity, t.asOf, "statement", jobID)
 			if err != nil {
 				return err
 			}

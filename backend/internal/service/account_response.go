@@ -58,22 +58,11 @@ type AccountResponse struct {
 	// balance); nil for a holding-quantity observation or no observation.
 	LastObservedBalance *decimal.Decimal `json:"last_observed_balance"`
 
-	// NeedsAttention is true when the account holds at least one
-	// unacknowledged adjustment transaction whose delta is large relative to
-	// the ledger fold immediately before it (#370) — surfaced on Accounts/
-	// Insights until the user reviews it via the reconciliation view. False
-	// (never nil) when no reconciliation wiring is present, matching
-	// BalanceComplete's "no wiring means don't claim a signal we can't back"
-	// contract inverted for a boolean flag: default to "nothing to flag".
+	// Unconfirmed is independent of missing prices. A missing report is not zero.
+	Unconfirmed    bool `json:"balance_unconfirmed,omitempty"`
 	NeedsAttention bool `json:"needs_attention"`
-
-	// AttentionCount is how many unacknowledged above-threshold adjustments
-	// raised NeedsAttention (0 when it is false) — #697.
-	AttentionCount int `json:"attention_count"`
-	// AttentionAmount is the magnitude of the single flagged adjustment, in
-	// the account's currency, so the Accounts list can say "Unexplained
-	// adjustment of 20.00 USD". Nil when nothing is flagged, when several
-	// adjustments are, or when the adjustment is in a holding's units.
+	AttentionCount int  `json:"attention_count"`
+	// Only a single difference in the account currency has an amount.
 	AttentionAmount *decimal.Decimal `json:"attention_amount"`
 }
 

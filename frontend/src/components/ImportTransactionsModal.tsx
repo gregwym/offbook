@@ -639,14 +639,12 @@ function PreviewSummary({ result, currency }: { result: ImportResult; currency?:
   )
 }
 
-// describeEffect turns a reconcile effect into plain language: what the commit
-// will write to the account ledger (never a trade — adjustments are suspense
-// entries to explain, ADR-0017).
+// Only a first difference can be posted as an opening during import.
 // money=true renders the adjustment as an amount in the account currency (the
 // closing balance); otherwise it is a share/unit quantity delta (a position).
 function describeEffect(effect: ReconcileEffect, money?: { currency?: string }): ReactNode {
   if (Number(effect.adjustment) === 0) return 'Already matches your ledger — nothing to write'
-  const label = effect.kind === 'opening_balance' ? 'Opening balance' : 'Adjustment'
+  const label = effect.kind === 'opening_balance' ? 'Opening balance' : 'Difference for review (no entry)'
   if (money) {
     return (
       <>
@@ -663,7 +661,7 @@ function effectCell(p: NonNullable<ImportResult['positions']>[number]) {
 }
 
 // StatementHoldings previews the brokerage positions and closing balance the
-// statement reported, with the reconciling rows commit would write (#375).
+// statement reported, with the opening or difference for review (#375).
 function StatementHoldings({ result, currency }: { result: ImportResult; currency?: string }) {
   const positions = result.positions ?? []
   const balance = result.closing_balance

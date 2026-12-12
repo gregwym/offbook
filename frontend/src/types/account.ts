@@ -59,15 +59,9 @@ export type Account = {
   // last_observed_balance is the figure that observation reported, signed
   // like balance (#673). Null unless it was a cash-balance observation.
   last_observed_balance?: string | null
-  // needs_attention is true when the account holds at least one
-  // unacknowledged adjustment transaction whose delta is large relative to
-  // the ledger fold immediately before it (#370). Review it on the
-  // account's /accounts/:id/reconciliation view.
+  balance_unconfirmed?: boolean
   needs_attention: boolean
-  // #697: why. attention_count is how many unacknowledged adjustments are
-  // flagged; attention_amount is the single flagged adjustment's magnitude
-  // in the account's currency (decimal string) — null when several are
-  // flagged or the adjustment is in a holding's units.
+  // Latest differences, counted by asset.
   attention_count?: number
   attention_amount?: string | null
 }

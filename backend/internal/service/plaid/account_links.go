@@ -160,7 +160,7 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 				a.PlaidPersistentID = strPtr(row.PersistentID)
 			}
 			a.PlaidAccountID, a.PlaidItemID = strPtr(row.PlaidAccountID), strPtr(item.PlaidItemID)
-			if err := saveDiscoveredAccount(ctx, tx, a, row.Balances.Current.Decimal, b.deferCash); err != nil {
+			if err := saveDiscoveredAccount(ctx, tx, a); err != nil {
 				return err
 			}
 			link := byExternal[row.PlaidAccountID]
