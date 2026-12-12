@@ -1375,6 +1375,13 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
 			return err
 		}
+		if result.Failed == 0 {
+			recovered, err := s.recoverQueuedBankHistory(ctx, tx, currentItem, userRules)
+			if err != nil {
+				return err
+			}
+			result.Inserted += recovered
+		}
 
 		// Cursor advance — final write inside the same transaction. Always
 		// happens, even when result.Failed > 0: the whole point of the DLQ
