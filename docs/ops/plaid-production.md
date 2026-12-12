@@ -111,20 +111,10 @@ For local development use `PLAID_ENV=sandbox` and [isolated credentials](../../A
 
 ### Historical investment correction (#805)
 
-The temporary owner-session repair only accepts the pre-authorized ledger and
-archived originals. It never polls the institution. Save the private preview
-before applying it. Compare the original units, single cash opening, report
-references, closing quantities and equal-price month ends. Stop on any drift.
+The one-time repair route was removed in 0.27.3. Archived sources remain
+read-only. Normal imports and [owner-confirmed reconciliation](../ADR/0023-confirm-reconciliation-differences.md)
+are unchanged. A derived opening gives no proof of a deposit.
 
-Transactions shows the Reconciliation default on legacy system openings and
-adjustments with an empty category. The repair uses that display value only
-to match the approval. It requires the stored category to stay empty, even
-when an explicit choice would look identical. It never writes a category.
-After an update, use a fresh preview with all current reports.
-
-A failed transaction rolls back. After commit the preview holds the previous
-units, dates, position rows and affected report IDs for recovery. Rolling back
-the image alone cannot undo the entries. Remove the repair route after verification.
-
-This exception leaves [owner-confirmed reconciliation](../ADR/0023-confirm-reconciliation-differences.md)
-and normal import rules unchanged. A derived opening gives no proof of a deposit.
+Rolling back to 0.27.1 or 0.27.2 restores the route without undoing committed
+entries. Do not replay the correction. Coordinate any recovery separately
+using the private pre-change record.
