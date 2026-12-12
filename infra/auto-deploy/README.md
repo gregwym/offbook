@@ -1,7 +1,6 @@
-# Pull-based auto-deploy
+# Optional source deployment timer
 
-Auto-redeploys an Offbook instance on a self-hosted host (e.g. a Raspberry Pi)
-whenever `origin/main` moves — **no GitHub Actions, no inbound webhook.**
+This timer follows a branch and builds from source. It can deploy changes before a release. For the managed NAS, use the [verified image pair](../../README.md#prebuilt-images-for-an-x86-64-nas) instead.
 
 Every `make deploy` (this timer or a manual run) ends with a post-deploy smoke
 check and supports pinning/rolling back to a prior commit via
@@ -11,15 +10,10 @@ rollback, and the interaction with pre-migration backups — lives in
 covers the auto-deploy timer specifically.
 
 A user-level systemd timer polls `origin/main` every ~2 minutes. When the
-running build's SHA (reported by `GET /health`, see
+running build's SHA (reported by `GET /api/v1/health`, see
 [ADR-0016](../../docs/ADR/0016-tailscale-per-instance-deployment.md) and `#310`)
 differs from `origin/main`, it fast-forwards `main` and runs `make deploy`.
-Because it only ever fetches and builds `main` (never PR/fork code) and makes
-only outbound connections, it works behind NAT/Tailscale and adds no attack
-surface — unlike a self-hosted GitHub Actions runner on a public repo.
-
-Everything is convention-driven: no editing of unit files, no sudo for install,
-no secrets in the repo.
+The timer needs outbound access to the repository and no inbound webhook.
 
 ## One-time host setup
 
@@ -112,5 +106,4 @@ console if it lingers. Remember to `make auto-deploy-uninstall` too.
 - **prod on the same host?** `deploy` is flavor-aware — run the first boot with
   `FLAVOR=prod` and install a second timer with `make auto-deploy-install
   FLAVOR=prod`. The two timers share one templated unit but run independently.
-  (Gate prod behind tags rather than every `main` push if you want it more
-  conservative — adjust `OFFBOOK_DEPLOY_BRANCH` in the unit's environment.)
+  To follow another branch, set `OFFBOOK_DEPLOY_BRANCH` in the unit environment.

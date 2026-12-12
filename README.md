@@ -1,37 +1,22 @@
 # Offbook
 
-Privacy-first personal finance app. Your data stays on your machine.
+Self-host your personal finances with Go, PostgreSQL and React. Connect institutions through Plaid, review transactions, track budgets and goals, and check holdings and net worth. Share selected account balances or activity with your household.
 
-## Why
+Your database runs on infrastructure you control. Optional bank connections, pricing and cloud AI can send requests outside your instance. Review [PII isolation](docs/ADR/0003-pii-isolation-table.md) and [statement extraction and consent](docs/ADR/0019-ai-assisted-statement-import.md) before enabling integrations.
 
-Existing finance tools (Mint, YNAB, Copilot) require sharing your financial data with third-party servers. Offbook runs entirely on localhost — self-hostable via Docker if you want remote access.
-
-## Features (planned)
-
-- **Account aggregation** via Plaid (sandbox → production)
-- **Transaction categorization** with customizable rules
-- **Budget tracking** with alerts
-- **Savings goals** with progress tracking
-- **Investment portfolio** tracking (stocks, ETFs, crypto with full precision)
-- **AI financial assistant** (Claude API or local Ollama) — uses only anonymized, aggregated data
-
-## Privacy architecture
-
-- PII (account numbers, holder names) stored in an isolated `pii_store` table
-- AI assistant has **no access** to PII — enforced architecturally, not by convention
-- All data stays in your local PostgreSQL instance
-- See [docs/ADR/0003-pii-isolation-table.md](docs/ADR/0003-pii-isolation-table.md) for details
+[Vision and near-term plan](docs/ROADMAP.md) · [Issues](https://github.com/gregwym/offbook/issues) · [Milestones](https://github.com/gregwym/offbook/milestones)
 
 ## Quick start
 
-```bash
-cp .env.example .env
-# Edit .env with your Plaid keys (optional) and AI keys (optional)
-docker compose up
+For a fresh local checkout with Docker Compose, copy the example once. Set `SESSION_SECRET` in `.env` to a fresh value generated with `openssl rand -hex 32`. Keep it private and stable. Leave optional providers unset to start manually.
+
+```sh
+cp -n .env.example .env
+# Set SESSION_SECRET before starting.
+docker compose up --build
 ```
 
-- Frontend: http://localhost:5173
-- Backend API: http://localhost:8000/api/v1/health
+Open [Offbook](http://localhost:5173) to set up the first administrator. Check [backend health](http://localhost:8000/api/v1/health). The default Compose stack publishes ports on the host. Use it on a trusted development network.
 
 ## Import bank and credit card transactions
 
@@ -39,27 +24,11 @@ In **Accounts**, open **Import** for the account on the statement. Choose a CSV 
 
 Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
 
-## Tech stack
+## Development options
 
-Go + Gin | PostgreSQL | React + Vite + TypeScript | Docker Compose
+### Dev Docker with live reload
 
-## Running the app
-
-Three supported ways to run, pick one:
-
-### 1. Full Docker (production-ish)
-
-Builds backend + frontend images, serves the static Vite bundle via nginx. No live reload.
-
-```bash
-docker compose up
-```
-
-Use this for: trying the app, demos, or self-hosting.
-
-### 2. Dev Docker (live reload)
-
-Backend runs under [air](https://github.com/cosmtrek/air), frontend runs Vite dev server, both inside containers. Source-mounted, so edits reload automatically.
+The backend runs under [Air](https://github.com/air-verse/air) and the frontend runs the Vite dev server. Both containers mount the source and reload edits automatically.
 
 ```bash
 docker compose -f docker-compose.yml -f docker-compose.dev.yml up
@@ -72,13 +41,11 @@ colima stop
 colima start --memory 4 --save-config
 ```
 
-See [docs/dev/colima.md](docs/dev/colima.md) for details. Docker Desktop / Podman Desktop users: bump the VM memory in the GUI.
+See [Colima setup](docs/dev/colima.md) for details. On Docker Desktop or Podman Desktop, adjust the VM memory in the app.
 
-Use this for: most active development.
+### Native development
 
-### 3. Native dev (fastest iteration)
-
-Run backend and frontend directly on the host; only Postgres in Docker.
+For faster Go rebuilds, run the backend and frontend on the host and keep Postgres in Docker.
 
 ```bash
 docker compose up -d postgres                  # Postgres only
@@ -86,13 +53,11 @@ docker compose up -d postgres                  # Postgres only
 (cd frontend && pnpm install && pnpm dev)      # Vite on :5173
 ```
 
-Backend helpers: `make smoke` (start + wait for /health), `make stop` (kill by port), `make test`, `make verify`. See [AGENTS.md](AGENTS.md) for the full list.
-
-Use this for: tight Go iteration loops where container rebuild latency hurts.
+In `backend`, run `make smoke` to start the server and wait for `/api/v1/health`. Use `make stop` to stop it by port. See [AGENTS.md](AGENTS.md) for test commands.
 
 ### Accessing from another device on your LAN (phone, tablet)
 
-Options 1 and 2 already bind to all interfaces, so just point the device at your machine's LAN IP:
+On a trusted LAN, find the host address first. Both Docker options bind to all interfaces by default.
 
 ```bash
 ipconfig getifaddr en0    # macOS: prints e.g. 192.168.x.x
@@ -100,12 +65,13 @@ ipconfig getifaddr en0    # macOS: prints e.g. 192.168.x.x
 
 Then open `http://<that-ip>:5173`. The first connection may trigger a macOS firewall allow prompt.
 
-Option 3 needs Vite told explicitly: `pnpm dev --host 0.0.0.0`.
+For native development, run `pnpm dev --host 0.0.0.0` in `frontend`.
 
 ## Prebuilt images for an x86-64 NAS
 
-After the **Publish latest image pair** job finishes for the current `main`
-commit, both public Linux/amd64 images are available at:
+Production hotfixes and batch releases publish both Linux/amd64 images.
+Ordinary changes on `main` can be ahead of the released images. Wait for
+**Publish latest image pair** to verify both tags in the release run before pulling.
 
 ```sh
 docker pull ghcr.io/gregwym/offbook-backend:latest
@@ -113,7 +79,7 @@ docker pull ghcr.io/gregwym/offbook-frontend:latest
 ```
 
 Use these image names in the matching Compose services. The frontend forwards
-`/api/` to `backend:8000`; keep that service name, PostgreSQL, its data volume,
+`/api/` to `backend:8000`. Keep that service name, PostgreSQL, its data volume,
 and your existing production settings. After an update, check the commit at
 `/api/v1/health` against the successful [CI run](https://github.com/gregwym/offbook/actions/workflows/ci.yml).
 
@@ -123,6 +89,9 @@ can also pull a newer `latest` image. To pin or restore a release, choose the tw
 `sha-<full-commit>` tags from the same successful run, or use the corresponding
 `image@sha256:…` references from its summary.
 
-## Development
+## Project guides
 
-See [AGENTS.md](AGENTS.md) for session conventions and commands, [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) for the full technical reference, and [docs/ROADMAP.md](docs/ROADMAP.md) for current progress.
+- [Development](AGENTS.md), [browser tests](docs/QA.md) and [release checks](docs/dev/agent-communication-protocol.md)
+- [Architecture](docs/ARCHITECTURE.md), [decisions](docs/ADR/) and [database schema](docs/db/schema.md)
+- [Plaid setup](docs/ops/plaid-production.md), [scheduled jobs](docs/ops/scheduled-jobs.md) and [monitoring](docs/ops/monitoring.md)
+- [Deployment and rollback](docs/ops/deploy-rollback.md), [backups and restore](docs/ops/backup-restore.md) and [Tailscale](infra/tailscale/README.md)

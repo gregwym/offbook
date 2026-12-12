@@ -2,7 +2,7 @@
 
 **Applies to:** [Daily Driver v1](DAILY-DRIVER-V1.md), [Goal #423](https://github.com/gregwym/offbook/issues/423), and subsequent Offbook maturity releases.
 
-**Principle: a merged feature is not a mature feature.** CI-green merges are allowed continuously, but neither the Product Agent nor Engineering may mark this goal **MATURE/DONE** until independent end-to-end *experience* and reliability evidence meets this contract. Implemented → Usable → Mature are distinct states.
+**Principle: a merged feature is not a mature feature.** Follow the [PR review rules](../dev/agent-communication-protocol.md). Neither the author nor the reviewer may mark this goal **MATURE/DONE** until independent end-to-end *experience* and reliability evidence meets this contract. Implemented → Usable → Mature are distinct states.
 
 ## What Monarch-caliber means (and what it does not mean)
 
@@ -66,11 +66,9 @@ For each relevant dimension assign `0=missing`, `1=broken`, `2=usable but rough`
 
 **Never reclassify UX failures as P3 just to close a milestone.** Product taste is evaluated through a UX critic checklist in a separate agent session; if disputed or unobservable, mark BLOCKED/UNVERIFIED rather than auto-PASS.
 
-## Two complementary loops without per-PR AI QA
+## Independent experience audit
 
-**Fast engineering loop:** every PR has required CI and behavior-specific tests. When touching UI, Engineering must perform a real browser walkthrough of changed user actions, inspect desktop/mobile and empty/loading/error states, and fix obvious interaction defects before merge. A component rendering is not enough. Ordinary PRs may auto-merge into **integration `main`** on CI green; merge ≠ mature.
-
-**Independent UX critic loop (daily Product Review; hourly QA covers financial regression):** pin a single `main` SHA, replay high-risk journeys, independently inspect rendered UI and compare relevant official/observed Monarch behavior. Publish one quality scorecard with evidence, exact SHA, known gaps and linked Issues. Prioritize **P0/P1, then P2 core UX** before creating more features. Add repeatable browser tests/screenshots for defects found. The independent session is not the same one that wrote the code.
+For #423, pin one main commit. Replay the journeys independently of the author, inspect desktop and mobile evidence, and report each score with links and gaps. File reproducible problems in Issues. Keep the certification evidence distinct from routine PR review.
 
 ## Milestone graduation: only QA may propose MATURE
 

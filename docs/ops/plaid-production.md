@@ -1,23 +1,8 @@
-# Plaid Production Access
+# Plaid production access
 
-Tracks issue #362 — the process-dependency half of "link a real bank, not just
-sandbox." Sandbox stays the default everywhere in dev/QA/CI (see
-`AGENTS.md` § Plaid Sandbox); this page is only about the production path.
+Each self-hosted instance needs its own approved Plaid account, products and registered redirect. Check your application status in your own dashboard. The original [setup tracker](https://github.com/gregwym/offbook/issues/362) is historical. Never post credentials or live account details there.
 
-## Status
-
-| Acceptance criterion (#362) | Status |
-|---|---|
-| Plaid production (or limited-production) application submitted | **Owner action — not started.** Plaid's production application is a per-company/per-Plaid-account process (business details, use-case description, security questionnaire) that only the instance owner's Plaid account can submit. Tracked in comments on #362. |
-| OAuth redirect URI strategy decided for Tailscale-private hosts | **Decided — see below.** |
-| Production credentials live only in `.env.prod`; `PLAID_ENV=production` path smoke-tested | **Done.** `.env.prod.example` documents the keys (commented out, unset by default); `config.Load()` validates `PLAID_ENV ∈ {sandbox, development, production}` and requires `PLAID_TOKEN_KEY`/`PLAID_SECRET` alongside `PLAID_CLIENT_ID` regardless of env — see `backend/internal/config/config_test.go::TestLoad_PlaidProductionEnv`. |
-| Docs: how a self-hoster brings their own Plaid production keys | **Done — see below.** |
-| Sandbox remains the default everywhere in dev/QA/CI | **Already true** — `PLAID_ENV` defaults to `sandbox` when unset (`config.go`), and no dev/QA/CI env file sets it otherwise. |
-
-The remaining item — actually filing the application — needs the owner's
-Plaid account and business details. Everything an agent can prepare ahead of
-that approval is done; this doc plus the config validation is the
-agent-completable slice. See the comment on #362 for the day-one status.
+Use Sandbox in development, QA and CI. See `backend/internal/config/config_test.go` for production configuration validation and `.env.prod.example` for the source deployment template.
 
 ## OAuth redirect URI strategy for Tailscale-private hosts
 
@@ -52,12 +37,12 @@ route). Implemented in #502:
   bank's sign-in redirects the whole tab back to `/plaid/oauth-return`, which
   re-initializes Link with that token and
   `receivedRedirectUri = window.location.href`, then finishes the same chain
-  as the originating page: exchange → sync-accounts → sync-transactions (new
-  link, lands on Accounts) or just the syncs (re-auth, lands on Settings).
-  It is a full-page redirect, not a popup, so it works on mobile Safari and
-  Chrome. The stored token is dropped as soon as Link succeeds, and the
-  linked item id is kept until the import finishes, so reloading the return
-  page resumes the syncs instead of reopening Link or exchanging twice.
+  as the originating page. New links exchange the public token first.
+  Reauthorization keeps the existing item. Both call `syncItem` in
+  `frontend/src/api/plaid.ts` to refresh the enabled products. On success
+  the user returns to Accounts or Settings respectively. When a relink
+  needs review, the user goes to Linked Institutions. The saved item ID
+  lets the return page resume an unfinished import after reload.
 - **Failure states** on the return page — no stored session (different tab,
   storage cleared), expired token (locally, or Plaid's `INVALID_LINK_TOKEN`),
   user cancelled, exchange/sync failed — each show a message and a way back
@@ -89,7 +74,7 @@ Constraints this implies:
    lists for your account (some banks, e.g. Chase, require it before they
    appear in production Link).
 4. Redeploy (`command make deploy FLAVOR=prod`), then Add account → Connect
-   a bank → pick the OAuth bank. After the bank sign-in you should land on
+   an institution → pick the OAuth bank. After the bank sign-in you should land on
    `/plaid/oauth-return` briefly, then on Accounts with the new accounts.
 
 ## Bringing your own Plaid production keys (self-hosters)
@@ -122,5 +107,4 @@ uses its own Plaid account, same as Tailscale requires its own auth key
    #502 the keys never reached the backend and Plaid stayed disabled in prod.) Dev, QA, and CI are unaffected; they never read
    `.env.prod`.
 
-Sandbox development keys (`PLAID_ENV=sandbox`) remain free and require no
-application — see `AGENTS.md` § Plaid Sandbox for the dev-loop setup.
+For local development use `PLAID_ENV=sandbox` and [isolated credentials](../../AGENTS.md#money-and-privacy).
