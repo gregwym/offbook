@@ -40,7 +40,6 @@ type sourceTransaction struct {
 	PaymentChannel       *string         `json:"payment_channel"`
 	Category             *sourceCategory `json:"personal_finance_category"`
 	Amount               *sourceNumber   `json:"amount"`
-	OffbookIDs           []int64         `json:"offbook_transaction_ids"`
 }
 
 type sourceCategory struct {
@@ -62,5 +61,4 @@ type sourceInvestmentTransaction struct {
 	Quantity            *sourceNumber `json:"quantity"`
 	Price               *sourceNumber `json:"price"`
 	Fees                *sourceNumber `json:"fees"`
-	OffbookIDs          []int64       `json:"offbook_transaction_ids"`
 }

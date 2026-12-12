@@ -39,7 +39,7 @@ func TestMCPDebugPlaidArchive_SavedOriginalOnly(t *testing.T) {
 		UserID: user, PlaidItemID: item.ID, AccountID: &bank.ID, ProviderAccountID: "archive-card-account",
 		ProviderID: bankID, Product: "bank", Event: "modified", BookedDate: "2026-12-01", PayloadDigest: "archive-bank",
 		FirstRequestID: "saved-request", FirstSeenAt: sourceAt, LastSeenAt: sourceAt, Outcome: "booked", TransactionID: &txn.ID,
-	}, `{"transaction_id":"sample-card-transaction","amount":-7.1250000000000002,"access_token":"archive-echo-never-return"}`, ""); err != nil {
+	}, `{"transaction_id":"sample-card-transaction","amount":-7.1250000000000002,"access_token":"archive-echo-never-return","offbook_transaction_ids":[987654321]}`, ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := source.Save(ctx, plaidsource.Row{
@@ -80,7 +80,7 @@ func TestMCPDebugPlaidArchive_SavedOriginalOnly(t *testing.T) {
 				t.Fatalf("archive missing %q: %s", fragment, raw)
 			}
 		}
-		if strings.Contains(string(raw), "archive-echo-never-return") {
+		if strings.Contains(string(raw), "archive-echo-never-return") || strings.Contains(string(raw), "offbook_transaction_ids") {
 			t.Fatal("archive returned an unlisted field")
 		}
 	}
