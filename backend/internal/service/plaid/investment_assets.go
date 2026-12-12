@@ -3,6 +3,7 @@ package plaid
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"gorm.io/gorm"
 
@@ -15,6 +16,39 @@ var errInvestmentAssetConflict = errors.New("investment asset classification con
 type investmentSecurityKey struct {
 	accountID  string
 	securityID string
+}
+
+// Plaid can label the deposit and trade currency as CUR:<ISO> in holdings.
+// Cash equivalents (including stablecoins) are not the account currency.
+func accountCashTicker(s PlaidSecurity) bool {
+	code, ticker := s.IsoCurrencyCode, strings.TrimSpace(s.TickerSymbol)
+	return strings.EqualFold(strings.TrimSpace(s.Type), "cash") && code != "" &&
+		(ticker == code || ticker == "CUR:"+code)
+}
+
+// Keep a live, separately booked cash balance on its original asset until
+// it can be repaired with the ledger. The global asset alone proves nothing.
+func resolveHoldingCash(ctx context.Context, tx *gorm.DB, assets repository.AssetRepository, userID int64, account accountRef, security PlaidSecurity) (int64, error) {
+	if !accountCashTicker(security) {
+		return 0, nil
+	}
+	quote, err := assets.GetByID(ctx, account.AssetID)
+	if err != nil {
+		return 0, err
+	}
+	if quote.Kind != model.AssetKindFiat || quote.Symbol != security.IsoCurrencyCode {
+		return 0, nil
+	}
+	var aliasID int64
+	err = tx.WithContext(ctx).Model(&model.Transaction{}).
+		Joins("JOIN assets ON assets.id = transactions.asset_id").
+		Where("transactions.user_id = ? AND transactions.account_id = ?", userID, account.ID).
+		Where("assets.kind = ? AND assets.symbol = ?", model.AssetKindFiat, "CUR:"+quote.Symbol).
+		Limit(1).Pluck("transactions.asset_id", &aliasID).Error
+	if err != nil || aliasID != 0 {
+		return aliasID, err
+	}
+	return quote.ID, nil
 }
 
 // Resolve identity within the ledger transaction. Plaid can describe the
