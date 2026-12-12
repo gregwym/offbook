@@ -9,9 +9,10 @@ import { useAssetsStore } from '../store/assetsStore'
 import type { Account } from '../types/account'
 import { assetKindLabel } from '../types/asset'
 import { AccountHoldings } from '../components/AccountHoldings'
+import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
-type View = { kind: 'transactions' | 'holdings' } | { kind: 'asset'; assetId: number | null }
+type View = { kind: 'transactions' | 'holdings' | 'reconciliation' } | { kind: 'asset'; assetId: number | null }
 type AccountLoad = { status: 'loading' | 'error' } | { status: 'ready'; account: Account }
 
 export function AccountActivityPage({ view }: { view: View['kind'] }) {
@@ -71,7 +72,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   const { account } = load
   const refreshAccount = () => setAttempt((previous) => previous + 1)
   const transactionsPath = accountTransactionsHref(account.id)
-  if (view.kind !== 'transactions' && !isBrokerage(account)) return <Navigate to={transactionsPath} replace />
+  if ((view.kind === 'holdings' || view.kind === 'asset') && !isBrokerage(account)) return <Navigate to={transactionsPath} replace />
   if (view.kind === 'asset') {
     return view.assetId === null ? (
       <>
@@ -100,10 +101,12 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         <nav aria-label="Account views" className="my-3 flex flex-wrap gap-x-4 border-b border-gray-200 text-sm">
           <NavLink end to={transactionsPath} className={viewLink}>Transactions</NavLink>
           {isBrokerage(account) && <NavLink to={accountHoldingsHref(account.id)} className={viewLink}>Holdings</NavLink>}
-          <Link to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</Link>
+          <NavLink to={`${transactionsPath}/reconciliation`} className={viewLink}>Reconciliation</NavLink>
         </nav>
       </section>
-      {view.kind === 'holdings' ? <AccountHoldings account={account} /> : <TransactionsPage scope={{ account, refreshAccount }} />}
+      {view.kind === 'transactions' && <TransactionsPage scope={{ account, refreshAccount }} />}
+      {view.kind === 'holdings' && <AccountHoldings account={account} />}
+      {view.kind === 'reconciliation' && <ReconciliationPage accountId={accountId} />}
     </>
   )
 }

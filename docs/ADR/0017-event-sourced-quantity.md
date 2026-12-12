@@ -70,6 +70,8 @@ Pre-prod (dev DBs wiped & rebuilt), staged to keep PRs reviewable:
 
 The engine above (observations → fold-vs-reported → `opening_balance`/`adjustment` rows) shipped with no UI. This addendum documents the surface added in #370 — `GET /accounts/:id/reconciliation` and the Reconciliation page linked from Accounts/Insights/Transactions.
 
+**Account navigation (#809).** Reconciliation opens within the account at the same URL, including from a transaction or an attention link. The account name stays above the tabs. Transactions is always available. Investment and crypto accounts also show Holdings.
+
 **Vocabulary, for the UI and for anyone debugging a number:**
 
 - **Fold** — the fact. `Σ transactions.amount` per `(account, asset)`. This is what the app actually believes is held, derived purely from the ledger.

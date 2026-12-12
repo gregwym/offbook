@@ -6,25 +6,18 @@
 // ledger. Linked from the Accounts list "needs attention" flag and from
 // adjustment/opening-balance rows in the Transactions list.
 import { useCallback, useEffect, useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
-import { AlertTriangle, ArrowLeft, CheckCircle2 } from 'lucide-react'
-import { getAccount } from '../api/accounts'
+import { AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { acknowledgeAdjustment, getReconciliation } from '../api/reconciliation'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { sourceLabel } from '../lib/balanceSource'
 import { TimeAgo } from '../components/TimeAgo'
 import { useMinWidth } from '../hooks/useMinWidth'
-import type { Account } from '../types/account'
 import type { ReconciliationCheckpoint, ReconciliationReport } from '../types/reconciliation'
 
-export function ReconciliationPage() {
-  const { id } = useParams<{ id: string }>()
-  const accountId = Number(id)
-  const validID = Number.isFinite(accountId)
-  const [account, setAccount] = useState<Account | null>(null)
+export function ReconciliationPage({ accountId }: { accountId: number }) {
   const [report, setReport] = useState<ReconciliationReport | null>(null)
-  const [loading, setLoading] = useState(validID)
-  const [error, setError] = useState<string | null>(validID ? null : 'Invalid account id.')
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState<string | null>(null)
   const [acknowledging, setAcknowledging] = useState<number | null>(null)
   const [note, setNote] = useState('')
   const wide = useMinWidth(768)
@@ -33,9 +26,8 @@ export function ReconciliationPage() {
   // body itself stays sync-pure, satisfying react-hooks/set-state-in-effect
   // (see SettingsPage's `refresh` for the same pattern).
   const load = useCallback(() => {
-    return Promise.all([getAccount(accountId), getReconciliation(accountId)])
-      .then(([acct, rep]) => {
-        setAccount(acct)
+    return getReconciliation(accountId)
+      .then((rep) => {
         setReport(rep)
         setError(null)
       })
@@ -46,8 +38,8 @@ export function ReconciliationPage() {
   }, [accountId])
 
   useEffect(() => {
-    if (validID) void load()
-  }, [validID, load])
+    void load()
+  }, [load])
 
   const submitAcknowledge = async (txnId: number) => {
     try {
@@ -75,15 +67,7 @@ export function ReconciliationPage() {
 
   return (
     <div>
-      <Link to="/accounts" className="inline-flex items-center gap-1 text-sm text-gray-500 hover:text-gray-700">
-        <ArrowLeft size={14} /> Back to Accounts
-      </Link>
-      <div className="mt-2">
-        <h1 className="text-2xl font-semibold text-gray-900 [overflow-wrap:anywhere]">
-          Reconciliation{account ? `: ${account.name}` : ''}
-        </h1>
-        <p className="mt-1 text-sm text-gray-500">{RECONCILIATION_INTRO}</p>
-      </div>
+      <p className="text-sm text-gray-500">{RECONCILIATION_INTRO}</p>
 
       {error && (
         <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

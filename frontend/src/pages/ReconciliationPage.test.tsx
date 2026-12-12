@@ -2,16 +2,16 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MemoryRouter, Route, Routes } from 'react-router-dom'
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
-import { reconciliationReport, transaction1 } from '../test/fixtures'
+import { account1, reconciliationReport, transaction1 } from '../test/fixtures'
 import { server } from '../test/server'
 import { expectHealthySmoke, resetStores } from '../test/testUtils'
-import { ReconciliationPage } from './ReconciliationPage'
+import { AccountActivityPage } from './AccountActivityPage'
 
 function renderReconciliation() {
   render(
     <MemoryRouter initialEntries={['/accounts/1/reconciliation']}>
       <Routes>
-        <Route path="/accounts/:id/reconciliation" element={<ReconciliationPage />} />
+        <Route path="/accounts/:id/reconciliation" element={<AccountActivityPage view="reconciliation" />} />
       </Routes>
     </MemoryRouter>,
   )
@@ -55,6 +55,21 @@ describe('ReconciliationPage', () => {
   })
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it.each(['investment', 'crypto', 'checking', 'credit_card'])('keeps the %s account navigation on a direct link', async (account_type) => {
+    server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: { ...account1, account_type } })))
+    renderReconciliation()
+    await screen.findByRole('table')
+    const views = within(screen.getByRole('navigation', { name: 'Account views' }))
+    expect(views.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('aria-current', 'page')
+    expect(views.getByRole('link', { name: 'Transactions' })).toHaveAttribute('href', '/accounts/1')
+    const holdings = views.queryByRole('link', { name: 'Holdings' })
+    if (account_type === 'investment' || account_type === 'crypto') {
+      expect(holdings).toHaveAttribute('href', '/accounts/1/holdings')
+    } else {
+      expect(holdings).toBeNull()
+    }
   })
 
   it('renders the checkpoint history without a stuck loading state or error banner', async () => {
