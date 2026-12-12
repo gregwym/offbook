@@ -9,6 +9,7 @@ import { SplitTransactionModal } from '../components/SplitTransactionModal'
 import { TagEditorModal } from '../components/TagEditorModal'
 import { DeleteTransactionDialog } from '../components/DeleteTransactionDialog'
 import { EditDetailsModal } from '../components/EditDetailsModal'
+import { PlaidSourceList } from '../components/PlaidSourceList'
 import { RuleFormModal, type RuleFormDefaults } from '../components/RuleFormModal'
 import { TransferMatchesModal } from '../components/TransferMatchesModal'
 import { listTransactions, listTransactionTags } from '../api/transactions'
@@ -75,6 +76,13 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // The row whose delete is being confirmed (#696).
   const [deleting, setDeleting] = useState<Transaction | null>(null)
   const [editing, setEditing] = useState<Transaction | null>(null)
+  const [showSources, setShowSources] = useState(false)
+  useEffect(() => {
+    if (!showSources) return
+    const closeOnEscape = (e: KeyboardEvent) => { if (e.key === 'Escape') setShowSources(false) }
+    window.addEventListener('keydown', closeOnEscape)
+    return () => window.removeEventListener('keydown', closeOnEscape)
+  }, [showSources])
   const [tagOptions, setTagOptions] = useState<TagCount[]>([])
   // After a successful rule create from a txn, surface a toast with two
   // actions: jump to /rules, or re-apply to existing transactions.
@@ -569,6 +577,11 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           </p>
         </div>
         {scope?.assetId === undefined && <div className="flex flex-wrap items-center gap-2">
+          {scopedAccount?.plaid_item_id && (
+            <button type="button" onClick={() => setShowSources(true)} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline">
+              Plaid sources
+            </button>
+          )}
           <button
             type="button"
             onClick={() => setImporting(true)}
@@ -1143,6 +1156,16 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onClose={() => setEditing(null)}
           onSaved={() => { void fetch() }}
         />
+      )}
+
+      {showSources && scopedAccount && (
+        <ModalShell sheet aria-labelledby="plaid-sources-title">
+          <div className="flex items-center justify-between gap-2 border-b border-gray-200 px-5 py-3">
+            <h2 id="plaid-sources-title" className="font-semibold">Plaid sources</h2>
+            <button type="button" onClick={() => setShowSources(false)} className="min-h-10 px-2 text-sm text-indigo-700">Close</button>
+          </div>
+          <div className="p-5"><PlaidSourceList accountID={scopedAccount.id} /></div>
+        </ModalShell>
       )}
 
       {ruleSeed && (

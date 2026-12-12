@@ -20,6 +20,8 @@ func TestAIPackage_DoesNotImportPIIRepo(t *testing.T) {
 	forbidden := []string{
 		"github.com/gregwym/offbook/backend/internal/repository/pii",
 		"internal/repository/pii_repo",
+		"internal/repository/plaidsource",
+		"internal/service/plaid",
 	}
 
 	seen := map[string]bool{}

@@ -1,0 +1,20 @@
+export type PlaidSource = {
+  id: number
+  provider_id: string
+  product: 'bank' | 'investment'
+  event: 'added' | 'modified' | 'removed' | 'investment'
+  booked_date: string
+  request_id: string
+  first_seen_at: string
+  last_seen_at: string
+  outcome: string
+  reason?: string
+  transaction_id?: number
+  cash_transaction_id?: number
+}
+
+export type PlaidSourceDetail = PlaidSource & {
+  payload: string
+  security?: string
+  entries: { id: number; symbol: string; amount: string; date: string; kind: string; deleted: boolean }[]
+}

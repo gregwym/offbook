@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { EditDetailsModal } from './EditDetailsModal'
+import type { PlaidSource } from '../types/plaidSource'
 
 const tx = { ...fx.transaction1, source: 'plaid' as const, merchant_name: 'SQ *BLUE BOTTLE', notes: null }
 
@@ -26,6 +27,33 @@ function capturePatch() {
 }
 
 describe('EditDetailsModal (#569)', () => {
+  it('opens the exact Plaid original by the selected ledger transaction', async () => {
+    const selected = {
+      id: 81, provider_id: 'fixture', product: 'bank', event: 'added', booked_date: '2026-05-11',
+      request_id: 'fixture-response', first_seen_at: '2026-05-11T10:00:00Z', last_seen_at: '2026-05-12T10:00:00Z',
+      outcome: 'booked', transaction_id: tx.id,
+    } satisfies PlaidSource
+    const raw = '{"amount":0.123456789012345678,"new_field":"synthetic"}'
+    const requests: string[] = []
+    server.use(
+      http.get('/api/v1/accounts/:id/plaid-sources', ({ request, params }) => {
+        requests.push(new URL(request.url).searchParams.get('transaction_id') ?? '')
+        expect(params.id).toBe(String(tx.account_id))
+        return HttpResponse.json({ data: [selected], total: 1 })
+      }),
+      http.get('/api/v1/accounts/:id/plaid-sources/81', () => HttpResponse.json({
+        data: { ...selected, payload: raw, entries: [{ id: 22, symbol: 'USD', amount: '-7', date: '2026-05-11', kind: 'flow', deleted: false }] },
+      })),
+    )
+    setup()
+    expect(requests).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Plaid source' }))
+    fireEvent.click(await screen.findByRole('button', { name: /Booked/ }))
+    expect((await screen.findByLabelText('Original Plaid transaction')).textContent).toBe(raw)
+    expect(screen.getByRole('list', { name: 'Associated ledger entries' })).toBeInTheDocument()
+    expect(requests).toEqual([String(tx.id)])
+  })
+
   it('shows the bank description and saves a fixed merchant and a note', async () => {
     const bodies = capturePatch()
     const { onSaved, onClose } = setup()
