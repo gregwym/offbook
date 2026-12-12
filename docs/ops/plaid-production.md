@@ -115,6 +115,13 @@ The temporary owner-session repair only accepts the pre-authorized ledger and
 archived originals. It never polls the institution. Save the private preview
 before applying it. Compare the original units, single cash opening, report
 references, closing quantities and equal-price month ends. Stop on any drift.
+
+Transactions shows the Reconciliation default on legacy system openings and
+adjustments with an empty category. The repair uses that display value only
+to match the approval. It requires the stored category to stay empty, even
+when an explicit choice would look identical. It never writes a category.
+After an update, use a fresh preview with all current reports.
+
 A failed transaction rolls back. After commit the preview holds the previous
 units, dates, position rows and affected report IDs for recovery. Rolling back
 the image alone cannot undo the entries. Remove the repair route after verification.
