@@ -18,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
@@ -66,6 +67,9 @@ func TestReplayOnce(t *testing.T) {
 	day := now.Truncate(24 * time.Hour)
 	start := day.AddDate(0, 0, -40)
 	pins := []any{user.ID, account.ID, portfolio}
+	transactions := service.NewTransactionService(repository.NewTransactionRepository(db), repository.NewAccountRepository(db), repository.NewCategoryRepository(db))
+	reconciliationID, err := repository.NewCategoryRepository(db).ReconciliationID(t.Context())
+	check(err)
 	var causes, originals []any
 	add := func(sym, kind, amount string, at time.Time, report, ref string) model.Transaction {
 		r := model.Transaction{UserID: user.ID, AccountID: account.ID, AssetID: ids[sym], Kind: kind, Amount: decimal.RequireFromString(amount), TransactionDate: at, Source: "plaid"}
@@ -82,7 +86,10 @@ func TestReplayOnce(t *testing.T) {
 			r.Description = &ref
 		}
 		check(db.Create(&r).Error)
-		pins = append(pins, []any{r.ID, r.AssetID, nil, kind, amount, at.Format(time.DateOnly), r.Source, r.ExternalID, r.PlaidTransactionID, nil, r.CausedByObservationID, r.Description, r.DescriptionClean})
+		// Build the approval from the same read path as the original preview.
+		shown, err := transactions.Get(t.Context(), user.ID, r.ID)
+		check(err)
+		pins = append(pins, []any{r.ID, r.AssetID, shown.CategoryID, kind, amount, at.Format(time.DateOnly), r.Source, r.ExternalID, r.PlaidTransactionID, nil, r.CausedByObservationID, r.Description, r.DescriptionClean})
 		return r
 	}
 	opening := add("CUR:USD", "opening_balance", "0.001", day, "0.001", "")
@@ -194,6 +201,8 @@ func TestReplayOnce(t *testing.T) {
 		field     string
 		bad, good any
 	}{
+		// Assigning even the displayed default changes the original record.
+		{&model.Transaction{}, "id=?", opening.ID, "category_id", reconciliationID, nil},
 		{&model.AccountBalanceObservation{}, "id=?", *opening.CausedByObservationID, "observed_quantity", "1", "0.001"},
 		{&model.Position{}, "account_id=? AND quantity<0 AND asset_id=(SELECT primary_quote_asset_id FROM accounts WHERE id=positions.account_id)", account.ID, "quantity", "-51", "-50"},
 		{&plaidsource.Row{}, "account_id=?", account.ID, "outcome", "ignored", "booked"},
@@ -289,6 +298,9 @@ func TestReplayOnce(t *testing.T) {
 			t.Fatal("residual adjustment or cash alias")
 		}
 		if r.Kind == "opening_balance" {
+			if r.CategoryID != nil {
+				t.Fatal("stored a display-only category")
+			}
 			if want[r.AssetID] != r.Amount.String() || !r.TransactionDate.Equal(start) {
 				t.Fatalf("bad opening: %+v", r)
 			}

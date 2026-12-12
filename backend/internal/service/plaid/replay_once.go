@@ -161,6 +161,10 @@ func (p *repair) load(tx *gorm.DB, approved string, lock bool) error {
 	if p.ids["USD"] != a.PrimaryQuoteAssetID {
 		return ErrReplayChanged
 	}
+	reconciliationID, err := repository.NewCategoryRepository(tx).ReconciliationID(ctx)
+	if err != nil {
+		return err
+	}
 	pins := []any{p.user, p.account, *a.PlaidAccountID}
 	linked := map[int64]int64{}
 	byID := map[int64]model.Transaction{}
@@ -175,7 +179,17 @@ func (p *repair) load(tx *gorm.DB, approved string, lock bool) error {
 		if t.CausedByObservationID != nil {
 			linked[*t.CausedByObservationID] = t.AssetID
 		}
-		pins = append(pins, []any{t.ID, t.AssetID, t.CategoryID, t.Kind, t.Amount, t.TransactionDate.Format(time.DateOnly), t.Source, t.ExternalID, t.PlaidTransactionID, t.TransferPairID, t.CausedByObservationID, t.Description, t.DescriptionClean})
+		// The approved ledger came from Transactions. Its legacy system rows
+		// displayed the reconciliation default but had no stored category.
+		// Keep the raw ledger in the revision and reject any assigned category.
+		category := t.CategoryID
+		if t.Source == "system" {
+			if !t.NeedsReconciliationCategory() {
+				return ErrReplayChanged
+			}
+			category = &reconciliationID
+		}
+		pins = append(pins, []any{t.ID, t.AssetID, category, t.Kind, t.Amount, t.TransactionDate.Format(time.DateOnly), t.Source, t.ExternalID, t.PlaidTransactionID, t.TransferPairID, t.CausedByObservationID, t.Description, t.DescriptionClean})
 		byID[t.ID] = t
 	}
 	for _, pos := range p.Positions {
