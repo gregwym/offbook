@@ -10,7 +10,7 @@ import (
 // Unlike the manual endpoint — where the click is the consent — background
 // egress requires a stored opt-in, so each pass refreshes only users whose
 // auto_price_refresh setting is true. Everything else (held-assets-only,
-// symbol-list-only egress, idempotent upserts) is the same RefreshForUser
+// public pairs and calendar windows, idempotent upserts) is the same RefreshForUser
 // path the button uses.
 type Scheduler struct {
 	svc      *Service
@@ -97,8 +97,8 @@ func (s *Scheduler) RunOnce(ctx context.Context) {
 			s.logf("price scheduler: refresh user %d: %v", userID, err)
 			continue
 		}
-		if result.Refreshed > 0 || len(result.Skipped) > 0 {
-			s.logf("price scheduler: user %d: %d refreshed, %d skipped", userID, result.Refreshed, len(result.Skipped))
+		if result.Refreshed > 0 || result.Historical > 0 || result.HistoryIncomplete || len(result.Skipped) > 0 {
+			s.logf("price scheduler: user %d: %d refreshed, %d skipped, %d historical, incomplete=%t", userID, result.Refreshed, len(result.Skipped), result.Historical, result.HistoryIncomplete)
 		}
 	}
 }

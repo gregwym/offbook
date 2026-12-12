@@ -5,7 +5,7 @@ labels: ''
 ---
 
 ## Milestone
-M{N} — {Name}
+Link the planned batch when scheduled. Leave unscheduled reports in the backlog.
 
 ## Product Goal
 What can a user *do* after this ships that they couldn't before? Write it as a

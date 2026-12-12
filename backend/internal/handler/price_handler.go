@@ -14,7 +14,7 @@ import (
 
 // PriceHandler exposes the manual price refresh (ADR-0014 Phase 1). The
 // refresh is user-initiated by design: clicking it is the egress consent —
-// only the user's held symbols leave the box, never quantities or PII.
+// providers receive symbols and calendar windows, never quantities or PII.
 type PriceHandler struct {
 	svc *prices.Service
 }

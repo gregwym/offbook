@@ -2,7 +2,7 @@
 // keep the `prices` time series current between imports. Providers only
 // produce price observations — they never touch positions or transactions
 // (quantity is ledger-derived per ADR-0017), and the only thing sent
-// upstream is the symbol list, never quantities, amounts, or PII.
+// upstream is public symbols and calendar windows, never quantities, amounts, or PII.
 package prices
 
 import (
