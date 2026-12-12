@@ -108,3 +108,16 @@ uses its own Plaid account, same as Tailscale requires its own auth key
    `.env.prod`.
 
 For local development use `PLAID_ENV=sandbox` and [isolated credentials](../../AGENTS.md#money-and-privacy).
+
+### Historical investment correction (#805)
+
+The temporary owner-session repair only accepts the pre-authorized ledger and
+archived originals. It never polls the institution. Save the private preview
+before applying it. Compare the original units, single cash opening, report
+references, closing quantities and equal-price month ends. Stop on any drift.
+A failed transaction rolls back. After commit the preview holds the previous
+units, dates, position rows and affected report IDs for recovery. Rolling back
+the image alone cannot undo the entries. Remove the repair route after verification.
+
+This exception leaves [owner-confirmed reconciliation](../ADR/0023-confirm-reconciliation-differences.md)
+and normal import rules unchanged. A derived opening gives no proof of a deposit.
