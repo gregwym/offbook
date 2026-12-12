@@ -337,6 +337,17 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			portfolio.held[alias] = true
 		}
 	}
+	// An explicitly empty portfolio still needs a current ledger projection.
+	// A bank sync can succeed or fail independently on the same connection.
+	for id, portfolio := range complete {
+		if len(portfolio.held) != 0 || state.accounts[id].Retired ||
+			(h.required != nil && !slices.Contains(h.required, id)) {
+			continue
+		}
+		if err := projectEmptyPortfolio(ctx, tx, item, id, portfolio.currency); err != nil {
+			return result, err
+		}
+	}
 	previous, err := priorHoldings(ctx, tx, item)
 	if err != nil {
 		return result, err

@@ -57,8 +57,7 @@ export type HouseholdDashboard = {
   period: HouseholdPeriod
   net_worth: string
   net_worth_currency: string
-  // false when a shared position had no price within the valuation stale
-  // window and was excluded from net_worth.
+  // False for missing holdings, unconfirmed quantities or missing prices.
   net_worth_complete: boolean
   // Each asset the partial headline left out, with the currency its rate
   // is missing into (#601). [] when complete.
@@ -85,7 +84,7 @@ export type HouseholdAssetClassAllocation = {
 
 // NetWorthPoint mirrors service/household.NetWorthPoint. Date arrives as
 // RFC3339 (e.g. "2024-01-15T00:00:00Z"); the UI slices for month buckets.
-// `complete` is false when an asset held at that month-end had no price.
+// The latest month also reflects a pending first holdings snapshot.
 export type HouseholdNetWorthPoint = {
   date: string
   value: string
@@ -95,9 +94,7 @@ export type HouseholdNetWorthPoint = {
 
 // AccountSummary mirrors service/household.AccountSummary — lightweight,
 // non-PII account projection used for the Insights account list band.
-// `complete` is false when a position in the account had no price observed
-// within the valuation stale window, so `balance` may rest on a stale rate
-// (#339).
+// Incomplete balances can reflect pending holdings or a stale rate.
 export type HouseholdAccountSummary = {
   balance_checked_on?: string
   account_id: number

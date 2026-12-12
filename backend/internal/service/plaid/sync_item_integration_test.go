@@ -103,6 +103,22 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		t.Fatalf("missing holdings presented as complete: %+v", view)
 	}
 
+	val := valuation.NewService(repository.NewPositionRepository(g), repository.NewPriceRepository(g), repository.NewAssetRepository(g), accounts)
+	dashboard := service.NewDashboardService(repository.NewDashboardRepository(g), repository.NewTransactionRepository(g), repository.NewUserRepository(g), val)
+	checkOverview := func(complete bool) {
+		t.Helper()
+		summary, err := dashboard.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		if err != nil || summary.NetWorth != "0" || summary.NetWorthComplete != complete || len(summary.NetWorthUnpriced) != 0 {
+			t.Fatalf("expected zero subtotal with complete=%t, got %+v, %v", complete, summary, err)
+		}
+	}
+	checkOverview(false)
+	// A successful bank drain on the same connection is not a holdings snapshot.
+	if err := items.UpdateCursor(ctx, userID, item.ID, "bank", time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	checkOverview(false)
+
 	for _, reported := range []map[string]any{
 		{"current": 2100, "iso_currency_code": "USD"},
 		{"current": 0, "available": 2100, "iso_currency_code": "USD"},
@@ -113,6 +129,11 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		}
 	}
 
+	balances.Store(map[string]any{"current": 0, "iso_currency_code": "EUR"})
+	if _, err := svc.SyncHoldings(ctx, userID, "review"); err != nil {
+		t.Fatal(err)
+	}
+	checkOverview(false)
 	balances.Store(map[string]any{"current": 0, "iso_currency_code": "USD"})
 	if err := svc.SyncItem(ctx, userID, "review"); err != nil {
 		t.Fatal(err)
@@ -123,6 +144,25 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	}
 	if !view.BalanceComplete || view.HoldingsPending || !view.Balance.IsZero() {
 		t.Fatal("confirmed empty portfolio should show a complete zero")
+	}
+
+	checkOverview(true)
+	if _, err := svc.SyncHoldings(ctx, userID, "review"); err != nil {
+		t.Fatal(err)
+	}
+	current, err := repository.NewPositionRepository(g).ListByAccountID(ctx, userID, local.ID)
+	if err != nil || len(current) != 1 || current[0].AssetID != local.PrimaryQuoteAssetID || !current[0].Quantity.IsZero() {
+		t.Fatalf("expected one zero ledger projection after retry: %v, %v", current, err)
+	}
+	for _, table := range []string{"transactions", "account_balance_observations"} {
+		var count int64
+		if err := g.Table(table).Where("account_id = ?", local.ID).Count(&count).Error; err != nil || count != 0 {
+			t.Fatalf("empty portfolio produced %d %s rows: %v", count, table, err)
+		}
+	}
+	positions, err := repository.NewDashboardRepository(g).ListPositionsForAllocation(ctx, userID)
+	if err != nil || len(positions) != 0 {
+		t.Fatalf("empty portfolio added an allocation: %v, %v", positions, err)
 	}
 
 	accountsFail.Store(true)
@@ -141,6 +181,16 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	if item.LastSyncError == nil || *item.LastSyncError != "INTERNAL_SERVER_ERROR" {
 		t.Fatalf("lost discovery failure: %+v", item.LastSyncError)
 	}
+
+	view, err = acctSvc.GetResponse(ctx, userID, local.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if view.LastSyncedAt == nil || view.LastSyncStatus == nil || *view.LastSyncStatus != "error" ||
+		view.HoldingsPending || !view.BalanceComplete || !view.Balance.IsZero() {
+		t.Errorf("failed discovery should preserve confirmed zero and show the sync error: %+v", view)
+	}
+	checkOverview(true)
 
 	accountsFail.Store(false)
 	loginRequired.Store(true)
