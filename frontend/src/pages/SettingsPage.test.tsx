@@ -191,10 +191,12 @@ describe('SettingsPage smoke', () => {
       const undo = await screen.findByRole('button', { name: /^Undo replacement Example Bank/ })
       expect(screen.getByRole('button', { name: /^Review connection for Example Bank, connected/ })).toBeInTheDocument()
       expect(screen.getAllByRole('button', { name: /^Sync Example Bank, connected/ })).toHaveLength(2)
+      expect(screen.getByRole('button', { name: /^Disconnect Example Bank, connected/ })).toBeDisabled()
       fireEvent.click(undo)
       expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('original connection'))
       await waitFor(() => expect(undo).not.toBeInTheDocument())
       expect(calls).toEqual(['?undo_replacement=true', 'original sync'])
+      expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
     } finally {
       confirmation.mockRestore()
     }

@@ -530,6 +530,29 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						}
 					}
 					request("DELETE", "/plaid/items/new-item", "", 409)
+					request("DELETE", "/plaid/items/old-item", "", 409)
+					if rotateBeforeReplacement {
+						// An older release could already have disconnected the original.
+						// Its retired binding still protects the pending replacement.
+						old := g.Unscoped().Model(&model.PlaidItem{}).Where("user_id = ? AND plaid_item_id = ?", user.ID, oldItem)
+						if err := old.Update("deleted_at", time.Now()).Error; err != nil {
+							t.Fatal(err)
+						}
+						request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 409)
+						request("DELETE", "/plaid/items/new-item", "", 409)
+						if !strings.Contains(string(request("GET", "/plaid/items", "", 200)), `"replacement_pending":true`) {
+							t.Fatal("disconnecting the original must not hide the replacement's pending state")
+						}
+						if err := old.Update("deleted_at", today.Add(-time.Hour)).Error; err != nil {
+							t.Fatal(err)
+						}
+						if strings.Contains(string(request("GET", "/plaid/items", "", 200)), `"replacement_pending":true`) {
+							t.Fatal("an original disconnected before replacement is older history")
+						}
+						if err := old.Update("deleted_at", nil).Error; err != nil {
+							t.Fatal(err)
+						}
+					}
 					if rotateBeforeReplacement {
 						showBothOriginalCheckingIDs.Store(true)
 						request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 409)

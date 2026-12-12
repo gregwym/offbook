@@ -12,18 +12,22 @@ import (
 )
 
 var (
-	ErrUndoReplacementRequired       = errors.New("use Undo replacement to restore the original connection before disconnecting this replacement")
-	ErrUndoReplacementChanged        = errors.New("this replacement can no longer be undone because the account connections or import status changed")
-	ErrOriginalConnectionUnavailable = errors.New("the original connection cannot access all of its accounts; reauthorize it and try again")
+	ErrPendingReplacementDependsOnOriginal = errors.New("undo or finish the pending replacement before disconnecting the original connection")
+	ErrUndoReplacementRequired             = errors.New("use Undo replacement to restore the original connection before disconnecting this replacement")
+	ErrUndoReplacementChanged              = errors.New("this replacement can no longer be undone because the account connections or import status changed")
+	ErrOriginalConnectionUnavailable       = errors.New("the original connection cannot access all of its accounts; reauthorize it and try again")
 )
 
 type restorableBinding struct {
 	Prior               accountLink `gorm:"embedded"`
 	OriginalPlaidItemID string
+	OriginalAvailable   bool
 	ReplacementLinkID   int64
 	PersistentID        *string
 }
 
+// Keep the prior binding if its connection was disconnected during this
+// replacement. Connections disconnected before it began are older history.
 func pendingReplacementBindings(db *gorm.DB, userID int64) *gorm.DB {
 	return db.Table("accounts AS a").
 		Joins(`JOIN plaid_items AS replacement ON replacement.user_id = a.user_id AND replacement.plaid_item_id = a.plaid_item_id
@@ -32,10 +36,11 @@ func pendingReplacementBindings(db *gorm.DB, userID int64) *gorm.DB {
 			AND current.account_id = a.id AND current.external_id = a.plaid_account_id`).
 		Joins(`JOIN plaid_account_links AS prior ON prior.user_id = a.user_id AND prior.account_id = a.id AND prior.retired`).
 		Joins(`JOIN plaid_items AS original ON original.id = prior.plaid_item_id AND original.user_id = a.user_id
-			AND original.id <> replacement.id AND original.deleted_at IS NULL AND original.status = 'active'`).
+			AND original.id <> replacement.id`).
 		Where(`a.user_id = ? AND a.deleted_at IS NULL AND a.is_active
 			AND NOT current.retired AND current.relinked_at IS NOT NULL AND NOT current.history_verified
-			AND COALESCE(replacement.cursor, '') = ''`, userID)
+			AND COALESCE(replacement.cursor, '') = ''
+			AND (original.deleted_at IS NULL OR original.deleted_at >= replacement.created_at)`, userID)
 }
 
 type replacementUndo struct {
@@ -49,7 +54,9 @@ type replacementUndo struct {
 func lookupReplacement(db *gorm.DB, replacement model.PlaidItem) (*replacementUndo, bool, error) {
 	var bindings []restorableBinding
 	if err := pendingReplacementBindings(db, replacement.UserID).Where("replacement.id = ?", replacement.ID).
-		Select("prior.*, original.plaid_item_id AS original_plaid_item_id, current.id AS replacement_link_id, a.plaid_persistent_id AS persistent_id").Scan(&bindings).Error; err != nil || len(bindings) == 0 {
+		Select(`prior.*, original.plaid_item_id AS original_plaid_item_id,
+			(original.deleted_at IS NULL AND original.status = 'active') AS original_available,
+			current.id AS replacement_link_id, a.plaid_persistent_id AS persistent_id`).Scan(&bindings).Error; err != nil || len(bindings) == 0 {
 		return nil, false, err
 	}
 	undo := &replacementUndo{
@@ -58,7 +65,7 @@ func lookupReplacement(db *gorm.DB, replacement model.PlaidItem) (*replacementUn
 		accounts:            make(map[int64][]restorableBinding),
 	}
 	for _, binding := range bindings {
-		if binding.Prior.PlaidItemID != undo.originalID {
+		if binding.Prior.PlaidItemID != undo.originalID || !binding.OriginalAvailable {
 			return nil, true, nil
 		}
 		if binding.Prior.RelinkedAt == nil || binding.Prior.HistoryVerified {

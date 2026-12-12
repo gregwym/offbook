@@ -383,7 +383,10 @@ func (h *PlaidHandler) ConfirmRelink(c *gin.Context) {
 
 func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, plaidsvc.ErrUndoReplacementRequired), errors.Is(err, plaidsvc.ErrUndoReplacementChanged), errors.Is(err, plaidsvc.ErrOriginalConnectionUnavailable):
+	case errors.Is(err, plaidsvc.ErrUndoReplacementRequired),
+		errors.Is(err, plaidsvc.ErrUndoReplacementChanged),
+		errors.Is(err, plaidsvc.ErrOriginalConnectionUnavailable),
+		errors.Is(err, plaidsvc.ErrPendingReplacementDependsOnOriginal):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_REPLACEMENT_UNDO"})
 	case errors.Is(err, plaidsvc.ErrRelinkReview), errors.Is(err, plaidsvc.ErrRelinkSelection):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_RELINK_REVIEW"})

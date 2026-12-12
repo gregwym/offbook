@@ -123,7 +123,7 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 	if s.db != nil {
 		var accountTypes []string
 		if err := pendingReplacementBindings(s.db.WithContext(logging.WithPrivateLogs(ctx)), item.UserID).
-			Where("original.id = ?", item.ID).Distinct("a.account_type").Pluck("a.account_type", &accountTypes).Error; err != nil {
+			Where("original.id = ? AND original.deleted_at IS NULL AND original.status = ?", item.ID, "active").Distinct("a.account_type").Pluck("a.account_type", &accountTypes).Error; err != nil {
 			return nil, fmt.Errorf("plaid: check original accounts: %w", err)
 		}
 		for _, accountType := range accountTypes {

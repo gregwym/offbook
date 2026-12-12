@@ -367,6 +367,14 @@ func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID 
 		if pending {
 			return ErrUndoReplacementChanged
 		}
+		var dependents []int64
+		if err := pendingReplacementBindings(tx, userID).Where("original.id = ?", item.ID).
+			Limit(1).Pluck("a.id", &dependents).Error; err != nil {
+			return err
+		}
+		if len(dependents) != 0 {
+			return ErrPendingReplacementDependsOnOriginal
+		}
 		return items.SoftDelete(ctx, userID, item.ID)
 	})
 }

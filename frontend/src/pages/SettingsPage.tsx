@@ -1037,6 +1037,7 @@ function LinkedInstitutionsSection() {
           const connectionDate = duplicate ? new Date(it.created_at).toLocaleString() : null
           const connectionLabel = connectionDate ? `${label}, connected ${connectionDate}` : label
           const disconnectLabel = it.replaces_item_id ? 'Undo replacement' : 'Disconnect'
+          const disconnectBlocked = isOriginal || (it.replacement_pending && !it.replaces_item_id)
           return (
             <div key={it.id} className={needsReconnect ? 'bg-amber-50/50' : undefined}>
               {/* Wraps on narrow screens so the actions drop below the name
@@ -1073,6 +1074,9 @@ function LinkedInstitutionsSection() {
                     </div>
                     {reauthorizationData && (
                       <p className="mt-0.5 text-xs text-gray-500">Reauthorize to share {reauthorizationData}.</p>
+                    )}
+                    {isOriginal && (
+                      <p className="mt-0.5 text-xs text-gray-500">Undo or finish the pending replacement before disconnecting this connection.</p>
                     )}
                     {it.replacement_pending && (
                       <p className="mt-0.5 text-xs text-gray-500">
@@ -1121,7 +1125,7 @@ function LinkedInstitutionsSection() {
                   <button
                     type="button"
                     onClick={() => onDisconnect(it)}
-                    disabled={disconnecting === it.plaid_item_id || syncing === it.plaid_item_id || (it.replacement_pending && !it.replaces_item_id)}
+                    disabled={disconnectBlocked || disconnecting === it.plaid_item_id || syncing === it.plaid_item_id}
                     className={`inline-flex min-h-[44px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
                       it.replaces_item_id ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100' : 'border-gray-300 text-gray-700 hover:bg-gray-50'
                     }`}
