@@ -20,6 +20,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -223,9 +224,15 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				t.Error("an investment-only connection called bank transactions")
 			}
 			res["next_cursor"], res["has_more"] = "fixture-cursor", false
-			res["added"] = []any{map[string]any{"account_id": bankID, "transaction_id": prefix + "-card purchase", "date": day(5),
-				"name": "card purchase", "amount": 45, "iso_currency_code": "USD", "pending": false}}
+			cardPurchase := map[string]any{"account_id": bankID, "transaction_id": prefix + "-card purchase", "date": day(5),
+				"name": "card purchase", "amount": 45, "iso_currency_code": "USD", "pending": false,
+				"fixture_exact": json.Number("0.123456789012345678")}
+			res["added"] = []any{cardPurchase}
 			res["modified"], res["removed"] = []any{}, []any{}
+			if phase == "later cancel" {
+				cardPurchase["fixture_exact"] = json.Number("0.123456789012345679")
+				res["added"], res["modified"] = []any{}, []any{cardPurchase}
+			}
 		case "/investments/holdings/get":
 			if phase == "no grant" {
 				t.Error("holdings were fetched without a current grant")
@@ -516,8 +523,72 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		t.Fatal("repeat added reconciliation adjustments")
 	}
 
+	get := func(path string, into any) {
+		t.Helper()
+		check(json.Unmarshal(request(http.MethodGet, path, "", 200).Body.Bytes(), into))
+	}
+	var card model.Account
+	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, bankID).First(&card).Error)
+	cardSources := fmt.Sprintf("/accounts/%d/plaid-sources", card.ID)
+	portfolioSources := fmt.Sprintf("/accounts/%d/plaid-sources", account.ID)
+	var cardList, investmentList, unbooked struct {
+		Data  []plaidsource.Row `json:"data"`
+		Total int               `json:"total"`
+	}
+	var cardSource, investmentSource struct {
+		Data plaidsource.Detail `json:"data"`
+	}
+	get(cardSources, &cardList)
+	if cardList.Total != 1 || cardList.Data[0].Outcome != "booked" || cardList.Data[0].TransactionID == nil {
+		t.Fatalf("card source was not retained once and linked: %+v", cardList)
+	}
+	get(fmt.Sprintf("%s/%d", cardSources, cardList.Data[0].ID), &cardSource)
+	if !strings.Contains(cardSource.Data.Payload, `"fixture_exact":0.123456789012345678`) || len(cardSource.Data.Entries) != 1 {
+		t.Fatalf("card source lost its original fields or entry: %+v", cardSource)
+	}
+	var cashLeg model.Transaction
+	check(db.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, prefix+"-historic purchase:cash").First(&cashLeg).Error)
+	get(fmt.Sprintf("%s?transaction_id=%d", portfolioSources, cashLeg.ID), &investmentList)
+	if investmentList.Total != 1 {
+		t.Fatalf("investment retry should retain one original linked to both legs: %+v", investmentList)
+	}
+	get(fmt.Sprintf("%s/%d", portfolioSources, investmentList.Data[0].ID), &investmentSource)
+	if len(investmentSource.Data.Entries) != 2 ||
+		!strings.Contains(investmentSource.Data.Security, "Fictional equity") ||
+		!strings.Contains(investmentSource.Data.Payload, `"quantity":4`) {
+		t.Fatalf("investment record did not keep its source and both legs: %+v", investmentSource)
+	}
+	get(fmt.Sprintf("%s?unbooked=true&from=%s&to=%s", portfolioSources, day(1), day(1)), &unbooked)
+	if unbooked.Total != 2 || !slices.ContainsFunc(unbooked.Data, func(row plaidsource.Row) bool {
+		return row.Reason == "currency_not_account_quote" && row.TransactionID == nil
+	}) {
+		t.Fatalf("unbooked source or its reason was lost: %+v", unbooked)
+	}
+	check(db.Unscoped().Where("plaid_item_id = ? AND provider_id = ? AND account_id IS NULL", item.ID, unknownAccount["investment_transaction_id"]).
+		Take(&plaidsource.Row{}).Error)
+	var intruder = model.User{Email: prefix + "-other@example.test", PasswordHash: hash}
+	check(db.Create(&intruder).Error)
+	t.Cleanup(func() {
+		check(db.Where("user_id = ?", intruder.ID).Delete(&model.Session{}).Error)
+		check(db.Unscoped().Delete(&intruder).Error)
+	})
+	ownerCookie := cookie
+	cookie = post("/auth/signin", fmt.Sprintf(`{"email":%q,"password":"fixture-investment-pass"}`, intruder.Email), 200).Result().Cookies()[0]
+	request(http.MethodGet, portfolioSources, "", 404)
+	request(http.MethodGet, fmt.Sprintf("%s/%d", portfolioSources, investmentList.Data[0].ID), "", 404)
+	cookie = ownerCookie
+
 	setPhase("later cancel")
 	post(path+"/sync", "", 204)
+	get(cardSources, &cardList)
+	if cardList.Total != 2 || cardList.Data[0].Event != "modified" || cardList.Data[0].TransactionID == nil ||
+		*cardList.Data[0].TransactionID != *cardList.Data[1].TransactionID {
+		t.Fatalf("card correction should retain both originals for one ledger entry: %+v", cardList)
+	}
+	get(fmt.Sprintf("%s/%d", cardSources, cardList.Data[0].ID), &cardSource)
+	if !strings.Contains(cardSource.Data.Payload, `"fixture_exact":0.123456789012345679`) {
+		t.Fatalf("card correction lost exact payload: %+v", cardSource)
+	}
 	setPhase("repeat original")
 	post(path+"/sync", "", 204)
 	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {

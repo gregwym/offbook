@@ -178,7 +178,7 @@ func TestHouseholdPackage_DoesNotImportPIIRepo(t *testing.T) {
 		}
 		for _, imp := range file.Imports {
 			path := strings.Trim(imp.Path.Value, `"`)
-			if strings.Contains(path, "pii") {
+			if strings.Contains(path, "pii") || strings.HasSuffix(path, "/plaidsource") || strings.HasSuffix(path, "/service/plaid") {
 				t.Errorf("%s imports forbidden PII path %q — service/household must NEVER depend on PII (see ADR-0008)", name, path)
 			}
 		}

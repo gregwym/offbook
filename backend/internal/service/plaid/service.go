@@ -868,6 +868,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// happen here so a Plaid failure can't leave the DB half-updated.
 	var added, modified []PlaidTransaction
 	var removed []RemovedPlaidTransaction
+	var sources []*sourceCapture
 	historyComplete := false
 	startingCursor := cursor
 	diagnostic.phase = "provider_failed"
@@ -879,7 +880,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		}
 		added = append(added, page.Added...)
 		modified = append(modified, page.Modified...)
-		removed = append(removed, page.Removed...)
+		sources = appendBankSources(sources, page)
+		for _, removal := range page.Removed {
+			if removal.PlaidTransactionID != "" {
+				removed = append(removed, removal)
+			}
+		}
 		diagnostic.observe(page)
 		historyComplete = page.UpdateStatus == "HISTORICAL_UPDATE_COMPLETE"
 		cursor = page.NextCursor
@@ -901,6 +907,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// statement hits the same Postgres transaction. Per-row savepoints
 	// isolate individual failures — see SAVEPOINT helper below.
 	var reviewPending bool
+	var reviewWait error
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
 			return err
@@ -916,14 +923,23 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			return err
 		}
 		if currentItem.Cursor != nil && *currentItem.Cursor != startingCursor {
-			return nil // a concurrent sync already committed this cursor
+			for _, source := range sources {
+				source.outcome("ignored", "cursor_already_advanced")
+			}
+			return persistSourceCaptures(ctx, tx, item, sources)
 		}
 		state, err := loadItemHistory(tx, userID, item.ID)
+		prepareSourceCaptures(sources, state)
+		if errors.Is(err, ErrRelinkReview) {
+			reviewPending = true
+			return persistSourceCaptures(ctx, tx, item, sources)
+		}
 		if err != nil {
 			return err
 		}
 		if state.awaitingHistory(false) && !historyComplete {
-			return errRelinkLoading
+			reviewWait = errRelinkLoading
+			return persistSourceCaptures(ctx, tx, item, sources)
 		}
 		entries := make([]historyEntry, 0, len(added)+len(modified))
 		for _, rows := range [][]PlaidTransaction{added, modified} {
@@ -932,8 +948,20 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 		reviewPending, err = state.check(tx, entries, historyComplete, false)
-		if err != nil || reviewPending {
-			return err // commit saved review entries, without advancing the cursor
+		if errors.Is(err, errRelinkLoading) {
+			reviewWait = err
+			return persistSourceCaptures(ctx, tx, item, sources)
+		}
+		if err != nil {
+			return err
+		}
+		if reviewPending {
+			return persistSourceCaptures(ctx, tx, item, sources)
+		}
+		for _, source := range sources {
+			if source.row.Event == "removed" && source.row.ProviderID == "" {
+				source.outcome("failed", "missing_provider_id")
+			}
 		}
 		added = state.bankRows(added)
 		modified = state.bankRows(modified)
@@ -974,9 +1002,19 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// later RollbackTo. Stays inside the outer transaction so the
 		// cursor advance and DLQ rows commit atomically.
 		recordDLQ := func(pt PlaidTransaction, code string, cause error) error {
-			raw, mErr := json.Marshal(pt)
-			if mErr != nil {
-				raw = json.RawMessage(`{}`)
+			pt.source.outcome("failed", code)
+			payload := syncErrorPayload{PlaidTransaction: pt}
+			if pt.source != nil {
+				digest, err := providerPayloadDigest(pt.source.payload, nil)
+				if err != nil {
+					return err
+				}
+				payload.SourceProviderID = pt.source.row.ProviderID
+				payload.SourceDigest = digest
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return err
 			}
 			var ptxIDPtr *string
 			if pt.PlaidTransactionID != "" {
@@ -1049,6 +1087,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					continue
 				}
 				if state.accounts[incoming.PlaidAccountID].RelinkedAt != nil {
+					incoming.source.outcome("ignored", "linked_ledger_entry_deleted")
 					resurrectedIDs[ptxID] = struct{}{}
 					continue
 				}
@@ -1057,6 +1096,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					if err != nil {
 						return err
 					}
+					incoming.source.bind(ref.ID, ptxID)
 					if existing.AccountID != ref.ID {
 						return errors.New("transaction belongs to another Plaid account")
 					}
@@ -1077,6 +1117,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					continue
 				}
 				resurrectedIDs[ptxID] = struct{}{}
+				incoming.source.outcome("booked", "restored")
 				result.Resurrected++
 				diagnostic.imported(incoming, 1)
 			}
@@ -1090,6 +1131,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					if err != nil {
 						return err
 					}
+					pt.source.bind(ref.ID, pt.PlaidTransactionID)
 					// Posted replacement of a pending row under a new ID:
 					// adopt the existing row so the user's category, notes,
 					// review state and splits survive (the pending ID is
@@ -1137,6 +1179,10 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 									return repository.ErrNotFound
 								}
 								result.Resurrected++
+								if pt.source != nil {
+									pt.source.replaces = pt.PendingTransactionID
+								}
+								pt.source.outcome("booked", "replaced_pending")
 								diagnostic.imported(pt, 1)
 								return nil
 							}
@@ -1144,6 +1190,10 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 								return err
 							}
 							result.Modified++
+							if pt.source != nil {
+								pt.source.replaces = pt.PendingTransactionID
+							}
+							pt.source.outcome("booked", "replaced_pending")
 							diagnostic.imported(pt, 1)
 							return nil
 						} else if !errors.Is(perr, gorm.ErrRecordNotFound) {
@@ -1159,6 +1209,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						return err
 					}
 					result.Inserted += n
+					pt.source.outcome("booked", "")
 					diagnostic.imported(pt, n)
 					return nil
 				})
@@ -1180,6 +1231,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if err != nil {
 					return err
 				}
+				pt.source.bind(ref.ID, pt.PlaidTransactionID)
 				var existing model.Transaction
 				query := tx.WithContext(ctx).
 					Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PlaidTransactionID)
@@ -1200,18 +1252,21 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					}
 					diagnostic.imported(pt, n)
 					insertedAsNew = true
+					pt.source.outcome("booked", "")
 					return nil
 				}
 				if err != nil {
 					return err
 				}
 				if existing.DeletedAt.Valid {
+					pt.source.outcome("ignored", "linked_ledger_entry_deleted")
 					return nil
 				}
 				merged, err := MergePlaidUpdate(existing, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 				if err != nil {
 					return err
 				}
+				pt.source.outcome("booked", "modified")
 				return txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PlaidTransactionID, merged)
 			})
 			if perRowErr != nil {
@@ -1246,17 +1301,24 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			} else if len(retiredAccountIDs) > 0 {
 				ownedAccounts = ownedAccounts.Where("id NOT IN ?", retiredAccountIDs)
 			}
-			var belongs bool
-			if err := tx.Model(&model.Transaction{}).Select("count(*) > 0").
+			var matching model.Transaction
+			err := tx.Model(&model.Transaction{}).Select("id", "account_id").
 				Where("user_id = ? AND plaid_transaction_id = ? AND account_id IN (?)", userID, ptxID, ownedAccounts).
-				Scan(&belongs).Error; err != nil {
+				Take(&matching).Error
+			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
 			}
-			if !belongs {
+			removal.source.outcome("removed", "")
+			if matching.ID == 0 {
+				removal.source.outcome("removed", "no_live_ledger_entry")
+				if removal.source != nil {
+					removal.source.ledgerID = ptxID
+				}
 				result.Removed++
 				continue
 			}
-			err := txRepo.SoftDeleteByPlaidTransactionID(ctx, userID, ptxID)
+			removal.source.bind(matching.AccountID, ptxID)
+			err = txRepo.SoftDeleteByPlaidTransactionID(ctx, userID, ptxID)
 			switch {
 			case errors.Is(err, repository.ErrNotFound):
 				// Already gone — count it anyway so the response number
@@ -1305,6 +1367,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err := alignPlaidOpeningDates(ctx, tx, userID, plaidItemID); err != nil {
 			return err
 		}
+		if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
+			return err
+		}
 
 		// Cursor advance — final write inside the same transaction. Always
 		// happens, even when result.Failed > 0: the whole point of the DLQ
@@ -1323,6 +1388,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	}
 	if reviewPending {
 		return SyncTransactionsResult{}, ErrRelinkReview
+	}
+	if reviewWait != nil {
+		return SyncTransactionsResult{}, reviewWait
 	}
 	diagnostic.phase = "complete"
 

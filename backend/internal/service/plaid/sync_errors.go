@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 )
 
 // Sync-error management domain errors.
@@ -188,6 +189,12 @@ func (s *Service) DismissSyncError(ctx context.Context, userID, errorID int64) e
 	return err
 }
 
+type syncErrorPayload struct {
+	PlaidTransaction
+	SourceProviderID string `json:"source_provider_id,omitempty"`
+	SourceDigest     string `json:"source_digest,omitempty"`
+}
+
 // RetrySyncError replays raw_payload through the same mapping path as a
 // live sync. On success the row is marked resolved=retried_ok. On failure
 // the row stays unresolved (no second DLQ row — that would multiply forever
@@ -210,10 +217,11 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		return ErrSyncErrorNotFound
 	}
 
-	var pt PlaidTransaction
-	if err := json.Unmarshal(row.RawPayload, &pt); err != nil {
+	var payload syncErrorPayload
+	if err := json.Unmarshal(row.RawPayload, &payload); err != nil {
 		return fmt.Errorf("%w: bad raw_payload: %v", ErrSyncErrorReplay, err)
 	}
+	pt := payload.PlaidTransaction
 
 	userRules, err := s.loadUserRules(ctx, userID)
 	if err != nil {
@@ -239,18 +247,18 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		txRepo := repository.NewTransactionRepository(tx)
 		acctRepo := repository.NewAccountRepository(tx)
 		syncErrRepo := repository.NewPlaidSyncErrorRepository(tx)
-		cache := map[string]accountRef{}
+		ref, err := resolveAccount(ctx, acctRepo, userID, item.PlaidItemID, pt.PlaidAccountID, map[string]accountRef{})
+		if err != nil {
+			return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
+		}
 
 		// Resurrect-aware insert path, mirroring SyncTransactions.
 		soft, err := txRepo.FindSoftDeletedByPlaidTransactionIDs(ctx, userID, []string{pt.PlaidTransactionID})
 		if err != nil {
 			return fmt.Errorf("plaid: retry lookup soft-deleted: %w", err)
 		}
+		wroteLedger := true
 		if len(soft) > 0 {
-			ref, err := resolveAccount(ctx, acctRepo, userID, item.PlaidItemID, pt.PlaidAccountID, cache)
-			if err != nil {
-				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
-			}
 			merged, err := MergePlaidUpdate(soft[0], pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
@@ -260,16 +268,23 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
 		} else {
-			ref, err := resolveAccount(ctx, acctRepo, userID, item.PlaidItemID, pt.PlaidAccountID, cache)
-			if err != nil {
-				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
-			}
 			mapped, err := MapPlaidTransaction(pt, userID, ref.ID, ref.AssetID, s.catMapper, userRules)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
-			if _, err := txRepo.CreateBatch(ctx, []model.Transaction{mapped}); err != nil {
+			inserted, err := txRepo.CreateBatch(ctx, []model.Transaction{mapped})
+			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
+			}
+			wroteLedger = inserted > 0
+		}
+		if wroteLedger && payload.SourceDigest != "" {
+			source := plaidsource.Row{
+				UserID: userID, PlaidItemID: item.ID, ProviderAccountID: pt.PlaidAccountID,
+				ProviderID: payload.SourceProviderID, PayloadDigest: payload.SourceDigest,
+			}
+			if err := plaidsource.New(tx).LinkRetry(ctx, source, ref.ID, pt.PlaidTransactionID); err != nil {
+				return fmt.Errorf("plaid: link retried source record: %w", err)
 			}
 		}
 

@@ -45,10 +45,12 @@ func loadItemHistory(tx *gorm.DB, userID, itemID int64) (itemHistory, error) {
 	err := tx.Where("user_id = ? AND plaid_item_id = ?", userID, itemID).Find(&accounts).Error
 	state := itemHistory{accounts: make(map[string]accountLink, len(accounts)), aliases: make(map[string]map[string]string)}
 	for _, link := range accounts {
-		if !link.Retired && link.AccountID == nil && !link.ConfirmedNew {
-			return state, ErrRelinkReview
-		}
 		state.accounts[link.ExternalID] = link
+		if !link.Retired && link.AccountID == nil && !link.ConfirmedNew {
+			if err == nil {
+				err = ErrRelinkReview
+			}
+		}
 	}
 	return state, err
 }

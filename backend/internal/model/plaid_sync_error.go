@@ -16,8 +16,8 @@ type PlaidSyncError struct {
 	UserID             int64   `gorm:"not null" json:"user_id"`
 	PlaidItemID        int64   `gorm:"column:plaid_item_id;not null" json:"plaid_item_id"`
 	PlaidTransactionID *string `gorm:"column:plaid_transaction_id" json:"plaid_transaction_id,omitempty"`
-	// RawPayload is the original Plaid row JSON. JSONB in Postgres; we
-	// keep it as json.RawMessage so handlers can echo it back unmodified.
+	// RawPayload stores the mapped fields used for replay and, where available,
+	// the reference to the original provider payload in the source archive.
 	RawPayload   json.RawMessage `gorm:"column:raw_payload;type:jsonb;not null" json:"raw_payload"`
 	ErrorCode    string          `gorm:"column:error_code;not null" json:"error_code"`
 	ErrorMessage string          `gorm:"column:error_message;not null" json:"error_message"`

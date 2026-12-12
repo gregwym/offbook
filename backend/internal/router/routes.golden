@@ -17,6 +17,8 @@ GET /api/v1/accounts
 GET /api/v1/accounts/:id
 GET /api/v1/accounts/:id/imports
 GET /api/v1/accounts/:id/pii
+GET /api/v1/accounts/:id/plaid-sources
+GET /api/v1/accounts/:id/plaid-sources/:source_id
 GET /api/v1/accounts/:id/reconciliation
 GET /api/v1/accounts/:id/shares
 GET /api/v1/ai/threads

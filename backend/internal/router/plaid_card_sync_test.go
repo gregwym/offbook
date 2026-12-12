@@ -22,6 +22,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -118,6 +119,14 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			wantLog: []string{"provider_status=historical_update_complete", "credit_received=1 credit_imported=1", "credit_present=yes unresolved=0"},
 		},
 		{
+			name: "successful retry links the original", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "source_retry", wantStatus: "ok_with_errors", wantCalls: 1, wantHTTP: 204,
+		},
+		{
+			name: "replaced pending removal keeps its original", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "source_pending", wantStatus: "ok", wantCalls: 2, wantRows: 1, wantHTTP: 204,
+		},
+		{
 			name: "scheduled Plaid failure", product: "transactions", status: private + "_upstream_error",
 			row: "provider_error", wantStatus: "error", wantCalls: 1, scheduled: true,
 			wantLog: []string{"source=scheduled", "transactions=provider_failed", "transactions_error=provider_error"},
@@ -130,6 +139,8 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			itemID := private + "_item"
 			accountID := private + "_account"
+			postedID := private + "_transaction"
+			pendingID := private + "_pending_transaction"
 			var calls atomic.Int32
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
@@ -158,7 +169,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 						if tc.row == "unmapped" {
 							reportedAccount = private + "_missing_account"
 						}
-						added := []any{}
+						added, removed := []any{}, []any{}
 						if tc.row != "" {
 							card["account_id"] = reportedAccount
 							out["accounts"] = []any{card}
@@ -167,13 +178,12 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 								amount = 2918372918372.91
 							}
 							row := map[string]any{
-								"account_id": reportedAccount, "transaction_id": private + "_transaction",
+								"account_id": reportedAccount, "transaction_id": postedID,
 								"name": private + "_description", "merchant_name": private + "_merchant",
 								"date": "2026-08-01", "amount": amount, "iso_currency_code": "USD",
 							}
 							added = append(added, row)
 							if tc.row == "posted_conflict" {
-								pendingID := private + "_pending_transaction"
 								if call == 1 {
 									pending := maps.Clone(row)
 									pending["transaction_id"], pending["pending"] = pendingID, true
@@ -182,8 +192,20 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 									row["pending_transaction_id"] = pendingID
 								}
 							}
+							if tc.row == "source_pending" {
+								switch call {
+								case 1:
+									row["transaction_id"], row["pending"] = pendingID, true
+								case 2:
+									row["pending_transaction_id"] = pendingID
+									removed = []any{map[string]any{"account_id": accountID, "transaction_id": pendingID}}
+								default:
+									added = []any{}
+									removed = []any{map[string]any{"account_id": accountID, "transaction_id": postedID}}
+								}
+							}
 						}
-						out["added"], out["modified"], out["removed"] = added, []any{}, []any{}
+						out["added"], out["modified"], out["removed"] = added, []any{}, removed
 						out["next_cursor"], out["has_more"], out["transactions_update_status"] = tc.cursor, false, tc.status
 					}
 				default:
@@ -230,8 +252,15 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				}
 			}()
 
-			if tc.row == "posted_conflict" {
+			if tc.row == "posted_conflict" || tc.row == "source_pending" {
 				request(http.MethodPost, "/plaid/items/"+itemID+"/sync", "", 204)
+			}
+			if tc.row == "source_retry" {
+				if err := g.Exec(`ALTER TABLE transactions ADD CONSTRAINT card_source_retry_fixture
+					CHECK (plaid_transaction_id <> 'PRIVATE_CARD_FIXTURE_transaction') NOT VALID`).Error; err != nil {
+					t.Fatal(err)
+				}
+				defer g.Exec("ALTER TABLE transactions DROP CONSTRAINT IF EXISTS card_source_retry_fixture")
 			}
 			logs.Reset()
 			if tc.scheduled {
@@ -292,6 +321,78 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 					t.Error("canceled retry logged the private lock query")
 				}
 			}
+			if tc.row != "source_retry" && tc.row != "source_pending" {
+				return
+			}
+			var account model.Account
+			if err := g.Where("user_id = ? AND plaid_account_id = ?", user.ID, accountID).Take(&account).Error; err != nil {
+				t.Fatal(err)
+			}
+			sourcePath := fmt.Sprintf("/accounts/%d/plaid-sources", account.ID)
+			listSources := func(filter string) []plaidsource.Row {
+				t.Helper()
+				var list struct{ Data []plaidsource.Row }
+				if err := json.Unmarshal(request(http.MethodGet, sourcePath+filter, "", 200).Body.Bytes(), &list); err != nil {
+					t.Fatal(err)
+				}
+				return list.Data
+			}
+			if tc.row == "source_retry" {
+				before := listSources("?unbooked=true")
+				if len(before) != 1 || before[0].Outcome != "failed" || before[0].TransactionID != nil {
+					t.Fatalf("missing the failed original: %+v", before)
+				}
+				var failure model.PlaidSyncError
+				if err := g.Where("user_id = ? AND resolved_at IS NULL", user.ID).Take(&failure).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := g.Exec("ALTER TABLE transactions DROP CONSTRAINT card_source_retry_fixture").Error; err != nil {
+					t.Fatal(err)
+				}
+				retryPath := fmt.Sprintf("/plaid/errors/%d/retry", failure.ID)
+				if err := g.Exec(`ALTER TABLE plaid_source_rows ADD CONSTRAINT card_source_link_fixture
+					CHECK (provider_id <> 'PRIVATE_CARD_FIXTURE_transaction' OR reason <> 'retried') NOT VALID`).Error; err != nil {
+					t.Fatal(err)
+				}
+				defer g.Exec("ALTER TABLE plaid_source_rows DROP CONSTRAINT IF EXISTS card_source_link_fixture")
+				request(http.MethodPost, retryPath, "", 502)
+				if rows := request(http.MethodGet, "/transactions?search="+private+"_description", "", 200); !strings.Contains(rows.Body.String(), `"total":0`) {
+					t.Fatal("the ledger write survived a failed archive link")
+				}
+				if err := g.Exec("ALTER TABLE plaid_source_rows DROP CONSTRAINT card_source_link_fixture").Error; err != nil {
+					t.Fatal(err)
+				}
+				request(http.MethodPost, retryPath, "", 204)
+				var entry model.Transaction
+				if err := g.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, postedID).Take(&entry).Error; err != nil {
+					t.Fatal(err)
+				}
+				after := listSources(fmt.Sprintf("?transaction_id=%d", entry.ID))
+				if len(after) != 1 || after[0].Outcome != "booked" || before[0].ID != after[0].ID ||
+					!before[0].LastSeenAt.Equal(after[0].LastSeenAt) || len(listSources("?unbooked=true")) != 0 || calls.Load() != 1 {
+					t.Fatalf("retry did not link the same original without a new Plaid request: %+v", after)
+				}
+				return
+			}
+			var entry model.Transaction
+			if err := g.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, postedID).Take(&entry).Error; err != nil {
+				t.Fatal(err)
+			}
+			filter := fmt.Sprintf("?transaction_id=%d", entry.ID)
+			assertPendingRemoval := func(want int) {
+				t.Helper()
+				linked := listSources(filter)
+				found := false
+				for _, row := range linked {
+					found = found || (row.Event == "removed" && row.ProviderID == pendingID && row.Outcome == "removed")
+				}
+				if len(linked) != want || !found || len(listSources("")) != want {
+					t.Fatalf("missing the pending removal from the account or posted entry: %+v", linked)
+				}
+			}
+			assertPendingRemoval(3)
+			request(http.MethodPost, "/plaid/items/"+itemID+"/sync", "", 204)
+			assertPendingRemoval(4)
 		})
 	}
 }
