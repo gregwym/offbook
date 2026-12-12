@@ -5,7 +5,7 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 // Journey for a manual credit card (#667, Daily Driver gates 3 and 5): the
 // balance is typed as the statement shows it (the amount owed, positive),
 // stored negative, and the Accounts summary and net worth subtract it. The
-// Update balance pre-fills the amount owed and confirms the signed balance. Throwaway
+// Update balance pre-fills the amount owed. Only confirmation changes the ledger. Throwaway
 // user; runs under desktop and mobile projects.
 
 test.describe('manual credit card balance', () => {
@@ -59,8 +59,11 @@ test.describe('manual credit card balance', () => {
     await expectNoOverflow(page)
     await testInfo.attach('update-card-owed', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Save balance' }).click()
-    await expect(dialog.getByRole('status')).toContainText('Balance is now -512.30 USD.')
-    await dialog.getByRole('button', { name: 'Done' }).click()
+    await expect(dialog.getByRole('status')).toContainText('Balance is now -450.00 USD.')
+    const pending = (await get(cookie, '/accounts')).data.find((a: { name: string }) => a.name === 'QA Visa')
+    expect(Number(pending.balance)).toBe(-450)
+    await confirmCardReport(page, '-62.3', '-512.30 USD')
+    await page.goto('/accounts')
     await expect(tile(page, 'Liabilities')).toContainText('-512.30')
     await expect(tile(page, 'Net worth')).toContainText('1,487.70')
     const after = (await get(cookie, '/accounts')).data.find((a: { name: string }) => a.name === 'QA Visa')
@@ -80,8 +83,8 @@ test.describe('manual credit card balance', () => {
     const credit = page.getByRole('dialog', { name: /Update balance/ })
     await credit.getByLabel('Amount owed (USD)').fill('-20')
     await credit.getByRole('button', { name: 'Save balance' }).click()
-    await expect(credit.getByRole('status')).toContainText('Balance is now 20.00 USD credit.')
-    await credit.getByRole('button', { name: 'Done' }).click()
+    await expect(credit.getByRole('status')).toContainText('Balance is now -512.30 USD.')
+    await confirmCardReport(page, '532.3', '20.00 USD credit')
     await expect(header.getByLabel('Account balance')).toHaveText('20.00 USD credit')
     await page.goto('/accounts')
     await expect(tile(page, 'Liabilities')).toContainText('credit')
@@ -92,6 +95,16 @@ test.describe('manual credit card balance', () => {
     await testInfo.attach('accounts-card-in-credit', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })
 })
+
+async function confirmCardReport(page: Page, difference: string, balance: string) {
+  await page.getByRole('dialog').getByRole('link', { name: 'View reconciliation' }).click()
+  await page.getByRole('button', { name: 'Preview adjustment' }).click()
+  await expect(page.getByText(`Post ${difference} USD on`)).toBeVisible()
+  await expectNoOverflow(page)
+  await page.getByRole('button', { name: 'Confirm adjustment' }).click()
+  await expect(page.getByText(/Reported balances match/)).toBeVisible()
+  await expect(page.getByLabel('Account balance', { exact: true })).toHaveText(balance)
+}
 
 function tile(page: Page, label: string) {
   return page.getByLabel('Accounts summary').locator('div').filter({ has: page.getByRole('term').filter({ hasText: label }) })
