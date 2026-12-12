@@ -1,0 +1,286 @@
+package plaid
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"slices"
+	"time"
+
+	plaidapi "github.com/plaid/plaid-go/v40/plaid"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/logging"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+)
+
+type bankBackfillAccount struct {
+	AccountID, AssetID, ReplacementID, LinkID int64
+	ExternalID, Currency, ActiveAccountID     string
+}
+
+// ArchivedBankPreview estimates an append-only recovery from retired source
+// records. Its scope is independent of the ordinary source preview.
+type ArchivedBankPreview struct {
+	ReplacementID int64                `json:"replacement_id,omitempty"`
+	Sources       int                  `json:"sources"`
+	Ambiguous     int                  `json:"ambiguous_sources,omitempty"`
+	Changes       []SourcePreviewEntry `json:"changes"`
+	Balances      []SourceBalancePoint `json:"balances"`
+	Reason        string               `json:"reason,omitempty"`
+}
+
+func (s *SourceService) PreviewArchivedBankHistory(ctx context.Context, userID, accountID int64, from, to string) (ArchivedBankPreview, error) {
+	ctx = logging.WithPrivateLogs(ctx)
+	out := ArchivedBankPreview{Changes: []SourcePreviewEntry{}, Balances: []SourceBalancePoint{}}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		account, err := repository.NewAccountRepository(tx).GetByID(ctx, userID, accountID)
+		if err != nil {
+			return err
+		}
+		if account.PlaidItemID == nil {
+			out.Reason = "no_active_source"
+			return nil
+		}
+		item, err := repository.NewPlaidItemRepository(tx).GetByPlaidItemID(ctx, userID, *account.PlaidItemID)
+		if errors.Is(err, repository.ErrNotFound) {
+			out.Reason = "no_active_source"
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		binding, err := retiredBankBinding(tx, item, accountID)
+		if err != nil {
+			return err
+		}
+		if binding == nil {
+			out.Reason = "no_unique_retired_source"
+			return nil
+		}
+		out.ReplacementID = binding.ReplacementID
+		plan, reason, err := planArchivedBankHistory(ctx, tx, item, *binding, from, to)
+		if err != nil {
+			return err
+		}
+		out.Reason = reason
+		out.Sources = plan.sources
+		out.Ambiguous = plan.ambiguous
+		for _, change := range plan.entries {
+			out.Changes = append(out.Changes, SourcePreviewEntry{
+				SourceID: change.sourceID,
+				Before:   archivedPreviewLine(change.before, binding.Currency),
+				After:    archivedPreviewLine(change.after, binding.Currency),
+			})
+		}
+		for _, balance := range plan.balances {
+			balance.Symbol = binding.Currency
+			out.Balances = append(out.Balances, balance)
+		}
+		return nil
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	return out, err
+}
+
+func archivedPreviewLine(row *model.Transaction, symbol string) *SourcePreviewLine {
+	if row == nil {
+		return nil
+	}
+	kind := row.Kind
+	if kind == "" {
+		kind = model.KindFlow
+	}
+	return &SourcePreviewLine{ID: row.ID, Symbol: symbol, Date: row.TransactionDate.Format(time.DateOnly), Kind: kind,
+		Amount: row.Amount, Description: sourceText(row.Description), Merchant: sourceText(row.MerchantName),
+		PostedDate: optionalPreviewDate(row.PostedDate)}
+}
+
+func retiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64) (*bankBackfillAccount, error) {
+	var accounts []bankBackfillAccount
+	err := tx.Raw(`
+		WITH bindings AS (
+			SELECT a.id AS account_id, a.primary_quote_asset_id AS asset_id,
+				retired.plaid_item_id AS replacement_id, retired.id AS link_id, retired.external_id,
+				retired.currency, a.plaid_account_id AS active_account_id,
+				count(*) OVER (PARTITION BY a.id) AS replacement_count
+			FROM accounts AS a
+			JOIN assets AS quote ON quote.id = a.primary_quote_asset_id
+			JOIN plaid_account_links AS active ON active.user_id = a.user_id AND active.account_id = a.id
+				AND active.plaid_item_id = @original AND active.external_id = a.plaid_account_id AND NOT active.retired
+				AND (active.relinked_at IS NULL OR active.history_verified)
+			JOIN plaid_account_links AS retired ON retired.user_id = a.user_id AND retired.account_id = a.id
+				AND retired.retired AND NOT retired.confirmed_new AND retired.relinked_at IS NOT NULL AND NOT retired.history_verified
+				AND retired.institution = active.institution AND retired.institution <> ''
+				AND retired.currency = quote.symbol AND retired.account_type = a.account_type
+			JOIN plaid_items AS older ON older.id = retired.plaid_item_id AND older.user_id = a.user_id
+				AND older.deleted_at IS NOT NULL AND coalesce(older.cursor, '') = '' AND older.created_at >= @created
+			WHERE a.user_id = @user AND a.id = @account AND a.plaid_item_id = @provider AND a.is_active AND a.deleted_at IS NULL
+				AND a.account_type IN ('checking', 'savings', 'credit_card', 'loan')
+				AND EXISTS (SELECT 1 FROM plaid_transaction_links d
+					WHERE d.user_id = a.user_id AND d.account_link_id = retired.id)
+		)
+		SELECT account_id, asset_id, replacement_id, link_id, external_id, currency, active_account_id
+		FROM bindings WHERE replacement_count = 1 ORDER BY account_id
+	`, map[string]any{"user": item.UserID, "original": item.ID, "provider": item.PlaidItemID, "created": item.CreatedAt, "account": accountID}).Scan(&accounts).Error
+	if err != nil || len(accounts) != 1 {
+		return nil, err
+	}
+	return &accounts[0], nil
+}
+
+type archivedBankPlan struct {
+	sources   int
+	ambiguous int
+	entries   []sourceLedgerChange
+	balances  []SourceBalancePoint
+}
+
+func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, account bankBackfillAccount,
+	from, to string,
+) (archivedBankPlan, string, error) {
+	var plan archivedBankPlan
+	obs, err := repository.NewBalanceObservationRepository(tx).ListByAccountAsset(ctx, item.UserID, account.AccountID, account.AssetID)
+	if err != nil {
+		return plan, "", err
+	}
+	if len(obs) == 0 {
+		return plan, "no_balance_observation", nil
+	}
+	firstObservation := obs[len(obs)-1]
+	if firstObservation.Source != "plaid" || firstObservation.ImportJobID != nil ||
+		(len(obs) > 1 && obs[len(obs)-2].AsOf.Equal(firstObservation.AsOf)) {
+		return plan, "balance_anchor_unverified", nil
+	}
+	var first string
+	err = tx.Model(&model.Transaction{}).Unscoped().
+		Where("user_id = ? AND account_id = ? AND NOT pending AND kind NOT IN ?", item.UserID, account.AccountID,
+			[]string{model.KindOpeningBalance, model.KindAdjustment}).
+		Select("COALESCE(MIN(transaction_date)::text, '')").Scan(&first).Error
+	if err != nil {
+		return plan, "", err
+	}
+	if first == "" {
+		return plan, "no_covered_history", nil
+	}
+	before := min(first, firstObservation.AsOf.UTC().Format(time.DateOnly))
+	var anchors []model.Transaction
+	err = tx.Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ?",
+		item.UserID, account.AccountID, account.AssetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
+		Order("transaction_date, id").Find(&anchors).Error
+	if err != nil {
+		return plan, "", err
+	}
+	openings := slices.DeleteFunc(slices.Clone(anchors), func(row model.Transaction) bool {
+		return row.Kind != model.KindOpeningBalance
+	})
+	if len(openings) > 1 || len(openings) == 1 && (openings[0].Source != "system" || openings[0].ImportJobID != nil ||
+		openings[0].CausedByObservationID == nil || *openings[0].CausedByObservationID != firstObservation.ID ||
+		openings[0].TransactionDate.Format(time.DateOnly) > first) {
+		return plan, "balance_anchor_unverified", nil
+	}
+
+	// Older captures may have lost their correction label on a retry.
+	// A sole correction can supersede additions only if it is the last distinct
+	// payload saved. Distinct corrections and removals have no safe replay here.
+	var rows []struct {
+		plaidsource.Row `gorm:"embedded"`
+		EventVersions   int
+		NewestPayloadID int64
+		LegacyRetry     bool
+	}
+	err = tx.Raw(`
+		WITH revisions AS (
+			SELECT s.*,
+				count(*) OVER (PARTITION BY provider_id, event) AS event_versions,
+				max(id) OVER (PARTITION BY provider_id) AS newest_payload_id,
+				bool_or(event = 'added' AND replay_seen_at IS DISTINCT FROM first_seen_at)
+					OVER (PARTITION BY provider_id) AS legacy_retry,
+				row_number() OVER (PARTITION BY provider_id ORDER BY (event = 'modified') DESC, id DESC) AS revision
+			FROM plaid_source_rows s
+			WHERE user_id = @user AND plaid_item_id = @replacement AND product = 'bank'
+				AND provider_account_id = @external AND reason <> 'cursor_already_advanced'
+				AND event IN ('added', 'modified')
+		)
+		SELECT r.* FROM revisions r
+		JOIN plaid_transaction_links draft ON draft.user_id = r.user_id AND draft.account_link_id = @link
+			AND draft.external_id = r.provider_id AND draft.transaction_id IS NULL
+			AND draft.canonical_id IS NULL AND NOT draft.confirmed_new
+		WHERE r.revision = 1 AND r.account_id = @account
+			AND r.outcome = 'pending_review' AND r.reason = 'account_or_history_review'
+			AND r.transaction_id IS NULL AND r.cash_transaction_id IS NULL AND r.provider_id <> '' AND r.booked_date BETWEEN @from AND @to AND r.booked_date < @before
+			AND NOT EXISTS (SELECT 1 FROM plaid_source_rows removed
+				WHERE removed.user_id = @user AND removed.product = 'bank' AND removed.provider_id = r.provider_id
+					AND removed.event = 'removed' AND removed.reason <> 'cursor_already_advanced'
+					AND ((removed.plaid_item_id = @replacement AND removed.provider_account_id IN ('', @external))
+						OR (removed.plaid_item_id = @original AND removed.provider_account_id IN ('', @active_account))))
+			AND NOT EXISTS (SELECT 1 FROM transactions t
+				WHERE t.user_id = @user AND t.plaid_transaction_id = r.provider_id)
+		ORDER BY r.booked_date, r.provider_id
+	`, map[string]any{"user": item.UserID, "original": item.ID, "active_account": account.ActiveAccountID, "account": account.AccountID,
+		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": before, "from": from, "to": to}).Scan(&rows).Error
+	if err != nil {
+		return plan, "", err
+	}
+	pii := repository.NewPIIRepository(tx)
+	var changes []sourceLedgerChange
+	var movements []balanceMovement
+	for _, row := range rows {
+		if row.EventVersions != 1 || row.ID != row.NewestPayloadID || (row.Event == "modified" && row.LegacyRetry) {
+			plan.ambiguous++
+			continue
+		}
+		raw, err := pii.Get(ctx, "plaid_source_row", row.ID, "payload")
+		if errors.Is(err, repository.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return plan, "", err
+		}
+		var original plaidapi.Transaction
+		if err := json.Unmarshal([]byte(raw), &original); err != nil {
+			continue
+		}
+		input := convertPlaidTransaction(original)
+		if input.Pending || input.PlaidAccountID != account.ExternalID || input.PlaidTransactionID != row.ProviderID ||
+			original.GetIsoCurrencyCode() != account.Currency || input.Date != row.BookedDate {
+			continue
+		}
+		mapped, err := MapPlaidTransaction(input, item.UserID, account.AccountID, account.AssetID, nil, nil)
+		if err != nil {
+			continue
+		}
+		mapped.Kind = model.KindFlow
+		changes = append(changes, sourceLedgerChange{ledgerPreviewChange{after: &mapped}, row.ID})
+		movements = append(movements, balanceMovement{mapped.TransactionDate, mapped.Amount})
+	}
+	if len(changes) == 0 {
+		return plan, "no_eligible_sources", nil
+	}
+	plan.sources = len(changes)
+	key := observedPositionKey{account.AccountID, account.AssetID}
+	for _, change := range planPlaidRebase(item.UserID, key, movements, false, obs, anchors) {
+		if change.after == nil || change.after.Kind != model.KindOpeningBalance {
+			return archivedBankPlan{}, "balance_anchor_unverified", nil
+		}
+		changes = append(changes, sourceLedgerChange{ledgerPreviewChange: change})
+	}
+	var ledger []model.Transaction
+	err = tx.Where("user_id = ? AND account_id = ? AND asset_id = ?", item.UserID, account.AccountID, account.AssetID).
+		Order("transaction_date, id").Find(&ledger).Error
+	if err != nil {
+		return archivedBankPlan{}, "", err
+	}
+	changes = alignPreviewOpenings(account.AssetID, ledger, obs, changes)
+	balances := previewBalancePoints(account.AssetID, ledger, obs, changes, before)
+	for _, point := range balances {
+		if point.Date >= before && !point.Difference.Equal(decimal.Zero) {
+			return archivedBankPlan{}, "covered_balance_would_change", nil
+		}
+	}
+	plan.entries, plan.balances = changes, balances
+	return plan, "", nil
+}

@@ -68,6 +68,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
 	var reportPreauthorization, revokePreauthorization atomic.Bool
 	var sendOriginalIncrement, hideOriginalCard, showBothOriginalCheckingIDs atomic.Bool
+	var archivedRevision atomic.Int32
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -223,6 +224,26 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			modified := []any{}
 			if request.AccessToken == newItem && rotateNewChecking.Load() {
 				modified = append(modified, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5))
+			}
+			if request.AccessToken == newItem && resume {
+				switch archivedRevision.Load() {
+				case 1:
+					modified = append(modified, transaction("-checking", "-historical", "Fixture Older Purchase", 240, 30))
+					if rotateBeforeReplacement {
+						modified = append(modified, transaction("-checking", "-uncertain", "Fixture Uncertain Purchase", 239, 40))
+						modified = append(modified, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 40))
+					}
+				case 2:
+					if rotateBeforeReplacement {
+						modified = append(modified, transaction("-checking", "-uncertain", "Fixture Uncertain Purchase", 239, 45))
+						modified = append(modified, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 45))
+					}
+				case 3:
+					if rotateBeforeReplacement {
+						rows = append(rows, transaction("-checking", "-uncertain", "Fixture Uncertain Purchase", 239, 45))
+						rows = append(rows, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 40))
+					}
+				}
 			}
 			response["added"], response["modified"], response["removed"] = rows, modified, removed
 			response["next_cursor"], response["has_more"], response["transactions_update_status"] = next, false, "HISTORICAL_UPDATE_COMPLETE"
@@ -524,6 +545,10 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					t.Fatalf("pending holdings changed the count of system entries from %d to %d", originalRows, rows)
 				}
 				if resume {
+					for _, revision := range []int32{1, 2, 3, 0} {
+						archivedRevision.Store(revision)
+						request("POST", "/plaid/items/new-item/sync-transactions", "", 409)
+					}
 					for _, a := range acc.Data {
 						if a.PlaidItemID == nil || *a.PlaidItemID != newItem {
 							t.Fatal("the pending replacement must have attached to the ledger accounts")
@@ -588,6 +613,48 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 200)
 					request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 404)
 					check("undo preserves ledger and balance before normal sync", 2, 2, 1, "3635")
+					for _, a := range original {
+						if a.AccountType != "checking" {
+							continue
+						}
+						target := fmt.Sprintf("/accounts/%d/plaid-sources/preview?archived_history=true&from=%s&to=%s",
+							a.ID, today.AddDate(0, 0, -365).Format(time.DateOnly), today.AddDate(0, 0, -21).Format(time.DateOnly))
+						var preview struct{ Data plaidsvc.ArchivedBankPreview }
+						if err := json.Unmarshal(request("GET", target, "", 200), &preview); err != nil {
+							t.Fatal(err)
+						}
+						if preview.Data.Sources != 1 || preview.Data.ReplacementID == 0 || len(preview.Data.Changes) != 2 || len(preview.Data.Balances) == 0 {
+							t.Fatalf("expected one archived purchase and its opening change: %+v", preview.Data)
+						}
+						if rotateBeforeReplacement && preview.Data.Ambiguous != 2 {
+							t.Fatalf("expected two ambiguous purchases after retries of opposite revisions: %+v", preview.Data)
+						}
+						if rotateBeforeReplacement {
+							// Simulate an older build overwriting the first correction on retry.
+							changed := g.Exec(`UPDATE plaid_source_rows SET event = 'added', replay_seen_at = last_seen_at
+								WHERE account_id = ? AND provider_id LIKE '%-earlier' AND event = 'modified' AND last_seen_at > first_seen_at`, a.ID)
+							if changed.Error != nil || changed.RowsAffected != 1 {
+								t.Fatalf("expected one repeated correction: %v, %d rows", changed.Error, changed.RowsAffected)
+							}
+							var legacy struct{ Data plaidsvc.ArchivedBankPreview }
+							if err := json.Unmarshal(request("GET", target, "", 200), &legacy); err != nil || legacy.Data.Sources != 1 || legacy.Data.Ambiguous != 2 {
+								t.Fatalf("legacy retry selected an uncertain revision: %+v, %v", legacy.Data, err)
+							}
+						}
+						change := preview.Data.Changes[0]
+						if change.SourceID == 0 || change.After == nil || change.After.Description != "Fixture Older Purchase" ||
+							change.After.Amount.String() != "-30" || change.Before != nil {
+							t.Fatalf("unexpected archived purchase: %+v", change)
+						}
+						point := preview.Data.Balances[len(preview.Data.Balances)-1]
+						if !point.Difference.IsZero() {
+							t.Fatalf("preview changes covered balance: %+v", point)
+						}
+						read("Fixture+Older+Purchase")
+						if tx.Total != 0 {
+							t.Fatal("read-only archived preview wrote a ledger entry")
+						}
+					}
 					sendOriginalIncrement.Store(true)
 					for range 2 {
 						request("POST", "/plaid/items/old-item/sync", "", 204)
