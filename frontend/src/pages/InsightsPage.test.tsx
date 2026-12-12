@@ -825,19 +825,21 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(priceButtons()).toEqual([null, null])
   })
 
-  it('can refresh a partial 3Y history after selling the last non-cash holding', async () => {
-    let refreshed = false
+  it.each([false, true])('refreshes sold holdings in 3Y history (missing daily price after first refresh: %s)', async (gap) => {
+    let refreshes = 0
     const ranges: string[] = []
     server.use(
       http.get('*/dashboard/net-worth', ({ request }) => {
         const months = new URL(request.url).searchParams.get('months') ?? ''
         ranges.push(months)
-        const complete = months !== '36' || refreshed
+        const complete = months !== '36' || refreshes > 0
         return HttpResponse.json({ data: [{ ...twoPoints[0], complete }, twoPoints[1]], total: 2 })
       }),
       http.post('*/prices/refresh', () => {
-        refreshed = true
-        return HttpResponse.json({ data: { refreshed: 0, historical: 1, skipped: [] } })
+        refreshes++
+        return HttpResponse.json({
+          data: { refreshed: 0, historical: 1, history_incomplete: gap && refreshes === 1, skipped: [] },
+        })
       }),
     )
     renderPage(<InsightsPage />)
@@ -847,6 +849,13 @@ describe('InsightsPage cash-only hierarchy', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
     await waitFor(() => expect(screen.queryByText(/those totals are partial/)).toBeNull())
     expect(ranges).toEqual(['12', '36', '36'])
+    if (gap) {
+      expect(screen.getByText(/Refresh again to retry/)).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Set price' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
+      await waitFor(() => expect(ranges).toEqual(['12', '36', '36', '36']))
+    }
+    expect(screen.queryByText(/Refresh again to retry/)).toBeNull()
     expect(priceButtons()).toEqual([null, null])
   })
 

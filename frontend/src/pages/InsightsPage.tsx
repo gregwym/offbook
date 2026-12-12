@@ -63,6 +63,7 @@ type SetPriceHandler = (target?: PriceTarget) => void
 export function InsightsPage() {
   const result = useScopedInsights()
   const { active, householdId } = useScopeStore()
+  const [historyIncomplete, setHistoryIncomplete] = useState(false)
   // true opens a blank Set price; an asset pre-fills it (#599).
   const [settingPrice, setSettingPrice] = useState<false | true | PriceTarget>(false)
 
@@ -79,9 +80,9 @@ export function InsightsPage() {
   }
 
   const showSetPrice = result.state === 'ready' && hasPriceableAssets(result.data)
-  // Sold assets may still need prices for earlier months.
+  // Month-end totals can be complete while the refresh still reports missing days.
   const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
-    !isFreshSignup(result.data) && result.data.net_worth_trend.some((p) => !p.complete)
+    !isFreshSignup(result.data) && (historyIncomplete || result.data.net_worth_trend.some((p) => !p.complete))
 
   return (
     <div className="space-y-6">
@@ -106,7 +107,10 @@ export function InsightsPage() {
                 Set price
               </button>
             )}
-            <RefreshPricesButton onRefreshed={result.reload} />
+            <RefreshPricesButton onRefreshed={(incomplete) => {
+              setHistoryIncomplete(incomplete)
+              result.reload()
+            }} />
           </div>
         )}
       </div>
@@ -175,7 +179,7 @@ function InsightsBody({
 // Phase 1). Clicking is the egress consent: public symbols and calendar
 // ranges go upstream. On success the page data reloads so valuations pick up the
 // fresh observations; skipped symbols are surfaced, not hidden.
-function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
+function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyIncomplete: boolean) => void }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -191,7 +195,7 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
       if (r.historical > 0) parts.push(`${r.historical} historical prices added`)
       if (r.history_incomplete) parts.push('Some days are missing. Refresh again to retry.')
       setNote(parts.join(' · '))
-      onRefreshed()
+      onRefreshed(r.history_incomplete)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'refresh failed')
     } finally {
