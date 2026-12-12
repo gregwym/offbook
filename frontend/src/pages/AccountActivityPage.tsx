@@ -107,6 +107,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         </nav>
         {view.kind !== 'reconciliation' && (
           <Link to={`${transactionsPath}/reconciliation`} className={`mb-3 flex min-h-10 flex-wrap items-center gap-x-2 rounded-md px-3 py-2 text-sm ${account.needs_attention ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-600'}`}>
+            <span className="font-medium">Reconciliation</span>
             {account.last_observed_balance != null && (
               <span className="wrap-anywhere">{isBrokerage(account) ? 'Reported cash' : 'Reported'} {account.last_observed_balance} {account.currency}</span>
             )}
@@ -115,7 +116,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
               ? 'Review differences'
               : account.last_observed_at && !account.balance_unconfirmed
                 ? `Matched · ${account.last_observed_at.slice(0, 10)}`
-                : 'Reconciliation history'}</span>
+                : 'View history'}</span>
           </Link>
         )}
       </section>

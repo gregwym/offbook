@@ -216,7 +216,7 @@ func (h *AccountHandler) UpdateBalance(c *gin.Context) {
 func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, service.ErrDifferenceChanged):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "DIFFERENCE_CHANGED"})
+		c.JSON(http.StatusConflict, gin.H{"error": "Review the updated difference before confirming.", "code": "DIFFERENCE_CHANGED"})
 	case errors.Is(err, service.ErrAccountNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "ACCOUNT_NOT_FOUND"})
 	case errors.Is(err, service.ErrEmptyName),

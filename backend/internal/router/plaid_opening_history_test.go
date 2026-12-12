@@ -270,14 +270,14 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			accountView := readAccount()
 			wantCurrent := latestTotal
 			if unknownCash {
-				if accountView.BalanceComplete {
+				if history.Data[2].Complete || !accountView.Unconfirmed || accountView.BalanceComplete {
 					t.Fatal("missing cash marked complete")
 				}
 			}
 			if unconfirmed {
 				wantCurrent = "40"
-				if accountView.BalanceComplete || accountView.Positions == nil ||
-					len(*accountView.Positions) != 1 || !accountView.Unconfirmed || !stockTraded.Equal(decimal.NewFromInt(4)) {
+				if history.Data[2].Complete || accountView.BalanceComplete || accountView.Positions == nil ||
+					len(*accountView.Positions) != 1 || !(*accountView.Positions)[0].Unconfirmed || !accountView.Unconfirmed || !stockTraded.Equal(decimal.NewFromInt(4)) {
 					t.Fatal("unconfirmed holdings must not appear as a confirmed position, but their trades must be imported")
 				}
 			}

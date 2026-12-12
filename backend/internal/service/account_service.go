@@ -490,6 +490,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 		}
 		assets[a.ID] = a
 		details = append(details, AccountPosition{
+			Unconfirmed:    p.BalanceUnconfirmed,
 			AssetID:        a.ID,
 			Symbol:         a.Symbol,
 			Kind:           a.Kind,

@@ -857,6 +857,12 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Errorf("exchange balance=%s with %d holdings, complete=%t, want balance=%s with %d holdings, complete=%t",
 				detail.Data.Balance, len(*detail.Data.Positions), detail.Data.BalanceComplete, total, holdings, complete)
 		}
+		for _, p := range *detail.Data.Positions {
+			wantUnverified := p.Symbol == "USD" && cash == "-290" || p.Symbol == "SIMFORMERCOIN" && closed == "-1"
+			if p.Unconfirmed != wantUnverified {
+				t.Errorf("unverified %s = %t, want %t", p.Symbol, p.Unconfirmed, wantUnverified)
+			}
+		}
 		if holdings == 9 && (len(detail.Data.UnpricedAssets) != 1 || detail.Data.UnpricedAssets[0].Symbol != "SIMFORMERCOIN") || holdings != 9 && len(detail.Data.UnpricedAssets) != 0 {
 			t.Errorf("missing quotes: %+v", detail.Data.UnpricedAssets)
 		}

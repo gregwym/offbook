@@ -75,6 +75,7 @@ type UnpricedAsset struct {
 }
 
 type AccountPosition struct {
+	Unconfirmed    bool             `json:"balance_unconfirmed,omitempty"`
 	AssetID        int64            `json:"asset_id"`
 	Symbol         string           `json:"symbol"`
 	Kind           string           `json:"kind"`

@@ -84,7 +84,7 @@ func (c *ledgerComparison) related() []RelatedEntry {
 	return entries
 }
 
-var ErrDifferenceChanged = errors.New("This difference changed. Review the latest report before confirming.")
+var ErrDifferenceChanged = errors.New("reconciliation difference changed")
 
 type DifferencePreview struct {
 	AssetID       int64            `json:"asset_id" binding:"gt=0"`
