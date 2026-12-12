@@ -45,7 +45,13 @@ func previewPlaidSource(ctx context.Context, tx *gorm.DB, source plaidsource.Rep
 		if next.Kind == "" {
 			next.Kind = model.KindFlow
 		}
-		return diffSourceEntries(ledger, cash, []*model.Transaction{&next}), "", nil
+		changes := diffSourceEntries(ledger, cash, []*model.Transaction{&next})
+		// The old archive cannot distinguish reapplying a revision from
+		// redelivering it. Keep the booked entry when the replay disagrees.
+		if len(changes) != 0 && ledger.ID != 0 && source.Outcome == "booked" && source.ReplaySeenAt == nil {
+			return nil, "unverified_revision_order", nil
+		}
+		return changes, "", nil
 	}
 
 	var input plaidapi.InvestmentTransaction

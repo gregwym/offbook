@@ -752,6 +752,44 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 		}
 	})
+	t.Run("upgrading legacy sightings cannot undo a booked card correction", func(t *testing.T) {
+		setPhase("further card correction")
+		post(path+"/sync", "", 204)
+		setPhase("repeat prior correction as added")
+		post(path+"/sync", "", 204)
+		legacy := func() {
+			t.Helper()
+			// Migration 61 retained the first event, but a repeated added
+			// payload cleared the reason and advanced last_seen_at.
+			rows := db.Model(&plaidsource.Row{}).Where("user_id = ? AND account_id = ?", user.ID, card.ID)
+			check(rows.Update("replay_seen_at", nil).Error)
+			check(rows.Where("booked_date = ?", day(12)).Update("reason", "").Error)
+		}
+		legacy()
+		getPreview(previewURL(cardSources, day(12), day(12)))
+		if preview.Data.Sources != 0 || len(preview.Data.Changes) != 0 {
+			t.Errorf("a legacy retransmission displaced the active correction: %+v", preview.Data)
+		}
+		getPreview(previewURL(cardSources, day(11), day(11)))
+		if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 || len(preview.Data.Excluded) != 0 {
+			t.Errorf("the booked correction should still be visible: %+v", preview.Data)
+		}
+
+		setPhase("apply prior correction again")
+		post(path+"/sync", "", 204)
+		getPreview(previewURL(cardSources, day(12), day(12)))
+		if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 || len(preview.Data.Excluded) != 0 {
+			t.Errorf("a new confirmed correction should win: %+v", preview.Data)
+		}
+		legacy()
+		// Legacy metadata is indistinguishable when the payload really did
+		// become current again, then was also retransmitted as added.
+		getPreview(previewURL(cardSources, day(12), day(11)))
+		if len(preview.Data.Changes) != 0 || len(preview.Data.Excluded) != 1 ||
+			preview.Data.Excluded[0].Reason != "unverified_revision_order" {
+			t.Errorf("ambiguous legacy metadata must not propose a rewrite: %+v", preview.Data)
+		}
+	})
 	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
 		t.Fatal("the later cancellation did not remove both legs or a retry resurrected them")
 	}

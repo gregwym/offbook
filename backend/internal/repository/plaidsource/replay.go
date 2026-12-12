@@ -10,11 +10,11 @@ type ReplayRow struct {
 
 func (r *Repository) Replay(ctx context.Context, userID, accountID int64, from, to string) ([]ReplayRow, error) {
 	db := r.db.WithContext(ctx)
-	// Rows recorded before replay_seen_at still have their first booking
-	// time. An old `added` sighting could have advanced only last_seen_at.
+	// On older bank rows a repeated added event could clear the booking reason
+	// and advance last_seen_at, even if the payload first arrived as modified.
 	const replayDate = `CASE WHEN reason = 'duplicate_added' THEN NULL
 		WHEN replay_seen_at IS NOT NULL THEN replay_seen_at
-		WHEN product = 'bank' AND event = 'added' AND outcome = 'booked' AND reason = '' THEN first_seen_at
+		WHEN product = 'bank' AND outcome = 'booked' AND reason = '' THEN first_seen_at
 		ELSE last_seen_at END`
 	const replayOrder = "replay_at DESC NULLS LAST, id DESC"
 	latestSource := db.Model(&Row{}).

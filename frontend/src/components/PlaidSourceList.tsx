@@ -40,6 +40,7 @@ const REASONS: Record<string, string> = {
   no_live_ledger_entry: 'No active ledger entry matched this removal.',
   provider_cancelled_entry: 'A separate Plaid event cancelled this transaction.',
   unresolved_security: 'Offbook could not match the security to an asset.',
+  unverified_revision_order: 'The older archive cannot confirm which correction was applied. The booked entry is kept.',
   pending_replaced_by_posted: 'The posted transaction replaced this authorization.',
   invalid_source_payload: 'The saved record could not be read.',
   invalid_source_security: 'The saved security could not be read.',
