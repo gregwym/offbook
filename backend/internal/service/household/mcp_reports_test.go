@@ -175,6 +175,8 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 	if err != nil || !generated.After(observation.AsOf) {
 		t.Fatalf("report generation time %q must follow the stored observation", generatedAt)
 	}
+	broker, item := pendingPortfolio(t, db, reader)
+	check("personal awaiting holdings", call(personal, "overview"), map[string]any{"net_worth": "10", "net_worth_complete": false})
 	sharedBook := client(keyRequest(http.MethodPut, "household", 200))
 	refused(personal)
 	check("shared overview", call(sharedBook, "overview"), map[string]any{"book": "household", "spending": "28", "currency": "USD", "net_worth": "160", "flow_complete": true})
@@ -191,6 +193,15 @@ func TestMCPReports_MemberBooks(t *testing.T) {
 		t.Fatal("household returned personal account details")
 	}
 	check("shared balance checks", health, map[string]any{"book": "household", "account_count": json.Number("3"), "shared_accounts_without_check_date": json.Number("3")})
+	check("private pending", call(sharedBook, "overview"), map[string]any{"net_worth": "160", "net_worth_complete": true})
+	setShare(t, db, broker.ID, family.ID, model.VisibilityBalanceOnly)
+	check("shared pending", call(sharedBook, "overview"), map[string]any{"net_worth": "160", "net_worth_complete": false})
+	check("shared pending health", call(sharedBook, "data_health"), map[string]any{"partial_balances": json.Number("1")})
+	if err := db.Model(item).Update("last_sync_status", "ok").Error; err != nil {
+		t.Fatal(err)
+	}
+	check("confirmed zero", call(sharedBook, "overview"), map[string]any{"net_worth": "160", "net_worth_complete": true})
+	check("shared zero health", call(sharedBook, "data_health"), map[string]any{"partial_balances": json.Number("0")})
 	// Balance-only sharing permits totals and their completeness, without asset names.
 	unpricedShared := seedAsset(t, db, "MCPBALANCEONLY", model.AssetKindEquity, usd)
 	upsertPosition(t, db, owner, balance.ID, unpricedShared, "3")

@@ -22,7 +22,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/household"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -271,6 +274,62 @@ func TestAggregator_AccountSummaries_InGraceExcluded(t *testing.T) {
 	if len(out) != 1 || out[0].AccountID != ownerAcct.ID {
 		t.Fatalf("out = %+v, want one entry for owner only", out)
 	}
+}
+
+func pendingPortfolio(t *testing.T, db *gorm.DB, userID int64) (*model.Account, *model.PlaidItem) {
+	t.Helper()
+	item := &model.PlaidItem{UserID: userID, PlaidItemID: fmt.Sprintf("pending-%d", userID), AccessTokenEnc: []byte("fixture"), LastSyncStatus: "error"}
+	if err := db.Create(item).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Unscoped().Delete(item) })
+	broker := seedAccount(t, db, userID, "broker")
+	if err := db.Model(broker).Updates(map[string]any{"account_type": "investment", "plaid_item_id": item.PlaidItemID, "plaid_account_id": item.PlaidItemID + "-broker"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	return broker, item
+}
+
+func TestNetWorthPendingPortfolio(t *testing.T) {
+	ctx := t.Context()
+	agg, db := newAggregator(t)
+	user := seedUser(t, db, "investor")
+	family := seedHouseholdRow(t, db, user, "family", 30)
+	addMember(t, db, family.ID, user, model.RoleOwner, nil)
+	cash := seedAccount(t, db, user, "cash")
+	usd := cash.PrimaryQuoteAssetID
+	setShare(t, db, cash.ID, family.ID, model.VisibilityBalanceOnly)
+	upsertPosition(t, db, user, cash.ID, usd, "100")
+	seedHoldingTxn(t, db, user, cash.ID, usd, model.KindOpeningBalance, valuation.MonthEndGrid(time.Now(), 2)[0].Add(-time.Hour), "100")
+	broker, item := pendingPortfolio(t, db, user)
+	val := valuation.NewService(repository.NewPositionRepository(db), repository.NewPriceRepository(db), repository.NewAssetRepository(db), repository.NewAccountRepository(db))
+	dash := service.NewDashboardService(repository.NewDashboardRepository(db), repository.NewTransactionRepository(db), repository.NewUserRepository(db), val)
+	check := func(personal, shared bool, total string) {
+		t.Helper()
+		p, err := dash.NetWorth(ctx, user, 2)
+		if err != nil || len(p) != 2 || !p[0].Complete || p[0].Total != "100" || p[1].Complete != personal || p[1].Total != total {
+			t.Fatalf("personal trend: %+v, %v", p, err)
+		}
+		h, err := agg.NetWorthTrend(ctx, family.ID, 2)
+		if err != nil || len(h) != 2 || !h[0].Complete || h[0].Value != "100" || h[1].Complete != shared || h[1].Value != total {
+			t.Fatalf("household trend: %+v, %v", h, err)
+		}
+	}
+	check(false, true, "100")
+	setShare(t, db, broker.ID, family.ID, model.VisibilityBalanceAndTxns)
+	check(false, false, "100")
+	if err := db.Model(item).Update("last_sync_status", "ok").Error; err != nil {
+		t.Fatal(err)
+	}
+	check(true, true, "100")
+	upsertPosition(t, db, user, broker.ID, usd, "20")
+	seedHoldingTxn(t, db, user, broker.ID, usd, model.KindOpeningBalance, time.Now().UTC(), "20")
+	check(true, true, "120")
+	// A later sync error cannot turn a populated account back into a missing first snapshot.
+	if err := db.Model(item).Update("last_sync_status", "error").Error; err != nil {
+		t.Fatal(err)
+	}
+	check(true, true, "120")
 }
 
 // TestAggregator_NetWorthTrend returns one point per day in the window

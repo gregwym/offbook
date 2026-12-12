@@ -46,6 +46,21 @@ func (r *positionRepo) GetByID(ctx context.Context, userID, id int64) (*model.Po
 	return &p, nil
 }
 
+// holdingsPendingSQL mirrors AccountService.setBalance at account scope.
+// A missing first snapshot has no position on which to flag an unknown quantity.
+const holdingsPendingSQL = `(
+	a.account_type IN ('investment', 'crypto')
+	AND EXISTS (
+		SELECT 1 FROM plaid_items i
+		WHERE i.user_id = a.user_id AND i.plaid_item_id = a.plaid_item_id
+		  AND i.deleted_at IS NULL AND i.last_sync_status <> 'ok'
+	)
+	AND NOT EXISTS (
+		SELECT 1 FROM positions held
+		WHERE held.user_id = a.user_id AND held.account_id = a.id AND held.deleted_at IS NULL
+	)
+)`
+
 // positionBalanceUnconfirmedSQL uses positions p and accounts a. A finite
 // Plaid activity window supplies movements, but no initial quantity.
 const positionBalanceUnconfirmedSQL = `(

@@ -6,8 +6,7 @@ export type DashboardSummary = {
   flow_complete: boolean
   period: { key: string; from: string; to: string }
   net_worth: string
-  // false when a held position had no fresh price — net_worth is a
-  // partial sum (#344).
+  // False for missing holdings, unconfirmed quantities or missing prices.
   net_worth_complete: boolean
   // net_worth_unpriced names each asset the headline left out (#599): a
   // fiat entry is a missing exchange rate into net_worth_currency, anything
@@ -61,8 +60,7 @@ export type CashFlowMonth = {
 export type NetWorthPoint = {
   date: string // YYYY-MM-DD (month-end)
   total: string
-  // false when an asset held at this month-end had no available price, so
-  // `total` is a partial sum (#282).
+  // The latest month also reflects a pending first holdings snapshot.
   complete: boolean
   // Month-end value split by asset kind (#374 drill-in); slices sum to total.
   by_kind?: { kind: string; value: string; complete: boolean }[]

@@ -84,6 +84,7 @@ type HouseholdAggregatorRepository interface {
 	// with any household. Order: most recently updated first.
 	ListPersonalThreadsForUser(ctx context.Context, userID int64, limit int) ([]model.AIThread, error)
 
+	HasPendingHoldings(ctx context.Context, accountIDs []int64) (bool, error)
 	// SharedPositions reads current holdings within the already-visible account set.
 	SharedPositions(ctx context.Context, accountIDs []int64) ([]SharedPosition, error)
 
@@ -325,6 +326,20 @@ func (r *householdAggregatorRepo) ListSharedThreads(ctx context.Context, househo
 	return out, err
 }
 
+func (r *householdAggregatorRepo) HasPendingHoldings(ctx context.Context, accountIDs []int64) (bool, error) {
+	if len(accountIDs) == 0 {
+		return false, nil
+	}
+	var pending bool
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT EXISTS (
+			SELECT 1 FROM accounts a
+			WHERE a.deleted_at IS NULL AND a.id IN ? AND `+holdingsPendingSQL+`
+		)
+	`, accountIDs).Scan(&pending).Error
+	return pending, err
+}
+
 func (r *householdAggregatorRepo) SharedPositions(ctx context.Context, accountIDs []int64) ([]SharedPosition, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
@@ -441,7 +456,7 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		                  AND MIN(obs.checked_on) = MAX(obs.checked_on)
 		            THEN TO_CHAR(MIN(obs.checked_on), 'YYYY-MM-DD')
 		       END AS balance_checked_on,
-		       BOOL_AND(p.id IS NULL OR (NOT valuation.balance_unconfirmed
+		       NOT `+holdingsPendingSQL+` AND BOOL_AND(p.id IS NULL OR (NOT valuation.balance_unconfirmed
 		                AND (p.quantity = 0 OR p.asset_id = qa.id
 		                     OR COALESCE(rate.as_of >= ?, FALSE)))) AS complete
 		FROM accounts a

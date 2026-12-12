@@ -60,8 +60,7 @@ type HouseholdDashboard struct {
 	FlowComplete bool         `json:"flow_complete"`
 	Period       PeriodWindow `json:"period"`
 	NetWorth     string       `json:"net_worth"` // sum across balance_only + balance_and_txns shares
-	// NetWorthComplete is false when a shared position had no price within
-	// the valuation stale window and was excluded from the total.
+	// Coverage includes pending first snapshots of live, shared accounts.
 	NetWorthComplete bool   `json:"net_worth_complete"`
 	NetWorthCurrency string `json:"net_worth_currency"`
 	// NetWorthUnpriced names each asset left out of NetWorth (#601), so the
@@ -223,8 +222,7 @@ type AssetClassAllocation struct {
 // NetWorthPoint is one (date, value) row of the household net-worth trend.
 // Date is the month-end instant; Value is the rolled-up net worth across
 // shared accounts owned by live members at that point, in the household quote
-// currency. Complete is false when an asset held at that month-end had no
-// available price — Value is then a partial sum (#282), not a silent $0.
+// currency. Only the current month also reflects a pending first snapshot.
 type NetWorthPoint struct {
 	Date     time.Time `json:"date"`
 	Value    string    `json:"value"`
@@ -249,9 +247,7 @@ type AccountSummary struct {
 	Balance          string  `json:"balance"`
 	OwnerUserID      int64   `json:"owner_user_id"`
 	Visibility       string  `json:"visibility"`
-	// Complete is false when a position in this account had no price
-	// observed within the valuation stale window — Balance may rest on a
-	// stale rate, so the UI flags it as partial (#339, #282 contract).
+	// Missing holdings, unconfirmed balances and stale prices make a row partial.
 	Complete bool `json:"complete"`
 }
 
@@ -290,6 +286,10 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	}
 	txAccounts := filterAccountsByUsers(txShares, liveUserIDs)
 
+	pending, err := a.repo.HasPendingHoldings(ctx, netWorthAccounts)
+	if err != nil {
+		return nil, err
+	}
 	worth, err := a.valueSharedPositions(ctx, householdID, netWorthAccounts)
 	if err != nil {
 		return nil, err
@@ -324,7 +324,7 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	return &HouseholdDashboard{
 		Period:           PeriodWindow{Key: period, From: from, To: to},
 		NetWorth:         worth.total.String(),
-		NetWorthComplete: len(worth.unpriced) == 0 && !worth.hasUnconfirmedBalance,
+		NetWorthComplete: len(worth.unpriced) == 0 && !worth.hasUnconfirmedBalance && !pending,
 		NetWorthCurrency: worth.currency,
 		NetWorthUnpriced: worth.unpriced,
 		Income:           flow.Inflow.String(),
@@ -898,6 +898,13 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 		})
 	if err != nil {
 		return nil, fmt.Errorf("net worth series: %w", err)
+	}
+	pending, err := a.repo.HasPendingHoldings(ctx, accountIDs)
+	if err != nil {
+		return nil, err
+	}
+	if pending && len(series) > 0 {
+		series[len(series)-1].HasUnconfirmedBalance = true
 	}
 	out := make([]NetWorthPoint, 0, len(series))
 	for _, p := range valuation.TrimUnknownStart(series, held) {

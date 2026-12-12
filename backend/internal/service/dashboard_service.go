@@ -32,9 +32,8 @@ const MaxDashboardTrendMonths = 36
 var ErrInvalidPeriod = errors.New("invalid period")
 
 // DashboardSummary mirrors the API response shape exactly. The handler can
-// json-encode this directly. NetWorthComplete is false when a held position
-// had no fresh price, so NetWorth is a partial sum (#282/#344) — the UI
-// flags it instead of presenting a confident-but-understated figure.
+// json-encode this directly. Missing holdings, unconfirmed quantities and
+// stale or missing prices make the headline partial.
 type DashboardSummary struct {
 	FlowComplete     bool         `json:"flow_complete"`
 	Period           PeriodWindow `json:"period"`
@@ -90,10 +89,8 @@ type CashFlowMonth struct {
 	Net      string `json:"net"`
 }
 
-// NetWorthPoint is one month-end of the net-worth trend. Complete is false
-// when at least one held asset had no available price at that month-end, so
-// Total is a partial sum (#282) — the UI can flag "incomplete" rather than
-// present a confident-but-wrong figure.
+// NetWorthPoint is a month-end valuation. Only the current month also
+// reflects a pending first snapshot.
 type NetWorthPoint struct {
 	Date     string `json:"date"`
 	Total    string `json:"total"`
@@ -160,6 +157,10 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	if err != nil {
 		return nil, err
 	}
+	pending, err := s.repo.HasPendingHoldings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
 	allocPositions, err := s.repo.ListPositionsForAllocation(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -194,7 +195,7 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 		FlowComplete:     agg.FlowComplete,
 		Period:           PeriodWindow{Key: period, From: from, To: to},
 		NetWorth:         netWorth.Value.String(),
-		NetWorthComplete: netWorth.Complete(),
+		NetWorthComplete: netWorth.Complete() && !pending,
 		NetWorthUnpriced: unpriced,
 		NetWorthCurrency: currency,
 		Income:           agg.Income.String(),
@@ -349,6 +350,13 @@ func (s *DashboardService) NetWorth(ctx context.Context, userID int64, months in
 		return nil, err
 	}
 
+	pending, err := s.repo.HasPendingHoldings(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if pending && len(series) > 0 {
+		series[len(series)-1].HasUnconfirmedBalance = true
+	}
 	out := make([]NetWorthPoint, 0, len(series))
 	for _, p := range valuation.TrimUnknownStart(series, held) {
 		out = append(out, NetWorthPoint{

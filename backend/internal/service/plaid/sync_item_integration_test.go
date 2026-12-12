@@ -103,6 +103,17 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 		t.Fatalf("missing holdings presented as complete: %+v", view)
 	}
 
+	val := valuation.NewService(repository.NewPositionRepository(g), repository.NewPriceRepository(g), repository.NewAssetRepository(g), accounts)
+	dashboard := service.NewDashboardService(repository.NewDashboardRepository(g), repository.NewTransactionRepository(g), repository.NewUserRepository(g), val)
+	checkOverview := func(complete bool) {
+		t.Helper()
+		summary, err := dashboard.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		if err != nil || summary.NetWorth != "0" || summary.NetWorthComplete != complete || len(summary.NetWorthUnpriced) != 0 {
+			t.Fatalf("expected zero subtotal with complete=%t, got %+v, %v", complete, summary, err)
+		}
+	}
+	checkOverview(false)
+
 	for _, reported := range []map[string]any{
 		{"current": 2100, "iso_currency_code": "USD"},
 		{"current": 0, "available": 2100, "iso_currency_code": "USD"},
@@ -124,6 +135,8 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	if !view.BalanceComplete || view.HoldingsPending || !view.Balance.IsZero() {
 		t.Fatal("confirmed empty portfolio should show a complete zero")
 	}
+
+	checkOverview(true)
 
 	accountsFail.Store(true)
 	before := holdingsCalls.Load()

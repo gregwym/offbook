@@ -408,7 +408,7 @@ function NetWorthBand({
               </ResponsiveContainer>
               {hasPartialMonths && (
                 <div className="mt-1 text-[11px] text-amber-700">
-                  ◌ marked months include assets without prices — those totals are partial.
+                  ◌ Some balances or prices are unavailable for marked months, so those totals are partial.
                 </div>
               )}
               <KindBreakdown trend={trend} currency={data.net_worth_currency} />
