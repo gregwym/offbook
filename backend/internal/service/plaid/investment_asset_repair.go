@@ -85,7 +85,10 @@ func ownsLegacyCryptoHolding(tx *gorm.DB, userID, accountID, assetID int64) (boo
 			LEFT JOIN account_balance_observations AS b ON b.id = t.caused_by_observation_id
 			WHERE t.asset_id = @asset AND (
 				(t.user_id, t.account_id) <> (@user, @account) OR NOT COALESCE(
-					(t.source = 'plaid' AND t.kind = 'trade_leg' AND t.external_id = t.plaid_transaction_id || ':sec')
+					(t.source = 'plaid' AND (
+						(t.kind = 'trade_leg' AND t.external_id = t.plaid_transaction_id || ':sec') OR
+						(t.kind = 'flow' AND t.external_id = t.plaid_transaction_id)
+					))
 					OR (t.source = 'system' AND b.source = 'plaid' AND (b.user_id, b.account_id, b.asset_id) = (@user, @account, @asset)),
 					false
 				)

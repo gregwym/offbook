@@ -18,12 +18,13 @@ import (
 )
 
 type SyncInvestmentTransactionsResult struct {
-	PairedInserted int `json:"paired_inserted"`
-	CashInserted   int `json:"cash_inserted"`
-	Cancelled      int `json:"cancelled"`
-	Skipped        int `json:"skipped"`
-	Failed         int `json:"failed"`
-	assetConflict  bool
+	PairedInserted   int `json:"paired_inserted"`
+	CashInserted     int `json:"cash_inserted"`
+	SecurityInserted int `json:"security_inserted"`
+	Cancelled        int `json:"cancelled"`
+	Skipped          int `json:"skipped"`
+	Failed           int `json:"failed"`
+	assetConflict    bool
 }
 
 // SyncInvestmentTransactions applies the same eligibility and account selection
@@ -347,9 +348,18 @@ func applyInvestmentHistory(
 			row.source.outcome("skipped", reason)
 			continue
 		}
-		isTrade := isInvestmentTrade(row)
+		isTrade, securityTransfer := isInvestmentTrade(row), false
+		if isInvestmentSecurityTransfer(row) {
+			var reason string
+			securityTransfer, reason = investmentTransferAsset(row, securities[*row.PlaidSecurityID])
+			if reason != "" {
+				result.Skipped++
+				row.source.outcome("skipped", reason)
+				continue
+			}
+		}
 		var assetID int64
-		if isTrade && row.PlaidSecurityID != nil {
+		if (isTrade || securityTransfer) && row.PlaidSecurityID != nil {
 			id := *row.PlaidSecurityID
 			securityKey := investmentSecurityKey{row.PlaidAccountID, id}
 			var resolved bool
@@ -365,6 +375,11 @@ func applyInvestmentHistory(
 				}
 				resolvedAssets[securityKey] = assetID
 			}
+		}
+		if securityTransfer && (assetID == 0 || assetID == account.PrimaryQuoteAssetID) {
+			result.Skipped++
+			row.source.outcome("skipped", "unresolved_security")
+			continue
 		}
 		plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, assetID)
 		if err != nil {
@@ -386,13 +401,19 @@ func applyInvestmentHistory(
 			recordChange(*plan.Cash, plan.Cash.Amount)
 			result.PairedInserted++
 			row.source.outcome("booked", "")
-		case ActionSingleCash:
-			if err := txRepo.Create(ctx, plan.Cash); err != nil {
+		case ActionSingleCash, ActionSingleSecurity:
+			entry := plan.Cash
+			if plan.Action == ActionSingleSecurity {
+				entry = plan.Security
+				result.SecurityInserted++
+			} else {
+				result.CashInserted++
+			}
+			if err := txRepo.Create(ctx, entry); err != nil {
 				return result, err
 			}
-			existing[key] = *plan.Cash
-			recordChange(*plan.Cash, plan.Cash.Amount)
-			result.CashInserted++
+			existing[key] = *entry
+			recordChange(*entry, entry.Amount)
 			row.source.outcome("booked", "")
 		default:
 			result.Skipped++
