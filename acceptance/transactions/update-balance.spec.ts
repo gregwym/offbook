@@ -98,7 +98,7 @@ test.describe('update manual account balance', () => {
     const insightsAttention = page.getByRole('link', { name: 'needs attention', exact: true })
     await insightsAttention.click()
     await expect(page).toHaveURL(new RegExp(`/accounts/${accountID}/reconciliation$`))
-    await expect(page.getByRole('heading', { name: 'Reconciliation: Balance Checking' })).toBeVisible()
+    await expectCheckingReconciliation(page, accountID, 'Balance Checking')
     // #512: plain language, no raw enum names, on every width.
     await expect(page.getByText(/compares it with what your transactions add up/)).toBeVisible()
     await expect(page.getByText('opening_balance')).toHaveCount(0)
@@ -178,7 +178,7 @@ test.describe('update manual account balance', () => {
     const accounts = (await get(cookie, '/accounts')).data as { id: number; name: string }[]
     const accountID = accounts.find((a) => a.name === 'Start Checking')!.id
     await page.goto(`/accounts/${accountID}/reconciliation`)
-    await expect(page.getByRole('heading', { name: 'Reconciliation: Start Checking' })).toBeVisible()
+    await expectCheckingReconciliation(page, accountID, 'Start Checking')
     await expect(page.getByText(/No balances recorded yet/)).toHaveCount(0)
     const mobile = page.viewportSize()!.width < 768
     const opening = mobile
@@ -276,6 +276,14 @@ test.describe('update manual account balance', () => {
     await testInfo.attach('accounts-past-reported', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })
 })
+
+async function expectCheckingReconciliation(page: Page, accountID: number, name: string) {
+  await expect(page.getByRole('heading', { name, exact: true })).toBeVisible()
+  const views = page.getByRole('navigation', { name: 'Account views' })
+  await expect(views.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('aria-current', 'page')
+  await expect(views.getByRole('link', { name: 'Transactions' })).toHaveAttribute('href', `/accounts/${accountID}`)
+  await expect(views.getByRole('link', { name: 'Holdings' })).toHaveCount(0)
+}
 
 async function apiSignin(email: string, password: string) {
   const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
