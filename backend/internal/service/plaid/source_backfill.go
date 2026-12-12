@@ -183,19 +183,22 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		return plan, "balance_anchor_unverified", nil
 	}
 
-	// Uncommitted pages can repeat earlier payloads and their labels can change.
+	// Older captures may have lost their correction label on a retry.
 	// A sole correction can supersede additions only if it is the last distinct
 	// payload saved. Distinct corrections and removals have no safe replay here.
 	var rows []struct {
 		plaidsource.Row `gorm:"embedded"`
 		EventVersions   int
 		NewestPayloadID int64
+		LegacyRetry     bool
 	}
 	err = tx.Raw(`
 		WITH revisions AS (
 			SELECT s.*,
 				count(*) OVER (PARTITION BY provider_id, event) AS event_versions,
 				max(id) OVER (PARTITION BY provider_id) AS newest_payload_id,
+				bool_or(event = 'added' AND replay_seen_at IS DISTINCT FROM first_seen_at)
+					OVER (PARTITION BY provider_id) AS legacy_retry,
 				row_number() OVER (PARTITION BY provider_id ORDER BY (event = 'modified') DESC, id DESC) AS revision
 			FROM plaid_source_rows s
 			WHERE user_id = @user AND plaid_item_id = @replacement AND product = 'bank'
@@ -226,7 +229,7 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 	var changes []sourceLedgerChange
 	var movements []balanceMovement
 	for _, row := range rows {
-		if row.EventVersions != 1 || row.ID != row.NewestPayloadID {
+		if row.EventVersions != 1 || row.ID != row.NewestPayloadID || (row.Event == "modified" && row.LegacyRetry) {
 			plan.ambiguous++
 			continue
 		}

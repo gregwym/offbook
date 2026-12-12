@@ -93,10 +93,14 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 			"cash_transaction_id": gorm.Expr("COALESCE(?, cash_transaction_id)", row.CashTransactionID),
 		}
 		if row.Reason != DuplicateAdded {
-			updates["event"] = row.Event
 			updates["outcome"] = row.Outcome
 			updates["reason"] = row.Reason
-			updates["replay_seen_at"] = row.ReplaySeenAt
+			// Repeated pending additions are sightings, not revisions. Preserve
+			// the correction label and replay time for this exact payload.
+			if row.Product != "bank" || row.Outcome != "pending_review" || row.Event != "added" {
+				updates["event"] = row.Event
+				updates["replay_seen_at"] = row.ReplaySeenAt
+			}
 		}
 		return db.Model(&Row{}).
 			Where("user_id = ? AND plaid_item_id = ? AND product = ? AND provider_account_id = ? AND provider_id = ? AND payload_digest = ? AND last_seen_at <= ?",

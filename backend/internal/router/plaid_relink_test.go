@@ -231,14 +231,17 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					modified = append(modified, transaction("-checking", "-historical", "Fixture Older Purchase", 240, 30))
 					if rotateBeforeReplacement {
 						modified = append(modified, transaction("-checking", "-uncertain", "Fixture Uncertain Purchase", 239, 40))
+						modified = append(modified, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 40))
 					}
 				case 2:
 					if rotateBeforeReplacement {
 						modified = append(modified, transaction("-checking", "-uncertain", "Fixture Uncertain Purchase", 239, 45))
+						modified = append(modified, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 45))
 					}
 				case 3:
 					if rotateBeforeReplacement {
 						rows = append(rows, transaction("-checking", "-uncertain", "Fixture Uncertain Purchase", 239, 45))
+						rows = append(rows, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 40))
 					}
 				}
 			}
@@ -623,8 +626,20 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						if preview.Data.Sources != 1 || preview.Data.ReplacementID == 0 || len(preview.Data.Changes) != 2 || len(preview.Data.Balances) == 0 {
 							t.Fatalf("expected one archived purchase and its opening change: %+v", preview.Data)
 						}
-						if rotateBeforeReplacement && preview.Data.Ambiguous != 1 {
-							t.Fatalf("expected one archived purchase with unordered corrections: %+v", preview.Data)
+						if rotateBeforeReplacement && preview.Data.Ambiguous != 2 {
+							t.Fatalf("expected two ambiguous purchases after retries of opposite revisions: %+v", preview.Data)
+						}
+						if rotateBeforeReplacement {
+							// Simulate an older build overwriting the first correction on retry.
+							changed := g.Exec(`UPDATE plaid_source_rows SET event = 'added', replay_seen_at = last_seen_at
+								WHERE account_id = ? AND provider_id LIKE '%-earlier' AND event = 'modified' AND last_seen_at > first_seen_at`, a.ID)
+							if changed.Error != nil || changed.RowsAffected != 1 {
+								t.Fatalf("expected one repeated correction: %v, %d rows", changed.Error, changed.RowsAffected)
+							}
+							var legacy struct{ Data plaidsvc.ArchivedBankPreview }
+							if err := json.Unmarshal(request("GET", target, "", 200), &legacy); err != nil || legacy.Data.Sources != 1 || legacy.Data.Ambiguous != 2 {
+								t.Fatalf("legacy retry selected an uncertain revision: %+v, %v", legacy.Data, err)
+							}
 						}
 						change := preview.Data.Changes[0]
 						if change.SourceID == 0 || change.After == nil || change.After.Description != "Fixture Older Purchase" ||
