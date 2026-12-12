@@ -171,11 +171,9 @@ export type InsightsData = {
   scope: 'personal' | 'household'
   period: { from: string; to: string }
   net_worth: string
-  // false when a held/shared position had no fresh price — the headline
-  // is a partial sum (#344).
+  // Coverage includes both balances and prices.
   net_worth_complete: boolean
-  // Which assets the partial headline left out (#599, household #601), and
-  // the currency in which that headline is valued.
+  // Missing prices visible in this scope. An empty list can accompany a partial total.
   net_worth_unpriced?: UnpricedAsset[]
   net_worth_currency?: string
   income: string

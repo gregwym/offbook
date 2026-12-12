@@ -526,6 +526,27 @@ describe('InsightsPage net-worth missing exchange rate', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
+  it.each([false, true])('respects household completeness without naming hidden holdings (complete=%s)', async (complete) => {
+    setHouseholdScope(1)
+    server.use(
+      http.get('/api/v1/h/dashboard', () => HttpResponse.json({
+        data: {
+          ...fx.householdDashboard,
+          net_worth: complete ? '144' : '100',
+          net_worth_currency: 'USD',
+          net_worth_complete: complete,
+          net_worth_unpriced: [],
+        },
+      })),
+    )
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByText('Net worth')).closest('section')!
+    expect(band).toHaveTextContent(complete ? '144.00 USD' : '100.00 USD')
+    expect(within(band).queryByText('partial') !== null).toBe(!complete)
+    expect(band).not.toHaveTextContent(/balances unconfirmed|Needs a price|Needs an exchange rate/i)
+    expect(within(band).queryByRole('button', { name: /^Set (price|exchange rate) for/ })).toBeNull()
+  })
+
   // #601: the household headline names the missing rate in the household
   // reporting currency, and Set rate writes exactly that pair.
   it('names a household unpriced currency and sets the rate into its quote', async () => {

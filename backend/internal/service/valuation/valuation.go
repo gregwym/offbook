@@ -28,6 +28,18 @@ const DefaultStaleWindow = 7 * 24 * time.Hour
 // decide whether to surface as a warning or treat as 0.
 var ErrStalePrice = errors.New("valuation: no fresh price within stale window")
 
+// MissingExchangeRate identifies the second hop only after the native price
+// was found. Callers can suggest the rate without disclosing the holding.
+type MissingExchangeRate struct {
+	From, To int64
+}
+
+func (e *MissingExchangeRate) Error() string {
+	return fmt.Sprintf("%v: native quote %d → user quote %d", ErrStalePrice, e.From, e.To)
+}
+
+func (e *MissingExchangeRate) Unwrap() error { return ErrStalePrice }
+
 var ErrUnconfirmedBalance = errors.New("valuation: no confirmed balance")
 
 // Service computes monetary values from positions × prices. It does
@@ -122,7 +134,7 @@ func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time,
 		return decimal.Zero, err
 	}
 	if !ok {
-		return decimal.Zero, fmt.Errorf("%w: native quote %d → user quote %d", ErrStalePrice, *asset.QuoteCurrencyAssetID, quoteAssetID)
+		return decimal.Zero, &MissingExchangeRate{From: *asset.QuoteCurrencyAssetID, To: quoteAssetID}
 	}
 	return pos.Quantity.Mul(leg1).Mul(leg2), nil
 }

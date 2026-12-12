@@ -285,7 +285,7 @@ function NetWorthBand({
           <div className="mt-1 text-3xl font-semibold text-gray-900">
             <AmountDisplay amount={data.net_worth} currency={data.net_worth_currency} />
             {!data.net_worth_complete && (
-              <PartialBadge label={unpriced.length > 0 ? undefined : 'balances unconfirmed'} />
+              <PartialBadge label={data.scope === 'personal' && unpriced.length === 0 ? 'balances unconfirmed' : undefined} />
             )}
           </div>
           {unpriced.length > 0 && (
