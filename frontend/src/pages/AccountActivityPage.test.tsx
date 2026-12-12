@@ -44,7 +44,7 @@ it('starts with account history and keeps the selected holding on every request'
     }),
   )
   openAccount('/accounts/1?account_id=777')
-  expect(await screen.findByRole('heading', { name: 'Sample brokerage' })).toHaveFocus()
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Sample brokerage' })).toHaveFocus())
   expect(await screen.findByText('First page purchase')).toBeInTheDocument()
   expect(screen.getByRole('link', { name: 'Back to Accounts' })).toHaveAttribute('href', '/accounts')
   expect(requests.every((request) => request.get('account_id') === '1' && !request.has('asset_id'))).toBe(true)
