@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,7 +18,7 @@ import (
 )
 
 // HoldingsReconcileResult summarizes a /investments/holdings/get
-// reconciliation. PositionsAdjusted counts ledger balances corrected by the snapshot.
+// reconciliation. PositionsAdjusted counts first openings established by the snapshot.
 type HoldingsReconcileResult struct {
 	Holdings          int `json:"holdings"`
 	PositionsAdjusted int `json:"positions_adjusted"`
@@ -39,6 +40,16 @@ func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB
 	rows := repository.NewTransactionRepository(tx)
 	obs := repository.NewBalanceObservationRepository(tx)
 	positions := repository.NewPositionRepository(tx)
+	for _, portfolio := range r.complete {
+		for _, key := range portfolio.closed {
+			if err := obs.Insert(ctx, &model.AccountBalanceObservation{
+				UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
+				ObservedQuantity: decimal.Zero, AsOf: portfolio.asOf, Source: "plaid",
+			}); err != nil {
+				return err
+			}
+		}
+	}
 	for _, p := range r.reports {
 		key := p.key
 		rec, err := service.ReconcilePosition(ctx, rows, obs, userID, key.accountID, key.assetID, p.quantity, p.asOf, "plaid")
@@ -63,7 +74,12 @@ type completePortfolio struct {
 	asOf            time.Time
 	currency        string
 	held            map[int64]bool
+	closed          []observedPositionKey
 	hasCashOrMargin bool
+}
+
+func (p completePortfolio) covers(currency string, cashID int64) bool {
+	return p.currency == currency && (!p.hasCashOrMargin || p.held[cashID])
 }
 
 // SyncHoldings reconciles one reported balance per account and resolved asset.
@@ -321,6 +337,43 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			portfolio.held[alias] = true
 		}
 	}
+	previous, err := priorHoldings(ctx, tx, item)
+	if err != nil {
+		return result, err
+	}
+	incomplete := false
+	for _, prior := range previous {
+		id := prior.PlaidAccountID
+		if state.accounts[id].Retired {
+			continue
+		}
+		if h.required != nil && !slices.Contains(h.required, id) {
+			continue
+		}
+		key := observedPositionKey{prior.AccountID, prior.AssetID}
+		portfolio, ok := complete[id]
+		position, present := positions[key]
+		if present && !position.quantity.IsZero() {
+			if position.unconfirmed || (position.needsPortfolioTotal && !ok) {
+				incomplete = true
+			}
+			continue
+		}
+		// A zero row and an omitted security need the same proof. Neither
+		// may go through the individual holding path below.
+		delete(positions, key)
+		if !present && prior.Closed {
+			continue
+		}
+		if !ok || !portfolio.covers(prior.Currency, prior.PrimaryQuoteAssetID) {
+			incomplete = true
+			continue
+		}
+		if !prior.AsOf.After(asOf) {
+			portfolio.closed = append(portfolio.closed, key)
+			complete[id] = portfolio
+		}
+	}
 	type quoteKey struct {
 		assetID  int64
 		currency string
@@ -365,14 +418,16 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 		result.PricesObserved++
 	}
-	if item.InvestmentTransactionsEnabled {
-		result.complete = complete
-		result.assetBySecurity = assetBySecurity
-	}
+	result.complete = complete
+	result.assetBySecurity = assetBySecurity
 	if assetConflict {
 		return result, errInvestmentAssetConflict
 	}
 	if h.recordStatus {
+		if incomplete {
+			message := "Investment holdings incomplete for a previously reported security. Retry sync in Linked Institutions."
+			return result, repository.NewPlaidItemRepository(tx).UpdateSyncStatus(ctx, userID, item.ID, "ok_with_errors", &message)
+		}
 		return result, repository.NewPlaidItemRepository(tx).MarkHoldingsSynced(ctx, userID, item.ID, h.asOf)
 	}
 	return result, nil

@@ -16,6 +16,12 @@ A bank can report a new balance before the matching activity arrives. A second p
 
 6. A confirmed adjustment inherits the import job of its source report, if any. Undoing that import removes its reports, transactions, openings and linked adjustments together. Importing the statement again requires a fresh review of any remaining difference.
 
+## Evidence for a closed holding (#733)
+
+A later Plaid portfolio can establish a zero report for a previously reported security, even without investment transactions. An explicit zero quantity and an omitted security require the same evidence. Require the same account, resolved holdings with quantities and values in its quote currency, and agreement with the reported total. Available cash or a margin loan without a cash holding prevents this inference. An omitted account or partial coverage leaves the earlier report in place and surfaces a sync warning. A transfer alone cannot establish a first opening. The existing first-opening path for a documented sale still requires a complete portfolio.
+
+For example, if a portfolio with cash and nine shares later reports only cash covering the whole account, the owner sees a zero report against nine booked shares. Only a booked sale or an owner-confirmed correction changes the ledger. See `TestBrokerageClosedHolding` and `TestPlaidInvestmentHistory_CombinedAndScheduledSync`.
+
 ## Consequences
 
 A difference can persist across pulls. No delay or amount threshold authorizes a write. Reconciliation history and acknowledgments remain available. Acknowledging a previous adjustment changes only its review metadata. A confirmed adjustment affects quantity and net worth from its date and remains excluded from spending and income.
