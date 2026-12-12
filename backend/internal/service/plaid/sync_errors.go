@@ -37,6 +37,8 @@ type PlaidItemSummary struct {
 	UnresolvedSyncErrors int64         `json:"unresolved_sync_errors"`
 	ReauthorizeFor       []LinkProduct `json:"reauthorize_for,omitempty"`
 	NeedsRelinkReview    bool          `json:"needs_relink_review,omitempty"`
+	ReplacesItemID       string        `json:"replaces_item_id,omitempty"`
+	ReplacementPending   bool          `json:"replacement_pending,omitempty"`
 }
 
 // ListItemsWithSyncErrors returns every linked item for the user along
@@ -66,6 +68,18 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 		}
 	}
 	for _, it := range items {
+		var replacesItemID string
+		var replacementPending bool
+		if s.db != nil {
+			undo, pending, err := lookupReplacement(s.db.WithContext(logging.WithPrivateLogs(ctx)), it)
+			if err != nil {
+				return nil, err
+			}
+			replacementPending = pending
+			if undo != nil {
+				replacesItemID = undo.originalPlaidItemID
+			}
+		}
 		canRequest, err := s.linkedAccountProducts(ctx, it)
 		if err != nil {
 			return nil, err
@@ -81,6 +95,8 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			UnresolvedSyncErrors: counts[it.ID],
 			ReauthorizeFor:       canRequest,
 			NeedsRelinkReview:    it.LastSyncError != nil && strings.Contains(*it.LastSyncError, ErrRelinkReview.Error()),
+			ReplacesItemID:       replacesItemID,
+			ReplacementPending:   replacementPending,
 		})
 	}
 	return out, nil
@@ -103,6 +119,17 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 		}
 		bank = bank || supportsBankTransactions(account.AccountType)
 		investment = investment || model.IsPortfolioAccountType(account.AccountType)
+	}
+	if s.db != nil {
+		var accountTypes []string
+		if err := pendingReplacementBindings(s.db.WithContext(logging.WithPrivateLogs(ctx)), item.UserID).
+			Where("original.id = ? AND original.deleted_at IS NULL AND original.status = ?", item.ID, "active").Distinct("a.account_type").Pluck("a.account_type", &accountTypes).Error; err != nil {
+			return nil, fmt.Errorf("plaid: check original accounts: %w", err)
+		}
+		for _, accountType := range accountTypes {
+			bank = bank || supportsBankTransactions(accountType)
+			investment = investment || model.IsPortfolioAccountType(accountType)
+		}
 	}
 	var products []LinkProduct
 	if bank {

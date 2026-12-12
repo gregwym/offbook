@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -100,9 +101,10 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 			}
 			relinked := account.ID != 0 && account.PlaidItemID != nil &&
 				(*account.PlaidItemID != item.PlaidItemID || account.PlaidAccountID == nil || *account.PlaidAccountID != row.PlaidAccountID)
-			if link.Retired {
-				// A historical binding must stay retired even when the old
-				// Item still returns balances or is reauthorized.
+			if link.Retired || (link.ID == 0 && relinked && *account.PlaidItemID != item.PlaidItemID &&
+				slices.ContainsFunc(remembered, func(prior accountLink) bool {
+					return prior.Retired && prior.AccountID != nil && *prior.AccountID == account.ID
+				})) {
 				continue
 			}
 			if relinked && link.AccountID != nil && *account.PlaidItemID == item.PlaidItemID &&
@@ -188,7 +190,7 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 			if err := tx.Save(&link).Error; err != nil {
 				return err
 			}
-			if previous.ID != 0 {
+			if previous.ID != 0 && previous.ID != link.ID {
 				if err := tx.Model(&transactionLink{}).Where("user_id = ? AND account_link_id = ?", item.UserID, previous.ID).
 					Update("account_link_id", link.ID).Error; err != nil {
 					return err
