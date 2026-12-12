@@ -344,7 +344,7 @@ func applyInvestmentHistory(
 		}
 	}
 	for key, movements := range changes {
-		if err := rebasePlaidBalance(ctx, tx, userID, key, movements); err != nil {
+		if err := rebasePlaidBalance(ctx, tx, userID, key, movements, true); err != nil {
 			return result, err
 		}
 		if err := refreshInvestmentPosition(ctx, tx, txRepo, userID, key); err != nil {

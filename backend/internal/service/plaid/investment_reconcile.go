@@ -23,7 +23,7 @@ type balanceMovement struct {
 
 // A late movement replaces part of the balance Plaid already accounted for.
 // Absorb its delta at the first Plaid observation on or after the movement.
-func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, movements []balanceMovement) error {
+func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, movements []balanceMovement, investment bool) error {
 	txRepo := repository.NewTransactionRepository(tx)
 	obsRepo := repository.NewBalanceObservationRepository(tx)
 	observations, err := obsRepo.ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
@@ -40,13 +40,26 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 	}
 	var checkpoints []checkpoint
 	byObservation := make(map[int64]int)
+	snapshotCounts := make(map[time.Time]int)
+	if investment {
+		for _, observation := range observations {
+			if observation.Source == "plaid" && observation.ImportJobID == nil {
+				snapshotCounts[observation.AsOf.UTC()]++
+			}
+		}
+	}
 	for _, observation := range observations {
-		if observation.Source != "plaid" || observation.ImportJobID != nil {
+		// Older versions recorded one observation per component. None of
+		// those same-snapshot rows establishes the total on its own.
+		if observation.Source != "plaid" || observation.ImportJobID != nil || snapshotCounts[observation.AsOf.UTC()] > 1 {
 			continue
 		}
 		day := observation.AsOf.UTC().Truncate(24 * time.Hour)
 		byObservation[observation.ID] = len(checkpoints)
 		checkpoints = append(checkpoints, checkpoint{date: day, observation: observation.ID})
+	}
+	if len(checkpoints) == 0 {
+		return nil
 	}
 
 	for _, movement := range movements {
@@ -67,25 +80,33 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 	}
 
 	var anchors []model.Transaction
-	if len(checkpoints) != 0 {
-		err := tx.WithContext(ctx).
-			Where("user_id = ? AND account_id = ? AND asset_id = ? AND source = 'system' AND kind IN ? AND import_job_id IS NULL",
-				userID, key.accountID, key.assetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
-			Order("transaction_date, id").Find(&anchors).Error
-		if err != nil {
-			return err
-		}
+	err = tx.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ?",
+			userID, key.accountID, key.assetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
+		Order("transaction_date, id").Find(&anchors).Error
+	if err != nil {
+		return err
 	}
 
 	var opening *model.Transaction
+	canCreateOpening := investment || len(anchors) == 0
 	adjustments := make(map[int]model.Transaction)
 	for i := range anchors {
 		row := &anchors[i]
-		if row.CausedByObservationID == nil {
+		if row.Kind == model.KindOpeningBalance {
+			canCreateOpening = false
+		}
+		if row.Source != "system" || row.ImportJobID != nil || row.CausedByObservationID == nil {
+			if !row.TransactionDate.After(checkpoints[0].date) {
+				canCreateOpening = false
+			}
 			continue
 		}
 		index, ok := byObservation[*row.CausedByObservationID]
 		if !ok {
+			if !row.TransactionDate.After(checkpoints[0].date) {
+				canCreateOpening = false
+			}
 			continue
 		}
 		if row.Kind == model.KindOpeningBalance && index == 0 {
@@ -103,7 +124,7 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		// Earlier manual or imported observations are a boundary for moving
 		// the Plaid opening. Their own reconciliation rows are left intact.
 		canOpen := i == 0 && day.observation == observations[0].ID
-		if canOpen && opening != nil && (day.earliest.Before(day.date) || opening.TransactionDate.Equal(day.date)) {
+		if canOpen && opening != nil && (investment || day.earliest.Before(day.date) || opening.TransactionDate.Equal(day.date)) {
 			if err := tx.WithContext(ctx).Model(opening).Update("amount", opening.Amount.Add(day.offset)).Error; err != nil {
 				return err
 			}
@@ -125,14 +146,8 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		}
 
 		kind, description := model.KindAdjustment, "Reconciliation adjustment"
-		if canOpen && len(anchors) == 0 {
-			hasAnchor, err := txRepo.HasReconcilingTxn(ctx, userID, key.accountID, key.assetID)
-			if err != nil {
-				return err
-			}
-			if !hasAnchor {
-				kind, description = model.KindOpeningBalance, "Opening balance"
-			}
+		if canOpen && canCreateOpening {
+			kind, description = model.KindOpeningBalance, "Opening balance"
 		}
 		if err := txRepo.Create(ctx, &model.Transaction{
 			UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
@@ -169,7 +184,7 @@ func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID 
 		return nil
 	}
 	txRepo := repository.NewTransactionRepository(tx)
-	_, err = service.ReconcilePosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, asOf, "plaid")
+	_, err = service.ReconcilePlaidInvestmentPosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, decimal.Zero, asOf)
 	if err != nil {
 		return err
 	}
