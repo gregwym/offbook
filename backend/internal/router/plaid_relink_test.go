@@ -536,6 +536,68 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			if err := g.Where("account_id = ? AND kind = ? AND id <> ?", a.ID, model.KindFlow, markedID).First(&existing).Error; err != nil {
 				t.Fatal(err)
 			}
+			editPath := fmt.Sprintf("/transactions/%d", existing.ID)
+			editBody := fmt.Sprintf(`{"transaction_date":%q}`, report.Changes[0].After.Date)
+			// Race an ordinary edit against the first insert after preview validation.
+			// Cancel the recovery once PostgreSQL confirms the edit is waiting on it.
+			editCtx, cancelEdit := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancelEdit()
+			edit := httptest.NewRequestWithContext(editCtx, "PATCH", "/api/v1"+editPath, strings.NewReader(editBody))
+			edit.Header.Set("Content-Type", "application/json")
+			edit.AddCookie(session)
+			result := httptest.NewRecorder()
+			done := make(chan struct{})
+			raceCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
+			defer stop()
+			blocked := false
+			if err := g.Callback().Create().Before("gorm:create").Register("fixture:date_edit", func(stmt *gorm.DB) {
+				if stmt.Statement.Table != "transactions" || blocked {
+					return
+				}
+				go func() {
+					defer close(done)
+					engine.ServeHTTP(result, edit)
+				}()
+				for !blocked {
+					select {
+					case <-done:
+						t.Fatal("date edit committed between preview validation and insert")
+					case <-raceCtx.Done():
+						t.Fatal("date edit did not reach the ledger")
+					case <-time.After(5 * time.Millisecond):
+					}
+					query := stmt.Session(&gorm.Session{NewDB: true})
+					if err := query.Raw("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&blocked).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				stop()
+			}); err != nil {
+				t.Fatal(err)
+			}
+			requestContext = raceCtx
+			request("POST", "/plaid/items/old-item/archived-history", apply(selected, card), 502)
+			requestContext = nil
+			if !blocked {
+				t.Fatal("date edit was not serialized")
+			}
+			<-done
+			if err := g.Callback().Create().Remove("fixture:date_edit"); err != nil {
+				t.Fatal(err)
+			}
+			if result.Code != 200 {
+				t.Fatalf("edit after rollback: %d %s", result.Code, result.Body)
+			}
+			var moved model.Transaction
+			if err := g.First(&moved, existing.ID).Error; err != nil || moved.TransactionDate.Format(time.DateOnly) != report.Changes[0].After.Date {
+				t.Fatalf("edit did not move the protected date: %v", err)
+			}
+			request("POST", "/plaid/items/old-item/archived-history", apply(card, selected), 409)
+			read("Fixture+Archived+Card")
+			if tx.Total != 0 {
+				t.Fatal("stale second account left the first account partially booked")
+			}
+			request("PATCH", editPath, fmt.Sprintf(`{"transaction_date":%q}`, existing.TransactionDate.Format(time.DateOnly)), 200)
 			if err := g.Model(&model.Transaction{}).Where("id = ?", existing.ID).Update("notes", "edited since preview").Error; err != nil {
 				t.Fatal(err)
 			}

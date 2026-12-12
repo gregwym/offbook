@@ -39,7 +39,7 @@ func (s *Service) recoverQueuedBankHistory(ctx context.Context, tx *gorm.DB, ite
 	var recovered int64
 	receipt := archivedRecoveryReceipt{OriginalID: item.ID}
 	for _, accountID := range accounts {
-		binding, err := retiredBankBinding(tx, item, accountID)
+		binding, err := lockRetiredBankBinding(tx, item, accountID)
 		if err != nil {
 			return 0, err
 		}

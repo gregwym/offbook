@@ -73,6 +73,27 @@ func archivePlanDigest(binding bankBackfillAccount, plan archivedBankPlan) (stri
 	return hex.EncodeToString(digest[:]), nil
 }
 
+// Ordinary edits don't take the Plaid sync lock. Lock the parent first so
+// foreign-key checks also serialize new rows, then lock existing inputs before
+// reading the protection date (which includes soft-deleted transactions).
+func lockRetiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64) (*bankBackfillAccount, error) {
+	account := tx.Exec("SELECT id FROM accounts WHERE user_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE", item.UserID, accountID)
+	if account.Error != nil || account.RowsAffected != 1 {
+		return nil, account.Error
+	}
+	binding, err := retiredBankBinding(tx, item, accountID)
+	if err != nil || binding == nil {
+		return nil, err
+	}
+	if err := tx.Exec("SELECT id FROM transactions WHERE user_id = ? AND account_id = ? ORDER BY id FOR UPDATE", item.UserID, accountID).Error; err != nil {
+		return nil, err
+	}
+	if err := tx.Exec("SELECT id FROM account_balance_observations WHERE user_id = ? AND account_id = ? ORDER BY id FOR SHARE", item.UserID, accountID).Error; err != nil {
+		return nil, err
+	}
+	return binding, nil
+}
+
 func (s *Service) RecoverArchivedBankHistory(ctx context.Context, userID int64, itemID string, selections []ArchivedBankSelection) (ArchivedBankRecovery, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	var out ArchivedBankRecovery
@@ -103,7 +124,7 @@ func (s *Service) RecoverArchivedBankHistory(ctx context.Context, userID int64, 
 			if firstErr != nil || lastErr != nil || first.After(last) {
 				return ErrArchiveHistoryChanged
 			}
-			binding, err := retiredBankBinding(tx, item, selection.AccountID)
+			binding, err := lockRetiredBankBinding(tx, item, selection.AccountID)
 			if err != nil {
 				return err
 			}
