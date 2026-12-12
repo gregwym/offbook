@@ -5,17 +5,30 @@ on:
     branches: [main]
   pull_request:
 
-# Supersede PR checks, but let an in-progress main release finish tagging both images.
+# PR pushes supersede one another. Main checks must not evict a pending release.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   agent-protocol:
     name: Agent handoff scripts (syntax and dry-run)
     runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.version.outputs.release }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check paired release versions
+        id: version
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          python3 scripts/test_release_version.py
+          version=$(python3 scripts/release_version.py "$BASE")
+          echo "release=$version" >> "$GITHUB_OUTPUT"
       - name: Check scripts do not require cloud or secrets
         run: |
           node --check scripts/agent-protocol/maturity-gate.mjs
@@ -342,7 +355,7 @@ jobs:
 
   publish-images:
     name: Publish ${{ matrix.service }} image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.agent-protocol.outputs.release != ''
     needs: [agent-protocol, contract-check, backend-lint, backend-test, migration-roundtrip, schema-check, frontend-build, qa-smoke, backup-drill, qa-journeys]
     runs-on: ubuntu-latest
     permissions:
@@ -380,8 +393,11 @@ jobs:
 
   publish-latest:
     name: Publish latest image pair
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: publish-images
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.agent-protocol.outputs.release != ''
+    needs: [agent-protocol, publish-images]
+    concurrency:
+      group: offbook-latest
+      queue: max
     runs-on: ubuntu-latest
     permissions:
       packages: write
@@ -393,12 +409,19 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Tag and verify both published images
         shell: bash
+        env:
+          RELEASE: ${{ needs.agent-protocol.outputs.release }}
         run: |
-          main_head=$(git ls-remote --exit-code "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main | cut -f1)
-          if [[ "$GITHUB_SHA" != "$main_head" ]]; then
-            echo "Skipped latest for $GITHUB_SHA because main now points to $main_head." >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
+          # Read both manifests from one snapshot of public main while holding the tag lock.
+          git init -q
+          git fetch -q --depth=1 --no-tags "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" refs/heads/main
+          for package in frontend acceptance; do
+            current=$(git show "FETCH_HEAD:$package/package.json" | jq -er '.version')
+            if [[ "$RELEASE" != "$current" ]]; then
+              echo "Skipped latest for $GITHUB_SHA because main no longer has version $RELEASE." >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+          done
 
           sources=()
           for service in backend frontend; do
