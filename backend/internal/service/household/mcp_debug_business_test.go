@@ -30,10 +30,11 @@ func TestMCPDebugBusiness_HouseholdVisibilityAndReadOnlyViews(t *testing.T) {
 	for _, row := range []*model.Account{balances, activity, private} {
 		upsertPosition(t, db, other, row.ID, row.PrimaryQuoteAssetID, "8")
 	}
+	today := time.Now().UTC().Truncate(24 * time.Hour)
 	for i, account := range []*model.Account{balances, activity, private} {
 		merchant := fmt.Sprintf("memo-merchant-%d", i)
 		tx := &model.Transaction{UserID: other, AccountID: account.ID, AssetID: account.PrimaryQuoteAssetID, Source: "manual",
-			TransactionDate: seedWhen(), Amount: decimal.NewFromInt(int64(-20 - i)), MerchantName: &merchant}
+			TransactionDate: today, Amount: decimal.NewFromInt(int64(-20 - i)), MerchantName: &merchant}
 		if err := db.Create(tx).Error; err != nil {
 			t.Fatal(err)
 		}
@@ -104,6 +105,11 @@ func TestMCPDebugBusiness_HouseholdVisibilityAndReadOnlyViews(t *testing.T) {
 	merchants := read(t, "offbook_household", map[string]any{"view": "top_merchants"}, false)
 	if !strings.Contains(merchants, "memo-merchant-1") || strings.Contains(merchants, "memo-merchant-0") || strings.Contains(merchants, "memo-merchant-2") {
 		t.Fatalf("household activity visibility: %s", merchants)
+	}
+	yesterday := today.AddDate(0, 0, -1).Format(time.DateOnly)
+	prior := read(t, "offbook_household", map[string]any{"view": "top_merchants", "from": yesterday, "to": yesterday}, false)
+	if strings.Contains(prior, "memo-merchant-") {
+		t.Fatalf("household activity escaped the requested day: %s", prior)
 	}
 	read(t, "offbook_accounts", map[string]any{"account_id": activity.ID}, true)
 	read(t, "offbook_preferences", map[string]any{"view": "account_shares", "account_id": own.ID}, false)

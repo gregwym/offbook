@@ -54,12 +54,14 @@ func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardServi
 
 func debugDashboardDates(from, to *time.Time) (start, through, end time.Time) {
 	through = time.Now().UTC()
-	end = through
 	if to != nil {
 		through = *to
-		end = through.AddDate(0, 0, 1)
 	}
 	start = time.Date(through.Year(), through.Month(), 1, 0, 0, 0, 0, time.UTC)
+	end = start.AddDate(0, 1, 0)
+	if to != nil {
+		end = through.AddDate(0, 0, 1)
+	}
 	if from != nil {
 		start = *from
 	}
