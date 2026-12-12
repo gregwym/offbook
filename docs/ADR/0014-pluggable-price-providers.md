@@ -60,7 +60,9 @@ Phases (tracked in #338):
 
 ### 3. Egress and privacy
 
-What leaves the box is **the symbol list only** — never quantities, never
+The [history addendum](#addendum-2026-12-12-historical-usd-crypto-prices-807) covers historical queries.
+
+For current quotes, what leaves the box is **the symbol list only** — never quantities, never
 amounts, never account metadata, never PII. In Phase 1 the egress is
 strictly user-initiated: clicking "Refresh prices" *is* the consent, the
 same model as choosing a cloud AI provider (ADR-0019's "locality is the
@@ -150,3 +152,32 @@ provider's assets to the pool (so a later provider may still cover them, or
 they land in `Skipped`), and continues — matching how an unsupported/
 unquotable asset already degraded. No provider contract changed; this was a
 latent gap in the orchestration the first flaky-by-design provider exposed.
+
+## Addendum (2026-12-12) Historical USD crypto prices (#807)
+
+This extends [refresh](#2-refresh-is-user-initiated-first-scheduled-later),
+[egress](#3-egress-and-privacy), provenance and mapping for historical prices only. Current quotes still
+use the existing providers, including CoinGecko. Their current observations
+cannot reconstruct past prices. Daily balances also need prices between
+month ends, so storing only the final close of each month would leave gaps.
+
+For USD books, manual refresh and the opted-in daily job use the requesting
+user's ledger to find assets held or traded within the 36 calendar months
+of the Net Worth chart, including assets since sold. Personal Insights
+offers **Refresh prices** when the selected trend is incomplete even if
+only cash remains. Reading the chart makes no provider request.
+
+The [history client](../../backend/internal/service/prices/coinbase.go)
+requests missing completed UTC days from Coinbase Exchange via
+`GET https://api.exchange.coinbase.com/products/{pair}/candles`. It sends
+only a reviewed USD pair (BTC, ETH, SOL, ATOM, GRT or ADA), calendar
+bounds and daily granularity. The IP and pair can reveal past holdings.
+The bounds follow the chart calendar, independent of transaction dates.
+Legacy fiat records require a matching asset name and a Plaid security leg.
+
+A positive price already visible for the same pair and UTC day at insert
+time takes precedence. Store closes at 23:59:59 UTC with source `coinbase`.
+For missing USDC/USD days, use a local estimate of 1 with source
+`coinbase_usdc_par`. This assumption sends no history request and leaves
+the two assets distinct. Other missing closes remain gaps for a later
+refresh. Historical valuation can still use an older observation.

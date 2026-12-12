@@ -63,6 +63,7 @@ type SetPriceHandler = (target?: PriceTarget) => void
 export function InsightsPage() {
   const result = useScopedInsights()
   const { active, householdId } = useScopeStore()
+  const [historyIncomplete, setHistoryIncomplete] = useState(false)
   // true opens a blank Set price; an asset pre-fills it (#599).
   const [settingPrice, setSettingPrice] = useState<false | true | PriceTarget>(false)
 
@@ -78,9 +79,10 @@ export function InsightsPage() {
     )
   }
 
-  // Price tools only when there is something to price (#629): a cash-only
-  // book in its own currency has none, and a fresh signup (#520) has nothing.
-  const showPriceTools = result.state === 'ready' && hasPriceableAssets(result.data)
+  const showSetPrice = result.state === 'ready' && hasPriceableAssets(result.data)
+  // Month-end totals can be complete while the refresh still reports missing days.
+  const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
+    !isFreshSignup(result.data) && (historyIncomplete || result.data.net_worth_trend.some((p) => !p.complete))
 
   return (
     <div className="space-y-6">
@@ -93,17 +95,22 @@ export function InsightsPage() {
               : 'Net worth · allocation · spending · budgets · goals — at a glance.'}
           </p>
         </div>
-        {showPriceTools && (
+        {(showSetPrice || needsHistory) && (
           <div className="flex shrink-0 flex-wrap items-start gap-2">
-            <button
-              type="button"
-              onClick={() => setSettingPrice(true)}
-              title="Set a price yourself for an asset no provider covers — a private fund, obscure ticker, or collectible."
-              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-            >
-              Set price
-            </button>
-            <RefreshPricesButton onRefreshed={result.reload} />
+            {showSetPrice && (
+              <button
+                type="button"
+                onClick={() => setSettingPrice(true)}
+                title="Set a price yourself for an asset no provider covers — a private fund, obscure ticker, or collectible."
+                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+              >
+                Set price
+              </button>
+            )}
+            <RefreshPricesButton onRefreshed={(incomplete) => {
+              setHistoryIncomplete(incomplete)
+              result.reload()
+            }} />
           </div>
         )}
       </div>
@@ -169,10 +176,10 @@ function InsightsBody({
 }
 
 // RefreshPricesButton triggers the user-initiated price refresh (ADR-0014
-// Phase 1). Clicking is the egress consent: only the user's held symbols
-// go upstream. On success the page data reloads so valuations pick up the
+// Phase 1). Clicking is the egress consent: public symbols and calendar
+// ranges go upstream. On success the page data reloads so valuations pick up the
 // fresh observations; skipped symbols are surfaced, not hidden.
-function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
+function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyIncomplete: boolean) => void }) {
   const [busy, setBusy] = useState(false)
   const [note, setNote] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -184,9 +191,11 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
     try {
       const r = await refreshPrices()
       const parts = [`${r.refreshed} price${r.refreshed === 1 ? '' : 's'} refreshed`]
-      if (r.skipped.length > 0) parts.push(`no source for ${r.skipped.join(', ')}`)
+      if (r.skipped.length > 0) parts.push(`no current quote for ${r.skipped.join(', ')}`)
+      if (r.historical > 0) parts.push(`${r.historical} historical prices added`)
+      if (r.history_incomplete) parts.push('Some days are missing. Refresh again to retry.')
       setNote(parts.join(' · '))
-      onRefreshed()
+      onRefreshed(r.history_incomplete)
     } catch (err) {
       setError(err instanceof Error ? err.message : 'refresh failed')
     } finally {
@@ -200,13 +209,13 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
         type="button"
         onClick={() => void run()}
         disabled={busy}
-        title="Fetch current market prices for the assets you hold. Sends only the symbol list to the price provider."
+        title="Refresh current prices and fill gaps in crypto history. Coinbase receives USD pairs and date ranges. USDC is estimated locally at $1 for missing days."
         className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
       >
         <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />
         {busy ? 'Refreshing…' : 'Refresh prices'}
       </button>
-      {note && <span className="text-[11px] text-gray-500">{note}</span>}
+      {note && <span role="status" className="max-w-xs text-[11px] text-gray-500">{note}</span>}
       {error && <span className="text-[11px] text-red-600">{error}</span>}
     </div>
   )

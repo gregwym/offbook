@@ -825,6 +825,40 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(priceButtons()).toEqual([null, null])
   })
 
+  it.each([false, true])('refreshes sold holdings in 3Y history (missing daily price after first refresh: %s)', async (gap) => {
+    let refreshes = 0
+    const ranges: string[] = []
+    server.use(
+      http.get('*/dashboard/net-worth', ({ request }) => {
+        const months = new URL(request.url).searchParams.get('months') ?? ''
+        ranges.push(months)
+        const complete = months !== '36' || refreshes > 0
+        return HttpResponse.json({ data: [{ ...twoPoints[0], complete }, twoPoints[1]], total: 2 })
+      }),
+      http.post('*/prices/refresh', () => {
+        refreshes++
+        return HttpResponse.json({
+          data: { refreshed: 0, historical: 1, history_incomplete: gap && refreshes === 1, skipped: [] },
+        })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '3Y' }))
+    await screen.findByText(/those totals are partial/)
+    expect(screen.queryByRole('button', { name: 'Set price' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
+    await waitFor(() => expect(screen.queryByText(/those totals are partial/)).toBeNull())
+    expect(ranges).toEqual(['12', '36', '36'])
+    if (gap) {
+      expect(screen.getByText(/Refresh again to retry/)).toBeVisible()
+      expect(screen.queryByRole('button', { name: 'Set price' })).toBeNull()
+      fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
+      await waitFor(() => expect(ranges).toEqual(['12', '36', '36', '36']))
+    }
+    expect(screen.queryByText(/Refresh again to retry/)).toBeNull()
+    expect(priceButtons()).toEqual([null, null])
+  })
+
   it('shows the price tools when the book holds a brokerage asset', async () => {
     server.use(
       http.get('*/dashboard/allocation', () =>
@@ -853,6 +887,23 @@ describe('InsightsPage cash-only hierarchy', () => {
     )
     renderPage(<InsightsPage />)
     expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
+  })
+
+  it('reports current and historical prices separately after a partial refresh', async () => {
+    server.use(
+      http.get('*/dashboard/summary', () =>
+        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
+      ),
+      http.post('*/prices/refresh', () =>
+        HttpResponse.json({ data: { refreshed: 2, historical: 15, history_incomplete: true, skipped: ['GRT'] } }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
+    const note = await screen.findByText(/15 historical prices added/)
+    expect(note).toHaveTextContent('2 prices refreshed')
+    expect(note).toHaveTextContent('no current quote for GRT')
+    expect(note).toHaveTextContent('Refresh again to retry')
   })
 
   it('shows the price tools when the headline is partial', async () => {
