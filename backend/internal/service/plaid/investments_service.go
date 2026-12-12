@@ -17,10 +17,7 @@ import (
 )
 
 // HoldingsReconcileResult summarizes a /investments/holdings/get
-// reconciliation. PositionsAdjusted counts (account, asset) pairs
-// where Plaid's snapshot quantity disagreed with our derived position
-// — we wrote the Plaid number (per ADR-0013 §3) without inserting any
-// synthetic transactions.
+// reconciliation. PositionsAdjusted counts ledger balances corrected by the snapshot.
 type HoldingsReconcileResult struct {
 	Holdings          int `json:"holdings"`
 	PositionsAdjusted int `json:"positions_adjusted"`
@@ -37,15 +34,7 @@ type completePortfolio struct {
 	hasCashOrMargin bool
 }
 
-// SyncHoldings pulls /investments/holdings/get and reconciles each
-// (account × security) snapshot row against our derived positions:
-//   - quantity differs → adjust the position row (Plaid wins).
-//   - cost_basis present and ours is null → adopt Plaid's value.
-//   - institution_price → write a price observation tagged source='plaid'.
-//
-// Per ADR-0013 §3, snapshot disagreements DO NOT spawn synthetic
-// transactions. The function emits a log warning on every adjustment
-// so an operator review can spot drift.
+// SyncHoldings reconciles one reported balance per account and resolved asset.
 func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID string) (HoldingsReconcileResult, error) {
 	result, err := s.syncHoldings(ctx, userID, plaidItemID, nil, true)
 	if err == nil && result.deferred != nil {
@@ -137,6 +126,9 @@ type holdingsImport struct {
 
 func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, state itemHistory) (HoldingsReconcileResult, error) {
 	snapshot, userID, plaidItemID, asOf := h.snapshot, item.UserID, item.PlaidItemID, h.asOf
+	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
+	holdings, repeated := uniqueReportedHoldings(snapshot.Holdings)
+	snapshot.Holdings = holdings
 	// The holdings response is newer than account discovery. An explicitly
 	// zero total can confirm an empty snapshot; an omitted account cannot.
 	missing := make(map[string]bool)
@@ -159,7 +151,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	}
 
 	holdingSecurities := make(map[string]string)
-	for _, h := range snapshot.Holdings {
+	for _, h := range h.snapshot.Holdings {
 		if security, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
 			delete(missing, h.PlaidAccountID)
 			symbol := SecuritySymbol(security)
@@ -170,7 +162,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			}
 		}
 	}
-	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	accountIDCache := map[string]accountRef{}
 	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
 	var assetConflict bool
@@ -187,6 +178,20 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	obsRepo := repository.NewBalanceObservationRepository(tx)
 	assets := repository.NewAssetRepository(tx)
 
+	type reportedPrice struct {
+		currency string
+		amount   decimal.Decimal
+	}
+	type reportedPosition struct {
+		plaidAccountID      string
+		quantity            decimal.Decimal
+		costBasis           decimal.Decimal
+		prices              []reportedPrice
+		unconfirmed         bool
+		needsPortfolioTotal bool
+		incompleteCostBasis bool
+	}
+	positions := make(map[observedPositionKey]reportedPosition)
 	for _, h := range snapshot.Holdings {
 		if state.accounts[h.PlaidAccountID].Retired {
 			continue
@@ -200,84 +205,108 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		if !ok {
 			continue
 		}
+		securityKey := investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}
+		conflicting, duplicate := repeated[securityKey]
 		assetID, err := resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
-		if err == nil && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
+		if err == nil && !conflicting && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
 			err = repairLegacyCryptoHolding(ctx, tx, assets, userID, ref.ID, assetID,
 				holdingSecurities[SecuritySymbol(security)] == h.PlaidSecurityID)
 		}
 		if errors.Is(err, errInvestmentAssetConflict) {
 			assetConflict = true
-			assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = 0
+			assetBySecurity[securityKey] = 0
 			continue
 		}
 		if err != nil {
 			return result, err
 		}
-		assetBySecurity[investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}] = assetID
+		assetBySecurity[securityKey] = assetID
 
-		// Reconcile the holding quantity into the ledger (ADR-0017):
-		// Plaid's snapshot is the reported truth, and ReconcilePosition
-		// writes an opening_balance anchor (first encounter / no trade
-		// legs) or a typed adjustment (drift from trade-derived fold) for
-		// the delta — never a synthetic *trade*. After it returns the fold
-		// equals h.Quantity, so the position upsert below keeps
-		// positions.quantity == Σ transactions.amount for this asset.
-		existing, err := findLivePosition(ctx, tx, userID, ref.ID, assetID)
-		if err != nil {
-			return result, err
-		}
-		rec, err := service.ReconcilePosition(ctx, txRepo, obsRepo,
-			userID, ref.ID, assetID, h.Quantity, asOf, "plaid")
-		if err != nil {
-			return result, fmt.Errorf("plaid: reconcile holding (acct=%d asset=%d): %w", ref.ID, assetID, err)
-		}
-		if rec != nil {
-			result.PositionsAdjusted++
-		}
-		pos := &model.Position{
-			UserID:    userID,
-			AccountID: ref.ID,
-			AssetID:   assetID,
-			Quantity:  h.Quantity,
-		}
-		if !h.CostBasis.IsZero() {
-			cb := h.CostBasis
-			pos.CostBasis = &cb
-		} else if existing != nil && existing.CostBasis != nil {
-			cb := *existing.CostBasis
-			pos.CostBasis = &cb
-		}
-		if err := posRepo.Upsert(ctx, pos); err != nil {
-			return result, fmt.Errorf("upsert position: %w", err)
-		}
-
-		// Persist a Plaid-fed price observation when present. Use
-		// the holding's currency (security's IsoCurrencyCode) as
-		// the quote asset; resolves via the account's fiat asset
-		// when matching.
+		// A snapshot can contain several holdings for the same ledger asset.
+		key := observedPositionKey{ref.ID, assetID}
+		position, anotherSecurity := positions[key]
+		position.plaidAccountID = h.PlaidAccountID
+		position.quantity = position.quantity.Add(h.Quantity)
+		position.unconfirmed = position.unconfirmed || conflicting || h.MissingQuantity
+		position.needsPortfolioTotal = position.needsPortfolioTotal || anotherSecurity || duplicate
+		position.costBasis = position.costBasis.Add(h.CostBasis)
+		position.incompleteCostBasis = position.incompleteCostBasis || h.CostBasis.IsZero()
 		if !h.InstitutionPrice.IsZero() {
 			currency := security.IsoCurrencyCode
 			if currency == "" {
 				currency = "USD"
 			}
-			quoteAsset, err := assets.EnsureBySymbolKind(ctx, currency, model.AssetKindFiat, currency)
-			if err != nil {
-				return result, fmt.Errorf("plaid: ensure quote asset %s: %w", currency, err)
-			}
-			if err := priceRepo.Insert(ctx, &model.Price{
-				AssetID:      assetID,
-				QuoteAssetID: quoteAsset.ID,
-				AsOf:         time.Now().UTC(),
-				Price:        h.InstitutionPrice,
-				Source:       "plaid",
-			}); err != nil {
-				return result, fmt.Errorf("insert price: %w", err)
-			}
-			result.PricesObserved++
+			position.prices = append(position.prices, reportedPrice{currency, h.InstitutionPrice})
+		}
+		positions[key] = position
+	}
+	complete := completePortfolios(snapshot, assetBySecurity, asOf)
+	for key, conflicting := range repeated {
+		if conflicting {
+			delete(complete, key.accountID)
 		}
 	}
+	type quoteKey struct {
+		assetID  int64
+		currency string
+	}
+	prices := make(map[quoteKey]decimal.Decimal)
+	for key, reported := range positions {
+		_, portfolioConfirmed := complete[reported.plaidAccountID]
+		if reported.unconfirmed || (reported.needsPortfolioTotal && !portfolioConfirmed) {
+			continue
+		}
+		existing, err := findLivePosition(ctx, tx, userID, key.accountID, key.assetID)
+		if err != nil {
+			return result, err
+		}
+		rec, err := service.ReconcilePlaidInvestmentPosition(ctx, txRepo, obsRepo, userID, key.accountID, key.assetID, reported.quantity, asOf)
+		if err != nil {
+			return result, fmt.Errorf("plaid: reconcile holding (acct=%d asset=%d): %w", key.accountID, key.assetID, err)
+		}
+		if rec != nil {
+			result.PositionsAdjusted++
+		}
+		position := &model.Position{UserID: userID, AccountID: key.accountID, AssetID: key.assetID, Quantity: reported.quantity}
+		if !reported.incompleteCostBasis {
+			position.CostBasis = &reported.costBasis
+		} else if existing != nil {
+			position.CostBasis = existing.CostBasis
+		}
+		if err := posRepo.Upsert(ctx, position); err != nil {
+			return result, fmt.Errorf("upsert position: %w", err)
+		}
+		for _, quote := range reported.prices {
+			market := quoteKey{key.assetID, quote.currency}
+			if previous, found := prices[market]; found && !previous.Equal(quote.amount) {
+				// A shared market price cannot be chosen from conflicting quotes.
+				prices[market] = decimal.Zero
+			} else {
+				prices[market] = quote.amount
+			}
+		}
+	}
+	for key, price := range prices {
+		if price.IsZero() {
+			continue
+		}
+		quoteAsset, err := assets.EnsureBySymbolKind(ctx, key.currency, model.AssetKindFiat, key.currency)
+		if err != nil {
+			return result, fmt.Errorf("plaid: ensure quote asset %s: %w", key.currency, err)
+		}
+		if err := priceRepo.Insert(ctx, &model.Price{
+			AssetID:      key.assetID,
+			QuoteAssetID: quoteAsset.ID,
+			AsOf:         asOf,
+			Price:        price,
+			Source:       "plaid",
+		}); err != nil {
+			return result, fmt.Errorf("insert price: %w", err)
+		}
+		result.PricesObserved++
+	}
 	if item.InvestmentTransactionsEnabled {
-		result.complete = completePortfolios(snapshot, assetBySecurity, h.asOf)
+		result.complete = complete
 		result.assetBySecurity = assetBySecurity
 	}
 	if assetConflict {
@@ -287,6 +316,30 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		return result, repository.NewPlaidItemRepository(tx).MarkHoldingsSynced(ctx, userID, item.ID, h.asOf)
 	}
 	return result, nil
+}
+
+// Plaid's quantity is the total for a security. Keep one record per account and
+// security, and track whether repeated records disagree on any field we use.
+func uniqueReportedHoldings(holdings []PlaidHolding) ([]PlaidHolding, map[investmentSecurityKey]bool) {
+	indexBySecurity := make(map[investmentSecurityKey]int, len(holdings))
+	unique := make([]PlaidHolding, 0, len(holdings))
+	repeated := make(map[investmentSecurityKey]bool)
+	for _, holding := range holdings {
+		key := investmentSecurityKey{holding.PlaidAccountID, holding.PlaidSecurityID}
+		index, found := indexBySecurity[key]
+		if !found {
+			indexBySecurity[key] = len(unique)
+			unique = append(unique, holding)
+			continue
+		}
+		first := unique[index]
+		repeated[key] = repeated[key] ||
+			first.MissingQuantity != holding.MissingQuantity || !first.Quantity.Equal(holding.Quantity) ||
+			first.MissingValue != holding.MissingValue || !first.InstitutionValue.Equal(holding.InstitutionValue) ||
+			first.IsoCurrencyCode != holding.IsoCurrencyCode || !first.InstitutionPrice.Equal(holding.InstitutionPrice) ||
+			!first.CostBasis.Equal(holding.CostBasis)
+	}
+	return unique, repeated
 }
 
 // A missing holding can establish zero only when the reported holdings
@@ -308,7 +361,7 @@ func completePortfolios(snapshot HoldingsResult, assets map[investmentSecurityKe
 			continue
 		}
 		asset := assets[investmentSecurityKey{id, holding.PlaidSecurityID}]
-		if asset == 0 || holding.IsoCurrencyCode != portfolio.currency ||
+		if asset == 0 || holding.MissingQuantity || holding.MissingValue || holding.IsoCurrencyCode != portfolio.currency ||
 			holding.Quantity.IsZero() != holding.InstitutionValue.IsZero() {
 			delete(complete, id)
 			continue
@@ -324,9 +377,7 @@ func completePortfolios(snapshot HoldingsResult, assets map[investmentSecurityKe
 	return complete
 }
 
-// findLivePosition returns the position row for (user, account, asset)
-// or nil when none exists. Used by reconciliation to detect first-
-// encounter holdings (no existing row → no drift to log).
+// findLivePosition returns the position row for (user, account, asset), if any.
 func findLivePosition(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
 	var p model.Position
 	err := tx.WithContext(ctx).

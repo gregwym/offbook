@@ -357,12 +357,15 @@ func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID 
 		if err != nil {
 			return err
 		}
-		bindings, err := replacementToUndo(tx, *item)
+		undo, pending, err := lookupReplacement(tx, *item)
 		if err != nil {
 			return err
 		}
-		if len(bindings) > 0 {
+		if undo != nil {
 			return ErrUndoReplacementRequired
+		}
+		if pending {
+			return ErrUndoReplacementChanged
 		}
 		return items.SoftDelete(ctx, userID, item.ID)
 	})

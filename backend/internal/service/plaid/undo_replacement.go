@@ -24,7 +24,7 @@ type restorableBinding struct {
 	PersistentID        *string
 }
 
-func restorableBindings(db *gorm.DB, userID int64) *gorm.DB {
+func pendingReplacementBindings(db *gorm.DB, userID int64) *gorm.DB {
 	return db.Table("accounts AS a").
 		Joins(`JOIN plaid_items AS replacement ON replacement.user_id = a.user_id AND replacement.plaid_item_id = a.plaid_item_id
 			AND replacement.deleted_at IS NULL AND replacement.status = 'active'`).
@@ -35,31 +35,43 @@ func restorableBindings(db *gorm.DB, userID int64) *gorm.DB {
 			AND original.id <> replacement.id AND original.deleted_at IS NULL AND original.status = 'active'`).
 		Where(`a.user_id = ? AND a.deleted_at IS NULL AND a.is_active
 			AND NOT current.retired AND current.relinked_at IS NOT NULL AND NOT current.history_verified
-			AND COALESCE(replacement.cursor, '') = '' AND (prior.relinked_at IS NULL OR prior.history_verified)`, userID)
+			AND COALESCE(replacement.cursor, '') = ''`, userID)
 }
 
-func replacementToUndo(db *gorm.DB, replacement model.PlaidItem) ([]restorableBinding, error) {
+type replacementUndo struct {
+	originalID          int64
+	originalPlaidItemID string
+	accounts            map[int64][]restorableBinding
+}
+
+// A pending replacement must keep its account bindings even if its original
+// connection cannot be determined for every account.
+func lookupReplacement(db *gorm.DB, replacement model.PlaidItem) (*replacementUndo, bool, error) {
+	var bindings []restorableBinding
+	if err := pendingReplacementBindings(db, replacement.UserID).Where("replacement.id = ?", replacement.ID).
+		Select("prior.*, original.plaid_item_id AS original_plaid_item_id, current.id AS replacement_link_id, a.plaid_persistent_id AS persistent_id").Scan(&bindings).Error; err != nil || len(bindings) == 0 {
+		return nil, false, err
+	}
+	undo := &replacementUndo{
+		originalID:          bindings[0].Prior.PlaidItemID,
+		originalPlaidItemID: bindings[0].OriginalPlaidItemID,
+		accounts:            make(map[int64][]restorableBinding),
+	}
+	for _, binding := range bindings {
+		if binding.Prior.PlaidItemID != undo.originalID {
+			return nil, true, nil
+		}
+		if binding.Prior.RelinkedAt == nil || binding.Prior.HistoryVerified {
+			id := *binding.Prior.AccountID
+			undo.accounts[id] = append(undo.accounts[id], binding)
+		}
+	}
 	var count int64
 	if err := db.Model(&model.Account{}).Where("user_id = ? AND plaid_item_id = ? AND is_active", replacement.UserID, replacement.PlaidItemID).
-		Count(&count).Error; err != nil || count == 0 {
-		return nil, err
+		Count(&count).Error; err != nil || int64(len(undo.accounts)) != count {
+		return nil, true, err
 	}
-	var bindings []restorableBinding
-	if err := restorableBindings(db, replacement.UserID).Where("replacement.id = ?", replacement.ID).
-		Select("prior.*, original.plaid_item_id AS original_plaid_item_id, current.id AS replacement_link_id, a.plaid_persistent_id AS persistent_id").Scan(&bindings).Error; err != nil {
-		return nil, err
-	}
-	if int64(len(bindings)) != count {
-		return nil, nil
-	}
-	seen := make(map[int64]bool, len(bindings))
-	for _, binding := range bindings {
-		if binding.Prior.PlaidItemID != bindings[0].Prior.PlaidItemID || seen[*binding.Prior.AccountID] {
-			return nil, nil
-		}
-		seen[*binding.Prior.AccountID] = true
-	}
-	return bindings, nil
+	return undo, true, nil
 }
 
 // UndoReplacement transfers the whole pending replacement back to one original
@@ -73,14 +85,14 @@ func (s *Service) UndoReplacement(ctx context.Context, userID int64, replacement
 	if err != nil {
 		return "", err
 	}
-	bindings, err := replacementToUndo(s.db.WithContext(ctx), *replacement)
+	undo, _, err := lookupReplacement(s.db.WithContext(ctx), *replacement)
 	if err != nil {
 		return "", err
 	}
-	if len(bindings) == 0 {
+	if undo == nil {
 		return "", ErrUndoReplacementChanged
 	}
-	originalID := bindings[0].OriginalPlaidItemID
+	originalID := undo.originalPlaidItemID
 	original, err := findDisconnectItem(ctx, s.itemRepo, userID, originalID)
 	if err != nil {
 		return "", err
@@ -103,14 +115,14 @@ func (s *Service) UndoReplacement(ctx context.Context, userID int64, replacement
 		if err != nil {
 			return err
 		}
-		bindings, err := replacementToUndo(tx, *replacement)
+		undo, _, err := lookupReplacement(tx, *replacement)
 		if err != nil {
 			return err
 		}
-		if len(bindings) == 0 || bindings[0].Prior.PlaidItemID != original.ID {
+		if undo == nil || undo.originalID != original.ID {
 			return ErrUndoReplacementChanged
 		}
-		if err := restoreBindings(tx, originalID, bindings, visible.Accounts); err != nil {
+		if err := restoreBindings(tx, originalID, undo.accounts, visible.Accounts); err != nil {
 			return err
 		}
 		return items.SoftDelete(ctx, userID, replacement.ID)
@@ -118,10 +130,10 @@ func (s *Service) UndoReplacement(ctx context.Context, userID int64, replacement
 	return originalID, err
 }
 
-func restoreBindings(tx *gorm.DB, originalID string, bindings []restorableBinding, visible []DiscoveredAccount) error {
-	seen := make(map[string]bool, len(bindings))
-	for _, binding := range bindings {
-		externalID := restoredExternalID(binding, visible)
+func restoreBindings(tx *gorm.DB, originalID string, accounts map[int64][]restorableBinding, visible []DiscoveredAccount) error {
+	seen := make(map[string]bool, len(accounts))
+	for _, candidates := range accounts {
+		binding, externalID := restoredBinding(candidates, visible)
 		if externalID == "" || seen[externalID] {
 			return ErrOriginalConnectionUnavailable
 		}
@@ -157,23 +169,30 @@ func restoreBindings(tx *gorm.DB, originalID string, bindings []restorableBindin
 	return nil
 }
 
-func restoredExternalID(binding restorableBinding, accounts []DiscoveredAccount) string {
-	var exact, persistent string
+func restoredBinding(candidates []restorableBinding, accounts []DiscoveredAccount) (restorableBinding, string) {
+	var exact restorableBinding
+	var persistent string
 	var count int
 	for _, account := range accounts {
-		if account.PlaidAccountID == binding.Prior.ExternalID {
-			exact = account.PlaidAccountID
+		for _, candidate := range candidates {
+			if account.PlaidAccountID != candidate.Prior.ExternalID {
+				continue
+			}
+			if exact.Prior.ID != 0 {
+				return restorableBinding{}, ""
+			}
+			exact = candidate
 		}
-		if account.PersistentID != "" && binding.PersistentID != nil && account.PersistentID == *binding.PersistentID {
+		if account.PersistentID != "" && candidates[0].PersistentID != nil && account.PersistentID == *candidates[0].PersistentID {
 			count++
 			persistent = account.PlaidAccountID
 		}
 	}
-	if exact != "" {
-		return exact
+	if exact.Prior.ID != 0 {
+		return exact, exact.Prior.ExternalID
 	}
-	if count == 1 {
-		return persistent
+	if len(candidates) == 1 && count == 1 {
+		return candidates[0], persistent
 	}
-	return ""
+	return restorableBinding{}, ""
 }

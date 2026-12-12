@@ -171,7 +171,7 @@ describe('SettingsPage smoke', () => {
     const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const connection = { user_id: 1, status: 'active', last_sync_status: 'ok', institution_name: 'Example Bank' }
     const original = { ...connection, id: 1, plaid_item_id: 'original', created_at: '2026-01-01T00:00:00Z' }
-    const replacement = { ...connection, id: 2, plaid_item_id: 'replacement', created_at: '2026-02-01T00:00:00Z', replaces_item_id: 'original', needs_relink_review: true }
+    const replacement = { ...connection, id: 2, plaid_item_id: 'replacement', created_at: '2026-02-01T00:00:00Z', replaces_item_id: 'original', replacement_pending: true, needs_relink_review: true }
     let rows = [original, replacement]
     const calls: string[] = []
     server.use(
@@ -189,7 +189,8 @@ describe('SettingsPage smoke', () => {
     try {
       renderPage(<SettingsPage />)
       const undo = await screen.findByRole('button', { name: /^Undo replacement Example Bank/ })
-      expect(screen.queryByRole('button', { name: /^Review connection/ })).toBeNull()
+      expect(screen.getByRole('button', { name: /^Review connection for Example Bank, connected/ })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: /^Sync Example Bank, connected/ })).toHaveLength(2)
       fireEvent.click(undo)
       expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('original connection'))
       await waitFor(() => expect(undo).not.toBeInTheDocument())

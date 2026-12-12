@@ -16,6 +16,7 @@ export type PlaidItem = {
   unresolved_sync_errors?: number
   needs_relink_review?: boolean
   replaces_item_id?: string
+  replacement_pending?: boolean
   reauthorize_for?: PlaidInstitution["products"]
   created_at: string
   updated_at: string

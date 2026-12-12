@@ -38,6 +38,7 @@ type PlaidItemSummary struct {
 	ReauthorizeFor       []LinkProduct `json:"reauthorize_for,omitempty"`
 	NeedsRelinkReview    bool          `json:"needs_relink_review,omitempty"`
 	ReplacesItemID       string        `json:"replaces_item_id,omitempty"`
+	ReplacementPending   bool          `json:"replacement_pending,omitempty"`
 }
 
 // ListItemsWithSyncErrors returns every linked item for the user along
@@ -68,13 +69,15 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 	}
 	for _, it := range items {
 		var replacesItemID string
+		var replacementPending bool
 		if s.db != nil {
-			bindings, err := replacementToUndo(s.db.WithContext(logging.WithPrivateLogs(ctx)), it)
+			undo, pending, err := lookupReplacement(s.db.WithContext(logging.WithPrivateLogs(ctx)), it)
 			if err != nil {
 				return nil, err
 			}
-			if len(bindings) > 0 {
-				replacesItemID = bindings[0].OriginalPlaidItemID
+			replacementPending = pending
+			if undo != nil {
+				replacesItemID = undo.originalPlaidItemID
 			}
 		}
 		canRequest, err := s.linkedAccountProducts(ctx, it)
@@ -93,6 +96,7 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			ReauthorizeFor:       canRequest,
 			NeedsRelinkReview:    it.LastSyncError != nil && strings.Contains(*it.LastSyncError, ErrRelinkReview.Error()),
 			ReplacesItemID:       replacesItemID,
+			ReplacementPending:   replacementPending,
 		})
 	}
 	return out, nil
@@ -118,7 +122,7 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 	}
 	if s.db != nil {
 		var accountTypes []string
-		if err := restorableBindings(s.db.WithContext(logging.WithPrivateLogs(ctx)), item.UserID).
+		if err := pendingReplacementBindings(s.db.WithContext(logging.WithPrivateLogs(ctx)), item.UserID).
 			Where("original.id = ?", item.ID).Distinct("a.account_type").Pluck("a.account_type", &accountTypes).Error; err != nil {
 			return nil, fmt.Errorf("plaid: check original accounts: %w", err)
 		}

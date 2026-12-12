@@ -95,7 +95,7 @@ func rebaseCashBalances(ctx context.Context, tx *gorm.DB, userID int64, before, 
 		record(row, row.Amount)
 	}
 	for key, changes := range movements {
-		if err := rebasePlaidBalance(ctx, tx, userID, key, changes); err != nil {
+		if err := rebasePlaidBalance(ctx, tx, userID, key, changes, false); err != nil {
 			return err
 		}
 	}

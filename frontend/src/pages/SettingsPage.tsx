@@ -1063,7 +1063,7 @@ function LinkedInstitutionsSection() {
                     </div>
                     <div className="mt-0.5 text-xs text-gray-500">
                       {isOriginal && 'Original connection · '}
-                      {it.replaces_item_id && 'Replacement · history not imported · '}
+                      {it.replacement_pending && 'Replacement · import pending · '}
                       {connectionDate && `Connected ${connectionDate} · `}
                       {statusSummary(it)}
                       {/* A reauth row's error is the raw Plaid code
@@ -1074,54 +1074,54 @@ function LinkedInstitutionsSection() {
                     {reauthorizationData && (
                       <p className="mt-0.5 text-xs text-gray-500">Reauthorize to share {reauthorizationData}.</p>
                     )}
-                    {it.replaces_item_id && (
-                      <p className="mt-0.5 text-xs text-gray-500">Reauthorize the original connection before undoing the replacement.</p>
+                    {it.replacement_pending && (
+                      <p className="mt-0.5 text-xs text-gray-500">
+                        {it.replaces_item_id ? 'Reauthorize the original connection before undoing the replacement.' : 'Offbook could not identify an original connection for all of these accounts.'}
+                      </p>
                     )}
                   </div>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  {it.needs_relink_review && !it.replaces_item_id && (
+                  {it.needs_relink_review && (
                     <button
                       type="button"
                       onClick={() => setRelinkItem(it)}
                       className="min-h-[44px] rounded-md bg-amber-100 px-2.5 py-1 text-xs font-medium text-amber-800 md:min-h-0"
-                      aria-label={`Review connection for ${label}`}
+                      aria-label={`Review connection for ${connectionLabel}`}
                     >
                       Review connection
                     </button>
                   )}
-                  {!needsReconnect && !it.replaces_item_id && (
+                  {!needsReconnect && (
                     <button
                       type="button"
                       onClick={() => onSync(it)}
                       disabled={syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
                       className="inline-flex min-h-[44px] items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50 md:min-h-0"
-                      aria-label={`Sync ${label}`}
+                      aria-label={`Sync ${connectionLabel}`}
                     >
                       <RefreshCw size={14} className={syncing === it.plaid_item_id ? 'animate-spin' : ''} />
                       {syncing === it.plaid_item_id ? 'Syncing…' : 'Sync'}
                     </button>
                   )}
-                  {!it.replaces_item_id && (
-                    <button
-                      type="button"
-                      onClick={() => void onReconnect(it)}
-                      disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
-                      className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
-                        needsReconnect
-                          ? 'bg-amber-600 text-white hover:bg-amber-700'
-                          : 'border border-gray-300 text-gray-700 hover:bg-gray-50'
-                      }`}
-                      aria-label={`Reauthorize ${connectionLabel}`}
-                    >
-                      {needsReconnect && <AlertTriangle size={14} aria-hidden="true" />}
-                      {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
-                    </button>
-                  )}
+                  <button
+                    type="button"
+                    onClick={() => void onReconnect(it)}
+                    disabled={reconnectItemID !== null || syncing === it.plaid_item_id || disconnecting === it.plaid_item_id}
+                    className={`inline-flex min-h-[44px] items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
+                      needsReconnect
+                        ? 'bg-amber-600 text-white hover:bg-amber-700'
+                        : 'border border-gray-300 text-gray-700 hover:bg-gray-50'
+                    }`}
+                    aria-label={`Reauthorize ${connectionLabel}`}
+                  >
+                    {needsReconnect && <AlertTriangle size={14} aria-hidden="true" />}
+                    {reconnectItemID === it.plaid_item_id ? 'Reauthorizing…' : 'Reauthorize'}
+                  </button>
                   <button
                     type="button"
                     onClick={() => onDisconnect(it)}
-                    disabled={disconnecting === it.plaid_item_id || syncing === it.plaid_item_id}
+                    disabled={disconnecting === it.plaid_item_id || syncing === it.plaid_item_id || (it.replacement_pending && !it.replaces_item_id)}
                     className={`inline-flex min-h-[44px] items-center gap-1 rounded-md border px-2.5 py-1 text-xs font-medium disabled:opacity-50 md:min-h-0 ${
                       it.replaces_item_id ? 'border-blue-200 bg-blue-50 text-blue-800 hover:bg-blue-100' : 'border-gray-300 text-gray-700 hover:bg-gray-50'
                     }`}

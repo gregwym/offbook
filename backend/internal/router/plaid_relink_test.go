@@ -25,22 +25,26 @@ import (
 
 func TestPlaidRelinkPreservesTheLedger(t *testing.T) {
 	for _, tc := range []struct {
-		name         string
-		mixed        bool
-		knownIDs     bool
-		emptyHistory bool
-		resume       bool
+		name                    string
+		mixed                   bool
+		knownIDs                bool
+		emptyHistory            bool
+		resume                  bool
+		rotateBeforeReplacement bool
 	}{
-		{"known_identity", false, true, false, false},
-		{"empty_bank_history", false, true, true, false},
-		{"changed_ids", true, false, false, false},
-		{"undo_replacement_and_resume_original", true, false, false, true},
+		{"known_identity", false, true, false, false, false},
+		{"empty_bank_history", false, true, true, false, false},
+		{"changed_ids", true, false, false, false, false},
+		{"undo_replacement_and_resume_original", true, false, false, true, false},
+		{"undo_replacement_after_original_account_id_rotation", true, false, false, true, true},
 	} {
-		t.Run(tc.name, func(t *testing.T) { testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory, tc.resume) })
+		t.Run(tc.name, func(t *testing.T) {
+			testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory, tc.resume, tc.rotateBeforeReplacement)
+		})
 	}
 }
 
-func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume bool) {
+func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotateBeforeReplacement bool) {
 	t.Helper()
 	g := openTestDB(t)
 	const password = "synthetic-only-password"
@@ -63,7 +67,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume bool) {
 	var sendLate, sendRetiredChange, changedBalance, rotateOldChecking, rotateCard atomic.Bool
 	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
 	var reportPreauthorization, revokePreauthorization atomic.Bool
-	var sendOriginalIncrement, hideOriginalCard atomic.Bool
+	var sendOriginalIncrement, hideOriginalCard, showBothOriginalCheckingIDs atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -146,6 +150,12 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume bool) {
 			checking["persistent_account_id"] = "fixture-stable-checking"
 			response["item"] = item
 			accounts := []any{checking}
+			if request.AccessToken == oldItem && showBothOriginalCheckingIDs.Load() {
+				previous := account("-checking", "Fixture Checking", "0200", "depository", "checking", balance)
+				previous["account_id"] = oldItem + "-checking"
+				previous["persistent_account_id"] = "fixture-stable-checking"
+				accounts = append(accounts, previous)
+			}
 			if request.AccessToken != oldItem || !hideOriginalCard.Load() {
 				accounts = append(accounts, account("-card", "Fixture Card", "0300", "credit", "credit card", 460))
 			}
@@ -397,6 +407,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume bool) {
 		request("POST", "/plaid/items/old-item/sync", "", 204)
 		check("reauthorize using an explicitly confirmed changed card ID", 2, 2, 1, "3635")
 	}
+	if rotateBeforeReplacement {
+		rotateOldChecking.Store(true)
+		request("POST", "/plaid/items/old-item/sync", "", 204)
+		check("original connection rotates a provider account ID before replacement", 2, 2, 1, "3635")
+	}
 	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
 	if emptyHistory {
@@ -515,6 +530,23 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume bool) {
 						}
 					}
 					request("DELETE", "/plaid/items/new-item", "", 409)
+					if rotateBeforeReplacement {
+						showBothOriginalCheckingIDs.Store(true)
+						request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 409)
+						showBothOriginalCheckingIDs.Store(false)
+
+						// A prior card binding whose history was never verified
+						// rules out undo but leaves the pending replacement attached.
+						priorCard := g.Table("plaid_account_links").Where("user_id = ? AND external_id = ? AND retired", user.ID, oldItem+"-card")
+						if err := priorCard.Update("relinked_at", today).Error; err != nil {
+							t.Fatal(err)
+						}
+						request("DELETE", "/plaid/items/new-item", "", 409)
+						request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 409)
+						if err := priorCard.Update("relinked_at", nil).Error; err != nil {
+							t.Fatal(err)
+						}
+					}
 					hideOriginalCard.Store(true)
 					request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 409)
 					hideOriginalCard.Store(false)
