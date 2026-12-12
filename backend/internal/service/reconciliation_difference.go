@@ -139,7 +139,7 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 			UserID: userID, AccountID: accountID, AssetID: in.AssetID,
 			Kind: model.KindAdjustment, Amount: delta, Description: &description,
 			TransactionDate: latest.AsOf.UTC(), Source: "system",
-			CausedByObservationID: &latest.ID, AcknowledgedAt: &now,
+			CausedByObservationID: &latest.ID, AcknowledgedAt: &now, ImportJobID: latest.ImportJobID,
 		}
 		if err := rows.Create(ctx, row); err != nil {
 			return err

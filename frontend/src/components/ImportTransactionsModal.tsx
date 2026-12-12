@@ -818,7 +818,7 @@ function ImportHistoryList({
             ) : e.can_undo ? (
               confirming === e.job_id ? (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-gray-700">Remove the {e.rows_imported} transactions this import added?</span>
+                  <span className="text-gray-700">Remove the {e.rows_imported} transactions this import added? This also removes any reported balances, openings and confirmed adjustments tied to this import.</span>
                   <button
                     type="button"
                     onClick={() => void undo(e.job_id)}

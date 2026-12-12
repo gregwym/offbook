@@ -252,8 +252,8 @@ type TransactionRepository interface {
 	// concurrent import. Like CreateBatch, this only guards LIVE duplicates;
 	// soft-deleted rows sit outside the partial index.
 	ImportBatch(ctx context.Context, txns []model.Transaction) (int64, error)
-	// ImportJobAssetIDs returns the distinct assets of the live rows the job
-	// created (flow rows plus its reconciling adjustments). User-scoped.
+	// ImportJobAssetIDs locks reported positions for undo and returns the
+	// assets of the import's live rows, including confirmed adjustments.
 	ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error)
 	// SoftDeleteByImportJob soft-deletes every live row created by the job
 	// (flow rows and reconciling adjustments) and returns how many were
@@ -1242,6 +1242,19 @@ func (r *transactionRepo) SoftDelete(ctx context.Context, userID, id int64) erro
 }
 
 func (r *transactionRepo) ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error) {
+	// Serialize undo with confirmation before listing rows. A statement
+	// may report an asset without importing any transactions for it.
+	var reported []model.AccountBalanceObservation
+	if err := r.db.WithContext(ctx).Distinct("account_id", "asset_id").
+		Where("user_id = ? AND import_job_id = ?", userID, jobID).
+		Order("asset_id").Find(&reported).Error; err != nil {
+		return nil, err
+	}
+	for _, o := range reported {
+		if err := r.lockPosition(ctx, o.AccountID, o.AssetID); err != nil {
+			return nil, err
+		}
+	}
 	var ids []int64
 	err := r.db.WithContext(ctx).
 		Model(&model.Transaction{}).

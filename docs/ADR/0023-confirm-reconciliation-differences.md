@@ -14,6 +14,8 @@ A bank can report a new balance before the matching activity arrives. A second p
 4. Show related entries since the last match, including possible duplicates, pending activity and late arrivals. These are clues. A person or read-only assistant can investigate them. Correct missing or duplicate activity first.
 5. The owner previews the dated amount and the effect on the current ledger. On confirmation the server locks the position and rechecks ownership, latest observation, current quantity, difference and prior confirmation. A stale, changed, resolved or repeated request cannot post. A successful request writes one acknowledged adjustment linked to the observation, dated to the reported day, and refreshes the position in the same transaction.
 
+6. A confirmed adjustment inherits the import job of its source report, if any. Undoing that import removes its reports, transactions, openings and linked adjustments together. Importing the statement again requires a fresh review of any remaining difference.
+
 ## Consequences
 
 A difference can persist across pulls. No delay or amount threshold authorizes a write. Reconciliation history and acknowledgments remain available. Acknowledging a previous adjustment changes only its review metadata. A confirmed adjustment affects quantity and net worth from its date and remains excluded from spending and income.
