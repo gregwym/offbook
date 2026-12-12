@@ -78,9 +78,10 @@ export function InsightsPage() {
     )
   }
 
-  // Price tools only when there is something to price (#629): a cash-only
-  // book in its own currency has none, and a fresh signup (#520) has nothing.
-  const showPriceTools = result.state === 'ready' && hasPriceableAssets(result.data)
+  const showSetPrice = result.state === 'ready' && hasPriceableAssets(result.data)
+  // Sold assets may still need prices for earlier months.
+  const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
+    !isFreshSignup(result.data) && result.data.net_worth_trend.some((p) => !p.complete)
 
   return (
     <div className="space-y-6">
@@ -93,16 +94,18 @@ export function InsightsPage() {
               : 'Net worth · allocation · spending · budgets · goals — at a glance.'}
           </p>
         </div>
-        {showPriceTools && (
+        {(showSetPrice || needsHistory) && (
           <div className="flex shrink-0 flex-wrap items-start gap-2">
-            <button
-              type="button"
-              onClick={() => setSettingPrice(true)}
-              title="Set a price yourself for an asset no provider covers — a private fund, obscure ticker, or collectible."
-              className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-            >
-              Set price
-            </button>
+            {showSetPrice && (
+              <button
+                type="button"
+                onClick={() => setSettingPrice(true)}
+                title="Set a price yourself for an asset no provider covers — a private fund, obscure ticker, or collectible."
+                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+              >
+                Set price
+              </button>
+            )}
             <RefreshPricesButton onRefreshed={result.reload} />
           </div>
         )}

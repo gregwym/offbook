@@ -825,6 +825,31 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(priceButtons()).toEqual([null, null])
   })
 
+  it('can refresh a partial 3Y history after selling the last non-cash holding', async () => {
+    let refreshed = false
+    const ranges: string[] = []
+    server.use(
+      http.get('*/dashboard/net-worth', ({ request }) => {
+        const months = new URL(request.url).searchParams.get('months') ?? ''
+        ranges.push(months)
+        const complete = months !== '36' || refreshed
+        return HttpResponse.json({ data: [{ ...twoPoints[0], complete }, twoPoints[1]], total: 2 })
+      }),
+      http.post('*/prices/refresh', () => {
+        refreshed = true
+        return HttpResponse.json({ data: { refreshed: 0, historical: 1, skipped: [] } })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: '3Y' }))
+    await screen.findByText(/those totals are partial/)
+    expect(screen.queryByRole('button', { name: 'Set price' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
+    await waitFor(() => expect(screen.queryByText(/those totals are partial/)).toBeNull())
+    expect(ranges).toEqual(['12', '36', '36'])
+    expect(priceButtons()).toEqual([null, null])
+  })
+
   it('shows the price tools when the book holds a brokerage asset', async () => {
     server.use(
       http.get('*/dashboard/allocation', () =>

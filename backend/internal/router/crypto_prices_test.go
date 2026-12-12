@@ -90,6 +90,10 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 		switch r.URL.Path {
 		case "/products/ADA-USD/candles":
 			price = 2
+			if !last.Before(from) && last.Before(until) {
+				// A manual quote arrives after the gap scan but before the response.
+				check(db.Create(&model.Price{AssetID: ada, QuoteAssetID: usd, Price: decimal.NewFromInt(3), AsOf: last.Add(-time.Hour), Source: "manual"}).Error)
+			}
 		case "/products/BTC-USD/candles":
 			if unavailable && !last.Before(from) && last.Before(until) {
 				return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(""))}, nil
@@ -144,7 +148,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 		t.Fatalf("partial history: %+v", r)
 	}
 	var n int64
-	check(db.Model(&model.Price{}).Where("asset_id=? AND as_of=?", ada, last).Count(&n).Error)
+	check(db.Model(&model.Price{}).Where("asset_id=? AND as_of=?", ada, last.Add(-24*time.Hour)).Count(&n).Error)
 	if n != 1 {
 		t.Fatal("missing independent ADA close after refresh")
 	}
@@ -166,7 +170,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	for i, p := range trend() {
 		want := "-79"
 		if i == 23 {
-			want = "-79.03"
+			want = "-80.03"
 		}
 		if !p.Complete || p.Total != want {
 			t.Fatalf("after: %+v want %s", p, want)
