@@ -39,6 +39,8 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.POST("/plaid/items/:item_id/relink", h.ConfirmRelink)
 	g.POST("/plaid/items/:item_id/sync-accounts", h.SyncAccounts)
 	g.POST("/plaid/items/:item_id/sync-transactions", h.SyncTransactions)
+	g.POST("/plaid/items/:item_id/archived-history", h.RecoverArchivedHistory)
+	g.POST("/plaid/items/:item_id/archived-history/undo", h.UndoRecoveredHistory)
 	g.POST("/plaid/items/:item_id/sync-investment-transactions", h.SyncInvestmentTransactions)
 	g.POST("/plaid/items/:item_id/sync-holdings", h.SyncHoldings)
 	g.GET("/plaid/items/:item_id/errors", h.ListSyncErrors)
@@ -381,6 +383,38 @@ func (h *PlaidHandler) ConfirmRelink(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+func (h *PlaidHandler) RecoverArchivedHistory(c *gin.Context) {
+	var input struct {
+		Accounts []plaidsvc.ArchivedBankSelection `json:"accounts" binding:"required,min=1,dive"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose the accounts and preview to recover", "code": "INVALID_REQUEST"})
+		return
+	}
+	result, err := h.svc.RecoverArchivedBankHistory(c.Request.Context(), auth.MustUserID(c.Request.Context()), c.Param("item_id"), input.Accounts)
+	if err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+func (h *PlaidHandler) UndoRecoveredHistory(c *gin.Context) {
+	var input struct {
+		ReceiptID int64 `json:"receipt_id" binding:"gt=0"`
+	}
+	if err := c.ShouldBindJSON(&input); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose the batch to undo", "code": "INVALID_REQUEST"})
+		return
+	}
+	if err := h.svc.UndoRecoveredBankHistory(c.Request.Context(), auth.MustUserID(c.Request.Context()), c.Param("item_id"), input.ReceiptID); err != nil {
+		h.writeError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
 func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, plaidsvc.ErrUndoReplacementRequired),
@@ -388,6 +422,8 @@ func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 		errors.Is(err, plaidsvc.ErrOriginalConnectionUnavailable),
 		errors.Is(err, plaidsvc.ErrPendingReplacementDependsOnOriginal):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_REPLACEMENT_UNDO"})
+	case errors.Is(err, plaidsvc.ErrArchiveHistoryChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "ARCHIVED_HISTORY_CHANGED"})
 	case errors.Is(err, plaidsvc.ErrRelinkReview), errors.Is(err, plaidsvc.ErrRelinkSelection):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_RELINK_REVIEW"})
 	case errors.Is(err, plaidsvc.ErrNotConfigured):
