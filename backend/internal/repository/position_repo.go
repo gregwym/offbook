@@ -65,12 +65,16 @@ const holdingsPendingSQL = `(
 // Plaid activity window supplies movements, but no initial quantity.
 const positionBalanceUnconfirmedSQL = `(
 	a.plaid_item_id IS NOT NULL AND (
-		(a.account_type IN ('investment', 'crypto') AND p.quantity <> 0 AND EXISTS (
-			SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
-			AND t.asset_id = p.asset_id AND t.deleted_at IS NULL AND t.source = 'plaid' AND t.plaid_transaction_id IS NOT NULL
-		))
+		(a.account_type IN ('investment', 'crypto') AND p.quantity <> 0)
 		OR (a.account_type IN ('checking', 'savings', 'credit_card', 'loan') AND p.asset_id = a.primary_quote_asset_id)
 	)
+	AND (EXISTS (
+		SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
+		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL AND t.source = 'plaid' AND t.plaid_transaction_id IS NOT NULL
+	) OR (p.quantity = 0 AND NOT EXISTS (
+		SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
+		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL
+	)))
 	AND NOT EXISTS (
 		SELECT 1 FROM account_balance_observations o WHERE o.user_id = p.user_id AND o.account_id = p.account_id
 		AND o.asset_id = p.asset_id
