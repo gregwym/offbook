@@ -807,6 +807,9 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 	return out, nil
 }
 
+// MaxNetWorthTrendMonths is the longest window offered by the household net-worth view.
+const MaxNetWorthTrendMonths = 60
+
 // NetWorthTrend returns a month-end net-worth series for the trailing `months`
 // calendar months ending at the aggregator's clock, via the unified valuation
 // derivation (#282) — identical to the personal trend for the same account set

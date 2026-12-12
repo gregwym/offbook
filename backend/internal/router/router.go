@@ -215,6 +215,9 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugCategories(t, categorySvc, ruleSvc, verdictSvc)
 			registerDebugDashboard(t, dashboardSvc)
 			registerDebugBalanceAt(t, accountSvc, householdInsightsRepo, transactionSvc, valuationSvc)
+			registerDebugHousehold(t, memberRepo, householdSvc, aggregator)
+			registerDebugAdvisor(t, memberRepo, aiSvc)
+			registerDebugPreferences(t, userRepo, userSettingsSvc, scopeSvc, assetRepo, householdSvc)
 		},
 	})
 	if err != nil {

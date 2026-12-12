@@ -119,7 +119,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	}
 	debug := client(key)
 	report := client(reportKey)
-	tools(debug, []string{"offbook_accounts", "offbook_balance_at", "offbook_budgets", "offbook_categories", "offbook_categorization", "offbook_dashboard", "offbook_positions", "offbook_prices", "offbook_reconciliation", "offbook_savings_goals", "offbook_transaction_tags", "offbook_transactions"})
+	tools(debug, []string{"offbook_accounts", "offbook_advisor", "offbook_balance_at", "offbook_budgets", "offbook_categories", "offbook_categorization", "offbook_dashboard", "offbook_household", "offbook_positions", "offbook_preferences", "offbook_prices", "offbook_reconciliation", "offbook_savings_goals", "offbook_transaction_tags", "offbook_transactions"})
 	tools(report, []string{"budgets", "data_health", "holdings", "overview"})
 	read := func(cs *mcp.ClientSession, args map[string]any, expectError bool) string {
 		t.Helper()

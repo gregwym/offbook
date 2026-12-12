@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/household"
 )
@@ -155,7 +156,7 @@ func (h *HouseholdAggregatorHandler) NetWorthTrend(c *gin.Context) {
 	months := 12
 	if v := c.Query("months"); v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n <= 0 || n > 60 {
+		if err != nil || n <= 0 || n > household.MaxNetWorthTrendMonths {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "months must be 1..60", "code": "INVALID_REQUEST"})
 			return
 		}
@@ -210,7 +211,7 @@ func (h *HouseholdAggregatorHandler) CategoryTrend(c *gin.Context) {
 	if !ok {
 		return
 	}
-	months := readMonthsParam(c, 6, 36)
+	months := readMonthsParam(c, 6, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return
 	}
@@ -274,7 +275,7 @@ func (h *HouseholdAggregatorHandler) CashFlow(c *gin.Context) {
 	if !ok {
 		return
 	}
-	months := readMonthsParam(c, 6, 36)
+	months := readMonthsParam(c, 6, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return
 	}
