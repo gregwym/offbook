@@ -1,20 +1,25 @@
-// ReconciliationPage — per-account reconciliation view (#370). Surfaces the
-// ADR-0017 engine (observations → fold-vs-reported → opening_balance/
-// adjustment rows) in plain language (#512) that otherwise has no UI: every reconciling row is tied
-// to the observation that caused it, and an unexplained adjustment can be
-// acknowledged (reviewed, with an optional note) without touching the
-// ledger. Linked from the Accounts list "needs attention" flag and from
-// adjustment/opening-balance rows in the Transactions list.
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2 } from 'lucide-react'
-import { acknowledgeAdjustment, getReconciliation } from '../api/reconciliation'
+import { acknowledgeAdjustment, confirmDifference, getReconciliation } from '../api/reconciliation'
 import { AmountDisplay } from '../components/AmountDisplay'
-import { sourceLabel } from '../lib/balanceSource'
+import { reportedSubject, sourceLabel } from '../lib/balanceSource'
 import { TimeAgo } from '../components/TimeAgo'
 import { useMinWidth } from '../hooks/useMinWidth'
 import type { ReconciliationCheckpoint, ReconciliationReport } from '../types/reconciliation'
 
-export function ReconciliationPage({ accountId }: { accountId: number }) {
+import type { Account } from '../types/account'
+import { useAssetsStore } from '../store/assetsStore'
+import { Link } from 'react-router-dom'
+
+export function ReconciliationPage({ account, refreshAccount }: { account: Account; refreshAccount: () => void }) {
+  const accountId = account.id
+  const { assets, loaded, fetch } = useAssetsStore()
+  useEffect(() => { if (!loaded) void fetch() }, [fetch, loaded])
+  const symbol = (id: number) => id === account.primary_quote_asset_id ? account.currency
+    : account.positions?.find((p) => p.asset_id === id)?.symbol ?? assets.find((a) => a.id === id)?.symbol ?? `Asset #${id}`
+  const [preview, setPreview] = useState<number | null>(null)
+  const [posting, setPosting] = useState(false)
+  const [notice, setNotice] = useState('')
   const [report, setReport] = useState<ReconciliationReport | null>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -52,8 +57,28 @@ export function ReconciliationPage({ accountId }: { accountId: number }) {
     }
   }
 
+  const confirm = async (cp: ReconciliationCheckpoint) => {
+    if (posting) return
+    setPosting(true)
+    setNotice('')
+    try {
+      await confirmDifference(accountId, cp)
+      setNotice('Adjustment recorded. The ledger has been updated.')
+    } catch {
+      setNotice('Could not confirm this difference. Check the updated report before trying again.')
+    } finally {
+      setPreview(null)
+      setReport(null)
+      await load()
+      refreshAccount()
+      setPosting(false)
+    }
+  }
+  const differences = report?.checkpoints.filter((cp) => cp.latest && cp.difference && cp.difference !== '0') ?? []
+
   const ackProps = (cp: ReconciliationCheckpoint) => ({
     cp,
+    unit: symbol(cp.asset_id),
     acknowledging: cp.transaction_id != null && acknowledging === cp.transaction_id,
     note,
     onNoteChange: setNote,
@@ -67,7 +92,45 @@ export function ReconciliationPage({ accountId }: { accountId: number }) {
 
   return (
     <div>
-      <p className="text-sm text-gray-500">{RECONCILIATION_INTRO}</p>
+      {notice && <p role="status" className="mb-2 text-sm">{notice}</p>}
+      {account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">Some holdings have no reported quantity. Their ledger values are unverified.</p>}
+      {report && !account.balance_unconfirmed && !differences.length && report.checkpoints.length > 0 && (
+        <p className="mb-3 font-medium text-emerald-800">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>
+      )}
+      {differences.map((cp) => {
+        const unit = symbol(cp.asset_id)
+        const entries = report?.related?.[cp.asset_id] ?? []
+        return (
+          <section key={cp.observation_id} className="mb-4 space-y-3 rounded-lg border border-amber-200 bg-white p-4 text-sm wrap-anywhere">
+            <h2 className="font-semibold text-amber-900">{unit} difference · {cp.difference} {unit}</h2>
+            <p>{reportedSubject(cp.source)} {cp.observed_quantity} {unit} on {cp.as_of.slice(0, 10)}. Your ledger on that date shows {cp.ledger} {unit}.</p>
+            <p>Check for missing, pending or duplicate transactions first. If the numbers match later, this notice clears automatically.</p>
+            <details>
+              <summary className="cursor-pointer py-2 font-medium text-indigo-700">Related transactions ({entries.length})</summary>
+              <ul className="max-h-72 divide-y overflow-auto">
+                {entries.map((r) => (
+                  <li key={r.id} className="py-2">
+                    <span className="float-right ml-2 font-medium">{r.amount} {unit}</span>
+                    {r.date} · {r.description || sourceLabel(r.source)}
+                    <div className="text-xs text-gray-500">{sourceLabel(r.source)}{r.pending && ' · Pending'}{r.late && ' · Arrived late'}{r.possible_duplicate && ' · Possible duplicate'}</div>
+                  </li>
+                ))}
+              </ul>
+              <Link className="inline-flex py-2 text-indigo-700 underline" to={`/accounts/${accountId}`}>Open transactions</Link>
+            </details>
+            {cp.can_confirm && (preview === cp.observation_id ? (
+              <div className="space-y-2 rounded-md bg-amber-50 p-3">
+                <p>Post {cp.difference} {unit} on {cp.as_of.slice(0, 10)}. Today’s ledger will change from {cp.current} to {cp.after} {unit}. This affects net worth from that date, not income or spending.</p>
+                <button type="button" disabled={posting} onClick={() => void confirm(cp)} className="min-h-11 rounded-md bg-indigo-700 px-3 text-white disabled:opacity-50">Confirm adjustment</button>
+                <button type="button" disabled={posting} onClick={() => setPreview(null)} className="min-h-11 px-4">Cancel</button>
+              </div>
+            ) : (
+              <button type="button" disabled={posting} onClick={() => setPreview(cp.observation_id)} className="min-h-11 rounded-md border px-3 font-medium">Preview adjustment</button>
+            ))}
+            {!cp.can_confirm && <p>Review the existing entry or wait for a new report before adjusting.</p>}
+          </section>
+        )
+      })}
 
       {error && (
         <div className="mt-4 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -79,11 +142,13 @@ export function ReconciliationPage({ accountId }: { accountId: number }) {
 
       {!loading && report && report.checkpoints.length === 0 && (
         <p className="mt-6 rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500">
-          No balances recorded yet for this account. Use “Update balance” on the Accounts page to enter what your bank
-          shows.
+          No balances reported yet. A missing report does not mean zero.
         </p>
       )}
 
+      {report && report.checkpoints.length > 0 && <details>
+        <summary className="cursor-pointer py-3 font-medium">Balance history ({report.checkpoints.length})</summary>
+        <p className="text-sm text-gray-500">{RECONCILIATION_INTRO}</p>
       {!loading && report && report.checkpoints.length > 0 && wide && (
         <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-white">
           <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -117,23 +182,24 @@ export function ReconciliationPage({ accountId }: { accountId: number }) {
           ))}
         </ul>
       )}
+      </details>}
     </div>
   )
 }
 
 const RECONCILIATION_INTRO =
   'Each time your bank, a statement or you report a balance, Offbook compares it with what your transactions add up ' +
-  'to. Any difference is recorded as an adjustment so the balance matches. Adjustments don’t count as spending or ' +
-  'income; a large one is flagged so you can check it.'
+  'to. The first report may set an opening balance. Only you can confirm a later adjustment.'
 
 function recordedAsLabel(kind: string | undefined): string {
   if (kind === 'opening_balance') return 'Opening balance'
   if (kind === 'adjustment') return 'Adjustment'
-  return 'Nothing — it matched'
+  return 'Report only'
 }
 
 type CheckpointProps = {
   cp: ReconciliationCheckpoint
+  unit: string
   acknowledging: boolean
   note: string
   onNoteChange: (v: string) => void
@@ -148,7 +214,7 @@ function CheckpointRow(props: CheckpointProps) {
     <>
       <tr className={cp.needs_attention ? 'bg-amber-50' : undefined}>
         <td className="whitespace-nowrap px-4 py-2">
-          <TimeAgo when={cp.as_of} />
+          <TimeAgo when={cp.as_of} /> · {props.unit}
         </td>
         <td className="whitespace-nowrap px-4 py-2 text-gray-500">{sourceLabel(cp.source)}</td>
         <td className="whitespace-nowrap px-4 py-2 text-right">
@@ -185,7 +251,7 @@ function CheckpointCard(props: CheckpointProps) {
       className={`rounded-lg border px-4 py-3 text-sm ${cp.needs_attention ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'}`}
     >
       <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
-        <TimeAgo when={cp.as_of} />
+        <TimeAgo when={cp.as_of} /> · {props.unit}
         <KindChip kind={cp.kind} />
       </div>
       <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
@@ -221,7 +287,7 @@ function CheckpointCard(props: CheckpointProps) {
 function explain(cp: ReconciliationCheckpoint): string {
   if (cp.kind === 'opening_balance') return 'The difference was recorded as this account’s opening balance.'
   if (cp.kind === 'adjustment') return 'The difference was recorded as an adjustment.'
-  return 'Your transactions matched, so nothing was adjusted.'
+  return cp.difference && cp.difference !== '0' ? 'No adjustment was recorded.' : 'Your transactions matched.'
 }
 
 function KindChip({ kind }: { kind?: string }) {
@@ -234,7 +300,7 @@ function KindChip({ kind }: { kind?: string }) {
 }
 
 function Status({ cp, acknowledging, onStartAcknowledge }: CheckpointProps) {
-  if (cp.needs_attention && !acknowledging) {
+  if (cp.kind === 'adjustment' && cp.needs_attention && !acknowledging) {
     return (
       <button
         onClick={onStartAcknowledge}

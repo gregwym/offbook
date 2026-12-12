@@ -338,7 +338,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		actualNet := worth.Data[0].Total
 		t.Logf("%s: visible accounts=%d net worth=%s same-day same-amount coffees=%d same card purchase=%d", label, acc.Total, worth.Data[0].Total, coffees, cards)
 		if mixed {
-			net = decimal.RequireFromString(net).Add(decimal.NewFromInt(expectedEquity*10 + 50)).String()
+			// The purchases also contribute their -150 cash legs to the ledger.
 			accounts += 2
 			var summary struct {
 				Data struct {
@@ -346,8 +346,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					NetWorthComplete bool   `json:"net_worth_complete"`
 				} `json:"data"`
 			}
-			if err := json.Unmarshal(request("GET", "/dashboard/summary", "", 200), &summary); err != nil || !summary.Data.NetWorthComplete {
-				t.Fatalf("current net worth unavailable: %v, %+v", err, summary.Data)
+			if err := json.Unmarshal(request("GET", "/dashboard/summary", "", 200), &summary); err != nil || summary.Data.NetWorthComplete {
+				t.Fatalf("expected a provisional total for missing cash: %v, %+v", err, summary.Data)
 			}
 			actualNet = summary.Data.NetWorth
 			quantity := map[string]decimal.Decimal{}
@@ -401,7 +401,14 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			t.Fatal("the original institution removed the authorization")
 		}
 	}
-	check("original", 2, 2, 1, "3635")
+	originalNet, replacementNet := "3635", "3606"
+	if knownIDs && !emptyHistory {
+		originalNet, replacementNet = "3675", "3646"
+	}
+	if mixed {
+		replacementNet = originalNet
+	}
+	check("original", 2, 2, 1, originalNet)
 	read("Fixture+Cafe")
 	markedID := tx.Data[0].ID
 	var categoryID int64
@@ -414,14 +421,14 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		t.Fatal("reauthorization must use the original Item")
 	}
 	request("POST", "/plaid/items/old-item/sync", "", 204)
-	check("reauthorize using the original cursor and IDs", 2, 2, 1, "3635")
+	check("reauthorize using the original cursor and IDs", 2, 2, 1, originalNet)
 	if knownIDs && !emptyHistory {
 		rotateOldChecking.Store(true)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
-		check("reauthorize when Plaid changes the account ID", 2, 2, 1, "3635")
+		check("reauthorize when Plaid changes the account ID", 2, 2, 1, originalNet)
 		removeOldChecking.Store(true)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
-		check("reauthorize ignores removals from the retired account ID", 2, 2, 1, "3635")
+		check("reauthorize ignores removals from the retired account ID", 2, 2, 1, originalNet)
 		removeOldChecking.Store(false)
 		var cardID int64
 		for _, account := range acc.Data {
@@ -439,12 +446,12 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		}
 		request("POST", "/plaid/items/old-item/relink", fmt.Sprintf(`{"kind":"account","review_id":%d,"match_id":%d}`, pending.Data.Account.ID, cardID), 204)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
-		check("reauthorize using an explicitly confirmed changed card ID", 2, 2, 1, "3635")
+		check("reauthorize using an explicitly confirmed changed card ID", 2, 2, 1, originalNet)
 	}
 	if rotateBeforeReplacement {
 		rotateOldChecking.Store(true)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
-		check("original connection rotates a provider account ID before replacement", 2, 2, 1, "3635")
+		check("original connection rotates a provider account ID before replacement", 2, 2, 1, originalNet)
 	}
 	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
@@ -453,7 +460,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		emptyBankHistory.Store(true)
 		changedBalance.Store(true)
 		request("POST", "/plaid/items/new-item/sync", "", 502)
-		check("empty new history leaves existing bank balance in place", 2, 2, 1, "3635")
+		check("empty new history leaves existing bank balance in place", 2, 2, 1, originalNet)
 		if rows := systemRows(); rows != originalRows {
 			t.Fatalf("pending history changed the count of system entries from %d to %d", originalRows, rows)
 		}
@@ -470,7 +477,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		changedBalance.Store(true)
 	}
 	request("POST", "/plaid/items/new-item/sync", "", syncStatus)
-	check("relink with both connections live", 2, 2, 1, "3635")
+	check("relink with both connections live", 2, 2, 1, replacementNet)
 	if knownIDs && !emptyHistory {
 		read("Fixture+New+Purchase")
 		if tx.Total != 1 {
@@ -509,8 +516,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					var result struct{ Data plaidsvc.ArchivedBankPreview }
 					path := fmt.Sprintf("/accounts/%d/plaid-sources/preview?archived_history=true&from=%s&to=%s", candidate.ID, selected.From, selected.To)
 					if err := json.Unmarshal(request("GET", path, "", 200), &result); err != nil || result.Data.Sources != 1 ||
-						len(result.Data.Changes) != 2 || result.Data.Changes[1].Before != nil || result.Data.Changes[1].After.Kind != model.KindOpeningBalance {
-						t.Fatalf("expected a new opening on the previously balanced card: %v, %+v", err, result.Data)
+						len(result.Data.Changes) != 1 || result.Data.Changes[0].Before != nil || result.Data.Changes[0].After.Amount.String() != "-7" {
+						t.Fatalf("expected only the historical card flow: %v, %+v", err, result.Data)
 					}
 					card = plaidsvc.ArchivedBankSelection{AccountID: candidate.ID, ReplacementID: result.Data.ReplacementID, From: selected.From, To: selected.To, Preview: result.Data.Digest}
 				}
@@ -607,7 +614,10 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				t.Fatal(err)
 			}
 			selected.Preview = refreshed.Data.Digest
-			beforeOpening := report.Changes[len(report.Changes)-1].Before
+			var beforeOpening model.Transaction
+			if err := g.Where("account_id=? AND kind=?", a.ID, model.KindOpeningBalance).First(&beforeOpening).Error; err != nil {
+				t.Fatal(err)
+			}
 			cancelCtx, cancel := context.WithCancel(context.Background())
 			sawInsert := false
 			callback := g.Callback().Create().After("gorm:create")
@@ -673,8 +683,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				t.Fatal("the pre-existing edit changed during recovery or reversal")
 			}
 			var afterOpening model.Transaction
-			if beforeOpening == nil || g.First(&afterOpening, beforeOpening.ID).Error != nil ||
-				!afterOpening.Amount.Equal(beforeOpening.Amount) || afterOpening.TransactionDate.Format(time.DateOnly) != beforeOpening.Date {
+			if g.First(&afterOpening, beforeOpening.ID).Error != nil ||
+				!afterOpening.Amount.Equal(beforeOpening.Amount) || !afterOpening.TransactionDate.Equal(beforeOpening.TransactionDate) {
 				t.Fatal("reversal failed to restore the original opening")
 			}
 			read("Fixture+Archived+Card")
@@ -828,8 +838,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						if err := json.Unmarshal(request("GET", target, "", 200), &preview); err != nil {
 							t.Fatal(err)
 						}
-						if preview.Data.Sources != 1 || preview.Data.ReplacementID == 0 || len(preview.Data.Changes) != 2 || len(preview.Data.Balances) == 0 {
-							t.Fatalf("expected one archived purchase and its opening change: %+v", preview.Data)
+						if preview.Data.Sources != 1 || preview.Data.ReplacementID == 0 || len(preview.Data.Changes) != 1 || len(preview.Data.Balances) == 0 {
+							t.Fatalf("expected one archived purchase without any opening change: %+v", preview.Data)
 						}
 						if rotateBeforeReplacement && preview.Data.Ambiguous != 2 {
 							t.Fatalf("expected two ambiguous purchases after retries of opposite revisions: %+v", preview.Data)
@@ -852,8 +862,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 							t.Fatalf("unexpected archived purchase: %+v", change)
 						}
 						point := preview.Data.Balances[len(preview.Data.Balances)-1]
-						if !point.Difference.IsZero() {
-							t.Fatalf("preview changes covered balance: %+v", point)
+						if point.Difference.String() != "-30" {
+							t.Fatalf("preview hid the change to the covered balance: %+v", point)
 						}
 						read("Fixture+Older+Purchase")
 						if tx.Total != 0 {
@@ -868,7 +878,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						request("POST", "/plaid/items/old-item/sync", "", 204)
 					}
 					sendOriginalIncrement.Store(false)
-					check("resume the original connection", 2, 2, 1, "3635")
+					resumedNet := "3622" // new $13 purchase
+					if rotateBeforeReplacement {
+						resumedNet = "3585"
+					} // $30 and $7 archived purchases
+					check("resume the original connection", 2, 2, 1, resumedNet)
 					for _, a := range acc.Data {
 						if a.PlaidItemID == nil || *a.PlaidItemID != oldItem {
 							t.Fatal("undo did not restore the original account bindings")
@@ -891,7 +905,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						t.Fatalf("expected the original incremental transaction once, got %d", tx.Total)
 					}
 					request("POST", "/plaid/items/new-item/sync", "", 404)
-					check("disconnect the pending replacement", 2, 2, 1, "3635")
+					check("disconnect the pending replacement", 2, 2, 1, resumedNet)
 					var saved model.Transaction
 					if err := g.First(&saved, markedID).Error; err != nil || saved.Notes == nil || *saved.Notes != "keep this" || saved.CategoryID == nil || *saved.CategoryID != categoryID {
 						t.Fatalf("reauthorization did not preserve the original ledger edit: %v", err)
@@ -904,9 +918,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			t.Fatalf("unexpected review totals: accounts=%d records=%d", accountMatches, recordedMatches)
 		}
 		request("POST", "/plaid/items/new-item/sync", "", 204)
-		expectedEquity = 1
-		check("verified investment history releases the held snapshot", 2, 2, 1, "3645")
-		expectedEquity = 10
+		check("verified investment history releases the held snapshot", 2, 2, 1, "3606")
 		changedHoldings.Store(false)
 		rotateNewChecking.Store(true)
 		request("POST", "/plaid/link/token", `{"plaid_item_id":"new-item"}`, 200)
@@ -914,11 +926,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			t.Fatal("reauthorizing the replacement connection must use its existing Item")
 		}
 		request("POST", "/plaid/items/new-item/sync", "", 204)
-		check("reauthorizing after matching transactions reuses their recorded IDs", 2, 2, 1, "3645")
+		check("reauthorizing after matching transactions reuses their recorded IDs", 2, 2, 1, "3606")
 	}
-	finalNet := "3635"
+	finalNet := replacementNet
 	if !knownIDs {
-		finalNet = "3645"
+		finalNet = "3606"
 	}
 	request("POST", "/plaid/items/old-item/sync?reauthorized=true", "", 204)
 	request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 409)
@@ -952,6 +964,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			t.Fatalf("scheduled relink retry failed: %+v", result)
 		}
 	}
+	finalNet = decimal.RequireFromString(finalNet).Sub(decimal.NewFromInt(10)).String()
 	check("retry both connections", 2, 2, 1, finalNet)
 	read("Retired+charge")
 	if tx.Total != 0 {
@@ -962,6 +975,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		t.Fatal("expected one transaction from a subsequent sync")
 	}
 	if knownIDs {
+		finalNet = replacementNet
 		removeCurrentChecking.Store(true)
 		request("POST", "/plaid/items/new-item/sync", "", 204)
 		read("Later+purchase")

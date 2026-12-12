@@ -30,6 +30,7 @@ func (h *AccountHandler) Register(g *gin.RouterGroup) {
 	g.PATCH("/accounts/:id", h.Update)
 	g.DELETE("/accounts/:id", h.Delete)
 	g.POST("/accounts/:id/balance", h.UpdateBalance)
+	g.POST("/accounts/:id/reconciliation/adjustment", h.ConfirmDifference)
 }
 
 // JSON request shape for POST /accounts. The wire field `balance` becomes
@@ -214,6 +215,8 @@ func (h *AccountHandler) UpdateBalance(c *gin.Context) {
 
 func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 	switch {
+	case errors.Is(err, service.ErrDifferenceChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": "Review the updated difference before confirming.", "code": "DIFFERENCE_CHANGED"})
 	case errors.Is(err, service.ErrAccountNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "ACCOUNT_NOT_FOUND"})
 	case errors.Is(err, service.ErrEmptyName),
@@ -249,4 +252,22 @@ func resolvedLimit(requested int) int {
 		return 200
 	}
 	return requested
+}
+
+func (h *AccountHandler) ConfirmDifference(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	var req service.DifferencePreview
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Review a current difference first.", "code": "INVALID_REQUEST"})
+		return
+	}
+	row, err := h.svc.ConfirmDifference(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"data": row})
 }

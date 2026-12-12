@@ -9,69 +9,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
-func alignPreviewOpenings(assetID int64, existing []model.Transaction, obs []model.AccountBalanceObservation,
-	changes []sourceLedgerChange,
-) []sourceLedgerChange {
-	earliest := time.Time{}
-	activity := func(row *model.Transaction) {
-		if row == nil || row.AssetID != assetID || row.Pending || row.Source != "plaid" ||
-			row.PlaidTransactionID == nil || (row.Kind != model.KindFlow && row.Kind != model.KindTradeLeg) {
-			return
-		}
-		if earliest.IsZero() || row.TransactionDate.Before(earliest) {
-			earliest = row.TransactionDate
-		}
-	}
-	changed := make(map[int64]int)
-	for i, change := range changes {
-		if change.before != nil {
-			changed[change.before.ID] = i
-		}
-		activity(change.after)
-	}
-	for _, row := range existing {
-		if _, ok := changed[row.ID]; !ok {
-			activity(&row)
-		}
-	}
-	dates := previewOpeningDates(obs)
-	align := func(row *model.Transaction) *model.Transaction {
-		if row == nil || row.AssetID != assetID || row.Kind != model.KindOpeningBalance || row.Source != "system" ||
-			row.ImportJobID != nil || row.CausedByObservationID == nil {
-			return nil
-		}
-		date, ok := dates[*row.CausedByObservationID]
-		if !ok {
-			return nil
-		}
-		if !earliest.IsZero() && earliest.Before(date) {
-			date = earliest
-		}
-		if row.TransactionDate.Equal(date) {
-			return nil
-		}
-		moved := *row
-		moved.TransactionDate = date
-		return &moved
-	}
-	for i := range changes {
-		if moved := align(changes[i].after); moved != nil {
-			changes[i].after = moved
-		}
-	}
-	for _, row := range existing {
-		if _, wasChanged := changed[row.ID]; wasChanged {
-			continue
-		}
-		if moved := align(&row); moved != nil {
-			changes = append(changes, sourceLedgerChange{ledgerPreviewChange: ledgerPreviewChange{before: &row, after: moved}})
-		}
-	}
-	return changes
-}
-
-// Match the eligibility of alignPlaidOpeningDates against the hypothetical
-// ledger, including the original observation date and ambiguous snapshots.
 func previewOpeningDates(obs []model.AccountBalanceObservation) map[int64]time.Time {
 	firstIndependent := time.Time{}
 	counts := make(map[time.Time]int)

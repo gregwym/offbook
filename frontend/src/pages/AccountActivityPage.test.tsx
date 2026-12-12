@@ -84,3 +84,22 @@ it('shows an account error without querying transactions if account lookup fails
   await waitFor(() => expect(screen.getByRole('link', { name: 'Back to Accounts' })).toBeInTheDocument())
   expect(requests).toEqual([])
 })
+
+it.each([true, false])('identifies each unverified holding and links its ledger (missing cash %s)', async (missingCash) => {
+  const data = {
+    ...account1, account_type: 'crypto', balance_unconfirmed: true, balance_complete: false,
+    positions: [
+      { asset_id: 1, symbol: 'USD', kind: 'fiat', quantity: '-25', value: '-25', balance_unconfirmed: missingCash },
+      { asset_id: 24, symbol: 'SYN', kind: 'crypto', quantity: '-2', value: '-8', balance_unconfirmed: true },
+      { asset_id: 25, symbol: 'OTHER', kind: 'crypto', quantity: '4', value: null },
+    ],
+  }
+  server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data })))
+  openAccount('/accounts/1/holdings')
+  const linked = await screen.findByRole('link', { name: /SYN.*transactions/ })
+  expect(linked).toHaveAttribute('href', '/accounts/1/holdings/24')
+  expect(linked.closest('tr')).toHaveTextContent('Unverified')
+  expect(screen.getAllByText(/Unverified · no opening/)).toHaveLength(missingCash ? 2 : 1)
+  expect(screen.getByRole('link', { name: /USD.*transactions/ })).toHaveAttribute('href', '/accounts/1/holdings/1')
+  expect(screen.getByText('Needs a price').closest('tr')).not.toHaveTextContent('Unverified')
+})

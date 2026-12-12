@@ -1,7 +1,4 @@
-// UpdateBalanceModal (#504): a manual account's "what does the bank say?"
-// action. The user enters the current balance; the backend records it as a
-// balance observation and reconciles the ledger to it with an
-// opening_balance/adjustment row, which the Reconciliation view explains.
+// A report can establish the opening. Later differences are handled in Reconciliation.
 import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { updateAccountBalance } from '../api/accounts'
@@ -98,16 +95,11 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
                   liability={liability}
                   day={saved ? formatDay(saved.asOf) : null}
                 />{' '}
-                {/* #673: one name per row, the Reconciliation page's. The
-                    +delta is a correction, never "an opening balance of". */}
-                {result.recorded.kind === 'opening_balance'
-                  ? 'The difference is recorded as this account’s opening balance, so it doesn’t count as spending or income.'
-                  : 'The difference is recorded as an adjustment, so it doesn’t count as spending or income.'}
+                The difference is recorded as this account’s opening balance, so it doesn’t count as spending or income.
               </p>
             ) : (
               <p>
-                Your transactions{saved ? ` up to ${formatDay(saved.asOf)}` : ''} already add up to this balance,
-                so nothing was adjusted.
+                Report saved. Your ledger hasn’t changed. Review any difference in Reconciliation.
               </p>
             )}
             <Link
@@ -131,9 +123,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
         <>
           <div className="space-y-3 px-5 py-4">
             <p className="text-xs text-gray-500">
-              {liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'} If your
-              transactions don’t add up to it, Offbook records
-              the difference as an adjustment you can review on the reconciliation page.
+              {liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'} The first report can set an opening balance. Later reports never change your ledger automatically.
             </p>
             {error && (
               <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

@@ -9,7 +9,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/logging"
@@ -33,11 +32,11 @@ func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, 
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return SyncInvestmentTransactionsResult{}, ErrNotConfigured
 	}
-	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
+	accounts, err := s.discoverAccounts(ctx, userID, plaidItemID, true)
 	if err != nil || len(accounts.investmentAccountIDs) == 0 {
 		return SyncInvestmentTransactionsResult{}, err
 	}
-	holdings, holdingsErr := s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, false)
+	holdings, holdingsErr := s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, true, false)
 	if isReauthRequired(holdingsErr) {
 		return SyncInvestmentTransactionsResult{}, holdingsErr
 	}
@@ -74,6 +73,14 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	fetched, err := s.client.FetchInvestmentTransactions(fetchCtx, string(token), ids, start, end)
 	stop()
 	if err != nil {
+		// A failed history request must not discard a valid snapshot.
+		// A replacement connection still has to pass its history check.
+		if holdings.deferred != nil && !isReauthRequired(err) {
+			_, saveErr := s.saveHoldings(ctx, item, *holdings.deferred)
+			if saveErr != nil {
+				return SyncInvestmentTransactionsResult{}, errors.Join(err, saveErr)
+			}
+		}
 		return SyncInvestmentTransactionsResult{}, err
 	}
 	if len(fetched.Transactions) == 0 && len(holdings.complete) == 0 && holdings.deferred == nil {
@@ -177,7 +184,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err != nil {
 			return err
 		}
-		return alignPlaidOpeningDates(ctx, tx, item.UserID, item.PlaidItemID)
+		return nil
 	})
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
@@ -263,11 +270,8 @@ func applyInvestmentHistory(
 		}
 	}
 
-	changes := make(map[observedPositionKey][]balanceMovement)
-	recordChange := func(row model.Transaction, amount decimal.Decimal) {
-		key := observedPositionKey{row.AccountID, row.AssetID}
-		changes[key] = append(changes[key], balanceMovement{row.TransactionDate, amount})
-	}
+	changes := make(map[observedPositionKey]bool)
+	recordChange := func(row model.Transaction) { changes[observedPositionKey{row.AccountID, row.AssetID}] = true }
 	quotes := make(map[int64]int64, len(accounts))
 	for _, account := range accounts {
 		quotes[account.ID] = account.PrimaryQuoteAssetID
@@ -299,7 +303,7 @@ func applyInvestmentHistory(
 				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync}).Error; err != nil {
 				return result, err
 			}
-			recordChange(row, row.Amount.Neg())
+			recordChange(row)
 			removed = true
 		}
 		if removed {
@@ -397,8 +401,8 @@ func applyInvestmentHistory(
 				return result, err
 			}
 			existing[key] = *plan.Security
-			recordChange(*plan.Security, plan.Security.Amount)
-			recordChange(*plan.Cash, plan.Cash.Amount)
+			recordChange(*plan.Security)
+			recordChange(*plan.Cash)
 			result.PairedInserted++
 			row.source.outcome("booked", "")
 		case ActionSingleCash, ActionSingleSecurity:
@@ -413,17 +417,17 @@ func applyInvestmentHistory(
 				return result, err
 			}
 			existing[key] = *entry
-			recordChange(*entry, entry.Amount)
+			recordChange(*entry)
 			row.source.outcome("booked", "")
 		default:
 			result.Skipped++
 			row.source.outcome("skipped", "no_ledger_effect")
 		}
 	}
-	for key, movements := range changes {
-		if err := rebasePlaidBalance(ctx, tx, userID, key, movements, true); err != nil {
-			return result, err
-		}
+	if err := holdings.recordReports(ctx, tx, userID); err != nil {
+		return result, err
+	}
+	for key := range changes {
 		if err := refreshInvestmentPosition(ctx, tx, txRepo, userID, key); err != nil {
 			return result, err
 		}
@@ -444,7 +448,7 @@ func applyInvestmentHistory(
 			return result, err
 		}
 		for _, position := range positions {
-			if position.Quantity.IsZero() || portfolio.held[position.AssetID] {
+			if position.AssetID == account.PrimaryQuoteAssetID || position.Quantity.IsZero() || portfolio.held[position.AssetID] {
 				continue
 			}
 			key := observedPositionKey{account.ID, position.AssetID}

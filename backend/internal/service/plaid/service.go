@@ -93,7 +93,7 @@ type SyncAccountsResult struct {
 	itemID                    int64
 	investmentItem            *model.PlaidItem
 	investmentAccountIDs      []string
-	relinkCash                map[string]decimal.Decimal
+	reportedCash              map[string]decimal.Decimal
 }
 
 // SyncTransactionsResult summarizes a /transactions/sync drain. Inserted
@@ -450,7 +450,12 @@ func (s *Service) ExchangePublicToken(ctx context.Context, userID int64, publicT
 // self-heals on the next sync. Wrapping would require threading a *gorm.DB
 // through the repo abstraction, which is a broader refactor (filed as
 // follow-up if needed).
-func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (out SyncAccountsResult, retErr error) {
+func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID string) (SyncAccountsResult, error) {
+	return s.discoverAccounts(ctx, userID, plaidItemID, false)
+}
+
+// Combined sync holds the fresh report in memory until movements are imported.
+func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemID string, combined bool) (out SyncAccountsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.piiSvc == nil {
 		return SyncAccountsResult{}, ErrNotConfigured
@@ -528,11 +533,20 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		} else {
 			out.Updated++
 		}
-		if binding.deferCash {
-			if out.relinkCash == nil {
-				out.relinkCash = make(map[string]decimal.Decimal)
+		if !model.IsPortfolioAccountType(accountType) && da.Balances.Current.Valid {
+			if out.reportedCash == nil {
+				out.reportedCash = make(map[string]decimal.Decimal)
 			}
-			out.relinkCash[da.PlaidAccountID] = cashQuantity(accountType, da.Balances.Current.Decimal)
+			quantity := cashQuantity(accountType, da.Balances.Current.Decimal)
+			out.reportedCash[da.PlaidAccountID] = quantity
+			if !binding.deferCash && (!combined || !out.syncsBankTransactions()) {
+				err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+					return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx), repository.NewPositionRepository(tx), acct, &quantity)
+				})
+				if err != nil {
+					return out, err
+				}
+			}
 		}
 		if !binding.keepHolder {
 			if err := s.writeHolderNames(ctx, userID, acct.ID, da.HolderNames); err != nil {
@@ -599,7 +613,7 @@ func cashQuantity(accountType string, reported decimal.Decimal) decimal.Decimal 
 	return reported
 }
 
-func saveDiscoveredAccount(ctx context.Context, tx *gorm.DB, acct *model.Account, reported decimal.Decimal, deferCash bool) error {
+func saveDiscoveredAccount(ctx context.Context, tx *gorm.DB, acct *model.Account) error {
 	repo := repository.NewAccountRepository(tx)
 	var err error
 	if acct.ID == 0 {
@@ -613,20 +627,7 @@ func saveDiscoveredAccount(ctx context.Context, tx *gorm.DB, acct *model.Account
 				"plaid_persistent_id": acct.PlaidPersistentID,
 			}).Error
 	}
-	if err != nil {
-		return err
-	}
-	// balances.current includes securities for a portfolio. SyncHoldings
-	// records its individual positions, including any reported cash.
-	if model.IsPortfolioAccountType(acct.AccountType) || !acct.IsActive || deferCash {
-		return nil
-	}
-	return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{
-		UserID:    acct.UserID,
-		AccountID: acct.ID,
-		AssetID:   acct.PrimaryQuoteAssetID,
-		Quantity:  cashQuantity(acct.AccountType, reported),
-	})
+	return err
 }
 
 // writeHolderNames routes Plaid's owner names into pii_store. We coalesce
@@ -712,7 +713,7 @@ func capErrorMessage(s string) string {
 }
 
 func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string) error {
-	accounts, err := s.SyncAccounts(ctx, userID, plaidItemID)
+	accounts, err := s.discoverAccounts(ctx, userID, plaidItemID, true)
 	if err != nil {
 		log.Printf("plaid sync: source=manual accounts=failed error=%s", syncErrorKind(err))
 		return err
@@ -739,12 +740,12 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		if !slices.Contains(access.Products, LinkTransactions) && !access.unknown() {
 			daysRequested = plaidMaxTransactionHistoryDays
 		}
-		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic, accounts.relinkCash)
+		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic, accounts.reportedCash)
 	}
 	if access.granted(LinkInvestments) || legacyHoldings {
 		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
-		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, transactionsErr == nil && transactions.Failed == 0)
+		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, len(accounts.investmentAccountIDs) > 0, transactionsErr == nil && transactions.Failed == 0)
 	}
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
@@ -814,7 +815,7 @@ func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
 	return tx.WithContext(logging.WithPrivateLogs(ctx)).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
 }
 
-func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog, relinkCash map[string]decimal.Decimal) (result SyncTransactionsResult, retErr error) {
+func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog, reportedCash map[string]decimal.Decimal) (result SyncTransactionsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	diagnostic.phase = "setup_failed"
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.syncErrRepo == nil || s.db == nil {
@@ -969,12 +970,6 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		activeRemovals := state.bankRemovals(removed)
 		result.Removed += len(removed) - len(activeRemovals)
 		removed = activeRemovals
-		cashActivityIDs := changedPlaidTransactionIDs(added, modified, removed)
-		today := time.Now().UTC().Format(time.DateOnly)
-		cashBefore, err := readHistoricalCashActivity(ctx, tx, userID, plaidItemID, today, cashActivityIDs)
-		if err != nil {
-			return err
-		}
 		accountIDCache := map[string]accountRef{}
 		spIdx := 0
 
@@ -1336,41 +1331,21 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 
-		cashAfter, err := readHistoricalCashActivity(ctx, tx, userID, plaidItemID, today, cashActivityIDs)
+		accounts, err := acctRepo.ListByPlaidItemID(ctx, userID, plaidItemID)
 		if err != nil {
 			return err
 		}
-		if err := rebaseCashBalances(ctx, tx, userID, cashBefore, cashAfter); err != nil {
-			return err
-		}
-
-		// Reconcile each account's cash position against the transaction
-		// fold (ADR-0017). SyncAccounts maintains positions.quantity =
-		// Plaid's reported balance; now that this drain's flows are folded
-		// in, ReconcilePosition writes an opening_balance anchor (first run)
-		// or an adjustment (later drift) for the delta so
-		// Σ transactions.amount == positions.quantity holds per cash asset.
-		// Runs after all row writes so opening_balance = balance − Σ flows.
-		for externalID, quantity := range relinkCash {
-			if state.accounts[externalID].Retired {
+		for _, acct := range accounts {
+			if !acct.IsActive || model.IsPortfolioAccountType(acct.AccountType) || acct.PlaidAccountID == nil || state.accounts[*acct.PlaidAccountID].Retired {
 				continue
 			}
-			ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, externalID, accountIDCache)
-			if err != nil {
+			var report *decimal.Decimal
+			if qty, ok := reportedCash[*acct.PlaidAccountID]; ok {
+				report = &qty
+			}
+			if err := reconcileCash(ctx, txRepo, obsRepo, posRepo, acct, report); err != nil {
 				return err
 			}
-			if err := posRepo.Upsert(ctx, &model.Position{
-				UserID: userID, AccountID: ref.ID, AssetID: ref.AssetID, Quantity: quantity,
-			}); err != nil {
-				return err
-			}
-		}
-		if err := s.reconcileItemCashPositions(ctx, txRepo, obsRepo, posRepo, acctRepo, userID, plaidItemID); err != nil {
-			return err
-		}
-
-		if err := alignPlaidOpeningDates(ctx, tx, userID, plaidItemID); err != nil {
-			return err
 		}
 		if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
 			return err
@@ -1419,59 +1394,19 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	return result, nil
 }
 
-// reconcileItemCashPositions makes Σ transactions.amount == positions.quantity
-// hold for every account's cash sleeve after a transactions drain (ADR-0017).
-//
-// For each of the item's accounts it reads the cash position (the position in
-// the account's primary quote asset, which SyncAccounts keeps pinned to
-// Plaid's reported balance) and calls ReconcilePosition with that quantity as
-// the reported truth. The first reconciling row per (account, cash asset) is
-// an opening_balance anchor; later divergence produces an adjustment. Because
-// positions.quantity already equals the reported balance, no position write is
-// needed here — making the fold equal it keeps both in sync.
-//
-// Investment and crypto accounts use SyncHoldings for all reported positions.
-//
-// All repos are bound to the surrounding sync transaction so the observation,
-// fold read, and reconciling write commit atomically with the drain.
-func (s *Service) reconcileItemCashPositions(
-	ctx context.Context,
-	txRepo repository.TransactionRepository,
-	obsRepo repository.BalanceObservationRepository,
-	posRepo repository.PositionRepository,
-	acctRepo repository.AccountRepository,
-	userID int64,
-	plaidItemID string,
-) error {
-	accounts, err := acctRepo.ListByPlaidItemID(ctx, userID, plaidItemID)
+// A transactions-only drain has no new report. Never recycle a cached
+// ledger position as if it came from the institution.
+func reconcileCash(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, positions repository.PositionRepository, acct model.Account, report *decimal.Decimal) error {
+	if report != nil {
+		if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, time.Now().UTC(), "plaid"); err != nil {
+			return err
+		}
+	}
+	qty, err := rows.FoldQuantity(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
 	if err != nil {
-		return fmt.Errorf("plaid: list item accounts for reconcile: %w", err)
+		return err
 	}
-	now := time.Now().UTC()
-	for _, acct := range accounts {
-		if model.IsPortfolioAccountType(acct.AccountType) {
-			continue
-		}
-		positions, err := posRepo.ListByAccountID(ctx, userID, acct.ID)
-		if err != nil {
-			return fmt.Errorf("plaid: read positions for reconcile (acct=%d): %w", acct.ID, err)
-		}
-		var cash *model.Position
-		for i := range positions {
-			if positions[i].AssetID == acct.PrimaryQuoteAssetID {
-				cash = &positions[i]
-				break
-			}
-		}
-		if cash == nil {
-			continue
-		}
-		if _, err := service.ReconcilePosition(ctx, txRepo, obsRepo,
-			userID, acct.ID, acct.PrimaryQuoteAssetID, cash.Quantity, now, "plaid"); err != nil {
-			return fmt.Errorf("plaid: reconcile cash (acct=%d): %w", acct.ID, err)
-		}
-	}
-	return nil
+	return positions.Upsert(ctx, &model.Position{UserID: acct.UserID, AccountID: acct.ID, AssetID: acct.PrimaryQuoteAssetID, Quantity: qty})
 }
 
 // accountRef bundles the two values transaction mapping needs from a Plaid

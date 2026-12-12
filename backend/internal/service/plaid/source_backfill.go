@@ -9,7 +9,6 @@ import (
 	"time"
 
 	plaidapi "github.com/plaid/plaid-go/v40/plaid"
-	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/logging"
@@ -245,7 +244,6 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 	}
 	pii := repository.NewPIIRepository(tx)
 	var changes []sourceLedgerChange
-	var movements []balanceMovement
 	plan.inputs = make(map[int64]PlaidTransaction)
 	for _, row := range rows {
 		if row.EventVersions != 1 || row.ID != row.NewestPayloadID || (row.Event == "modified" && row.LegacyRetry) {
@@ -275,32 +273,19 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		mapped.Kind = model.KindFlow
 		plan.inputs[row.ID] = input
 		changes = append(changes, sourceLedgerChange{ledgerPreviewChange{after: &mapped}, row.ID})
-		movements = append(movements, balanceMovement{mapped.TransactionDate, mapped.Amount})
 	}
 	if len(changes) == 0 {
 		return plan, "no_eligible_sources", nil
 	}
 	plan.sources = len(changes)
-	key := observedPositionKey{account.AccountID, account.AssetID}
-	for _, change := range planPlaidRebase(item.UserID, key, movements, false, obs, anchors) {
-		if change.after == nil || change.after.Kind != model.KindOpeningBalance {
-			return archivedBankPlan{}, "balance_anchor_unverified", nil
-		}
-		changes = append(changes, sourceLedgerChange{ledgerPreviewChange: change})
-	}
 	var ledger []model.Transaction
 	err = tx.Where("user_id = ? AND account_id = ? AND asset_id = ?", item.UserID, account.AccountID, account.AssetID).
 		Order("transaction_date, id").Find(&ledger).Error
 	if err != nil {
 		return archivedBankPlan{}, "", err
 	}
-	changes = alignPreviewOpenings(account.AssetID, ledger, obs, changes)
 	balances := previewBalancePoints(account.AssetID, ledger, obs, changes, before)
-	for _, point := range balances {
-		if point.Date >= before && !point.Difference.Equal(decimal.Zero) {
-			return archivedBankPlan{}, "covered_balance_would_change", nil
-		}
-	}
+	// Recover original movements only. Any discrepancy remains visible.
 	plan.entries, plan.balances = changes, balances
 	plan.ledger, plan.observations, plan.protectedFrom = ledger, obs, before
 	return plan, "", nil

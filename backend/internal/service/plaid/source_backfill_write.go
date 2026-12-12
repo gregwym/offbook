@@ -187,10 +187,6 @@ func (s *Service) applyArchiveBankPlan(ctx context.Context, tx *gorm.DB, userID 
 	var entries []model.Transaction
 	var sourceIDs []int64
 	for _, change := range plan.entries {
-		if change.sourceID == 0 {
-			out.Opening = archivedRecoveryOpening{Before: change.before, After: change.after}
-			continue
-		}
 		entry, err := MapPlaidTransaction(plan.inputs[change.sourceID], userID, binding.AccountID, binding.AssetID, s.catMapper, rules)
 		if err != nil {
 			return out, err
@@ -208,24 +204,8 @@ func (s *Service) applyArchiveBankPlan(ctx context.Context, tx *gorm.DB, userID 
 			return out, ErrArchiveHistoryChanged
 		}
 	}
-	if opening := out.Opening.After; opening != nil {
-		if opening.ID == 0 {
-			if err := repo.Create(ctx, opening); err != nil {
-				return out, err
-			}
-		} else {
-			updated := tx.Model(opening).Where("user_id = ? AND account_id = ? AND updated_at = ?", userID, binding.AccountID, out.Opening.Before.UpdatedAt).
-				Updates(map[string]any{"amount": opening.Amount, "transaction_date": opening.TransactionDate})
-			if updated.Error != nil {
-				return out, updated.Error
-			}
-			if updated.RowsAffected != 1 {
-				return out, ErrArchiveHistoryChanged
-			}
-		}
-		if err := tx.Where("user_id = ? AND account_id = ?", userID, binding.AccountID).First(opening, opening.ID).Error; err != nil {
-			return out, err
-		}
+	if err := refreshInvestmentPosition(ctx, tx, repo, userID, observedPositionKey{binding.AccountID, binding.AssetID}); err != nil {
+		return out, err
 	}
 	err := tx.Raw(`UPDATE plaid_source_rows s SET outcome = 'booked', reason = 'archived_history', transaction_id = t.id
 		FROM transactions t WHERE s.id IN ? AND s.user_id = ? AND s.account_id = ? AND s.transaction_id IS NULL
@@ -341,5 +321,8 @@ func undoArchivedBankAccount(tx *gorm.DB, userID int64, account archivedRecovery
 	if int(result.RowsAffected) != len(sourceIDs) {
 		return ErrArchiveHistoryChanged
 	}
-	return nil
+	if len(rows) == 0 {
+		return ErrArchiveHistoryChanged
+	}
+	return refreshInvestmentPosition(tx.Statement.Context, tx, repository.NewTransactionRepository(tx), userID, observedPositionKey{account.AccountID, rows[0].AssetID})
 }

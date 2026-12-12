@@ -32,11 +32,7 @@ func seedReconcileAccount(t *testing.T, g *gorm.DB, userID int64) (accountID, us
 	return acct.ID, usdID
 }
 
-// TestReconcilePosition_FirstIsOpeningBalance_ThenAdjustment proves the
-// ADR-0017 invariant: ReconcilePosition makes Σ transactions == reported, the
-// first reconciling row is opening_balance, later divergences are adjustments,
-// and equal values are idempotent.
-func TestReconcilePosition_FirstIsOpeningBalance_ThenAdjustment(t *testing.T) {
+func TestReconcilePosition_OnlyFirstObservationMayOpen(t *testing.T) {
 	g := openTestDB(t)
 	userID := seedTestUser(t, g)
 	accountID, usdID := seedReconcileAccount(t, g, userID)
@@ -68,16 +64,15 @@ func TestReconcilePosition_FirstIsOpeningBalance_ThenAdjustment(t *testing.T) {
 		t.Errorf("expected no reconciling row when fold==reported, got %+v", rec)
 	}
 
-	// Divergence: Plaid now reports 1200 → adjustment of +200.
 	rec, err = service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, usdID,
 		decimal.NewFromInt(1200), time.Now().UTC(), "plaid")
 	if err != nil {
 		t.Fatalf("divergence reconcile: %v", err)
 	}
-	if rec == nil || rec.Kind != model.KindAdjustment || !rec.Amount.Equal(decimal.NewFromInt(200)) {
-		t.Fatalf("divergence reconcile = %+v, want adjustment of 200", rec)
+	if rec != nil {
+		t.Fatalf("unexpected automatic row: %+v", rec)
 	}
-	assertFold(t, txRepo, userID, accountID, usdID, "1200")
+	assertFold(t, txRepo, userID, accountID, usdID, "1000")
 
 	// Every report is recorded as an observation (3 calls).
 	obs, err := obsRepo.ListByAccountAsset(ctx, userID, accountID, usdID)

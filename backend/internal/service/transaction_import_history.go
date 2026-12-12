@@ -186,12 +186,9 @@ var ErrImportNotUndoable = errors.New("this import cannot be undone")
 // for the account; it wraps ErrImportNotUndoable so handlers map it to 409.
 var ErrImportNotLatest = fmt.Errorf("%w: undo the newer import into this account first", ErrImportNotUndoable)
 
-// UndoImport reverses a committed import exactly: it soft-deletes every ledger
-// row the job created — the flow rows AND the closing-balance / position
-// adjustments sized to absorb them — removes the balance observations it
-// recorded, re-folds every touched position, and marks the audit row undone,
-// so the account returns to its pre-import state and the same statement can be
-// imported again. All writes share one DB transaction (#483).
+// UndoImport removes the statement's reports and soft-deletes its flows,
+// openings and any adjustments the owner confirmed against those reports.
+// Rebuild affected positions and record the undo in the same transaction (#483).
 func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, jobID int64) (*ImportHistoryEntry, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable

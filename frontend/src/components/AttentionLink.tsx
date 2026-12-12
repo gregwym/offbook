@@ -36,10 +36,10 @@ function AttentionReason({ currency, count, amount }: Omit<Props, 'accountID'>) 
   if (count === 1 && amount) {
     return (
       <>
-        Unexplained adjustment of <AmountDisplay amount={amount} currency={currency} />
+        Difference of <AmountDisplay amount={amount} currency={currency} />
       </>
     )
   }
-  if (count && count > 1) return <>{count} unexplained adjustments</>
-  return <>An adjustment doesn’t match your transactions</>
+  if (count && count > 1) return <>{count} balances differ</>
+  return <>Review the reported balance</>
 }

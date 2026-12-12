@@ -19,12 +19,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// TestService_SyncTransactions_ReconcilesCashPosition proves the ADR-0017
-// invariant for the Plaid cash path: after a drain, the transaction fold
-// equals the cash position SyncAccounts pinned to Plaid's balance. The first
-// reconcile writes an opening_balance anchor (balance − Σ flows); a later
-// drift produces an adjustment. Every reported balance is recorded as an
-// observation.
 func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 	g := openPlaidTestDB(t)
 	userID := seedPlaidTestUser(t, g)
@@ -91,6 +85,9 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 		t.Fatalf("SyncTransactions: %v", err)
 	}
 
+	if rec, err := service.ReconcilePosition(ctx, txRepo, repository.NewBalanceObservationRepository(g), userID, acct.ID, usdID, decimal.NewFromInt(5000), time.Now().UTC(), "plaid"); err != nil || rec == nil {
+		t.Fatalf("first real report: %+v %v", rec, err)
+	}
 	fold, err := txRepo.FoldQuantity(ctx, userID, acct.ID, usdID)
 	if err != nil {
 		t.Fatalf("fold: %v", err)
@@ -131,9 +128,7 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Drift: SyncAccounts re-pins the cash position to a new balance (5500).
-	// The next drain (no new flows) must emit an adjustment of +500, not a
-	// silent overwrite, keeping fold == position.
+	// A stale position must not turn into a fresh report on a transactions-only drain.
 	if err := posRepo.Upsert(ctx, &model.Position{
 		UserID:    userID,
 		AccountID: acct.ID,
@@ -150,8 +145,8 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 	if err := g.First(&repaired, opening.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if got := repaired.TransactionDate.Format("2006-01-02"); got != "2026-04-30" {
-		t.Errorf("old opening after empty drain = %s, want 2026-04-30", got)
+	if got := repaired.TransactionDate.Format("2006-01-02"); got != obs[0].AsOf.UTC().Format(time.DateOnly) {
+		t.Errorf("empty drain moved old opening to %s", got)
 	}
 	if repaired.CausedByObservationID == nil || *repaired.CausedByObservationID != obs[0].ID ||
 		!repaired.Amount.Equal(opening.Amount) {
@@ -162,8 +157,8 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fold #2: %v", err)
 	}
-	if !fold.Equal(decimal.NewFromInt(5500)) {
-		t.Errorf("fold after drift = %s, want 5500", fold)
+	if !fold.Equal(decimal.NewFromInt(5000)) {
+		t.Errorf("fold after drift = %s, want 5000", fold)
 	}
 
 	var adjustments []model.Transaction
@@ -171,8 +166,8 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 		userID, acct.ID, model.KindAdjustment).Find(&adjustments).Error; err != nil {
 		t.Fatalf("load adjustments: %v", err)
 	}
-	if len(adjustments) != 1 || !adjustments[0].Amount.Equal(decimal.NewFromInt(500)) {
-		t.Fatalf("adjustments = %+v, want a single +500 row", adjustments)
+	if len(adjustments) != 0 {
+		t.Fatalf("adjustments = %+v, want no adjustment", adjustments)
 	}
 
 	// Idempotent: a third drain with the position unchanged adds no new
@@ -186,8 +181,8 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 		Count(&reconCount).Error; err != nil {
 		t.Fatalf("count reconciling rows: %v", err)
 	}
-	if reconCount != 2 {
-		t.Errorf("system reconciling rows = %d, want 2 (opening + 1 adjustment)", reconCount)
+	if reconCount != 1 {
+		t.Errorf("system reconciling rows = %d, want one opening", reconCount)
 	}
 }
 
@@ -292,8 +287,7 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		for _, checkpoint := range reported.Checkpoints {
 			if checkpoint.TransactionID != nil && *checkpoint.TransactionID == opening.ID {
 				if checkpoint.AsOf.Format(time.DateOnly) != now.Format(time.DateOnly) ||
-					!checkpoint.ObservedQuantity.Equal(decimal.NewFromInt(current)) ||
-					!checkpoint.PriorFold.Add(checkpoint.Delta).Equal(checkpoint.ObservedQuantity) {
+					!checkpoint.Ledger.Equal(decimal.NewFromInt(current)) || !checkpoint.Delta.Equal(opening.Amount) {
 					t.Errorf("%s: opening's reconciliation checkpoint changed: %+v", externalID, checkpoint)
 				}
 				return opening
@@ -312,16 +306,15 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		if err := svc.SyncItem(ctx, userID, itemID); err != nil {
 			t.Fatalf("%s: %v", stage, err)
 		}
-		if got := assertOpening(bankID, olderDate, 135, 100); got.ID != bankOpening.ID || *got.CausedByObservationID != *bankOpening.CausedByObservationID {
+		if got := assertOpening(bankID, recentDate, 110, 75); got.ID != bankOpening.ID || *got.CausedByObservationID != *bankOpening.CausedByObservationID {
 			t.Errorf("%s: bank opening was replaced instead of reusing its original observation", stage)
 		}
-		if got := assertOpening(cardID, olderDate, -35, -50); got.ID != cardOpening.ID || *got.CausedByObservationID != *cardOpening.CausedByObservationID {
+		if got := assertOpening(cardID, recentDate, -40, -55); got.ID != cardOpening.ID || *got.CausedByObservationID != *cardOpening.CausedByObservationID {
 			t.Errorf("%s: card opening was replaced instead of reusing its original observation", stage)
 		}
 	}
 
-	// A backdated statement should be offset at the original balance
-	// observation, not at the now-earlier date of the opening entry.
+	// A backdated statement must not generate an offset.
 	if err := db.Transaction(func(tx *gorm.DB) error {
 		_, err := service.ReconcilePosition(ctx, repository.NewTransactionRepository(tx),
 			repository.NewBalanceObservationRepository(tx), userID, bankOpening.AccountID, usdID,
@@ -331,11 +324,11 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	between, err := transactions.FoldQuantityThrough(ctx, userID, bankOpening.AccountID, usdID, now.AddDate(0, 0, -40))
-	if err != nil || !between.Equal(decimal.NewFromInt(105)) {
-		t.Errorf("balance between first flow and first observation = %s, want 105: %v", between, err)
+	if err != nil || !between.Equal(decimal.NewFromInt(85)) {
+		t.Errorf("balance between first flow and first observation = %s, want 85: %v", between, err)
 	}
 	fold, err := transactions.FoldQuantity(ctx, userID, bankOpening.AccountID, usdID)
-	if err != nil || !fold.Equal(decimal.NewFromInt(100)) {
-		t.Errorf("current balance after backdated statement = %s, want 100: %v", fold, err)
+	if err != nil || !fold.Equal(decimal.NewFromInt(75)) {
+		t.Errorf("current balance after backdated statement = %s, want 75: %v", fold, err)
 	}
 }

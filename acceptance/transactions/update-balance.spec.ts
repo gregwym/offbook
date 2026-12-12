@@ -2,14 +2,10 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
-// Journey for manual "Update balance" (#504, Daily Driver gate 4): a manual
-// account's balance is set to what the bank reports, the first update anchors
-// an opening balance, a later one writes an adjustment that flags the account
-// and is explained + acknowledged on the Reconciliation page, and neither
-// counts as spending. Throwaway user; runs under desktop and mobile projects.
-
+// Initial reports can establish an opening. Later reports require the owner
+// to confirm a preview before a difference can affect the ledger.
 test.describe('update manual account balance', () => {
-  test('update balance, reconcile, acknowledge', async ({ page }, testInfo) => {
+  test('report, preview, cancel, then confirm', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `balance-${testInfo.project.name}` })
     const cookie = await apiSignin(user.email, user.password)
@@ -64,17 +60,16 @@ test.describe('update manual account balance', () => {
     await expect(row).not.toContainText('via manual')
     await expect(row.getByText('needs attention')).toHaveCount(0)
 
-    // Second update: a 150.00 shortfall is an adjustment (10% > threshold).
+    // Second update: a 150.00 shortfall stays outside the ledger.
     await row.getByRole('button', { name: 'Update balance for Balance Checking' }).click()
     await input.fill('2350.00')
     await dialog.getByRole('button', { name: 'Save balance' }).click()
-    await expect(dialog.getByRole('status')).toContainText(/Offbook took off 150\.00 USD so your transactions add up to it/)
-    await expect(dialog.getByRole('status')).toContainText('recorded as an adjustment')
+    await expect(dialog.getByRole('status')).toContainText('Report saved. Your ledger hasn’t changed.')
     await dialog.getByRole('button', { name: 'Done' }).click()
-    await expect(row).toContainText('2,350.00')
+    await expect(row).toContainText('2,500.00')
     // #697: the reason is visible text naming the amount, the link's name
     // carries the reason and destination, and phones get a ≥40px target.
-    const attention = row.getByRole('link', { name: /needs attention.*Unexplained adjustment of 150\.00 USD.*review in Reconciliation/ })
+    const attention = row.getByRole('link', { name: /needs attention.*Difference of 150\.00 USD.*review in Reconciliation/ })
     await expect(attention).toBeVisible()
     expect(await attention.getAttribute('title')).toBeNull()
     const box = await attention.boundingBox()
@@ -82,7 +77,7 @@ test.describe('update manual account balance', () => {
     await expectInViewport(page, attention)
     // The reason must not widen the name column and push the balance or its
     // action off a phone screen (#511).
-    await expectInViewport(page, row.getByText('2,350.00 USD', { exact: true }))
+    await expectInViewport(page, row.getByText('2,500.00 USD', { exact: true }))
     await expectInViewport(page, row.getByRole('button', { name: 'Update balance for Balance Checking' }))
     await testInfo.attach('accounts-needs-attention', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
@@ -99,49 +94,26 @@ test.describe('update manual account balance', () => {
     await insightsAttention.click()
     await expect(page).toHaveURL(new RegExp(`/accounts/${accountID}/reconciliation$`))
     await expectCheckingReconciliation(page, accountID, 'Balance Checking')
-    // #512: plain language, no raw enum names, on every width.
-    await expect(page.getByText(/compares it with what your transactions add up/)).toBeVisible()
+    await expect(page.getByText(/Your ledger on that date shows 2500/)).toBeVisible()
+    await page.getByText(/Related transactions/).click()
+    await expect(page.getByRole('link', { name: 'Open transactions' })).toBeVisible()
+    const preview = page.getByRole('button', { name: 'Preview adjustment' })
+    await preview.click()
+    await expect(page.getByText(/from 2500 to 2350/)).toBeVisible()
+    await page.getByRole('button', { name: 'Cancel' }).click()
+    await expect(page.getByRole('button', { name: 'Confirm adjustment' })).toHaveCount(0)
+    await preview.click()
+    await expectNoOverflow(page)
+    await page.getByRole('button', { name: 'Confirm adjustment' }).click()
+    await expect(page.getByText(/Reported balances match/)).toBeVisible()
+    await page.getByText(/Balance history/).click()
     await expect(page.getByText('opening_balance')).toHaveCount(0)
-    if (mobile) {
-      // Stacked cards: every figure, the note input and both buttons are on
-      // screen, not clipped behind a sideways-scrolling table.
-      await expect(page.getByRole('table')).toHaveCount(0)
-      const cards = page.getByRole('list', { name: 'Recorded balances' }).getByRole('listitem')
-      await expect(cards.filter({ hasText: 'Opening balance' })).toContainText('You reported')
-      const adj = cards.filter({ hasText: 'recorded as an adjustment' })
-      await expect(adj).toContainText('2,350.00')
-      await expect(adj).toContainText('Your transactions added up to')
-      await expect(adj).toContainText('2,500.00')
-      await expect(adj).toContainText('150.00')
-      for (const t of ['2,350.00', '2,500.00']) await expectInViewport(page, adj.getByText(t))
-      await adj.getByRole('button', { name: /mark as reviewed/ }).click()
-      await expectInViewport(page, adj.getByLabel('Note'))
-      await expectInViewport(page, adj.getByRole('button', { name: 'Mark reviewed' }))
-      await expectInViewport(page, adj.getByRole('button', { name: 'Cancel' }))
-      await testInfo.attach('reconciliation-acknowledge', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-      await adj.getByLabel('Note').fill('Monthly fee per bank statement')
-      await adj.getByRole('button', { name: 'Mark reviewed' }).click()
-      await expect(adj).toContainText('Reviewed')
-    } else {
-      const table = page.getByRole('table')
-      const wideTable = await table.evaluate((element) => {
-        const wrapper = element.parentElement!
-        wrapper.scrollBy(500, 0)
-        return { outside: document.scrollingElement!.scrollWidth - innerWidth, inside: wrapper.scrollLeft }
-      })
-      expect(wideTable.outside).toBe(0)
-      expect(wideTable.inside).toBeGreaterThan(0)
-      await expect(table.getByRole('columnheader', { name: 'Your transactions' })).toBeVisible()
-      await expect(table.getByRole('row').filter({ hasText: 'Opening balance' })).toContainText('You')
-      const adj = table.getByRole('row').filter({ hasText: 'Adjustment' })
-      await expect(adj).toContainText('2,350.00')
-      await expect(adj).toContainText('150.00')
-      await adj.getByRole('button', { name: /mark as reviewed/ }).click()
-      await page.getByLabel('Note').fill('Monthly fee per bank statement')
-      await testInfo.attach('reconciliation-acknowledge', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-      await page.getByRole('button', { name: 'Mark reviewed', exact: true }).click()
-      await expect(adj).toContainText('Reviewed')
-    }
+    const history = mobile ? page.getByRole('list', { name: 'Recorded balances' }) : page.getByRole('table')
+    await expect(history).toContainText('Opening balance')
+    await expect(history).toContainText('Reviewed')
+    const after = await get(cookie, '/dashboard/summary')
+    expect(Number(after.data.spending)).toBe(100)
+    expect(Number(after.data.income)).toBe(1200)
     await testInfo.attach('reconciliation-reviewed', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await expectNoOverflow(page)
 
@@ -179,6 +151,7 @@ test.describe('update manual account balance', () => {
     const accountID = accounts.find((a) => a.name === 'Start Checking')!.id
     await page.goto(`/accounts/${accountID}/reconciliation`)
     await expectCheckingReconciliation(page, accountID, 'Start Checking')
+    await page.getByText(/Balance history/).click()
     await expect(page.getByText(/No balances recorded yet/)).toHaveCount(0)
     const mobile = page.viewportSize()!.width < 768
     const opening = mobile
@@ -189,17 +162,15 @@ test.describe('update manual account balance', () => {
     await expectNoOverflow(page)
     await testInfo.attach('reconciliation-starting-balance', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
-    // A later update is an adjustment against the starting balance, not a
-    // second opening balance.
+    // The later report leaves the original balance intact.
     await page.goto('/accounts')
     await row.getByRole('button', { name: 'Update balance for Start Checking' }).click()
     const dialog = page.getByRole('dialog', { name: /Update balance/ })
     await dialog.getByLabel('Balance (USD)').fill('3150.00')
     await dialog.getByRole('button', { name: 'Save balance' }).click()
-    await expect(dialog.getByRole('status')).toContainText(/Offbook took off 50\.00 USD so your transactions add up to it/)
-    await expect(dialog.getByRole('status')).toContainText('recorded as an adjustment')
+    await expect(dialog.getByRole('status')).toContainText('Report saved. Your ledger hasn’t changed.')
     await dialog.getByRole('button', { name: 'Done' }).click()
-    await expect(row).toContainText('3,150.00')
+    await expect(row).toContainText('3,200.00')
   })
 
   // #669: a balance for a past day is checked against the transactions up to
@@ -244,7 +215,7 @@ test.describe('update manual account balance', () => {
     await expect(status).toContainText('1,000.00')
     await expect(status).toContainText('Balance today is')
     await expect(status).toContainText('900.00')
-    await expect(status).toContainText('already add up to this balance')
+    await expect(status).toContainText('Report saved. Your ledger hasn’t changed.')
     await testInfo.attach('update-balance-past-saved', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Done' }).click()
     await expect(row).toContainText('900.00')
@@ -253,24 +224,20 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText(/You reported 1,000\.00 USD for [A-Z][a-z]{2} \d{1,2}/)
     await expect(row).not.toContainText(/Reported [A-Z][a-z]{2} \d/)
 
-    // A real discrepancy that day is recorded there (as the first reconciling
-    // row, the opening balance); the later −100 still applies.
+    // Even an exact match on the first report establishes the starting point.
     dialog = await open()
     await dialog.getByLabel('Balance (USD)').fill('1100.00')
     await dialog.getByLabel('As of').fill(past)
     await dialog.getByRole('button', { name: 'Save balance' }).click()
-    await expect(status).toContainText(/Offbook added 100\.00 USD on .+ so your transactions add up to it/)
-    await expect(status).toContainText('recorded as this account’s opening balance')
-    await expect(status).not.toContainText('an opening balance of')
-    await expect(status).not.toContainText('adjustment')
+    await expect(status).toContainText('Report saved. Your ledger hasn’t changed.')
     await expect(status).toContainText('Balance today is')
-    await expect(status).toContainText('1,000.00')
+    await expect(status).toContainText('900.00')
     await expectNoOverflow(page)
     await testInfo.attach('update-balance-past-adjusted', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Done' }).click()
-    await expect(row).toContainText('1,000.00')
+    await expect(row).toContainText('900.00')
     await page.reload()
-    await expect(row).toContainText('1,000.00')
+    await expect(row).toContainText('900.00')
     await expect(row).toContainText(/You reported 1,100\.00 USD for [A-Z][a-z]{2} \d{1,2}/)
     await expectNoOverflow(page)
     await testInfo.attach('accounts-past-reported', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })

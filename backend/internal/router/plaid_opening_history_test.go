@@ -212,23 +212,19 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 						stockTraded = stockTraded.Add(row.Amount)
 					}
 				case model.KindOpeningBalance:
-					if _, exists := opening[row.AssetID]; exists || !row.TransactionDate.Equal(older) || row.CausedByObservationID == nil || row.Source != "system" {
+					if _, exists := opening[row.AssetID]; exists || (!staged && !row.TransactionDate.Equal(older)) || (staged && !row.TransactionDate.Equal(now.Truncate(24*time.Hour))) || row.CausedByObservationID == nil || row.Source != "system" {
 						t.Fatalf("unexpected opening balance: %+v", row)
 					}
 					opening[row.AssetID] = row.Amount
 				case model.KindAdjustment:
 					adjustments++
-					if !staged || row.AssetID != account.PrimaryQuoteAssetID || !row.Amount.Equal(decimal.NewFromInt(10)) {
-						t.Fatalf("unexpected adjustment after first investment history: asset=%d amount=%s", row.AssetID, row.Amount)
-					}
 				}
 			}
 			wantAdjustments, latestTotal := 0, "100"
 			pastTotal, wantCashOpening, openingCount := "100", decimal.NewFromInt(40), 2
 			tradeLegs, wantStockOpening := 4, decimal.NewFromInt(6)
 			if staged {
-				wantAdjustments, latestTotal = 1, "110"
-				tradeLegs, wantStockOpening, wantCashOpening = 6, decimal.NewFromInt(4), decimal.NewFromInt(60)
+				tradeLegs, wantStockOpening, wantCashOpening, openingCount = 6, decimal.NewFromInt(10), decimal.Zero, 1
 			}
 			if unknownCash {
 				pastTotal, latestTotal, wantCashOpening, openingCount = "60", "60", decimal.Zero, 1
@@ -255,7 +251,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					}
 					stockSnapshots[cp.AsOf] = true
 				}
-				if cp.Kind != "" && !cp.PriorFold.Add(cp.Delta).Equal(cp.ObservedQuantity) {
+				if !cp.Ledger.Add(cp.Difference).Equal(cp.ObservedQuantity) {
 					t.Fatalf("ledger does not match the original observation: %+v", cp)
 				}
 			}
@@ -267,15 +263,21 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			if len(history.Data) != 3 || history.Data[0].Total != pastTotal || history.Data[1].Total != pastTotal || history.Data[2].Total != latestTotal {
 				t.Fatalf("wrong month-end history: %+v", history.Data)
 			}
+			if unconfirmed {
+				// Isolate quantity from the age of the last trade quote.
+				check(db.Create(&model.Price{AssetID: stock.ID, QuoteAssetID: account.PrimaryQuoteAssetID, Price: decimal.NewFromInt(10), AsOf: time.Now().UTC(), Source: "manual"}).Error)
+			}
 			accountView := readAccount()
 			wantCurrent := latestTotal
 			if unknownCash {
-				wantCurrent = "100"
+				if history.Data[2].Complete || !accountView.Unconfirmed || accountView.BalanceComplete {
+					t.Fatal("missing cash marked complete")
+				}
 			}
 			if unconfirmed {
-				wantCurrent = "0"
-				if accountView.BalanceComplete || accountView.Positions == nil ||
-					len(*accountView.Positions) != 0 || !stockTraded.Equal(decimal.NewFromInt(4)) {
+				wantCurrent = "40"
+				if history.Data[2].Complete || accountView.BalanceComplete || accountView.Positions == nil ||
+					len(*accountView.Positions) != 1 || !(*accountView.Positions)[0].Unconfirmed || !accountView.Unconfirmed || !stockTraded.Equal(decimal.NewFromInt(4)) {
 					t.Fatal("unconfirmed holdings must not appear as a confirmed position, but their trades must be imported")
 				}
 			}

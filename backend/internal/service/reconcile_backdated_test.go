@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"fmt"
 	"testing"
 	"time"
 
@@ -122,65 +123,42 @@ func TestAccountService_UpdateBalance_Backdated(t *testing.T) {
 		}
 	})
 
-	t.Run("discrepant past balance adjusts that day and carries later flows", func(t *testing.T) {
-		a := seed(t, 22)
-		res := update(t, a, "1100", &d0)
-		if res.Recorded == nil || res.Recorded.Kind != model.KindAdjustment || !res.Recorded.Amount.Equal(d("100")) {
-			t.Fatalf("recorded = %+v, want adjustment 100", res.Recorded)
-		}
-		assertBalances(t, a, res, d0, "1100", "1000")
-		adj := reconciling(t, a)
-		if len(adj) != 1 || !adj[0].TransactionDate.Equal(d0) {
-			t.Fatalf("adjustments = %+v, want one dated %s", adj, d0.Format("2006-01-02"))
-		}
-		again := update(t, a, "1100", &d0)
-		if again.Recorded != nil || len(reconciling(t, a)) != 1 {
-			t.Errorf("repeat wrote %+v, want nothing", again.Recorded)
-		}
-		assertBalances(t, a, again, d0, "1100", "1000")
-	})
-
-	t.Run("later observation keeps the balance it confirmed", func(t *testing.T) {
-		a := seed(t, 23)
-		if res := update(t, a, "900", nil); res.Recorded != nil {
-			t.Fatalf("today's matching balance recorded %+v", res.Recorded)
-		}
-		res := update(t, a, "1100", &d0)
-		if res.Recorded == nil || !res.Recorded.Amount.Equal(d("100")) {
-			t.Fatalf("recorded = %+v, want adjustment 100", res.Recorded)
-		}
-		assertBalances(t, a, res, d0, "1100", "900")
-		adj := reconciling(t, a)
-		if len(adj) != 2 || !adj[1].Amount.Equal(d("-100")) || !adj[1].TransactionDate.Equal(today) {
-			t.Fatalf("adjustments = %+v, want +100 on d0 and −100 today", adj)
-		}
-		if adj[1].CausedByObservationID == nil || *adj[1].CausedByObservationID != *adj[0].CausedByObservationID {
-			t.Error("offset should link to the backdated observation that caused it")
-		}
-		again := update(t, a, "1100", &d0)
-		if again.Recorded != nil || len(reconciling(t, a)) != 2 {
-			t.Errorf("repeat wrote %+v, want nothing", again.Recorded)
-		}
-
-		// The reconciliation view attributes the backdated checkpoint to its
-		// own +100 row, not to the offset.
-		rep, err := service.NewReconciliationService(txRepo, repository.NewBalanceObservationRepository(g),
-			repository.NewAccountRepository(g), 0.05).Report(ctx, userID, a.ID)
-		if err != nil {
-			t.Fatal(err)
-		}
-		for _, cp := range rep.Checkpoints {
-			if cp.ObservationID == *adj[0].CausedByObservationID && (cp.TransactionID == nil || *cp.TransactionID != adj[0].ID) {
-				t.Errorf("backdated checkpoint maps to %v, want row %d", cp.TransactionID, adj[0].ID)
+	for _, withLater := range []bool{false, true} {
+		t.Run(fmt.Sprintf("backdated report with later match=%v", withLater), func(t *testing.T) {
+			index := 22
+			if withLater {
+				index++
 			}
-		}
-	})
-
+			a := seed(t, index)
+			if withLater && update(t, a, "900", nil).Recorded != nil {
+				t.Fatal("matching report changed ledger")
+			}
+			for range 2 {
+				res := update(t, a, "1100", &d0)
+				if res.Recorded != nil || len(reconciling(t, a)) != 0 {
+					t.Fatal("backdated report created an adjustment or offset")
+				}
+				assertBalances(t, a, res, d0, "1000", "900")
+			}
+			rep, err := service.NewReconciliationService(txRepo, repository.NewBalanceObservationRepository(g), repository.NewAccountRepository(g), 0.05).Report(ctx, userID, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rep.NeedsAttention == withLater || len(rep.Checkpoints) < 2 {
+				t.Fatalf("latest report: %+v", rep)
+			}
+			for _, cp := range rep.Checkpoints {
+				if cp.AsOf.Equal(d0) && (cp.TransactionID != nil || !cp.Difference.Equal(d("100")) || cp.CanConfirm != cp.Latest) {
+					t.Fatalf("historical report: %+v", cp)
+				}
+			}
+		})
+	}
 	t.Run("later opening anchor keeps the balance it set", func(t *testing.T) {
 		a := newAcct(t, 24, "10") // opening balance anchored today
 		past := today.AddDate(0, 0, -20)
 		res := update(t, a, "12", &past)
-		assertBalances(t, a, res, past, "12", "10")
+		assertBalances(t, a, res, past, "10", "10")
 	})
 
 	// #673: the Accounts row says what was reported, so the response carries
@@ -198,8 +176,8 @@ func TestAccountService_UpdateBalance_Backdated(t *testing.T) {
 		if resp.LastObservedBalance == nil || !resp.LastObservedBalance.Equal(d("1100")) {
 			t.Errorf("last_observed_balance = %v, want 1100", resp.LastObservedBalance)
 		}
-		if !resp.Balance.Equal(d("1000")) {
-			t.Errorf("balance = %s, want 1000", resp.Balance)
+		if !resp.Balance.Equal(d("900")) {
+			t.Errorf("balance = %s, want 900", resp.Balance)
 		}
 		// Another user never sees this account's observation.
 		other := seedTestUser(t, g)
@@ -266,7 +244,7 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 	}
 	// The newer statement's opening anchor is the balance before the first
 	// known row, so it already counts on the older day (#680): 300 − 500.
-	if preview.ClosingBalance == nil || !preview.ClosingBalance.Effect.Adjustment.Equal(decimal.NewFromInt(-200)) {
+	if preview.ClosingBalance == nil || preview.ClosingBalance.Effect.Kind != "pending" || !preview.ClosingBalance.Effect.Adjustment.Equal(decimal.NewFromInt(-200)) {
 		t.Fatalf("preview = %+v, want adjustment −200 against the older day's ledger", preview.ClosingBalance)
 	}
 	for range 2 { // re-importing the older statement has no further effect
@@ -281,8 +259,8 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !at.Equal(decimal.NewFromInt(300)) {
-			t.Errorf("balance as of older statement = %s, want 300", at)
+		if !at.Equal(decimal.NewFromInt(500)) {
+			t.Errorf("balance as of older statement = %s, want 500", at)
 		}
 	}
 }
@@ -340,7 +318,7 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 			name:    "opening today, higher balance twenty days ago",
 			opening: "10",
 			steps:   []step{{"12", today.AddDate(0, 0, -20)}},
-			want:    map[time.Time]string{today.AddDate(0, 0, -20): "12", today.AddDate(0, 0, -1): "12", today: "10"},
+			want:    map[time.Time]string{today.AddDate(0, 0, -20): "0", today.AddDate(0, 0, -1): "0", today: "10"},
 			current: "10",
 		},
 		{
@@ -350,7 +328,7 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 				{Kind: model.KindFlow, Amount: d("-100"), TransactionDate: d0.AddDate(0, 0, 10)},
 			},
 			steps:   []step{{"800", d0.AddDate(0, 0, -10)}},
-			want:    map[time.Time]string{d0.AddDate(0, 0, -10): "800", d0: "1000", d0.AddDate(0, 0, 10): "900"},
+			want:    map[time.Time]string{d0.AddDate(0, 0, -10): "0", d0: "1000", d0.AddDate(0, 0, 10): "900"},
 			current: "900",
 		},
 		{
@@ -360,8 +338,8 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 				{Kind: model.KindFlow, Amount: d("-100"), TransactionDate: d0.AddDate(0, 0, 10)},
 			},
 			steps:   []step{{"1100", d0}, {"1100", d0}},
-			want:    map[time.Time]string{d0: "1100", d0.AddDate(0, 0, 10): "1000"},
-			current: "1000",
+			want:    map[time.Time]string{d0: "1000", d0.AddDate(0, 0, 10): "900"},
+			current: "900",
 		},
 	}
 	for i, tc := range cases {
@@ -392,12 +370,21 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 				if res, err = svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d(st.balance), AsOf: &asOf}); err != nil {
 					t.Fatalf("update balance: %v", err)
 				}
-				// Whatever reader is asked, the reported day reads as reported.
-				if got := historyAt(t, txRepo, userID, a.PrimaryQuoteAssetID, asOf); !got.Equal(d(st.balance)) {
-					t.Errorf("history on reported day %s = %s, want %s", asOf.Format("2006-01-02"), got, st.balance)
+				if res.Recorded != nil {
+					t.Fatalf("automatic entry: %+v", res.Recorded)
 				}
-				if got, err := txRepo.FoldQuantityThrough(ctx, userID, a.ID, a.PrimaryQuoteAssetID, asOf); err != nil || !got.Equal(d(st.balance)) {
-					t.Errorf("reconciliation fold on %s = %s (%v), want %s", asOf.Format("2006-01-02"), got, err, st.balance)
+				if got := historyAt(t, txRepo, userID, a.PrimaryQuoteAssetID, asOf); !got.Equal(d(tc.want[asOf])) {
+					t.Fatalf("report changed history: %s", got)
+				}
+				expected := tc.want[asOf]
+				if expected == "0" {
+					expected = tc.opening
+					if expected == "" {
+						expected = "1000"
+					}
+				}
+				if got, err := txRepo.FoldQuantityThrough(ctx, userID, a.ID, a.PrimaryQuoteAssetID, asOf); err != nil || !got.Equal(d(expected)) {
+					t.Errorf("opening in reconciliation: %s %v", got, err)
 				}
 			}
 			for day, want := range tc.want {
@@ -456,15 +443,15 @@ func TestImportStatement_OlderStatementRowsKeepLaterBalance(t *testing.T) {
 				if wantNew := 1 - i; res.InsertedCount != wantNew {
 					t.Errorf("import %d inserted %d rows, want %d", i+1, res.InsertedCount, wantNew)
 				}
-				assertFold(t, txRepo, userID, accountID, cash, "500")
+				assertFold(t, txRepo, userID, accountID, cash, "470")
 				var pos model.Position
 				if err := g.Where("account_id = ? AND asset_id = ?", accountID, cash).First(&pos).Error; err != nil {
 					t.Fatalf("position: %v", err)
 				}
-				if !pos.Quantity.Equal(d("500")) {
-					t.Errorf("position = %s, want 500 (the newer statement's balance)", pos.Quantity)
+				if !pos.Quantity.Equal(d("470")) {
+					t.Errorf("position = %s, want 470 including imported flow", pos.Quantity)
 				}
-				for day, want := range map[time.Time]string{older: tc.olderClosing, newer: "500"} {
+				for day, want := range map[time.Time]string{older: "470", newer: "470"} {
 					if got := historyAt(t, txRepo, userID, cash, day); !got.Equal(d(want)) {
 						t.Errorf("history on %s = %s, want %s", day.Format("2006-01-02"), got, want)
 					}

@@ -15,9 +15,8 @@ import (
 )
 
 // TestAccountService_UpdateBalance covers the manual "update balance" path
-// (#504): a reported balance becomes an observation plus the reconciling
-// ledger row, the account balance lands exactly on it, and flow analytics are
-// untouched.
+// (#504, #804): reports preserve the ledger after opening. Only an owner
+// can confirm the recomputed difference, outside flow analytics.
 func TestAccountService_UpdateBalance(t *testing.T) {
 	svc, userID, g := newAccountSvc(t)
 	svc.WithValuation(valuation.NewService(
@@ -61,6 +60,68 @@ func TestAccountService_UpdateBalance(t *testing.T) {
 		return obs
 	}
 
+	t.Run("late flow and superseding observation invalidate previews", func(t *testing.T) {
+		a := newAcct(t, 42, "100")
+		report := func() service.DifferencePreview {
+			res, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("90")})
+			if err != nil || res.Recorded != nil {
+				t.Fatalf("report: %+v %v", res, err)
+			}
+			obs := observations(t, a)
+			delta := d("-10")
+			return service.DifferencePreview{AssetID: a.PrimaryQuoteAssetID, ObservationID: obs[len(obs)-1].ID, Difference: &delta, Current: &res.Account.Balance}
+		}
+		old, fresh := report(), report()
+		reject := func(in service.DifferencePreview) {
+			t.Helper()
+			if _, err := svc.ConfirmDifference(ctx, userID, a.ID, in); !errors.Is(err, service.ErrDifferenceChanged) {
+				t.Fatalf("stale preview accepted: %v", err)
+			}
+		}
+		reject(old)
+		wrong := fresh
+		amount := d("10")
+		wrong.Difference = &amount
+		reject(wrong)
+		flow(t, a, "-10")
+		reject(fresh)
+		rs := service.NewReconciliationService(repository.NewTransactionRepository(g), repository.NewBalanceObservationRepository(g), repository.NewAccountRepository(g), 0.01)
+		flags, err := rs.AttentionSummaries(ctx, userID)
+		if err != nil || flags[a.ID].Count != 0 {
+			t.Fatalf("late flow did not clear difference: %v %v", flags, err)
+		}
+		var n int64
+		if err := g.Model(&model.Transaction{}).Where("account_id=? AND kind=?", a.ID, model.KindAdjustment).Count(&n).Error; err != nil || n != 0 {
+			t.Fatalf("unexpected adjustments: %d %v", n, err)
+		}
+	})
+
+	t.Run("simultaneous confirmations post once", func(t *testing.T) {
+		a := newAcct(t, 43, "100")
+		res, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("101")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		obs := observations(t, a)
+		diff := d("1")
+		in := service.DifferencePreview{AssetID: a.PrimaryQuoteAssetID, ObservationID: obs[len(obs)-1].ID, Current: &res.Account.Balance, Difference: &diff}
+		results := make(chan error, 2)
+		for range 2 {
+			go func() { _, err := svc.ConfirmDifference(ctx, userID, a.ID, in); results <- err }()
+		}
+		first, second := <-results, <-results
+		if first == nil {
+			first, second = second, first
+		}
+		if !errors.Is(first, service.ErrDifferenceChanged) || second != nil {
+			t.Fatalf("confirmation results: %v %v", first, second)
+		}
+		fold, err := repository.NewTransactionRepository(g).FoldQuantity(ctx, userID, a.ID, a.PrimaryQuoteAssetID)
+		if err != nil || !fold.Equal(d("101")) {
+			t.Fatalf("ledger=%s err=%v", fold, err)
+		}
+	})
+
 	t.Run("first update without anchor writes opening balance", func(t *testing.T) {
 		a := newAcct(t, 11, "0")
 		flow(t, a, "-40.25")
@@ -84,7 +145,7 @@ func TestAccountService_UpdateBalance(t *testing.T) {
 		}
 	})
 
-	t.Run("later update writes adjustment linked to its observation", func(t *testing.T) {
+	t.Run("only confirmation writes an adjustment linked to its observation", func(t *testing.T) {
 		a := newAcct(t, 12, "500.10")
 		flow(t, a, "-0.10")
 		res, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("487.333333333333333333")})
@@ -92,20 +153,31 @@ func TestAccountService_UpdateBalance(t *testing.T) {
 			t.Fatalf("update balance: %v", err)
 		}
 		want := d("-12.666666666666666667")
-		if res.Recorded == nil || res.Recorded.Kind != model.KindAdjustment || !res.Recorded.Amount.Equal(want) {
-			t.Fatalf("recorded = %+v, want adjustment %s", res.Recorded, want)
+		if res.Recorded != nil || !res.Account.Balance.Equal(d("500")) {
+			t.Fatalf("report changed the ledger: %+v", res)
 		}
-		if !res.Account.Balance.Equal(d("487.333333333333333333")) {
-			t.Errorf("balance = %s, want exact 487.333333333333333333", res.Account.Balance)
+		obs := observations(t, a)
+		if len(obs) != 2 {
+			t.Fatalf("reports: %+v", obs)
+		}
+		in := service.DifferencePreview{AssetID: a.PrimaryQuoteAssetID, ObservationID: obs[1].ID, Difference: &want, Current: &res.Account.Balance}
+		if _, err := svc.ConfirmDifference(ctx, seedTestUser(t, g), a.ID, in); err != service.ErrAccountNotFound {
+			t.Fatalf("foreign owner: %v", err)
+		}
+		recorded, err := svc.ConfirmDifference(ctx, userID, a.ID, in)
+		if err != nil || recorded.Kind != model.KindAdjustment || !recorded.Amount.Equal(want) {
+			t.Fatalf("confirmation: %v %v", recorded, err)
+		}
+		if _, err := svc.ConfirmDifference(ctx, userID, a.ID, in); err != service.ErrDifferenceChanged {
+			t.Fatalf("duplicate confirmation: %v", err)
 		}
 		var adj model.Transaction
-		if err := g.First(&adj, res.Recorded.ID).Error; err != nil {
+		if err := g.First(&adj, recorded.ID).Error; err != nil {
 			t.Fatalf("load adjustment: %v", err)
 		}
 		// obs[0] is the starting balance typed at creation (#704); the
 		// update is the second observation.
-		obs := observations(t, a)
-		if adj.CausedByObservationID == nil || len(obs) != 2 || *adj.CausedByObservationID != obs[1].ID {
+		if adj.AcknowledgedAt == nil || adj.CausedByObservationID == nil || len(obs) != 2 || *adj.CausedByObservationID != obs[1].ID {
 			t.Errorf("adjustment caused_by = %v, want observation %v", adj.CausedByObservationID, obs)
 		}
 		var pos model.Position

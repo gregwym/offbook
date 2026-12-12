@@ -153,7 +153,7 @@ func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 && !v.HasUnc
 // historical fold quantity for a past asOf — and differ only in that set and
 // the quote currency.
 //
-// Stale or missing prices and unconfirmed quantities are left out of Value.
+// Prices that are missing or stale are left out. Unconfirmed quantities contribute their ledger value and make the result incomplete.
 // Other errors abort.
 func (s *Service) ValuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, error) {
 	return s.valuePositions(ctx, positions, asOf, quoteAssetID, nil)
@@ -170,13 +170,14 @@ func (s *Service) ValuePositionsWithDetails(ctx context.Context, positions []mod
 func (s *Service) valuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64, values []*decimal.Decimal) (SetValuation, error) {
 	out := SetValuation{Value: decimal.Zero}
 	for i, p := range positions {
+		// Include the ledger value even when a broker omitted its report.
+		if p.BalanceUnconfirmed {
+			out.HasUnconfirmedBalance = true
+			p.BalanceUnconfirmed = false
+		}
 		v, err := s.Value(ctx, p, asOf, quoteAssetID)
 		if errors.Is(err, ErrStalePrice) {
 			out.Unpriced = append(out.Unpriced, p.AssetID)
-			continue
-		}
-		if errors.Is(err, ErrUnconfirmedBalance) {
-			out.HasUnconfirmedBalance = true
 			continue
 		}
 		if err != nil {

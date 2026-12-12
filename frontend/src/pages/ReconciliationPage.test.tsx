@@ -57,9 +57,41 @@ describe('ReconciliationPage', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([201, 409])('requires a preview and reloads after confirmation (%i)', async (status) => {
+    const posted: unknown[] = []
+    const preview = { observation_id: 7, asset_id: 1, difference: '-10', current: '110' }
+    const report = {
+      ...reconciliationReport,
+      checkpoints: [{ ...flagged.checkpoints[1], ...preview, latest: true, ledger: '110', observed_quantity: '100', after: '100', can_confirm: true, kind: undefined, transaction_id: null }],
+      related: { 1: [{ id: 3, date: '2026-01-02', amount: '10', description: 'Sample fee', source: 'plaid', late: true }] },
+    }
+    server.use(
+      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: posted.length ? reconciliationReport : report })),
+      http.post('/api/v1/accounts/:id/reconciliation/adjustment', async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json({}, { status })
+      }),
+    )
+    renderReconciliation()
+    fireEvent.click(await screen.findByText(/Related transactions/))
+    expect(screen.getByText(/Sample fee/)).toBeVisible()
+    expect(screen.queryByText('Confirm adjustment')).toBeNull()
+    fireEvent.click(screen.getByText('Preview adjustment'))
+    expect(screen.getByText(/from 110 to 100/)).toBeVisible()
+    fireEvent.click(screen.getByText('Cancel'))
+    expect(posted).toHaveLength(0)
+    fireEvent.click(screen.getByText('Preview adjustment'))
+    fireEvent.click(screen.getByText('Confirm adjustment'))
+    expect(await screen.findByText(status === 201 ? /Adjustment recorded/ : /Could not confirm/)).toBeVisible()
+    expect(await screen.findByText(/Reported balances match/)).toBeVisible()
+    expect(posted).toEqual([preview])
+    expect(screen.queryByText('Confirm adjustment')).toBeNull()
+  })
+
   it.each(['investment', 'crypto', 'checking', 'credit_card'])('keeps the %s account navigation on a direct link', async (account_type) => {
     server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: { ...account1, account_type } })))
     renderReconciliation()
+    fireEvent.click(await screen.findByText(/Balance history/))
     await screen.findByRole('table')
     const views = within(screen.getByRole('navigation', { name: 'Account views' }))
     expect(views.getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('aria-current', 'page')
@@ -80,6 +112,7 @@ describe('ReconciliationPage', () => {
   it('explains reconciliation in plain language, never raw enum names (#512)', async () => {
     server.use(http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: flagged })))
     renderReconciliation()
+    fireEvent.click(await screen.findByText(/Balance history/))
     const table = await screen.findByRole('table')
     expect(document.body.textContent).not.toMatch(/opening_balance|Ledger before|\bplaid\b|\bmanual\b/)
     expect(screen.getByText(/compares it with what your transactions add up/)).toBeInTheDocument()
@@ -100,6 +133,7 @@ describe('ReconciliationPage', () => {
       }),
     )
     renderReconciliation()
+    fireEvent.click(await screen.findByText(/Balance history/))
     const list = await screen.findByRole('list', { name: 'Recorded balances' })
     expect(screen.queryByRole('table')).toBeNull()
     const cards = within(list).getAllByRole('listitem')

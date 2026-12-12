@@ -614,8 +614,8 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 		t.Fatalf("combined sync should call transactions once: %d", client.transactionsCalls)
 	}
 
-	if err := g.First(&pos, pos.ID).Error; err != nil || !pos.Quantity.Equal(decimal.NewFromInt(9)) {
-		t.Fatalf("combined sync should still save the updated holdings: got %s, err=%v", pos.Quantity, err)
+	if err := g.First(&pos, pos.ID).Error; err != nil || !pos.Quantity.Equal(decimal.NewFromInt(10)) {
+		t.Fatalf("combined sync should preserve the ledger quantity: got %s, err=%v", pos.Quantity, err)
 	}
 }
 

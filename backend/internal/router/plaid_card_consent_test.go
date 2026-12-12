@@ -24,9 +24,9 @@ import (
 
 func TestPlaidCardConsentOnExistingConnection(t *testing.T) {
 	for _, scenario := range []cardHistoryScenario{
-		{name: "earlier consumption replaces old adjustment", historicalDay: -65, morningBalance: -15, originalAdjustment: -5},
-		{name: "same-day consumption replaces old adjustment", historicalDay: -55, morningBalance: -15, originalAdjustment: -5},
-		{name: "earlier consumption needs a new morning adjustment", historicalDay: -65, morningBalance: -10, backfillAdjustment: 5},
+		{name: "earlier consumption keeps old adjustment", historicalDay: -65, morningBalance: -15, originalAdjustment: -5},
+		{name: "same-day consumption keeps old adjustment", historicalDay: -55, morningBalance: -15, originalAdjustment: -5},
+		{name: "earlier consumption leaves a difference", historicalDay: -65, morningBalance: -10},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {
 			testPlaidCardConsentOnExistingConnection(t, scenario)
@@ -39,7 +39,6 @@ type cardHistoryScenario struct {
 	historicalDay      int
 	morningBalance     int64
 	originalAdjustment int64
-	backfillAdjustment int64
 }
 
 func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistoryScenario) {
@@ -96,6 +95,12 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 			"balances": map[string]any{"current": balance, "iso_currency_code": "USD"}}
 		manualCard := map[string]any{"account_id": manualCardID, "name": "Manually Anchored Credit Card", "type": "credit", "subtype": "credit card",
 			"balances": map[string]any{"current": 20, "iso_currency_code": "USD"}}
+		if !consented.Load() {
+			// The fixture starts with old checkpoints before access is granted.
+			for _, a := range []map[string]any{card, manualCard} {
+				a["balances"].(map[string]any)["current"] = nil
+			}
+		}
 		brokerage := map[string]any{"account_id": "consent-brokerage", "name": "Synthetic Brokerage", "type": "investment", "subtype": "brokerage",
 			"balances": map[string]any{"current": 4, "iso_currency_code": "USD"}}
 		products := []string{"investments"}
@@ -298,7 +303,23 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 			t.Fatalf("seed Plaid balance %d: %v", balance, err)
 		}
 		if row == nil {
-			return 0
+			// Seed the original automatic adjustments as a legacy fixture.
+			fold, err := txRepo.FoldQuantity(t.Context(), users[0].ID, cardBefore.ID, cardBefore.PrimaryQuoteAssetID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			delta := decimal.NewFromInt(balance).Sub(fold)
+			if delta.IsZero() {
+				return 0
+			}
+			var obs model.AccountBalanceObservation
+			if err := db.Where("account_id=?", cardBefore.ID).Last(&obs).Error; err != nil {
+				t.Fatal(err)
+			}
+			row = &model.Transaction{UserID: users[0].ID, AccountID: cardBefore.ID, AssetID: cardBefore.PrimaryQuoteAssetID, Kind: model.KindAdjustment, Source: "system", Amount: delta, TransactionDate: day, CausedByObservationID: &obs.ID}
+			if err := txRepo.Create(t.Context(), row); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return row.ID
 	}
@@ -425,12 +446,10 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 			switch {
 			case checkpoint.AsOf.Equal(historyObservation):
 				checked++
-				earlyPrior := scenario.morningBalance - earlyDelta
-				if !checkpoint.PriorFold.Equal(decimal.NewFromInt(earlyPrior)) ||
-					!checkpoint.Delta.Equal(decimal.NewFromInt(earlyDelta)) ||
+				if !checkpoint.ObservedQuantity.Equal(decimal.NewFromInt(scenario.morningBalance)) ||
+					(earlyDelta != 0 && !checkpoint.Delta.Equal(decimal.NewFromInt(earlyDelta))) || (earlyDelta == 0 && !checkpoint.Delta.Equal(checkpoint.Difference)) ||
 					(earlyDelta == 0 && checkpoint.TransactionID != nil) {
-					t.Errorf("morning checkpoint prior=%s, delta=%s, adjustment=%v; want %d, %d",
-						checkpoint.PriorFold, checkpoint.Delta, checkpoint.TransactionID != nil, earlyPrior, earlyDelta)
+					t.Errorf("morning observation or legacy adjustment changed: %+v", checkpoint)
 				}
 				if earlyDelta != 0 {
 					if checkpoint.TransactionID == nil {
@@ -443,7 +462,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 				}
 			case checkpoint.AsOf.Equal(laterObservation):
 				checked++
-				if !checkpoint.PriorFold.Equal(decimal.NewFromInt(scenario.morningBalance)) ||
+				if !checkpoint.ObservedQuantity.Equal(decimal.NewFromInt(eveningBalance)) ||
 					!checkpoint.Delta.Equal(decimal.NewFromInt(-4)) ||
 					checkpoint.TransactionID == nil || *checkpoint.TransactionID != genuineAdjustmentID {
 					t.Errorf("evening checkpoint prior=%s, delta=%s; want %d, -4 with the original adjustment",
@@ -468,13 +487,13 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	if got := request(http.MethodGet, "/transactions?search=Consent+fixture", "", 200); !strings.Contains(got, `"total":1`) {
 		t.Error("the scheduler did not import the historical row")
 	}
-	assertSameDayCheckpoints(scenario.backfillAdjustment)
-	assertBalances(-10, eveningBalance, scenario.backfillAdjustment)
-	if scenario.backfillAdjustment != 0 {
+	assertSameDayCheckpoints(scenario.originalAdjustment)
+	assertBalances(-10, eveningBalance-5, scenario.originalAdjustment)
+	{
 		reconciliation := service.NewReconciliationService(txRepo, obsRepo, accounts, 0.30)
 		summaries, err := reconciliation.AttentionSummaries(t.Context(), users[0].ID)
-		if err != nil || summaries[cardBefore.ID].Count != 2 {
-			t.Errorf("account summary should flag both adjustments using their own prior balances: %v, %v", summaries, err)
+		if err != nil || summaries[cardBefore.ID].Count != 1 {
+			t.Errorf("account summary should flag only the latest difference: %v, %v", summaries, err)
 		}
 	}
 	assertHistory(firstObservation, -10)
@@ -483,18 +502,18 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		balanceBetweenObservations = -15
 	}
 	assertHistory(today.AddDate(0, 0, -60), balanceBetweenObservations)
-	assertHistory(laterObservation, eveningBalance)
+	assertHistory(laterObservation, eveningBalance-5)
 	scheduler.RunOnce(t.Context())
-	assertBalances(-7, eveningBalance, scenario.backfillAdjustment)
-	assertHistory(today.AddDate(0, 0, -80), -10)
-	assertHistory(firstObservation, -10)
-	assertHistory(laterObservation, eveningBalance)
+	assertBalances(-10, eveningBalance-8, scenario.originalAdjustment)
+	assertHistory(today.AddDate(0, 0, -80), -13)
+	assertHistory(firstObservation, -13)
+	assertHistory(laterObservation, eveningBalance-8)
 	scheduler.RunOnce(t.Context())
-	assertBalances(-7, eveningBalance-4, scenario.backfillAdjustment)
-	assertSameDayCheckpoints(scenario.backfillAdjustment)
+	assertBalances(-10, eveningBalance-12, scenario.originalAdjustment)
+	assertSameDayCheckpoints(scenario.originalAdjustment)
 	scheduler.RunOnce(t.Context())
-	assertBalances(-7, eveningBalance-4, scenario.backfillAdjustment)
-	assertHistory(laterObservation, eveningBalance)
+	assertBalances(-10, eveningBalance-12, scenario.originalAdjustment)
+	assertHistory(laterObservation, eveningBalance-8)
 	if syncCalls.Load() != 5 || exchanges.Load() != 1 || linkCalls.Load() != 4 {
 		t.Errorf("unexpected upstream counts: syncs=%d exchanges=%d links=%d", syncCalls.Load(), exchanges.Load(), linkCalls.Load())
 	}
@@ -510,8 +529,8 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 		t.Error("original Item was replaced or still asks for Transactions after sync")
 	}
 	manualRows, err := txRepo.ListReconciling(t.Context(), users[0].ID, manuallyAnchored.ID)
-	if err != nil || len(manualRows) != 2 || manualRows[0].ID != manualOpening.ID ||
-		!manualRows[0].Amount.Equal(decimal.NewFromInt(-20)) || manualRows[1].Kind != model.KindAdjustment {
+	if err != nil || len(manualRows) != 1 || manualRows[0].ID != manualOpening.ID ||
+		!manualRows[0].Amount.Equal(decimal.NewFromInt(-20)) {
 		t.Errorf("recalculation changed the existing manual opening: %v, %v", manualRows, err)
 	}
 	cardAfter, err := accounts.FindByPlaidAccountID(t.Context(), users[0].ID, cardID)

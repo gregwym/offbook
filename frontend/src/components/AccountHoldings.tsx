@@ -63,6 +63,11 @@ export function AccountHoldings({ account }: { account: Account }) {
                           <span className="block text-xs font-normal text-gray-600 no-underline">{position.display_name}</span>
                         )}
                       </Link>
+                      {position.balance_unconfirmed && (
+                        <span className="mb-2 block text-xs font-normal text-amber-800">
+                          Unverified · no opening or reported quantity
+                        </span>
+                      )}
                     </th>
                     <td className="break-all px-1 py-2 text-right text-xs tabular-nums text-gray-700 sm:text-sm">{position.quantity}</td>
                     <td className="px-3 py-2 text-right tabular-nums text-gray-900 sm:px-4">

@@ -151,10 +151,8 @@ type TransactionRepository interface {
 	// (ADR-0017). Returns 0 when there are no rows. Takes the position lock
 	// first (see lockPosition).
 	FoldQuantity(ctx context.Context, userID, accountID, assetID int64) (decimal.Decimal, error)
-	// HasReconcilingTxn reports whether an opening_balance or adjustment row
-	// already exists for the (account, asset) pair. The first reconciling
-	// write is an opening_balance anchor; later ones are adjustments.
-	HasReconcilingTxn(ctx context.Context, userID, accountID, assetID int64) (bool, error)
+	// HasBalanceHistory includes a first observation that needed no opening.
+	HasBalanceHistory(ctx context.Context, userID, accountID, assetID int64) (bool, error)
 	// FoldQuantityThrough is FoldQuantity restricted to rows dated on or
 	// before through's calendar day (UTC) — the ledger as it stood at the end
 	// of that day. A backdated balance is compared with this, not with the
@@ -254,8 +252,8 @@ type TransactionRepository interface {
 	// concurrent import. Like CreateBatch, this only guards LIVE duplicates;
 	// soft-deleted rows sit outside the partial index.
 	ImportBatch(ctx context.Context, txns []model.Transaction) (int64, error)
-	// ImportJobAssetIDs returns the distinct assets of the live rows the job
-	// created (flow rows plus its reconciling adjustments). User-scoped.
+	// ImportJobAssetIDs locks reported positions for undo and returns the
+	// assets of the import's live rows, including confirmed adjustments.
 	ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error)
 	// SoftDeleteByImportJob soft-deletes every live row created by the job
 	// (flow rows and reconciling adjustments) and returns how many were
@@ -896,27 +894,28 @@ func (r *transactionRepo) DistinctAccountAssetPairs(ctx context.Context, userID 
 
 func (r *transactionRepo) FoldByUserAsOf(ctx context.Context, userID int64, asOf time.Time) ([]model.Position, error) {
 	type row struct {
-		AssetID int64
-		Qty     string
+		AssetID     int64
+		Qty         string
+		Unconfirmed bool
 	}
 	var rows []row
 	if err := r.db.WithContext(ctx).Raw(`
-		WITH day0 AS (
-			SELECT account_id, asset_id, MIN(transaction_date) AS first_date
+		WITH balances AS (
+			SELECT user_id, account_id, asset_id,
+			       SUM(amount) FILTER (WHERE kind = ? OR transaction_date <= ?) AS quantity
 			FROM transactions
-			WHERE deleted_at IS NULL AND user_id = ?
-			GROUP BY account_id, asset_id
+			WHERE user_id = ? AND deleted_at IS NULL
+			GROUP BY user_id, account_id, asset_id
+			HAVING MIN(transaction_date) <= ?
 		)
-		SELECT t.asset_id, COALESCE(SUM(t.amount), 0)::text AS qty
-		FROM transactions t
-		JOIN day0 d ON d.account_id = t.account_id AND d.asset_id = t.asset_id
-		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
-		  AND CASE WHEN t.kind = ? THEN d.first_date ELSE t.transaction_date END <= ?
-		GROUP BY t.asset_id
-		HAVING COALESCE(SUM(t.amount), 0) <> 0
-		ORDER BY t.asset_id
-	`, userID, userID, model.KindOpeningBalance, asOf).Scan(&rows).Error; err != nil {
+		SELECT p.asset_id, SUM(p.quantity)::text AS qty,
+		       BOOL_OR(`+positionBalanceUnconfirmedSQL+`) IS TRUE AS unconfirmed
+		FROM balances p
+		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
+		GROUP BY p.asset_id
+		HAVING SUM(p.quantity) <> 0
+		ORDER BY p.asset_id
+	`, model.KindOpeningBalance, asOf, userID, asOf).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]model.Position, 0, len(rows))
@@ -925,7 +924,7 @@ func (r *transactionRepo) FoldByUserAsOf(ctx context.Context, userID int64, asOf
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, model.Position{UserID: userID, AssetID: r.AssetID, Quantity: q})
+		out = append(out, model.Position{UserID: userID, AssetID: r.AssetID, Quantity: q, BalanceUnconfirmed: r.Unconfirmed})
 	}
 	return out, nil
 }
@@ -966,17 +965,13 @@ func (r *transactionRepo) EarliestReconcilingAfter(ctx context.Context, userID, 
 	return &out[0], nil
 }
 
-func (r *transactionRepo) HasReconcilingTxn(ctx context.Context, userID, accountID, assetID int64) (bool, error) {
-	var n int64
-	if err := r.db.WithContext(ctx).
-		Model(&model.Transaction{}).
-		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ?",
-			userID, accountID, assetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
-		Limit(1).
-		Count(&n).Error; err != nil {
-		return false, err
-	}
-	return n > 0, nil
+func (r *transactionRepo) HasBalanceHistory(ctx context.Context, userID, accountID, assetID int64) (bool, error) {
+	var found bool
+	err := r.db.WithContext(ctx).Raw(`SELECT EXISTS(
+   SELECT 1 FROM account_balance_observations WHERE user_id=? AND account_id=? AND asset_id=?
+   UNION ALL SELECT 1 FROM transactions WHERE user_id=? AND account_id=? AND asset_id=? AND deleted_at IS NULL AND kind IN ('opening_balance','adjustment')
+ )`, userID, accountID, assetID, userID, accountID, assetID).Scan(&found).Error
+	return found, err
 }
 
 func (r *transactionRepo) ListReconciling(ctx context.Context, userID, accountID int64) ([]model.Transaction, error) {
@@ -1247,6 +1242,19 @@ func (r *transactionRepo) SoftDelete(ctx context.Context, userID, id int64) erro
 }
 
 func (r *transactionRepo) ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error) {
+	// Serialize undo with confirmation before listing rows. A statement
+	// may report an asset without importing any transactions for it.
+	var reported []model.AccountBalanceObservation
+	if err := r.db.WithContext(ctx).Distinct("account_id", "asset_id").
+		Where("user_id = ? AND import_job_id = ?", userID, jobID).
+		Order("asset_id").Find(&reported).Error; err != nil {
+		return nil, err
+	}
+	for _, o := range reported {
+		if err := r.lockPosition(ctx, o.AccountID, o.AssetID); err != nil {
+			return nil, err
+		}
+	}
 	var ids []int64
 	err := r.db.WithContext(ctx).
 		Model(&model.Transaction{}).

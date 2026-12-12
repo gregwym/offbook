@@ -12,10 +12,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// ReconciliationCheckpoint is one row in the per-account reconciliation
-// history (#370): an observed quantity, the ledger fold immediately before
-// it was applied, and — when a delta existed — the opening_balance/
-// adjustment transaction that absorbed it.
+// ReconciliationCheckpoint keeps historical entries separate from the
+// live comparison of a reported quantity and the ledger through that day.
 type ReconciliationCheckpoint struct {
 	ObservationID    int64           `json:"observation_id"`
 	AssetID          int64           `json:"asset_id"`
@@ -26,11 +24,11 @@ type ReconciliationCheckpoint struct {
 	// row was applied. Plaid activity is dated by day and adjustments use
 	// their linked observation order within that day.
 	PriorFold decimal.Decimal `json:"prior_fold"`
-	// Delta is ObservedQuantity - PriorFold: zero when the fold already
-	// matched the observation and no reconciling row was written.
+	// Delta preserves the linked entry amount, or the live difference
+	// when no such entry exists. Use Difference for new confirmations.
 	Delta decimal.Decimal `json:"delta"`
-	// TransactionID/Kind are nil/"" when Delta is zero (no reconciling row
-	// exists for this checkpoint).
+	// TransactionID/Kind are nil/"" when no reconciling row
+	// exists for this checkpoint.
 	TransactionID    *int64     `json:"transaction_id,omitempty"`
 	Kind             string     `json:"kind,omitempty"`
 	Acknowledged     bool       `json:"acknowledged"`
@@ -41,6 +39,13 @@ type ReconciliationCheckpoint struct {
 	// Always false for opening_balance (the expected day-0 anchor, never
 	// "unexplained") and for already-acknowledged adjustments.
 	NeedsAttention bool `json:"needs_attention"`
+	// A live comparison is separate from the historical journal entry.
+	Ledger     decimal.Decimal `json:"ledger"`
+	Difference decimal.Decimal `json:"difference"`
+	Latest     bool            `json:"latest"`
+	CanConfirm bool            `json:"can_confirm"`
+	Current    decimal.Decimal `json:"current"`
+	After      decimal.Decimal `json:"after"`
 }
 
 // ReconciliationReport is the per-account reconciliation view (#370):
@@ -48,6 +53,7 @@ type ReconciliationCheckpoint struct {
 // account has any unacknowledged unexplained delta.
 type ReconciliationReport struct {
 	AccountID      int64                      `json:"account_id"`
+	Related        map[int64][]RelatedEntry   `json:"related,omitempty"`
 	Checkpoints    []ReconciliationCheckpoint `json:"checkpoints"`
 	NeedsAttention bool                       `json:"needs_attention"`
 }
@@ -96,36 +102,31 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		return nil, fmt.Errorf("list reconciling transactions: %w", err)
 	}
 
-	// Index reconciling rows by their causing observation (explicit link,
-	// written at reconcile time — see ReconcilePosition). A second pass
-	// below falls back to (asset, date) matching for legacy rows written
-	// before the link existed.
+	// Migration 000030 linked unambiguous legacy rows. A date alone
+	// cannot tell us which report caused an opening or adjustment.
 	byObservation := make(map[int64]*model.Transaction, len(reconciling))
-	usedByDate := make(map[string]*model.Transaction, len(reconciling))
+	confirmed := make(map[int64]bool)
 	for i := range reconciling {
-		t := &reconciling[i]
-		// Oldest first, so a backdated correction's own row wins over the
-		// offset it wrote at a later anchor (#669).
-		if t.CausedByObservationID != nil {
-			id := *t.CausedByObservationID
-			if _, seen := byObservation[id]; !seen {
-				byObservation[id] = t
-			}
-		} else {
-			usedByDate[fmt.Sprintf("%d|%s", t.AssetID, t.TransactionDate.Format("2006-01-02"))] = t
+		row := &reconciling[i]
+		if row.CausedByObservationID == nil {
+			continue
+		}
+		id := *row.CausedByObservationID
+		// A historical correction precedes its offset in this list.
+		if byObservation[id] == nil {
+			byObservation[id] = row
+		}
+		if row.Kind == model.KindAdjustment {
+			confirmed[id] = true
 		}
 	}
 
+	related := make(map[int64][]RelatedEntry)
+	comparisons := make(map[int64]*ledgerComparison)
 	checkpoints := make([]ReconciliationCheckpoint, 0, len(observations))
 	anyFlagged := false
 	for _, o := range observations {
-		var tx *model.Transaction
-		if t, ok := byObservation[o.ID]; ok {
-			tx = t
-		} else if t, ok := usedByDate[fmt.Sprintf("%d|%s", o.AssetID, o.AsOf.Format("2006-01-02"))]; ok {
-			tx = t
-		}
-
+		tx := byObservation[o.ID]
 		cp := ReconciliationCheckpoint{
 			ObservationID:    o.ID,
 			AssetID:          o.AssetID,
@@ -152,14 +153,45 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 
 			if tx.Kind == model.KindAdjustment && !cp.Acknowledged && exceedsReconciliationThreshold(cp.Delta, cp.PriorFold, s.flagPctThreshold) {
 				cp.NeedsAttention = true
-				anyFlagged = true
+				// Retain the legacy review action in history only.
 			}
 		}
 
+		comparison, seen := comparisons[o.AssetID]
+		if !seen {
+			rows, err := s.txRepo.ListByAccountAndAsset(ctx, userID, accountID, o.AssetID)
+			if err != nil {
+				return nil, err
+			}
+			comparison = newLedgerComparison(rows)
+			comparisons[o.AssetID] = comparison
+		}
+		cp.AsOf = cp.AsOf.UTC()
+		cp.Ledger = comparison.through(cp.AsOf)
+		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
+		cp.Latest = !seen
+		if tx == nil {
+			cp.PriorFold = cp.Ledger
+			cp.Delta = cp.Difference
+		}
+		if cp.Latest && !cp.Difference.IsZero() {
+			anyFlagged = true
+			cp.Current = comparison.current
+			cp.After = cp.Current.Add(cp.Difference)
+			cp.CanConfirm = !confirmed[o.ID] && !cp.AsOf.After(time.Now().UTC())
+			comparison.pending = true
+		} else if comparison.pending && cp.Difference.IsZero() && comparison.since.IsZero() {
+			comparison.since = cp.AsOf
+		}
 		checkpoints = append(checkpoints, cp)
 	}
 
-	return &ReconciliationReport{
+	for id, comparison := range comparisons {
+		if comparison.pending {
+			related[id] = comparison.related()
+		}
+	}
+	return &ReconciliationReport{Related: related,
 		AccountID:      accountID,
 		Checkpoints:    checkpoints,
 		NeedsAttention: anyFlagged,
@@ -179,10 +211,7 @@ func (s *ReconciliationService) Acknowledge(ctx context.Context, userID, transac
 	return tx, nil
 }
 
-// AccountsNeedingAttention returns the set of account IDs (for userID) that
-// hold at least one unacknowledged adjustment exceeding the configured
-// threshold — the bulk form AccountService uses to flag the Accounts/Insights
-// list without a per-account round trip.
+// AccountsNeedingAttention reports unresolved differences, not past reviews.
 func (s *ReconciliationService) AccountsNeedingAttention(ctx context.Context, userID int64) (map[int64]bool, error) {
 	summaries, err := s.AttentionSummaries(ctx, userID)
 	if err != nil {
@@ -195,44 +224,31 @@ func (s *ReconciliationService) AccountsNeedingAttention(ctx context.Context, us
 	return flagged, nil
 }
 
-// AttentionSummary says why an account needs attention (#697): how many
-// unacknowledged adjustments exceed the threshold and, when exactly one does,
-// that adjustment's delta and the asset it is denominated in — so the
-// Accounts list can name the amount instead of only "needs attention".
+// AttentionSummary counts assets with a current discrepancy in this account.
 type AttentionSummary struct {
 	Count int
-	// Delta/AssetID describe the single flagged adjustment; zero when
+	// Delta/AssetID describe the single difference; zero when
 	// Count > 1 (no one amount explains several adjustments).
 	Delta   decimal.Decimal
 	AssetID int64
 }
 
-// AttentionSummaries returns, per flagged account (for userID), the
-// AttentionSummary of its unacknowledged above-threshold adjustments.
-// Accounts with nothing flagged are absent from the map.
+// AttentionSummaries compares all accounts in one query.
 func (s *ReconciliationService) AttentionSummaries(ctx context.Context, userID int64) (map[int64]AttentionSummary, error) {
-	adjustments, err := s.txRepo.ListUnacknowledgedAdjustments(ctx, userID)
+	diffs, err := s.obsRepo.LatestDifferences(ctx, userID)
 	if err != nil {
-		return nil, fmt.Errorf("list unacknowledged adjustments: %w", err)
+		return nil, err
 	}
 	out := make(map[int64]AttentionSummary)
-	for i := range adjustments {
-		t := &adjustments[i]
-		priorFold, err := s.txRepo.FoldBeforeReconciliation(ctx, t)
-		if err != nil {
-			return nil, fmt.Errorf("fold before adjustment %d: %w", t.ID, err)
-		}
-		if !exceedsReconciliationThreshold(t.Amount, priorFold, s.flagPctThreshold) {
-			continue
-		}
-		sum := out[t.AccountID]
+	for _, diff := range diffs {
+		sum := out[diff.AccountID]
 		sum.Count++
 		if sum.Count == 1 {
-			sum.Delta, sum.AssetID = t.Amount, t.AssetID
+			sum.Delta, sum.AssetID = diff.Delta, diff.AssetID
 		} else {
 			sum.Delta, sum.AssetID = decimal.Zero, 0
 		}
-		out[t.AccountID] = sum
+		out[diff.AccountID] = sum
 	}
 	return out, nil
 }

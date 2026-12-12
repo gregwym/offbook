@@ -10,6 +10,7 @@ function reporter(source: string | null | undefined): Reporter {
       return 'you'
     case 'plaid':
       return 'bank'
+    case 'statement':
     case 'csv':
     case 'pdf':
     case 'photo':

@@ -41,6 +41,22 @@ func TestReconcilePosition_LinksCausedByObservation(t *testing.T) {
 	}
 }
 
+// Seed an adjustment created by a previous release. Current imports cannot
+// create this state, but existing history must remain reviewable.
+func legacyAdjustment(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, user, acct, asset int64, qty decimal.Decimal, at time.Time, source string) (*model.Transaction, error) {
+	before, err := rows.FoldQuantity(ctx, user, acct, asset)
+	if err != nil {
+		return nil, err
+	}
+	o := &model.AccountBalanceObservation{UserID: user, AccountID: acct, AssetID: asset, ObservedQuantity: qty, AsOf: at, Source: source}
+	if err := obs.Insert(ctx, o); err != nil {
+		return nil, err
+	}
+	desc := "Legacy adjustment"
+	row := &model.Transaction{UserID: user, AccountID: acct, AssetID: asset, Amount: qty.Sub(before), Kind: model.KindAdjustment, TransactionDate: at, Source: "system", Description: &desc, CausedByObservationID: &o.ID}
+	return row, rows.Create(ctx, row)
+}
+
 // TestReconciliationService_Report builds a three-checkpoint history —
 // opening balance, a small in-threshold adjustment, and a large
 // unexplained adjustment — and asserts the report's per-checkpoint fields
@@ -62,12 +78,12 @@ func TestReconciliationService_Report(t *testing.T) {
 	}
 	// Small adjustment: +5 on a base of 1000 = 0.5%, below the 1% default
 	// threshold — not flagged.
-	if _, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, usdID,
+	if _, err := legacyAdjustment(ctx, txRepo, obsRepo, userID, accountID, usdID,
 		decimal.NewFromInt(1005), now.Add(-1*time.Hour), "plaid"); err != nil {
 		t.Fatalf("small adjustment reconcile: %v", err)
 	}
 	// Large adjustment: +500 on a base of 1005 ≈ 49.75% — flagged.
-	if _, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, usdID,
+	if _, err := legacyAdjustment(ctx, txRepo, obsRepo, userID, accountID, usdID,
 		decimal.NewFromInt(1505), now, "plaid"); err != nil {
 		t.Fatalf("large adjustment reconcile: %v", err)
 	}
@@ -77,8 +93,8 @@ func TestReconciliationService_Report(t *testing.T) {
 	if err != nil {
 		t.Fatalf("report: %v", err)
 	}
-	if !report.NeedsAttention {
-		t.Errorf("report.NeedsAttention = false, want true (large adjustment unflagged)")
+	if report.NeedsAttention {
+		t.Error("old adjustments are history, not open differences")
 	}
 	if len(report.Checkpoints) != 3 {
 		t.Fatalf("checkpoints = %d, want 3", len(report.Checkpoints))
@@ -181,7 +197,7 @@ func TestReconciliationService_Acknowledge(t *testing.T) {
 	if err != nil {
 		t.Fatalf("opening reconcile: %v", err)
 	}
-	adjustment, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, usdID,
+	adjustment, err := legacyAdjustment(ctx, txRepo, obsRepo, userID, accountID, usdID,
 		decimal.NewFromInt(2000), now, "plaid")
 	if err != nil {
 		t.Fatalf("adjustment reconcile: %v", err)
@@ -325,13 +341,25 @@ func TestAccountService_ListResponse_AttentionReason(t *testing.T) {
 		t.Errorf("AttentionAmount = %s, want 20.37 (magnitude, exact)", r.AttentionAmount)
 	}
 
-	// A second flagged adjustment: count, no single amount.
-	reconcile("1500", now.Add(-1*time.Hour))
+	// Another report replaces this asset's previous difference.
+	reconcile("1500", now.Add(-time.Hour))
+	r = find(t, userID, accountID)
+	if !r.NeedsAttention || r.AttentionCount != 1 || r.AttentionAmount == nil || !r.AttentionAmount.Equal(decimal.NewFromInt(500)) {
+		t.Fatalf("latest difference: %+v", r)
+	}
+	otherAsset, err := repository.NewAssetRepository(g).EnsureBySymbolKind(ctx, "BTC", "crypto", "Bitcoin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, v := range []int64{0, 2} {
+		if row, err := service.ReconcilePosition(ctx, txRepo, obsRepo, userID, accountID, otherAsset.ID, decimal.NewFromInt(v), now, "plaid"); err != nil || row != nil {
+			t.Fatalf("zero opening followed by drift: %v %v", row, err)
+		}
+	}
 	r = find(t, userID, accountID)
 	if !r.NeedsAttention || r.AttentionCount != 2 || r.AttentionAmount != nil {
-		t.Errorf("two adjustments: got needs=%v count=%d amount=%v, want count=2 amount=nil", r.NeedsAttention, r.AttentionCount, r.AttentionAmount)
+		t.Fatalf("mixed units: %+v", r)
 	}
-
 	others, _, err := svc.ListResponse(ctx, otherID, repository.AccountFilter{})
 	if err != nil {
 		t.Fatalf("list other: %v", err)

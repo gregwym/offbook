@@ -250,12 +250,12 @@ func TestSyncHoldings_ReconcilesViaLedgerNotSyntheticTrades(t *testing.T) {
 	}
 }
 
-// TestSyncHoldings_DriftAfterAnchorWritesAdjustment proves the trust-feed
+// TestSyncHoldings_DriftAfterAnchorStaysPending proves the trust-feed
 // path: once an anchor exists for the asset, a snapshot that differs from the
 // fold produces an adjustment for the residual (not a second opening_balance)
 // and adopts the snapshot. This mirrors a holding whose quantity drifts
 // between two syncs.
-func TestSyncHoldings_DriftAfterAnchorWritesAdjustment(t *testing.T) {
+func TestSyncHoldings_DriftAfterAnchorStaysPending(t *testing.T) {
 	g := openPlaidTestDB(t)
 	// Plaid reports 8 shares.
 	svc, userID, accountID, aaplID, item := seedHoldingsFixture(t, g, decimal.NewFromInt(8))
@@ -290,15 +290,15 @@ func TestSyncHoldings_DriftAfterAnchorWritesAdjustment(t *testing.T) {
 	if err != nil {
 		t.Fatalf("fold: %v", err)
 	}
-	if !fold.Equal(decimal.NewFromInt(8)) {
-		t.Errorf("fold = %s, want 8 (10 leg − 2 adjustment)", fold)
+	if !fold.Equal(decimal.NewFromInt(10)) {
+		t.Errorf("fold = %s, want ledger 10 despite report of 8", fold)
 	}
 	var adj []model.Transaction
 	if err := g.Where("user_id = ? AND kind = ?", userID, model.KindAdjustment).Find(&adj).Error; err != nil {
 		t.Fatalf("load adjustments: %v", err)
 	}
-	if len(adj) != 1 || !adj[0].Amount.Equal(decimal.NewFromInt(-2)) {
-		t.Fatalf("adjustments = %+v, want a single -2 row", adj)
+	if len(adj) != 0 {
+		t.Fatalf("adjustments = %+v, want no automatic row", adj)
 	}
 	// Exactly one opening_balance row — the seeded anchor; SyncHoldings did
 	// not write a second one.

@@ -3,6 +3,8 @@
 ## Status
 Accepted (M14 / #363)
 
+See [ADR-0023](0023-confirm-reconciliation-differences.md) for the current treatment of reported balances. Polling still fetches reports and transactions. A transaction-only refresh updates ledger quantities without inventing an observation.
+
 ## Context
 
 Through M13, Plaid transaction sync is entirely user-triggered: the initial

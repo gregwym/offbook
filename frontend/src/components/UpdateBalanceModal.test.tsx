@@ -11,15 +11,15 @@ describe('Update balance (#504)', () => {
     resetStores()
   })
 
-  it('prefills the balance, validates, saves and explains the adjustment', async () => {
+  it('validates and records the report without changing the ledger', async () => {
     let posted: unknown = null
     server.use(
       http.post('/api/v1/accounts/:id/balance', async ({ request }) => {
         posted = await request.json()
         return HttpResponse.json({
           data: {
-            account: { ...account1, balance: '1300.000000000000000000' },
-            recorded: { id: 9, kind: 'adjustment', amount: '65.440000000000000000' },
+            account: account1,
+            recorded: null,
           },
         })
       }),
@@ -39,9 +39,8 @@ describe('Update balance (#504)', () => {
     expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
     const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('1,300.00')
-    expect(status).toHaveTextContent('Offbook added 65.44 USD so your transactions add up to it.')
-    expect(status).toHaveTextContent('The difference is recorded as an adjustment')
+    expect(status).toHaveTextContent('1,234.56')
+    expect(status).toHaveTextContent('Report saved. Your ledger hasn’t changed.')
     expect(posted).toEqual({ balance: '1300.00' })
     expect(screen.getByRole('link', { name: 'View reconciliation' })).toHaveAttribute('href', '/accounts/1/reconciliation')
   })
@@ -67,7 +66,7 @@ describe('Update balance (#504)', () => {
     expect(posted).toEqual({ balance: '1000', as_of: '2026-05-31' })
     expect(status).toHaveTextContent(/Saved 1,000\.00.*as your balance on May 31, 2026/)
     expect(status).toHaveTextContent(/Balance today is 900\.00/)
-    expect(status).toHaveTextContent('Your transactions up to May 31, 2026 already add up to this balance')
+    expect(status).toHaveTextContent('Report saved. Your ledger hasn’t changed.')
   })
 
   // #673: a past-day correction is described as what Offbook added that
@@ -104,8 +103,8 @@ describe('Update balance (#504)', () => {
         posted = await request.json()
         return HttpResponse.json({
           data: {
-            account: { ...card, balance: '-512.300000000000000000' },
-            recorded: { id: 9, kind: 'adjustment', amount: '-62.300000000000000000' },
+            account: card,
+            recorded: null,
           },
         })
       }),
@@ -120,7 +119,7 @@ describe('Update balance (#504)', () => {
     expect(screen.getByText(/You owe/)).toHaveTextContent('You owe 512.30 USD.')
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
     const status = await screen.findByRole('status')
-    expect(status).toHaveTextContent('Balance is now -512.30 USD.')
+    expect(status).toHaveTextContent('Balance is now -450.00 USD.')
     expect(posted).toEqual({ balance: '-512.3' })
   })
 

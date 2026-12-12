@@ -407,8 +407,11 @@ func (s *DashboardService) Allocation(ctx context.Context, userID int64) ([]Asse
 	}
 	for _, p := range positions {
 		b := ensure(model.AllocationKind(p.Kind, p.Symbol))
+		if p.BalanceUnconfirmed {
+			b.complete = false
+		}
 		v, err := s.val.Value(ctx, model.Position{
-			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
+			AssetID: p.AssetID, Quantity: p.Quantity,
 		}, now, user.PrimaryCurrencyAssetID)
 		if errors.Is(err, valuation.ErrStalePrice) || errors.Is(err, valuation.ErrUnconfirmedBalance) {
 			b.complete = false

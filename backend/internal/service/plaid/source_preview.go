@@ -190,8 +190,7 @@ func projectSourceBalances(account *model.Account, ledger []model.Transaction, a
 ) ([]sourceLedgerChange, []SourceBalancePoint) {
 	before := map[int64][]model.Transaction{}
 	observation := map[int64][]model.AccountBalanceObservation{}
-	movements := map[int64][]balanceMovement{}
-	investment := model.IsPortfolioAccountType(account.AccountType)
+	affected := map[int64]bool{}
 	for _, row := range ledger {
 		if !row.DeletedAt.Valid {
 			before[row.AssetID] = append(before[row.AssetID], row)
@@ -205,40 +204,21 @@ func projectSourceBalances(account *model.Account, ledger []model.Transaction, a
 			continue
 		}
 		if change.before != nil {
-			row := change.before
-			movements[row.AssetID] = append(movements[row.AssetID], balanceMovement{row.TransactionDate, row.Amount.Neg()})
+			affected[change.before.AssetID] = true
 		}
 		if change.after != nil {
-			row := change.after
-			movements[row.AssetID] = append(movements[row.AssetID], balanceMovement{row.TransactionDate, row.Amount})
+			affected[change.after.AssetID] = true
 		}
 	}
 	balances := []SourceBalancePoint{}
-	assetIDs := make([]int64, 0, len(movements))
-	for assetID := range movements {
+	assetIDs := make([]int64, 0, len(affected))
+	for assetID := range affected {
 		assetIDs = append(assetIDs, assetID)
 	}
 	slices.Sort(assetIDs)
 	for _, assetID := range assetIDs {
 		existing := before[assetID]
 		observed := observation[assetID]
-		var anchors []model.Transaction
-		for _, row := range existing {
-			if row.Kind == model.KindOpeningBalance || row.Kind == model.KindAdjustment {
-				anchors = append(anchors, row)
-			}
-		}
-		key := observedPositionKey{account.ID, assetID}
-		rebaseMovements := movements[assetID]
-		if !investment {
-			rebaseMovements = historicalPreviewMovements(account, assetID, anchors, observed, rebaseMovements)
-		}
-		for _, plan := range planPlaidRebase(account.UserID, key, rebaseMovements, investment, observed, anchors) {
-			changes = append(changes, sourceLedgerChange{ledgerPreviewChange: plan})
-		}
-		if account.IsActive && account.PlaidItemID != nil {
-			changes = alignPreviewOpenings(assetID, existing, observed, changes)
-		}
 		balances = append(balances, previewBalancePoints(assetID, existing, observed, changes, to)...)
 	}
 	return changes, balances
@@ -254,25 +234,4 @@ func optionalPreviewDate(date *time.Time) string {
 func sameBalanceMovement(before, after *model.Transaction) bool {
 	return before != nil && after != nil && before.AssetID == after.AssetID && before.Amount.Equal(after.Amount) &&
 		before.TransactionDate.Equal(after.TransactionDate) && before.Pending == after.Pending
-}
-
-func historicalPreviewMovements(account *model.Account, assetID int64, anchors []model.Transaction,
-	obs []model.AccountBalanceObservation, movement []balanceMovement,
-) []balanceMovement {
-	if !account.IsActive || account.PlaidItemID == nil || account.PrimaryQuoteAssetID != assetID {
-		return nil
-	}
-	dates := previewOpeningDates(obs)
-	hasOpening := slices.ContainsFunc(anchors, func(row model.Transaction) bool {
-		if row.Kind != model.KindOpeningBalance || row.Source != "system" || row.ImportJobID != nil || row.CausedByObservationID == nil {
-			return false
-		}
-		_, ok := dates[*row.CausedByObservationID]
-		return ok
-	})
-	if !hasOpening {
-		return nil
-	}
-	today := time.Now().UTC().Truncate(24 * time.Hour)
-	return slices.DeleteFunc(slices.Clone(movement), func(m balanceMovement) bool { return !m.date.Before(today) })
 }

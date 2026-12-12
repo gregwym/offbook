@@ -37,17 +37,14 @@ type RecordedBalanceTxn struct {
 }
 
 // UpdateBalanceResult carries the refreshed account and what the update
-// recorded. Recorded is nil when the ledger already matched the balance.
+// recorded. Only the first report can record an opening.
 type UpdateBalanceResult struct {
 	Account  *AccountResponse    `json:"account"`
 	Recorded *RecordedBalanceTxn `json:"recorded"`
 }
 
 // UpdateBalance records a manual balance observation for a non-Plaid account
-// and reconciles the ledger to it (#504): the first one writes an
-// opening_balance anchor, later ones an adjustment linked to the observation,
-// so the Reconciliation view explains the change. Observation, ledger row and
-// position refresh share one DB transaction.
+// and refreshes the ledger position without adjusting to later reports.
 func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID int64, in UpdateBalanceInput) (*UpdateBalanceResult, error) {
 	a, err := s.Get(ctx, userID, accountID)
 	if err != nil {

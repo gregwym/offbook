@@ -77,7 +77,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} onUndone={undone} />,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Undo import' }))
-    expect(screen.getByText(/Remove the 4 transactions/)).toBeInTheDocument()
+    expect(screen.getByText(/Remove the 4 transactions/)).toHaveTextContent('confirmed adjustments tied to this import')
     fireEvent.click(screen.getByRole('button', { name: 'Yes, undo import' }))
     expect(await screen.findByText(/4 transactions removed/)).toBeInTheDocument()
     expect(undone).toHaveBeenCalledTimes(1)

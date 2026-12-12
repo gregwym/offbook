@@ -1,0 +1,154 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+)
+
+// Read the ordered ledger once per asset. Walk backwards as reports get
+// older, keeping the opening in every comparison like FoldQuantityThrough.
+type ledgerComparison struct {
+	rows             []model.Transaction
+	current, balance decimal.Decimal
+	end              int
+	since            time.Time
+	pending          bool
+}
+
+func newLedgerComparison(rows []model.Transaction) *ledgerComparison {
+	c := &ledgerComparison{rows: rows, end: len(rows)}
+	for _, r := range rows {
+		c.current = c.current.Add(r.Amount)
+	}
+	c.balance = c.current
+	return c
+}
+
+func (c *ledgerComparison) through(asOf time.Time) decimal.Decimal {
+	for c.end > 0 {
+		r := c.rows[c.end-1]
+		if r.TransactionDate.Format(time.DateOnly) <= asOf.UTC().Format(time.DateOnly) {
+			break
+		}
+		if r.Kind != model.KindOpeningBalance {
+			c.balance = c.balance.Sub(r.Amount)
+		}
+		c.end--
+	}
+	return c.balance
+}
+
+type RelatedEntry struct {
+	ID                int64           `json:"id"`
+	Date              string          `json:"date"`
+	Source            string          `json:"source"`
+	Amount            decimal.Decimal `json:"amount"`
+	Description       *string         `json:"description,omitempty"`
+	Pending           bool            `json:"pending,omitempty"`
+	Late              bool            `json:"late,omitempty"`
+	PossibleDuplicate bool            `json:"possible_duplicate,omitempty"`
+}
+
+func (c *ledgerComparison) related() []RelatedEntry {
+	entries := []RelatedEntry{}
+	type signature struct{ day, amount, description string }
+	seen := map[signature]int{}
+	for i := len(c.rows) - 1; i >= 0; i-- {
+		row := c.rows[i]
+		if row.Kind == model.KindOpeningBalance || row.Kind == model.KindAdjustment {
+			continue
+		}
+		date := row.TransactionDate.Format(time.DateOnly)
+		late := !c.since.IsZero() && date < c.since.Format(time.DateOnly) && row.CreatedAt.After(c.since)
+		if !late && date < c.since.Format(time.DateOnly) {
+			continue
+		}
+		entry := RelatedEntry{ID: row.ID, Date: date, Amount: row.Amount, Source: row.Source, Description: row.Description, Pending: row.Pending, Late: late}
+		if row.Description != nil && *row.Description != "" {
+			key := signature{date, row.Amount.String(), *row.Description}
+			if j, ok := seen[key]; ok {
+				entries[j].PossibleDuplicate = true
+				entry.PossibleDuplicate = true
+			}
+			seen[key] = len(entries)
+		}
+		entries = append(entries, entry)
+	}
+	return entries
+}
+
+var ErrDifferenceChanged = errors.New("reconciliation difference changed")
+
+type DifferencePreview struct {
+	AssetID       int64            `json:"asset_id" binding:"gt=0"`
+	ObservationID int64            `json:"observation_id" binding:"gt=0"`
+	Difference    *decimal.Decimal `json:"difference" binding:"required"`
+	Current       *decimal.Decimal `json:"current" binding:"required"`
+}
+
+// ConfirmDifference is reachable only through the owner's authenticated
+// account route. Re-read the latest observation after taking the same
+// transaction-scoped position lock as sync, and never trust the posted amount.
+func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountID int64, in DifferencePreview) (*RecordedBalanceTxn, error) {
+	var recorded RecordedBalanceTxn
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if _, err := repository.NewAccountRepository(tx).GetByID(ctx, userID, accountID); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrAccountNotFound
+			}
+			return err
+		}
+		rows := repository.NewTransactionRepository(tx)
+		current, err := rows.FoldQuantity(ctx, userID, accountID, in.AssetID)
+		if err != nil {
+			return err
+		}
+		reports, err := repository.NewBalanceObservationRepository(tx).ListByAccountAsset(ctx, userID, accountID, in.AssetID)
+		if err != nil {
+			return err
+		}
+		if len(reports) == 0 || reports[0].ID != in.ObservationID || in.Current == nil || !in.Current.Equal(current) {
+			return ErrDifferenceChanged
+		}
+		latest := reports[0]
+		now := time.Now().UTC()
+		fold, err := rows.FoldQuantityThrough(ctx, userID, accountID, in.AssetID, latest.AsOf)
+		if err != nil {
+			return err
+		}
+		delta := latest.ObservedQuantity.Sub(fold)
+		if delta.IsZero() || in.Difference == nil || !delta.Equal(*in.Difference) || latest.AsOf.After(now) {
+			return ErrDifferenceChanged
+		}
+		var n int64
+		if err := tx.Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND asset_id=? AND caused_by_observation_id=? AND kind=?", userID, accountID, in.AssetID, latest.ID, model.KindAdjustment).Count(&n).Error; err != nil {
+			return err
+		}
+		if n > 0 {
+			return ErrDifferenceChanged
+		}
+		description := "Confirmed reconciliation adjustment"
+		row := &model.Transaction{
+			UserID: userID, AccountID: accountID, AssetID: in.AssetID,
+			Kind: model.KindAdjustment, Amount: delta, Description: &description,
+			TransactionDate: latest.AsOf.UTC(), Source: "system",
+			CausedByObservationID: &latest.ID, AcknowledgedAt: &now, ImportJobID: latest.ImportJobID,
+		}
+		if err := rows.Create(ctx, row); err != nil {
+			return err
+		}
+		recorded = RecordedBalanceTxn{ID: row.ID, Kind: row.Kind, Amount: delta}
+		return repository.NewPositionRepository(tx).Upsert(ctx, &model.Position{UserID: userID, AccountID: accountID, AssetID: in.AssetID, Quantity: current.Add(delta)})
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &recorded, nil
+}

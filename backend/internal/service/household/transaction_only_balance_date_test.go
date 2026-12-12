@@ -48,6 +48,11 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 		}).Error; err != nil {
 			t.Fatal(err)
 		}
+		// Both shared positions were backed by real entries before sync.
+		seed := model.Transaction{UserID: owner, AccountID: account.ID, AssetID: usd, Amount: decimal.NewFromInt(200), Kind: model.KindFlow, Source: "manual", TransactionDate: time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)}
+		if err := db.Create(&seed).Error; err != nil {
+			t.Fatal(err)
+		}
 		upsertPosition(t, db, owner, account.ID, usd, "200")
 		setShare(t, db, account.ID, family.ID, model.VisibilityBalanceOnly)
 	}
@@ -161,12 +166,14 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	if result.Data.Inserted != 1 || transactionRequests.Load() != 1 || balanceRequests.Load() != 0 {
 		t.Fatalf("inserted %d, provider requests: %d transactions, %d other", result.Data.Inserted, transactionRequests.Load(), balanceRequests.Load())
 	}
+	// The debit affects only its own account. Neither report date advances.
+	want[checked.ID] = summary{checked.ID, "190.01", previousDay}
 	if after := read(); !reflect.DeepEqual(after, want) {
 		t.Fatalf("after transaction-only sync: got %+v, want %+v", after, want)
 	}
 	for _, acct := range []*model.Account{checked, unchecked} {
 		fold, err := txs.FoldQuantity(ctx, owner, acct.ID, usd)
-		if err != nil || !fold.Equal(decimal.NewFromInt(200)) {
+		if err != nil || !fold.Equal(decimal.RequireFromString(want[acct.ID].Balance)) {
 			t.Fatalf("reconciled account %d: %s, err %v", acct.ID, fold, err)
 		}
 	}

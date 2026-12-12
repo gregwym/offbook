@@ -9,9 +9,8 @@ import (
 // AccountBalanceObservation is an append-only record of what a sync source
 // (Plaid, CSV, …) reported as the holding of AssetID in AccountID at AsOf
 // (ADR-0017). It is the reconciliation input + audit trail, NOT the quantity
-// source of truth — the transaction ledger is. ReconcilePosition compares the
-// observed quantity to the transaction fold and writes the reconciling
-// opening_balance/adjustment transaction.
+// source of truth. The first report may establish the opening. Later
+// adjustments require the owner's confirmation (ADR-0023).
 type AccountBalanceObservation struct {
 	ID               int64           `gorm:"primaryKey" json:"id"`
 	UserID           int64           `gorm:"not null" json:"user_id"`
