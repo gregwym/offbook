@@ -88,7 +88,7 @@ func readFromToParams(c *gin.Context) (from, to time.Time, ok bool) {
 // at 36) — the month-over-month category spending trend (#367). month
 // anchors the window's last month (#611); omitted = the current month.
 func (h *DashboardHandler) CategoryTrend(c *gin.Context) {
-	months := readMonthsParam(c, 6, 36)
+	months := readMonthsParam(c, 6, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return
 	}
@@ -156,7 +156,7 @@ func (h *DashboardHandler) Recurring(c *gin.Context) {
 // keep the query bounded. month anchors the window's last month (#609);
 // omitted = the current month.
 func (h *DashboardHandler) CashFlow(c *gin.Context) {
-	months := readMonthsParam(c, 12, 36)
+	months := readMonthsParam(c, 12, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return // handler already responded
 	}
@@ -184,7 +184,7 @@ func (h *DashboardHandler) CashFlow(c *gin.Context) {
 
 // NetWorth handles ?months=12 (same cap as CashFlow).
 func (h *DashboardHandler) NetWorth(c *gin.Context) {
-	months := readMonthsParam(c, 12, 36)
+	months := readMonthsParam(c, 12, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return
 	}
