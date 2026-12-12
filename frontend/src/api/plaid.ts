@@ -45,6 +45,13 @@ export async function disconnectItem(itemID: string): Promise<void> {
   await apiClient.delete(`/plaid/items/${encodeURIComponent(itemID)}`)
 }
 
+export async function undoReplacement(itemID: string): Promise<string> {
+  const res = await apiClient.delete<ApiItem<{ item_id: string }>>(`/plaid/items/${encodeURIComponent(itemID)}`, {
+    params: { undo_replacement: true },
+  })
+  return res.data.data.item_id
+}
+
 // listSyncErrors returns DLQ rows for one Plaid item. Default
 // `status=unresolved` matches the badge-driven flow; pass 'all' for an
 // audit view.

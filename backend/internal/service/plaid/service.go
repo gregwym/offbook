@@ -342,28 +342,52 @@ func (s *Service) ListItems(ctx context.Context, userID int64) ([]model.PlaidIte
 	return s.itemRepo.ListByUser(ctx, userID)
 }
 
-// DisconnectItem soft-deletes a plaid_items row by plaid_item_id. Accounts
-// previously synced from this item stay visible (and historical) — only the
-// upstream connection is severed. Idempotent: deleting an already-deleted
-// item returns ErrItemNotFound.
+// DisconnectItem stops syncing an Item in Offbook. Its ledger remains visible.
 func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID string) error {
-	if s == nil || s.itemRepo == nil {
+	if s == nil || s.itemRepo == nil || s.db == nil {
 		return ErrNotConfigured
 	}
-	item, err := s.itemRepo.GetByPlaidItemID(ctx, userID, plaidItemID)
+	ctx = logging.WithPrivateLogs(ctx)
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+			return err
+		}
+		items := repository.NewPlaidItemRepository(tx)
+		item, err := findDisconnectItem(ctx, items, userID, plaidItemID)
+		if err != nil {
+			return err
+		}
+		undo, pending, err := lookupReplacement(tx, *item)
+		if err != nil {
+			return err
+		}
+		if undo != nil {
+			return ErrUndoReplacementRequired
+		}
+		if pending {
+			return ErrUndoReplacementChanged
+		}
+		var dependents []int64
+		if err := pendingReplacementBindings(tx, userID).Where("original.id = ?", item.ID).
+			Limit(1).Pluck("a.id", &dependents).Error; err != nil {
+			return err
+		}
+		if len(dependents) != 0 {
+			return ErrPendingReplacementDependsOnOriginal
+		}
+		return items.SoftDelete(ctx, userID, item.ID)
+	})
+}
+
+func findDisconnectItem(ctx context.Context, items repository.PlaidItemRepository, userID int64, plaidItemID string) (*model.PlaidItem, error) {
+	item, err := items.GetByPlaidItemID(ctx, userID, plaidItemID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
-			return ErrItemNotFound
+			return nil, ErrItemNotFound
 		}
-		return fmt.Errorf("plaid: lookup item: %w", err)
+		return nil, fmt.Errorf("plaid: lookup item: %w", err)
 	}
-	if err := s.itemRepo.SoftDelete(ctx, userID, item.ID); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return ErrItemNotFound
-		}
-		return fmt.Errorf("plaid: soft-delete item: %w", err)
-	}
-	return nil
+	return item, nil
 }
 
 // ExchangePublicToken trades a public_token from Plaid Link for a durable

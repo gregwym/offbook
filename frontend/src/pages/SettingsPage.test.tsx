@@ -159,12 +159,47 @@ describe('SettingsPage smoke', () => {
 
     renderPage(<SettingsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Mixed Institution' }))
-    expect(screen.queryByRole('button', { name: /reauthorize healthy bank/i })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Reauthorize Healthy Bank' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sync Healthy Bank' })).toBeInTheDocument()
     await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
     expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item' })
     act(() => plaid.onSuccess?.())
     await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item' }, '']))
+  })
+
+  it('undoes a pending replacement and resumes the original connection from Settings', async () => {
+    const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const connection = { user_id: 1, status: 'active', last_sync_status: 'ok', institution_name: 'Example Bank' }
+    const original = { ...connection, id: 1, plaid_item_id: 'original', created_at: '2026-01-01T00:00:00Z' }
+    const replacement = { ...connection, id: 2, plaid_item_id: 'replacement', created_at: '2026-02-01T00:00:00Z', replaces_item_id: 'original', replacement_pending: true, needs_relink_review: true }
+    let rows = [original, replacement]
+    const calls: string[] = []
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({ data: rows, total: rows.length })),
+      http.delete(`${API}/plaid/items/replacement`, ({ request }) => {
+        calls.push(new URL(request.url).search)
+        rows = [original]
+        return HttpResponse.json({ data: { item_id: 'original' } })
+      }),
+      http.post(`${API}/plaid/items/original/sync`, () => {
+        calls.push('original sync')
+        return new HttpResponse(null, { status: 204 })
+      }),
+    )
+    try {
+      renderPage(<SettingsPage />)
+      const undo = await screen.findByRole('button', { name: /^Undo replacement Example Bank/ })
+      expect(screen.getByRole('button', { name: /^Review connection for Example Bank, connected/ })).toBeInTheDocument()
+      expect(screen.getAllByRole('button', { name: /^Sync Example Bank, connected/ })).toHaveLength(2)
+      expect(screen.getByRole('button', { name: /^Disconnect Example Bank, connected/ })).toBeDisabled()
+      fireEvent.click(undo)
+      expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('original connection'))
+      await waitFor(() => expect(undo).not.toBeInTheDocument())
+      expect(calls).toEqual(['?undo_replacement=true', 'original sync'])
+      expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
+    } finally {
+      confirmation.mockRestore()
+    }
   })
 
   // #366: the AI categorization opt-in persists via PATCH /me/settings, same
