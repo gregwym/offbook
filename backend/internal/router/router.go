@@ -112,7 +112,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	if cfg.AlphaVantageConfigured() {
 		priceProviders = append(priceProviders, prices.NewAlphaVantage(cfg.AlphaVantageAPIKey))
 	}
-	pricesSvc := prices.NewService(userRepo, positionRepo, assetRepo, priceRepo, priceProviders...)
+	pricesSvc := prices.NewService(userRepo, positionRepo, assetRepo, priceRepo, priceProviders...).WithCoinbaseHistory(service.MaxDashboardTrendMonths)
 	priceHandler := handler.NewPriceHandler(pricesSvc)
 
 	budgetRepo := repository.NewBudgetRepository(gormDB)

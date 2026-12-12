@@ -169,8 +169,8 @@ function InsightsBody({
 }
 
 // RefreshPricesButton triggers the user-initiated price refresh (ADR-0014
-// Phase 1). Clicking is the egress consent: only the user's held symbols
-// go upstream. On success the page data reloads so valuations pick up the
+// Phase 1). Clicking is the egress consent: public symbols and calendar
+// ranges go upstream. On success the page data reloads so valuations pick up the
 // fresh observations; skipped symbols are surfaced, not hidden.
 function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
   const [busy, setBusy] = useState(false)
@@ -184,7 +184,9 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
     try {
       const r = await refreshPrices()
       const parts = [`${r.refreshed} price${r.refreshed === 1 ? '' : 's'} refreshed`]
-      if (r.skipped.length > 0) parts.push(`no source for ${r.skipped.join(', ')}`)
+      if (r.skipped.length > 0) parts.push(`no current quote for ${r.skipped.join(', ')}`)
+      if (r.historical > 0) parts.push(`${r.historical} historical prices added`)
+      if (r.history_incomplete) parts.push('Some days are missing. Refresh again to retry.')
       setNote(parts.join(' · '))
       onRefreshed()
     } catch (err) {
@@ -200,13 +202,13 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: () => void }) {
         type="button"
         onClick={() => void run()}
         disabled={busy}
-        title="Fetch current market prices for the assets you hold. Sends only the symbol list to the price provider."
+        title="Refresh current prices and fill gaps in crypto history. Coinbase receives USD pairs and date ranges. USDC is estimated locally at $1 for missing days."
         className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
       >
         <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />
         {busy ? 'Refreshing…' : 'Refresh prices'}
       </button>
-      {note && <span className="text-[11px] text-gray-500">{note}</span>}
+      {note && <span role="status" className="max-w-xs text-[11px] text-gray-500">{note}</span>}
       {error && <span className="text-[11px] text-red-600">{error}</span>}
     </div>
   )

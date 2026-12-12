@@ -855,6 +855,23 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
   })
 
+  it('reports current and historical prices separately after a partial refresh', async () => {
+    server.use(
+      http.get('*/dashboard/summary', () =>
+        HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
+      ),
+      http.post('*/prices/refresh', () =>
+        HttpResponse.json({ data: { refreshed: 2, historical: 15, history_incomplete: true, skipped: ['GRT'] } }),
+      ),
+    )
+    renderPage(<InsightsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
+    const note = await screen.findByText(/15 historical prices added/)
+    expect(note).toHaveTextContent('2 prices refreshed')
+    expect(note).toHaveTextContent('no current quote for GRT')
+    expect(note).toHaveTextContent('Refresh again to retry')
+  })
+
   it('shows the price tools when the headline is partial', async () => {
     server.use(
       http.get('*/dashboard/summary', () =>

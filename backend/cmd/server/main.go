@@ -83,7 +83,7 @@ func main() {
 			repository.NewAssetRepository(gormDB),
 			repository.NewPriceRepository(gormDB),
 			priceProviders...,
-		),
+		).WithCoinbaseHistory(service.MaxDashboardTrendMonths),
 		settingsRepo.ListAutoRefreshUserIDs,
 	)
 	runner.Register(jobs.Job{

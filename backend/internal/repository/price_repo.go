@@ -31,6 +31,7 @@ type PriceRepository interface {
 	// The same (asset, quote, as_of) may still come from multiple sources —
 	// those don't conflict.
 	Insert(ctx context.Context, p *model.Price) error
+	InsertMissing(ctx context.Context, rows []model.Price) (int64, error)
 }
 
 type priceRepo struct {
@@ -79,4 +80,9 @@ func (r *priceRepo) Insert(ctx context.Context, p *model.Price) error {
 			DoUpdates: clause.AssignmentColumns([]string{"price"}),
 		}).
 		Create(p).Error
+}
+
+func (r *priceRepo) InsertMissing(ctx context.Context, rows []model.Price) (int64, error) {
+	result := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).Create(&rows)
+	return result.RowsAffected, result.Error
 }

@@ -34,9 +34,11 @@ var (
 // held symbols no provider could quote — surfaced, not silent (#282 spirit):
 // those assets will keep reporting stale/unpriced in valuations.
 type RefreshResult struct {
-	Refreshed int       `json:"refreshed"`
-	Skipped   []string  `json:"skipped"`
-	AsOf      time.Time `json:"as_of"`
+	Refreshed         int       `json:"refreshed"`
+	Historical        int64     `json:"historical"`
+	HistoryIncomplete bool      `json:"history_incomplete"`
+	Skipped           []string  `json:"skipped"`
+	AsOf              time.Time `json:"as_of"`
 }
 
 // Service orchestrates providers: it derives the asset set from the user's
@@ -44,13 +46,14 @@ type RefreshResult struct {
 // the returned observations to the prices time series. It never reads or
 // writes positions/transactions beyond listing held assets.
 type Service struct {
-	users     repository.UserRepository
-	positions repository.PositionRepository
-	assets    repository.AssetRepository
-	prices    repository.PriceRepository
-	providers []Provider
-	now       func() time.Time
-	logf      func(format string, args ...any)
+	users         repository.UserRepository
+	positions     repository.PositionRepository
+	assets        repository.AssetRepository
+	prices        repository.PriceRepository
+	providers     []Provider
+	historyMonths int
+	now           func() time.Time
+	logf          func(format string, args ...any)
 }
 
 func NewService(
@@ -76,7 +79,7 @@ func (s *Service) SetClock(fn func() time.Time) { s.now = fn }
 
 // RefreshForUser fetches current prices for every asset the user holds
 // (positions ≠ 0), quoted in the user's primary currency, and appends the
-// observations to `prices`. The egress is the symbol list only, and only
+// observations to `prices`. The egress is public symbols and calendar windows, and only
 // for this user's holdings — never another tenant's (the position read is
 // user-scoped). Held assets no provider can quote are returned in Skipped.
 func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshResult, error) {
@@ -170,6 +173,11 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 		result.Skipped = append(result.Skipped, strings.ToUpper(a.Symbol))
 	}
 	sort.Strings(result.Skipped)
+	if s.historyMonths > 0 && quote.Kind == model.AssetKindFiat && quote.Symbol == "USD" {
+		if err := s.backfillUSD(ctx, userID, assetByID, quote.ID, result); err != nil {
+			return nil, fmt.Errorf("prices: historical USD: %w", err)
+		}
+	}
 	return result, nil
 }
 
