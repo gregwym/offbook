@@ -76,6 +76,18 @@ func (s *UserSettingsService) Get(ctx context.Context, userID int64) (*UserSetti
 	return view(row), nil
 }
 
+// Peek reads the saved settings or their in-memory defaults without creating a row.
+func (s *UserSettingsService) Peek(ctx context.Context, userID int64) (*UserSettingsView, error) {
+	row, err := s.repo.Get(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		row, err = &model.UserSettings{UserID: userID, PreferredProvider: "claude"}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return view(row), nil
+}
+
 // Update applies the sparse patch and returns the redacted view.
 func (s *UserSettingsService) Update(ctx context.Context, userID int64, in UpdateUserSettingsInput) (*UserSettingsView, error) {
 	row, err := s.fetchOrDefault(ctx, userID)
