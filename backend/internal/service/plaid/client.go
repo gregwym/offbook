@@ -118,6 +118,7 @@ type PlaidInvestmentTransaction struct {
 	IsoCurrencyCode     string
 	MissingAmount       bool
 	MissingQuantity     bool
+	MissingFees         bool
 	source              *sourceCapture
 }
 
@@ -765,12 +766,17 @@ func readInvestmentAmounts(raw json.RawMessage, row *PlaidInvestmentTransaction)
 	var known struct {
 		Amount   *decimal.Decimal `json:"amount"`
 		Quantity *decimal.Decimal `json:"quantity"`
+		Fees     *decimal.Decimal `json:"fees"`
 	}
 	if err := json.Unmarshal(raw, &known); err != nil {
 		return err
 	}
 	row.MissingAmount = known.Amount == nil
 	row.MissingQuantity = known.Quantity == nil
+	row.MissingFees = known.Fees == nil
+	if known.Fees != nil {
+		row.Fees = *known.Fees
+	}
 	if known.Amount != nil {
 		row.Amount = *known.Amount
 	}
@@ -872,9 +878,6 @@ func convertPlaidInvestmentTransaction(it plaid.InvestmentTransaction) PlaidInve
 	if c, ok := it.GetCancelTransactionIdOk(); ok && c != nil && *c != "" {
 		v := *c
 		out.CancelTransactionID = &v
-	}
-	if fees, ok := it.GetFeesOk(); ok && fees != nil {
-		out.Fees = decimal.NewFromFloat(*fees)
 	}
 	if iso, ok := it.GetIsoCurrencyCodeOk(); ok && iso != nil {
 		out.IsoCurrencyCode = *iso

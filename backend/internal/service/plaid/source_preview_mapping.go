@@ -66,7 +66,8 @@ func previewPlaidSource(ctx context.Context, tx *gorm.DB, source plaidsource.Rep
 		return nil, reason, nil
 	}
 	assetID := int64(0)
-	if isInvestmentTrade(row) {
+	securityTransfer := isInvestmentSecurityTransfer(row)
+	if isInvestmentTrade(row) || securityTransfer {
 		if source.Security == "" {
 			return nil, "unresolved_security", nil
 		}
@@ -75,13 +76,26 @@ func previewPlaidSource(ctx context.Context, tx *gorm.DB, source plaidsource.Rep
 			return nil, "invalid_source_security", nil
 		}
 		security := convertPlaidSecurity(inputSecurity)
-		var err error
-		assetID, err = previewSecurityAsset(ctx, tx, account, security)
-		if errors.Is(err, errInvestmentAssetConflict) || errors.Is(err, repository.ErrNotFound) {
-			return nil, "unresolved_security", nil
+		resolve := true
+		if securityTransfer {
+			var reason string
+			resolve, reason = investmentTransferAsset(row, security)
+			if reason != "" {
+				return nil, reason, nil
+			}
 		}
-		if err != nil {
-			return nil, "", err
+		if resolve {
+			var err error
+			assetID, err = previewSecurityAsset(ctx, tx, account, security)
+			if errors.Is(err, errInvestmentAssetConflict) || errors.Is(err, repository.ErrNotFound) {
+				return nil, "unresolved_security", nil
+			}
+			if err != nil {
+				return nil, "", err
+			}
+			if securityTransfer && (assetID == 0 || assetID == account.PrimaryQuoteAssetID) {
+				return nil, "unresolved_security", nil
+			}
 		}
 	}
 	plan, err := MapInvestmentTransaction(row, account.UserID, account.ID, account.PrimaryQuoteAssetID, assetID)
@@ -93,6 +107,8 @@ func previewPlaidSource(ctx context.Context, tx *gorm.DB, source plaidsource.Rep
 		return diffSourceEntries(ledger, cash, []*model.Transaction{plan.Security, plan.Cash}), "", nil
 	case ActionSingleCash:
 		return diffSourceEntries(ledger, cash, []*model.Transaction{plan.Cash}), "", nil
+	case ActionSingleSecurity:
+		return diffSourceEntries(ledger, cash, []*model.Transaction{plan.Security}), "", nil
 	default:
 		return nil, "no_ledger_effect", nil
 	}

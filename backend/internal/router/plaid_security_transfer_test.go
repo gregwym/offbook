@@ -1,0 +1,313 @@
+package router_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/gin-gonic/gin"
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/service/plaid"
+)
+
+func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := openTestDB(t)
+	check := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	hash, err := auth.HashPassword("fixture-transfer-pass")
+	check(err)
+	now := time.Now().UTC()
+	prefix := fmt.Sprintf("transfer-%d", now.UnixNano())
+	user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
+	check(db.Create(&user).Error)
+	symbols := []string{prefix + "-unit", prefix + "-coin"}
+	t.Cleanup(func() {
+		for _, row := range []any{&model.Session{}, &model.Transaction{}, &model.AccountBalanceObservation{}, &model.Position{}, &model.Account{}, &model.PlaidItem{}} {
+			check(db.Unscoped().Where("user_id = ?", user.ID).Delete(row).Error)
+		}
+		check(db.Unscoped().Delete(&user).Error)
+		assets := db.Model(&model.Asset{}).Select("id").Where("symbol IN ?", symbols)
+		check(db.Where("asset_id IN (?)", assets).Delete(&model.Price{}).Error)
+		check(db.Where("symbol IN ?", symbols).Delete(&model.Asset{}).Error)
+	})
+	day := func(ago int) string { return now.AddDate(0, 0, -ago).Format(time.DateOnly) }
+	itemID, portfolioID := prefix+"-item", prefix+"-portfolio"
+	unit := map[string]any{"security_id": "unit", "ticker_symbol": symbols[0], "type": "cryptocurrency",
+		"name": "Fictional unit", "is_cash_equivalent": true, "iso_currency_code": "USD"}
+	coin := map[string]any{"security_id": "coin", "ticker_symbol": symbols[1], "type": "cryptocurrency",
+		"name": "Fictional coin", "iso_currency_code": "USD"}
+	cash := map[string]any{"security_id": "cash", "ticker_symbol": "USD", "type": "cash", "name": "Dollar",
+		"is_cash_equivalent": true, "iso_currency_code": "USD"}
+	row := func(id, kind, subtype, security string, ago int, quantity, amount, fees any) map[string]any {
+		return map[string]any{"investment_transaction_id": prefix + "-" + id, "account_id": portfolioID,
+			"security_id": security, "type": kind, "subtype": subtype, "date": day(ago), "name": id,
+			"quantity": quantity, "amount": amount, "fees": fees, "price": 1, "iso_currency_code": "USD",
+			"fixture_exact": json.Number("0.123456789012345678")}
+	}
+	var rows any = []any{
+		row("debit", "transfer", "transfer", "unit", 60, -80, 104, 0),
+		row("credit", "transfer", "transfer", "unit", 31, 10, 0, 0),
+		row("buy", "buy", "buy", "coin", 21, 2, 20, 0),
+		row("fiat-transfer", "transfer", "transfer", "cash", 22, -7, 7, nil),
+		row("unknown-quantity", "transfer", "transfer", "unit", 25, nil, 100, 0),
+		row("unknown-fee", "transfer", "transfer", "unit", 25, -5, 5, nil),
+		row("charged-fee", "transfer", "transfer", "unit", 25, -5, 5, 1),
+		row("conflicting-sign", "transfer", "transfer", "unit", 25, -5, -5, 0),
+		row("unknown-security", "transfer", "transfer", "unlisted", 25, -5, 5, 0),
+	}
+	var securities any = []any{unit, coin, cash}
+	quantity := 50
+	var mu sync.Mutex
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		brokerage := map[string]any{"account_id": portfolioID, "name": "Fictional exchange", "type": "investment", "subtype": "brokerage",
+			"balances": map[string]any{"current": 999, "iso_currency_code": "USD"}}
+		item := map[string]any{"item_id": itemID, "products": []string{"investments"}, "consented_products": []string{"investments"}}
+		result := map[string]any{"request_id": "fixture-transfer", "item": item, "accounts": []any{brokerage}}
+		switch r.URL.Path {
+		case "/item/public_token/exchange":
+			result["item_id"], result["access_token"] = itemID, "fixture-access"
+		case "/accounts/get", "/item/get":
+		case "/investments/holdings/get":
+			result["securities"] = []any{unit, coin}
+			result["holdings"] = []any{
+				map[string]any{"security_id": "unit", "account_id": portfolioID, "quantity": quantity, "institution_price": 1.25, "iso_currency_code": "USD"},
+				map[string]any{"security_id": "coin", "account_id": portfolioID, "quantity": 2, "institution_price": 11, "iso_currency_code": "USD"},
+			}
+		case "/investments/transactions/get":
+			result["total_investment_transactions"], result["investment_transactions"], result["securities"] = 9, rows, securities
+		default:
+			t.Errorf("unexpected fixture route %s", r.URL.Path)
+			w.WriteHeader(404)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(result)
+	}))
+	t.Cleanup(upstream.Close)
+	handler := router.New(config.Config{SessionSecret: "fixture-transfer-session", PlaidClientID: "fixture", PlaidSecret: "fixture",
+		PlaidEnv: upstream.URL, PlaidTokenKey: make([]byte, 32)}, db)
+	var cookie *http.Cookie
+	request := func(method, path, body string, status int) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(method, "/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		rec := httptest.NewRecorder()
+		handler.ServeHTTP(rec, req)
+		if rec.Code != status {
+			t.Fatalf("%s %s: got %d, want %d: %s", method, path, rec.Code, status, rec.Body)
+		}
+		return rec
+	}
+	cookie = request("POST", "/auth/signin", fmt.Sprintf(`{"email":%q,"password":"fixture-transfer-pass"}`, user.Email), 200).Result().Cookies()[0]
+	request("POST", "/plaid/link/exchange", `{"public_token":"fixture-public"}`, 201)
+	syncPath := "/plaid/items/" + itemID + "/sync"
+	request("POST", syncPath, "", 204)
+	var account model.Account
+	check(db.First(&account, "user_id = ? AND plaid_account_id = ?", user.ID, portfolioID).Error)
+	var stable model.Asset
+	check(db.First(&stable, "symbol = ?", symbols[0]).Error)
+	const expectedCurrent = "50"
+	assertLedger := func(wantCurrent string, adjustmentCount int64) model.Transaction {
+		t.Helper()
+		readEntry := func(name string, assetID int64, kind, amount string) model.Transaction {
+			t.Helper()
+			var tx model.Transaction
+			check(db.First(&tx, "user_id = ? AND account_id = ? AND plaid_transaction_id = ?", user.ID, account.ID, prefix+"-"+name).Error)
+			if tx.AssetID != assetID || tx.Kind != kind || tx.Amount.String() != amount {
+				t.Fatalf("%s: got asset %d kind %s amount %s, want asset %d kind %s amount %s",
+					name, tx.AssetID, tx.Kind, tx.Amount, assetID, kind, amount)
+			}
+			return tx
+		}
+		debit := readEntry("debit", stable.ID, model.KindFlow, "-80")
+		readEntry("credit", stable.ID, model.KindFlow, "10")
+		readEntry("fiat-transfer", account.PrimaryQuoteAssetID, model.KindFlow, "-7")
+		readEntry("buy:cash", account.PrimaryQuoteAssetID, model.KindTradeLeg, "-20")
+		var count int64
+		entries := func() *gorm.DB {
+			return db.Model(&model.Transaction{}).Where("user_id = ? AND account_id = ?", user.ID, account.ID)
+		}
+		check(entries().Where("source = 'plaid'").Count(&count).Error)
+		if count != 5 {
+			t.Fatalf("expected exactly two security transfers, one fiat movement and two trade legs, got %d", count)
+		}
+		check(entries().Where("kind = ?", model.KindAdjustment).Count(&count).Error)
+		if count != adjustmentCount {
+			t.Fatalf("adjustments: got %d, want %d", count, adjustmentCount)
+		}
+		var opening model.Transaction
+		check(entries().First(&opening, "asset_id = ? AND kind = ?", stable.ID, model.KindOpeningBalance).Error)
+		if opening.Amount.String() != "120" || opening.TransactionDate.Format(time.DateOnly) != day(60) {
+			t.Fatalf("opening: %s on %s, want 120 on %s", opening.Amount, opening.TransactionDate, day(60))
+		}
+		var position model.Position
+		check(db.First(&position, "user_id = ? AND account_id = ? AND asset_id = ?", user.ID, account.ID, stable.ID).Error)
+		if position.Quantity.String() != wantCurrent {
+			t.Fatalf("ending quantity: %s, want %s", position.Quantity, wantCurrent)
+		}
+		check(db.Model(&model.AccountBalanceObservation{}).
+			Where("user_id = ? AND account_id = ? AND asset_id = ?", user.ID, account.ID, account.PrimaryQuoteAssetID).
+			Count(&count).Error)
+		if count != 0 {
+			t.Fatal("a partial portfolio snapshot invented a cash balance")
+		}
+		return debit
+	}
+	debit := assertLedger(expectedCurrent, 0)
+	parsed, err := time.Parse(time.DateOnly, day(61))
+	check(err)
+	check(db.Create(&model.Price{AssetID: stable.ID, QuoteAssetID: account.PrimaryQuoteAssetID,
+		Price: decimal.NewFromFloat(1.25), AsOf: parsed, Source: "manual"}).Error)
+	report := func() string {
+		return request("GET", "/dashboard/cash-flow?months=4", "", 200).Body.String()
+	}
+	beforeReport := report()
+	beforeHistory := request("GET", "/dashboard/net-worth?months=4", "", 200).Body.String()
+	if !strings.Contains(beforeReport, `"outflow":"100"`) || !strings.Contains(beforeReport, `"inflow":"12.5"`) {
+		t.Fatalf("cash flow did not value the unit's movements or counted the trade cash leg: %s", beforeReport)
+	}
+
+	sourcePath := fmt.Sprintf("/accounts/%d/plaid-sources", account.ID)
+	getSources := func() []plaidsource.Row {
+		t.Helper()
+		var out struct {
+			Data []plaidsource.Row `json:"data"`
+		}
+		check(json.Unmarshal(request("GET", sourcePath, "", 200).Body.Bytes(), &out))
+		if len(out.Data) != 9 {
+			t.Fatalf("expected nine retained sources, got %d", len(out.Data))
+		}
+		return out.Data
+	}
+	archive := getSources()
+	var archivedRows []json.RawMessage
+	archivedSecurities := make(map[string]json.RawMessage)
+	for _, source := range archive {
+		var out struct {
+			Data plaidsource.Detail `json:"data"`
+		}
+		check(json.Unmarshal(request("GET", fmt.Sprintf("%s/%d", sourcePath, source.ID), "", 200).Body.Bytes(), &out))
+		archivedRows = append(archivedRows, json.RawMessage(out.Data.Payload))
+		if out.Data.Security != "" {
+			archivedSecurities[out.Data.Security] = json.RawMessage(out.Data.Security)
+		}
+		if source.ProviderID == prefix+"-debit" && (len(out.Data.Entries) != 1 || !strings.Contains(out.Data.Payload, "0.123456789012345678")) {
+			t.Fatal("the original debit lost precision or its single linked ledger entry")
+		}
+		if source.BookedDate == day(25) && (source.Outcome != "skipped" || source.Reason == "") {
+			t.Fatal("ambiguous transfer did not retain its reason")
+		}
+	}
+
+	// Model the old entry in a disposable account. Normal sync preserves it;
+	// the read-only preview can identify it from the unchanged raw source.
+	const note = "fixture owner note"
+	check(db.Model(&debit).Updates(map[string]any{"asset_id": account.PrimaryQuoteAssetID, "amount": -104, "notes": note}).Error)
+	request("POST", syncPath, "", 204)
+	previewURL := fmt.Sprintf("%s/preview?from=%s&to=%s", sourcePath, day(60), day(60))
+	var preview struct {
+		Data plaid.SourcePreview `json:"data"`
+	}
+	check(json.Unmarshal(request("GET", previewURL, "", 200).Body.Bytes(), &preview))
+	if len(preview.Data.Changes) == 0 || preview.Data.Changes[0].Before == nil ||
+		preview.Data.Changes[0].Before.Amount.String() != "-104" ||
+		preview.Data.Changes[0].After.Amount.String() != "-80" || preview.Data.Changes[0].After.Symbol != symbols[0] {
+		t.Fatalf("the preview did not project the debit from its retained source: %+v", preview.Data)
+	}
+	check(db.First(&debit, debit.ID).Error)
+	if debit.AssetID != account.PrimaryQuoteAssetID || debit.Amount.String() != "-104" || debit.Notes == nil || *debit.Notes != note {
+		t.Fatal("sync or preview rewrote an existing ledger entry")
+	}
+	request("DELETE", fmt.Sprintf("/transactions/%d", debit.ID), "", 204)
+	request("POST", syncPath, "", 204)
+	check(db.Unscoped().First(&debit, debit.ID).Error)
+	if !debit.DeletedAt.Valid || debit.DeletedBy == nil || *debit.DeletedBy != model.DeletedByUser {
+		t.Fatal("a sync restored a user-deleted entry")
+	}
+
+	// Clear only the derived fixture rows. The real source archive remains
+	// intact, and the fixture SDK serves the archived JSON verbatim.
+	for _, derived := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}, &model.Position{}} {
+		check(db.Unscoped().Where("user_id = ? AND account_id = ?", user.ID, account.ID).Delete(derived).Error)
+	}
+	mu.Lock()
+	rows = archivedRows
+	var catalog []json.RawMessage
+	for _, raw := range archivedSecurities {
+		catalog = append(catalog, raw)
+	}
+	securities = catalog
+	mu.Unlock()
+	for range 2 {
+		request("POST", syncPath, "", 204)
+		assertLedger(expectedCurrent, 0)
+	}
+	if report() != beforeReport || request("GET", "/dashboard/net-worth?months=4", "", 200).Body.String() != beforeHistory {
+		t.Fatal("replaying the same provider source changed historical balances or cash flow")
+	}
+	replayed := getSources()
+	for i, source := range archive {
+		if replayed[i].ID != source.ID || replayed[i].PayloadDigest != source.PayloadDigest {
+			t.Fatal("rebuilding the fixture did not keep the same archived sources")
+		}
+	}
+
+	mu.Lock()
+	quantity = 45
+	mu.Unlock()
+	for range 2 {
+		request("POST", syncPath, "", 204)
+		assertLedger("45", 1)
+	}
+
+	// Delete account hides the old account, but its ledger and source IDs
+	// remain. Account discovery must not be mistaken for a clean replay.
+	itemRepo := repository.NewPlaidItemRepository(db)
+	connection, err := itemRepo.GetByPlaidItemID(t.Context(), user.ID, itemID)
+	check(err)
+	const cursor = "existing-bank-cursor"
+	check(db.Model(connection).Update("cursor", cursor).Error)
+	request("DELETE", fmt.Sprintf("/accounts/%d", account.ID), "", 204)
+	request("GET", sourcePath, "", 404)
+	syncAfterDelete := request("POST", syncPath, "", 502).Body.String()
+	if !strings.Contains(syncAfterDelete, "no local account for plaid_account_id") {
+		t.Fatalf("expected the disclosed account to stay deleted: %s", syncAfterDelete)
+	}
+	request("GET", sourcePath, "", 404)
+	var retained int64
+	check(db.Model(&plaidsource.Row{}).Where("user_id = ? AND account_id = ?", user.ID, account.ID).Count(&retained).Error)
+	if retained != 9 {
+		t.Fatalf("account deletion removed the retained evidence: %d", retained)
+	}
+	connection, err = itemRepo.GetByPlaidItemID(t.Context(), user.ID, itemID)
+	check(err)
+	if connection.Cursor == nil || *connection.Cursor != cursor {
+		t.Fatal("account deletion reset the connection's bank cursor")
+	}
+	check(db.Model(&model.Account{}).Where("user_id = ? AND plaid_account_id = ?", user.ID, portfolioID).Count(&retained).Error)
+	if retained != 0 {
+		t.Fatal("the next sync recreated the deleted account")
+	}
+}

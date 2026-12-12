@@ -12,7 +12,8 @@ import (
 // transaction row. The service applies it inside its DB transaction:
 //
 //   - ActionPair → writes both legs via CreateTradePair.
-//   - ActionSingleCash → writes only CashLeg.
+//   - ActionSingleCash → writes only Cash.
+//   - ActionSingleSecurity → writes only Security.
 //   - ActionCancel → soft-deletes a previously-ingested row keyed by
 //     CancelPlaidTransactionID (and its partner, if paired).
 //   - ActionIgnore → no-op (fee-on-cash with zero amount, unknown
@@ -24,6 +25,7 @@ const (
 	ActionPair
 	ActionSingleCash
 	ActionCancel
+	ActionSingleSecurity
 )
 
 // InvestmentPlan is the structured output of MapInvestmentTransaction.
@@ -32,9 +34,8 @@ const (
 type InvestmentPlan struct {
 	Action InvestmentAction
 
-	// Populated for ActionPair and ActionSingleCash. Security and Cash
-	// share TransactionDate, Source, PlaidTransactionID, ExternalID.
-	Security *model.Transaction // nil when ActionSingleCash
+	// A trade has both entries. A standalone movement has one.
+	Security *model.Transaction
 	Cash     *model.Transaction
 
 	// Populated for ActionCancel — the Plaid id of the row being
@@ -44,6 +45,29 @@ type InvestmentPlan struct {
 
 func isInvestmentTrade(row PlaidInvestmentTransaction) bool {
 	return strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
+}
+
+func isInvestmentSecurityTransfer(row PlaidInvestmentTransaction) bool {
+	return strings.EqualFold(row.Type, "transfer") &&
+		strings.EqualFold(row.Subtype, "transfer") && row.PlaidSecurityID != nil
+}
+
+// A security transfer changes the holding itself. The reported amount
+// can be a valuation in the account currency, with no separate cash movement.
+func investmentTransferAsset(row PlaidInvestmentTransaction, security PlaidSecurity) (bool, string) {
+	switch SecurityKind(security.Type, security.IsCashEquivalent) {
+	case model.AssetKindFiat:
+		return false, ""
+	case model.AssetKindOther:
+		return false, "unresolved_security"
+	}
+	if row.MissingQuantity || row.Quantity.IsZero() {
+		return false, "missing_transfer_quantity"
+	}
+	if row.MissingFees || !row.Fees.IsZero() || !row.Amount.IsZero() && row.Amount.Sign() == row.Quantity.Sign() {
+		return false, "unverified_security_transfer"
+	}
+	return true, ""
 }
 
 func investmentImportSkip(row PlaidInvestmentTransaction, currency string) string {
@@ -145,13 +169,12 @@ func MapInvestmentTransaction(
 		return InvestmentPlan{Action: ActionPair, Security: sec, Cash: cash}, nil
 
 	case "cash", "fee", "transfer":
-		// Single cash leg — dividends, interest, account fees, cash
-		// transfers in/out. The plaid_transaction_id stays canonical so
-		// future modifies/cancels still address this row.
-		cash := &model.Transaction{
+		// Standalone movements retain the provider identity for cancellations.
+		entry := &model.Transaction{
 			UserID:             userID,
 			AccountID:          accountID,
 			AssetID:            cashAssetID,
+			Kind:               model.KindFlow,
 			Amount:             cashAmount,
 			Description:        descPtr,
 			TransactionDate:    txDate,
@@ -159,7 +182,12 @@ func MapInvestmentTransaction(
 			ExternalID:         strPtr(externalID),
 			PlaidTransactionID: strPtr(plaidID),
 		}
-		return InvestmentPlan{Action: ActionSingleCash, Cash: cash}, nil
+		if isInvestmentSecurityTransfer(pit) && securityAssetID != 0 && securityAssetID != cashAssetID {
+			entry.AssetID = securityAssetID
+			entry.Amount = pit.Quantity
+			return InvestmentPlan{Action: ActionSingleSecurity, Security: entry}, nil
+		}
+		return InvestmentPlan{Action: ActionSingleCash, Cash: entry}, nil
 
 	default:
 		// Unknown type — skip rather than error so a future Plaid type
