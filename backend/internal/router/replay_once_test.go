@@ -128,15 +128,16 @@ func TestReplayOnce(t *testing.T) {
 	pins = append(pins, causes...)
 	raw, err := json.Marshal(pins)
 	check(err)
-	snapshot := func() string {
+	snapshotOf := func(conn *gorm.DB) string {
 		var out string
 		for _, table := range []string{"transactions", "positions", "account_balance_observations", "plaid_source_rows"} {
 			var result string
-			check(db.Raw("SELECT jsonb_agg(to_jsonb(t) ORDER BY id)::text FROM "+table+" t WHERE user_id=?", user.ID).Scan(&result).Error)
+			check(conn.Raw("SELECT jsonb_agg(to_jsonb(t) ORDER BY id)::text FROM "+table+" t WHERE user_id=?", user.ID).Scan(&result).Error)
 			out += result
 		}
 		return out
 	}
+	snapshot := func() string { return snapshotOf(db) }
 	cfg := config.Config{SessionSecret: "fixture-transfer-session"}
 	engine := router.New(cfg, db)
 	approved := router.NewWithReplayScope(cfg, db, fmt.Sprintf("%x", sha256.Sum256(raw)))
@@ -208,8 +209,61 @@ func TestReplayOnce(t *testing.T) {
 			t.Fatal("changed evidence was overwritten")
 		}
 		change(edit.good)
-
 	}
+	// A normal sync can append an identical cash report without updating a
+	// position. Confirm that apply is waiting for that sync before it commits.
+	syncTx := db.Begin()
+	check(syncTx.Error)
+	var done chan struct{}
+	defer func() {
+		syncTx.Rollback()
+		if done != nil {
+			<-done
+		}
+	}()
+	check(syncTx.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, user.ID).Error)
+	req := httptest.NewRequest("POST", "/api/v1"+path, strings.NewReader(string(body)))
+	req.Header.Set("Content-Type", "application/json")
+	req.AddCookie(cookie)
+	response := httptest.NewRecorder()
+	done = make(chan struct{})
+	go func() {
+		defer close(done)
+		engine.ServeHTTP(response, req)
+	}()
+
+	deadline := time.After(20 * time.Second)
+	for {
+		var waiting bool
+		check(syncTx.Raw(`SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory' AND NOT granted AND pg_backend_pid() = ANY(pg_blocking_pids(pid)))`).Scan(&waiting).Error)
+		if waiting {
+			break
+		}
+		select {
+		case <-done:
+			t.Fatalf("apply did not wait for sync: %d", response.Code)
+		case <-deadline:
+			t.Fatal("apply did not reach the sync lock")
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	extra := model.AccountBalanceObservation{UserID: user.ID, AccountID: account.ID, AssetID: opening.AssetID, ObservedQuantity: opening.Amount, AsOf: now.Add(time.Second), Source: "plaid"}
+	check(syncTx.Create(&extra).Error)
+	expected := snapshotOf(syncTx)
+	check(syncTx.Commit().Error)
+	<-done
+	if response.Code != http.StatusConflict || snapshot() != expected {
+		t.Fatalf("stale apply after sync: status %d, expected 409 and only the new report", response.Code)
+	}
+	// Resume with a fresh preview that includes both reports.
+	out.Data = plaid.ReplayReport{}
+	check(json.Unmarshal(post(path, preview, 200), &out))
+	if len(out.Data.CashReports) != 2 {
+		t.Fatal("new cash report missing from preview")
+	}
+	body, err = json.Marshal(plaid.ReplayRequest{Action: "apply", Revision: out.Data.Revision})
+	check(err)
+	before = expected
 	const fail = "test:reject_replay_position"
 	check(db.Callback().Update().Before("gorm:update").Register(fail, func(tx *gorm.DB) {
 		if tx.Statement.Table == "positions" {
@@ -264,6 +318,11 @@ func TestReplayOnce(t *testing.T) {
 	check(db.First(&obs, *opening.CausedByObservationID).Error)
 	if obs.AssetID != usd.ID || !obs.AsOf.Equal(now) || obs.ObservedQuantity.String() != "0.001" {
 		t.Fatal("lost original cash report")
+	}
+	var moved model.AccountBalanceObservation
+	check(db.First(&moved, extra.ID).Error)
+	if moved.AssetID != usd.ID || !moved.AsOf.Equal(extra.AsOf) || !moved.ObservedQuantity.Equal(extra.ObservedQuantity) {
+		t.Fatal("new cash report lost or left on the alias")
 	}
 	var other model.Position
 	check(db.Where("account_id=?", card.ID).First(&other).Error)

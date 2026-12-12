@@ -63,6 +63,12 @@ func digest(v any) (string, error) {
 func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in ReplayRequest) (ReplayReport, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	preview := in.Action == "preview"
+	// An apply may wait for a sync. Its first evidence query must see the
+	// commit that released the lock, not the snapshot from the lock request.
+	isolation := sql.LevelReadCommitted
+	if preview {
+		isolation = sql.LevelRepeatableRead
+	}
 	p := repair{user: user, account: account, ids: map[string]int64{}}
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if !preview {
@@ -83,7 +89,7 @@ func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in 
 			return ErrReplayChanged
 		}
 		return p.write(tx)
-	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: preview})
+	}, &sql.TxOptions{Isolation: isolation, ReadOnly: preview})
 	if err != nil {
 		return ReplayReport{}, err
 	}
