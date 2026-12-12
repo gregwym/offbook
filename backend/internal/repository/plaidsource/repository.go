@@ -15,24 +15,27 @@ import (
 
 const piiEntity = "plaid_source_row"
 
+const DuplicateAdded = "duplicate_added"
+
 type Row struct {
-	ID                int64     `json:"id"`
-	UserID            int64     `json:"-"`
-	PlaidItemID       int64     `json:"-"`
-	AccountID         *int64    `json:"-"`
-	ProviderAccountID string    `json:"-"`
-	ProviderID        string    `json:"provider_id"`
-	Product           string    `json:"product"`
-	Event             string    `json:"event"`
-	BookedDate        string    `json:"booked_date"`
-	PayloadDigest     string    `json:"-"`
-	FirstRequestID    string    `json:"request_id"`
-	FirstSeenAt       time.Time `json:"first_seen_at"`
-	LastSeenAt        time.Time `json:"last_seen_at"`
-	Outcome           string    `json:"outcome"`
-	Reason            string    `json:"reason,omitempty"`
-	TransactionID     *int64    `json:"transaction_id,omitempty"`
-	CashTransactionID *int64    `json:"cash_transaction_id,omitempty"`
+	ID                int64      `json:"id"`
+	UserID            int64      `json:"-"`
+	PlaidItemID       int64      `json:"-"`
+	AccountID         *int64     `json:"-"`
+	ProviderAccountID string     `json:"-"`
+	ProviderID        string     `json:"provider_id"`
+	Product           string     `json:"product"`
+	Event             string     `json:"event"`
+	BookedDate        string     `json:"booked_date"`
+	PayloadDigest     string     `json:"-"`
+	FirstRequestID    string     `json:"request_id"`
+	FirstSeenAt       time.Time  `json:"first_seen_at"`
+	LastSeenAt        time.Time  `json:"last_seen_at"`
+	ReplaySeenAt      *time.Time `json:"-"`
+	Outcome           string     `json:"outcome"`
+	Reason            string     `json:"reason,omitempty"`
+	TransactionID     *int64     `json:"transaction_id,omitempty"`
+	CashTransactionID *int64     `json:"cash_transaction_id,omitempty"`
 }
 
 func (Row) TableName() string { return "plaid_source_rows" }
@@ -69,6 +72,11 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 		{Name: "plaid_item_id"}, {Name: "product"}, {Name: "provider_account_id"},
 		{Name: "provider_id"}, {Name: "payload_digest"},
 	}
+	// Synchronization can see a previously added payload again without
+	// applying it. Keep that sighting from reordering accepted revisions.
+	if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {
+		row.ReplaySeenAt = &row.LastSeenAt
+	}
 	insert := db.Clauses(clause.OnConflict{Columns: key, DoNothing: true}).Create(&row)
 	if insert.Error != nil {
 		return insert.Error
@@ -77,18 +85,23 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 		if row.Reason == "cursor_already_advanced" {
 			return nil
 		}
+		updates := map[string]any{
+			"last_seen_at":        row.LastSeenAt,
+			"account_id":          gorm.Expr("COALESCE(?, account_id)", row.AccountID),
+			"booked_date":         gorm.Expr("COALESCE(NULLIF(?, ''), booked_date)", row.BookedDate),
+			"transaction_id":      gorm.Expr("COALESCE(?, transaction_id)", row.TransactionID),
+			"cash_transaction_id": gorm.Expr("COALESCE(?, cash_transaction_id)", row.CashTransactionID),
+		}
+		if row.Reason != DuplicateAdded {
+			updates["event"] = row.Event
+			updates["outcome"] = row.Outcome
+			updates["reason"] = row.Reason
+			updates["replay_seen_at"] = row.ReplaySeenAt
+		}
 		return db.Model(&Row{}).
 			Where("user_id = ? AND plaid_item_id = ? AND product = ? AND provider_account_id = ? AND provider_id = ? AND payload_digest = ? AND last_seen_at <= ?",
 				row.UserID, row.PlaidItemID, row.Product, row.ProviderAccountID, row.ProviderID, row.PayloadDigest, row.LastSeenAt).
-			Updates(map[string]any{
-				"last_seen_at":        row.LastSeenAt,
-				"account_id":          gorm.Expr("COALESCE(?, account_id)", row.AccountID),
-				"booked_date":         gorm.Expr("COALESCE(NULLIF(?, ''), booked_date)", row.BookedDate),
-				"outcome":             row.Outcome,
-				"reason":              row.Reason,
-				"transaction_id":      gorm.Expr("COALESCE(?, transaction_id)", row.TransactionID),
-				"cash_transaction_id": gorm.Expr("COALESCE(?, cash_transaction_id)", row.CashTransactionID),
-			}).Error
+			Updates(updates).Error
 	}
 	if err := r.pii.Set(ctx, piiEntity, row.ID, "payload", payload); err != nil {
 		return err
@@ -102,7 +115,7 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 // LinkRetry updates the exact failed revision without changing when Plaid sent it.
 func (r *Repository) LinkRetry(ctx context.Context, source Row, accountID int64, ledgerID string) error {
 	return r.db.WithContext(ctx).Exec(`UPDATE plaid_source_rows AS s
-		SET account_id = t.account_id, transaction_id = t.id, outcome = 'booked', reason = 'retried'
+		SET account_id = t.account_id, transaction_id = t.id, outcome = 'booked', reason = 'retried', replay_seen_at = NOW()
 		FROM transactions AS t
 		WHERE s.user_id = ? AND s.plaid_item_id = ? AND s.product = 'bank'
 		  AND s.provider_account_id = ? AND s.provider_id = ? AND s.payload_digest = ? AND s.outcome = 'failed'

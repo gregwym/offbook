@@ -342,22 +342,12 @@ func applyInvestmentHistory(
 			row.source.outcome("skipped", "date_outside_history")
 			continue
 		}
-		if row.MissingAmount {
+		if reason := investmentImportSkip(row, account.Currency); reason != "" {
 			result.Skipped++
-			row.source.outcome("skipped", "missing_amount")
+			row.source.outcome("skipped", reason)
 			continue
 		}
-		if row.IsoCurrencyCode == "" || !strings.EqualFold(row.IsoCurrencyCode, account.Currency) {
-			result.Skipped++
-			row.source.outcome("skipped", "currency_not_account_quote")
-			continue
-		}
-		isTrade := strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
-		if isTrade && (row.MissingQuantity || row.Quantity.IsZero()) {
-			result.Skipped++
-			row.source.outcome("skipped", "missing_trade_quantity")
-			continue
-		}
+		isTrade := isInvestmentTrade(row)
 		var assetID int64
 		if isTrade && row.PlaidSecurityID != nil {
 			id := *row.PlaidSecurityID

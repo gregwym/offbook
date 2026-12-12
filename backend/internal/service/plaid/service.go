@@ -19,6 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
@@ -1209,7 +1210,11 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						return err
 					}
 					result.Inserted += n
-					pt.source.outcome("booked", "")
+					if n == 0 {
+						pt.source.outcome("ignored", plaidsource.DuplicateAdded)
+					} else {
+						pt.source.outcome("booked", "")
+					}
 					diagnostic.imported(pt, n)
 					return nil
 				})
