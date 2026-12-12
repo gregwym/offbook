@@ -88,7 +88,7 @@ func persistSourceCaptures(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 		return nil
 	}
 	ids, accounts := make([]string, 0, len(sources)*2), make([]int64, 0, len(sources))
-	adopted := make(map[sourceLedgerKey]string)
+	adopted := make(map[string][]*sourceCapture)
 	for _, source := range sources {
 		if source.row.AccountID == nil || source.ledgerID == "" {
 			continue
@@ -100,7 +100,7 @@ func persistSourceCaptures(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 			ids = append(ids, source.ledgerID+":cash")
 		}
 		if source.replaces != "" {
-			adopted[sourceLedgerKey{accountID, source.replaces}] = source.ledgerID
+			adopted[source.replaces] = append(adopted[source.replaces], source)
 		}
 	}
 	slices.Sort(ids)
@@ -128,11 +128,29 @@ func persistSourceCaptures(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 	for _, source := range sources {
 		row := source.row
 		row.PlaidItemID, row.UserID = item.ID, item.UserID
-		if row.AccountID != nil {
-			key := sourceLedgerKey{*row.AccountID, source.ledgerID}
-			if posted, ok := adopted[key]; ok {
-				key.plaidID = posted
+		ledgerID := source.ledgerID
+		// A removal for an adopted pending ID is evidence of the transition.
+		// The live entry now uses the posted ID and must stay in the ledger.
+		var posted *sourceCapture
+		for _, candidate := range adopted[ledgerID] {
+			if (row.ProviderAccountID != "" && row.ProviderAccountID != candidate.row.ProviderAccountID) ||
+				(row.AccountID != nil && *row.AccountID != *candidate.row.AccountID) {
+				continue
 			}
+			if posted != nil {
+				posted = nil
+				break
+			}
+			posted = candidate
+		}
+		if posted != nil {
+			row.AccountID, ledgerID = posted.row.AccountID, posted.ledgerID
+			if row.Event == "removed" && row.Reason == "no_live_ledger_entry" {
+				row.Reason = "replaced_pending"
+			}
+		}
+		if row.AccountID != nil {
+			key := sourceLedgerKey{*row.AccountID, ledgerID}
 			if ledgerRow, ok := ledger[key]; ok {
 				row.TransactionID = &ledgerRow.ID
 				if row.BookedDate == "" {

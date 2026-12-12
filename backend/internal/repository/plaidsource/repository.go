@@ -99,6 +99,18 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 	return nil
 }
 
+// LinkRetry updates the exact failed revision without changing when Plaid sent it.
+func (r *Repository) LinkRetry(ctx context.Context, source Row, accountID int64, ledgerID string) error {
+	return r.db.WithContext(ctx).Exec(`UPDATE plaid_source_rows AS s
+		SET account_id = t.account_id, transaction_id = t.id, outcome = 'booked', reason = 'retried'
+		FROM transactions AS t
+		WHERE s.user_id = ? AND s.plaid_item_id = ? AND s.product = 'bank'
+		  AND s.provider_account_id = ? AND s.provider_id = ? AND s.payload_digest = ? AND s.outcome = 'failed'
+		  AND t.user_id = s.user_id AND t.account_id = ? AND t.plaid_transaction_id = ?
+		  AND t.source = 'plaid' AND t.deleted_at IS NULL`,
+		source.UserID, source.PlaidItemID, source.ProviderAccountID, source.ProviderID, source.PayloadDigest, accountID, ledgerID).Error
+}
+
 type Filter struct {
 	TransactionID int64
 	From          string

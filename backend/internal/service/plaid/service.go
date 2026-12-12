@@ -1003,9 +1003,18 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// cursor advance and DLQ rows commit atomically.
 		recordDLQ := func(pt PlaidTransaction, code string, cause error) error {
 			pt.source.outcome("failed", code)
-			raw, mErr := json.Marshal(pt)
-			if mErr != nil {
-				raw = json.RawMessage(`{}`)
+			payload := syncErrorPayload{PlaidTransaction: pt}
+			if pt.source != nil {
+				digest, err := providerPayloadDigest(pt.source.payload, nil)
+				if err != nil {
+					return err
+				}
+				payload.SourceProviderID = pt.source.row.ProviderID
+				payload.SourceDigest = digest
+			}
+			raw, err := json.Marshal(payload)
+			if err != nil {
+				return err
 			}
 			var ptxIDPtr *string
 			if pt.PlaidTransactionID != "" {
@@ -1302,6 +1311,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			removal.source.outcome("removed", "")
 			if matching.ID == 0 {
 				removal.source.outcome("removed", "no_live_ledger_entry")
+				if removal.source != nil {
+					removal.source.ledgerID = ptxID
+				}
 				result.Removed++
 				continue
 			}
