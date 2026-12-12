@@ -62,7 +62,7 @@ func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in 
 			}
 		}
 		undo := in.Action == "restore"
-		if err := p.build(tx, undo, !preview); err != nil {
+		if err := p.build(tx, undo, !preview, s.replayScope); err != nil {
 			return err
 		}
 		if preview {
@@ -78,7 +78,7 @@ func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in 
 		// before-image must match the preview, including the position quantities.
 		check := replayPlan{user: user, account: account}
 		check.Batch = p.Batch
-		if err := check.build(tx, !undo, false); err != nil {
+		if err := check.build(tx, !undo, false, s.replayScope); err != nil {
 			return err
 		}
 		if check.Revision != in.Revision {
@@ -89,7 +89,7 @@ func (s *SourceService) ReplayOnce(ctx context.Context, user, account int64, in 
 	return p.ReplayReport, err
 }
 
-func (p *replayPlan) build(tx *gorm.DB, undo, lock bool) error {
+func (p *replayPlan) build(tx *gorm.DB, undo, lock bool, approved string) error {
 	ctx := tx.Statement.Context
 	a, err := repository.NewAccountRepository(tx).GetByID(ctx, p.user, p.account)
 	if err != nil {
@@ -152,6 +152,16 @@ func (p *replayPlan) build(tx *gorm.DB, undo, lock bool) error {
 	}
 	if err := p.offsets(ledger, observations, undo, recon); err != nil {
 		return err
+	}
+	// A fresh preview proves the data is current, not that these rows were
+	// approved. Pin the owner, local and provider accounts, and exact write set.
+	slices.Sort(p.Transfers)
+	scope, err := json.Marshal([]any{p.user, p.account, *a.PlaidAccountID, p.Opening, p.Transfers, p.Adjustments})
+	if err != nil {
+		return err
+	}
+	if fmt.Sprintf("%x", sha256.Sum256(scope)) != approved {
+		return ErrReplayChanged
 	}
 	var linked int64
 	ids := append(slices.Clone(p.Transfers), p.Adjustments...)
