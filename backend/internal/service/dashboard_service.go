@@ -23,6 +23,9 @@ const (
 	PeriodYTD          = "ytd"
 )
 
+// MaxDashboardTrendMonths is the largest month window offered by the dashboard.
+const MaxDashboardTrendMonths = 36
+
 // ErrInvalidPeriod is returned when the request asks for a period we don't
 // implement. New periods belong in resolvePeriod, not in handler switch
 // statements.

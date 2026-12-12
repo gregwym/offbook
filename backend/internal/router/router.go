@@ -152,8 +152,9 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	// this just upgrades it with the invite acceptor.
 	authSvc.WithInviteAcceptor(householdSvc)
 
+	householdInsightsRepo := repository.NewHouseholdAggregatorRepository(gormDB)
 	aggregator := household.NewAggregator(
-		repository.NewHouseholdAggregatorRepository(gormDB),
+		householdInsightsRepo,
 		householdRepo,
 		valuationSvc,
 	)
@@ -209,6 +210,10 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugTransactions(t, transactionSvc)
 			registerDebugReconciliation(t, reconciliationSvc)
 			registerDebugPrices(t, accountSvc, positionRepo, priceRepo, transactionSvc)
+			registerDebugPlans(t, budgetSvc, savingsGoalSvc)
+			registerDebugCategories(t, categorySvc, ruleSvc, verdictSvc)
+			registerDebugDashboard(t, dashboardSvc)
+			registerDebugBalanceAt(t, accountSvc, householdInsightsRepo, transactionSvc, valuationSvc)
 		},
 	})
 	if err != nil {
