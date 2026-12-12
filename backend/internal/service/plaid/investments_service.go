@@ -164,6 +164,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	}
 	accountIDCache := map[string]accountRef{}
 	assetBySecurity := make(map[investmentSecurityKey]int64, len(snapshot.Holdings))
+	cashAliases := make(map[string]int64)
 	var assetConflict bool
 
 	for id := range missing {
@@ -214,9 +215,11 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		if assetID == 0 {
 			assetID, err = resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
 		} else if assetID != ref.AssetID {
-			// Preserve the report without opening cash twice or treating
-			// the missing quote position as a confirmed zero.
+			// Count cash once in the portfolio, but keep the observation
+			// on the old balance without opening a second one.
 			if !conflicting && !h.MissingQuantity {
+				assetBySecurity[securityKey] = ref.AssetID
+				cashAliases[h.PlaidAccountID] = assetID
 				if err := obsRepo.Insert(ctx, &model.AccountBalanceObservation{
 					UserID: userID, AccountID: ref.ID, AssetID: assetID,
 					ObservedQuantity: h.Quantity, AsOf: asOf, Source: "plaid",
@@ -262,6 +265,12 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	for key, conflicting := range repeated {
 		if conflicting {
 			delete(complete, key.accountID)
+		}
+	}
+	// Neither cash identity is absent. Other securities still reconcile.
+	for id, alias := range cashAliases {
+		if portfolio, ok := complete[id]; ok {
+			portfolio.held[alias] = true
 		}
 	}
 	type quoteKey struct {

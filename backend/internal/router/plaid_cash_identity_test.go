@@ -115,6 +115,7 @@ func TestPlaidCashIdentity(t *testing.T) {
 			check(db.First(&account, "user_id = ? AND plaid_account_id = ?", user.ID, accountID).Error)
 			cashID := account.PrimaryQuoteAssetID
 			wantOpening := "25.0045"
+			var soldID int64
 			if legacy {
 				old, err := repository.NewAssetRepository(db).EnsureBySymbolKind(t.Context(), "CUR:USD", model.AssetKindFiat, "Cash")
 				check(err)
@@ -123,10 +124,28 @@ func TestPlaidCashIdentity(t *testing.T) {
 				check(db.Create(&obs).Error)
 				check(db.Create(&model.Transaction{UserID: user.ID, AccountID: account.ID, AssetID: cashID, Amount: obs.ObservedQuantity, Kind: model.KindOpeningBalance, TransactionDate: obs.AsOf, Source: "system", CausedByObservationID: &obs.ID}).Error)
 				check(db.Create(&model.Position{UserID: user.ID, AccountID: account.ID, AssetID: cashID, Quantity: obs.ObservedQuantity}).Error)
+
+				// A stale position after a sale still needs the complete snapshot.
+				sold, err := repository.NewAssetRepository(db).EnsureBySymbolKind(t.Context(), "SOLD", model.AssetKindEquity, "Sold")
+				check(err)
+				soldID = sold.ID
+				for _, amount := range []int64{4, -4} {
+					id := fmt.Sprintf("%s-stock-%d", prefix, amount)
+					check(db.Create(&model.Transaction{UserID: user.ID, AccountID: account.ID, AssetID: soldID,
+						Amount: decimal.NewFromInt(amount), Kind: model.KindTradeLeg, TransactionDate: recent, Source: "plaid", PlaidTransactionID: &id}).Error)
+				}
+				check(db.Create(&model.Position{UserID: user.ID, AccountID: account.ID, AssetID: soldID, Quantity: decimal.NewFromInt(4)}).Error)
 			}
 			for pass := 1; pass <= 3; pass++ {
 				phase.Store(int32(pass))
 				sync()
+				if legacy {
+					var sold model.Position
+					check(db.First(&sold, "account_id = ? AND asset_id = ?", account.ID, soldID).Error)
+					if !sold.Quantity.IsZero() {
+						t.Errorf("sync %d: sold position still has %s shares", pass, sold.Quantity)
+					}
+				}
 				var coin model.Asset
 				check(db.First(&coin, "symbol = ? AND kind = ?", "USDC", model.AssetKindCrypto).Error)
 				var listed struct{ Data []model.Transaction }
