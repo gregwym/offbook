@@ -129,6 +129,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	var mu sync.Mutex
 	var pages []pageRequest
+	var providerRequests int
 	phase := "not ready"
 	setPhase := func(p string) {
 		mu.Lock()
@@ -144,6 +145,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
+		providerRequests++
 		w.Header().Set("Content-Type", "application/json")
 		item := map[string]any{"item_id": itemID, "products": []string{"transactions", "investments"}, "consented_products": []string{"transactions", "investments"}}
 		res := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{portfolio, bank}}
@@ -566,6 +568,94 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	check(db.Unscoped().Where("plaid_item_id = ? AND provider_id = ? AND account_id IS NULL", item.ID, unknownAccount["investment_transaction_id"]).
 		Take(&plaidsource.Row{}).Error)
+	// Seed saved provider evidence without importing it, as after a fix to
+	// a mapper that used to drop this row. A GET must leave every row intact.
+	rawRepo := plaidsource.New(db)
+	savePreviewInput := func(a model.Account, product, date string, received time.Time, raw map[string]any, matched *int64, security string) {
+		t.Helper()
+		id, _ := raw["transaction_id"].(string)
+		if product == "investment" {
+			id, _ = raw["investment_transaction_id"].(string)
+		}
+		body, err := json.Marshal(raw)
+		check(err)
+		check(rawRepo.Save(context.Background(), plaidsource.Row{
+			UserID: user.ID, PlaidItemID: item.ID, AccountID: &a.ID, ProviderAccountID: *a.PlaidAccountID,
+			ProviderID: id, Product: product, Event: map[string]string{"bank": "modified", "investment": "investment"}[product],
+			BookedDate: date, PayloadDigest: fmt.Sprintf("fixture-%s-%d", id, received.UnixNano()),
+			FirstRequestID: "fixture-preview", FirstSeenAt: received, LastSeenAt: received,
+			Outcome: "skipped", Reason: "mapping_failed", TransactionID: matched,
+		}, string(body), security))
+	}
+	cardPayload := map[string]any{"account_id": bankID, "transaction_id": prefix + "-card purchase", "date": day(4),
+		"name": "corrected card purchase", "amount": 50, "iso_currency_code": "USD", "pending": false}
+	savePreviewInput(card, "bank", day(4), now.Add(time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
+	// A relink can return a new provider ID for the same ledger entry.
+	cardPayload["transaction_id"], cardPayload["date"], cardPayload["amount"] = prefix+"-relinked card purchase", day(2), 55
+	savePreviewInput(card, "bank", day(2), now.Add(2*time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
+	previewTrade := trade("unbooked preview", "buy", "buy", day(3), 2, 20)
+	rawSecurity, err := json.Marshal(security)
+	check(err)
+	savePreviewInput(account, "investment", day(3), now.Add(time.Hour), previewTrade, nil, string(rawSecurity))
+	snapshot := func() string {
+		var value string
+		check(db.Raw(`SELECT concat_ws(':',
+			(SELECT md5(COALESCE(string_agg(to_jsonb(t)::text, '' ORDER BY t.id), '')) FROM transactions t WHERE t.user_id = @user),
+			(SELECT md5(COALESCE(string_agg(to_jsonb(b)::text, '' ORDER BY b.id), '')) FROM account_balance_observations b WHERE b.user_id = @user),
+			(SELECT md5(COALESCE(string_agg(to_jsonb(s)::text, '' ORDER BY s.id), '')) FROM plaid_source_rows s WHERE s.user_id = @user),
+			(SELECT md5(COALESCE(string_agg(to_jsonb(p)::text, '' ORDER BY p.asset_id, p.account_id), '')) FROM positions p WHERE p.user_id = @user),
+			(SELECT COALESCE(cursor, '') FROM plaid_items WHERE id = @item))
+		`, map[string]any{"user": user.ID, "item": item.ID}).Scan(&value).Error)
+		return value
+	}
+	previewURL := func(base, from, to string) string {
+		return fmt.Sprintf("%s/preview?from=%s&to=%s", base, from, to)
+	}
+	var preview struct {
+		Data plaid.SourcePreview `json:"data"`
+	}
+	getPreview := func(path string) {
+		t.Helper()
+		preview.Data = plaid.SourcePreview{}
+		get(path, &preview)
+	}
+	requestCount := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return providerRequests
+	}
+	beforePreview, beforeRequests := snapshot(), requestCount()
+	getPreview(previewURL(cardSources, day(5), day(5)))
+	if preview.Data.Sources != 0 {
+		t.Fatalf("replayed the revised date's superseded authorization: %+v", preview.Data)
+	}
+	getPreview(previewURL(cardSources, day(4), day(4)))
+	if preview.Data.Sources != 0 {
+		t.Fatalf("replayed an older provider identity for the same ledger entry: %+v", preview.Data)
+	}
+	getPreview(previewURL(cardSources, day(2), day(2)))
+	if len(preview.Data.Changes) == 0 || preview.Data.Changes[0].Before == nil ||
+		preview.Data.Changes[0].Before.Amount.String() != "-45" || preview.Data.Changes[0].Before.Date != day(5) ||
+		preview.Data.Changes[0].After.Amount.String() != "-55" || preview.Data.Changes[0].After.Date != day(2) {
+		t.Fatalf("card preview did not give the stored and corrected entries: %+v", preview.Data)
+	}
+	getPreview(previewURL(portfolioSources, day(3), day(3)))
+	buyURL := previewURL(portfolioSources, day(3), day(3))
+	proposal := request(http.MethodGet, buyURL, "", 200)
+	if proposal.Header().Get("Cache-Control") != "no-store" ||
+		len(preview.Data.Changes) < 2 || preview.Data.Changes[0].Before != nil || preview.Data.Changes[0].After.Amount.String() != "2" ||
+		preview.Data.Changes[1].Before != nil || preview.Data.Changes[1].After.Amount.String() != "-20" ||
+		!slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
+			return row.Symbol == "SIMINV" && row.Difference.String() == "0" &&
+				row.Before != nil && row.After != nil && row.After.String() == "10"
+		}) {
+		t.Fatalf("portfolio preview did not give both legs and an anchored final balance: %+v", preview.Data)
+	}
+	if snapshot() != beforePreview || requestCount() != beforeRequests {
+		t.Fatal("preview mutated the ledger, its source, observations, positions or cursor, or called Plaid")
+	}
+	check(db.Where("plaid_item_id = ? AND first_request_id = ?", item.ID, "fixture-preview").Delete(&plaidsource.Row{}).Error)
+
 	var intruder = model.User{Email: prefix + "-other@example.test", PasswordHash: hash}
 	check(db.Create(&intruder).Error)
 	t.Cleanup(func() {
@@ -575,6 +665,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	ownerCookie := cookie
 	cookie = post("/auth/signin", fmt.Sprintf(`{"email":%q,"password":"fixture-investment-pass"}`, intruder.Email), 200).Result().Cookies()[0]
 	request(http.MethodGet, portfolioSources, "", 404)
+	request(http.MethodGet, previewURL(portfolioSources, day(3), day(3)), "", 404)
 	request(http.MethodGet, fmt.Sprintf("%s/%d", portfolioSources, investmentList.Data[0].ID), "", 404)
 	cookie = ownerCookie
 

@@ -24,6 +24,7 @@ func NewPlaidSourceHandler(s *plaid.SourceService) *PlaidSourceHandler {
 
 func (h *PlaidSourceHandler) Register(g *gin.RouterGroup) {
 	g.GET("/accounts/:id/plaid-sources", h.list)
+	g.GET("/accounts/:id/plaid-sources/preview", h.preview)
 	g.GET("/accounts/:id/plaid-sources/:source_id", h.detail)
 }
 
@@ -72,6 +73,25 @@ func (h *PlaidSourceHandler) detail(c *gin.Context) {
 	}
 	c.Header("Cache-Control", "no-store")
 	c.JSON(http.StatusOK, gin.H{"data": row})
+}
+
+func (h *PlaidSourceHandler) preview(c *gin.Context) {
+	accountID, ok := parseID(c)
+	if !ok {
+		return
+	}
+	from, to := c.Query("from"), c.Query("to")
+	if from == "" || to == "" || !validSourceDates(from, to) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose a valid date range", "code": "INVALID_REQUEST"})
+		return
+	}
+	report, err := h.svc.Preview(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, from, to)
+	if err != nil {
+		sourceReadError(c, err)
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, gin.H{"data": report})
 }
 
 func validSourceDates(from, to string) bool {

@@ -18,3 +18,22 @@ export type PlaidSourceDetail = PlaidSource & {
   security?: string
   entries: { id: number; symbol: string; amount: string; date: string; kind: string; deleted: boolean }[]
 }
+
+export type PlaidPreviewLine = {
+  id?: number
+  symbol: string
+  date: string
+  kind: string
+  amount: string
+  pending: boolean
+  description?: string
+  merchant?: string
+  posted_date?: string
+}
+
+export type PlaidSourcePreview = {
+  sources: number
+  changes: { source_id?: number; before?: PlaidPreviewLine; after?: PlaidPreviewLine }[]
+  excluded: { source_id: number; reason: string }[]
+  balances: { asset_id: number; symbol: string; date: string; before?: string; after?: string; difference: string }[]
+}

@@ -1,5 +1,5 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
-import type { PlaidSource, PlaidSourceDetail } from '../types/plaidSource'
+import type { PlaidSource, PlaidSourceDetail, PlaidSourcePreview } from '../types/plaidSource'
 
 export async function listPlaidSources(accountID: number, params: {
   transaction_id?: number
@@ -15,5 +15,10 @@ export async function listPlaidSources(accountID: number, params: {
 
 export async function getPlaidSource(accountID: number, sourceID: number, signal: AbortSignal): Promise<PlaidSourceDetail> {
   const res = await apiClient.get<ApiItem<PlaidSourceDetail>>(`/accounts/${accountID}/plaid-sources/${sourceID}`, { signal })
+  return res.data.data
+}
+
+export async function previewPlaidSources(accountID: number, from: string, to: string, signal: AbortSignal): Promise<PlaidSourcePreview> {
+  const res = await apiClient.get<ApiItem<PlaidSourcePreview>>(`/accounts/${accountID}/plaid-sources/preview`, { params: { from, to }, signal })
   return res.data.data
 }

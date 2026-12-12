@@ -42,6 +42,22 @@ type InvestmentPlan struct {
 	CancelPlaidTransactionID string
 }
 
+func isInvestmentTrade(row PlaidInvestmentTransaction) bool {
+	return strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
+}
+
+func investmentImportSkip(row PlaidInvestmentTransaction, currency string) string {
+	switch {
+	case row.MissingAmount:
+		return "missing_amount"
+	case row.IsoCurrencyCode == "" || !strings.EqualFold(row.IsoCurrencyCode, currency):
+		return "currency_not_account_quote"
+	case isInvestmentTrade(row) && (row.MissingQuantity || row.Quantity.IsZero()):
+		return "missing_trade_quantity"
+	}
+	return ""
+}
+
 // MapInvestmentTransaction translates one Plaid investment-transaction
 // row into an InvestmentPlan. The mapper is pure: no DB, no I/O. The
 // caller resolves the security leg's asset ID and passes it as securityAssetID.

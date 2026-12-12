@@ -21,15 +21,47 @@ type balanceMovement struct {
 	amount decimal.Decimal
 }
 
-// A late movement replaces part of the balance Plaid already accounted for.
-// Absorb its delta at the first Plaid observation on or after the movement.
+type ledgerPreviewChange struct {
+	before *model.Transaction
+	after  *model.Transaction
+}
+
 func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key observedPositionKey, movements []balanceMovement, investment bool) error {
-	txRepo := repository.NewTransactionRepository(tx)
-	obsRepo := repository.NewBalanceObservationRepository(tx)
-	observations, err := obsRepo.ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
+	observations, err := repository.NewBalanceObservationRepository(tx).ListByAccountAsset(ctx, userID, key.accountID, key.assetID)
+	if err != nil || len(observations) == 0 {
+		return err
+	}
+	var anchors []model.Transaction
+	err = tx.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ?",
+			userID, key.accountID, key.assetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
+		Order("transaction_date, id").Find(&anchors).Error
 	if err != nil {
 		return err
 	}
+	txRepo := repository.NewTransactionRepository(tx)
+	for _, change := range planPlaidRebase(userID, key, movements, investment, observations, anchors) {
+		switch {
+		case change.before == nil:
+			err = txRepo.Create(ctx, change.after)
+		case change.after == nil:
+			err = tx.WithContext(ctx).Delete(change.before).Error
+		default:
+			err = tx.WithContext(ctx).Model(change.before).Update("amount", change.after.Amount).Error
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A late movement replaces part of the balance Plaid already accounted for.
+// Absorb its delta at the first Plaid observation on or after the movement.
+func planPlaidRebase(userID int64, key observedPositionKey, movements []balanceMovement, investment bool,
+	observations []model.AccountBalanceObservation, anchors []model.Transaction,
+) []ledgerPreviewChange {
+	observations = slices.Clone(observations)
 	slices.Reverse(observations)
 
 	type checkpoint struct {
@@ -79,15 +111,7 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		}
 	}
 
-	var anchors []model.Transaction
-	err = tx.WithContext(ctx).
-		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ?",
-			userID, key.accountID, key.assetID, []string{model.KindOpeningBalance, model.KindAdjustment}).
-		Order("transaction_date, id").Find(&anchors).Error
-	if err != nil {
-		return err
-	}
-
+	var plan []ledgerPreviewChange
 	var opening *model.Transaction
 	canCreateOpening := investment || len(anchors) == 0
 	adjustments := make(map[int]model.Transaction)
@@ -125,9 +149,9 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		// the Plaid opening. Their own reconciliation rows are left intact.
 		canOpen := i == 0 && day.observation == observations[0].ID
 		if canOpen && opening != nil && (investment || day.earliest.Before(day.date) || opening.TransactionDate.Equal(day.date)) {
-			if err := tx.WithContext(ctx).Model(opening).Update("amount", opening.Amount.Add(day.offset)).Error; err != nil {
-				return err
-			}
+			adjusted := *opening
+			adjusted.Amount = opening.Amount.Add(day.offset)
+			plan = append(plan, ledgerPreviewChange{before: opening, after: &adjusted})
 			continue
 		}
 		if day.offset.IsZero() {
@@ -135,13 +159,13 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		}
 		if adjustment, ok := adjustments[i]; ok {
 			amount := adjustment.Amount.Add(day.offset)
-			if amount.IsZero() {
-				if err := tx.WithContext(ctx).Delete(&adjustment).Error; err != nil {
-					return err
-				}
-			} else if err := tx.WithContext(ctx).Model(&adjustment).Update("amount", amount).Error; err != nil {
-				return err
+			change := ledgerPreviewChange{before: &adjustment}
+			if !amount.IsZero() {
+				adjusted := adjustment
+				adjusted.Amount = amount
+				change.after = &adjusted
 			}
+			plan = append(plan, change)
 			continue
 		}
 
@@ -149,16 +173,14 @@ func rebasePlaidBalance(ctx context.Context, tx *gorm.DB, userID int64, key obse
 		if canOpen && canCreateOpening {
 			kind, description = model.KindOpeningBalance, "Opening balance"
 		}
-		if err := txRepo.Create(ctx, &model.Transaction{
+		plan = append(plan, ledgerPreviewChange{after: &model.Transaction{
 			UserID: userID, AccountID: key.accountID, AssetID: key.assetID,
 			Kind: kind, Amount: day.offset, TransactionDate: day.date, Source: "system",
 			Description: &description, CausedByObservationID: &day.observation,
-		}); err != nil {
-			return err
-		}
+		}})
 	}
 
-	return nil
+	return plan
 }
 
 // A complete snapshot can arrive after the sale or withdrawal was imported.
