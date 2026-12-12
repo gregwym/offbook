@@ -152,6 +152,8 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	// this just upgrades it with the invite acceptor.
 	authSvc.WithInviteAcceptor(householdSvc)
 
+	plaidSourceSvc := plaidsvc.NewSourceService(gormDB)
+
 	householdInsightsRepo := repository.NewHouseholdAggregatorRepository(gormDB)
 	aggregator := household.NewAggregator(
 		householdInsightsRepo,
@@ -220,6 +222,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugImports(t, gormDB, transactionSvc)
 			registerDebugHistory(t, gormDB, transferMatchingSvc)
 			registerDebugSync(t, gormDB, plaidSvc)
+			registerDebugPlaidArchive(t, plaidSourceSvc)
 		},
 	})
 	if err != nil {
@@ -255,7 +258,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 		aggregatorHandler.Register(secured)
 		scopeHandler.Register(secured)
 		plaidHandler.Register(secured)
-		handler.NewPlaidSourceHandler(plaidsvc.NewSourceService(gormDB)).Register(secured)
+		handler.NewPlaidSourceHandler(plaidSourceSvc).Register(secured)
 		aiHandler.Register(secured)
 		userSettingsHandler.Register(secured)
 	}
