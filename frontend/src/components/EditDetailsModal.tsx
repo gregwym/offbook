@@ -4,6 +4,7 @@ import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
 import type { Transaction, UpdateTransactionInput } from '../types/transaction'
 import { ModalShell } from './ModalShell'
+import { PlaidSourceList } from './PlaidSourceList'
 
 type Props = {
   tx: Transaction
@@ -24,6 +25,7 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
   const [notes, setNotes] = useState(tx.notes ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [showSource, setShowSource] = useState(false)
   const fromBank = tx.source === 'plaid' || tx.source === 'csv' || tx.source === 'pdf'
 
   useEffect(() => {
@@ -71,6 +73,13 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
               <div className="text-xs font-medium text-gray-500">{fromBank ? 'Bank description' : 'Description'}</div>
               <div className="break-words font-mono text-sm text-gray-800">{tx.description}</div>
             </div>
+          )}
+          {tx.source === 'plaid' && (
+            <>
+              <button type="button" aria-expanded={showSource} onClick={() => setShowSource(!showSource)}
+                className="min-h-10 text-sm font-medium text-indigo-700 hover:underline">Plaid source</button>
+              {showSource && <PlaidSourceList accountID={tx.account_id} transactionID={tx.id} />}
+            </>
           )}
           <div>
             <label htmlFor="edit-details-merchant" className="text-sm font-medium text-gray-700">Merchant</label>

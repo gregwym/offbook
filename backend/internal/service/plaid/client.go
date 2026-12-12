@@ -118,6 +118,7 @@ type PlaidInvestmentTransaction struct {
 	IsoCurrencyCode     string
 	MissingAmount       bool
 	MissingQuantity     bool
+	source              *sourceCapture
 }
 
 // PlaidSecurity is the slim view of one security. Used to resolve a
@@ -163,6 +164,7 @@ type SyncTransactionsPage struct {
 type RemovedPlaidTransaction struct {
 	PlaidAccountID     string
 	PlaidTransactionID string
+	source             *sourceCapture
 }
 
 // PlaidTransaction is the slim view of one Plaid transaction. The
@@ -186,6 +188,7 @@ type PlaidTransaction struct {
 	// May be "" when Plaid hasn't classified a transaction (rare).
 	PFCPrimary  string
 	PFCDetailed string
+	source      *sourceCapture
 }
 
 // AccountsResult bundles the institution descriptor and the account list
@@ -629,10 +632,22 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 		opts.SetDaysRequested(int32(daysRequested))
 	}
 	req.SetOptions(*opts)
-	resp, _, err := c.api.PlaidApi.TransactionsSync(ctx).TransactionsSyncRequest(*req).Execute()
+	resp, httpResponse, err := c.api.PlaidApi.TransactionsSync(ctx).TransactionsSyncRequest(*req).Execute()
 	if err != nil {
 		return SyncTransactionsPage{}, fmt.Errorf("plaid: transactions/sync: %w", err)
 	}
+	var raw struct {
+		Added    []json.RawMessage `json:"added"`
+		Modified []json.RawMessage `json:"modified"`
+		Removed  []json.RawMessage `json:"removed"`
+	}
+	err = json.NewDecoder(httpResponse.Body).Decode(&raw)
+	_ = httpResponse.Body.Close()
+	if err != nil || len(raw.Added) != len(resp.GetAdded()) || len(raw.Modified) != len(resp.GetModified()) ||
+		len(raw.Removed) != len(resp.GetRemoved()) {
+		return SyncTransactionsPage{}, errors.New("plaid: invalid transactions/sync source rows")
+	}
+	received := time.Now().UTC()
 
 	page := SyncTransactionsPage{
 		Added:      make([]PlaidTransaction, 0, len(resp.GetAdded())),
@@ -648,18 +663,22 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 			page.creditAccountIDs = append(page.creditAccountIDs, account.GetAccountId())
 		}
 	}
-	for _, t := range resp.GetAdded() {
-		page.Added = append(page.Added, convertPlaidTransaction(t))
+	for i, t := range resp.GetAdded() {
+		row := convertPlaidTransaction(t)
+		row.source = newSourceCapture("bank", "added", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Added[i])
+		page.Added = append(page.Added, row)
 	}
-	for _, t := range resp.GetModified() {
-		page.Modified = append(page.Modified, convertPlaidTransaction(t))
+	for i, t := range resp.GetModified() {
+		row := convertPlaidTransaction(t)
+		row.source = newSourceCapture("bank", "modified", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Modified[i])
+		page.Modified = append(page.Modified, row)
 	}
-	for _, r := range resp.GetRemoved() {
-		if id, ok := r.GetTransactionIdOk(); ok && id != nil && *id != "" {
-			page.Removed = append(page.Removed, RemovedPlaidTransaction{
-				PlaidAccountID: r.GetAccountId(), PlaidTransactionID: *id,
-			})
-		}
+	for i, r := range resp.GetRemoved() {
+		accountID, id := r.GetAccountId(), r.GetTransactionId()
+		page.Removed = append(page.Removed, RemovedPlaidTransaction{
+			PlaidAccountID: accountID, PlaidTransactionID: id,
+			source: newSourceCapture("bank", "removed", accountID, id, "", resp.GetRequestId(), received, raw.Removed[i]),
+		})
 	}
 	return page, nil
 }
@@ -676,6 +695,7 @@ func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken
 
 	var out InvestmentTransactionsResult
 	seenSecurities := map[string]struct{}{}
+	rawSecurities := map[string]json.RawMessage{}
 	var offset, total int32
 	for {
 		req := plaid.NewInvestmentsTransactionsGetRequest(accessToken, startDate, endDate)
@@ -700,36 +720,31 @@ func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken
 		}
 		// This SDK version decodes null money and quantities as zero. Check
 		// the source fields to distinguish missing values and keep decimal precision.
-		var amounts struct {
-			Rows []struct {
-				Amount   *decimal.Decimal `json:"amount"`
-				Quantity *decimal.Decimal `json:"quantity"`
-			} `json:"investment_transactions"`
+		var raw struct {
+			Rows       []json.RawMessage `json:"investment_transactions"`
+			Securities []json.RawMessage `json:"securities"`
 		}
-		err = json.NewDecoder(httpResponse.Body).Decode(&amounts)
+		err = json.NewDecoder(httpResponse.Body).Decode(&raw)
 		_ = httpResponse.Body.Close()
-		if err != nil || len(amounts.Rows) != len(page) {
-			return InvestmentTransactionsResult{}, errors.New("plaid: invalid investment amounts")
+		if err != nil || len(raw.Rows) != len(page) || len(raw.Securities) != len(resp.GetSecurities()) {
+			return InvestmentTransactionsResult{}, errors.New("plaid: invalid investment source rows")
 		}
+		received := time.Now().UTC()
 		for i, it := range page {
 			row := convertPlaidInvestmentTransaction(it)
-			known := amounts.Rows[i]
-			row.MissingAmount = known.Amount == nil
-			row.MissingQuantity = known.Quantity == nil
-			if known.Amount != nil {
-				row.Amount = *known.Amount
+			if err := readInvestmentAmounts(raw.Rows[i], &row); err != nil {
+				return InvestmentTransactionsResult{}, errors.New("plaid: invalid investment amounts")
 			}
-			if known.Quantity != nil {
-				row.Quantity = *known.Quantity
-			}
+			row.source = newSourceCapture("investment", "investment", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Rows[i])
 			out.Transactions = append(out.Transactions, row)
 		}
-		for _, s := range resp.GetSecurities() {
+		for i, s := range resp.GetSecurities() {
 			id := s.GetSecurityId()
 			if _, dup := seenSecurities[id]; dup {
 				continue
 			}
 			seenSecurities[id] = struct{}{}
+			rawSecurities[id] = raw.Securities[i]
 			out.Securities = append(out.Securities, convertPlaidSecurity(s))
 		}
 
@@ -738,7 +753,31 @@ func (c *SDKClient) FetchInvestmentTransactions(ctx context.Context, accessToken
 			break
 		}
 	}
+	for _, row := range out.Transactions {
+		if row.PlaidSecurityID != nil {
+			row.source.security = rawSecurities[*row.PlaidSecurityID]
+		}
+	}
 	return out, nil
+}
+
+func readInvestmentAmounts(raw json.RawMessage, row *PlaidInvestmentTransaction) error {
+	var known struct {
+		Amount   *decimal.Decimal `json:"amount"`
+		Quantity *decimal.Decimal `json:"quantity"`
+	}
+	if err := json.Unmarshal(raw, &known); err != nil {
+		return err
+	}
+	row.MissingAmount = known.Amount == nil
+	row.MissingQuantity = known.Quantity == nil
+	if known.Amount != nil {
+		row.Amount = *known.Amount
+	}
+	if known.Quantity != nil {
+		row.Quantity = *known.Quantity
+	}
+	return nil
 }
 
 // FetchHoldings wraps /investments/holdings/get. One call returns the

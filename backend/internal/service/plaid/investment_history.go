@@ -82,6 +82,13 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	var result SyncInvestmentTransactionsResult
 	var reviewPending bool
 	var holdingsErr error
+	var reviewWait error
+	var sources []*sourceCapture
+	for _, row := range fetched.Transactions {
+		if row.source != nil {
+			sources = append(sources, row.source)
+		}
+	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, item.UserID); err != nil {
 			return err
@@ -117,6 +124,11 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 			}
 		}
 		state, err := loadItemHistory(tx, item.UserID, item.ID)
+		prepareSourceCaptures(sources, state)
+		if errors.Is(err, ErrRelinkReview) {
+			reviewPending = true
+			return persistSourceCaptures(ctx, tx, item, sources)
+		}
 		if err != nil {
 			return err
 		}
@@ -132,8 +144,15 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 			entries = append(entries, historyEntry{row.PlaidAccountID, id, "", row.Date, row.Name, row.Amount.Neg()})
 		}
 		reviewPending, err = state.check(tx, entries, true, true)
-		if err != nil || reviewPending {
+		if errors.Is(err, errRelinkLoading) {
+			reviewWait = err
+			return persistSourceCaptures(ctx, tx, item, sources)
+		}
+		if err != nil {
 			return err
+		}
+		if reviewPending {
+			return persistSourceCaptures(ctx, tx, item, sources)
 		}
 		if holdings.deferred != nil {
 			holdings, holdingsErr = holdings.deferred.apply(ctx, tx, activeItem, state)
@@ -153,6 +172,10 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err != nil {
 			return err
 		}
+		err = persistSourceCaptures(ctx, tx, item, sources)
+		if err != nil {
+			return err
+		}
 		return alignPlaidOpeningDates(ctx, tx, item.UserID, item.PlaidItemID)
 	})
 	if err != nil {
@@ -160,6 +183,9 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	}
 	if reviewPending {
 		return result, ErrRelinkReview
+	}
+	if reviewWait != nil {
+		return result, reviewWait
 	}
 	if result.assetConflict || errors.Is(holdingsErr, errInvestmentAssetConflict) {
 		return result, errInvestmentAssetConflict
@@ -181,19 +207,32 @@ func applyInvestmentHistory(
 	var ids []string
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
-		if !ok || row.PlaidTransactionID == "" {
+		if !ok {
+			if row.source != nil && row.source.row.Outcome != "ignored" {
+				row.source.outcome("skipped", "account_not_in_import")
+			}
+			continue
+		}
+		row.source.bind(account.ID, row.PlaidTransactionID)
+		if row.PlaidTransactionID == "" {
+			row.source.outcome("failed", "missing_provider_id")
 			continue
 		}
 		if strings.EqualFold(row.Type, "cancel") {
 			date, err := time.Parse(time.DateOnly, row.Date)
 			if err != nil || date.Before(start) || date.After(end) {
+				row.source.outcome("skipped", "date_outside_history")
 				continue
 			}
 			plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, 0)
 			if err == nil && plan.Action == ActionCancel {
 				target := plan.CancelPlaidTransactionID
+				row.source.bind(account.ID, target)
+				row.source.outcome("cancelled", "")
 				cancellations[investmentTransactionKey{account.ID, target}] = date
 				ids = append(ids, target, target+":cash")
+			} else {
+				row.source.outcome("skipped", "missing_cancellation_target")
 			}
 			continue
 		}
@@ -280,22 +319,43 @@ func applyInvestmentHistory(
 			continue
 		}
 		key := investmentTransactionKey{account.ID, row.PlaidTransactionID}
-		if _, cancelled := cancellations[key]; cancelled || existing[key].ID != 0 {
+		if _, cancelled := cancellations[key]; cancelled {
+			row.source.outcome("cancelled", "provider_cancelled_entry")
+			continue
+		}
+		if prior := existing[key]; prior.ID != 0 {
+			if prior.DeletedAt.Valid {
+				row.source.outcome("ignored", "linked_ledger_entry_deleted")
+			} else {
+				row.source.outcome("booked", "existing_ledger_entry")
+			}
 			continue
 		}
 		date, err := time.Parse(time.DateOnly, row.Date)
 		if err != nil || row.PlaidTransactionID == "" {
 			result.Failed++
+			row.source.outcome("failed", "invalid_date_or_provider_id")
 			continue
 		}
-		if date.Before(start) || date.After(end) || row.MissingAmount || row.IsoCurrencyCode == "" ||
-			!strings.EqualFold(row.IsoCurrencyCode, account.Currency) {
+		if date.Before(start) || date.After(end) {
 			result.Skipped++
+			row.source.outcome("skipped", "date_outside_history")
+			continue
+		}
+		if row.MissingAmount {
+			result.Skipped++
+			row.source.outcome("skipped", "missing_amount")
+			continue
+		}
+		if row.IsoCurrencyCode == "" || !strings.EqualFold(row.IsoCurrencyCode, account.Currency) {
+			result.Skipped++
+			row.source.outcome("skipped", "currency_not_account_quote")
 			continue
 		}
 		isTrade := strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
 		if isTrade && (row.MissingQuantity || row.Quantity.IsZero()) {
 			result.Skipped++
+			row.source.outcome("skipped", "missing_trade_quantity")
 			continue
 		}
 		var assetID int64
@@ -318,9 +378,12 @@ func applyInvestmentHistory(
 		}
 		plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, assetID)
 		if err != nil {
-			// A malformed row may be fixed upstream. Count it without
-			// persisting its payload or adding the same error on every poll.
 			result.Failed++
+			reason := "mapping_failed"
+			if isTrade && assetID == 0 {
+				reason = "unresolved_security"
+			}
+			row.source.outcome("failed", reason)
 			continue
 		}
 		switch plan.Action {
@@ -332,6 +395,7 @@ func applyInvestmentHistory(
 			recordChange(*plan.Security, plan.Security.Amount)
 			recordChange(*plan.Cash, plan.Cash.Amount)
 			result.PairedInserted++
+			row.source.outcome("booked", "")
 		case ActionSingleCash:
 			if err := txRepo.Create(ctx, plan.Cash); err != nil {
 				return result, err
@@ -339,8 +403,10 @@ func applyInvestmentHistory(
 			existing[key] = *plan.Cash
 			recordChange(*plan.Cash, plan.Cash.Amount)
 			result.CashInserted++
+			row.source.outcome("booked", "")
 		default:
 			result.Skipped++
+			row.source.outcome("skipped", "no_ledger_effect")
 		}
 	}
 	for key, movements := range changes {
