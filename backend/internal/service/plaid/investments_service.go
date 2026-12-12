@@ -207,7 +207,25 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 		securityKey := investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}
 		conflicting, duplicate := repeated[securityKey]
-		assetID, err := resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
+		assetID, err := resolveHoldingCash(ctx, tx, assets, userID, ref, security)
+		if err != nil {
+			return result, err
+		}
+		if assetID == 0 {
+			assetID, err = resolveInvestmentAsset(ctx, tx, assets, userID, ref, security)
+		} else if assetID != ref.AssetID {
+			// Preserve the report without opening cash twice or treating
+			// the missing quote position as a confirmed zero.
+			if !conflicting && !h.MissingQuantity {
+				if err := obsRepo.Insert(ctx, &model.AccountBalanceObservation{
+					UserID: userID, AccountID: ref.ID, AssetID: assetID,
+					ObservedQuantity: h.Quantity, AsOf: asOf, Source: "plaid",
+				}); err != nil {
+					return result, err
+				}
+			}
+			continue
+		}
 		if err == nil && !conflicting && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
 			err = repairLegacyCryptoHolding(ctx, tx, assets, userID, ref.ID, assetID,
 				holdingSecurities[SecuritySymbol(security)] == h.PlaidSecurityID)
