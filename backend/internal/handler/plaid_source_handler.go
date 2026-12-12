@@ -24,7 +24,6 @@ func NewPlaidSourceHandler(s *plaid.SourceService) *PlaidSourceHandler {
 
 func (h *PlaidSourceHandler) Register(g *gin.RouterGroup) {
 	g.GET("/accounts/:id/plaid-sources", h.list)
-	g.POST("/accounts/:id/plaid-sources/replay-once", h.replayOnce)
 	g.GET("/accounts/:id/plaid-sources/preview", h.preview)
 	g.GET("/accounts/:id/plaid-sources/:source_id", h.detail)
 }
@@ -123,27 +122,4 @@ func sourceReadError(c *gin.Context, err error) {
 		return
 	}
 	c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not read Plaid sources", "code": "INTERNAL"})
-}
-
-func (h *PlaidSourceHandler) replayOnce(c *gin.Context) {
-	accountID, ok := parseID(c)
-	if !ok {
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	var in plaid.ReplayRequest
-	if c.ContentType() != "application/json" || c.ShouldBindJSON(&in) != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid replay request", "code": "INVALID_REQUEST"})
-		return
-	}
-	result, err := h.svc.ReplayOnce(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, in)
-	if errors.Is(err, plaid.ErrReplayChanged) {
-		c.JSON(http.StatusConflict, gin.H{"error": "The approved replay no longer matches", "code": "REPLAY_CHANGED"})
-		return
-	}
-	if err != nil {
-		sourceReadError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": result})
 }

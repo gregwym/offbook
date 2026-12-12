@@ -9,17 +9,16 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 )
 
-// SourceService uses the local evidence already saved by normal syncs.
+// SourceService only reads the local evidence already saved by normal syncs.
 // It is usable when a connection has been disconnected or needs reauthorization.
 type SourceService struct {
-	db          *gorm.DB
-	accounts    repository.AccountRepository
-	sources     *plaidsource.Repository
-	replayScope string
+	db       *gorm.DB
+	accounts repository.AccountRepository
+	sources  *plaidsource.Repository
 }
 
-func NewSourceService(db *gorm.DB, replayScope string) *SourceService {
-	return &SourceService{db: db, accounts: repository.NewAccountRepository(db), sources: plaidsource.New(db), replayScope: replayScope}
+func NewSourceService(db *gorm.DB) *SourceService {
+	return &SourceService{db: db, accounts: repository.NewAccountRepository(db), sources: plaidsource.New(db)}
 }
 
 func (s *SourceService) List(ctx context.Context, userID, accountID int64, f plaidsource.Filter) ([]plaidsource.Row, int64, error) {
