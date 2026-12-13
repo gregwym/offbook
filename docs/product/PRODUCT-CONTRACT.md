@@ -8,7 +8,7 @@ Choose the institution once in Plaid. Closing Link during a new connection offer
 
 ## Financial invariants
 - Transactions, balances, positions, prices and reconciliation adjustments are auditable facts.
-- The ledger determines balances except for [current mapped holdings](../ADR/0031-plaid-holding-links.md). A first report may anchor an opening. Later reports reveal differences without changing the ledger. A [linked credit card](../ADR/0028-linked-card-statements.md) needs a verified statement and cutoff. Keep live reports as history and never adjust against them. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).
+- The ledger determines balances except for [current mapped holdings](../ADR/0031-plaid-holding-links.md). A first report may anchor an opening. Later reports reveal differences without changing the ledger. A [linked credit card](../ADR/0030-card-openings.md) uses the first bank figure and posted transactions immediately, shows pending separately, and accounts for newly imported older history once. Without a basis for the opening the balance is unknown. With a verified statement and cutoff, the owner can correct the opening or record a dated adjustment. Keep live reports as history and never adjust against them. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).
 - Review state, categorization, splitting, visibility, tags and reports must not silently alter account holdings or balances.
 - Import retry, account resync and pending-to-posted updates are idempotent and preserve user overrides.
 - Transfers, credit-card payments, refunds and trade legs do not double-count spending or net worth.

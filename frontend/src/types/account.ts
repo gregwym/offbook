@@ -71,6 +71,7 @@ export type Account = {
   // recorded observation (manual accounts; a Plaid account never reconciled).
   last_observed_at: string | null
   statement_status?: 'unverified'
+  card_balance?: { posted: string | null; pending: string; statement_day?: string }
   last_observed_source: string | null
   // last_observed_balance is the figure that observation reported, signed
   // like balance (#673). Null unless it was a cash-balance observation.

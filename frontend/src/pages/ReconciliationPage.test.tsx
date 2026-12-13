@@ -68,8 +68,37 @@ describe('ReconciliationPage', () => {
     )
     renderReconciliation()
     expect(await screen.findByText(/Statement not verified/)).toBeVisible()
+    expect(screen.getByLabelText(/Amount owed/)).toHaveValue('')
+    expect(screen.getByLabelText('Closing date')).toHaveValue('')
     fireEvent.click(screen.getByText(/Balance history/))
     expect(screen.queryByText(/balances match|transactions matched|Preview adjustment|Confirm adjustment/i)).toBeNull()
+  })
+
+  it.each(['opening', 'adjustment'])('confirms the chosen statement action only after preview (%s)', async action => {
+    const requests: unknown[] = []
+    const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', balance: '-38',
+      card_balance: { posted: '-30', pending: '-8' }, last_observed_balance: '-30' }
+    server.use(
+      http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })),
+      http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, statement_status: 'unverified', checkpoints: [] } })),
+      http.post('/api/v1/accounts/1/reconciliation/statement', async ({ request }) => {
+        requests.push(await request.json())
+        return HttpResponse.json({ data: { opening: '0', ledger: '-30', current: '-38', difference: '-10', closing_day: [], version: 'snapshot' } })
+      }),
+    )
+    renderReconciliation()
+    expect(await screen.findByLabelText('Account balance')).toHaveTextContent(/Posted.*30.*Pending.*8.*Including pending.*38/)
+    fireEvent.change(await screen.findByLabelText('Closing date'), { target: { value: '2026-01-31' } })
+    fireEvent.change(screen.getByLabelText(/Amount owed/), { target: { value: '40' } })
+    fireEvent.click(screen.getByText('Preview statement'))
+    const save = await screen.findByText('Confirm statement')
+    expect(save).toBeDisabled()
+    expect(requests).toEqual([{ day: '2026-01-31', balance: '-40', excluded: [] }])
+    fireEvent.click(screen.getByLabelText(action === 'opening' ? /Correct opening/ : /Record an adjustment/))
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByLabelText(/I checked/))
+    fireEvent.click(save)
+    await vi.waitFor(() => expect(requests[1]).toEqual({ day: '2026-01-31', balance: '-40', excluded: [], action, confirmed: true, version: 'snapshot' }))
   })
 
   it.each([201, 409])('requires a preview and reloads after confirmation (%i)', async (status) => {

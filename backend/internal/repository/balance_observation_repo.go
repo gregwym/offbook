@@ -74,7 +74,11 @@ func (r *balanceObservationRepo) LatestPerAccount(ctx context.Context, userID in
 	if err := r.db.WithContext(ctx).
 		Raw(`SELECT DISTINCT ON (account_id) *
 			FROM account_balance_observations
-			WHERE user_id = ?
+			WHERE user_id = ? AND card_resolution IS NULL
+			  AND (source='plaid' OR NOT EXISTS (
+			    SELECT FROM accounts a WHERE a.id=account_balance_observations.account_id
+			      AND a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL)
+			  ))
 			ORDER BY account_id, as_of DESC, id DESC`, userID).
 		Scan(&out).Error; err != nil {
 		return nil, err

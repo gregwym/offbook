@@ -18,6 +18,7 @@ Schema version: `000066` (golang-migrate head)
 | `source` | `text` | NOT NULL |  |
 | `created_at` | `timestamp with time zone` | NOT NULL | `now()` |
 | `import_job_id` | `bigint` | null |  |
+| `card_resolution` | `jsonb` | null |  |
 
 **Constraints**
 

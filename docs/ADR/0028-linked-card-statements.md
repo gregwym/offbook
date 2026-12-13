@@ -15,3 +15,5 @@ Card reads of existing bank transaction sources expose only the Liabilities bill
 ## Consequences
 
 Until closing evidence is available a linked card has no actionable reconciliation checkpoint, even when a live gap persists. Balance history remains accessible. See `TestReconciliationOwnerConfirmation`, `TestMCPUnified_AccountActions`, `TestMCPDebugPlaidSource_OwnedExistingProductsOnly` and the account page tests.
+
+[ADR-0030](0030-card-openings.md) replaces only the read-only statement workflow once the owner supplies a closing balance and cutoff.

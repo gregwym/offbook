@@ -32,6 +32,7 @@ func (h *AccountHandler) Register(g *gin.RouterGroup) {
 	g.POST("/accounts/:id/balance", h.UpdateBalance)
 	g.PUT("/accounts/:id/holding-choice", h.ChooseHolding)
 	g.POST("/accounts/:id/reconciliation/adjustment", h.ConfirmDifference)
+	g.POST("/accounts/:id/reconciliation/statement", h.CardStatement)
 }
 
 // JSON request shape for POST /accounts. The wire field `balance` becomes
@@ -275,6 +276,24 @@ func resolvedLimit(requested int) int {
 		return 200
 	}
 	return requested
+}
+
+func (h *AccountHandler) CardStatement(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	var req service.CardStatementInput
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Check the statement date and balance.", "code": "INVALID_REQUEST"})
+		return
+	}
+	preview, err := h.svc.CardStatement(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": preview})
 }
 
 func (h *AccountHandler) ConfirmDifference(c *gin.Context) {

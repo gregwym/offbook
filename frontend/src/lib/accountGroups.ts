@@ -47,7 +47,7 @@ export function totalsByCurrency(accounts: Account[]): CurrencyTotal[] {
       t = { currency: a.currency, amount: '0', complete: true }
       out.push(t)
     }
-    t.amount = addDecimal(t.amount, a.balance)
+    if (a.card_balance?.posted !== null) t.amount = addDecimal(t.amount, a.balance)
     t.complete = t.complete && a.balance_complete
   }
   return out
@@ -71,6 +71,7 @@ export function summarizeAccounts(accounts: Account[]): AccountsSummary | null {
   let assets = '0'
   let liabilities = '0'
   for (const a of accounts) {
+    if (a.card_balance?.posted === null) continue
     if (isLiabilityType(a.account_type)) liabilities = addDecimal(liabilities, a.balance)
     else assets = addDecimal(assets, a.balance)
   }

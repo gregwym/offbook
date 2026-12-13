@@ -117,4 +117,72 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 	if len(report().Checkpoints) != len(r.Checkpoints) {
 		t.Fatal("rejected adjustment changed card history")
 	}
+
+	statement := path + "/reconciliation/statement"
+	day := time.Now().UTC().Format(time.DateOnly)
+	type input = service.CardStatementInput
+	submit := func(req input, code int) service.CardStatementPreview {
+		t.Helper()
+		data, e := json.Marshal(req)
+		if e != nil {
+			t.Fatal(e)
+		}
+		res := call("POST", statement, string(data), code)
+		var out struct{ Data service.CardStatementPreview }
+		if e := json.Unmarshal(res.Body.Bytes(), &out); e != nil {
+			t.Fatal(e)
+		}
+		return out.Data
+	}
+	for _, action := range []string{"opening", "adjustment", "match"} {
+		t.Run(action, func(t *testing.T) {
+			if err := db.SavePoint("before_statement").Error; err != nil {
+				t.Fatal(err)
+			}
+			defer db.RollbackTo("before_statement")
+			req := input{Day: day, Balance: "1205"}
+			if action == "match" {
+				req.Balance = "1210"
+			}
+			session = login()
+			submit(req, 404)
+			session = owner
+			p := submit(req, 200)
+			if p.Ledger.String() != "1210" || p.Opening.String() != "1200" || p.Version == "" {
+				t.Fatalf("preview %+v", p)
+			}
+			req.Action, req.Version = action, p.Version
+			submit(req, 409)
+			req.Confirmed = true
+			stale := req
+			stale.Balance = "99"
+			submit(stale, 409)
+			submit(req, 200)
+			submit(req, 409)
+			var opening model.Transaction
+			if err := db.Where("account_id=? AND kind=?", acct.Data.ID, model.KindOpeningBalance).First(&opening).Error; err != nil {
+				t.Fatal(err)
+			}
+			expected := "1200"
+			if action == "opening" {
+				expected = "1195"
+			}
+			if opening.Amount.String() != expected {
+				t.Fatalf("unexpected opening %+v", opening)
+			}
+			var updated struct{ Data service.AccountResponse }
+			if e := json.Unmarshal(call("GET", path, "", 200).Body.Bytes(), &updated); e != nil {
+				t.Fatal(e)
+			}
+			if updated.Data.Balance.String() != req.Balance || updated.Data.Card == nil || updated.Data.Card.Posted == nil || updated.Data.Card.Posted.String() != req.Balance {
+				t.Fatalf("account %+v", updated.Data)
+			}
+			for _, point := range report().Checkpoints {
+				if point.Resolution != nil && point.Resolution.Action == action && point.Difference.IsZero() && !point.CanConfirm {
+					return
+				}
+			}
+			t.Fatal("missing closed statement decision")
+		})
+	}
 }

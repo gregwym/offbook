@@ -23,11 +23,11 @@ function openAccount(path: string) {
 
 it('shows the bank balance without declaring a linked card matched', async () => {
   const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified',
-    last_observed_balance: '-105', last_observed_at: '2026-01-10T12:00:00Z' }
+    card_balance: { posted: '-105', pending: '0' }, last_observed_balance: '-105', last_observed_at: '2026-01-10T12:00:00Z' }
   server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })))
   openAccount('/accounts/1')
   expect(await screen.findByText('Statement not verified')).toBeVisible()
-  expect(screen.getByText(/Reported -105/)).toBeVisible()
+  expect(screen.getByText(/Bank reported/)).toHaveTextContent(/Bank reported -105.00 USD/)
   expect(screen.queryByText(/Matched|Review differences/)).toBeNull()
 })
 
