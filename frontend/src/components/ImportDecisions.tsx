@@ -26,6 +26,15 @@ type Props = {
 
 export function ImportDecisions({ result, review, account, busy, revise }: Props) {
   const rows = result.rows.filter((r) => r.candidates?.length || r.early || r.status === 'review')
+  // Don't propose a group when either side could refer to several occurrences.
+  const uses = new Map<number, number>()
+  for (const r of rows) for (const c of r.candidates ?? []) uses.set(c.id, (uses.get(c.id) ?? 0) + 1)
+  const suggestions = rows.flatMap((r) => {
+    const c = r.candidates?.[0]
+    if (r.status !== 'review' || review.matches?.[r.line] != null || !c || c.pending || r.cash ||
+        r.candidates?.length !== 1 || uses.get(c.id) !== 1 || !r.description || r.description !== c.description) return []
+    return [[r.line, c.id]]
+  })
   const opening = result.rows.some((r) => r.status === 'report' && r.activity === 'opening')
   const closing = result.rows.some((r) => r.status === 'report' && r.activity === 'closing') || !!result.closing_balance
   if (!rows.length && !result.changes?.length && !closing) return null
@@ -33,6 +42,10 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
     {!!rows.length && <div className="rounded-lg border border-amber-200 bg-amber-50 px-3">
       <h3 className="pt-3 font-medium">Check overlapping activity</h3>
       <p className="pb-2 text-xs">Rows left for review keep their evidence without posting. A match adds evidence to the existing entry.</p>
+      {suggestions.length > 1 && <button type="button" className="mb-2 rounded border bg-white px-3 py-2 text-indigo-800"
+        onClick={() => revise({ ...review, matches: { ...review.matches, ...Object.fromEntries(suggestions) } })}>
+        Preview {suggestions.length} one-to-one matches
+      </button>}
       <div className="max-h-72 divide-y divide-amber-200 overflow-auto">
         {rows.map((r) => <div key={r.line} className="space-y-1 py-2">
           <p>Line {r.line} · {r.date.slice(0, 10)} · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>

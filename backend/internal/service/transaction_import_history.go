@@ -304,7 +304,7 @@ func (s *TransactionService) ListImportHistory(ctx context.Context, userID, acco
 			e.CanUndo = j.UndoneAt == nil && len(j.Reconciliation) > 0
 		}
 		if e.CanUndo {
-			if b := undoBlocker(jobs, claims, j); b != nil && claims[j.ID] {
+			if b := undoBlocker(jobs, claims, j); b != nil && live[j.ID] > 0 {
 				e.CanUndo, e.UndoBlockedBy = false, &b.ID
 			}
 		}

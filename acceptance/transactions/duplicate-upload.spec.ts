@@ -44,6 +44,9 @@ test.describe('duplicate statement upload', () => {
     await chooseStatement(page, 'overlap.csv', overlap)
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('1 new', { exact: true })).toBeVisible()
+    // A changed document needs owner direction, even for unique candidates.
+    await expect(page.getByRole('combobox', { name: /Handle line/ })).toHaveCount(2)
+    await page.getByRole('button', { name: 'Preview 2 one-to-one matches' }).click()
     await expect(page.getByText('2 duplicate', { exact: true })).toBeVisible()
     await page.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
