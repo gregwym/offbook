@@ -23,8 +23,9 @@ import (
 var ErrCorrectionSelection = errors.New("correction selection is unavailable or inconsistent")
 
 type CorrectionItem struct {
-	Action        string `json:"action" jsonschema:"offset adds an opposite adjustment for a posted flow. withdraw_adjustment removes a system adjustment."`
-	TransactionID int64  `json:"transaction_id" jsonschema:"The original entry in your ledger. Select each ID only once."`
+	Action        string `json:"action" jsonschema:"offset adds an opposite adjustment for a posted flow. withdraw_adjustment removes a system adjustment. recover_source projects an unbooked bank original."`
+	TransactionID int64  `json:"transaction_id,omitempty" jsonschema:"Required for offset and withdraw_adjustment only."`
+	SourceID      int64  `json:"source_id,omitempty" jsonschema:"For recover_source only, select one saved bank original by ID. Preview only."`
 }
 
 type CorrectionLine = correctionFields[decimal.Decimal]
@@ -35,7 +36,9 @@ type correctionFields[T any] struct {
 	CorrectionItem
 	AccountID      int64     `json:"account_id"`
 	AssetID        int64     `json:"asset_id"`
-	SourceID       int64     `json:"source_id,omitempty"`
+	CategoryID     *int64    `json:"category_id,omitempty"`
+	Hidden         bool      `json:"hidden,omitempty"`
+	Reviewed       bool      `json:"reviewed,omitempty"`
 	ObservationID  *int64    `json:"observation_id,omitempty"`
 	Date           string    `json:"date"`
 	UpdatedAt      time.Time `json:"updated_at"`
@@ -68,6 +71,11 @@ type CorrectionPreview struct {
 }
 
 func (s *CorrectionReceipts) Preview(ctx context.Context, userID int64, items []CorrectionItem, undoOf int64) (CorrectionPreview, error) {
+	for _, item := range items {
+		if item.Action != "recover_source" && item.SourceID != 0 {
+			return CorrectionPreview{}, ErrCorrectionSelection
+		}
+	}
 	ctx = logging.WithPrivateLogs(ctx)
 	var result CorrectionPreview
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -105,9 +113,30 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 		}
 	}
 	seen := map[int64]bool{}
+	type candidate struct {
+		account      int64
+		date, amount string
+	}
+	selected := map[candidate]bool{}
 	var keys []observedPositionKey
 	deltas := map[observedPositionKey]decimal.Decimal{}
 	for _, item := range items {
+		if item.Action == "recover_source" {
+			if item.TransactionID != 0 || item.SourceID <= 0 {
+				return CorrectionPreview{}, ErrCorrectionSelection
+			}
+			line, err := recoveryLine(ctx, tx, userID, item)
+			if err != nil {
+				return CorrectionPreview{}, err
+			}
+			k := candidate{line.AccountID, line.Date, line.Delta.String()}
+			if selected[k] {
+				return CorrectionPreview{}, ErrCorrectionSelection
+			}
+			selected[k] = true
+			plan.Lines = append(plan.Lines, line)
+			continue
+		}
 		if item.TransactionID <= 0 || seen[item.TransactionID] {
 			return CorrectionPreview{}, ErrCorrectionSelection
 		}
@@ -154,6 +183,8 @@ func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item Correct
 	if !account.IsActive || row.Pending || row.TransferPairID != nil || row.Amount.IsZero() {
 		return CorrectionLine{}, ErrCorrectionSelection
 	}
+	// For existing rows, resolve provenance from the ledger even on approval replay.
+	item.SourceID = 0
 	line := CorrectionLine{CorrectionItem: item, AccountID: account.ID, AssetID: row.AssetID, ObservationID: row.CausedByObservationID,
 		Date: row.TransactionDate.Format(time.DateOnly), UpdatedAt: row.UpdatedAt.UTC(), OriginalAmount: row.Amount, Delta: row.Amount.Neg()}
 	switch item.Action {

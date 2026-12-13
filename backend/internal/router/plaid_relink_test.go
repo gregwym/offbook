@@ -872,6 +872,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 							change.After.Amount.String() != "-30" || change.Before != nil {
 							t.Fatalf("unexpected archived purchase: %+v", change)
 						}
+						if !rotateBeforeReplacement {
+							checkRecoveryPreview(t, g, user.ID, a.ID, change.SourceID, change.After.Date)
+						}
 						point := preview.Data.Balances[len(preview.Data.Balances)-1]
 						if point.Difference.String() != "-30" {
 							t.Fatalf("preview hid the change to the covered balance: %+v", point)

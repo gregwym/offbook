@@ -81,7 +81,7 @@ func lockRetiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64)
 	if account.Error != nil || account.RowsAffected != 1 {
 		return nil, account.Error
 	}
-	binding, err := retiredBankBinding(tx, item, accountID)
+	binding, err := retiredBankBinding(tx, item, accountID, true)
 	if err != nil || binding == nil {
 		return nil, err
 	}

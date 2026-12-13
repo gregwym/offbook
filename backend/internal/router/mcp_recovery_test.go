@@ -1,0 +1,192 @@
+package router_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+
+	"github.com/modelcontextprotocol/go-sdk/mcp"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/service/plaid"
+)
+
+type recoveryBearer string
+
+func (b recoveryBearer) RoundTrip(req *http.Request) (*http.Response, error) {
+	r := req.Clone(req.Context())
+	r.Header.Set("Authorization", "Bearer "+string(b))
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// Keep the relink fixture intact for its ordinary web recovery assertions.
+func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64, day string) {
+	ctx := t.Context()
+	must := func(e error) {
+		t.Helper()
+		if e != nil {
+			t.Fatal(e)
+		}
+	}
+	tx := db.Begin()
+	must(tx.Error)
+	defer tx.Rollback()
+	const secret = "recovery-preview-fixture"
+	server := httptest.NewServer(router.New(config.Config{SessionSecret: secret}, tx))
+	defer server.Close()
+	token, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(tx), secret).IssueUserKey(ctx, model.MCPUnified, uid)
+	must(err)
+	c := mcp.NewClient(&mcp.Implementation{Name: "recovery", Version: "1"}, nil)
+	cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/api/v1/mcp", HTTPClient: &http.Client{Transport: recoveryBearer(token)}, MaxRetries: -1}, nil)
+	must(err)
+	defer func() { _ = cs.Close() }()
+	type args = map[string]any
+	call := func(name string, input args, bad bool) args {
+		t.Helper()
+		r, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: input})
+		must(e)
+		wire, e := json.Marshal(r)
+		must(e)
+		if r.IsError != bad || strings.Contains(string(wire), "Fixture Older Purchase") {
+			t.Fatalf("%s: %s", name, wire)
+		}
+		if bad {
+			return nil
+		}
+		raw, e := json.Marshal(r.StructuredContent)
+		must(e)
+		var data struct{ Data args }
+		must(json.Unmarshal(raw, &data))
+		return data.Data
+	}
+	must(tx.Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND kind IN ?", uid, account, []string{model.KindOpeningBalance, model.KindFlow}).UpdateColumn("transaction_date", day).Error)
+	ordinary := call("read_plaid_preview", args{"account_id": account, "from": day, "to": day, "archived_history": true}, false)
+	if ordinary["sources"] != float64(0) {
+		t.Fatalf("ordinary history included protected day: %v", ordinary)
+	}
+	item := args{"action": "recover_source", "source_id": source}
+	preview := func(bad bool) args {
+		t.Helper()
+		return call("read_correction_preview", args{"items": []args{item}}, bad)
+	}
+	other := model.User{Email: fmt.Sprintf("recovery-%d@example.test", source), PasswordHash: "synthetic", LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
+	must(tx.Create(&other).Error)
+	_, err = plaid.NewCorrectionReceipts(tx).Preview(ctx, other.ID, []plaid.CorrectionItem{{Action: "recover_source", SourceID: source}}, 0)
+	if !errors.Is(err, plaid.ErrCorrectionSelection) {
+		t.Fatalf("foreign source: %v", err)
+	}
+	var earlier int64
+	must(tx.Raw(`SELECT min(id) FROM plaid_source_rows WHERE user_id=? AND provider_id=(SELECT provider_id FROM plaid_source_rows WHERE id=?)`, uid, source).Scan(&earlier).Error)
+	if earlier == 0 || earlier == source {
+		t.Fatal("missing superseded capture")
+	}
+	call("read_correction_preview", args{"items": []args{{"action": "recover_source", "source_id": earlier}}}, true)
+	p := preview(false)
+	line := p["lines"].([]any)[0].(args)
+	pos := p["positions"].([]any)[0].(args)
+	if line["source_id"] != float64(source) || line["date"] != day || line["delta"] != "-30" || pos["posted_before"] != "4095" || pos["posted_after"] != "4065" {
+		t.Fatalf("unexpected recovery preview %v", p)
+	}
+	call("read_correction_preview", args{"items": []args{item, item}}, true)
+	call("read_correction_preview", args{"items": []args{{"action": "recover_source", "source_id": source, "transaction_id": 1}}}, true)
+	call("read_correction_preview", args{"items": []args{{"action": "offset", "transaction_id": 1, "source_id": source}}}, true)
+	must(tx.Create(&model.CategorizationRule{UserID: uid, Pattern: "Older Purchase", MatchType: "contains", HideMatches: true, MarkReviewed: true}).Error)
+	withRule := preview(false)
+	mapped := withRule["lines"].([]any)[0].(args)
+	if mapped["hidden"] != true || mapped["reviewed"] != true || withRule["digest"] == p["digest"] || withRule["digest"] != preview(false)["digest"] {
+		t.Fatal("rule effects missing or changing across identical previews")
+	}
+	call("apply_correction", args{"operation_id": "offset", "digest": p["digest"], "lines": p["lines"]}, true)
+	call("withdraw_adjustments", args{"operation_id": "withdraw", "digest": p["digest"], "lines": p["lines"]}, true)
+	must(tx.SavePoint("before_conflicts").Error)
+	must(tx.Exec("UPDATE transactions SET amount=-30 WHERE account_id=? AND kind='flow'", account).Error)
+	preview(true)
+	must(tx.Exec("UPDATE transactions SET deleted_at=now(),deleted_by='user' WHERE account_id=? AND kind='flow'", account).Error)
+	preview(true)
+	must(tx.RollbackTo("before_conflicts").Error)
+	draft := " WHERE user_id=? AND external_id=(SELECT provider_id FROM plaid_source_rows WHERE id=?)"
+	res := tx.Exec("UPDATE plaid_transaction_links SET confirmed_new=true"+draft, uid, source)
+	must(res.Error)
+	if res.RowsAffected != 1 {
+		t.Fatal("missing fixture draft")
+	}
+	preview(true)
+	must(tx.Exec("DELETE FROM plaid_transaction_links"+draft, uid, source).Error)
+	preview(false)
+	must(tx.Exec(`DELETE FROM plaid_transaction_links WHERE user_id=? AND account_link_id IN
+		(SELECT id FROM plaid_account_links WHERE account_id=? AND retired)`, uid, account).Error)
+	preview(false)
+	must(tx.SavePoint("archived").Error)
+	must(tx.Exec(`INSERT INTO plaid_account_links
+		(user_id,plaid_item_id,external_id,account_id,institution,name,account_type,currency,retired,relinked_at)
+		SELECT user_id,plaid_item_id,external_id || '-ambiguous',account_id,institution,name,account_type,currency,retired,relinked_at
+		FROM plaid_account_links WHERE account_id=? AND retired AND relinked_at IS NOT NULL`, account).Error)
+	preview(true)
+	must(tx.RollbackTo("archived").Error)
+	must(tx.Exec("UPDATE accounts SET is_active=false WHERE id=?", account).Error)
+	preview(true)
+	must(tx.RollbackTo("archived").Error)
+	// Switch the same synthetic capture to the verified current account.
+	var active struct {
+		ID         int64
+		ExternalID string
+	}
+	must(tx.Raw(`SELECT l.plaid_item_id AS id,l.external_id FROM plaid_account_links l JOIN accounts a
+	 ON a.id=l.account_id AND a.plaid_account_id=l.external_id WHERE a.id=? AND NOT l.retired`, account).Scan(&active).Error)
+	pii := repository.NewPIIRepository(tx)
+	raw, e := pii.Get(ctx, "plaid_source_row", source, "payload")
+	must(e)
+	var original map[string]json.RawMessage
+	must(json.Unmarshal([]byte(raw), &original))
+	save := func() {
+		body, e := json.Marshal(original)
+		must(e)
+		must(pii.Set(ctx, "plaid_source_row", source, "payload", string(body)))
+	}
+	original["account_id"], err = json.Marshal(active.ExternalID)
+	must(err)
+	original["amount"] = json.RawMessage("30.000000000000000001")
+	save()
+	preview(true)
+	must(tx.Exec("UPDATE plaid_source_rows SET plaid_item_id=?,provider_account_id=? WHERE id=?", active.ID, active.ExternalID, source).Error)
+	preview(true) // The older revision still belongs to a different connection.
+	original["transaction_id"] = json.RawMessage(`"independent-source"`)
+	save()
+	must(tx.Exec("UPDATE plaid_source_rows SET provider_id='independent-source' WHERE id=?", source).Error)
+	current := preview(false)
+	if current["lines"].([]any)[0].(args)["delta"] != "-30.000000000000000001" {
+		t.Fatal("lost source precision")
+	}
+	original["iso_currency_code"] = json.RawMessage(`"EUR"`)
+	save()
+	preview(true)
+	original["iso_currency_code"] = json.RawMessage(`"USD"`)
+	original["pending_transaction_id"] = json.RawMessage(`"was-pending"`)
+	save()
+	preview(true)
+	delete(original, "pending_transaction_id")
+	original["pending"] = json.RawMessage("true")
+	save()
+	preview(true)
+	must(tx.RollbackTo("archived").Error)
+	must(tx.Exec("UPDATE plaid_source_rows SET event='removed' WHERE id=?", source).Error)
+	preview(true)
+	var count int64
+	must(tx.Table("correction_receipts").Where("user_id=?", uid).Count(&count).Error)
+	if count != 0 {
+		t.Fatal("preview wrote a receipt")
+	}
+	must(tx.Table("plaid_source_rows").Where("id=? AND transaction_id IS NULL AND outcome='pending_review'", source).Count(&count).Error)
+	if count != 1 {
+		t.Fatal("preview changed the source link")
+	}
+}
