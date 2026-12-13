@@ -289,7 +289,9 @@ export function AccountsPage() {
                 <td className="px-4 py-2 text-right align-top">
                   {a.holdings_pending ? (
                     <div className="text-sm text-amber-700">
-                      Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
+                      {a.holdings_notice ? 'No confirmed holdings yet.' : (
+                        <>Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link></>
+                      )}
                     </div>
                   ) : (
                     <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency} />
@@ -623,7 +625,7 @@ function ReportedProvenance({ account: a }: { account: Account }) {
   if (line.kind === 'when') {
     return (
       <div className="mt-0.5 text-xs text-gray-500">
-        Reported <TimeAgo when={line.at} /> {reportedBy(a.last_observed_source)}
+        {a.holdings_notice ? 'Partial report' : 'Reported'} <TimeAgo when={line.at} /> {reportedBy(a.last_observed_source)}
       </div>
     )
   }

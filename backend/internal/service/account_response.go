@@ -22,6 +22,7 @@ type AccountResponse struct {
 	LastSyncStatus *string    `json:"last_sync_status"`
 	LastSyncedAt   *time.Time `json:"last_synced_at"`
 	LastSyncError  *string    `json:"last_sync_error"`
+	HoldingsNotice string     `json:"holdings_notice,omitempty"`
 
 	// Balance is the valuation-derived account value — Σ positions × prices
 	// in the account's primary quote asset, at response time. ADR-0013

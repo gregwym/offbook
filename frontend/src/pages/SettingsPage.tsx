@@ -1316,6 +1316,7 @@ function statusSummary(it: PlaidItem): ReactNode {
     case 'ok':
       return it.last_synced_at ? <>Synced <TimeAgo when={it.last_synced_at} /></> : 'Synced'
     case 'ok_with_errors':
+      if (it.holdings_notice) return <span className="text-amber-800">{it.holdings_notice}</span>
       return it.last_synced_at
         ? <>Synced <TimeAgo when={it.last_synced_at} /> (with errors)</>
         : 'Synced (with errors)'

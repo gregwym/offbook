@@ -116,7 +116,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
               ? 'Review differences'
               : account.statement_status === 'unverified'
                 ? 'Statement not verified'
-                : account.last_observed_at && !account.balance_unconfirmed
+                : account.last_observed_at && !account.balance_unconfirmed && !account.holdings_notice
                 ? `Matched · ${account.last_observed_at.slice(0, 10)}`
                 : 'View history'}</span>
           </Link>

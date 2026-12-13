@@ -31,6 +31,20 @@ it('shows the bank balance without declaring a linked card matched', async () =>
   expect(screen.queryByText(/Matched|Review differences/)).toBeNull()
 })
 
+it('labels the affected holding without presenting a previous report as a fresh match', async () => {
+  const portfolio = {
+    ...account1, account_type: 'investment', last_sync_status: 'ok_with_errors',
+    last_observed_at: '2026-07-10T15:30:00Z', needs_attention: false,
+    holdings_notice: 'SYN: Plaid reported different quantities. Last verified 2026-07-09 18:30 UTC.',
+    positions: [{ asset_id: 22, symbol: 'SYN', kind: 'equity', quantity: '4', value: '100' }],
+  }
+  server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data: portfolio })))
+  openAccount('/accounts/1/holdings')
+  expect(await screen.findByText(portfolio.holdings_notice)).toBeVisible()
+  expect(screen.getByRole('cell', { name: '4' })).toBeVisible()
+  expect(screen.queryByText(/Matched|Retry sync|Check connection/)).toBeNull()
+})
+
 it('starts with account history and keeps the selected holding on every request', async () => {
   const portfolio = {
     ...account1, name: 'Sample brokerage', account_type: 'investment',

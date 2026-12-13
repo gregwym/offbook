@@ -11,6 +11,7 @@ export type PlaidItem = {
   institution_name?: string | null
   status: string
   last_synced_at?: string | null
+  holdings_notice?: string
   last_sync_error?: string | null
   last_sync_status: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' | 'reauth_required'
   unresolved_sync_errors?: number

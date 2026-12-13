@@ -48,6 +48,7 @@ export type Account = {
   last_sync_status: SyncStatus | null
   last_synced_at: string | null
   last_sync_error: string | null
+  holdings_notice?: string
   // last_observed_at/last_observed_source join the most recent
   // account_balance_observations row (ADR-0017) across the account's
   // positions (#369) — when a balance/holdings figure was last confirmed

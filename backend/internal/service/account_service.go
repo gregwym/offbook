@@ -578,7 +578,12 @@ func (s *AccountService) buildResponse(a *model.Account, items map[string]*model
 		t := *item.LastSyncedAt
 		resp.LastSyncedAt = &t
 	}
-	if item.LastSyncError != nil {
+	if notice, holdingsOnly := HoldingsNotice(item, a); holdingsOnly {
+		resp.HoldingsNotice = notice
+		if notice == "" {
+			status = "ok"
+		}
+	} else {
 		resp.LastSyncError = item.LastSyncError
 	}
 	return resp
