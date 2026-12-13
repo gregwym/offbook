@@ -300,6 +300,16 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 			rows := []any{cashDividend}
 			switch phase {
+			case "partial fills":
+				rows = nil
+				for i, fill := range []struct {
+					shares   int
+					net, fee json.Number
+				}{{-1, "-9.90", "0.10"}, {-2, "-19.80", "0.20"}, {-1, "-9.90", "0.10"}} {
+					row := trade(fmt.Sprintf("execution-%d", i), "sell", "sell", day(2), fill.shares, 0)
+					row["name"], row["amount"], row["fees"] = "Fixture execution", fill.net, fill.fee
+					rows = append(rows, row)
+				}
 			case "coin legacy", "coin corrected", "coin conflict":
 				purchase := trade(phase, "buy", "buy", day(5), 1, 10)
 				purchase["security_id"] = "legacy-coin"
@@ -1049,6 +1059,63 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if got := request(http.MethodGet, "/plaid/items", "", 200).Body.String(); !strings.Contains(got, "investment asset classification conflicts with existing account history") {
 		t.Fatal("the linked institution did not report the asset conflict")
 	}
+
+	t.Run("partial fills stay distinct across pages and retries", func(t *testing.T) {
+		// The broker split one sale into executions 0 and 1. Execution 2
+		// belongs to another order. The feed carries no order identifier.
+		positions("85", "10")
+		setPhase("partial fills")
+		for range 2 {
+			post(path+"/sync-investment-transactions", "", 200)
+			positions("124.6", "6")
+		}
+		want := map[string]string{prefix + "-execution-0": "1", prefix + "-execution-1": "2", prefix + "-execution-2": "1"}
+		var quantity, proceeds, fees decimal.Decimal
+		for offset := range 3 {
+			var page struct {
+				Data  []model.Transaction
+				Total int
+			}
+			get(index+fmt.Sprintf("&search=Fixture%%20execution&group_trades=true&limit=1&offset=%d", offset), &page)
+			if page.Total != 3 || len(page.Data) != 2 {
+				t.Fatalf("page %d has %d legs, total %d activities", offset, len(page.Data), page.Total)
+			}
+			shares, cash := page.Data[0], page.Data[1]
+			if shares.AssetID == account.PrimaryQuoteAssetID {
+				shares, cash = cash, shares
+			}
+			if shares.TransferPairID == nil || *shares.TransferPairID != cash.ID || cash.TransferPairID == nil ||
+				*cash.TransferPairID != shares.ID || cash.AssetID != account.PrimaryQuoteAssetID {
+				t.Fatalf("page %d split a trade", offset)
+			}
+			var sources struct {
+				Data  []plaidsource.Row
+				Total int
+			}
+			get(fmt.Sprintf("%s?transaction_id=%d", portfolioSources, shares.ID), &sources)
+			if sources.Total != 1 || len(sources.Data) != 1 {
+				t.Fatalf("expected one source per execution on page %d", offset)
+			}
+			source := sources.Data[0]
+			if source.CashTransactionID == nil || *source.CashTransactionID != cash.ID || want[source.ProviderID] != shares.Amount.Neg().String() {
+				t.Fatalf("wrong or repeated execution on page %d", offset)
+			}
+			delete(want, source.ProviderID)
+			var detail struct{ Data plaidsource.Detail }
+			get(fmt.Sprintf("%s/%d", portfolioSources, source.ID), &detail)
+			var raw struct{ Price, Fees decimal.Decimal }
+			check(json.Unmarshal([]byte(detail.Data.Payload), &raw))
+			if !shares.Amount.Neg().Mul(raw.Price).Sub(raw.Fees).Equal(cash.Amount) {
+				t.Fatal("net proceeds must include the fee once")
+			}
+			quantity = quantity.Sub(shares.Amount)
+			proceeds = proceeds.Add(cash.Amount)
+			fees = fees.Add(raw.Fees)
+		}
+		if quantity.String() != "4" || proceeds.String() != "39.6" || fees.String() != "0.4" || proceeds.Div(quantity).String() != "9.9" {
+			t.Fatalf("sold %s for %s net, fees %s", quantity, proceeds, fees)
+		}
+	})
 }
 
 type investmentHistoryItemRepo struct {
