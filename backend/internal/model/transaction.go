@@ -1,11 +1,24 @@
 package model
 
 import (
+	"errors"
+	"regexp"
 	"time"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
+
+// Plain decimal strings matching the ledger's NUMERIC(30,18) precision.
+var ledgerAmount = regexp.MustCompile(`^-?[0-9]{1,12}(\.[0-9]{1,18})?$`)
+
+// ParseLedgerAmount rejects inputs that would require rounding or overflow.
+func ParseLedgerAmount(text string) (decimal.Decimal, error) {
+	if !ledgerAmount.MatchString(text) {
+		return decimal.Zero, errors.New("invalid ledger amount")
+	}
+	return decimal.NewFromString(text)
+}
 
 // Transaction kinds (ADR-0017). `kind` classifies a row for both quantity
 // reconstruction (positions = Σ amount per account/asset) and flow analytics.

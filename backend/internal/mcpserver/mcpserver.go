@@ -2,7 +2,7 @@
 // endpoint (Streamable HTTP, stateless, JSON responses).
 //
 // Report keys select one book. Debug keys select named detail reads.
-// A unified key exposes both sets, with separate book reads and owner-only corrections.
+// A unified key exposes both sets, with separate book reads and owner-only account operations and corrections.
 // Every call rechecks its credential before execution.
 package mcpserver
 
@@ -161,7 +161,7 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 		text := instructions
 		switch g.Kind {
 		case model.MCPUnified:
-			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings. Preview corrections first. Require owner approval for each apply or undo in Agent Gateway."
+			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings. Preview corrections first. Require owner approval for every write in Agent Gateway. Check account and reconciliation history before repeating a write."
 		case model.MCPDebug:
 			text = "Read-only troubleshooting for the Offbook user who issued this credential. Use the named tools and their filters to read records visible to that user."
 		}

@@ -50,27 +50,27 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 		}
 		return mcpserver.DebugResult{Data: receipt}, err
 	}
-	mcpserver.AddWriteTool(t, "apply_correction", "Add opposite adjustments for posted flows, leaving originals intact. Copy the digest and lines from read_correction_preview (offset items only). Require owner approval in Agent Gateway.", false,
+	mcpserver.AddCorrectionTool(t, "apply_correction", "Add opposite adjustments for posted flows, leaving originals intact. Copy the digest and lines from read_correction_preview (offset items only). Require owner approval in Agent Gateway.", false,
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.ApplyCorrection(ctx, userID, in, 0))
 		})
-	mcpserver.AddWriteTool(t, "recover_bank_entries", "Post only selected missing bank entries. Copy the digest and lines from read_correction_preview (recover_source items only). Require separate owner approval in Agent Gateway.", false,
+	mcpserver.AddCorrectionTool(t, "recover_bank_entries", "Post only selected missing bank entries. Copy the digest and lines from read_correction_preview (recover_source items only). Require separate owner approval in Agent Gateway.", false,
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.RecoverBankEntries(ctx, userID, in))
 		})
-	mcpserver.AddWriteTool(t, "revise_opening", "Correct existing bank openings using confirmed first-period amounts and dates. Use only revise_opening preview lines and digest. Require owner approval in Agent Gateway.", true,
+	mcpserver.AddCorrectionTool(t, "revise_opening", "Correct existing bank openings using confirmed first-period amounts and dates. Use only revise_opening preview lines and digest. Require owner approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.ReviseOpening(ctx, userID, in))
 		})
-	mcpserver.AddWriteTool(t, "withdraw_opening", "Remove erroneous bank openings only for confirmed zero openings. Use only withdraw_opening preview lines and digest. Require separate deletion approval in Agent Gateway.", true,
+	mcpserver.AddCorrectionTool(t, "withdraw_opening", "Remove erroneous bank openings only for confirmed zero openings. Use only withdraw_opening preview lines and digest. Require separate deletion approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.WithdrawOpening(ctx, userID, in))
 		})
-	mcpserver.AddWriteTool(t, "withdraw_adjustments", "Remove selected system adjustments. Copy the digest and lines from read_correction_preview (withdraw_adjustment items only). Require separate owner approval in Agent Gateway.", true,
+	mcpserver.AddCorrectionTool(t, "withdraw_adjustments", "Remove selected system adjustments. Copy the digest and lines from read_correction_preview (withdraw_adjustment items only). Require separate owner approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.WithdrawAdjustments(ctx, userID, in))
 		})
-	mcpserver.AddWriteTool(t, "undo_correction", "Reverse one receipt in full by removing unchanged offsets or recovered bank entries, restoring withdrawn adjustments or reversing opening changes. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
+	mcpserver.AddCorrectionTool(t, "undo_correction", "Reverse one receipt in full by removing unchanged offsets or recovered bank entries, restoring withdrawn adjustments or reversing opening changes. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in struct {
 			plaid.CorrectionOrder
 			UndoOf int64 `json:"undo_of"`

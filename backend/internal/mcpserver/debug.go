@@ -54,19 +54,31 @@ func AddDebugTool[I any](t *DebugTools, name, description string, read func(cont
 	addLedgerTool(t, tool, read)
 }
 
-// AddWriteTool is available only to newly issued unified credentials.
+// AddCorrectionTool registers a write protected by an operation ID and receipt.
+func AddCorrectionTool[I any](t *DebugTools, name, description string, destructive bool, write func(context.Context, int64, I) (DebugResult, error)) {
+	addWriteTool(t, name, description, destructive, true, write)
+}
+
+// AddWriteTool registers an ordinary business write. Never promise safe retries.
 func AddWriteTool[I any](t *DebugTools, name, description string, destructive bool, write func(context.Context, int64, I) (DebugResult, error)) {
+	addWriteTool(t, name, description, destructive, false, write)
+}
+
+func addWriteTool[I any](t *DebugTools, name, description string, destructive, receipted bool, write func(context.Context, int64, I) (DebugResult, error)) {
 	if !t.IsUnified() {
 		return
 	}
 	addLedgerTool(t, &mcp.Tool{
 		Name: name, Description: description,
-		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: receipted},
 	}, write)
 }
 
 func addLedgerTool[I any](t *DebugTools, tool *mcp.Tool, call func(context.Context, int64, I) (DebugResult, error)) {
-	const retry = "Check the receipt by operation ID before retrying."
+	retry := "Check the current record before requesting another write."
+	if tool.Annotations.IdempotentHint {
+		retry = "Check the receipt by operation ID before retrying."
+	}
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in I) (*mcp.CallToolResult, any, error) {
 		ctx = logging.WithPrivateLogs(ctx)
 		g := t.reader.grant

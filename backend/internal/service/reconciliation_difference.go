@@ -93,8 +93,8 @@ type DifferencePreview struct {
 	Current       *decimal.Decimal `json:"current" binding:"required"`
 }
 
-// ConfirmDifference is reachable only through the owner's authenticated
-// account route. Re-read the latest observation after taking the same
+// ConfirmDifference serves the owner's web and unified MCP requests.
+// Re-read the latest observation after taking the same
 // transaction-scoped position lock as sync, and never trust the posted amount.
 func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountID int64, in DifferencePreview) (*RecordedBalanceTxn, error) {
 	var recorded RecordedBalanceTxn
