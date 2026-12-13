@@ -367,6 +367,104 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 	}
 }
 
+func TestCardOpening_CorrectedSettlement(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		removeHold bool
+	}{
+		{"hold removed before correction", true},
+		{"hold still present", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx := t.Context()
+			db := openPlaidTestDB(t)
+			user := seedPlaidTestUser(t, db)
+			t.Cleanup(func() {
+				if err := db.Unscoped().Where("user_id = ?", user).Delete(&model.PlaidSyncError{}).Error; err != nil {
+					t.Error(err)
+				}
+			})
+			date := time.Now().UTC().AddDate(0, 0, -3).Format(time.DateOnly)
+			var round atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				n := round.Load()
+				switch r.URL.Path {
+				case "/accounts/get":
+					balance := 50
+					if n > 0 {
+						balance = 55
+					}
+					fmt.Fprintf(w, `{"accounts":[{"account_id":"card","name":"Card","type":"credit","subtype":"credit card","balances":{"current":%d,"iso_currency_code":"USD"}}],"item":{"item_id":"settle","products":["transactions"]}}`, balance)
+				case "/transactions/sync":
+					added, modified, removed := []any{}, []any{}, []any{}
+					charge := map[string]any{"transaction_id": "posted", "pending_transaction_id": "hold", "account_id": "card", "date": date, "name": "Charge", "amount": 5, "iso_currency_code": "USD"}
+					switch n {
+					case 0:
+						added = append(added, map[string]any{"transaction_id": "recent", "account_id": "card", "date": date, "name": "Recent", "amount": 10, "iso_currency_code": "USD"})
+						delete(charge, "pending_transaction_id")
+						charge["transaction_id"], charge["pending"] = "hold", true
+						added = append(added, charge)
+					case 1:
+						charge["amount"] = 1_000_000_000_000 // exceeds ledger precision
+						added = append(added, charge)
+						if tc.removeHold {
+							removed = append(removed, map[string]string{"transaction_id": "hold", "account_id": "card"})
+						}
+					default:
+						modified = append(modified, charge)
+					}
+					if err := json.NewEncoder(w).Encode(map[string]any{"added": added, "modified": modified, "removed": removed, "next_cursor": fmt.Sprint(n + 1), "has_more": false}); err != nil {
+						t.Error(err)
+					}
+				default:
+					t.Errorf("unexpected path %s", r.URL.Path)
+				}
+			}))
+			defer upstream.Close()
+			svc := newOpeningService(t, db, user, "settle", upstream.URL)
+			rows := repository.NewTransactionRepository(db)
+			var hold model.Transaction
+			for i := int32(0); i < 4; i++ {
+				round.Store(i)
+				if err := svc.SyncItem(ctx, user, "settle"); err != nil {
+					t.Fatal(err)
+				}
+				switch i {
+				case 0:
+					if err := db.Where("user_id = ? AND plaid_transaction_id = ?", user, "hold").First(&hold).Error; err != nil || !hold.Pending {
+						t.Fatalf("missing initial hold: %v", err)
+					}
+				case 1:
+					item, err := repository.NewPlaidItemRepository(db).GetByPlaidItemID(ctx, user, "settle")
+					if err != nil || item.LastSyncStatus != "ok_with_errors" {
+						t.Fatalf("expected failed settlement, got %+v: %v", item, err)
+					}
+					continue
+				default:
+					reports, err := repository.NewBalanceObservationRepository(db).ListByAccountAsset(ctx, user, hold.AccountID, hold.AssetID)
+					if err != nil || len(reports) == 0 || reports[0].ObservedQuantity.String() != "-55" {
+						t.Fatalf("round %d: missing bank report of -55: %v", i, err)
+					}
+					var posted model.Transaction
+					err = db.Where("user_id = ? AND plaid_transaction_id = ?", user, "posted").First(&posted).Error
+					if err != nil || posted.ID != hold.ID || posted.Pending {
+						t.Errorf("round %d: expected hold %d to settle, got %d pending=%v: %v", i, hold.ID, posted.ID, posted.Pending, err)
+					}
+				}
+				total, err := rows.FoldQuantity(ctx, user, hold.AccountID, hold.AssetID)
+				if err != nil || total.String() != "-55" {
+					t.Errorf("round %d: ledger %s, want -55: %v", i, total, err)
+				}
+				entries, err := rows.ListReconciling(ctx, user, hold.AccountID)
+				if err != nil || len(entries) != 1 || entries[0].Kind != model.KindOpeningBalance || entries[0].Amount.String() != "-40" {
+					t.Errorf("round %d: expected one unchanged -40 opening, got %+v: %v", i, entries, err)
+				}
+			}
+		})
+	}
+}
+
 func TestCardOpening_LateHistory(t *testing.T) {
 	for _, tc := range []struct {
 		name, action, wantOpening, wantTotal string
