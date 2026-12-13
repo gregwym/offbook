@@ -38,6 +38,8 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 		{name: "full history on first sync"},
 		{name: "old connection with holdings first and history in batches", staged: true},
 		{name: "unknown cash stays unobserved", unknownCash: true},
+		{name: "missing quantity without cash then recovery", holdingCase: "missing without cash"},
+		{name: "missing quantity with zero cash then recovery", holdingCase: "missing with zero cash"},
 		{name: "identical source row is counted once", holdingCase: "duplicate"},
 		{name: "conflicting source rows stay unobserved even when their values add up", holdingCase: "conflict"},
 		{name: "a total and its components are not three positions", holdingCase: "total and parts"},
@@ -46,6 +48,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 	} {
 		name, staged, unknownCash := test.name, test.staged, test.unknownCash
 		t.Run(name, func(t *testing.T) {
+			missingQuantity := test.holdingCase == "missing without cash" || test.holdingCase == "missing with zero cash"
 			unconfirmed := test.holdingCase == "unconfirmed" || test.holdingCase == "conflict" || test.holdingCase == "total and parts"
 			check := func(err error) {
 				t.Helper()
@@ -109,6 +112,13 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					}
 					holdings := []any{holding(firstSecurity, 4, 10), holding(otherSecurity, 6, 10), cashHolding}
 					switch {
+					case missingQuantity && step < 4:
+						stock := holding(firstSecurity, 10, 10)
+						stock["quantity"] = nil
+						holdings = []any{stock}
+						if test.holdingCase == "missing with zero cash" {
+							holdings = append(holdings, cashHolding)
+						}
 					case unknownCash:
 						holdings = []any{holding(firstSecurity, 10, 10), cashHolding}
 					case test.holdingCase == "duplicate":
@@ -188,6 +198,26 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 				var reply struct{ Data service.AccountResponse }
 				check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &reply))
 				return reply.Data
+			}
+			if missingQuantity {
+				items := call(http.MethodGet, "/plaid/items", "", 200)
+				if !strings.Contains(items.Body.String(), `"last_sync_status":"ok_with_errors"`) {
+					t.Fatal("missing quantity should warn without losing trades")
+				}
+				var legs int64
+				check(db.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", account.ID, model.KindTradeLeg).Count(&legs).Error)
+				var reports []model.AccountBalanceObservation
+				check(db.Where("account_id = ?", account.ID).Find(&reports).Error)
+				if legs != 4 {
+					t.Fatalf("got %d trade legs before recovery, want 4", legs)
+				}
+				if test.holdingCase == "missing with zero cash" {
+					if len(reports) != 1 || reports[0].AssetID != account.PrimaryQuoteAssetID || !reports[0].ObservedQuantity.IsZero() {
+						t.Fatalf("expected only the reported cash zero, got %v", reports)
+					}
+				} else if len(reports) != 0 {
+					t.Fatalf("unexpected first reports: %v", reports)
+				}
 			}
 			for step := int32(4); step <= 5; step++ {
 				phase.Store(step)

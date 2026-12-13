@@ -217,8 +217,16 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 
 	holdingSecurities := make(map[string]string)
 	for _, h := range h.snapshot.Holdings {
-		if security, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
+		security, known := securities[h.PlaidSecurityID]
+		if !known {
+			continue
+		}
+		// A missing quantity is a partial response. Keep its trades and
+		// other reports, but do not use it to establish a live security.
+		if h.MissingQuantity || !h.Quantity.IsZero() {
 			delete(missing, h.PlaidAccountID)
+		}
+		if !h.Quantity.IsZero() {
 			symbol := SecuritySymbol(security)
 			if id, seen := holdingSecurities[symbol]; !seen {
 				holdingSecurities[symbol] = h.PlaidSecurityID

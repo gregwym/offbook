@@ -26,7 +26,7 @@ For example, if a portfolio with cash and nine shares later reports only cash co
 
 [Plaid reports quantity as a total](https://plaid.com/docs/api/products/investments/#investmentsholdingsget). Group rows within one account. Count identical reports for the same security once. If rows for that security disagree, do not choose one or add them, even when their values sum to the account balance. Keep the original trade history. Distinct security IDs mapped to one asset can contribute separate quantities when the portfolio total checks out.
 
-Linked Institutions warns about skipped balances even on the first sync. A first explicit security zero needs the same portfolio coverage as a later closure. Otherwise a partial report could prevent the first verified opening. Direct cash reports remain independent. See `TestPlaidInvestmentHistory_FirstOpening` and `TestBrokerageClosedHolding`.
+Linked Institutions warns about skipped balances even on the first sync. A known security with a missing quantity still allows verified trades and explicit cash to be recorded, even with no positive holdings. An entirely missing portfolio still fails sync. A first explicit security zero needs the same portfolio coverage as a later closure. Otherwise a partial report could prevent the first verified opening. Direct cash reports remain independent. See `TestPlaidInvestmentHistory_FirstOpening` and `TestBrokerageClosedHolding`.
 
 ## First empty portfolio (#749)
 
