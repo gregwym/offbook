@@ -239,7 +239,8 @@ func (access recordAccess) planEdit(tx *gorm.DB, user int64, e RecordEdit) (Reco
 		if !slices.Contains(strings.Fields(fields), k) {
 			return ch, ErrCorrectionSelection
 		}
-		if v == "" && (k == "target_date" || k == "account_id" || k == "category_id") && e.Action == "update" && !(e.Table == "budgets" && k == "category_id") {
+		optional := k == "target_date" || k == "account_id" || (k == "category_id" && e.Table != "budgets")
+		if v == "" && e.Action == "update" && optional {
 			after.Values[k] = nil
 			continue
 		}

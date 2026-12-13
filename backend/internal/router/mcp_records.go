@@ -21,7 +21,9 @@ func registerRecords(t *mcpserver.DebugTools, svc *plaid.CorrectionReceipts) {
 		func(ctx context.Context, user int64, in struct {
 			Table string `json:"table"`
 			ID    int64  `json:"id,omitempty"`
-		}) (mcpserver.DebugResult, error) { return result(svc.ReadRecord(ctx, user, in.Table, in.ID)) })
+		}) (mcpserver.DebugResult, error) {
+			return result(svc.ReadRecord(ctx, user, in.Table, in.ID))
+		})
 	mcpserver.AddDebugTool(t, "record_preview", "Preview edits across tables. Use read_records for fields. Creates omit id. Delete is soft. Final domain validation runs at apply. No file, bank or sharing changes.",
 		func(ctx context.Context, user int64, in struct {
 			Edits []plaid.RecordEdit `json:"edits"`
@@ -38,7 +40,9 @@ func registerRecords(t *mcpserver.DebugTools, svc *plaid.CorrectionReceipts) {
 		})
 	mcpserver.AddDebugTool(t, "record_undo", "Preview reversal of one unchanged apply_records receipt.", func(ctx context.Context, user int64, in struct {
 		UndoOf int64 `json:"undo_of"`
-	}) (mcpserver.DebugResult, error) { return result(svc.PreviewRecords(ctx, user, plaid.RecordRequest{UndoOf: in.UndoOf})) })
+	}) (mcpserver.DebugResult, error) {
+		return result(svc.PreviewRecords(ctx, user, plaid.RecordRequest{UndoOf: in.UndoOf}))
+	})
 	mcpserver.AddCorrectionTool(t, "undo_records", "After separate owner approval copy undo_of, digest from read_record_undo and a new operation_id.", true,
 		func(ctx context.Context, user int64, in struct {
 			UndoOf      int64  `json:"undo_of"`
