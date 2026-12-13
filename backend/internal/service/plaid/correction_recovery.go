@@ -14,6 +14,13 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
+// RecoveryRejection contains only fixed explanations for owned originals.
+// Writes treat it like any other invalid selection.
+type RecoveryRejection string
+
+func (r RecoveryRejection) Error() string { return string(r) }
+func (r RecoveryRejection) Unwrap() error { return ErrCorrectionSelection }
+
 // Use the owner's current account as the anchor. A retired item must be the
 // unique matching replacement, even if the last draft is gone.
 func recoveryBinding(tx *gorm.DB, current *model.PlaidItem, source plaidsource.Row) (*bankBackfillAccount, error) {
@@ -55,21 +62,24 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 		return CorrectionLine{}, err
 	}
 	if account.PlaidItemID == nil {
-		return CorrectionLine{}, ErrCorrectionSelection
+		return CorrectionLine{}, RecoveryRejection("The account has no current bank connection.")
 	}
 	current, err := repository.NewPlaidItemRepository(tx).GetByPlaidItemID(ctx, userID, *account.PlaidItemID)
 	if err != nil {
 		return CorrectionLine{}, err
 	}
 	if current.Status != "active" {
-		return CorrectionLine{}, ErrCorrectionSelection
+		return CorrectionLine{}, RecoveryRejection("The bank connection is inactive.")
 	}
 	binding, err := recoveryBinding(tx, current, source)
 	if err != nil {
 		return CorrectionLine{}, err
 	}
-	if binding == nil || binding.LinkID == 0 || binding.ReplacementID != source.PlaidItemID || binding.ExternalID != source.ProviderAccountID {
-		return CorrectionLine{}, ErrCorrectionSelection
+	if binding == nil || binding.LinkID == 0 {
+		return CorrectionLine{}, RecoveryRejection("No single eligible account link was found for this original.")
+	}
+	if binding.ReplacementID != source.PlaidItemID || binding.ExternalID != source.ProviderAccountID {
+		return CorrectionLine{}, RecoveryRejection("The saved connection or source account differs from the matching account link.")
 	}
 	scope := bankSourceScope{from: source.BookedDate, to: source.BookedDate, before: source.BookedDate, sourceID: item.SourceID}
 	plan, _, err := bankSourceCandidates(ctx, tx, current, *binding, scope)
@@ -77,26 +87,41 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 		return CorrectionLine{}, err
 	}
 	input, ok := plan.inputs[source.ID]
-	if !ok || input.PendingTransactionID != "" {
-		return CorrectionLine{}, ErrCorrectionSelection
+	if !ok {
+		return CorrectionLine{}, RecoveryRejection("Select the latest unbooked bank version awaiting review.")
+	}
+	if input.PendingTransactionID != "" {
+		return CorrectionLine{}, RecoveryRejection("The original references a pending transaction.")
 	}
 	// Check the entire ledger, including user deletions, pending rows, and
 	// paired transfers. A review decision or earlier linked version wins.
-	var conflict bool
-	err = tx.Raw(`SELECT EXISTS(
-		SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND
-			(external_id=@provider OR (asset_id=@asset AND transaction_date=@day AND amount=@amount AND kind='flow'))
-		UNION ALL SELECT FROM plaid_transaction_links WHERE user_id=@user AND
-			(canonical_id=@provider OR (external_id=@provider AND account_link_id<>@link))
-		UNION ALL SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
-			AND reason<>'cursor_already_advanced' AND (transaction_id IS NOT NULL OR cash_transaction_id IS NOT NULL OR plaid_item_id<>@item OR provider_account_id<>@external)
- )`, map[string]any{"user": userID, "account": account.ID, "provider": source.ProviderID, "asset": binding.AssetID, "day": source.BookedDate,
+	var conflict string
+	err = tx.Raw(`SELECT CASE
+		WHEN EXISTS (SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND external_id=@provider)
+			THEN 'The account already references this external ID, possibly in a deleted entry.'
+		WHEN EXISTS (SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND
+			asset_id=@asset AND transaction_date=@day AND amount=@amount AND kind='flow')
+			THEN 'A flow has the same amount on the same day in this account, possibly in a deleted entry.'
+		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND canonical_id=@provider)
+			THEN 'Another transaction uses this bank ID as its canonical match.'
+		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND external_id=@provider AND account_link_id<>@link)
+			THEN 'Another account link references this bank ID.'
+		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
+			AND reason<>'cursor_already_advanced' AND (transaction_id IS NOT NULL OR cash_transaction_id IS NOT NULL))
+			THEN 'A saved version of this original already has a ledger link.'
+		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
+			AND reason<>'cursor_already_advanced' AND (plaid_item_id<>@item OR provider_account_id<>@external))
+			THEN 'This bank ID appears on another connection or source account.'
+		ELSE '' END`, map[string]any{"user": userID, "account": account.ID, "provider": source.ProviderID, "asset": binding.AssetID, "day": source.BookedDate,
 		"amount": input.Amount.Neg(), "link": binding.LinkID, "item": source.PlaidItemID, "external": source.ProviderAccountID}).Scan(&conflict).Error
 	if err != nil {
 		return CorrectionLine{}, err
 	}
-	if conflict || input.Amount.IsZero() {
-		return CorrectionLine{}, ErrCorrectionSelection
+	if conflict != "" {
+		return CorrectionLine{}, RecoveryRejection(conflict)
+	}
+	if input.Amount.IsZero() {
+		return CorrectionLine{}, RecoveryRejection("The original amount is zero.")
 	}
 	if p.mapper == nil {
 		p.mapper, err = NewCategoryMapper(ctx, repository.NewPlaidCategoryMapRepository(tx))

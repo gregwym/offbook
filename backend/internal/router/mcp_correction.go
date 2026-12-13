@@ -19,7 +19,10 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 			UndoOf int64                  `json:"undo_of,omitempty"`
 		}) (mcpserver.DebugResult, error) {
 			plan, err := svc.Preview(ctx, userID, in.Items, in.UndoOf)
+			var reason plaid.RecoveryRejection
 			switch {
+			case errors.As(err, &reason):
+				err = mcpserver.DebugError(reason.Error())
 			case errors.Is(err, plaid.ErrCorrectionSelection), errors.Is(err, repository.ErrNotFound):
 				err = mcpserver.DebugError("Check the selected entries, their posted status and current source evidence.")
 			case errors.Is(err, plaid.ErrCorrectionConflict):
