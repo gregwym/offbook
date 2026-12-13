@@ -29,7 +29,6 @@ func NewPlaidHandler(s *plaidsvc.Service, plaidEnv string) *PlaidHandler {
 // that case the handlers 503 with a clear code so the frontend can hide
 // the Connect button.
 func (h *PlaidHandler) Register(g *gin.RouterGroup) {
-	g.POST("/plaid/institutions/search", h.SearchInstitutions)
 	g.POST("/plaid/link/token", h.CreateLinkToken)
 	g.POST("/plaid/link/exchange", h.ExchangePublicToken)
 	g.GET("/plaid/items", h.ListItems)
@@ -49,25 +48,9 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.POST("/plaid/items/:item_id/sandbox/reset-login", h.ResetSandboxItemLogin)
 }
 
-func (h *PlaidHandler) SearchInstitutions(c *gin.Context) {
-	var req struct {
-		Query string `json:"query"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil || strings.TrimSpace(req.Query) == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Enter an institution name.", "code": "INVALID_REQUEST"})
-		return
-	}
-	institutions, err := h.svc.SearchInstitutions(c.Request.Context(), strings.TrimSpace(req.Query))
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": institutions})
-}
-
 type createLinkTokenRequest struct {
-	PlaidItemID   string `json:"plaid_item_id"`
-	InstitutionID string `json:"institution_id"`
+	PlaidItemID string               `json:"plaid_item_id"`
+	Product     plaidsvc.LinkProduct `json:"product"`
 }
 
 func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
@@ -78,9 +61,10 @@ func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Link request.", "code": "INVALID_REQUEST"})
 		return
 	}
-	institutionID := strings.TrimSpace(req.InstitutionID)
-	if (req.PlaidItemID == "") == (institutionID == "") {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Select an institution for a new connection or an existing connection to update.", "code": "INVALID_REQUEST"})
+	req.PlaidItemID = strings.TrimSpace(req.PlaidItemID)
+	newLink := req.Product == plaidsvc.LinkTransactions || req.Product == plaidsvc.LinkInvestments
+	if (req.PlaidItemID == "" && !newLink) || (req.PlaidItemID != "" && req.Product != "") {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Invalid Link request.", "code": "INVALID_REQUEST"})
 		return
 	}
 
@@ -91,18 +75,17 @@ func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 	if req.PlaidItemID != "" {
 		tok, err = h.svc.CreateUpdateLinkToken(c.Request.Context(), userID, req.PlaidItemID)
 	} else {
-		tok, err = h.svc.CreateLinkToken(c.Request.Context(), userID, institutionID)
+		tok, err = h.svc.CreateLinkToken(c.Request.Context(), userID, req.Product)
 	}
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{
-		"data": gin.H{
-			"link_token": tok.Token,
-			"expiration": tok.Expiration,
-		},
-	})
+	data := gin.H{"link_token": tok.Token, "expiration": tok.Expiration}
+	if tok.Notice != "" {
+		data["notice"] = tok.Notice
+	}
+	c.JSON(http.StatusOK, gin.H{"data": data})
 }
 
 // ResetSandboxItemLogin forces the item into ITEM_LOGIN_REQUIRED via
@@ -434,11 +417,6 @@ func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	case errors.Is(err, plaidsvc.ErrInvalidPublicToken):
 		c.JSON(http.StatusBadRequest, gin.H{
 			"error": err.Error(),
-			"code":  "INVALID_REQUEST",
-		})
-	case errors.Is(err, plaidsvc.ErrUnsupportedInstitution):
-		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "This institution does not support transactions or investment holdings through Plaid.",
 			"code":  "INVALID_REQUEST",
 		})
 	case errors.Is(err, plaidsvc.ErrItemNotFound):

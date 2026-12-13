@@ -395,3 +395,77 @@ func checkBrokerageClosedHolding(t *testing.T, mode, closing string) {
 	}
 	t.Fatal("expected an owner-confirmable difference for the nine shares")
 }
+
+func TestSyncItem_InvestmentConsent(t *testing.T) {
+	for _, tc := range []struct {
+		name               string
+		portfolio, consent bool
+	}{
+		{"card only", false, true},
+		{"mixed with consent", true, true},
+		{"mixed without consent", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := openPlaidTestDB(t)
+			userID := seedPlaidTestUser(t, g)
+			accounts := []any{map[string]any{
+				"account_id": "card", "name": "Card", "type": "credit", "subtype": "credit card",
+				"balances": map[string]any{"current": 0, "iso_currency_code": "USD"},
+			}}
+			if tc.portfolio {
+				accounts = append(accounts, map[string]any{
+					"account_id": "broker", "name": "Broker", "type": "investment", "subtype": "brokerage",
+					"balances": map[string]any{"current": 0, "iso_currency_code": "USD"},
+				})
+			}
+			consent := []string{"transactions", "liabilities"}
+			if tc.consent {
+				consent = append(consent, "investments")
+			}
+			var bank, holdings, trades atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				out := map[string]any{"accounts": accounts, "request_id": "test", "item": map[string]any{
+					"item_id": "review", "products": []string{"transactions"}, "billed_products": []string{"transactions"}, "consented_products": consent,
+				}}
+				switch r.URL.Path {
+				case "/accounts/get":
+				case "/transactions/sync":
+					bank.Add(1)
+					out["added"], out["modified"], out["removed"] = []any{}, []any{}, []any{}
+					out["next_cursor"], out["has_more"] = "done", false
+				case "/investments/holdings/get":
+					holdings.Add(1)
+					out["holdings"], out["securities"] = []any{}, []any{}
+				case "/investments/transactions/get":
+					trades.Add(1)
+					out["investment_transactions"], out["securities"], out["total_investment_transactions"] = []any{}, []any{}, 0
+				default:
+					t.Errorf("unexpected provider request: %s", r.URL.Path)
+				}
+				_ = json.NewEncoder(w).Encode(out)
+			}))
+			t.Cleanup(server.Close)
+			svc, _ := brokerageServices(t, g, userID, server.URL)
+			if err := svc.SyncItem(t.Context(), userID, "review"); err != nil {
+				t.Fatal(err)
+			}
+			check := func(n int32) {
+				t.Helper()
+				var want int32
+				if tc.portfolio && tc.consent {
+					want = n
+				}
+				if bank.Load() != n || holdings.Load() != want || trades.Load() != want {
+					t.Errorf("after %d syncs: bank=%d holdings=%d trades=%d, want %d investment calls each", n, bank.Load(), holdings.Load(), trades.Load(), want)
+				}
+			}
+			check(1)
+			scheduler := plaidsvc.NewSyncScheduler(svc, repository.NewPlaidItemRepository(g), repository.NewAccountRepository(g))
+			if run := scheduler.WithJitter(0).WithPause(0).RunOnce(t.Context()); run.Failed != 0 || run.Synced < 1 {
+				t.Fatalf("scheduled sync: %+v", run)
+			}
+			check(2)
+		})
+	}
+}

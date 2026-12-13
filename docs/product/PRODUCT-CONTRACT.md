@@ -2,6 +2,10 @@
 
 Use the [vision and delivery order](../ROADMAP.md) and [monthly scenario](DAILY-DRIVER-V1.md) to evaluate a change. Document intended behavior separately from verified coverage.
 
+## Connecting accounts
+
+Choose the institution once in Plaid. Closing Link during a new connection offers manual entry and an explicit investment-only retry. A failed connection offers retry. An import failure after linking retries the same item. For new links, [advance consent](../ops/plaid-production.md#connecting-an-institution) for portfolio and credit data is separate from subscribing or fetching it. Reauthorization remains a separate action on an existing connection.
+
 ## Financial invariants
 - Transactions, balances, positions, prices and reconciliation adjustments are auditable facts.
 - The ledger determines current and historical balances. A first report may anchor an opening. Later reports reveal differences without changing the ledger. A [linked credit card](../ADR/0028-linked-card-statements.md) needs a verified statement and cutoff. Keep live reports as history and never adjust against them. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).

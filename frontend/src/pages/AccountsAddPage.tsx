@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import { Link, useNavigate } from 'react-router-dom'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { usePlaidLink } from 'react-plaid-link'
 import { ArrowLeft, Landmark, PenLine } from 'lucide-react'
 import { useAccountsStore } from '../store/accountsStore'
@@ -7,10 +7,8 @@ import {
   createLinkToken,
   exchangePublicToken,
   needsPlaidRelinkReview,
-  searchInstitutions,
   syncItem,
 } from '../api/plaid'
-import type { PlaidInstitution } from '../types/plaid'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { ledgerFromEntry } from '../lib/liabilityEntry'
@@ -23,7 +21,7 @@ import {
   type CreateAccountInput,
 } from '../types/account'
 
-type Mode = 'picker' | 'manual'
+type Mode = 'picker' | 'manual' | 'dismissed'
 
 type PlaidStep =
   | 'idle'
@@ -36,17 +34,14 @@ type PlaidStep =
 export function AccountsAddPage() {
   const navigate = useNavigate()
   const { create } = useAccountsStore()
-  const [mode, setMode] = useState<Mode>('picker')
+  const { state } = useLocation()
+  const [mode, setMode] = useState<Mode>(state?.plaidDismissed ? 'dismissed' : 'picker')
 
   // Plaid sub-state.
   const [plaidStep, setPlaidStep] = useState<PlaidStep>('idle')
-  const [showSearch, setShowSearch] = useState(false)
-  const [institution, setInstitution] = useState<PlaidInstitution | null>(null)
-  const [plaidError, setPlaidError] = useState<string | null>(null)
+  const [plaidError, setPlaidError] = useState<string | null>(state?.plaidError ?? null)
   const [linkToken, setLinkToken] = useState<string | null>(null)
-  // After a Plaid dismissal we drop into manual fallback. Tracked so we
-  // can show the "Plaid was dismissed — try manually" hint above the form.
-  const [plaidDismissed, setPlaidDismissed] = useState(false)
+  const [notice, setNotice] = useState<string>()
 
   // Once the token exchange succeeds the bank is linked server-side. A later
   // sync failure must resume the sync for that item — re-opening Link would
@@ -78,6 +73,7 @@ export function AccountsAddPage() {
       // Link finished in-page (no OAuth redirect): the stashed resume
       // state for /plaid/oauth-return is no longer needed.
       clearPendingLink()
+      setLinkToken(null)
       setPlaidError(null)
       setPlaidStep('exchanging')
       let itemId: string
@@ -94,51 +90,36 @@ export function AccountsAddPage() {
     [runSyncs],
   )
 
-  const onSuccess = useCallback(
-    (publicToken: string) => {
-      void runExchangeAndSync(publicToken)
-    },
-    [runExchangeAndSync],
-  )
-
-  const onExit = useCallback(() => {
+  const onExit = useCallback((err: string | null) => {
     clearPendingLink()
     setLinkToken(null)
-    setPlaidStep((s) => (s === 'opening_link' ? 'idle' : s))
-    // Plaid was dismissed without finishing → drop into manual fallback
-    // per v6 §03 step 3 ("Plaid dismissed → manual fallback"). Only
-    // triggers when the user dismissed mid-Link, not when an earlier
-    // step errored — those keep the user on the picker so they can retry.
-    setMode('manual')
-    setPlaidDismissed(true)
+    setPlaidStep('idle')
+    if (err) {
+      setPlaidError(err)
+      return
+    }
+    setMode('dismissed')
   }, [])
 
-  const { open, ready } = usePlaidLink({ token: linkToken, onSuccess, onExit })
-
-  useEffect(() => {
-    if (linkToken && ready && plaidStep === 'opening_link') {
-      open()
-    }
-  }, [linkToken, ready, plaidStep, open])
-
-  const startPlaid = useCallback(async (selected: PlaidInstitution) => {
-    setInstitution(selected)
+  const startPlaid = async (product: 'transactions' | 'investments') => {
+    clearPendingLink()
+    setMode('picker')
     setPlaidError(null)
-    setPlaidDismissed(false)
-    setLinkToken(null)
+    setNotice(undefined)
     setPlaidStep('fetching_token')
     try {
-      const t = await createLinkToken({ institution_id: selected.id })
+      const t = await createLinkToken({ product })
       // OAuth banks leave the app and come back to /plaid/oauth-return as a
       // full-page redirect (#502); stash the token so that page can resume.
       savePendingLink({ mode: 'new', linkToken: t.link_token, expiration: t.expiration })
+      setNotice(t.notice)
       setLinkToken(t.link_token)
       setPlaidStep('opening_link')
     } catch (e) {
       setPlaidError(errMsg(e))
       setPlaidStep('idle')
     }
-  }, [])
+  }
 
   const plaidBusy = plaidStep !== 'idle' && plaidStep !== 'done'
 
@@ -158,22 +139,19 @@ export function AccountsAddPage() {
       </p>
 
       {mode === 'picker' && (
-        <div className={`mt-6 grid grid-cols-1 gap-4 ${showSearch ? '' : 'md:grid-cols-2'}`}>
+        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
           <Tile
             icon={<Landmark size={22} />}
             title="Connect an institution"
             description="Sync bank and credit card transactions and investment holdings through Plaid."
             primary
-            onClick={() => setShowSearch(true)}
+            onClick={() => void startPlaid('transactions')}
             busyLabel={plaidLabel(plaidStep)}
             error={plaidError}
             linked={linkedItemId !== null}
-            onRetry={linkedItemId ? () => void runSyncs(linkedItemId) : institution ? () => void startPlaid(institution) : undefined}
-          >
-            {showSearch && !linkedItemId && (
-              <InstitutionSearch disabled={plaidBusy} onSelect={(selected) => void startPlaid(selected)} />
-            )}
-          </Tile>
+            onRetry={linkedItemId ? () => void runSyncs(linkedItemId) : () => void startPlaid('transactions')}
+            onInvestments={linkedItemId ? undefined : () => void startPlaid('investments')}
+          />
           <Tile
             icon={<PenLine size={22} />}
             title="Add manually"
@@ -184,9 +162,14 @@ export function AccountsAddPage() {
         </div>
       )}
 
-      {mode === 'manual' && (
+      {linkToken && <NewLink token={linkToken} onSuccess={runExchangeAndSync} onExit={onExit} />}
+      {notice && mode === 'picker' && <p role="status" className="mt-3 text-sm text-amber-800">{notice}</p>}
+
+      {mode !== 'picker' && (
         <ManualAccountForm
-          dismissed={plaidDismissed}
+          dismissed={mode === 'dismissed'}
+          onRetry={() => void startPlaid('transactions')}
+          onInvestments={() => void startPlaid('investments')}
           onCreated={async (input) => {
             const account = await create(input)
             // Accounts confirms the new account and offers importing its
@@ -194,7 +177,7 @@ export function AccountsAddPage() {
             navigate('/accounts', { state: { created: { id: account.id, name: account.name } } })
           }}
           onBack={() => {
-            setPlaidDismissed(false)
+            setPlaidError(null)
             setMode('picker')
           }}
         />
@@ -214,7 +197,7 @@ type TileProps = {
   error?: string | null
   onRetry?: () => void
   linked?: boolean
-  children?: React.ReactNode
+  onInvestments?: () => void
 }
 
 function Tile({
@@ -228,7 +211,7 @@ function Tile({
   error,
   onRetry,
   linked,
-  children,
+  onInvestments,
 }: TileProps) {
   const ring = primary ? 'border-indigo-300 hover:border-indigo-500' : 'border-gray-200 hover:border-gray-400'
   return (
@@ -254,6 +237,9 @@ function Tile({
                     {linked ? 'Retry import' : 'Retry'}
                   </button>
                 )}
+                {onInvestments && (
+                  <button type="button" className="underline" onClick={onInvestments}>Retry with investments only</button>
+                )}
                 {linked && (
                   <Link to="/accounts" className="text-xs font-medium text-red-800 underline">
                     Go to accounts
@@ -263,7 +249,7 @@ function Tile({
             </div>
           ) : busyLabel ? (
             <p role="status" className="mt-3 text-sm text-gray-700">{busyLabel}</p>
-          ) : children || linked ? null : (
+          ) : linked ? null : (
             <button
               type="button"
               onClick={onClick}
@@ -280,92 +266,54 @@ function Tile({
           )}
         </div>
       </div>
-      {children}
     </div>
   )
 }
 
-function InstitutionSearch({ disabled, onSelect }: { disabled: boolean; onSelect: (institution: PlaidInstitution) => void }) {
-  const [query, setQuery] = useState('')
-  const [results, setResults] = useState<PlaidInstitution[] | null>(null)
-  const [searching, setSearching] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  async function search(event: React.FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    if (disabled || searching || !query.trim()) return
-    setSearching(true)
-    setResults(null)
-    setError(null)
-    try {
-      setResults(await searchInstitutions(query.trim()))
-    } catch (err) {
-      setError(errMsg(err))
-    } finally {
-      setSearching(false)
+// Mount a fresh Link instance for each attempt. A prior token can still
+// report ready while the SDK is creating its replacement.
+function NewLink({ token, onSuccess, onExit }: {
+  token: string
+  onSuccess: (publicToken: string) => void
+  onExit: (err: string | null) => void
+}) {
+  const opened = useRef(false)
+  const handled = useRef(false)
+  const { open, ready, error } = usePlaidLink({
+    token,
+    onSuccess: (publicToken) => {
+      if (handled.current) return
+      handled.current = true
+      onSuccess(publicToken)
+    },
+    onExit: (err) => {
+      if (handled.current) return
+      handled.current = true
+      onExit(err ? err.display_message || 'Plaid couldn’t finish the connection. Try again.' : null)
+    },
+  })
+  useEffect(() => {
+    if (opened.current || (!ready && !error)) return
+    opened.current = true
+    if (error) {
+      onExit('Plaid couldn’t load. Try again.')
+    } else {
+      open()
     }
-  }
-
-  return (
-    <div className="mt-4">
-      <form onSubmit={(event) => void search(event)}>
-        <label htmlFor="plaid-institution" className="block text-sm font-medium text-gray-900">Institution name</label>
-        <div className="mt-1 flex gap-2">
-          <input
-            id="plaid-institution"
-            type="search"
-            value={query}
-            disabled={disabled || searching}
-            onChange={(event) => {
-              setQuery(event.target.value)
-              setResults(null)
-              setError(null)
-            }}
-            className={`min-w-0 flex-1 ${inputClass}`}
-          />
-          <button
-            type="submit"
-            disabled={disabled || searching || !query.trim()}
-            className="rounded-md bg-indigo-600 px-4 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-60"
-          >
-            {searching ? 'Searching…' : 'Search'}
-          </button>
-        </div>
-      </form>
-      {error && <p role="alert" className="mt-3 whitespace-pre-wrap text-sm text-red-800">{error}</p>}
-      {results?.length === 0 && <p role="status" className="mt-3 text-sm text-gray-600">No matches. Try a different name.</p>}
-      {results && results.length > 0 && (
-        <>
-          <p className="mt-3 text-sm text-gray-600">Choose an institution here, then confirm the same one in Plaid.</p>
-          <ul className="mt-2 divide-y divide-gray-200 rounded-md border border-gray-200">
-            {results.map((result) => (
-              <li key={result.id}>
-                <button
-                  type="button"
-                  disabled={disabled}
-                  onClick={() => onSelect(result)}
-                  className="w-full break-words px-3 py-2 text-left text-sm hover:bg-indigo-50 focus-visible:outline-indigo-500 disabled:opacity-60"
-                >
-                  <span className="block font-medium text-gray-900">{result.name}</span>{' '}
-                  <span className="text-gray-600">
-                    {result.products.map((product) => product === 'transactions' ? 'Bank and card transactions' : 'Investment holdings').join(' · ')}
-                  </span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  )
+  }, [ready, error, open, onExit])
+  return null
 }
 
 function ManualAccountForm({
   dismissed,
+  onRetry,
+  onInvestments,
   onCreated,
   onBack,
 }: {
   dismissed: boolean
+  onRetry: () => void
+  onInvestments: () => void
   onCreated: (input: CreateAccountInput) => Promise<void>
   onBack: () => void
 }) {
@@ -418,11 +366,11 @@ function ManualAccountForm({
     <form onSubmit={(e) => void submit(e)} noValidate className="mt-6 max-w-lg rounded-lg border border-gray-200 bg-white p-5">
       {dismissed && (
         <div className="mb-4 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800">
-          Plaid was dismissed. You can finish adding the account manually here, or
-          <button type="button" onClick={onBack} className="ml-1 underline">
-            try Plaid again
-          </button>
-          .
+          Plaid was dismissed. You can finish adding the account manually here.
+          <div className="mt-2 flex flex-wrap gap-3">
+            <button type="button" onClick={onRetry} className="underline">Try Plaid again</button>
+            <button type="button" onClick={onInvestments} className="underline">Retry with investments only</button>
+          </div>
         </div>
       )}
       <h2 className="text-base font-medium text-gray-900">Add an account manually</h2>

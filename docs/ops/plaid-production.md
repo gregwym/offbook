@@ -4,6 +4,14 @@ Each self-hosted instance needs its own approved Plaid account, products and reg
 
 Use Sandbox in development, QA and CI. See `backend/internal/config/config_test.go` for production configuration validation and `.env.prod.example` for the source deployment template.
 
+## Connecting an institution
+
+Accounts → Add account → Connect an institution opens Plaid directly. Select the institution there. Closing a new connection, including after a bank redirect, takes you to manual entry. If the institution only supports investments, choose **Retry with investments only** after closing Link or after a connection error. This requests Investments alone. A failed import after linking retries the existing item.
+
+For ordinary new connections, Offbook requests Transactions (730 days), keeps Identity optional and requests [advance consent](https://plaid.com/docs/link/initializing-products/) for Investments and Liabilities. Liabilities covers credit and loans. Consent alone does not fetch a card summary or subscribe to Liabilities. A summary requires both explicit consent and an existing subscription. No Statements PDFs, real-time balance checks or new identity fields are requested.
+
+On INVALID_PRODUCT from Plaid, ordinary new connections retry without Identity, then with each extra consent separately (Investments first), then Transactions alone. The page reports reduced scope. Reauthorization and investment-only requests never use this fallback. Check [billing](https://plaid.com/docs/account/billing/) for your plan. Transactions can incur subscription fees on linking. For portfolios with permission, the initial sync can start separate holdings and investment transaction charges. Consent alone on a bank or card does not trigger investment sync. Items with Investments already added retain their holdings checks, including when a portfolio is no longer present locally. Explicitly missing consent still prevents the request.
+
 ## OAuth redirect URI strategy for Tailscale-private hosts
 
 Plaid's OAuth-based institutions (most large US banks in **production** —
@@ -45,8 +53,8 @@ route). Implemented in #502:
   lets the return page resume an unfinished import after reload.
 - **Failure states** on the return page — no stored session (different tab,
   storage cleared), expired token (locally, or Plaid's `INVALID_LINK_TOKEN`),
-  user cancelled, exchange/sync failed — each show a message and a way back
-  (Add account or Settings; "Retry import" when the bank already linked).
+  and exchange or sync failures show a way back. Cancellation during
+  reauthorization keeps the existing item and offers a return to Settings.
 
 Constraints this implies:
 

@@ -5,12 +5,13 @@ import { Route, Routes } from 'react-router-dom'
 import { renderPage, resetStores } from '../test/testUtils'
 import { server } from '../test/server'
 import { PLAID_OAUTH_STORAGE_KEY, loadPendingLink, savePendingLink } from '../lib/plaidOAuth'
+import { AccountsAddPage } from './AccountsAddPage'
 import { PlaidOAuthReturnPage } from './PlaidOAuthReturnPage'
 
 // Controls what the mocked Plaid Link does on open(): finish with a
 // public_token, or exit with/without an error. Captures the config the page
 // passed so we can assert token + receivedRedirectUri.
-type LinkBehavior = { kind: 'success' } | { kind: 'exit'; error: Record<string, string> | null }
+type LinkBehavior = { kind: 'success' } | { kind: 'load failure' } | { kind: 'exit'; error: Record<string, string> | null }
 const link = vi.hoisted(() => ({
   behavior: { kind: 'success' } as LinkBehavior,
   configs: [] as Array<{ token: string | null; receivedRedirectUri?: string }>,
@@ -26,11 +27,12 @@ vi.mock('react-plaid-link', () => ({
   }) => {
     link.configs.push({ token: cfg.token, receivedRedirectUri: cfg.receivedRedirectUri })
     return {
-      ready: cfg.token !== null,
+      ready: cfg.token !== null && link.behavior.kind !== 'load failure',
+      error: link.behavior.kind === 'load failure' ? new Error('load') : null,
       open: () => {
         link.opens++
         if (link.behavior.kind === 'success') cfg.onSuccess('public-sandbox-oauth')
-        else cfg.onExit(link.behavior.error)
+        else if (link.behavior.kind === 'exit') cfg.onExit(link.behavior.error)
       },
     }
   },
@@ -45,7 +47,7 @@ function renderReturn() {
       <Route path="/plaid/oauth-return" element={<PlaidOAuthReturnPage />} />
       <Route path="/accounts" element={<div>Accounts landing</div>} />
       <Route path="/settings" element={<div>Settings landing</div>} />
-      <Route path="/accounts/add" element={<div>Add account landing</div>} />
+      <Route path="/accounts/add" element={<AccountsAddPage />} />
     </Routes>,
     '/plaid/oauth-return?oauth_state_id=abc',
   )
@@ -159,7 +161,17 @@ describe('PlaidOAuthReturnPage', () => {
     )
     expect(link.opens).toBe(0)
     fireEvent.click(screen.getByRole('link', { name: /back to add account/i }))
-    expect(await screen.findByText('Add account landing')).toBeTruthy()
+    expect(await screen.findByRole('button', { name: 'Connect an institution' })).toBeTruthy()
+  })
+
+  it('offers a way back when the Link script fails to load on return', async () => {
+    link.behavior = { kind: 'load failure' }
+    savePendingLink({ mode: 'new', linkToken: 'link-1', expiration: future() })
+    renderReturn()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Plaid couldn’t load')
+    expect(screen.getByRole('link', { name: 'Back to Add account' })).toBeVisible()
+    expect(loadPendingLink()).toBeNull()
+    expect(link.opens).toBe(0)
   })
 
   it('shows an expired message without opening Link when the stored token has expired', async () => {
@@ -190,14 +202,27 @@ describe('PlaidOAuthReturnPage', () => {
     expect(loadPendingLink()).toBeNull()
   })
 
-  it('shows a cancel message when the user closes Link', async () => {
+  it('opens the manual form after cancelling a new link without reopening Plaid', async () => {
     link.behavior = { kind: 'exit', error: null }
     savePendingLink({ mode: 'new', linkToken: 'link-1', expiration: future() })
 
     renderReturn()
 
-    expect((await screen.findByRole('alert')).textContent).toBe('Bank sign-in didn’t finish')
-    expect(screen.getByRole('link', { name: /back to add account/i })).toBeTruthy()
+    expect(await screen.findByLabelText('Account name')).toBeVisible()
+    expect(loadPendingLink()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('button', { name: 'Connect an institution' })).toBeVisible()
+    expect(link.opens).toBe(1)
+  })
+
+  it('offers a retry instead of manual entry on a new Link error', async () => {
+    link.behavior = { kind: 'exit', error: { error_code: 'INSTITUTION_DOWN', display_message: 'Bank offline' } }
+    savePendingLink({ mode: 'new', linkToken: 'link-1', expiration: future() })
+    renderReturn()
+    expect(await screen.findByText('Bank offline')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Retry with investments only' })).toBeVisible()
+    expect(screen.queryByLabelText('Account name')).toBeNull()
+    expect(loadPendingLink()).toBeNull()
   })
 
   it('resumes syncs after a reload instead of exchanging twice, with a retry on failure', async () => {

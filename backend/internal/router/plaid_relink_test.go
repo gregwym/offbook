@@ -500,7 +500,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		request("POST", "/plaid/items/old-item/sync", "", 204)
 		check("original connection rotates a provider account ID before replacement", 2, 2, 1, originalNet)
 	}
-	request("POST", "/plaid/link/token", `{"institution_id":"ins_fixture"}`, 200)
+	request("POST", "/plaid/link/token", `{"product":"transactions"}`, 200)
 	request("POST", "/plaid/link/exchange", `{"public_token":"new-item"}`, 201)
 	if emptyHistory {
 		originalRows := systemRows()
