@@ -492,8 +492,15 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	{
 		reconciliation := service.NewReconciliationService(txRepo, obsRepo, accounts, 0.30)
 		summaries, err := reconciliation.AttentionSummaries(t.Context(), users[0].ID)
-		if err != nil || summaries[cardBefore.ID].Count != 1 {
-			t.Errorf("account summary should flag only the latest difference: %v, %v", summaries, err)
+		if err != nil || summaries[cardBefore.ID].Count != 0 {
+			t.Errorf("live card difference must not alert after backfill: %v, %v", summaries, err)
+		}
+		report, err := reconciliation.Report(t.Context(), users[0].ID, cardBefore.ID)
+		if err != nil || report.StatementStatus != "unverified" || report.NeedsAttention || len(report.Checkpoints) == 0 {
+			t.Fatalf("expected unverified card history after backfill: %+v, %v", report, err)
+		}
+		if cp := report.Checkpoints[0]; cp.Difference.IsZero() || cp.Latest || cp.CanConfirm {
+			t.Errorf("keep the live gap visible in history only: %+v", cp)
 		}
 	}
 	assertHistory(firstObservation, -10)
