@@ -227,6 +227,7 @@ func persistSourceCaptures(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 			return err
 		}
 		row.PayloadDigest = digest
+		source.row.PayloadDigest = digest
 		if err := repo.Save(ctx, row, string(source.payload), string(source.security)); err != nil {
 			return fmt.Errorf("plaid: save source record: %w", err)
 		}

@@ -32,6 +32,8 @@ See `TestMCPUnifiedAdvisor_CurrentHousehold`, `TestMCPDebugKey_IndependentOwnedR
 
 ## Selected bank originals
 
+[ADR-0029](0029-automatic-relink-history.md) supersedes only the automatic first-day cutoff below for verifiable bank history. Explicit selections and date-range previews retain these rules.
+
 The date-range archive recovery stops before covered history and requires an unresolved match draft. A missing bank entry can share the first covered day, and an older replacement can lack that draft. Expanding the automatic date range could count an existing entry twice.
 
 For [#841](https://github.com/gregwym/offbook/issues/841), allow an explicit source ID in the correction preview. Resolve the actor's active binding or the unique retired replacement, rank revisions before selection and reuse the archive checks for cancellations, currency, pending status and exact amounts. A completed match, conflicting link or same-day flow for the same signed amount blocks selection. This can exclude genuine repeated purchases. The preview projects the effective categorization rules without returning provider text or user tags.

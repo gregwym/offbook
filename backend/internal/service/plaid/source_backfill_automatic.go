@@ -2,6 +2,7 @@ package plaid
 
 import (
 	"context"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
@@ -35,18 +36,46 @@ func (s *Service) recoverQueuedBankHistory(ctx context.Context, tx *gorm.DB, ite
 	if err != nil {
 		return 0, err
 	}
-	today := time.Now().UTC().Format(time.DateOnly)
+	return s.recoverBankHistory(ctx, tx, item, rules, accounts, nil)
+}
+
+func (s *Service) recoverLiveHistory(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, sources []*sourceCapture, rules []categorization.CompiledRule) (int64, error) {
+	var accounts []int64
+	live := make(map[bankProviderKey]string)
+	for _, capture := range sources {
+		r := capture.row
+		if r.AccountID == nil || r.Outcome != "pending_review" || r.Event == "removed" {
+			continue
+		}
+		live[bankProviderKey{r.ProviderAccountID, r.ProviderID}] = r.PayloadDigest
+		accounts = append(accounts, *r.AccountID)
+	}
+	slices.Sort(accounts)
+	return s.recoverBankHistory(ctx, tx, item, rules, slices.Compact(accounts), live)
+}
+
+func (s *Service) recoverBankHistory(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, rules []categorization.CompiledRule, accounts []int64, live map[bankProviderKey]string) (int64, error) {
+	scope := bankSourceScope{from: "0001-01-01", to: time.Now().UTC().Format(time.DateOnly), readyOnly: live == nil, live: live}
 	var recovered int64
 	receipt := archivedRecoveryReceipt{OriginalID: item.ID}
 	for _, accountID := range accounts {
-		binding, err := lockRetiredBankBinding(tx, item, accountID)
+		var binding *bankBackfillAccount
+		var err error
+		if live == nil {
+			binding, err = lockRetiredBankBinding(tx, item, accountID)
+		} else {
+			if err := lockBankHistory(tx, item, accountID); err != nil {
+				return 0, err
+			}
+			binding, err = activeBankBinding(tx, item, accountID, true)
+		}
 		if err != nil {
 			return 0, err
 		}
-		if binding == nil {
+		if binding == nil || binding.LinkID == 0 {
 			continue
 		}
-		plan, _, err := planArchivedBankHistory(ctx, tx, item, *binding, "0001-01-01", today, true)
+		plan, _, err := planArchivedBankHistory(ctx, tx, item, *binding, scope)
 		if err != nil {
 			return 0, err
 		}
@@ -60,6 +89,6 @@ func (s *Service) recoverQueuedBankHistory(ctx context.Context, tx *gorm.DB, ite
 		receipt.Accounts = append(receipt.Accounts, applied)
 		recovered += int64(len(applied.Entries))
 	}
-	_, err = receipt.save(ctx, tx)
+	_, err := receipt.save(ctx, tx)
 	return recovered, err
 }

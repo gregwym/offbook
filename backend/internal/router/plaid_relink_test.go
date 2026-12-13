@@ -32,20 +32,23 @@ func TestPlaidRelinkPreservesTheLedger(t *testing.T) {
 		emptyHistory            bool
 		resume                  bool
 		rotateBeforeReplacement bool
+		fresh                   bool
 	}{
-		{"known_identity", false, true, false, false, false},
-		{"empty_bank_history", false, true, true, false, false},
-		{"changed_ids", true, false, false, false, false},
-		{"undo_replacement_and_resume_original", true, false, false, true, false},
-		{"undo_replacement_after_original_account_id_rotation", true, false, false, true, true},
+		{"known_identity", false, true, false, false, false, false},
+		{"empty_bank_history", false, true, true, false, false, false},
+		{"changed_ids", true, false, false, false, false, false},
+		{"undo_replacement_and_resume_original", true, false, false, true, false, false},
+		{"undo_replacement_after_original_account_id_rotation", true, false, false, true, true, false},
+		{"unselected_history", true, false, false, true, false, true},
+		{"queued_first_day", true, false, false, true, true, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory, tc.resume, tc.rotateBeforeReplacement)
+			testPlaidRelink(t, tc.mixed, tc.knownIDs, tc.emptyHistory, tc.resume, tc.rotateBeforeReplacement, tc.fresh)
 		})
 	}
 }
 
-func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotateBeforeReplacement bool) {
+func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotateBeforeReplacement, fresh bool) {
 	t.Helper()
 	g := openTestDB(t)
 	const password = "synthetic-only-password"
@@ -70,6 +73,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	var reportPreauthorization, revokePreauthorization atomic.Bool
 	var sendOriginalIncrement, hideOriginalCard, showBothOriginalCheckingIDs atomic.Bool
 	var archivedRevision, resend atomic.Int32
+	var moreHistory atomic.Bool
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -106,7 +110,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			return request.AccessToken + s
 		}
 		providerTransaction := func(s string) string {
-			if knownIDs {
+			if knownIDs || (fresh && s == "-card-charge") {
 				return oldItem + s
 			}
 			return request.AccessToken + s
@@ -183,8 +187,26 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				if resume {
 					// The card starts exactly balanced, with no opening to update.
 					cardCharge = 460
+					if fresh {
+						rows = append(rows, transaction("-card", "-changed-credit", "Other credit", 14, -1), transaction("-card", "-changed-charge", "Other charge", 14, 1))
+					}
 					if request.AccessToken == newItem {
-						rows = append(rows, transaction("-card", "-early-card", "Fixture Archived Card", 210, 7))
+						if fresh {
+							for i, amount := range []int{11, 22, -33, -44, 460} {
+								rows = append(rows, transaction("-card", fmt.Sprintf("-gap-%d", i), "Relink gap", []int{22, 20, 18, 18, 18}[i], amount))
+							}
+							if moreHistory.Load() {
+								rows = append(rows, transaction("-card", "-gap-later", "Later history", 21, 3))
+							}
+							pending := transaction("-card", "-pending-gap", "Uncertain", 26, 6)
+							pending["pending"] = true
+							linked := transaction("-card", "-posted-gap", "Uncertain", 27, 8)
+							linked["pending_transaction_id"] = providerTransaction("-pending-gap")
+							rows = append(rows, pending, linked, transaction("-card", "-removed-gap", "Uncertain", 28, 17),
+								transaction("-checking", "-changed-first-day", "Uncertain", 20, 7))
+						} else {
+							rows = append(rows, transaction("-card", "-early-card", "Fixture Archived Card", 210, 7))
+						}
 					}
 				}
 				rows = append(rows, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5),
@@ -195,6 +217,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				}
 			}
 			removed := []any{}
+			if fresh && request.AccessToken == newItem {
+				removed = append(removed, map[string]any{"transaction_id": providerTransaction("-removed-gap"), "account_id": providerAccount("-card")})
+			}
 			next := request.AccessToken + "-cursor"
 			if request.AccessToken == oldItem && sendOriginalIncrement.Load() {
 				if request.Cursor != oldItem+"-cursor" {
@@ -231,6 +256,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				next = request.Cursor
 			}
 			modified := []any{}
+			if fresh && request.AccessToken == newItem {
+				modified = append(modified, transaction("-card", "-revised-gap", "Uncertain", 31, 9), transaction("-card", "-revised-gap", "Uncertain", 30, 10))
+			}
 			if request.AccessToken == newItem && rotateNewChecking.Load() {
 				modified = append(modified, transaction("-checking", "-coffee-1", "Fixture Cafe", 20, 5))
 			}
@@ -750,7 +778,6 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 							ID   int64
 							Name string
 						}
-						Transaction struct{ ID int64 }
 					}
 				}
 				if err := json.Unmarshal(request("GET", "/plaid/items/new-item/relink", "", 200), &pending); err != nil {
@@ -769,21 +796,6 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						}
 					}
 					accountMatches++
-				case "transaction":
-					// Fixture IDs identify the real correspondence independently
-					// of the identical merchant, date, and amount on both coffees.
-					var upstream string
-					if err := g.Table("plaid_transaction_links").Where("id = ?", review.Transaction.ID).Select("external_id").Scan(&upstream).Error; err != nil {
-						t.Fatal(err)
-					}
-					var previous model.Transaction
-					err := g.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, strings.Replace(upstream, newItem, oldItem, 1)).First(&previous).Error
-					if err == nil {
-						body = fmt.Sprintf(`{"kind":"transaction","review_id":%d,"match_id":%d}`, review.Transaction.ID, previous.ID)
-					} else {
-						body = fmt.Sprintf(`{"kind":"transaction","review_id":%d,"new":true}`, review.Transaction.ID)
-					}
-					recordedMatches++
 				default:
 					t.Fatalf("unexpected review %s", review.Kind)
 				}
@@ -792,18 +804,86 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			if stage == 0 {
 				changedHoldings.Store(true)
 				originalRows := systemRows()
-				request("POST", "/plaid/items/new-item/sync", "", 409)
-				check("uncertain history held out of the ledger", 2, 2, 1, "3635")
+				// Old archives predate live recovery. Defer eligibility until undo
+				// by starting these cases without a trusted balance observation.
+				deferHistory := resume && (!fresh || rotateBeforeReplacement)
+				setOrigin := func(origin string) {
+					t.Helper()
+					if err := g.Table("account_balance_observations").Where("user_id = ?", user.ID).Update("source", origin).Error; err != nil {
+						t.Fatal(err)
+					}
+				}
+				if deferHistory {
+					setOrigin("manual")
+				}
+				request("POST", "/plaid/items/new-item/sync", "", 204)
+				held := "3610" // the older checking purchase is independent of the two overlapping coffees
+				if deferHistory {
+					held = "3635"
+				} else if fresh {
+					held = "3654"
+				} // two purchases and two credits
+				check("only verifiable history booked", 2, 2, 1, held)
+				if raw := request("GET", "/plaid/items/new-item/relink", "", 200); !strings.Contains(string(raw), `"data":null`) {
+					t.Fatalf("unexpected review %s", raw)
+				}
 				request("POST", "/plaid/items/new-item/sync-holdings", "", 502)
-				check("holdings-only sync also defers the pending snapshots", 2, 2, 1, "3635")
+				check("holdings-only sync also defers the pending snapshots", 2, 2, 1, held)
 				if rows := systemRows(); rows != originalRows {
-					t.Fatalf("pending holdings changed the count of system entries from %d to %d", originalRows, rows)
+					t.Fatalf("pending holdings changed system entries from %d to %d", originalRows, rows)
+				}
+				if fresh {
+					verify := func(want int64) {
+						t.Helper()
+						var flags, booked int64
+						if err := g.Table("plaid_transaction_links").Where("user_id=? AND (confirmed_new OR transaction_id IS NOT NULL OR canonical_id IS NOT NULL)", user.ID).Count(&flags).Error; err != nil || flags != 0 {
+							t.Fatalf("unexpected decisions %d: %v", flags, err)
+						}
+						if err := g.Model(&model.Transaction{}).Where("user_id=? AND plaid_transaction_id LIKE ?", user.ID, newItem+"-gap-%").Count(&booked).Error; err != nil || booked != want {
+							t.Fatalf("missing history got %d want %d: %v", booked, want, err)
+						}
+						read("Uncertain")
+						if tx.Total != 0 {
+							t.Fatal("unverified first day, pending, linked, conflicting or removed original posted")
+						}
+						check("history retry", 2, 2, 1, held)
+					}
+					want := int64(4)
+					if deferHistory {
+						want = 0
+					}
+					verify(want)
+					request("POST", "/plaid/items/new-item/sync", "", 204)
+					verify(want)
+					if !deferHistory {
+						moreHistory.Store(true)
+						request("POST", "/plaid/items/new-item/sync", "", 204)
+						held = "3651"
+						want++
+						verify(want)
+					}
+					var status model.PlaidItem
+					if err := g.Where("user_id=? AND plaid_item_id=?", user.ID, newItem).First(&status).Error; err != nil || status.LastSyncStatus != "ok_with_errors" || (status.Cursor != nil && *status.Cursor != "") {
+						t.Fatalf("unresolved overlap must remain retryable: %v %s", err, status.LastSyncStatus)
+					}
+					request("DELETE", "/plaid/items/new-item?undo_replacement=true", "", 200)
+					if deferHistory {
+						setOrigin("plaid")
+						held = "3654"
+						want = 4
+					}
+					for range 2 {
+						request("POST", "/plaid/items/old-item/sync", "", 204)
+						verify(want)
+					}
+					return
 				}
 				if resume {
 					for _, revision := range []int32{1, 2, 3, 0} {
 						archivedRevision.Store(revision)
-						request("POST", "/plaid/items/new-item/sync-transactions", "", 409)
+						request("POST", "/plaid/items/new-item/sync-transactions", "", 200)
 					}
+					setOrigin("plaid")
 					for _, a := range acc.Data {
 						if a.PlaidItemID == nil || *a.PlaidItemID != newItem {
 							t.Fatal("the pending replacement must have attached to the ledger accounts")
@@ -978,6 +1058,30 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					return
 				}
 			}
+		}
+		// Simulate decisions retained from an older client. The current
+		// connection review cannot create or modify a transaction decision.
+		var drafts []struct {
+			ID         int64
+			ExternalID string
+		}
+		if err := g.Table("plaid_transaction_links").Where("user_id=?", user.ID).Find(&drafts).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, d := range drafts {
+			request("POST", "/plaid/items/new-item/relink", fmt.Sprintf(`{"kind":"transaction","review_id":%d,"new":true}`, d.ID), 409)
+			var previous model.Transaction
+			if err := g.Where("user_id=? AND plaid_transaction_id=?", user.ID, strings.Replace(d.ExternalID, newItem, oldItem, 1)).Find(&previous).Error; err != nil {
+				t.Fatal(err)
+			}
+			values := map[string]any{"confirmed_new": true}
+			if previous.ID != 0 {
+				values = map[string]any{"transaction_id": previous.ID, "canonical_id": previous.PlaidTransactionID}
+			}
+			if err := g.Table("plaid_transaction_links").Where("id=?", d.ID).Updates(values).Error; err != nil {
+				t.Fatal(err)
+			}
+			recordedMatches++
 		}
 		if accountMatches != 3 || recordedMatches != 7 {
 			t.Fatalf("unexpected review totals: accounts=%d records=%d", accountMatches, recordedMatches)

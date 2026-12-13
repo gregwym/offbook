@@ -27,6 +27,10 @@ func recoveryBinding(tx *gorm.DB, current *model.PlaidItem, source plaidsource.R
 	if current.ID != source.PlaidItemID {
 		return retiredBankBinding(tx, current, *source.AccountID, false)
 	}
+	return activeBankBinding(tx, current, *source.AccountID, false)
+}
+
+func activeBankBinding(tx *gorm.DB, current *model.PlaidItem, accountID int64, pending bool) (*bankBackfillAccount, error) {
 	// A rotated active link can have an empty currency. Always compare the
 	// original payload's explicit ISO code to the account's quote asset.
 	var binding bankBackfillAccount
@@ -37,8 +41,8 @@ func recoveryBinding(tx *gorm.DB, current *model.PlaidItem, source plaidsource.R
 			AND l.external_id=a.plaid_account_id AND (l.currency='' OR l.currency=q.symbol) AND l.account_type=a.account_type
 		WHERE a.user_id=? AND a.id=? AND a.plaid_item_id=? AND a.deleted_at IS NULL AND a.is_active
 			AND a.account_type IN ('checking','savings','credit_card','loan')
-			AND l.plaid_item_id=? AND NOT l.retired AND (l.relinked_at IS NULL OR l.history_verified)`,
-		current.UserID, *source.AccountID, current.PlaidItemID, current.ID).Scan(&binding).Error
+			AND l.plaid_item_id=? AND NOT l.retired AND (l.relinked_at IS NOT NULL AND NOT l.history_verified) = ?`,
+		current.UserID, accountID, current.PlaidItemID, current.ID, pending).Scan(&binding).Error
 	return &binding, err
 }
 
@@ -93,27 +97,7 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 	if input.PendingTransactionID != "" {
 		return CorrectionLine{}, RecoveryRejection("The original references a pending transaction.")
 	}
-	// Check the entire ledger, including user deletions, pending rows, and
-	// paired transfers. A review decision or earlier linked version wins.
-	var conflict string
-	err = tx.Raw(`SELECT CASE
-		WHEN EXISTS (SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND external_id=@provider)
-			THEN 'The account already references this external ID, possibly in a deleted entry.'
-		WHEN EXISTS (SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND
-			asset_id=@asset AND transaction_date=@day AND amount=@amount AND kind='flow')
-			THEN 'A flow has the same amount on the same day in this account, possibly in a deleted entry.'
-		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND canonical_id=@provider)
-			THEN 'Another transaction uses this bank ID as its canonical match.'
-		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND external_id=@provider AND account_link_id<>@link)
-			THEN 'Another account link references this bank ID.'
-		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
-			AND reason<>'cursor_already_advanced' AND (transaction_id IS NOT NULL OR cash_transaction_id IS NOT NULL))
-			THEN 'A saved version of this original already has a ledger link.'
-		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
-			AND reason<>'cursor_already_advanced' AND (plaid_item_id<>@item OR provider_account_id<>@external))
-			THEN 'This bank ID appears on another connection or source account.'
-		ELSE '' END`, map[string]any{"user": userID, "account": account.ID, "provider": source.ProviderID, "asset": binding.AssetID, "day": source.BookedDate,
-		"amount": input.Amount.Neg(), "link": binding.LinkID, "item": source.PlaidItemID, "external": source.ProviderAccountID}).Scan(&conflict).Error
+	conflict, err := bankConflict(tx, userID, *binding, source, input)
 	if err != nil {
 		return CorrectionLine{}, err
 	}
@@ -253,4 +237,29 @@ func recoveryUndoLines(ctx context.Context, tx *gorm.DB, userID int64, changes [
 		lines = append(lines, row)
 	}
 	return lines, nil
+}
+
+func bankConflict(tx *gorm.DB, userID int64, binding bankBackfillAccount, source plaidsource.Row, input PlaidTransaction) (string, error) {
+	// Check the entire ledger, including user deletions, pending rows, and
+	// paired transfers. A review decision or earlier linked version wins.
+	var conflict string
+	err := tx.Raw(`SELECT CASE
+		WHEN EXISTS (SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND external_id=@provider)
+			THEN 'The account already references this external ID, possibly in a deleted entry.'
+		WHEN EXISTS (SELECT FROM transactions WHERE user_id=@user AND account_id=@account AND
+			asset_id=@asset AND transaction_date=@day AND amount=@amount AND kind='flow')
+			THEN 'A flow has the same amount on the same day in this account, possibly in a deleted entry.'
+		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND canonical_id=@provider)
+			THEN 'Another transaction uses this bank ID as its canonical match.'
+		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND external_id=@provider AND account_link_id<>@link)
+			THEN 'Another account link references this bank ID.'
+		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
+			AND reason<>'cursor_already_advanced' AND (transaction_id IS NOT NULL OR cash_transaction_id IS NOT NULL))
+			THEN 'A saved version of this original already has a ledger link.'
+		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
+			AND reason<>'cursor_already_advanced' AND (plaid_item_id<>@item OR provider_account_id<>@external))
+			THEN 'This bank ID appears on another connection or source account.'
+		ELSE '' END`, map[string]any{"user": userID, "account": binding.AccountID, "provider": source.ProviderID, "asset": binding.AssetID, "day": source.BookedDate,
+		"amount": input.Amount.Neg(), "link": binding.LinkID, "item": source.PlaidItemID, "external": source.ProviderAccountID}).Scan(&conflict).Error
+	return conflict, err
 }
