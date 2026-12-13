@@ -21,3 +21,5 @@ The gateway needs separate client identities to tell assistants apart. An upstre
 A key survives a restart. Replacing or revoking it invalidates the previous token on the next request. The previous binary rejects unified tokens. Revoke unused keys before rollback since a later upgrade can recognize a retained hash again. Rolling back migration 63 drops unified hashes. Existing report and debug hashes remain.
 
 See `TestMCPUnifiedAdvisor_CurrentHousehold`, `TestMCPDebugKey_IndependentOwnedRead`, `TestMCPDebugPlaidArchive_SavedOriginalOnly` and `MCPKeySection.test.tsx` for the session, book, privacy and rotation checks.
+
+[ADR-0026](0026-correction-receipts.md) adds an owner-only historical receipt query to this catalog. Its storage changes do not enable write tools.
