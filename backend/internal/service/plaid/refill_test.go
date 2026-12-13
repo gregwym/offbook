@@ -18,15 +18,12 @@ func TestBankRevision(t *testing.T) {
 		{base + `,"original_description":null}`, true},
 		{base + `,"original_description":""}`, true},
 		{string(incoming), true},
+		{base + `,"original_description":"earlier"}`, true},
 		{`{"amount":11.250000000000000002,"date":"2026-12-01","pending":false}`, false},
 		{`{"amount":11.250000000000000001,"date":"2026-12-02","pending":false}`, false},
 		{`{"amount":11.250000000000000001,"date":"2026-12-01","pending":true}`, false},
 	} {
-		digest, err := providerPayloadDigest(json.RawMessage(tc.old), nil)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if same, err := matchesBankRevision(incoming, digest); err != nil || same != tc.same {
+		if same, err := matchesBankRevision(incoming, json.RawMessage(tc.old)); err != nil || same != tc.same {
 			t.Fatalf("same = %t for %s: %v", same, tc.old, err)
 		}
 	}

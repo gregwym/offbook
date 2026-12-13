@@ -1,8 +1,10 @@
 package plaid
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"reflect"
 	"slices"
 
 	"gorm.io/gorm"
@@ -11,33 +13,30 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 )
 
-// Legacy payloads can represent a missing description three ways. Check
-// each against the retained digest without changing any original bytes.
-func matchesBankRevision(payload json.RawMessage, saved string) (bool, error) {
-	digest, err := providerPayloadDigest(payload, nil)
-	if err != nil || digest == saved {
-		return digest == saved, err
-	}
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(payload, &fields); err != nil {
-		return false, err
-	}
-	for _, missing := range []string{"", "null", `""`} {
-		if missing == "" {
-			delete(fields, "original_description")
-		} else {
-			fields["original_description"] = json.RawMessage(missing)
-		}
-		candidate, err := json.Marshal(fields)
-		if err != nil {
+// Compare both versions without the optional memo. Keep exact decimals
+// and all other fields, including nested provider data.
+func matchesBankRevision(payload, saved json.RawMessage) (bool, error) {
+	var versions [2]map[string]any
+	for i, raw := range []json.RawMessage{payload, saved} {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&versions[i]); err != nil {
 			return false, err
 		}
-		digest, err := providerPayloadDigest(candidate, nil)
-		if err != nil || digest == saved {
-			return digest == saved, err
-		}
+		delete(versions[i], "original_description")
 	}
-	return false, nil
+	return reflect.DeepEqual(versions[0], versions[1]), nil
+}
+
+func (s *sourceCapture) matchesRevision(ctx context.Context, repo *plaidsource.Repository, old plaidsource.Row, digest string) (bool, error) {
+	if digest == old.PayloadDigest {
+		return true, nil
+	}
+	saved, err := repo.BankPayload(ctx, old.UserID, old.ID)
+	if err != nil {
+		return false, err
+	}
+	return matchesBankRevision(s.payload, json.RawMessage(saved))
 }
 
 // Keep failed-row retries and the stored source on the same digest. Only
@@ -45,13 +44,9 @@ func matchesBankRevision(payload json.RawMessage, saved string) (bool, error) {
 // amount after a correction is a real update.
 func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, sources []*sourceCapture) error {
 	ids := make([]string, 0, len(sources))
-	modifications := make(map[bankProviderKey]int)
 	for _, src := range sources {
 		if src.row.Product == "bank" && src.row.Event != "removed" {
 			ids = append(ids, src.row.ProviderID)
-			if src.row.Event == "modified" {
-				modifications[bankProviderKey{src.row.ProviderAccountID, src.row.ProviderID}]++
-			}
 		}
 	}
 	if len(ids) == 0 {
@@ -70,6 +65,8 @@ func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, s
 			revisions[key] = append(revisions[key], row)
 		}
 	}
+	repo := plaidsource.New(tx)
+	changed := make(map[bankProviderKey]bool)
 	for _, src := range sources {
 		if src.row.Product != "bank" || src.row.Event == "removed" {
 			continue
@@ -83,7 +80,7 @@ func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, s
 			return err
 		}
 		for i, old := range revisions[key] {
-			match, err := matchesBankRevision(src.payload, old.PayloadDigest)
+			match, err := src.matchesRevision(ctx, repo, old, incoming)
 			if err != nil {
 				return err
 			}
@@ -95,10 +92,13 @@ func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, s
 			}
 			src.row.PayloadDigest = old.PayloadDigest
 			src.prior = &old
-			// If this drain changes the same transaction more than once,
-			// a return to the starting revision must still be applied.
-			src.current = i == 0 && old.Outcome == "booked" && old.TransactionID != nil && modifications[key] <= 1
+			src.current = i == 0 && old.Outcome == "booked" && old.TransactionID != nil && !changed[key]
 			break
+		}
+		// After an actual correction, returning to the opening revision
+		// within this drain is another correction.
+		if src.row.Event == "modified" && !src.current {
+			changed[key] = true
 		}
 	}
 	return nil

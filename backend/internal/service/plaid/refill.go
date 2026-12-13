@@ -257,7 +257,7 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 				out.Changed++
 				continue
 			}
-			same, err := matchesBankRevision(src.payload, old.PayloadDigest)
+			same, err := src.matchesRevision(ctx, repo, old, digest)
 			if err != nil {
 				return err
 			}

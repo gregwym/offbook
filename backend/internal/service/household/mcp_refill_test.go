@@ -97,7 +97,7 @@ func TestMCPRefillOriginals(t *testing.T) {
 				Original bool `json:"include_original_description"`
 			} `json:"options"`
 		}
-		if r.URL.Path != "/transactions/sync" || json.NewDecoder(r.Body).Decode(&in) != nil || !in.Options.Original || (in.Cursor != "" && in.Cursor != "page2") {
+		if r.URL.Path != "/transactions/sync" || json.NewDecoder(r.Body).Decode(&in) != nil || !in.Options.Original {
 			t.Error("unexpected request")
 			http.Error(w, "bad request", 400)
 			return
@@ -116,8 +116,29 @@ func TestMCPRefillOriginals(t *testing.T) {
 			}
 			return strings.Replace(original[:len(original)-1], "saved", id, 1) + `,"original_description":"` + memo + `"}`
 		}
+		if in.Cursor == cursor || strings.HasPrefix(in.Cursor, "daily-") {
+			modified := row("early")
+			switch mode.Load() {
+			case "different", "no-text":
+			case "batch":
+				modified = strings.Replace(modified, `"hidden-original"`, `"another"`, 1) + "," + strings.Replace(modified, `"hidden-original"`, "null", 1)
+			case "null":
+				modified = strings.Replace(modified, `"hidden-original"`, "null", 1)
+			case "amount":
+				modified = strings.Replace(modified, `"amount":7`, `"amount":9`, 1)
+			default:
+				t.Error("unexpected incremental sync")
+			}
+			fmt.Fprintf(w, `{"added":[],"modified":[%s],"removed":[],"has_more":false,"next_cursor":%q,"request_id":"increment"}`, modified, "daily-"+mode.Load().(string))
+			return
+		}
 		if in.Cursor == "" {
 			fmt.Fprintf(w, `{"added":[%s],"modified":[],"removed":[],"has_more":true,"next_cursor":"page2","request_id":"one"}`, row("saved"))
+			return
+		}
+		if in.Cursor != "page2" {
+			t.Error("unexpected history cursor")
+			http.Error(w, "bad request", 400)
 			return
 		}
 		if mode.Load() == "fail" {
@@ -229,14 +250,18 @@ func TestMCPRefillOriginals(t *testing.T) {
 		t.Fatal("not applied")
 	}
 	call(account.ID, plan.Preview, true)
-	if again := call(account.ID, "", false); again.Preview != "" || again.Complete != 2 {
-		t.Fatalf("repeat: %+v", again)
+	for _, m := range []string{"ok", "different"} {
+		mode.Store(m)
+		if again := call(account.ID, "", false); again.Preview != "" || again.Complete != 2 {
+			t.Fatalf("repeat %s: %+v", m, again)
+		}
 	}
 	replay, err := repo.Replay(ctx, owner, account.ID, "2026-12-01", "2026-12-01")
 	if err != nil || len(replay) != 1 || replay[0].ProviderID != "saved" {
 		t.Fatal("later archive changed the replay set")
 	}
 	detail := check(2)
+	var ownerCookie *http.Cookie
 	for _, reader := range []int64{owner, foreign.UserID} {
 		sessionToken, err := auth.NewToken()
 		if err != nil {
@@ -257,6 +282,7 @@ func TestMCPRefillOriginals(t *testing.T) {
 			}
 			continue
 		}
+		ownerCookie = req.Cookies()[0]
 		var body struct {
 			Data struct {
 				Payload     string
@@ -306,5 +332,49 @@ func TestMCPRefillOriginals(t *testing.T) {
 		if row.ID != booked[i].ID || !row.Amount.Equal(booked[i].Amount) || !row.UpdatedAt.Equal(booked[i].UpdatedAt) {
 			t.Fatal("entry changed")
 		}
+	}
+
+	if raw, err := repo.BankPayload(ctx, foreign.UserID, detail.ID); err == nil || raw != "" {
+		t.Fatal("foreign bank payload returned")
+	}
+	early := booked[1]
+	offset := args{"items": []args{{"action": "offset", "transaction_id": early.ID}}}
+	correction(session, "read_correction_preview", offset, true)
+	for _, change := range []string{"different", "null", "no-text", "batch", "amount"} {
+		t.Run(change, func(t *testing.T) {
+			mode.Store(change)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/items/refill-item/sync-transactions", nil)
+			req.AddCookie(ownerCookie)
+			res := httptest.NewRecorder()
+			app.Config.Handler.ServeHTTP(res, req)
+			if res.Code != http.StatusOK {
+				t.Fatalf("sync: %d %s", res.Code, res.Body)
+			}
+			var entry model.Transaction
+			if err := db.First(&entry, early.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			rows, n, err := repo.List(ctx, owner, account.ID, plaidsource.Filter{TransactionID: early.ID, Limit: 10})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if change == "amount" {
+				if n != 2 || !entry.Amount.Equal(decimal.NewFromInt(-9)) {
+					t.Fatalf("real correction: %d sources, amount %s", n, entry.Amount)
+				}
+				return
+			}
+			if n != 1 || len(rows) != 1 || rows[0].Reason != plaidsource.HistoryCapture || !entry.UpdatedAt.Equal(early.UpdatedAt) || !entry.Amount.Equal(early.Amount) {
+				t.Fatalf("memo only: %d sources, timestamp changed: %t, amount %s", n, !entry.UpdatedAt.Equal(early.UpdatedAt), entry.Amount)
+			}
+			detail, err := repo.Find(ctx, owner, account.ID, rows[0].ID)
+			if err != nil || !strings.Contains(detail.Payload, "hidden-original") || detail.SupplementalDescription != nil {
+				t.Error("existing description was replaced")
+			}
+			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_correction_preview", Arguments: offset})
+			if err != nil || !result.IsError {
+				t.Fatalf("later archive became offset evidence: %v", err)
+			}
+		})
 	}
 }
