@@ -11,6 +11,7 @@ type Props = {
   fractionDigits?: number
   // Apply red text when negative (handy for spending columns).
   signed?: boolean
+  showPlus?: boolean
   className?: string
 }
 
@@ -19,13 +20,14 @@ const DEFAULT_FRACTION: Record<string, number> = {
   BTC: 8, ETH: 6,
 }
 
-export function AmountDisplay({ amount, currency = 'USD', fractionDigits, signed, className }: Props) {
+export function AmountDisplay({ amount, currency = 'USD', fractionDigits, signed, showPlus, className }: Props) {
   if (amount === undefined || amount === null || amount === '') {
     return <span className={className}>—</span>
   }
   const fraction = fractionDigits ?? DEFAULT_FRACTION[currency] ?? 2
   const negative = amount.trim().startsWith('-')
-  const text = formatDecimal(amount, fraction, currency)
+  const prefix = showPlus && !negative && /[1-9]/.test(amount) ? '+' : ''
+  const text = prefix + formatDecimal(amount, fraction, currency)
   const color = signed && negative ? 'text-red-700' : signed && !negative ? 'text-emerald-700' : ''
   // Never break between the number and its currency ("3,226.28 / USD", #563).
   return <span className={['whitespace-nowrap', color, className ?? ''].join(' ').trim()}>{text}</span>
