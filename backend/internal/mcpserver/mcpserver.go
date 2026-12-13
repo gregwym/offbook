@@ -159,9 +159,10 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 	// carries over from one credential to the next.
 	build := func(g Grant) *mcp.Server {
 		text := instructions
-		if g.Kind == model.MCPUnified {
+		switch g.Kind {
+		case model.MCPUnified:
 			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings."
-		} else if g.Kind == model.MCPDebug {
+		case model.MCPDebug:
 			text = "Read-only troubleshooting for the Offbook user who issued this credential. Use the named tools and their filters to read records visible to that user."
 		}
 		s := mcp.NewServer(
