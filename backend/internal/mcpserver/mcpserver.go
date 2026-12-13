@@ -31,7 +31,7 @@ const (
 	serverName      = "offbook"
 	instructions    = "Read-only access to one Offbook ledger, chosen when the credential was issued. " +
 		"Tools cannot select another user or household and cannot change any data. " +
-		"Each report identifies its book as personal or household. Amounts are exact decimal strings. Preview corrections first. Require owner approval for each apply or undo in Agent Gateway. " +
+		"Each report identifies its book as personal or household. Amounts are exact decimal strings. " +
 		"The generated_at timestamp is when Offbook prepared the report. Use data_health for available balance observation dates."
 )
 
