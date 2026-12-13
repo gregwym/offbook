@@ -23,9 +23,10 @@ import (
 var ErrCorrectionSelection = errors.New("correction selection is unavailable or inconsistent")
 
 type CorrectionItem struct {
-	Action        string `json:"action" jsonschema:"offset adds an opposite adjustment for a posted flow. withdraw_adjustment removes a system adjustment. recover_source projects an unbooked bank original."`
-	TransactionID int64  `json:"transaction_id,omitempty" jsonschema:"Required for offset and withdraw_adjustment only."`
-	SourceID      int64  `json:"source_id,omitempty" jsonschema:"For recover_source only, select one saved bank original by ID."`
+	Statement     *StatementWindow `json:"statement,omitempty"`
+	Action        string           `json:"action" jsonschema:"offset adds an opposite adjustment for a posted flow. withdraw_adjustment removes a system adjustment. recover_source projects an unbooked bank original. revise_opening and withdraw_opening require the existing bank opening ID and a confirmed statement."`
+	TransactionID int64            `json:"transaction_id,omitempty" jsonschema:"Required except for recover_source."`
+	SourceID      int64            `json:"source_id,omitempty" jsonschema:"For recover_source only, select one saved bank original by ID."`
 }
 
 type CorrectionLine = correctionFields[decimal.Decimal]
@@ -47,6 +48,9 @@ type correctionFields[T any] struct {
 	UpdatedAt      time.Time `json:"updated_at"`
 	OriginalAmount T         `json:"original_amount"`
 	Delta          T         `json:"delta"`
+
+	// Only opening corrections carry the signed first-period totals.
+	Statement *StatementWindow `json:"statement,omitempty"`
 }
 
 type CorrectionPosition struct {
@@ -107,6 +111,8 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 			return CorrectionPreview{}, ErrCorrectionConflict
 		}
 		switch original.Changes[0].Action {
+		case "opening":
+			plan.Lines, err = openingUndo(tx, userID, original.Changes)
 		case "recover_source":
 			plan.Lines, err = recoveryUndoLines(ctx, tx, userID, original.Changes)
 		case "withdraw_adjustment":
@@ -127,6 +133,9 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 	var keys []observedPositionKey
 	deltas := map[observedPositionKey]decimal.Decimal{}
 	for _, item := range items {
+		if item.Statement != nil && item.Action != "revise_opening" && item.Action != "withdraw_opening" {
+			return CorrectionPreview{}, ErrCorrectionSelection
+		}
 		if item.Action == "recover_source" {
 			if item.TransactionID != 0 || item.SourceID <= 0 {
 				return CorrectionPreview{}, ErrCorrectionSelection
@@ -193,6 +202,9 @@ func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item Correct
 	line := CorrectionLine{Action: item.Action, TransactionID: row.ID, AccountID: account.ID, AssetID: row.AssetID, ObservationID: row.CausedByObservationID,
 		Date: row.TransactionDate.Format(time.DateOnly), UpdatedAt: row.UpdatedAt.UTC(), OriginalAmount: row.Amount, Delta: row.Amount.Neg()}
 	switch item.Action {
+	case "revise_opening", "withdraw_opening":
+		line.Statement = item.Statement
+		return openingLine(tx, userID, account, row, line)
 	case "withdraw_adjustment":
 		if row.Kind != model.KindAdjustment || row.Source != "system" || row.ImportJobID != nil {
 			return CorrectionLine{}, ErrCorrectionSelection
