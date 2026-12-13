@@ -177,10 +177,13 @@ func (s *TransactionService) Create(ctx context.Context, userID int64, in Create
 		categorization.Apply(t, categorization.Compile(rules))
 	}
 
-	if err := s.repo.Create(ctx, t); err != nil {
-		return nil, fmt.Errorf("create transaction: %w", err)
-	}
-	if err := s.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
+	err = s.inTx(ctx, func(ts *TransactionService) error {
+		if err := ts.repo.Create(ctx, t); err != nil {
+			return fmt.Errorf("create transaction: %w", err)
+		}
+		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
+	})
+	if err != nil {
 		return nil, err
 	}
 	return t, nil
@@ -385,18 +388,27 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		}
 	}
 
-	if err := s.repo.Update(ctx, t); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrTransactionNotFound
+	var result *model.Transaction
+	err = s.inTx(ctx, func(ts *TransactionService) error {
+		if err := ts.repo.Update(ctx, t); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrTransactionNotFound
+			}
+			return fmt.Errorf("update transaction: %w", err)
 		}
-		return nil, fmt.Errorf("update transaction: %w", err)
-	}
-	if in.Amount != nil {
-		if err := s.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
-			return nil, err
+		if in.Amount != nil {
+			if err := ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
+				return err
+			}
 		}
+		var displayErr error
+		result, displayErr = ts.transactionForDisplay(ctx, t)
+		return displayErr
+	})
+	if err != nil {
+		return nil, err
 	}
-	return s.transactionForDisplay(ctx, t)
+	return result, nil
 }
 
 // SplitInput is one requested split line (#438).
@@ -564,17 +576,22 @@ func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior [
 var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "plaid_default": true}
 
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {
-	t, gerr := s.repo.GetByID(ctx, userID, id)
-	if err := s.repo.SoftDelete(ctx, userID, id); err != nil {
+	return s.inTx(ctx, func(ts *TransactionService) error {
+		t, err := ts.repo.GetByID(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) {
 			return ErrTransactionNotFound
 		}
-		return fmt.Errorf("soft delete transaction: %w", err)
-	}
-	if gerr == nil {
-		return s.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
-	}
-	return nil
+		if err != nil {
+			return err
+		}
+		if err := ts.repo.SoftDelete(ctx, userID, id); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrTransactionNotFound
+			}
+			return fmt.Errorf("soft delete transaction: %w", err)
+		}
+		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
+	})
 }
 
 func (s *TransactionService) fetchOwnedAccount(ctx context.Context, userID, accountID int64) (*model.Account, error) {
