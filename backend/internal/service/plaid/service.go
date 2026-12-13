@@ -720,10 +720,11 @@ func (a SyncAccountsResult) syncsBankTransactions() bool {
 }
 
 // Consent alone must not start a holdings pull for a bank-only selection.
-// Preserve legacy product-based refresh when consent metadata is absent.
+// Initialized items still need the holdings check if a local portfolio
+// disappeared while Plaid continues reporting it.
 func (a SyncAccountsResult) syncsHoldings() bool {
 	return a.productAccess.granted(LinkInvestments) &&
-		(len(a.portfoliosNeedingHoldings) > 0 || a.productAccess.Consented == nil)
+		(len(a.portfoliosNeedingHoldings) > 0 || slices.Contains(a.productAccess.Products, LinkInvestments))
 }
 
 func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error, error) {
