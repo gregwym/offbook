@@ -40,12 +40,13 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 		{name: "unknown cash stays unobserved", unknownCash: true},
 		{name: "identical source row is counted once", holdingCase: "duplicate"},
 		{name: "conflicting source rows stay unobserved even when their values add up", holdingCase: "conflict"},
+		{name: "a total and its components are not three positions", holdingCase: "total and parts"},
 		{name: "unconfirmed split still imports trades", holdingCase: "unconfirmed"},
 		{name: "unconfirmed split does not replace a confirmed balance", holdingCase: "later unconfirmed"},
 	} {
 		name, staged, unknownCash := test.name, test.staged, test.unknownCash
 		t.Run(name, func(t *testing.T) {
-			unconfirmed := test.holdingCase == "unconfirmed" || test.holdingCase == "conflict"
+			unconfirmed := test.holdingCase == "unconfirmed" || test.holdingCase == "conflict" || test.holdingCase == "total and parts"
 			check := func(err error) {
 				t.Helper()
 				if err != nil {
@@ -112,6 +113,8 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 						holdings = []any{holding(firstSecurity, 10, 10), cashHolding}
 					case test.holdingCase == "duplicate":
 						holdings = []any{holding(firstSecurity, 10, 10), holding(firstSecurity, 10, 10), cashHolding}
+					case test.holdingCase == "total and parts":
+						holdings = []any{holding(firstSecurity, 10, 10), holding(firstSecurity, 4, 10), holding(firstSecurity, 6, 10), cashHolding}
 					case test.holdingCase == "conflict":
 						holdings[1] = holding(firstSecurity, 6, 10)
 					case test.holdingCase == "later unconfirmed" && step >= 4:
@@ -189,6 +192,14 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			for step := int32(4); step <= 5; step++ {
 				phase.Store(step)
 				sync()
+				wantStatus := "ok"
+				if unknownCash || unconfirmed || test.holdingCase == "later unconfirmed" {
+					wantStatus = "ok_with_errors"
+				}
+				items := call(http.MethodGet, "/plaid/items", "", 200)
+				if !strings.Contains(items.Body.String(), `"last_sync_status":"`+wantStatus+`"`) {
+					t.Errorf("snapshot %d: expected %s in Linked Institutions", step, wantStatus)
+				}
 				if test.holdingCase == "later unconfirmed" {
 					if current := readAccount().Balance; !current.Equal(decimal.NewFromInt(100)) {
 						t.Fatalf("unconfirmed quotes changed the account balance on snapshot %d: %s, want 100", step, current)

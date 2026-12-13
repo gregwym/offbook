@@ -247,7 +247,7 @@ func checkBrokerageClosedHolding(t *testing.T, mode, closing string) {
 	ctx := context.Background()
 	userID := seedPlaidTestUser(t, g)
 	var phase atomic.Value
-	phase.Store("initial")
+	phase.Store("zero total mismatch")
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		step := phase.Load().(string)
@@ -296,6 +296,15 @@ func checkBrokerageClosedHolding(t *testing.T, mode, closing string) {
 	}))
 	t.Cleanup(server.Close)
 	svc, _ := brokerageServices(t, g, userID, server.URL)
+	if err := svc.SyncItem(ctx, userID, "review"); err != nil {
+		t.Fatal(err)
+	}
+	// A first zero on a partial report must not anchor the next real opening.
+	var zeros int64
+	if err := g.Model(&model.AccountBalanceObservation{}).Where("user_id = ? AND observed_quantity = 0", userID).Count(&zeros).Error; err != nil || zeros != 0 {
+		t.Fatalf("partial first report anchored %d zero observations: %v", zeros, err)
+	}
+	phase.Store("initial")
 	if err := svc.SyncItem(ctx, userID, "review"); err != nil {
 		t.Fatal(err)
 	}

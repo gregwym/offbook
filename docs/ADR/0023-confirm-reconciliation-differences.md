@@ -22,6 +22,12 @@ A later Plaid portfolio can establish a zero report for a previously reported se
 
 For example, if a portfolio with cash and nine shares later reports only cash covering the whole account, the owner sees a zero report against nine booked shares. Only a booked sale or an owner-confirmed correction changes the ledger. See `TestBrokerageClosedHolding` and `TestPlaidInvestmentHistory_CombinedAndScheduledSync`.
 
+## Split holdings and first reports (#832)
+
+[Plaid reports quantity as a total](https://plaid.com/docs/api/products/investments/#investmentsholdingsget). Group rows within one account. Count identical reports for the same security once. If rows for that security disagree, do not choose one or add them, even when their values sum to the account balance. Keep the original trade history. Distinct security IDs mapped to one asset can contribute separate quantities when the portfolio total checks out.
+
+Linked Institutions warns about skipped balances even on the first sync. A first explicit security zero needs the same portfolio coverage as a later closure. Otherwise a partial report could prevent the first verified opening. Direct cash reports remain independent. See `TestPlaidInvestmentHistory_FirstOpening` and `TestBrokerageClosedHolding`.
+
 ## First empty portfolio (#749)
 
 The last sync status and timestamp cover an entire connection. A bank transaction sync can advance both before a brokerage has sent any holdings. A later connection error can also hide a successful empty snapshot.
