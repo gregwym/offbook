@@ -1132,6 +1132,17 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			if err != nil {
 				return err
 			}
+			if pt.PendingTransactionID != "" {
+				if err := service.WithdrawProviderEvidence(tx, userID, tx.Model(&model.Account{}).Select("id").Where("id=? AND user_id=?", ref.ID, userID), pt.PendingTransactionID); err != nil {
+					return err
+				}
+			}
+			if held, err := service.ReviewProviderActivity(ctx, tx, &row, nil); err != nil {
+				return err
+			} else if held {
+				pt.source.outcome("pending_review", "possible_overlap")
+				return nil
+			}
 			n, err := txRepo.CreateBatch(ctx, []model.Transaction{row})
 			if err != nil {
 				return err
@@ -1266,6 +1277,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if err != nil {
 					return err
 				}
+				if supported, err := service.HasSupportingEvidence(tx, userID, ref.ID, existing.ID); err != nil {
+					return err
+				} else if supported && (!merged.Amount.Equal(existing.Amount) || !merged.TransactionDate.Equal(existing.TransactionDate)) {
+					pt.source.outcome("pending_review", "conflicting_evidence")
+					return nil
+				}
 				if existing.Pending && !merged.Pending {
 					pendingCleared[ref.ID] = true
 				}
@@ -1308,6 +1325,17 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				Take(&matching).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 				return err
+			}
+			if err := service.WithdrawProviderEvidence(tx, userID, ownedAccounts, ptxID); err != nil {
+				return err
+			}
+			if matching.ID != 0 {
+				if supported, err := service.HasSupportingEvidence(tx, userID, matching.AccountID, matching.ID); err != nil {
+					return err
+				} else if supported {
+					removal.source.outcome("removed", "other_evidence")
+					continue
+				}
 			}
 			removal.source.outcome("removed", "")
 			if matching.ID == 0 {
@@ -1352,6 +1380,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					return err
 				}
 				continue
+			}
+			// A replacement connection cannot attest to the old connection's opening.
+			if len(fresh[acct.ID]) > 0 && state.accounts[*acct.PlaidAccountID].RelinkedAt == nil {
+				if err := extendAutomaticOpening(ctx, tx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, fresh[acct.ID], false); err != nil {
+					return err
+				}
 			}
 			// Older responses without an update status keep their existing behavior.
 			deferOpening := (historyStatus != "" && !historyComplete) || pendingCleared[acct.ID]

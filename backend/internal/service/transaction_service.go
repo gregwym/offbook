@@ -80,6 +80,8 @@ type UpdateTransactionInput struct {
 // TransactionService owns business rules for transactions.
 // All read paths take the session user_id; cross-user reads are impossible.
 type TransactionService struct {
+	review       ImportReview
+	documentHash string
 	repo         repository.TransactionRepository
 	accountRepo  repository.AccountRepository
 	categoryRepo repository.CategoryRepository

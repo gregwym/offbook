@@ -104,9 +104,55 @@ export type ColumnMapping = {
   flip_sign?: boolean
 }
 
-export type ImportRowStatus = 'new' | 'duplicate' | 'error'
+export type ImportRowStatus = 'new' | 'duplicate' | 'error' | 'review' | 'report'
+
+export type ImportReview = {
+  version?: string
+  preview?: boolean
+  matches?: Record<number, number>
+  not_covered?: number[]
+  related?: number[]
+  independent?: number[]
+  complete?: boolean
+  derive?: boolean
+}
+
+export type Candidate = { id: number; source: string; description?: string; pending: boolean }
+
+export type ActivityEvidence = {
+  id: number
+  version: string
+  source: string
+  line: number
+  posted: string
+  amount: string
+  asset_id: number
+  transaction_id?: number
+  decision: string
+  candidates?: Candidate[]
+  original: { description: string; raw?: string[]; reference?: string; activity?: string; cash?: string }
+}
+
+type Revision = { id: number; day: string; before: string; after: string }
+export type OpeningChange = Revision & {
+  asset_id: number
+  start: string
+  anchor: string
+  proof?: string
+  blocked?: string
+  adjustments?: (Revision & { reason: string; observation_id?: number })[]
+  effects?: (Revision & { reported: string; before_difference: string; difference: string; original?: string })[]
+  current: string
+  proposed: string
+}
 
 export type ImportRowResult = {
+  candidates?: Candidate[]
+  match?: number
+  symbol?: string
+  cash?: string
+  early?: boolean
+  activity?: string
   line: number
   date: string
   amount: string
@@ -122,6 +168,9 @@ export type ImportRowResult = {
 }
 
 export type ImportResult = {
+  version?: string
+  changes?: OpeningChange[]
+  evidence_count?: number
   committed: boolean
   source: string
   mapping: ColumnMapping
@@ -193,6 +242,10 @@ export type PriorImport = {
 
 // ImportHistoryEntry mirrors backend service.ImportHistoryEntry (#376).
 export type ImportHistoryEntry = {
+  version?: string
+  preview_available?: boolean
+  changes?: OpeningChange[]
+  preserved?: number
   job_id: number
   source: string
   extractor?: string

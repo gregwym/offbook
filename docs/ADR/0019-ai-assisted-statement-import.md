@@ -135,3 +135,5 @@ Phased; each phase is independently shippable and merges via its own PR.
 1. **Extractor seam (no AI).** Generalize `ImportCSV` → `ImportStatement`; introduce the `Extractor` registry with the deterministic CSV extractor only; add `confidence`/`needs_review` to `ImportRowResult` (deterministic rows = confidence 1, never needs review). Pure refactor; behavior identical.
 2. **AI extraction capability (CSV fallback + all PDFs + photos).** Add `DocumentExtractor` to the provider layer; implement for the configured provider (text + vision); wire the fallback escalation + per-import consent + audit + row-sum reconciliation; extend the import modal for confidence review and file/image upload. PDF and photo enter the product here — there is no standalone deterministic PDF phase. A digital PDF's text layer, when present, is extracted pure-Go and fed in only as a reconciliation cross-check.
 3. **(Future)** Redact-then-send pre-pass for cloud egress.
+
+[ADR 0032](0032-activity-evidence.md) supersedes this decision for cross-document identity and withdrawal.

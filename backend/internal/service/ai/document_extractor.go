@@ -16,6 +16,12 @@ package ai
 // hallucinated value becomes an error row rather than a transaction
 // (ADR-0019 §3).
 type extractedRow struct {
+	Currency    string  `json:"currency"`
+	Activity    string  `json:"activity"`
+	Symbol      string  `json:"symbol"`
+	AssetKind   string  `json:"asset_kind"`
+	Quantity    string  `json:"quantity"`
+	Reference   string  `json:"reference"`
 	Date        string  `json:"date"`        // ideally YYYY-MM-DD; re-parsed downstream
 	Amount      string  `json:"amount"`      // signed; negative = money out
 	Description string  `json:"description"` // merchant / memo

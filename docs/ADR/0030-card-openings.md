@@ -29,3 +29,5 @@ Recheck the owner, locked ledger, preview and prior confirmation before saving. 
 ## Evidence and recovery
 
 See `TestService_SyncItem_OpeningFollowsImportedHistory`, `TestService_SyncItem_FirstBankReport`, `TestCardOpening_ExistingMissingReportAndDecision`, `TestCardOpening_LateHistory`, `TestCardOpening_CorrectedSettlement`, `TestReconciliationOwnerConfirmation` and the account and reconciliation page tests. Migration 65 adds only a nullable statement receipt. Restoring the previous images stops new actions. Retain the column and all owner decisions.
+
+[ADR 0032](0032-activity-evidence.md) supersedes this decision for extending an opening with earlier, covered activity.

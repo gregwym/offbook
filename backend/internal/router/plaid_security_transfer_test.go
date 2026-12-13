@@ -19,6 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
@@ -74,6 +75,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		row("unknown-security", "transfer", "transfer", "unlisted", 25, -5, 5, 0),
 	}
 	var securities any = []any{unit, coin, cash}
+	omitLegacy := false
 	quantity := 50
 	var mu sync.Mutex
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -92,6 +94,10 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 			result["holdings"] = []any{
 				map[string]any{"security_id": "unit", "account_id": portfolioID, "quantity": quantity, "institution_price": 1.25, "iso_currency_code": "USD"},
 				map[string]any{"security_id": "coin", "account_id": portfolioID, "quantity": 2, "institution_price": 11, "iso_currency_code": "USD"},
+			}
+			if omitLegacy {
+				result["holdings"] = result["holdings"].([]any)[1:]
+				result["securities"] = []any{coin}
 			}
 		case "/investments/transactions/get":
 			result["total_investment_transactions"], result["investment_transactions"], result["securities"] = 9, rows, securities
@@ -338,6 +344,66 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		if !strings.Contains(body, `"observed_quantity":"45"`) || !strings.Contains(body, `"difference":"-5"`) {
 			t.Fatal("missing difference for transfer")
 		}
+	}
+
+	// No report for a code with historical movements. Only the comparison
+	// follows the owner's choice. Replay must not count the current units twice.
+	mu.Lock()
+	omitLegacy = true
+	mu.Unlock()
+	request("POST", syncPath, "", 204)
+	detail := fmt.Sprintf("/accounts/%d", account.ID)
+	inspect := func() (service.HoldingSource, service.HoldingSource, service.AccountResponse) {
+		t.Helper()
+		var out struct{ Data service.AccountResponse }
+		check(json.Unmarshal(request("GET", detail, "", 200).Body.Bytes(), &out))
+		var past, current service.HoldingSource
+		for _, h := range out.Data.HoldingSources {
+			if h.Symbol == stable.Symbol && h.ActivityOnly {
+				past = h
+			}
+			if h.Symbol == symbols[1] && !h.ActivityOnly {
+				current = h
+			}
+		}
+		if past.ID >= 0 || past.Quantity != nil || past.ActivityUnits == nil || current.TargetID == nil {
+			t.Fatalf("expected an editable historical source and a current report: %+v", out.Data.HoldingSources)
+		}
+		return past, current, out.Data
+	}
+	past, current, _ := inspect()
+	choice := func(source service.HoldingSource, asset int64, status int) {
+		t.Helper()
+		body, err := json.Marshal(service.HoldingChoice{ID: source.ID, AsOf: source.AsOf, Previous: source.ChosenAssetID, AssetID: &asset})
+		check(err)
+		request("PUT", detail+"/holding-choice", string(body), status)
+	}
+	choice(past, *current.TargetID, 204)
+	choice(past, *current.TargetID, 409)
+	request("POST", syncPath, "", 204)
+	chosen, reported, view := inspect()
+	if chosen.ChosenAssetID == nil || *chosen.ChosenAssetID != *current.TargetID || reported.Ledger == nil || !reported.Ledger.Equal(current.Ledger.Add(*past.ActivityUnits)) {
+		t.Fatal("activity choice lost on replay")
+	}
+	count := 0
+	for _, p := range *view.Positions {
+		if p.AssetID == stable.ID {
+			t.Fatal("historical units counted twice")
+		}
+		if p.AssetID == *current.TargetID {
+			count++
+			if p.Quantity.String() != "2" {
+				t.Fatal("incorrect current quantity")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatal("expected one current holding")
+	}
+	choice(chosen, 0, 204)
+	reset, _, _ := inspect()
+	if reset.ChosenAssetID != nil {
+		t.Fatal("automatic match not restored")
 	}
 
 	// Delete account hides the old account, but its ledger and source IDs

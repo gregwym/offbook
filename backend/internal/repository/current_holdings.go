@@ -12,10 +12,26 @@ const HoldingLinksSQL = `SELECT h.*, a.user_id,
  AND a.plaid_item_id=i.plaid_item_id AND a.plaid_account_id IS NOT NULL
  WHERE h.present AND a.is_active AND a.account_type IN ('investment','crypto')`
 
+// A historical code has units in the ledger but no present report.
+// Only its account can assign it. A fresh report takes precedence again.
+const ActivityAssetsSQL = `SELECT t.user_id,t.account_id,t.asset_id,MAX(t.updated_at) AS as_of,
+ SUM(t.amount) AS ledger,asset.symbol,c.chosen_asset_id
+ FROM transactions t
+ JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id AND a.deleted_at IS NULL AND a.is_active
+ JOIN assets asset ON asset.id=t.asset_id AND asset.kind<>'fiat'
+ LEFT JOIN activity_asset_choices c ON c.user_id=t.user_id AND c.account_id=t.account_id AND c.asset_id=t.asset_id
+ WHERE t.deleted_at IS NULL AND a.account_type IN ('investment','crypto')
+ AND NOT EXISTS (SELECT FROM (` + HoldingLinksSQL + `) h WHERE h.account_id=t.account_id AND h.source_asset_id=t.asset_id)
+ GROUP BY t.user_id,t.account_id,t.asset_id,asset.symbol,c.chosen_asset_id
+ HAVING bool_or(t.kind IN ('flow','trade_leg'))`
+
 // Replace a mapped position once. A normal single report still follows
 // the ledger. A manual move consumes its original position too.
 // A known zero must still replace the ledger row before display filters it.
 const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
+ historical AS (SELECT c.account_id,c.asset_id,c.chosen_asset_id FROM activity_asset_choices c
+ WHERE c.chosen_asset_id IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM sources h WHERE h.account_id=c.account_id AND h.source_asset_id=c.asset_id)),
  mapped AS (
    SELECT user_id,account_id,target_id AS asset_id,SUM(quantity) AS quantity,
           MAX(as_of) AS updated_at, MIN(id) AS link_id
@@ -23,10 +39,12 @@ const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
    GROUP BY user_id,account_id,target_id
    HAVING bool_and(quantity IS NOT NULL) AND
      (count(*)>1 OR bool_or(chosen_asset_id IS NOT NULL OR jsonb_array_length(parts)>1)
+      OR EXISTS (SELECT 1 FROM historical x WHERE x.account_id=s.account_id AND x.chosen_asset_id=s.target_id)
       OR EXISTS (SELECT 1 FROM sources moved WHERE moved.account_id=s.account_id
          AND moved.source_asset_id=s.target_id AND moved.chosen_asset_id<>s.target_id))
  ), replaced AS (
    SELECT account_id,asset_id FROM mapped
+   UNION SELECT h.account_id,h.asset_id FROM historical h JOIN mapped m ON m.account_id=h.account_id AND m.asset_id=h.chosen_asset_id
    UNION
    SELECT s.account_id,s.source_asset_id FROM sources s
    JOIN mapped m ON m.account_id=s.account_id AND m.asset_id=s.target_id

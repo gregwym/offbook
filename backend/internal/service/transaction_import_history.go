@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
-	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -38,17 +37,21 @@ func (e *DuplicateStatementError) Error() string {
 // ImportHistoryEntry is one committed import in an account's history — an
 // append-only read of ingestion_jobs (no staged rows, no PII).
 type ImportHistoryEntry struct {
-	JobID         int64     `json:"job_id"`
-	Source        string    `json:"source"`
-	Extractor     string    `json:"extractor,omitempty"`
-	FileName      string    `json:"file_name,omitempty"`
-	ImportedAt    time.Time `json:"imported_at"`
-	RowsTotal     int       `json:"rows_total"`
-	RowsImported  int       `json:"rows_imported"`
-	RowsDuplicate int       `json:"rows_duplicate"`
-	RowsError     int       `json:"rows_error"`
-	RowSum        string    `json:"row_sum,omitempty"`
-	DocTotals     []string  `json:"doc_totals,omitempty"`
+	PreviewAvailable bool            `json:"preview_available,omitempty"`
+	Version          string          `json:"version,omitempty"`
+	Changes          []OpeningChange `json:"changes,omitempty"`
+	Preserved        int             `json:"preserved,omitempty"`
+	JobID            int64           `json:"job_id"`
+	Source           string          `json:"source"`
+	Extractor        string          `json:"extractor,omitempty"`
+	FileName         string          `json:"file_name,omitempty"`
+	ImportedAt       time.Time       `json:"imported_at"`
+	RowsTotal        int             `json:"rows_total"`
+	RowsImported     int             `json:"rows_imported"`
+	RowsDuplicate    int             `json:"rows_duplicate"`
+	RowsError        int             `json:"rows_error"`
+	RowSum           string          `json:"row_sum,omitempty"`
+	DocTotals        []string        `json:"doc_totals,omitempty"`
 	// Reconciled is nil when the document had no total to compare. When false,
 	// Difference is the smallest magnitude gap to any detected total.
 	Reconciled  *bool      `json:"reconciled"`
@@ -105,7 +108,10 @@ func (s *TransactionService) ImportDocument(
 	ext *ingestion.Extraction,
 	commit bool,
 ) (*ImportResult, error) {
+	scoped := *s
+	s = &scoped
 	hash := contentHash(doc.Data)
+	s.documentHash = hash
 	prior, err := s.findPrior(ctx, userID, accountID, hash)
 	if err != nil {
 		return nil, err
@@ -147,6 +153,9 @@ func (s *TransactionService) ImportDocument(
 	}
 	var res *ImportResult
 	err = s.inTx(ctx, func(ts *TransactionService) error {
+		if err := lockBook(ts.db, userID); err != nil {
+			return err
+		}
 		if err := ts.jobRepo.Create(ctx, job); err != nil {
 			return fmt.Errorf("record import job: %w", err)
 		}
@@ -186,9 +195,7 @@ var ErrImportNotUndoable = errors.New("this import cannot be undone")
 // for the account; it wraps ErrImportNotUndoable so handlers map it to 409.
 var ErrImportNotLatest = fmt.Errorf("%w: undo the newer import into this account first", ErrImportNotUndoable)
 
-// UndoImport removes the statement's reports and soft-deletes its flows,
-// openings and any adjustments the owner confirmed against those reports.
-// Rebuild affected positions and record the undo in the same transaction (#483).
+// UndoImport retires this document and recomputes only its remaining effects.
 func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, jobID int64) (*ImportHistoryEntry, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
@@ -210,6 +217,12 @@ func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, 
 	if job.Status != "completed" || job.UndoneAt != nil {
 		return nil, ErrImportNotUndoable
 	}
+	if s.db != nil && len(job.Reconciliation) > 0 {
+		return s.withdraw(ctx, account, jobID)
+	}
+	if s.db != nil {
+		return nil, ErrImportNotUndoable
+	}
 	jobs, err := s.jobRepo.ListCompletedByAccount(ctx, userID, accountID, 200)
 	if err != nil {
 		return nil, err
@@ -222,53 +235,16 @@ func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, 
 		return nil, ErrImportNotLatest
 	}
 
-	undo := func(txRepo repository.TransactionRepository, obsRepo repository.BalanceObservationRepository,
-		posRepo repository.PositionRepository, jobRepo repository.IngestionJobRepository) error {
-		assetIDs, err := txRepo.ImportJobAssetIDs(ctx, userID, jobID)
-		if err != nil {
-			return fmt.Errorf("undo import: %w", err)
-		}
-		n, err := txRepo.SoftDeleteByImportJob(ctx, userID, jobID)
-		if err != nil {
-			return fmt.Errorf("undo import: %w", err)
-		}
-		if obsRepo != nil {
-			if err := obsRepo.DeleteByImportJob(ctx, userID, jobID); err != nil {
-				return fmt.Errorf("undo import observations: %w", err)
-			}
-		}
-		now := time.Now()
-		removed := int(n)
-		job.UndoneAt, job.RowsUndone = &now, &removed
-		if err := jobRepo.Update(ctx, job); err != nil {
-			return fmt.Errorf("record import undo: %w", err)
-		}
-		if posRepo == nil {
-			return nil
-		}
-		for _, assetID := range assetIDs {
-			qty, err := txRepo.FoldQuantity(ctx, userID, account.ID, assetID)
-			if err != nil {
-				return fmt.Errorf("fold position: %w", err)
-			}
-			if err := posRepo.Upsert(ctx, &model.Position{
-				UserID: userID, AccountID: account.ID, AssetID: assetID, Quantity: qty,
-			}); err != nil {
-				return fmt.Errorf("refresh position: %w", err)
-			}
-		}
-		return nil
+	if s.review.Preview {
+		return nil, ErrImportNotUndoable
 	}
-
-	if s.db == nil {
-		// Unit-test wiring without a DB handle: no observations/positions.
-		if err := undo(s.repo, nil, nil, s.jobRepo); err != nil {
-			return nil, err
-		}
-	} else if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		return undo(repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx),
-			repository.NewPositionRepository(tx), repository.NewIngestionJobRepository(tx))
-	}); err != nil {
+	n, err := s.repo.SoftDeleteByImportJob(ctx, userID, jobID)
+	if err != nil {
+		return nil, err
+	}
+	now, count := time.Now(), int(n)
+	job.UndoneAt, job.RowsUndone = &now, &count
+	if err := s.jobRepo.Update(ctx, job); err != nil {
 		return nil, err
 	}
 	e := historyEntry(*job)
@@ -278,6 +254,9 @@ func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, 
 // applyResultToJob copies counts and reconciliation from an ImportResult onto
 // the audit row.
 func applyResultToJob(job *model.IngestionJob, res *ImportResult) {
+	if res.Committed && res.receipt.Version != "" {
+		job.Reconciliation, _ = json.Marshal(res.receipt)
+	}
 	total, imported, dup, errs := res.TotalRows, res.InsertedCount, res.DuplicateCount, res.ErrorCount
 	job.RowsTotal, job.RowsImported, job.RowsDuplicate, job.RowsError = &total, &imported, &dup, &errs
 	job.Reconciled = res.Reconciled
@@ -321,8 +300,11 @@ func (s *TransactionService) ListImportHistory(ctx context.Context, userID, acco
 		// An import that only recorded a balance (every row a duplicate) is
 		// still undoable: undo removes its observation.
 		e.CanUndo = j.UndoneAt == nil && (live[j.ID] > 0 || claims[j.ID])
+		if s.db != nil {
+			e.CanUndo = j.UndoneAt == nil && len(j.Reconciliation) > 0
+		}
 		if e.CanUndo {
-			if b := undoBlocker(jobs, claims, j); b != nil {
+			if b := undoBlocker(jobs, claims, j); b != nil && claims[j.ID] {
 				e.CanUndo, e.UndoBlockedBy = false, &b.ID
 			}
 		}
@@ -374,7 +356,7 @@ func historyEntry(j model.IngestionJob) ImportHistoryEntry {
 	e := ImportHistoryEntry{
 		JobID: j.ID, Source: j.Source, ImportedAt: j.CreatedAt,
 		Reconciled: j.Reconciled, CompletedAt: j.CompletedAt,
-		UndoneAt: j.UndoneAt,
+		UndoneAt: j.UndoneAt, PreviewAvailable: len(j.Reconciliation) > 0,
 	}
 	if j.RowsUndone != nil {
 		e.RowsUndone = *j.RowsUndone

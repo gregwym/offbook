@@ -15,6 +15,8 @@ import (
 // ReconciliationCheckpoint keeps historical entries separate from the
 // live comparison of a reported quantity and the ledger through that day.
 type ReconciliationCheckpoint struct {
+	ReportKind       string                `json:"report_kind,omitempty"`
+	CutoffUncertain  bool                  `json:"cutoff_uncertain,omitempty"`
 	Resolution       *model.CardResolution `json:"resolution,omitempty"`
 	ObservationID    int64                 `json:"observation_id"`
 	AssetID          int64                 `json:"asset_id"`
@@ -52,7 +54,14 @@ type ReconciliationCheckpoint struct {
 // ReconciliationReport is the per-account reconciliation view (#370):
 // observation history, fold-vs-reported at each checkpoint, and whether the
 // account has any unacknowledged unexplained delta.
+type LedgerTotal struct {
+	AssetID int64           `json:"asset_id"`
+	Posted  decimal.Decimal `json:"posted"`
+	Pending decimal.Decimal `json:"pending"`
+}
 type ReconciliationReport struct {
+	AsOf            time.Time                  `json:"ledger_as_of"`
+	Totals          []LedgerTotal              `json:"totals,omitempty"`
 	StatementStatus string                     `json:"statement_status,omitempty"`
 	AccountID       int64                      `json:"account_id"`
 	Related         map[int64][]RelatedEntry   `json:"related,omitempty"`
@@ -138,10 +147,12 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	checkpoints := make([]ReconciliationCheckpoint, 0, len(observations))
 	status := statementStatus(account)
 	anyFlagged := false
+	now := time.Now().UTC()
+	var totals []LedgerTotal
 	for _, o := range observations {
 		tx := byObservation[o.ID]
 		cp := ReconciliationCheckpoint{
-			ObservationID:    o.ID,
+			ObservationID: o.ID, ReportKind: o.ReportKind,
 			AssetID:          o.AssetID,
 			AsOf:             o.AsOf,
 			Source:           o.Source,
@@ -178,18 +189,33 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			}
 			comparison = newLedgerComparison(rows)
 			comparisons[o.AssetID] = comparison
+			totals = append(totals, ledgerTotal(o.AssetID, rows, now))
 		}
 		cp.AsOf = cp.AsOf.UTC()
 		cp.Ledger = comparison.through(cp.AsOf)
 		if o.CardResolution != nil {
+			cp.ReportKind = "closing"
 			cp.Resolution = o.CardResolution
 			cp.Ledger = closedLedger(comparison.rows, cp.AsOf.Format(time.DateOnly), o.CardResolution.Excluded)
+		}
+		if o.ReportKind == "closing" && o.CardResolution == nil {
+			day := cp.AsOf.Format(time.DateOnly)
+			cp.Ledger = closedLedger(comparison.rows, day, nil)
+			for _, r := range comparison.rows {
+				if !r.Pending && r.Kind == model.KindFlow && r.TransactionDate.Format(time.DateOnly) == day {
+					cp.CutoffUncertain = true
+					break
+				}
+			}
 		}
 		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
 		cp.Latest = !seen && status == ""
 		if cp.Resolution != nil {
 			cp.PriorFold = cp.Resolution.Ledger
 			cp.Delta = o.ObservedQuantity.Sub(cp.PriorFold)
+			if tx != nil && tx.Kind == model.KindAdjustment {
+				cp.Delta = tx.Amount
+			}
 		} else if tx == nil {
 			cp.PriorFold = cp.Ledger
 			cp.Delta = cp.Difference
@@ -198,7 +224,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			anyFlagged = true
 			cp.Current = comparison.current
 			cp.After = cp.Current.Add(cp.Difference)
-			cp.CanConfirm = !confirmed[o.ID] && !cp.AsOf.After(time.Now().UTC())
+			cp.CanConfirm = !cp.CutoffUncertain && !confirmed[o.ID] && !cp.AsOf.After(time.Now().UTC())
 			comparison.pending = true
 		} else if comparison.pending && cp.Difference.IsZero() && comparison.since.IsZero() {
 			comparison.since = cp.AsOf
@@ -211,11 +237,50 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			related[id] = comparison.related()
 		}
 	}
-	return &ReconciliationReport{Related: related, StatementStatus: status,
+	// Activity-only assets have no observation to drive a checkpoint.
+	if model.IsPortfolioAccountType(account.AccountType) {
+		pairs, err := s.txRepo.DistinctAccountAssetPairs(ctx, userID)
+		if err != nil {
+			return nil, err
+		}
+		for _, pair := range pairs {
+			if pair.AccountID != accountID || pair.AssetID == account.PrimaryQuoteAssetID || comparisons[pair.AssetID] != nil {
+				continue
+			}
+			rows, err := s.txRepo.ListByAccountAndAsset(ctx, userID, accountID, pair.AssetID)
+			if err != nil {
+				return nil, err
+			}
+			totals = append(totals, ledgerTotal(pair.AssetID, rows, now))
+		}
+	}
+	if id := account.PrimaryQuoteAssetID; id > 0 && comparisons[id] == nil {
+		rows, err := s.txRepo.ListByAccountAndAsset(ctx, userID, accountID, id)
+		if err != nil {
+			return nil, err
+		}
+		totals = append(totals, ledgerTotal(id, rows, now))
+	}
+	return &ReconciliationReport{AsOf: now, Totals: totals, Related: related, StatementStatus: status,
 		AccountID:      accountID,
 		Checkpoints:    checkpoints,
 		NeedsAttention: anyFlagged,
 	}, nil
+}
+
+func ledgerTotal(asset int64, rows []model.Transaction, now time.Time) LedgerTotal {
+	total := LedgerTotal{AssetID: asset}
+	for _, r := range rows {
+		if beforeDay(now, r.TransactionDate) {
+			continue
+		}
+		if r.Pending {
+			total.Pending = total.Pending.Add(r.Amount)
+		} else {
+			total.Posted = total.Posted.Add(r.Amount)
+		}
+	}
+	return total
 }
 
 // Acknowledge marks an adjustment transaction reviewed, clearing its "needs

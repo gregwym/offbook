@@ -18,6 +18,8 @@ export type UnpricedAsset = {
 }
 
 export type HoldingSource = {
+  activity_only?: boolean
+  activity_units?: string
   security_name?: string
   id: number
   symbol: string

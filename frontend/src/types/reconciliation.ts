@@ -3,6 +3,8 @@
 // AmountDisplay, never parse to Number.
 export type ReconciliationCheckpoint = {
   resolution?: { action: 'match' | 'opening' | 'adjustment'; ledger: string; previous_opening: string; excluded?: number[] }
+  report_kind?: string
+  cutoff_uncertain?: boolean
   observation_id: number
   asset_id: number
   as_of: string
@@ -25,6 +27,8 @@ export type ReconciliationCheckpoint = {
 }
 
 export type ReconciliationReport = {
+  ledger_as_of?: string
+  totals?: { asset_id: number; posted: string; pending: string }[]
   account_id: number
   statement_status?: 'unverified'
   related?: Record<number, RelatedEntry[]>

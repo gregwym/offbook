@@ -68,10 +68,9 @@ Plaid API → plaid_service.go → transaction_service.go → transaction_repo.g
                               PII fields → pii_service.go → pii_repo.go → pii_store table
 ```
 
-### Transaction Ingestion (CSV/PDF — future)
-```
-Upload → ingestion handler → csv_ingester / pdf_ingester → transaction_service.go → DB
-```
+### Statement import and reconciliation
+
+CSV uses the deterministic extractor. PDF and images require consent and stage the extraction once. The [shared preview](ADR/0032-activity-evidence.md) compares each occurrence with existing entries and prior decisions. Owner confirmation writes postings, evidence, any verified opening revision and the import receipt together. Provider sync uses the same overlap candidates. Only the owner can change matches or withdraw evidence. Snapshots stay separate from transactions.
 
 ### AI Query
 ```

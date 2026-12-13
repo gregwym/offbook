@@ -12,6 +12,8 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // Field is a logical column the importer needs. CSV headers are mapped onto
@@ -77,6 +79,13 @@ var dateLayouts = []string{
 
 // ParsedRow is one neutral, validated (or errored) statement line.
 type ParsedRow struct {
+	Currency  string           `json:"currency,omitempty"`
+	Activity  string           `json:"activity,omitempty"`
+	Symbol    string           `json:"symbol,omitempty"`
+	AssetKind string           `json:"asset_kind,omitempty"`
+	Reference string           `json:"reference,omitempty"`
+	Cash      *decimal.Decimal `json:"cash,omitempty"`
+	Raw       []string         `json:"raw,omitempty"`
 	// Line is the 1-based source line number (header = line 1), for error
 	// messages the user can act on.
 	Line        int             `json:"line"`
@@ -147,7 +156,16 @@ func Parse(r io.Reader, requested ColumnMapping) (*ParseResult, error) {
 	res := &ParseResult{Mapping: mapping, Headers: header}
 	addRecord := func(line int, rec []string) {
 		row := parseRecord(line, rec, idx)
-		if mapping.FlipSign && row.Valid() {
+		row.Raw = rec
+		row.Confidence = 1
+		row.Reference = field(rec, idx.reference)
+		row.Currency = strings.ToUpper(strings.TrimSpace(field(rec, idx.currency)))
+		activity := field(rec, idx.activity)
+		symbol, units := field(rec, idx.symbol), field(rec, idx.units)
+		if activity != "" || units != "" || symbol != "" || summaryDescription(field(rec, idx.description)) {
+			row = WithActivity(row, activity, symbol, field(rec, idx.kind), units, field(rec, idx.amount), field(rec, idx.description))
+		}
+		if mapping.FlipSign && row.Valid() && row.Symbol == "" && !row.Report() {
 			row.Amount = row.Amount.Neg()
 		}
 		res.Rows = append(res.Rows, row)
@@ -255,7 +273,7 @@ func statementHeader(cr *csv.Reader) ([]string, []csvRecord, error) {
 // fieldIndex holds the resolved column positions for each logical field.
 // amount is -1 in split mode, where debit/credit hold the positions instead
 // (either may be -1 when only one side was mapped).
-type fieldIndex struct{ date, amount, debit, credit, description int }
+type fieldIndex struct{ date, amount, debit, credit, description, activity, symbol, kind, units, reference, currency int }
 
 func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fieldIndex, error) {
 	lower := make(map[string]int, len(header))
@@ -280,6 +298,20 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 
 	out := ColumnMapping{FlipSign: requested.FlipSign}
 	idx := fieldIndex{amount: -1, debit: -1, credit: -1}
+	column := func(names ...string) int {
+		for _, name := range names {
+			if i, ok := lower[name]; ok {
+				return i
+			}
+		}
+		return -1
+	}
+	idx.activity = column("activity", "activity type", "record type", "type")
+	idx.kind = column("asset kind", "asset_kind")
+	idx.symbol = column("asset", "symbol", "ticker")
+	idx.units = column("quantity", "units", "shares")
+	idx.currency = column("currency", "currency code", "iso_currency_code")
+	idx.reference = column("transaction id", "transaction_id", "reference")
 	var missing []string
 
 	if name, i := resolve(FieldDate, requested.Date); i >= 0 {
@@ -298,7 +330,7 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 			_, ci := resolve(FieldCredit, "")
 			splitMode = di >= 0 && ci >= 0
 		}
-		if !splitMode && idx.amount < 0 {
+		if !splitMode && idx.amount < 0 && idx.units < 0 {
 			missing = append(missing, FieldAmount)
 		}
 	}
@@ -319,7 +351,11 @@ func resolveMapping(header []string, requested ColumnMapping) (ColumnMapping, fi
 	if name, i := resolve(FieldDescription, requested.Description); i >= 0 {
 		out.Description, idx.description = name, i
 	} else {
-		missing = append(missing, FieldDescription)
+		if idx.activity < 0 {
+			missing = append(missing, FieldDescription)
+		} else {
+			idx.description = idx.activity
+		}
 	}
 
 	if len(missing) > 0 {
@@ -357,6 +393,10 @@ func parseRecord(line int, rec []string, idx fieldIndex) ParsedRow {
 		row.Err = "amount is zero"
 		return row
 	}
+	if _, err = model.ParseLedgerAmount(amt.String()); err != nil {
+		row.Err = "Invalid precision"
+		return row
+	}
 	row.Amount = amt
 
 	row.Description = field(rec, idx.description)
@@ -387,6 +427,10 @@ func NewRow(line int, dateStr, amountStr, description string, confidence float64
 	}
 	if amt.IsZero() {
 		row.Err = "amount is zero"
+		return row
+	}
+	if _, err = model.ParseLedgerAmount(amt.String()); err != nil {
+		row.Err = "Invalid precision"
 		return row
 	}
 	row.Amount = amt

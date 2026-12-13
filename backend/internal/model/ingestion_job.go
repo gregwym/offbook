@@ -12,9 +12,10 @@ import (
 // completed row; AI extraction writes an 'extracted' row holding the staged
 // rows in Extraction, applied verbatim on commit so the provider never re-runs.
 type IngestionJob struct {
-	ID     int64  `gorm:"primaryKey" json:"id"`
-	UserID int64  `gorm:"not null" json:"user_id"`
-	Source string `gorm:"not null" json:"source"` // csv | pdf | photo
+	Reconciliation json.RawMessage `gorm:"type:jsonb" json:"-"`
+	ID             int64           `gorm:"primaryKey" json:"id"`
+	UserID         int64           `gorm:"not null" json:"user_id"`
+	Source         string          `gorm:"not null" json:"source"` // csv | pdf | photo
 	// Extractor records how rows were produced; Provider names the AI provider
 	// (nil for deterministic). ConsentedAt is set when the user consented to a
 	// cloud egress.

@@ -176,3 +176,16 @@ func TestSecurityKind_Mapping(t *testing.T) {
 		}
 	}
 }
+
+func TestMapInvestmentStakingReward(t *testing.T) {
+	in := plaidsvc.PlaidInvestmentTransaction{PlaidTransactionID: "staking-1", PlaidAccountID: "exchange", PlaidSecurityID: ptr("coin"), Date: "2026-05-10", Type: "cash", Subtype: "staking_reward", Quantity: decimal.RequireFromString("0.0125"), Amount: decimal.NewFromInt(8)}
+	plan, err := plaidsvc.MapInvestmentTransaction(in, 1, 2, 3, 4)
+	if err != nil || plan.Action != plaidsvc.ActionSingleSecurity || plan.Security.AssetID != 4 || !plan.Security.Amount.Equal(in.Quantity) || plan.Cash != nil {
+		t.Fatalf("reward %#v %v", plan, err)
+	}
+	in.MissingQuantity = true
+	plan, err = plaidsvc.MapInvestmentTransaction(in, 1, 2, 3, 4)
+	if err != nil || plan.Action != plaidsvc.ActionIgnore {
+		t.Fatal("missing units must not create cash")
+	}
+}

@@ -5,6 +5,8 @@ import type {
   BulkEditResult,
   ColumnMapping,
   CreateTransactionInput,
+  ActivityEvidence,
+  ImportReview,
   ImportHistoryEntry,
   ImportResult,
   TagCount,
@@ -150,6 +152,14 @@ function asImportError(err: unknown): never {
   throw err
 }
 
+export async function activityEvidence(accountID: number, choice?: { id: number; version: string; match: number }) {
+  const path = `/accounts/${accountID}/transactions/evidence`
+  const res = choice
+    ? await apiClient.post<ApiList<ActivityEvidence>>(path, choice)
+    : await apiClient.get<ApiList<ActivityEvidence>>(path)
+  return res.data.data
+}
+
 // listImportHistory returns the account's committed imports, newest first (#376).
 export async function listImportHistory(accountID: number): Promise<ImportHistoryEntry[]> {
   const res = await apiClient.get<ApiList<ImportHistoryEntry>>(`/accounts/${accountID}/imports`)
@@ -158,8 +168,8 @@ export async function listImportHistory(accountID: number): Promise<ImportHistor
 
 // undoImport removes the rows a committed import created (IMP-01). The
 // returned entry carries undone_at / rows_undone.
-export async function undoImport(accountID: number, jobID: number): Promise<ImportHistoryEntry> {
-  const res = await apiClient.post<ApiItem<ImportHistoryEntry>>(`/accounts/${accountID}/imports/${jobID}/undo`)
+export async function undoImport(accountID: number, jobID: number, review?: ImportReview): Promise<ImportHistoryEntry> {
+  const res = await apiClient.post<ApiItem<ImportHistoryEntry>>(`/accounts/${accountID}/imports/${jobID}/undo`, review)
   return res.data.data
 }
 
@@ -191,10 +201,10 @@ export async function extractStatement(
 
 // commitImportJob applies the rows staged by a prior extractStatement call.
 // No second egress — the staged rows are re-validated and inserted server-side.
-export async function commitImportJob(jobID: number): Promise<ImportResult> {
+export async function commitImportJob(jobID: number, review?: ImportReview): Promise<ImportResult> {
   try {
     const res = await apiClient.post<ApiItem<ImportResult>>(
-      `/transactions/import/jobs/${jobID}/commit`,
+      `/transactions/import/jobs/${jobID}/commit`, review,
     )
     return res.data.data
   } catch (err) {
@@ -209,11 +219,12 @@ export async function commitImportJob(jobID: number): Promise<ImportResult> {
 export async function importTransactions(
   accountID: number,
   file: File,
-  opts: { commit?: boolean; mapping?: Partial<ColumnMapping> } = {},
+  opts: { review?: ImportReview; commit?: boolean; mapping?: Partial<ColumnMapping> } = {},
 ): Promise<ImportResult> {
   const form = new FormData()
   form.append('file', file)
   form.append('commit', opts.commit ? 'true' : 'false')
+  if (opts.review) form.append('review', JSON.stringify(opts.review))
   if (opts.mapping?.date) form.append('date_col', opts.mapping.date)
   if (opts.mapping?.amount) form.append('amount_col', opts.mapping.amount)
   if (opts.mapping?.description) form.append('description_col', opts.mapping.description)

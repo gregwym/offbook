@@ -57,7 +57,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 		t.Fatalf("positions = %d, want 2", len(prev.Positions))
 	}
 	p0 := prev.Positions[0]
-	if p0.AssetStatus != service.AssetNew || p0.Effect == nil || !p0.Effect.Adjustment.Equal(decimal.RequireFromString("12.5")) || p0.Effect.Kind != model.KindOpeningBalance {
+	if p0.AssetStatus != service.AssetNew || p0.Effect == nil || !p0.Effect.Adjustment.Equal(decimal.RequireFromString("12.5")) || p0.Effect.Kind != "pending" {
 		t.Errorf("position preview = %+v effect=%+v", p0, p0.Effect)
 	}
 	if prev.Positions[1].Error == "" || prev.Positions[1].Effect != nil {
@@ -78,7 +78,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	if res.InsertedCount != 1 || res.PositionsReconciled != 1 || res.AdjustmentsWritten != 1 {
+	if res.InsertedCount != 1 || res.PositionsReconciled != 1 || res.AdjustmentsWritten != 0 {
 		t.Errorf("commit result inserted=%d reconciled=%d adjustments=%d", res.InsertedCount, res.PositionsReconciled, res.AdjustmentsWritten)
 	}
 	asset, err := assets.GetBySymbolKind(ctx, symbol, "fund")
@@ -86,10 +86,10 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 		t.Fatalf("asset not created: %v", err)
 	}
 	txRepo := repository.NewTransactionRepository(g)
-	assertFold(t, txRepo, userID, accountID, asset.ID, "12.5")
+	assertFold(t, txRepo, userID, accountID, asset.ID, "0")
 	assertFold(t, txRepo, userID, accountID, usdID(t, g, accountID), "100")
 	var pos model.Position
-	if err := g.Where("account_id = ? AND asset_id = ?", accountID, asset.ID).First(&pos).Error; err != nil || !pos.Quantity.Equal(decimal.RequireFromString("12.5")) {
+	if err := g.Where("account_id = ? AND asset_id = ?", accountID, asset.ID).First(&pos).Error; err != nil || !pos.Quantity.IsZero() {
 		t.Errorf("position row = %+v err=%v", pos, err)
 	}
 
@@ -101,7 +101,7 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 	if res.InsertedCount != 0 || res.AdjustmentsWritten != 0 {
 		t.Errorf("re-import must be a no-op: inserted=%d adjustments=%d", res.InsertedCount, res.AdjustmentsWritten)
 	}
-	assertFold(t, txRepo, userID, accountID, asset.ID, "12.5")
+	assertFold(t, txRepo, userID, accountID, asset.ID, "0")
 
 	// A later summary can omit both the holdings page and new transactions.
 	// The existing fund is enough evidence that its total is not cash.
@@ -118,13 +118,13 @@ func TestImportStatement_PositionsReconcile(t *testing.T) {
 
 	// A later statement reports a different quantity without altering the ledger.
 	prev, _ = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), false)
-	if e := prev.Positions[0].Effect; prev.Positions[0].AssetStatus != service.AssetExisting || e.Kind != "pending" || !e.Adjustment.Equal(decimal.RequireFromString("2.5")) {
+	if e := prev.Positions[0].Effect; prev.Positions[0].AssetStatus != service.AssetExisting || e.Kind != "pending" || !e.Adjustment.Equal(decimal.RequireFromString("15")) {
 		t.Errorf("drift preview effect = %+v", e)
 	}
 	if _, err = svc.ImportStatement(ctx, userID, accountID, brokerageExtraction(symbol, "15", "1100.00"), true); err != nil {
 		t.Fatal(err)
 	}
-	assertFold(t, txRepo, userID, accountID, asset.ID, "12.5")
+	assertFold(t, txRepo, userID, accountID, asset.ID, "0")
 	n = 0
 	if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", accountID, model.KindAdjustment).Count(&n).Error; err != nil || n != 0 {
 		t.Fatalf("adjustments = %d err=%v", n, err)
@@ -215,13 +215,13 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 				if _, err := svc.ImportStatement(ctx, userID, accountID, ext, true); err != nil {
 					t.Fatal(err)
 				}
-				assertFold(t, txRepo, userID, accountID, cash, want.String())
+				assertFold(t, txRepo, userID, accountID, cash, "-30")
 				var pos model.Position
 				if err := g.Where("account_id = ? AND asset_id = ?", accountID, cash).First(&pos).Error; err != nil {
 					t.Fatalf("position: %v", err)
 				}
-				if !pos.Quantity.Equal(want) {
-					t.Errorf("position = %s, want %s", pos.Quantity, want)
+				if !pos.Quantity.Equal(decimal.NewFromInt(-30)) {
+					t.Errorf("position = %s, want %s", pos.Quantity, "-30")
 				}
 			}
 			var obs []model.AccountBalanceObservation
@@ -236,8 +236,8 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 			var reconciling int64
 			g.Model(&model.Transaction{}).Where("account_id = ? AND kind IN ?", accountID,
 				[]string{model.KindOpeningBalance, model.KindAdjustment}).Count(&reconciling)
-			if reconciling != 1 {
-				t.Errorf("reconciling rows = %d, want 1 (re-import adds none)", reconciling)
+			if reconciling != 0 {
+				t.Errorf("reconciling rows = %d, want 0 (observations only)", reconciling)
 			}
 		})
 	}

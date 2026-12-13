@@ -23,6 +23,7 @@ GET /api/v1/accounts/:id/plaid-sources/:source_id
 GET /api/v1/accounts/:id/plaid-sources/preview
 GET /api/v1/accounts/:id/reconciliation
 GET /api/v1/accounts/:id/shares
+GET /api/v1/accounts/:id/transactions/evidence
 GET /api/v1/ai/threads
 GET /api/v1/ai/threads/:id/messages
 GET /api/v1/assets
@@ -102,6 +103,7 @@ POST /api/v1/accounts/:id/imports/:job_id/undo
 POST /api/v1/accounts/:id/reconciliation/adjustment
 POST /api/v1/accounts/:id/reconciliation/statement
 POST /api/v1/accounts/:id/trades
+POST /api/v1/accounts/:id/transactions/evidence
 POST /api/v1/accounts/:id/transactions/import
 POST /api/v1/accounts/:id/transactions/import/extract
 POST /api/v1/ai/threads

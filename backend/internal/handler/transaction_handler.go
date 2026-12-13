@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -62,6 +63,8 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 	// CSV statement import is account-scoped (#330): the account fixes the
 	// asset and the dedup namespace.
 	g.POST("/accounts/:id/transactions/import", h.Import)
+	g.GET("/accounts/:id/transactions/evidence", h.Evidence)
+	g.POST("/accounts/:id/transactions/evidence", h.Evidence)
 	// AI import (ADR-0019 §7): extract+stage runs the document extractor once
 	// and stages rows; commit applies a staged job with no second egress.
 	g.POST("/accounts/:id/transactions/import/extract", h.ImportExtract)
@@ -549,9 +552,14 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		return
 	}
 	commit := c.PostForm("commit") == "true"
-	res, err := h.svc.ImportDocument(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, doc, ext, commit)
+	var review service.ImportReview
+	if raw := c.PostForm("review"); raw != "" && json.Unmarshal([]byte(raw), &review) != nil {
+		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
+		return
+	}
+	res, err := h.svc.Reviewing(review).ImportDocument(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, doc, ext, commit)
 	if err != nil {
-		h.writeServiceError(c, err)
+		h.writeImportError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": res})
@@ -582,7 +590,12 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
 		return
 	}
-	entry, err := h.svc.UndoImport(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, jobID)
+	var review service.ImportReview
+	if c.Request.ContentLength != 0 && c.ShouldBindJSON(&review) != nil {
+		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
+		return
+	}
+	entry, err := h.svc.Reviewing(review).UndoImport(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, jobID)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
@@ -670,7 +683,12 @@ func (h *TransactionHandler) ImportCommit(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
 		return
 	}
-	res, err := h.svc.CommitJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
+	var review service.ImportReview
+	if c.Request.ContentLength != 0 && c.ShouldBindJSON(&review) != nil {
+		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
+		return
+	}
+	res, err := h.svc.Reviewing(review).CommitJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
@@ -682,6 +700,8 @@ func (h *TransactionHandler) ImportCommit(c *gin.Context) {
 func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 	var dup *service.DuplicateStatementError
 	switch {
+	case errors.Is(err, service.ErrDifferenceChanged):
+		c.JSON(409, gin.H{"error": "The records changed or the link cannot be verified. Review again.", "code": "REVIEW_CHANGED"})
 	case errors.As(err, &dup):
 		c.JSON(http.StatusConflict, gin.H{
 			"error": dup.Error() + " — nothing was sent to your AI provider",
@@ -764,4 +784,30 @@ func parseFlexibleDate(c *gin.Context, raw, field string) (time.Time, bool) {
 		"code":  "INVALID_REQUEST",
 	})
 	return time.Time{}, false
+}
+
+func (h *TransactionHandler) Evidence(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	user := auth.MustUserID(ctx)
+	if c.Request.Method == http.MethodPost {
+		var in service.EvidenceChoice
+		if c.ShouldBindJSON(&in) != nil {
+			c.JSON(400, gin.H{"error": "Invalid choice", "code": "INVALID_REQUEST"})
+			return
+		}
+		if err := h.svc.ChooseEvidence(ctx, user, id, in); err != nil {
+			h.writeImportError(c, err)
+			return
+		}
+	}
+	rows, err := h.svc.Evidence(ctx, user, id)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	c.JSON(200, gin.H{"data": rows, "total": len(rows)})
 }

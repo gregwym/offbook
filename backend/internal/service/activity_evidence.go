@@ -1,0 +1,377 @@
+package service
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+)
+
+type ImportReview struct {
+	Preview bool   `json:"preview"`
+	Version string `json:"version"`
+	// Zero means defer. A negative value explicitly declares another occurrence.
+	Matches     map[int]int64 `json:"matches,omitempty"`
+	Excluded    []int         `json:"not_covered,omitempty"`
+	Related     []int64       `json:"related,omitempty"`
+	Independent []int64       `json:"independent,omitempty"`
+	Derive      bool          `json:"derive,omitempty"`
+	Complete    bool          `json:"complete,omitempty"`
+}
+
+func (s TransactionService) Reviewing(r ImportReview) *TransactionService {
+	s.review = r
+	return &s
+}
+
+type ActivityEvidence struct {
+	ID            int64                `json:"id"`
+	UserID        int64                `json:"-"`
+	AccountID     int64                `json:"-"`
+	Source        string               `json:"source"`
+	SourceKey     string               `json:"-"`
+	Digest        string               `json:"-"`
+	JobID         *int64               `json:"job_id,omitempty"`
+	Line          int                  `json:"line"`
+	AssetID       int64                `json:"asset_id"`
+	Posted        time.Time            `json:"posted"`
+	Amount        decimal.Decimal      `json:"amount"`
+	TransactionID *int64               `json:"transaction_id,omitempty"`
+	Decision      string               `json:"decision"`
+	CreatedAt     time.Time            `json:"created_at"`
+	WithdrawnAt   *time.Time           `json:"withdrawn_at,omitempty"`
+	Candidates    []Candidate          `json:"candidates,omitempty" gorm:"-"`
+	Version       string               `json:"version,omitempty" gorm:"-"`
+	Original      *ingestion.ParsedRow `json:"original,omitempty" gorm:"-"`
+}
+
+func (ActivityEvidence) TableName() string { return "activity_evidence" }
+
+type Candidate struct {
+	ID          int64   `json:"id"`
+	Source      string  `json:"source"`
+	Description *string `json:"description"`
+	Pending     bool    `json:"pending"`
+}
+
+func checksum(v ...any) string {
+	b, err := json.Marshal(v)
+	if err != nil {
+		panic(err)
+	}
+	return fmt.Sprintf("%x", sha256.Sum256(b))
+}
+
+func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
+	var out []Candidate
+	for _, r := range rows {
+		if r.AssetID != e.AssetID || (r.Kind != model.KindFlow && r.Kind != model.KindTradeLeg) || !r.Amount.Equal(e.Amount) || (e.Source == "plaid" && r.Source == "plaid") {
+			continue
+		}
+		day := e.Posted.Format(time.DateOnly)
+		if r.TransactionDate.Format(time.DateOnly) != day && (r.PostedDate == nil || r.PostedDate.Format(time.DateOnly) != day) {
+			continue
+		}
+		out = append(out, Candidate{r.ID, r.Source, r.Description, r.Pending})
+	}
+	return out
+}
+
+func (e *ActivityEvidence) save(ctx context.Context, db *gorm.DB, row ingestion.ParsedRow) error {
+	b, err := json.Marshal(row)
+	if err != nil {
+		return err
+	}
+	if err = db.WithContext(ctx).Create(e).Error; err != nil {
+		return err
+	}
+	return repository.NewPIIRepository(db).Set(ctx, "activity_evidence", e.ID, "original", string(b))
+}
+
+func lockBook(db *gorm.DB, uid int64) error {
+	if db == nil {
+		return nil
+	}
+	return db.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, uid).Error
+}
+
+type accountBook struct {
+	Rows      []model.Transaction
+	Links     []ActivityEvidence
+	Reports   []model.AccountBalanceObservation
+	Receipts  []ImportReceipt
+	Decisions []*model.CardResolution
+	Protected map[int64]bool
+}
+
+func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (accountBook, error) {
+	b := accountBook{Protected: map[int64]bool{}}
+	if db == nil {
+		return b, nil
+	}
+	db = db.WithContext(ctx)
+	scope := func() *gorm.DB { return db.Where("user_id=? AND account_id=?", uid, aid) }
+	q := scope()
+	if lock {
+		if err := lockBook(db, uid); err != nil {
+			return b, err
+		}
+		if err := db.Clauses(clause.Locking{Strength: "NO KEY UPDATE"}).Where("user_id=? AND id=?", uid, aid).First(&model.Account{}).Error; err != nil {
+			return b, err
+		}
+		q = q.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	if err := q.Order("id").Find(&b.Rows).Error; err != nil {
+		return b, err
+	}
+	if err := scope().Order("as_of,id").Find(&b.Reports).Error; err != nil {
+		return b, err
+	}
+	if err := scope().Where("withdrawn_at IS NULL").Order("id").Find(&b.Links).Error; err != nil {
+		return b, err
+	}
+	var jobs []model.IngestionJob
+	if err := scope().Select("id,reconciliation,undone_at").Where("reconciliation IS NOT NULL").Order("id").Find(&jobs).Error; err != nil {
+		return b, err
+	}
+	for _, j := range jobs {
+		var receipt ImportReceipt
+		if err := json.Unmarshal(j.Reconciliation, &receipt); err != nil {
+			return b, err
+		}
+		receipt.JobID = j.ID
+		receipt.Undone = j.UndoneAt != nil
+		b.Receipts = append(b.Receipts, receipt)
+	}
+	var protected []int64
+	if err := db.Raw(`SELECT DISTINCT t.asset_id FROM transactions t WHERE t.user_id=? AND t.account_id=?
+ AND t.kind='opening_balance' AND EXISTS(SELECT FROM correction_receipts r WHERE r.user_id=t.user_id
+ AND r.changes @> jsonb_build_array(jsonb_build_object('action','opening','transaction_id',t.id)))`, uid, aid).Scan(&protected).Error; err != nil {
+		return b, err
+	}
+	for _, id := range protected {
+		b.Protected[id] = true
+	}
+	for _, o := range b.Reports {
+		b.Decisions = append(b.Decisions, o.CardResolution)
+		if o.CardResolution != nil && o.CardResolution.Action == "opening" {
+			b.Protected[o.AssetID] = true
+		}
+	}
+	for _, r := range b.Receipts {
+		if !r.Undone {
+			for _, v := range r.Changes {
+				if v.Proof != "" {
+					b.Protected[v.AssetID] = true
+				}
+			}
+		}
+	}
+	return b, nil
+}
+
+func (b accountBook) row(id int64) *model.Transaction {
+	i, ok := slices.BinarySearchFunc(b.Rows, id, func(t model.Transaction, id int64) int { return int(t.ID - id) })
+	if !ok {
+		return nil
+	}
+	return &b.Rows[i]
+}
+
+func (b accountBook) link(source, key string) *ActivityEvidence {
+	for i := range b.Links {
+		e := &b.Links[i]
+		if e.Source == source && e.SourceKey == key {
+			return e
+		}
+	}
+	return nil
+}
+
+// Provider rows still use their native archive. Only collisions require an
+// owner decision. Different IDs from the same provider remain separate.
+func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transaction, cash *model.Transaction) (bool, error) {
+	if row == nil || row.PlaidTransactionID == nil {
+		return false, nil
+	}
+	uid, aid := row.UserID, row.AccountID
+	e := ActivityEvidence{UserID: uid, AccountID: aid, Source: "plaid", SourceKey: *row.PlaidTransactionID, AssetID: row.AssetID, Posted: row.TransactionDate, Amount: row.Amount, Decision: "review"}
+	input := ingestion.ParsedRow{Reference: e.SourceKey, Date: e.Posted, Amount: e.Amount, Confidence: 1}
+	if row.Description != nil {
+		input.Description = *row.Description
+	}
+	if cash != nil {
+		input.Cash = &cash.Amount
+	}
+	e.Digest = checksum(e.AssetID, input, row.Pending)
+	var prior ActivityEvidence
+	q := tx.WithContext(ctx)
+	err := q.Where("user_id=? AND account_id=? AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", uid, aid, e.SourceKey).Take(&prior).Error
+	if err == nil {
+		if e.Digest == prior.Digest {
+			return true, nil
+		}
+		if err = q.Model(&prior).Update("withdrawn_at", time.Now().UTC()).Error; err != nil {
+			return false, err
+		}
+		e.Decision = "conflict"
+		e.TransactionID = prior.TransactionID
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return false, err
+	}
+	var candidates []model.Transaction
+	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?)", uid, aid, row.AssetID, e.Amount, e.Posted, e.Posted).Find(&candidates).Error; err != nil {
+		return false, err
+	}
+	if e.Decision != "conflict" && len(e.candidates(candidates)) == 0 {
+		return false, nil
+	}
+	if row.Pending {
+		e.Decision = "pending"
+	}
+	return true, e.save(ctx, tx, input)
+}
+
+// A removal or amendment cannot retract another document or an owner choice.
+func HasSupportingEvidence(tx *gorm.DB, uid, aid, id int64) (bool, error) {
+	var n int64
+	err := tx.Model(&ActivityEvidence{}).Where("user_id=? AND account_id=? AND transaction_id=? AND withdrawn_at IS NULL", uid, aid, id).Count(&n).Error
+	return n > 0, err
+}
+
+func WithdrawProviderEvidence(tx *gorm.DB, uid int64, accounts *gorm.DB, providerID string) error {
+	return tx.Model(&ActivityEvidence{}).Where("user_id=? AND account_id IN (?) AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", uid, accounts, providerID).Update("withdrawn_at", time.Now().UTC()).Error
+}
+
+func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]ActivityEvidence, error) {
+	if _, err := s.fetchOwnedAccount(ctx, uid, aid); err != nil {
+		return nil, err
+	}
+	b, err := readBook(ctx, s.db, uid, aid, false)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := repository.ActivityOriginals(ctx, s.db, uid, aid)
+	if err != nil {
+		return nil, err
+	}
+	version := checksum(b.Rows)
+	out := make([]ActivityEvidence, 0, len(b.Links))
+	for _, e := range b.Links {
+		if err := e.populate(raw[e.ID], b, version); err != nil {
+			return nil, err
+		}
+		out = append(out, e)
+	}
+	return out, nil
+}
+
+func (e *ActivityEvidence) populate(raw string, b accountBook, version string) error {
+	if err := json.Unmarshal([]byte(raw), &e.Original); err != nil {
+		return err
+	}
+	if e.Decision != "report" && e.Decision != "created" && e.Decision != "pending" {
+		e.Candidates = e.candidates(b.Rows)
+	}
+	e.Version = checksum(e.ID, e.Digest, e.TransactionID, e.Decision, e.Candidates, version)
+	return nil
+}
+
+type EvidenceChoice struct {
+	ID      int64  `json:"id"`
+	Match   int64  `json:"match"`
+	Version string `json:"version"`
+}
+
+func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64, in EvidenceChoice) error {
+	return s.inTx(ctx, func(ts *TransactionService) error {
+		a, err := ts.fetchOwnedAccount(ctx, uid, aid)
+		if err != nil {
+			return err
+		}
+		b, err := readBook(ctx, ts.db, uid, aid, true)
+		if err != nil {
+			return err
+		}
+		for _, e := range b.Links {
+			if e.ID != in.ID {
+				continue
+			}
+			raw, err := repository.NewPIIRepository(ts.db).Get(ctx, "activity_evidence", e.ID, "original")
+			if err != nil {
+				return err
+			}
+			if err := e.populate(raw, b, checksum(b.Rows)); err != nil {
+				return err
+			}
+			if in.Version != e.Version || e.Decision == "pending" || e.Decision == "report" || e.Decision == "created" || in.Match == 0 {
+				return ErrDifferenceChanged
+			}
+			if in.Match > 0 {
+				if !sameTrade(b, b.row(in.Match), e.Original.Cash) || !slices.ContainsFunc(e.Candidates, func(c Candidate) bool { return c.ID == in.Match && !c.Pending }) {
+					return ErrDifferenceChanged
+				}
+				for _, x := range b.Links {
+					if x.ID != e.ID && x.TransactionID != nil && *x.TransactionID == in.Match && x.Source == e.Source && (x.JobID == nil || (e.JobID != nil && *x.JobID == *e.JobID)) {
+						return ErrDifferenceChanged
+					}
+				}
+				e.TransactionID = &in.Match
+				e.Decision = "linked"
+			} else {
+				if e.TransactionID != nil || e.Decision == "conflict" || e.Original.Cash != nil {
+					return ErrDifferenceChanged
+				}
+				if o, anchor, protected := b.opening(e.AssetID); (o != nil && !e.Posted.After(anchor)) || (o == nil && protected) {
+					return ErrDifferenceChanged
+				}
+				t := buildImportTxn(uid, a, e.Source, *e.Original, "review:"+checksum(e.SourceKey), nil, e.JobID)
+				t.AssetID = e.AssetID
+				if e.Source == "plaid" {
+					t.PlaidTransactionID = &e.SourceKey
+				}
+				if err := ts.repo.Create(ctx, &t); err != nil {
+					return err
+				}
+				if err := ts.refreshPosition(ctx, uid, aid, t.AssetID); err != nil {
+					return err
+				}
+				if e.JobID != nil {
+					for _, receipt := range b.Receipts {
+						if receipt.JobID != *e.JobID || receipt.Undone {
+							continue
+						}
+						receipt.Booked = append(receipt.Booked, BookedEntry{ID: t.ID, Updated: t.UpdatedAt})
+						data, err := json.Marshal(receipt)
+						if err != nil {
+							return err
+						}
+						if err := ts.db.Model(&model.IngestionJob{}).Where("id=? AND user_id=? AND account_id=?", *e.JobID, uid, aid).Update("reconciliation", string(data)).Error; err != nil {
+							return err
+						}
+					}
+				}
+				e.TransactionID = &t.ID
+				e.Decision = "created"
+			}
+			if err := ts.db.Model(&ActivityEvidence{}).Where("id=? AND user_id=? AND account_id=?", e.ID, uid, aid).Update("withdrawn_at", time.Now().UTC()).Error; err != nil {
+				return err
+			}
+			e.ID = 0
+			e.CreatedAt = time.Time{}
+			return e.save(ctx, ts.db, *e.Original)
+		}
+		return ErrDifferenceChanged
+	})
+}

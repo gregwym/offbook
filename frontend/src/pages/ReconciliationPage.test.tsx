@@ -57,6 +57,26 @@ describe('ReconciliationPage', () => {
     vi.unstubAllGlobals()
   })
 
+  it('separates posted, pending, later activity and independent reports on mobile', async () => {
+    stubWidth(false)
+    const cp = { ...flagged.checkpoints[1], asset_id: 1, transaction_id: null, kind: undefined, needs_attention: false }
+    const report = { ...reconciliationReport,
+      totals: [{asset_id: 1, posted: '125', pending: '-4'}],
+      checkpoints: [
+        { ...cp, source: 'plaid', as_of: '2026-05-03T12:00:00Z', ledger: '121', observed_quantity: '121', difference: '0', latest: true },
+        { ...cp, observation_id: 1, source: 'statement', report_kind: 'closing', as_of: '2026-04-30T00:00:00Z', ledger: '100', observed_quantity: '95', difference: '-5' },
+      ],
+    }
+    server.use(http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })))
+    renderReconciliation()
+    expect(await screen.findByText('Pending -4')).toBeVisible()
+    expect(screen.getByText('Posted after close 25')).toBeVisible()
+    expect(screen.getByText(/Statement · 2026-04-30/)).toHaveTextContent('Gap -5')
+    expect(screen.queryByText(/Reported balances match/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import statement' }))
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible()
+  })
+
   it.each([true, false])('keeps card reports informational without a verified statement (wide=%s)', async (wide) => {
     stubWidth(wide)
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: '-110' }

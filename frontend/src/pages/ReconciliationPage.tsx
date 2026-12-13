@@ -3,6 +3,9 @@ import { AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { acknowledgeAdjustment, confirmDifference, getReconciliation } from '../api/reconciliation'
 import { CardStatement } from '../components/CardStatement'
 import { AmountDisplay } from '../components/AmountDisplay'
+import { subDecimal } from '../lib/decimal'
+import { ActivityEvidence } from '../components/ActivityEvidence'
+import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { reportedSubject, sourceLabel } from '../lib/balanceSource'
 import { TimeAgo } from '../components/TimeAgo'
 import { useMinWidth } from '../hooks/useMinWidth'
@@ -18,6 +21,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   useEffect(() => { if (!loaded) void fetch() }, [fetch, loaded])
   const symbol = (id: number) => id === account.primary_quote_asset_id ? account.currency
     : account.positions?.find((p) => p.asset_id === id)?.symbol ?? assets.find((a) => a.id === id)?.symbol ?? `Asset #${id}`
+  const [importing, setImporting] = useState(false)
   const [preview, setPreview] = useState<number | null>(null)
   const [posting, setPosting] = useState(false)
   const [notice, setNotice] = useState('')
@@ -76,8 +80,13 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
     }
   }
   const unverified = report?.statement_status === 'unverified'
-  const differences = report?.checkpoints.filter((cp) => cp.latest && cp.difference && cp.difference !== '0') ?? []
+  const differences = report?.checkpoints.filter((cp) => cp.latest && !cp.cutoff_uncertain && cp.difference && cp.difference !== '0') ?? []
 
+  const refresh = () => {
+    setPreview(null)
+    void load()
+    refreshAccount()
+  }
   const ackProps = (cp: ReconciliationCheckpoint) => ({
     cp,
     unit: symbol(cp.asset_id),
@@ -95,6 +104,32 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
   return (
     <div>
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+        <h2 className="font-semibold">Ledger and reports</h2>
+        <button type="button" className="rounded-md border bg-white px-3 py-2 text-sm text-indigo-800" onClick={() => setImporting(true)}>Import statement</button>
+      </div>
+      {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={refresh} onUndone={refresh} />}
+      {report?.totals?.map((total) => {
+        const reports = report.checkpoints.filter((p) => p.asset_id === total.asset_id)
+        const latest = reports.find((p) => !p.resolution && p.report_kind !== 'closing')
+        const statement = reports.find((p) => p.resolution || p.report_kind === 'closing')
+        return <section key={total.asset_id} className="mb-3 grid gap-2 rounded-lg border border-gray-200 bg-white p-4 text-sm tabular-nums sm:grid-cols-2">
+          <div>
+            <p className="font-medium">Posted ledger · {symbol(total.asset_id)}</p>
+            <p className="text-lg">{total.posted}</p>
+            <p>Pending {total.pending}</p>
+            {report.ledger_as_of && <p className="text-xs text-gray-500">Checked {new Date(report.ledger_as_of).toLocaleString()}</p>}
+          </div>
+          <div className="space-y-1">
+            <p className="font-medium">Latest report</p>
+            {latest ? <><p>{sourceLabel(latest.source)} · {latest.observed_quantity} · {new Date(latest.as_of).toLocaleString()}</p>
+              <p>Ledger then {latest.ledger} · Gap {latest.difference}</p></> : <p>No current report</p>}
+            {statement && <p>Statement · {statement.as_of.slice(0, 10)} · {statement.observed_quantity} · Ledger {statement.ledger} · {statement.cutoff_uncertain ? 'Check closing-day entries' : `Gap ${statement.difference}`}</p>}
+            {statement?.ledger && !statement.cutoff_uncertain && <p>Posted after close {subDecimal(total.posted, statement.ledger)}</p>}
+          </div>
+        </section>
+      })}
+      <ActivityEvidence key={accountId} accountId={accountId} unit={symbol} changed={refresh} />
       {notice && <p role="status" className="mb-2 text-sm">{notice}</p>}
       {!unverified && account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">
         {account.account_type === 'investment' || account.account_type === 'crypto'
@@ -110,7 +145,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           }} />
         </section>
       )}
-      {report && !unverified && !account.balance_unconfirmed && !differences.length && report.checkpoints.length > 0 && (
+      {report && !unverified && !account.balance_unconfirmed && !differences.length && !report.totals?.some((t) => t.pending !== '0') && !report.checkpoints.some((c) => c.cutoff_uncertain) && report.checkpoints.length > 0 && (
         <p className="mb-3 font-medium text-emerald-800">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>
       )}
       {differences.map((cp) => {
@@ -302,6 +337,11 @@ function CheckpointCard(props: CheckpointProps) {
 
 // explain is the card's one-line plain-language reading of a checkpoint.
 function explain(cp: ReconciliationCheckpoint): string {
+  if (cp.cutoff_uncertain) return 'Check which closing-day entries belong to this statement.'
+  if (cp.resolution?.action === 'adjustment') {
+    const original = subDecimal(cp.observed_quantity, cp.resolution.ledger)
+    return `Confirmed statement · adjustment ${original} · Now ${cp.delta} · Remaining gap ${cp.difference ?? 'unknown'}`
+  }
   if (cp.resolution) return 'Confirmed statement · ' + cp.resolution.action
   if (cp.kind === 'opening_balance') return 'The difference was recorded as this account’s opening balance.'
   if (cp.kind === 'adjustment') return 'The difference was recorded as an adjustment.'
