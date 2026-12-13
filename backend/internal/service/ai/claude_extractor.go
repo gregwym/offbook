@@ -31,6 +31,7 @@ Rules:
 - confidence: 0–1, your certainty in THAT row. Lower it when a field was ambiguous, smudged, or inferred.
 - doc_totals: any statement totals you can read (closing balance delta, total debits/credits) as signed decimal strings, for reconciliation. Empty array if none.
 - positions: brokerage statements only — one entry per holding (ticker symbol, exact share/unit quantity, optional unit price and market value). asset_kind is one of equity, fund, crypto, bond, other. Empty array for bank/credit-card statements. Do not list cash as a position.
+- Within rows, include activity (cash, buy, sell, transfer, reward, opening, closing, valuation), symbol, asset_kind, quantity (signed units), currency (cash or valuation ISO code), reference (transaction id) only when printed. Emit opening only for an explicit starting balance with a precise date. Never infer activity from totals, holdings or a change in price. A noncash staking reward has units and no cash. For a trade, amount is the separate signed cash leg. Never emit closing_balance again as a row.
 - closing_balance: the statement's ending account balance as a signed decimal string (negative if the statement shows an amount owed, e.g. a credit card or loan balance due; positive if the account is in credit, e.g. a card overpaid or refunded below zero, often marked "CR"). Empty string if not shown. statement_date: the statement end date YYYY-MM-DD.
 - Include every transaction line you can read. Do NOT invent rows to make totals match.`
 
@@ -156,7 +157,11 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	// a hallucinated date/amount becomes an error row, never a transaction.
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
 	for i, r := range parsed.Rows {
-		ext.Rows = append(ext.Rows, ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence))
+		row := ingestion.NewRow(i+1, r.Date, r.Amount, r.Description, r.Confidence)
+		row.Reference = r.Reference
+		row.Currency = r.Currency
+		row.Raw = []string{r.Date, r.Description, r.Amount, r.Symbol, r.Quantity, r.Activity, r.Reference, r.Currency, r.AssetKind}
+		ext.Rows = append(ext.Rows, ingestion.WithActivity(row, r.Activity, r.Symbol, r.AssetKind, r.Quantity, r.Amount, r.Description))
 	}
 	stmtDate, _ := ingestion.ParseStatementDate(parsed.StatementDate)
 	for i, p := range parsed.Positions {

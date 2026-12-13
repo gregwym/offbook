@@ -12,6 +12,8 @@ import (
 )
 
 type HoldingSource struct {
+	ActivityOnly  bool             `json:"activity_only,omitempty"`
+	ActivityUnits *decimal.Decimal `json:"activity_units,omitempty"`
 	SecurityName  string           `json:"security_name,omitempty"`
 	ID            int64            `json:"id"`
 	Symbol        string           `json:"symbol"`
@@ -45,7 +47,28 @@ func (s *AccountService) holdingSources(ctx context.Context, userID, accountID i
  FROM (`+repository.HoldingLinksSQL+`) h
  LEFT JOIN positions p ON p.user_id=h.user_id AND p.account_id=h.account_id AND p.asset_id=h.target_id AND p.deleted_at IS NULL
  WHERE h.user_id=? AND h.account_id=? ORDER BY h.symbol,h.id`, userID, accountID).Scan(&rows).Error
-	return rows, err
+	if err != nil {
+		return nil, err
+	}
+	var old []HoldingSource
+	err = s.db.WithContext(ctx).Raw(`SELECT -asset_id AS id,symbol,asset_id AS automatic_id,chosen_asset_id,
+ COALESCE(chosen_asset_id,asset_id) AS target_id,as_of,ledger AS activity_units,ledger,true AS activity_only,'[]'::jsonb AS parts
+ FROM (`+repository.ActivityAssetsSQL+`) x WHERE user_id=? AND account_id=? ORDER BY asset_id`, userID, accountID).Scan(&old).Error
+	if err != nil {
+		return nil, err
+	}
+	for i := range rows {
+		for _, past := range old {
+			if past.ChosenAssetID != nil && rows[i].TargetID != nil && *past.ChosenAssetID == *rows[i].TargetID && past.ActivityUnits != nil {
+				ledger := *past.ActivityUnits
+				if rows[i].Ledger != nil {
+					ledger = ledger.Add(*rows[i].Ledger)
+				}
+				rows[i].Ledger = &ledger
+			}
+		}
+	}
+	return append(rows, old...), nil
 }
 
 type HoldingChoice struct {
@@ -64,6 +87,24 @@ func (s *AccountService) ChooseHolding(ctx context.Context, userID, accountID in
 		if asset, err := s.assetRepo.GetByID(ctx, *choice.AssetID); err != nil || asset.Kind == model.AssetKindFiat {
 			return ErrInvalidAccount
 		}
+	}
+	if choice.ID < 0 {
+		result := s.db.WithContext(ctx).Exec(`INSERT INTO activity_asset_choices(user_id,account_id,asset_id,chosen_asset_id)
+ SELECT user_id,account_id,asset_id,NULLIF(CAST(@target AS bigint),0) FROM (`+repository.ActivityAssetsSQL+`) x
+ WHERE user_id=@owner AND account_id=@account AND asset_id=@asset AND as_of=@asof
+ AND chosen_asset_id IS NOT DISTINCT FROM CAST(@previous AS bigint)
+ AND (CAST(@target AS bigint)=0 OR EXISTS (SELECT FROM (`+repository.HoldingLinksSQL+`) h
+ WHERE h.account_id=x.account_id AND h.target_id=@target AND h.quantity IS NOT NULL))
+ ON CONFLICT(user_id,account_id,asset_id) DO UPDATE SET chosen_asset_id=EXCLUDED.chosen_asset_id
+ WHERE activity_asset_choices.chosen_asset_id IS NOT DISTINCT FROM CAST(@previous AS bigint)`, map[string]any{
+			"owner": userID, "account": accountID, "asset": -choice.ID, "asof": choice.AsOf, "target": *choice.AssetID, "previous": choice.Previous})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrDifferenceChanged
+		}
+		return nil
 	}
 	result := s.db.WithContext(ctx).Exec(`UPDATE plaid_holding_links SET chosen_asset_id=NULLIF(?::bigint,0)
  WHERE id IN (SELECT id FROM (`+repository.HoldingLinksSQL+`) h WHERE h.user_id=? AND h.account_id=? AND h.id=?)

@@ -14,12 +14,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// Statement positions + closing balance (#375). The extractor proposes; the
-// ingestion validators admit; commit routes every admitted quantity through
-// ReconcilePosition — the same trust boundary and idempotency as Plaid-reported
-// holdings (ADR-0017): a re-import whose fold already equals the reported
-// value writes nothing. The app never invents a trade to explain a delta.
-
 // AssetStatus tells the preview whether an extracted symbol maps to an
 // existing asset or will be created on commit (user-visible, never silent).
 type AssetStatus string
@@ -29,15 +23,14 @@ const (
 	AssetNew      AssetStatus = "new"
 )
 
-// ReconcileEffect previews an initial opening or a difference to investigate.
+// ReconcileEffect shows the difference that remains after the proposed postings.
 type ReconcileEffect struct {
 	// CurrentQuantity is the ledger fold the reported value is compared with
 	// (for the cash asset it already includes this statement's new rows).
 	CurrentQuantity decimal.Decimal `json:"current_quantity"`
-	// Adjustment is reported − CurrentQuantity; zero means no row is written.
+	// Adjustment is the remaining difference, never a posting.
 	Adjustment decimal.Decimal `json:"adjustment"`
-	// Kind is "opening_balance" (first reconciling row for the asset),
-	// "pending" (no ledger write), or "" when Adjustment is zero.
+	// Kind is "pending" for a difference or empty when the quantities agree.
 	Kind string `json:"kind"`
 }
 
@@ -83,34 +76,33 @@ var positionAssetKinds = []string{
 // resolveAsset finds an existing non-fiat asset by symbol, preferring the
 // extractor's proposed kind.
 func (s *TransactionService) resolveAsset(ctx context.Context, symbol, proposedKind string) (*model.Asset, error) {
-	kinds := append([]string{proposedKind}, positionAssetKinds...)
+	kinds := positionAssetKinds
+	if proposedKind != "" {
+		kinds = []string{proposedKind}
+	}
+	var found *model.Asset
 	for _, k := range kinds {
 		a, err := s.assetRepo.GetBySymbolKind(ctx, symbol, k)
 		if err == nil {
-			return a, nil
+			if found != nil {
+				return nil, fmt.Errorf("ambiguous asset %s: specify asset kind", symbol)
+			}
+			found = a
+			continue
 		}
 		if !errors.Is(err, repository.ErrNotFound) {
 			return nil, err
 		}
 	}
-	return nil, nil
+	return found, nil
 }
 
-// effectFor computes what ReconcilePosition would write against fold.
-func (s *TransactionService) effectFor(ctx context.Context, userID, accountID, assetID int64, fold, reported decimal.Decimal) (ReconcileEffect, error) {
+func statementEffect(fold, reported decimal.Decimal) ReconcileEffect {
 	e := ReconcileEffect{CurrentQuantity: fold, Adjustment: reported.Sub(fold)}
-	if e.Adjustment.IsZero() {
-		return e, nil
+	if !e.Adjustment.IsZero() {
+		e.Kind = "pending"
 	}
-	has, err := s.repo.HasBalanceHistory(ctx, userID, accountID, assetID)
-	if err != nil {
-		return e, err
-	}
-	e.Kind = "pending"
-	if !has {
-		e.Kind = model.KindOpeningBalance
-	}
-	return e, nil
+	return e
 }
 
 // A brokerage account may be new or the statement may omit its holdings
@@ -123,7 +115,7 @@ func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, 
 	var held bool
 	err := s.db.WithContext(ctx).Model(&model.Position{}).
 		Joins("JOIN assets ON assets.id = positions.asset_id").
-		Where("positions.user_id = ? AND positions.account_id = ? AND positions.quantity <> 0 AND assets.kind <> ?", account.UserID, account.ID, model.AssetKindFiat).
+		Where("positions.user_id = ? AND positions.account_id = ? AND assets.kind <> ?", account.UserID, account.ID, model.AssetKindFiat).
 		Select("true").Limit(1).Scan(&held).Error
 	if err != nil {
 		return false, fmt.Errorf("check for statement account holdings: %w", err)
@@ -155,15 +147,12 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 					return fmt.Errorf("fold %s: %w", p.Symbol, err)
 				}
 			}
-			eff := ReconcileEffect{CurrentQuantity: fold, Adjustment: p.Quantity.Sub(fold)}
-			if !eff.Adjustment.IsZero() {
-				eff.Kind = model.KindOpeningBalance
-				if assetID != 0 {
-					if eff, err = s.effectFor(ctx, userID, account.ID, assetID, fold, p.Quantity); err != nil {
-						return err
-					}
+			for _, row := range res.Rows {
+				if row.Status == ImportNew && row.Symbol == p.Symbol && !beforeDay(p.AsOf, row.Date) {
+					fold = fold.Add(row.Amount)
 				}
 			}
+			eff := statementEffect(fold, p.Quantity)
 			pv.Effect = &eff
 			if p.Confidence < reviewConfidenceThreshold {
 				pv.NeedsReview = true
@@ -181,24 +170,20 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		// when owed, positive when a card or loan is in credit) — the extractor
 		// contract — so it is the position quantity as-is (#670).
 		reported := *ext.ClosingBalance
-		fold, err := s.repo.FoldQuantityThrough(ctx, userID, account.ID, cash.ID, *ext.ClosingBalanceAt)
+		entries, err := s.repo.ListByAccountAndAsset(ctx, userID, account.ID, cash.ID)
 		if err != nil {
 			return err
 		}
+		fold := closedLedger(entries, ext.ClosingBalanceAt.UTC().Format(time.DateOnly), nil)
 		// This statement's new rows land in the cash fold before the balance
 		// is reconciled, so the preview must include them.
-		eff, err := s.effectFor(ctx, userID, account.ID, cash.ID, fold.Add(newRowSum), reported)
-		if err != nil {
-			return err
-		}
+		eff := statementEffect(fold.Add(newRowSum), reported)
 		res.ClosingBalance = &BalancePreview{Symbol: cash.Symbol, Reported: reported, AsOf: *ext.ClosingBalanceAt, Effect: eff}
 	}
 	return nil
 }
 
-// commitPositions reconciles every valid extracted position and the closing
-// balance in one DB transaction, then upserts positions.quantity so
-// positions == Σ transactions per asset. Runs after the flow rows are inserted.
+// Save dated observations without turning summaries into postings.
 func (s *TransactionService) commitPositions(ctx context.Context, userID int64, account *model.Account, ext *ingestion.Extraction, res *ImportResult, jobID *int64) error {
 	if s.assetRepo == nil || s.db == nil {
 		return nil
@@ -238,31 +223,19 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	if len(targets) == 0 {
 		return nil
 	}
-	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txRepo := repository.NewTransactionRepository(tx)
-		obsRepo := repository.NewBalanceObservationRepository(tx)
-		posRepo := repository.NewPositionRepository(tx)
-		for _, t := range targets {
-			rec, err := reconcilePositionForJob(ctx, txRepo, obsRepo, userID, account.ID, t.assetID, t.quantity, t.asOf, "statement", jobID)
-			if err != nil {
-				return err
-			}
-			if rec != nil {
-				res.AdjustmentsWritten++
-			}
-			// The position is the whole ledger, not the reported value: an
-			// older statement's balance must not reset today's (#669).
-			qty, err := txRepo.FoldQuantity(ctx, userID, account.ID, t.assetID)
-			if err != nil {
-				return fmt.Errorf("fold position: %w", err)
-			}
-			if err := posRepo.Upsert(ctx, &model.Position{
-				UserID: userID, AccountID: account.ID, AssetID: t.assetID, Quantity: qty,
-			}); err != nil {
-				return fmt.Errorf("upsert position: %w", err)
-			}
+	obs := repository.NewBalanceObservationRepository(s.db)
+	for _, t := range targets {
+		kind := "position"
+		if t.assetID == account.PrimaryQuoteAssetID {
+			kind = "closing"
 		}
-		res.PositionsReconciled = len(targets)
-		return nil
-	})
+		if err := obs.Insert(ctx, &model.AccountBalanceObservation{UserID: userID, AccountID: account.ID, AssetID: t.assetID, AsOf: t.asOf, Source: "statement", ReportKind: kind, ObservedQuantity: t.quantity, ImportJobID: jobID}); err != nil {
+			return err
+		}
+		if err := s.refreshPosition(ctx, userID, account.ID, t.assetID); err != nil {
+			return err
+		}
+	}
+	res.PositionsReconciled += len(targets)
+	return nil
 }

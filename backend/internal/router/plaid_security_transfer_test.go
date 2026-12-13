@@ -1,8 +1,10 @@
 package router_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
+	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +21,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
@@ -38,9 +41,9 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	prefix := fmt.Sprintf("transfer-%d", now.UnixNano())
 	user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 	check(db.Create(&user).Error)
-	symbols := []string{prefix + "-unit", prefix + "-coin"}
+	symbols := []string{prefix + "-unit", fmt.Sprintf("C%d", now.UnixNano())}
 	t.Cleanup(func() {
-		for _, row := range []any{&model.Session{}, &model.Transaction{}, &model.AccountBalanceObservation{}, &model.Position{}, &model.Account{}, &model.PlaidItem{}} {
+		for _, row := range []any{&model.Session{}, &model.Transaction{}, &model.AccountBalanceObservation{}, &model.Position{}, &model.IngestionJob{}, &model.Account{}, &model.PlaidItem{}} {
 			check(db.Unscoped().Where("user_id = ?", user.ID).Delete(row).Error)
 		}
 		check(db.Unscoped().Delete(&user).Error)
@@ -62,6 +65,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 			"quantity": quantity, "amount": amount, "fees": fees, "price": 1, "iso_currency_code": "USD",
 			"fixture_exact": json.Number("0.123456789012345678")}
 	}
+	totalRows := 9
 	var rows any = []any{
 		row("debit", "transfer", "transfer", "unit", 60, -80, 104, 0),
 		row("credit", "transfer", "transfer", "unit", 31, 10, 0, 0),
@@ -74,6 +78,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		row("unknown-security", "transfer", "transfer", "unlisted", 25, -5, 5, 0),
 	}
 	var securities any = []any{unit, coin, cash}
+	omitLegacy := false
 	quantity := 50
 	var mu sync.Mutex
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -93,8 +98,12 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 				map[string]any{"security_id": "unit", "account_id": portfolioID, "quantity": quantity, "institution_price": 1.25, "iso_currency_code": "USD"},
 				map[string]any{"security_id": "coin", "account_id": portfolioID, "quantity": 2, "institution_price": 11, "iso_currency_code": "USD"},
 			}
+			if omitLegacy {
+				result["holdings"] = result["holdings"].([]any)[1:]
+				result["securities"] = []any{coin}
+			}
 		case "/investments/transactions/get":
-			result["total_investment_transactions"], result["investment_transactions"], result["securities"] = 9, rows, securities
+			result["total_investment_transactions"], result["investment_transactions"], result["securities"] = totalRows, rows, securities
 		default:
 			t.Errorf("unexpected fixture route %s", r.URL.Path)
 			w.WriteHeader(404)
@@ -340,6 +349,144 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		}
 	}
 
+	// No report for a code with historical movements. Only the comparison
+	// follows the owner's choice. Replay must not count the current units twice.
+	mu.Lock()
+	omitLegacy = true
+	mu.Unlock()
+	request("POST", syncPath, "", 204)
+	detail := fmt.Sprintf("/accounts/%d", account.ID)
+	inspect := func() (service.HoldingSource, service.HoldingSource, service.AccountResponse) {
+		t.Helper()
+		var out struct{ Data service.AccountResponse }
+		check(json.Unmarshal(request("GET", detail, "", 200).Body.Bytes(), &out))
+		var past, current service.HoldingSource
+		for _, h := range out.Data.HoldingSources {
+			if h.Symbol == stable.Symbol && h.ActivityOnly {
+				past = h
+			}
+			if h.Symbol == symbols[1] && !h.ActivityOnly {
+				current = h
+			}
+		}
+		if past.ID >= 0 || past.Quantity != nil || past.ActivityUnits == nil || current.TargetID == nil {
+			t.Fatalf("expected an editable historical source and a current report: %+v", out.Data.HoldingSources)
+		}
+		return past, current, out.Data
+	}
+	past, current, _ := inspect()
+	choice := func(source service.HoldingSource, asset int64, status int) {
+		t.Helper()
+		body, err := json.Marshal(service.HoldingChoice{ID: source.ID, AsOf: source.AsOf, Previous: source.ChosenAssetID, AssetID: &asset})
+		check(err)
+		request("PUT", detail+"/holding-choice", string(body), status)
+	}
+	choice(past, *current.TargetID, 204)
+	choice(past, *current.TargetID, 409)
+	request("POST", syncPath, "", 204)
+	chosen, reported, view := inspect()
+	if chosen.ChosenAssetID == nil || *chosen.ChosenAssetID != *current.TargetID || reported.Ledger == nil || !reported.Ledger.Equal(current.Ledger.Add(*past.ActivityUnits)) {
+		t.Fatal("activity choice lost on replay")
+	}
+	count := 0
+	for _, p := range *view.Positions {
+		if p.AssetID == stable.ID {
+			t.Fatal("historical units counted twice")
+		}
+		if p.AssetID == *current.TargetID {
+			count++
+			if p.Quantity.String() != "2" {
+				t.Fatal("incorrect current quantity")
+			}
+		}
+	}
+	if count != 1 {
+		t.Fatal("expected one current holding")
+	}
+	choice(chosen, 0, 204)
+	reset, _, _ := inspect()
+	if reset.ChosenAssetID != nil {
+		t.Fatal("automatic match not restored")
+	}
+
+	// A CSV supports one of two equal fills. The other must post both legs.
+	var form bytes.Buffer
+	writer := multipart.NewWriter(&form)
+	part, err := writer.CreateFormFile("file", "fills.csv")
+	check(err)
+	_, err = fmt.Fprintf(part, "Date,Description,Activity,Asset,Asset Kind,Quantity,Amount\n%s,Trade,buy,%s,crypto,3,-30\n", day(2), symbols[1])
+	check(err)
+	check(writer.WriteField("commit", "true"))
+	check(writer.Close())
+	req := httptest.NewRequest("POST", "/api/v1"+detail+"/transactions/import", &form)
+	req.Header.Set("Content-Type", writer.FormDataContentType())
+	req.AddCookie(cookie)
+	imported := httptest.NewRecorder()
+	handler.ServeHTTP(imported, req)
+	if imported.Code != 200 {
+		t.Fatal(imported.Code, imported.Body)
+	}
+	var original model.Transaction
+	check(db.First(&original, "user_id=? AND account_id=? AND kind=? AND amount=? AND source='csv'", user.ID, account.ID, model.KindTradeLeg, 3).Error)
+	for _, name := range []string{"equal-first", "equal-second"} {
+		encoded, err := json.Marshal(row(name, "buy", "buy", "coin", 2, 3, 30, 0))
+		check(err)
+		archivedRows = append(archivedRows, encoded)
+	}
+	mu.Lock()
+	rows = archivedRows
+	totalRows = len(archivedRows)
+	mu.Unlock()
+	request("POST", syncPath, "", 204)
+	evidencePath := detail + "/transactions/evidence"
+	var candidates struct{ Data []service.ActivityEvidence }
+	check(json.Unmarshal(request("GET", evidencePath, "", 200).Body.Bytes(), &candidates))
+	var decisions []service.EvidenceChoice
+	for _, e := range candidates.Data {
+		if e.Source != "plaid" || e.Decision != "review" {
+			continue
+		}
+		if len(e.Candidates) != 1 || e.Candidates[0].ID != original.ID || e.Original.Cash == nil || e.Original.Cash.String() != "-30" {
+			t.Fatal("missing paired candidate", e)
+		}
+		decisions = append(decisions, service.EvidenceChoice{ID: e.ID, Version: e.Version, Match: original.ID})
+	}
+	if len(decisions) != 2 {
+		t.Fatalf("wanted two pending fills, got %d", len(decisions))
+	}
+	decide := func(d service.EvidenceChoice, status int) {
+		t.Helper()
+		buf, err := json.Marshal(d)
+		check(err)
+		request("POST", evidencePath, string(buf), status)
+	}
+	decide(decisions[0], 200)
+	decide(decisions[1], 409)
+	decisions[1].Match = -1
+	decide(decisions[1], 200)
+	decide(decisions[1], 409)
+	for range 2 {
+		request("POST", syncPath, "", 204)
+		var fills []model.Transaction
+		check(db.Where("user_id=? AND account_id=? AND amount=? AND kind=?", user.ID, account.ID, 3, model.KindTradeLeg).Find(&fills).Error)
+		if len(fills) != 2 {
+			t.Fatalf("got %d equal fills", len(fills))
+		}
+		for _, fill := range fills {
+			if fill.TransferPairID == nil {
+				t.Fatal("missing cash leg")
+			}
+			var leg model.Transaction
+			check(db.First(&leg, *fill.TransferPairID).Error)
+			if leg.TransferPairID == nil || *leg.TransferPairID != fill.ID || leg.AssetID != account.PrimaryQuoteAssetID || leg.Amount.String() != "-30" || leg.Source != fill.Source {
+				t.Fatal("invalid cash leg", leg)
+			}
+			if fill.Source == "plaid" && (fill.PlaidTransactionID == nil || leg.PlaidTransactionID == nil || *leg.PlaidTransactionID != *fill.PlaidTransactionID+":cash") {
+				t.Fatal("missing provider identity on trade")
+			}
+		}
+	}
+
 	// Delete account hides the old account, but its ledger and source IDs
 	// remain. Account discovery must not be mistaken for a clean replay.
 	itemRepo := repository.NewPlaidItemRepository(db)
@@ -356,7 +503,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	request("GET", sourcePath, "", 404)
 	var retained int64
 	check(db.Model(&plaidsource.Row{}).Where("user_id = ? AND account_id = ?", user.ID, account.ID).Count(&retained).Error)
-	if retained != 9 {
+	if retained != int64(totalRows) {
 		t.Fatalf("account deletion removed the retained evidence: %d", retained)
 	}
 	connection, err = itemRepo.GetByPlaidItemID(t.Context(), user.ID, itemID)

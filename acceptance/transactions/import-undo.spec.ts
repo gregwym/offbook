@@ -37,7 +37,7 @@ test.describe('undo statement import', () => {
 
     // Keep leaves the import intact.
     await history.getByRole('button', { name: 'Undo import' }).click()
-    await expect(history).toContainText('Remove the 3 transactions')
+    await expect(history).toContainText('Remove this file’s evidence and 3 transactions')
     await history.getByRole('button', { name: 'Keep' }).click()
     await expect(history.getByRole('button', { name: 'Undo import' })).toBeVisible()
 
@@ -142,7 +142,9 @@ test.describe('undo statement import', () => {
     const mayEntry = entry('may-statement.csv')
     await expect(mayEntry.getByRole('button', { name: 'Undo import' })).toBeVisible()
 
-    // Elsewhere (another tab, a sync), June lands and sets the balance.
+    // June lands after preview but before confirmation.
+    await mayEntry.getByRole('button', { name: 'Undo import' }).click()
+    await expect(mayEntry.getByRole('button', { name: 'Yes, undo import' })).toBeVisible()
     const june = await importCSV(cookie, accountID, 'june-statement.csv', [
       'Date,Description,Amount', '2026-06-05,Race Grocer,-50.00',
     ].join('\n'))
@@ -152,7 +154,6 @@ test.describe('undo statement import', () => {
       [accountID, june.data.job_id],
     ))
 
-    await mayEntry.getByRole('button', { name: 'Undo import' }).click()
     await mayEntry.getByRole('button', { name: 'Yes, undo import' }).click()
     const alert = mayEntry.getByRole('alert')
     await expect(alert).toContainText('a newer import into this account has to be undone first')

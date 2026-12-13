@@ -12,6 +12,7 @@ import (
 // source of truth. The first report may establish the opening. Later
 // adjustments require the owner's confirmation (ADR-0023).
 type AccountBalanceObservation struct {
+	ReportKind       string          `json:"report_kind,omitempty"`
 	CardResolution   *CardResolution `gorm:"type:jsonb;serializer:json" json:"-"`
 	ID               int64           `gorm:"primaryKey" json:"id"`
 	UserID           int64           `gorm:"not null" json:"user_id"`

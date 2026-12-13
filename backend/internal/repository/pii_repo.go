@@ -87,3 +87,17 @@ func (r *piiRepo) DeleteAll(ctx context.Context, entityType string, entityID int
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Delete(&model.PIIRecord{}).Error
 }
+
+// ActivityOriginals follows the owning account through its active evidence.
+// Fetch all payloads in one read for the owner's reconciliation view.
+func ActivityOriginals(ctx context.Context, db *gorm.DB, uid, aid int64) (map[int64]string, error) {
+	var records []model.PIIRecord
+	err := db.WithContext(ctx).Model(&model.PIIRecord{}).Select("entity_id,value").
+		Joins("JOIN activity_evidence e ON e.id=pii_store.entity_id").
+		Where("entity_type='activity_evidence' AND field_name='original' AND e.user_id=? AND e.account_id=? AND e.withdrawn_at IS NULL", uid, aid).Find(&records).Error
+	values := make(map[int64]string, len(records))
+	for _, v := range records {
+		values[v.EntityID] = v.Value
+	}
+	return values, err
+}

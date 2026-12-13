@@ -47,7 +47,18 @@ func isInvestmentTrade(row PlaidInvestmentTransaction) bool {
 	return strings.EqualFold(row.Type, "buy") || strings.EqualFold(row.Type, "sell")
 }
 
+func stakingReward(row PlaidInvestmentTransaction) bool {
+	switch strings.ToLower(strings.ReplaceAll(strings.TrimSpace(row.Subtype), "_", " ")) {
+	case "staking reward", "staking rewards":
+		return true
+	}
+	return false
+}
+
 func isInvestmentSecurityTransfer(row PlaidInvestmentTransaction) bool {
+	if stakingReward(row) {
+		return row.PlaidSecurityID != nil
+	}
 	return strings.EqualFold(row.Type, "transfer") &&
 		strings.EqualFold(row.Subtype, "transfer") && row.PlaidSecurityID != nil
 }
@@ -55,6 +66,12 @@ func isInvestmentSecurityTransfer(row PlaidInvestmentTransaction) bool {
 // A security transfer changes the holding itself. The reported amount
 // can be a valuation in the account currency, with no separate cash movement.
 func investmentTransferAsset(row PlaidInvestmentTransaction, security PlaidSecurity) (bool, string) {
+	if stakingReward(row) {
+		if SecurityKind(security.Type, security.IsCashEquivalent) != model.AssetKindCrypto || row.MissingQuantity || !row.Quantity.IsPositive() || row.MissingFees || !row.Fees.IsZero() {
+			return false, "unverified_staking_reward"
+		}
+		return true, ""
+	}
 	switch SecurityKind(security.Type, security.IsCashEquivalent) {
 	case model.AssetKindFiat:
 		return false, ""
@@ -72,6 +89,11 @@ func investmentTransferAsset(row PlaidInvestmentTransaction, security PlaidSecur
 
 func investmentImportSkip(row PlaidInvestmentTransaction, currency string) string {
 	switch {
+	case stakingReward(row):
+		if row.PlaidSecurityID == nil {
+			return "unresolved_security"
+		}
+		return ""
 	case row.MissingAmount:
 		return "missing_amount"
 	case row.IsoCurrencyCode == "" || !strings.EqualFold(row.IsoCurrencyCode, currency):
@@ -133,7 +155,14 @@ func MapInvestmentTransaction(
 	// when money leaves the account; we store negative for outflow.
 	cashAmount := pit.Amount.Neg()
 
-	switch strings.ToLower(pit.Type) {
+	kind := strings.ToLower(pit.Type)
+	if stakingReward(pit) {
+		if pit.PlaidSecurityID == nil || securityAssetID == 0 || securityAssetID == cashAssetID || pit.MissingQuantity || !pit.Quantity.IsPositive() || pit.MissingFees || !pit.Fees.IsZero() {
+			return InvestmentPlan{Action: ActionIgnore}, nil
+		}
+		kind = "transfer"
+	}
+	switch kind {
 	case "buy", "sell":
 		if securityAssetID == 0 {
 			return InvestmentPlan{}, fmt.Errorf("plaid: %s row has no resolvable security (txn %s)", pit.Type, plaidID)

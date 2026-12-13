@@ -1,0 +1,36 @@
+# ADR 0032 · Multiple sources for a ledger entry
+
+Accepted for [#897](https://github.com/gregwym/offbook/issues/897).
+
+## Context
+
+One payment can appear in a manual entry, a Plaid update and several documents. Two purchases can have the same day, merchant and signed amount. A balance can include history that the feed does not supply. Making a feed authoritative or deduplicating by amount and date loses evidence and sometimes loses a purchase. Reversing every posting created by an import also removes entries another source supports.
+
+## Decision
+
+Keep the existing ledger. Identify an occurrence within its account by the native provider identity or a document digest and line. Keep source versions, original extracted fields in the PII store, the current link and retired choices. Use a digest scoped to the owner and account to find a shared transaction ID. Conflicting details stay unposted. A known identity can replay. Show likely overlaps to the owner. Independent occurrences within a document need separate matches. Unresolved evidence can stay unposted. Keep the provider archive for ordinary feed entries. Preserve the existing consent and staging step for document extraction.
+
+The existing preview compares signed units per account and asset. An explicitly dated report supplies evidence. A position, total or valuation alone creates no movement. Earlier entries extracted from an automatic opening reduce that opening by their signed net and move the start back. An entry the owner marks as missing changes later balances. Do not infer complete history from the earliest visible date.
+
+For a confirmed opening require dated evidence, or a verified complete posted interval and dated close. Apply original closing-day exclusions and compare each affected close in order. Only revise an adjustment the owner identifies as related when its original purpose and previous close can be reproduced. Its replacement equals the report less the proposed ledger without that adjustment. Allow only a reduction toward zero. A reversal of sign or an increased adjustment leaves the group unresolved. Zero retains the row and original receipt. Leave ambiguous groups for review. Keep independent corrections and show residual differences.
+
+Store changes, original coverage and reversals in the import receipt. Recheck the preview under the existing ledger lock before applying the group in one database transaction. Removing a document withdraws only its support. Preserve edited, paired or independently supported activity. Recompute coverage from remaining entries and refuse to overwrite a later decision. Imports without a reliable receipt remain in history.
+
+A historical symbol can be attributed to a current holding within one account. Count its units only in the comparison. Keep the historical asset and original events intact. Use the current holding once in current valuation. Do not turn missing quantities into zero or staking rewards into cash.
+
+## Scope of earlier decisions
+
+This decision supersedes only the indicated parts of these records.
+
+- [ADR 0017](0017-event-sourced-quantity.md) for the treatment of imported snapshots.
+- [ADR 0019](0019-ai-assisted-statement-import.md) for cross-document identity and withdrawal.
+- [ADR 0023](0023-confirm-reconciliation-differences.md) for the correction of a confirmed opening and its proven adjustments.
+- [ADR 0028](0028-linked-card-statements.md) for the later review of an existing statement decision.
+- [ADR 0030](0030-card-openings.md) for extending an opening with earlier, covered activity.
+- [ADR 0031](0031-plaid-holding-links.md) for the handling of ledger-only symbols.
+
+## Verification and recovery
+
+`TestReconcileSources_HTTP` exercises upload, staged commit, provider replay, correction and withdrawal with synthetic data. `TestPlaidSecurityTransfers_ReplayFromRetainedSources` covers account-specific matches. See the [product contract](../product/PRODUCT-CONTRACT.md).
+
+Migration 67 is additive and leaves earlier data in place. Retain the new tables and receipts on rollback. After new evidence is saved, an older image's import undo cannot see shared support. Suspend affected writes until the compatible version is restored. The down migration discards the evidence and is for disposable databases only.

@@ -5,12 +5,14 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
@@ -19,6 +21,8 @@ import (
 type ImportRowStatus string
 
 const (
+	ImportReviewRow ImportRowStatus = "review"
+	ImportReport    ImportRowStatus = "report"
 	ImportNew       ImportRowStatus = "new"       // will be (or was) inserted
 	ImportDuplicate ImportRowStatus = "duplicate" // already present, skipped
 	ImportError     ImportRowStatus = "error"     // failed to parse, skipped
@@ -33,13 +37,20 @@ const reviewConfidenceThreshold = 0.8
 // ImportRowResult is the per-row outcome surfaced to the UI for both preview
 // (commit=false) and commit (commit=true) runs.
 type ImportRowResult struct {
-	Line        int             `json:"line"`
-	Date        time.Time       `json:"date"`
-	Amount      decimal.Decimal `json:"amount"`
-	Description string          `json:"description"`
-	ExternalID  string          `json:"external_id,omitempty"`
-	Status      ImportRowStatus `json:"status"`
-	Error       string          `json:"error,omitempty"`
+	Conflict    bool             `json:"conflict,omitempty"`
+	Candidates  []Candidate      `json:"candidates,omitempty"`
+	Match       int64            `json:"match,omitempty"`
+	Symbol      string           `json:"symbol,omitempty"`
+	Activity    string           `json:"activity,omitempty"`
+	Cash        *decimal.Decimal `json:"cash,omitempty"`
+	Early       bool             `json:"early,omitempty"`
+	Line        int              `json:"line"`
+	Date        time.Time        `json:"date"`
+	Amount      decimal.Decimal  `json:"amount"`
+	Description string           `json:"description"`
+	ExternalID  string           `json:"external_id,omitempty"`
+	Status      ImportRowStatus  `json:"status"`
+	Error       string           `json:"error,omitempty"`
 	// Confidence is the extractor's certainty (0–1) for this row. NeedsReview is
 	// set when a new row's confidence is below reviewConfidenceThreshold; the UI
 	// surfaces these and blocks one-click commit until acknowledged.
@@ -52,6 +63,10 @@ type ImportRowResult struct {
 // duplicates, K errors" before the user commits. ReviewCount is how many new
 // rows need review.
 type ImportResult struct {
+	Version        string          `json:"version,omitempty"`
+	Changes        []OpeningChange `json:"changes,omitempty"`
+	EvidenceCount  int             `json:"evidence_count"`
+	receipt        ImportReceipt
 	Committed      bool                    `json:"committed"`
 	Source         string                  `json:"source"`
 	Mapping        ingestion.ColumnMapping `json:"mapping"`
@@ -77,173 +92,25 @@ type ImportResult struct {
 	// committed into this account (#376). Informational: row-level dedup still
 	// prevents double-inserts.
 	DuplicateOf *PriorImport `json:"duplicate_of,omitempty"`
-	// Statement positions + closing balance (#375). Positions lists every
-	// extracted holding with the reconciling row it would (or did) produce;
-	// PositionsReconciled/AdjustmentsWritten are set on commit.
+	// Statement snapshots and remaining differences. Saving a report
+	// does not create a reconciling transaction.
 	Positions           []PositionPreview `json:"positions,omitempty"`
 	ClosingBalance      *BalancePreview   `json:"closing_balance,omitempty"`
 	PositionsReconciled int               `json:"positions_reconciled,omitempty"`
 	AdjustmentsWritten  int               `json:"adjustments_written,omitempty"`
 }
 
-// ImportStatement classifies extracted statement rows against the target
-// account and, when commit is true, inserts the new ones. Transactions are
-// deduped on a content-derived external_id (date|amount|description +
-// per-file occurrence index, prefixed by source) so re-importing the same
-// file is idempotent, while two genuinely identical lines in one file both
-// survive. The source ("csv", and pdf/photo in ADR-0019 phase 2) comes from
-// the extraction; uncategorized rows are run through the user's categorization
-// rules on insert.
-func (s *TransactionService) ImportStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool) (*ImportResult, error) {
-	return s.importStatement(ctx, userID, accountID, ext, commit, nil)
+type importLine struct {
+	row      ingestion.ParsedRow
+	result   ImportRowResult
+	asset    int64
+	tx       model.Transaction
+	evidence ActivityEvidence
+	repeat   bool
 }
 
-// importStatement is ImportStatement with an optional audit job: every row,
-// adjustment and observation a commit writes is linked to it at insert time so
-// the import can later be undone exactly (#483).
-func (s *TransactionService) importStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool, jobID *int64) (*ImportResult, error) {
-	// fetchOwnedAccount rejects another user's account and gives us the asset.
-	account, err := s.fetchOwnedAccount(ctx, userID, accountID)
-	if err != nil {
-		return nil, err
-	}
-
-	if ext.ClosingBalance != nil && s.assetRepo != nil {
-		portfolio, err := s.statementMayIncludeSecurities(ctx, account, ext)
-		if err != nil {
-			return nil, err
-		}
-		if portfolio {
-			// A whole-account value cannot reconcile the cash position.
-			observations := *ext
-			observations.ClosingBalance = nil
-			ext = &observations
-		}
-	}
-
-	source := ext.Source
-	if source == "" {
-		source = "csv" // defensive: every extractor sets this
-	}
-
-	// Pass 1: derive a stable external_id per valid row.
-	type computed struct {
-		row ingestion.ParsedRow
-		eid string // empty for invalid rows
-	}
-	occ := map[string]int{}
-	rows := make([]computed, 0, len(ext.Rows))
-	validIDs := make([]string, 0, len(ext.Rows))
-	for _, row := range ext.Rows {
-		c := computed{row: row}
-		if row.Valid() {
-			base := dedupKey(row)
-			n := occ[base]
-			occ[base]++
-			c.eid = importExternalID(source, base, n)
-			validIDs = append(validIDs, c.eid)
-		}
-		rows = append(rows, c)
-	}
-
-	existing, err := s.repo.ExistingExternalIDs(ctx, userID, accountID, validIDs)
-	if err != nil {
-		return nil, fmt.Errorf("dedup lookup: %w", err)
-	}
-
-	// Compile the user's rules once for the whole file.
-	var compiled []categorization.CompiledRule
-	if s.ruleRepo != nil {
-		rules, err := s.ruleRepo.List(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("load rules: %w", err)
-		}
-		compiled = categorization.Compile(rules)
-	}
-
-	res := &ImportResult{
-		Committed: commit,
-		Source:    source,
-		Mapping:   ext.Mapping,
-		Headers:   ext.Headers,
-		TotalRows: len(ext.Rows),
-		Rows:      make([]ImportRowResult, 0, len(ext.Rows)),
-	}
-	var toInsert []model.Transaction
-	seen := map[string]struct{}{} // guards in-file dup external_ids
-
-	for _, c := range rows {
-		rr := ImportRowResult{
-			Line:        c.row.Line,
-			Date:        c.row.Date,
-			Amount:      c.row.Amount,
-			Description: c.row.Description,
-			ExternalID:  c.eid,
-			Confidence:  c.row.Confidence,
-		}
-		_, isDup := existing[c.eid]
-		_, isSeen := seen[c.eid]
-		switch {
-		case !c.row.Valid():
-			rr.Status = ImportError
-			rr.Error = c.row.Err
-			res.ErrorCount++
-		case isDup || isSeen:
-			rr.Status = ImportDuplicate
-			res.DuplicateCount++
-		default:
-			seen[c.eid] = struct{}{}
-			rr.Status = ImportNew
-			res.NewCount++
-			// Low-confidence new rows are flagged for the user to confirm.
-			// Deterministic CSV rows are 1.0 and never trip this.
-			if c.row.Confidence < reviewConfidenceThreshold {
-				rr.NeedsReview = true
-				res.ReviewCount++
-			}
-			if commit {
-				toInsert = append(toInsert, buildImportTxn(userID, account, source, c.row, c.eid, compiled, jobID))
-			}
-		}
-		res.Rows = append(res.Rows, rr)
-	}
-
-	if commit && len(toInsert) > 0 {
-		// One multi-row INSERT — atomic on its own; ON CONFLICT DO NOTHING on
-		// the (account_id, external_id) index absorbs any row a concurrent
-		// import inserted between our lookup and write.
-		inserted, err := s.repo.ImportBatch(ctx, toInsert)
-		if err != nil {
-			return nil, fmt.Errorf("import batch: %w", err)
-		}
-		res.InsertedCount = int(inserted)
-		if inserted > 0 {
-			// Keep the cash position equal to the ledger fold so a
-			// statement without a closing balance still moves the
-			// account balance (#446).
-			if err := s.refreshPosition(ctx, userID, account.ID, account.PrimaryQuoteAssetID); err != nil {
-				return nil, err
-			}
-		}
-	}
-
-	if len(ext.Positions) > 0 || ext.ClosingBalance != nil {
-		newSum := decimal.Zero
-		for _, r := range res.Rows {
-			if r.Status == ImportNew {
-				newSum = newSum.Add(r.Amount)
-			}
-		}
-		if commit {
-			// Fold already includes the rows inserted above.
-			if err := s.commitPositions(ctx, userID, account, ext, res, jobID); err != nil {
-				return nil, fmt.Errorf("reconcile statement positions: %w", err)
-			}
-		} else if err := s.previewPositions(ctx, userID, account, ext, newSum, res); err != nil {
-			return nil, err
-		}
-	}
-	return res, nil
+func (s *TransactionService) ImportStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool) (*ImportResult, error) {
+	return s.importStatement(ctx, userID, accountID, ext, commit, nil)
 }
 
 func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, eid string, compiled []categorization.CompiledRule, jobID *int64) model.Transaction {
@@ -285,4 +152,434 @@ func dedupKey(row ingestion.ParsedRow) string {
 func importExternalID(source, base string, occurrence int) string {
 	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d", base, occurrence)))
 	return source + ":" + hex.EncodeToString(sum[:8])
+}
+
+func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64, ext *ingestion.Extraction, commit bool, jobID *int64) (*ImportResult, error) {
+	a, err := s.fetchOwnedAccount(ctx, uid, aid)
+	if err != nil {
+		return nil, err
+	}
+	b, err := readBook(ctx, s.db, uid, aid, commit)
+	if err != nil {
+		return nil, err
+	}
+	source := ext.Source
+	if source == "" {
+		source = "csv"
+	}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows)}
+	opt := s.review
+	opt.Version = ""
+	opt.Preview = false
+	r.Version = checksum(uid, aid, s.documentHash, source, ext.Rows, ext.Positions, ext.ClosingBalance, ext.ClosingBalanceAt, opt, b)
+	if commit && s.review.Version != "" && r.Version != s.review.Version {
+		return nil, ErrDifferenceChanged
+	}
+	var rules []categorization.CompiledRule
+	if s.ruleRepo != nil {
+		raw, err := s.ruleRepo.List(ctx, uid)
+		if err != nil {
+			return nil, err
+		}
+		rules = categorization.Compile(raw)
+	}
+	if ext.ClosingBalance != nil && s.assetRepo != nil {
+		portfolio, err := s.statementMayIncludeSecurities(ctx, a, ext)
+		if err != nil {
+			return nil, err
+		}
+		if portfolio {
+			copy := *ext
+			copy.ClosingBalance = nil
+			if ext.ClosingBalanceAt != nil {
+				copy.Rows = append(slices.Clone(ext.Rows), ingestion.ParsedRow{Line: -1, Date: *ext.ClosingBalanceAt, Amount: *ext.ClosingBalance, Activity: "valuation", Confidence: 1})
+			}
+			ext = &copy
+		}
+	}
+	if a.Currency == "" && s.assetRepo != nil && slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Currency != "" }) {
+		quote, err := s.assetRepo.GetByID(ctx, a.PrimaryQuoteAssetID)
+		if err != nil {
+			return nil, err
+		}
+		a.Currency = quote.Symbol
+	}
+	lines := make([]importLine, len(ext.Rows))
+	ids := make([]string, 0, len(lines))
+	refs := map[string]int{}
+	occ := map[string]int{}
+	for i, row := range ext.Rows {
+		if row.Reference != "" && !row.Report() {
+			refs[row.Reference]++
+		}
+		base := dedupKey(row)
+		if s.documentHash != "" && s.db != nil {
+			base = checksum(s.documentHash, row.Line, base, row.Symbol)
+		}
+		eid := importExternalID(source, base, occ[base])
+		occ[base]++
+		ids = append(ids, eid)
+		l := &lines[i]
+		l.row = row
+		if row.Valid() && row.Currency != "" && !strings.EqualFold(row.Currency, a.Currency) {
+			l.row.Err = "Currency does not match the account"
+		}
+		l.asset = a.PrimaryQuoteAssetID
+		if l.row.Valid() && row.Symbol != "" {
+			if !model.IsPortfolioAccountType(a.AccountType) || s.assetRepo == nil {
+				l.row.Err = "Select an investment account for asset units"
+			} else {
+				asset, err := s.resolveAsset(ctx, row.Symbol, row.AssetKind)
+				if err != nil {
+					return nil, err
+				}
+				if asset == nil && !slices.Contains(positionAssetKinds, row.AssetKind) {
+					l.row.Err = "Specify the asset kind for new symbols"
+				}
+				if asset == nil && commit && l.row.Valid() {
+					asset, err = s.assetRepo.EnsureBySymbolKind(ctx, row.Symbol, row.AssetKind, row.Symbol)
+					if err != nil {
+						return nil, err
+					}
+				}
+				if asset == nil {
+					l.asset = 0
+				} else {
+					l.asset = asset.ID
+				}
+			}
+		}
+		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, ExternalID: eid}
+		l.tx = buildImportTxn(uid, a, source, row, eid, rules, jobID)
+		l.tx.AssetID = l.asset
+		l.evidence = ActivityEvidence{UserID: uid, AccountID: aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, Posted: row.Date}
+	}
+	existing, err := s.repo.ExistingExternalIDs(ctx, uid, aid, ids)
+	if err != nil {
+		return nil, err
+	}
+	used := map[int64]bool{}
+	assets := []int64{}
+	for i := range lines {
+		l := &lines[i]
+		row, rr, e := l.row, &l.result, &l.evidence
+		if !row.Valid() {
+			rr.Status, rr.Error = ImportError, row.Err
+			continue
+		}
+		if !slices.Contains(assets, l.asset) {
+			assets = append(assets, l.asset)
+		}
+		if prior := b.link(source, e.SourceKey); prior != nil {
+			l.repeat = true
+			rr.Status = ImportDuplicate
+			if prior.TransactionID != nil {
+				rr.Match = *prior.TransactionID
+				used[rr.Match] = true
+			}
+			if prior.Digest != e.Digest {
+				rr.Status, rr.Error = ImportError, "Different extraction for an existing source line"
+			}
+			continue
+		}
+		if _, ok := existing[rr.ExternalID]; ok {
+			// Re-attaching a file after Undo needs a live link when a
+			// different source or edit kept its original posting alive.
+			if s.db != nil && s.documentHash != "" {
+				for _, entry := range b.Rows {
+					if entry.ExternalID != nil && *entry.ExternalID == rr.ExternalID && entry.AssetID == l.asset {
+						rr.Status, rr.Match = ImportDuplicate, entry.ID
+						e.TransactionID = &rr.Match
+						used[entry.ID] = true
+						break
+					}
+				}
+				if rr.Match > 0 {
+					continue
+				}
+			}
+			rr.Status = ImportDuplicate
+			l.repeat = true
+			continue
+		}
+		if row.Report() {
+			rr.Status = ImportReport
+			continue
+		}
+		rr.Candidates = e.candidates(b.Rows)
+		choice := opt.Matches[row.Line]
+		if id, known := b.reference(uid, aid, row.Reference); known || refs[row.Reference] > 1 {
+			match := slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == id && !c.Pending })
+			if !match || used[id] || refs[row.Reference] > 1 || !sameTrade(b, b.row(id), row.Cash) {
+				rr.Candidates = nil
+				rr.Status, rr.Conflict, rr.Error = ImportReviewRow, true, "Conflicting transaction ID. Check the original and revised details."
+				continue
+			}
+			// This exact ID and both sides of the posting agree.
+			rr.Candidates = nil
+			rr.Status, rr.Match = ImportDuplicate, id
+			e.TransactionID = &rr.Match
+			used[id] = true
+			continue
+		}
+		if choice > 0 {
+			t := b.row(choice)
+			if used[choice] || !slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == choice && !c.Pending }) || !sameTrade(b, t, row.Cash) {
+				return nil, ErrDifferenceChanged
+			}
+			used[choice] = true
+			rr.Status, rr.Match = ImportDuplicate, choice
+			e.TransactionID = &rr.Match
+			continue
+		}
+		opening, anchor, protected := b.opening(l.asset)
+		rr.Early = opening != nil && beforeDay(row.Date, anchor)
+		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
+		rr.Early = rr.Early || sameDay
+		if (protected && opening == nil) || (choice == 0 && (len(rr.Candidates) > 0 || sameDay && !slices.Contains(opt.Excluded, row.Line))) {
+			rr.Status = ImportReviewRow
+			rr.Error = "Check the matching entry or cutoff"
+			continue
+		}
+		if sameDay && !slices.Contains(opt.Excluded, row.Line) {
+			rr.Status, rr.Error = ImportReviewRow, "Same-day coverage is unknown"
+			rr.Early = true
+			continue
+		}
+		rr.Status = ImportNew
+	}
+	// Plan both sides of a trade before writing either leg. If one side
+	// must be deferred, recompute without that trade on the other side.
+	legs := slices.Clone(lines)
+	for _, l := range lines {
+		if l.row.Cash == nil {
+			continue
+		}
+		l.asset = a.PrimaryQuoteAssetID
+		l.row.Amount = *l.row.Cash
+		l.tx.Amount = *l.row.Cash
+		l.tx.AssetID = l.asset
+		if l.result.Match > 0 {
+			if t := b.row(l.result.Match); t != nil && t.TransferPairID != nil {
+				l.result.Match = *t.TransferPairID
+			}
+		}
+		legs = append(legs, l)
+	}
+	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
+		legs = append(legs, importLine{asset: a.PrimaryQuoteAssetID, row: ingestion.ParsedRow{Line: -1, Activity: "closing", Amount: *ext.ClosingBalance, Date: *ext.ClosingBalanceAt}})
+	}
+	if len(legs) > len(lines) && !slices.Contains(assets, a.PrimaryQuoteAssetID) {
+		assets = append(assets, a.PrimaryQuoteAssetID)
+	}
+	for {
+		r.Changes = nil
+		for _, asset := range assets {
+			if v := b.planOpening(asset, legs, opt); v != nil {
+				r.Changes = append(r.Changes, *v)
+			}
+		}
+		deferred := map[int]string{}
+		for _, l := range legs {
+			if l.result.Status == ImportReviewRow {
+				deferred[l.row.Line] = l.result.Error
+			}
+		}
+		again := false
+		for i := range legs {
+			l := &legs[i]
+			if msg, ok := deferred[l.row.Line]; ok && l.result.Status == ImportNew {
+				l.result.Status, l.result.Error = ImportReviewRow, msg
+				again = true
+			}
+		}
+		if !again {
+			break
+		}
+	}
+	for i := range lines {
+		lines[i].result = legs[i].result
+	}
+	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0) && s.review.Version == "" {
+		return nil, ErrDifferenceChanged
+	}
+	newSum := decimal.Zero
+	for i := range lines {
+		l := &lines[i]
+		rr := &l.result
+		switch rr.Status {
+		case ImportError:
+			r.ErrorCount++
+		case ImportNew:
+			r.NewCount++
+			if l.asset == a.PrimaryQuoteAssetID && (ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, l.row.Date)) {
+				newSum = newSum.Add(rr.Amount)
+			}
+			if rr.Cash != nil && (ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, l.row.Date)) {
+				newSum = newSum.Add(*rr.Cash)
+			}
+		case ImportDuplicate:
+			r.DuplicateCount++
+		}
+		if !l.repeat && rr.Status != ImportError {
+			r.EvidenceCount++
+			if rr.Confidence < reviewConfidenceThreshold {
+				rr.NeedsReview = true
+				r.ReviewCount++
+			}
+		}
+		r.Rows = append(r.Rows, *rr)
+	}
+	if !commit {
+		for _, v := range r.Changes {
+			if v.Blocked == "" && v.AssetID == a.PrimaryQuoteAssetID {
+				newSum = newSum.Add(v.After.Sub(v.Before))
+				for _, adj := range v.Adjustments {
+					if ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, adj.Day) {
+						newSum = newSum.Add(adj.After.Sub(adj.Before))
+					}
+				}
+			}
+		}
+		if err = s.previewPositions(ctx, uid, a, ext, newSum, r); err != nil {
+			return nil, err
+		}
+		return r, nil
+	}
+	r.receipt.Version = r.Version
+	r.receipt.Review = opt
+	if err = s.postImport(ctx, a, lines, r); err != nil {
+		return nil, err
+	}
+	if err = s.commitPositions(ctx, uid, a, ext, r, jobID); err != nil {
+		return nil, err
+	}
+	return r, nil
+}
+
+func sameTrade(b accountBook, t *model.Transaction, cash *decimal.Decimal) bool {
+	if t == nil {
+		return false
+	}
+	if cash == nil {
+		return t.Kind != model.KindTradeLeg
+	}
+	if t.Kind != model.KindTradeLeg || t.TransferPairID == nil {
+		return false
+	}
+	other := b.row(*t.TransferPairID)
+	return other != nil && other.Amount.Equal(*cash)
+}
+
+// Confirmation of a deferred occurrence uses the same posting path as an
+// initial import. A trade always has reciprocal security and cash legs.
+func (s *TransactionService) createActivity(ctx context.Context, quote int64, t *model.Transaction, amount *decimal.Decimal) ([]*model.Transaction, error) {
+	if amount == nil {
+		return []*model.Transaction{t}, s.repo.Create(ctx, t)
+	}
+	if t.AssetID == quote || t.ExternalID == nil || t.Amount.IsZero() || amount.Sign() != -t.Amount.Sign() {
+		return nil, ErrDifferenceChanged
+	}
+	cash := *t
+	eid := *t.ExternalID + ":cash"
+	cash.AssetID, cash.Amount, cash.ExternalID = quote, *amount, &eid
+	if t.PlaidTransactionID != nil {
+		id := *t.PlaidTransactionID + ":cash"
+		cash.PlaidTransactionID = &id
+	}
+	t.Kind, cash.Kind = model.KindTradeLeg, model.KindTradeLeg
+	return []*model.Transaction{t, &cash}, s.repo.CreateTradePair(ctx, t, &cash)
+}
+
+func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
+	touched := map[int64]bool{}
+	for i := range lines {
+		l := &lines[i]
+		if l.repeat || l.result.Status == ImportError {
+			continue
+		}
+		e := &l.evidence
+		switch l.result.Status {
+		case ImportNew:
+			t := &l.tx
+			entries, err := s.createActivity(ctx, a.PrimaryQuoteAssetID, t, l.row.Cash)
+			if err != nil {
+				return err
+			}
+			r.InsertedCount += len(entries)
+			e.Decision = "created"
+			e.TransactionID = &t.ID
+			for _, entry := range entries {
+				touched[entry.AssetID] = true
+				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
+				for _, v := range r.Changes {
+					if v.Blocked == "" && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
+						d.OpeningID, d.Anchor = v.ID, v.Anchor
+					}
+				}
+				r.receipt.Booked = append(r.receipt.Booked, d)
+			}
+		case ImportDuplicate:
+			e.Decision = "linked"
+		case ImportReport:
+			e.Decision = "report"
+			if s.db != nil && (l.row.Activity == "closing" || l.row.Activity == "position") {
+				if err := repository.NewBalanceObservationRepository(s.db).Insert(ctx, &model.AccountBalanceObservation{UserID: a.UserID, AccountID: a.ID, AssetID: l.asset, AsOf: l.row.Date, ObservedQuantity: l.row.Amount, Source: "statement", ReportKind: l.row.Activity, ImportJobID: e.JobID}); err != nil {
+					return err
+				}
+				touched[l.asset] = true
+				r.PositionsReconciled++
+			}
+		default:
+			e.Decision = "review"
+			if l.result.Conflict {
+				e.Decision = "conflict"
+			}
+		}
+		if s.db != nil && e.JobID != nil {
+			if err := e.save(ctx, s.db, l.row); err != nil {
+				return err
+			}
+		}
+	}
+	for _, v := range r.Changes {
+		if v.Blocked != "" || !v.changed() {
+			continue
+		}
+		if err := s.writeRevision(ctx, a, v); err != nil {
+			return err
+		}
+		touched[v.AssetID] = true
+		r.receipt.Changes = append(r.receipt.Changes, v)
+	}
+	for id := range touched {
+		if err := s.refreshPosition(ctx, a.UserID, a.ID, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *TransactionService) writeRevision(ctx context.Context, a *model.Account, v OpeningChange) error {
+	write := func(c Revision, kind string, day time.Time) error {
+		result := s.db.WithContext(ctx).Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND asset_id=? AND id=? AND kind=? AND amount=? AND transaction_date=?::date", a.UserID, a.ID, v.AssetID, c.ID, kind, c.Before, c.Day).Updates(map[string]any{"amount": c.After, "transaction_date": day})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return ErrDifferenceChanged
+		}
+		return nil
+	}
+	if err := write(v.Revision, model.KindOpeningBalance, v.Start); err != nil {
+		return err
+	}
+	for _, a := range v.Adjustments {
+		if !a.Before.Equal(a.After) {
+			if err := write(a.Revision, model.KindAdjustment, a.Day); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }

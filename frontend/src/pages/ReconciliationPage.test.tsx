@@ -57,6 +57,52 @@ describe('ReconciliationPage', () => {
     vi.unstubAllGlobals()
   })
 
+  it('can confirm a second investment fill with cash while leaving a changed source ID unresolved', async () => {
+    stubWidth(false)
+    const path = '/api/v1/accounts/1/transactions/evidence'
+    const posted: unknown[] = []
+    const evidence = { source: 'plaid', posted: '2026-03-04', amount: '3', asset_id: 1, version: 'visible' }
+    server.use(
+      http.get(path, () => HttpResponse.json({ data: [
+        { ...evidence, id: 91, decision: 'review', original: { description: 'Second fill', cash: '-30' } },
+        { ...evidence, id: 92, decision: 'conflict', original: { description: 'Revised amount' } },
+      ] })),
+      http.post(path, async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json({ data: [] })
+      }),
+    )
+    renderReconciliation()
+    fireEvent.click(await screen.findByText(/Transaction evidence/))
+    const choice = await screen.findByLabelText('Match evidence #91')
+    expect(screen.getByText('Cash -30')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Match evidence #92')).toBeNull()
+    fireEvent.change(choice, { target: { value: '-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm choice' }))
+    await screen.findByText(/No imported evidence/)
+    expect(posted).toEqual([{ id: 91, match: -1, version: 'visible' }])
+  })
+
+  it('separates posted, pending, later activity and independent reports on mobile', async () => {
+    stubWidth(false)
+    const cp = { ...flagged.checkpoints[1], asset_id: 1, transaction_id: null, kind: undefined, needs_attention: false }
+    const report = { ...reconciliationReport,
+      totals: [{asset_id: 1, posted: '125', pending: '-4'}],
+      checkpoints: [
+        { ...cp, source: 'plaid', as_of: '2026-05-03T12:00:00Z', ledger: '121', observed_quantity: '121', difference: '0', latest: true },
+        { ...cp, observation_id: 1, source: 'statement', report_kind: 'closing', as_of: '2026-04-30T00:00:00Z', ledger: '100', observed_quantity: '95', difference: '-5' },
+      ],
+    }
+    server.use(http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })))
+    renderReconciliation()
+    expect(await screen.findByText('Pending -4')).toBeVisible()
+    expect(screen.getByText('Posted after close 25')).toBeVisible()
+    expect(screen.getByText(/Statement · 2026-04-30/)).toHaveTextContent('Gap -5')
+    expect(screen.queryByText(/Reported balances match/)).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Import statement' }))
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible()
+  })
+
   it.each([true, false])('keeps card reports informational without a verified statement (wide=%s)', async (wide) => {
     stubWidth(wide)
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: '-110' }

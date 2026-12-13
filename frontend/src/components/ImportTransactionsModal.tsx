@@ -15,6 +15,8 @@ import {
 import { absDecimal, addDecimal } from '../lib/decimal'
 import { isLiabilityType, type Account } from '../types/account'
 import type { ColumnMapping, ImportHistoryEntry, ImportResult, ReconcileEffect } from '../types/transaction'
+import { ImportDecisions, OpeningEffects } from './ImportDecisions'
+import type { ImportReview } from '../types/transaction'
 import { ModalShell } from './ModalShell'
 
 type Props = {
@@ -68,6 +70,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   )
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<ImportResult | null>(null)
+  const [review, setReview] = useState<ImportReview>({})
   const [jobID, setJobID] = useState<number | null>(null)
   const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit'>(false)
   const [error, setError] = useState<string | null>(null)
@@ -130,6 +133,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const resetDerived = () => {
     setDuplicateBlocked(false)
     setPreview(null)
+    setReview({})
     setJobID(null)
     setHeaders(null)
     setMapping({})
@@ -168,6 +172,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     try {
       const result = await importTransactions(Number(accountID), file!, {
         commit,
+        review: commit && preview?.version ? { ...review, version: preview.version } : undefined,
         mapping: commit ? preview?.mapping : override ?? requestMapping(),
       })
       if (commit) {
@@ -175,6 +180,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         onClose()
         return true
       }
+      setReview({})
       setPreview(result)
       setHeaders(null)
       return true
@@ -209,12 +215,30 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     }
   }
 
+  const revise = async (next: ImportReview) => {
+    if (busy || !preview || !file) return
+    setBusy('preview')
+    setError(null)
+    try {
+      const result = jobID == null
+        ? await importTransactions(Number(accountID), file, { mapping: preview.mapping, review: next })
+        : await commitImportJob(jobID, { ...next, preview: true })
+      setPreview(result)
+      setReview(next)
+      setReviewedAck(false)
+    } catch (err) {
+      setError(errMsg(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const runCommitJob = async () => {
     if (jobID == null) return
     setError(null)
     setBusy('commit')
     try {
-      const result = await commitImportJob(jobID)
+      const result = await commitImportJob(jobID, preview?.version ? { ...review, version: preview.version } : undefined)
       onImported(result)
       onClose()
     } catch (err) {
@@ -263,6 +287,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   }
 
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
+  const canSave = !!preview && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
+  const label = preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
+    : !preview?.new_count && !hasObservations && preview?.evidence_count ? 'Save evidence' : undefined
   const reviewBlocksCommit = (preview?.review_count ?? 0) > 0 && !reviewedAck
 
   return (
@@ -390,6 +417,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           />
         )}
 
+        {preview && <ImportDecisions result={preview} review={review} account={account} busy={!!busy} revise={revise} />}
         {preview && <PreviewSummary result={preview} currency={account?.currency} />}
         {preview && mode === 'ai' && !preview.closing_balance &&
           ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
@@ -438,11 +466,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               <button
                 type="button"
                 onClick={() => runCSV(true)}
-                disabled={busy !== false || !preview || preview.new_count === 0}
+                disabled={busy !== false || !canSave || reviewBlocksCommit}
                 className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 <UploadCloud size={15} />
-                {busy === 'commit' ? 'Importing…' : preview ? `Import ${preview.new_count} new` : 'Import'}
+                {busy === 'commit' ? 'Importing…' : label ?? (preview ? `Import ${preview.new_count} new` : 'Import')}
               </button>
             </>
           ) : !preview ? (
@@ -459,11 +487,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             <button
               type="button"
               onClick={runCommitJob}
-              disabled={busy !== false || jobID == null || (preview.new_count === 0 && !hasObservations) || reviewBlocksCommit}
+              disabled={busy !== false || jobID == null || !canSave || reviewBlocksCommit}
               className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <UploadCloud size={15} />
-              {busy === 'commit' ? 'Importing…' : hasObservations ? 'Save statement' : `Import ${preview.new_count} new`}
+              {busy === 'commit' ? 'Importing…' : label ?? (hasObservations ? 'Save statement' : `Import ${preview.new_count} new`)}
             </button>
           )}
         </div>
@@ -498,7 +526,7 @@ function SignCheck({
   let inCount = 0
   let outCount = 0
   for (const row of result.rows) {
-    if (row.status === 'error') continue
+    if (row.status === 'error' || row.symbol || row.status === 'report') continue
     if (row.amount.trim().startsWith('-')) {
       moneyOut = addDecimal(moneyOut, absDecimal(row.amount))
       outCount++
@@ -614,7 +642,7 @@ function PreviewSummary({ result, currency }: { result: ImportResult; currency?:
                     {row.status === 'error' ? <span className="text-red-600">{row.error}</span> : row.description || <span className="text-gray-400">—</span>}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
-                    {row.status === 'error' ? '' : <AmountDisplay amount={row.amount} currency={currency} signed />}
+                    {row.status === 'error' ? '' : row.symbol ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}</> : <AmountDisplay amount={row.amount} currency={currency} signed />}
                   </td>
                   <td className="px-2 py-1.5 sm:px-3">
                     <div className="flex items-center gap-1.5">
@@ -771,11 +799,18 @@ function ImportHistoryList({
   const [confirming, setConfirming] = useState<number | null>(null)
   const [undoing, setUndoing] = useState<number | null>(null)
   const [undoError, setUndoError] = useState<{ jobID: number; message: string } | null>(null)
-  const undo = async (jobID: number) => {
+  const [impact, setImpact] = useState<ImportHistoryEntry>()
+  const undo = async (jobID: number, preview = false) => {
     setUndoing(jobID)
     setUndoError(null)
     try {
-      onUndone(await undoImport(accountID, jobID))
+      if (preview) {
+        setImpact(await undoImport(accountID, jobID, { preview: true }))
+        setConfirming(jobID)
+        return
+      }
+      onUndone(await undoImport(accountID, jobID, impact?.job_id === jobID ? { version: impact.version } : undefined))
+      setImpact(undefined)
       setConfirming(null)
     } catch (err) {
       setUndoError({ jobID, message: undoErrMsg(err) })
@@ -818,7 +853,8 @@ function ImportHistoryList({
             ) : e.can_undo ? (
               confirming === e.job_id ? (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-gray-700">Remove the {e.rows_imported} transactions this import added? This also removes any reported balances, openings and confirmed adjustments tied to this import.</span>
+                  <span className="text-gray-700">Remove this file’s evidence and {impact?.rows_undone ?? (impact ? 0 : e.rows_imported)} transactions? {impact?.preserved ?? 0} edited or otherwise supported entries will stay.</span>
+                  {impact && <OpeningEffects changes={impact.changes} />}
                   <button
                     type="button"
                     onClick={() => void undo(e.job_id)}
@@ -839,7 +875,13 @@ function ImportHistoryList({
               ) : (
                 <button
                   type="button"
-                  onClick={() => { setConfirming(e.job_id); setUndoError(null) }}
+                  disabled={undoing != null}
+                  onClick={() => {
+                    setImpact(undefined)
+                    setUndoError(null)
+                    if (e.preview_available) void undo(e.job_id, true)
+                    else setConfirming(e.job_id)
+                  }}
                   className="mt-1 rounded border border-gray-300 px-2 py-1 text-xs text-gray-700 hover:bg-gray-50"
                 >
                   Undo import
@@ -886,6 +928,8 @@ function BlockedUndoNote({ blocker }: { blocker?: ImportHistoryEntry }) {
 
 function StatusTag({ status }: { status: ImportResult['rows'][number]['status'] }) {
   const styles: Record<string, string> = {
+    review: 'border-amber-300 bg-amber-50 text-amber-900',
+    report: 'border-blue-200 bg-blue-50 text-blue-800',
     new: 'border-emerald-300 bg-emerald-50 text-emerald-800',
     duplicate: 'border-gray-300 bg-gray-50 text-gray-500',
     error: 'border-red-300 bg-red-50 text-red-700',

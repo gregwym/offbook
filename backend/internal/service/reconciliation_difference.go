@@ -127,6 +127,19 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 		if err != nil {
 			return err
 		}
+		if latest.ReportKind == "closing" {
+			entries, err := rows.ListByAccountAndAsset(ctx, userID, accountID, in.AssetID)
+			if err != nil {
+				return err
+			}
+			day := latest.AsOf.UTC().Format(time.DateOnly)
+			for _, r := range entries {
+				if r.Kind == model.KindFlow && !r.Pending && r.TransactionDate.Format(time.DateOnly) == day {
+					return ErrDifferenceChanged
+				}
+			}
+			fold = closedLedger(entries, day, nil)
+		}
 		delta := latest.ObservedQuantity.Sub(fold)
 		if delta.IsZero() || in.Difference == nil || !delta.Equal(*in.Difference) || latest.AsOf.After(now) {
 			return ErrDifferenceChanged

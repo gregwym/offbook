@@ -63,12 +63,16 @@ describe('ImportTransactionsModal import history (#376)', () => {
       job_id: 3, source: 'csv', file_name: 'july.csv', imported_at: '2026-08-01T00:00:00Z',
       rows_total: 4, rows_imported: 4, rows_duplicate: 0, rows_error: 0, reconciled: null, can_undo: true,
     }
+    Object.assign(entry, { preview_available: true })
     const undone = vi.fn()
     const after = { ...entry, can_undo: false, undone_at: '2026-08-02T00:00:00Z', rows_undone: 4 }
     let current = entry
     server.use(
       http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({ total: 1, data: [current] })),
-      http.post(`${API}/accounts/:id/imports/3/undo`, () => {
+      http.post(`${API}/accounts/:id/imports/3/undo`, async ({ request }) => {
+        const review = await request.json() as { preview?: boolean; version?: string }
+        if (review.preview) return HttpResponse.json({ data: { ...entry, version: 'checked', rows_undone: 4, preserved: 1 } })
+        expect(review.version).toBe('checked')
         current = after
         return HttpResponse.json({ data: after })
       }),
@@ -77,7 +81,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} onUndone={undone} />,
     )
     fireEvent.click(await screen.findByRole('button', { name: 'Undo import' }))
-    expect(screen.getByText(/Remove the 4 transactions/)).toHaveTextContent('confirmed adjustments tied to this import')
+    expect(await screen.findByText(/evidence and 4 transactions/)).toHaveTextContent('1 edited or otherwise supported entries will stay')
     fireEvent.click(screen.getByRole('button', { name: 'Yes, undo import' }))
     expect(await screen.findByText(/4 transactions removed/)).toBeInTheDocument()
     expect(undone).toHaveBeenCalledTimes(1)
@@ -355,6 +359,38 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['Date,Description,Amount\n'], 'visa.csv', { type: 'text/csv' })] } })
   }
+
+  it('checks a candidate and the previous adjustment together before saving the revised preview', async () => {
+    const saved = vi.fn()
+    server.use(http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+      const form = await request.formData()
+      const review = JSON.parse(String(form.get('review') ?? '{}'))
+      if (form.get('commit') === 'true') saved(review)
+      const linked = review.matches?.[3] === 19
+      const related = review.related?.[0] === 33
+      const day = '2026-04-01'
+      const changes = [{
+        day, id: 7, start: day, asset_id: 1, before: '1000', after: '1060', proof: 'Opening on line 2',
+        blocked: related && linked ? '' : 'Check supporting entries', current: '1030', proposed: related ? '1030' : '1090',
+        adjustments: [{ day: '2026-04-30', id: 33, observation_id: 9, reason: 'Check the statement', before: '100', after: related ? '40' : '100' }],
+      }]
+      return HttpResponse.json({ data: { source: 'csv', total_rows: 2, new_count: 0, duplicate_count: linked ? 1 : 0,
+        version: related ? 'revised' : 'initial', changes, evidence_count: 2, mapping: {}, rows: [
+          { date: day, line: 2, amount: '1060', description: 'Opening balance', status: 'report', activity: 'opening' },
+          { date: day, line: 3, amount: '-10', description: 'Lunch', status: linked ? 'duplicate' : 'review', candidates: [{ id: 19, source: 'plaid' }] },
+        ] } })
+    }))
+    const { container } = render(<ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />)
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.change(await screen.findByLabelText('Handle line 3'), { target: { value: '19' } })
+    await waitFor(() => expect(screen.getByLabelText('Handle line 3')).toHaveValue('19'))
+    fireEvent.change(screen.getByLabelText('Adjustment #33'), { target: { value: 'related' } })
+    expect(await screen.findByText(/100 → 40/)).toBeVisible()
+    expect(saved).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm changes together' }))
+    await waitFor(() => expect(saved).toHaveBeenCalledWith(expect.objectContaining({ version: 'revised', matches: { 3: 19 }, related: [33] })))
+  })
 
   it('warns when a card statement reads as money in, and flipping re-previews and commits flipped', async () => {
     const seen: Seen[] = []

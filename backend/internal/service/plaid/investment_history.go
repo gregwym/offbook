@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 type SyncInvestmentTransactionsResult struct {
@@ -270,8 +271,15 @@ func applyInvestmentHistory(
 		}
 	}
 
+	fresh := map[observedPositionKey][]string{}
 	changes := make(map[observedPositionKey]bool)
-	recordChange := func(row model.Transaction) { changes[observedPositionKey{row.AccountID, row.AssetID}] = true }
+	recordChange := func(row model.Transaction) {
+		key := observedPositionKey{row.AccountID, row.AssetID}
+		changes[key] = true
+		if row.PlaidTransactionID != nil && !row.DeletedAt.Valid {
+			fresh[key] = append(fresh[key], *row.PlaidTransactionID)
+		}
+	}
 	quotes := make(map[int64]int64, len(accounts))
 	for _, account := range accounts {
 		quotes[account.ID] = account.PrimaryQuoteAssetID
@@ -279,7 +287,17 @@ func applyInvestmentHistory(
 	txRepo := repository.NewTransactionRepository(tx)
 	deletedAt := time.Now().UTC()
 	for key, date := range cancellations {
+		if err := service.WithdrawProviderEvidence(tx, userID, tx.Model(&model.Account{}).Select("id").Where("id=?", key.accountID), key.plaidID); err != nil {
+			return result, err
+		}
 		original := existing[key]
+		if original.ID != 0 {
+			if supported, err := service.HasSupportingEvidence(tx, userID, key.accountID, original.ID); err != nil {
+				return result, err
+			} else if supported {
+				continue
+			}
+		}
 		cash := existing[investmentTransactionKey{key.accountID, key.plaidID + ":cash"}]
 		if original.ID == 0 {
 			// Plaid can report a cancellation before it reports the original.
@@ -303,7 +321,7 @@ func applyInvestmentHistory(
 				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync}).Error; err != nil {
 				return result, err
 			}
-			recordChange(row)
+			changes[observedPositionKey{row.AccountID, row.AssetID}] = true
 			removed = true
 		}
 		if removed {
@@ -395,6 +413,19 @@ func applyInvestmentHistory(
 			row.source.outcome("failed", reason)
 			continue
 		}
+		primary := plan.Security
+		var cashLeg *model.Transaction
+		if primary == nil {
+			primary = plan.Cash
+		} else {
+			cashLeg = plan.Cash
+		}
+		if held, err := service.ReviewProviderActivity(ctx, tx, primary, cashLeg); err != nil {
+			return result, err
+		} else if held {
+			row.source.outcome("pending_review", "possible_overlap")
+			continue
+		}
 		switch plan.Action {
 		case ActionPair:
 			if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
@@ -422,6 +453,11 @@ func applyInvestmentHistory(
 		default:
 			result.Skipped++
 			row.source.outcome("skipped", "no_ledger_effect")
+		}
+	}
+	for key, ids := range fresh {
+		if err := extendAutomaticOpening(ctx, tx, userID, key.accountID, key.assetID, ids, false); err != nil {
+			return result, err
 		}
 	}
 	if err := holdings.recordReports(ctx, tx, userID); err != nil {

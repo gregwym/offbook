@@ -75,7 +75,9 @@ func (s *TransactionService) ExtractAndStageWith(
 
 	// Classify as a preview (commit=false → writes nothing). Reuses the exact
 	// dedup/categorize/needs-review pipeline CSV import uses.
-	preview, err := s.ImportStatement(ctx, userID, accountID, ext, false)
+	scoped := *s
+	scoped.documentHash = hash
+	preview, err := scoped.ImportStatement(ctx, userID, accountID, ext, false)
 	if err != nil {
 		return nil, err
 	}
@@ -144,9 +146,30 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 	// Claiming first (#649) makes a concurrent commit of the same job block on
 	// the row lock and then see it no longer "extracted", so it is refused
 	// instead of re-running the import and overwriting the audit row.
+	scoped := *s
+	if job.ContentHash != nil {
+		scoped.documentHash = *job.ContentHash
+	}
+	s = &scoped
+	if s.review.Preview {
+		var ext ingestion.Extraction
+		if err := json.Unmarshal(job.Extraction, &ext); err != nil {
+			return nil, err
+		}
+		r, err := s.ImportStatement(ctx, userID, *job.AccountID, &ext, false)
+		if err != nil {
+			return nil, err
+		}
+		reconcile(r, &ext)
+		r.JobID = &jobID
+		return r, nil
+	}
 	var res *ImportResult
 	claimed := false
 	err = s.inTx(ctx, func(ts *TransactionService) error {
+		if err := lockBook(ts.db, userID); err != nil {
+			return err
+		}
 		ok, err := ts.jobRepo.TransitionStatus(ctx, userID, jobID, "extracted", "processing")
 		if err != nil {
 			return fmt.Errorf("claim import job: %w", err)
@@ -199,7 +222,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 func reconcile(res *ImportResult, ext *ingestion.Extraction) {
 	sum := decimal.Zero
 	for _, r := range ext.Rows {
-		if r.Valid() {
+		if r.Valid() && !r.Report() && r.Symbol == "" {
 			sum = sum.Add(r.Amount)
 		}
 	}

@@ -260,7 +260,7 @@ type TransactionRepository interface {
 	// (flow rows and reconciling adjustments) and returns how many were
 	// removed. User-scoped.
 	SoftDeleteByImportJob(ctx context.Context, userID, jobID int64) (int64, error)
-	// CountLiveByImportJobs returns, per job id, the live rows it created.
+	// CountLiveByImportJobs counts live rows with no other active support.
 	CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error)
 	// ListTransferCandidates is the deterministic matcher for #371: it finds
 	// live kind=flow transactions for userID that are not already a transfer,
@@ -1301,6 +1301,10 @@ func (r *transactionRepo) CountLiveByImportJobs(ctx context.Context, userID int6
 		Model(&model.Transaction{}).
 		Select("import_job_id, COUNT(*) AS n").
 		Where("user_id = ? AND import_job_id IN ?", userID, jobIDs).
+		Where(`NOT EXISTS (SELECT FROM activity_evidence e
+        WHERE e.user_id=transactions.user_id AND e.account_id=transactions.account_id
+          AND e.transaction_id=transactions.id AND e.withdrawn_at IS NULL
+          AND e.job_id IS DISTINCT FROM transactions.import_job_id)`).
 		Group("import_job_id").
 		Scan(&rows).Error; err != nil {
 		return nil, err

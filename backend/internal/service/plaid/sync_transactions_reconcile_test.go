@@ -325,7 +325,9 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		if err := svc.SyncItem(ctx, userID, itemID); err != nil {
 			t.Fatalf("%s: %v", stage, err)
 		}
-		if got := assertOpening(bankID, recentDate, 110, 75); got.ID != bankOpening.ID || *got.CausedByObservationID != *bankOpening.CausedByObservationID {
+		// The earlier posted debit was included in the initial report. Moving it
+		// out of the opening must leave that report and today’s total intact.
+		if got := assertOpening(bankID, olderDate, 135, 100); got.ID != bankOpening.ID || *got.CausedByObservationID != *bankOpening.CausedByObservationID {
 			t.Errorf("%s: bank opening was replaced instead of reusing its original observation", stage)
 		}
 		if got := assertOpening(cardID, olderDate, -35, -58); got.ID != cardOpening.ID || *got.CausedByObservationID != *cardOpening.CausedByObservationID {
@@ -358,12 +360,12 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	between, err := transactions.FoldQuantityThrough(ctx, userID, bankOpening.AccountID, usdID, now.AddDate(0, 0, -40))
-	if err != nil || !between.Equal(decimal.NewFromInt(85)) {
-		t.Errorf("balance between first flow and first observation = %s, want 85: %v", between, err)
+	if err != nil || !between.Equal(decimal.NewFromInt(110)) {
+		t.Errorf("balance between first flow and first observation = %s, want 110: %v", between, err)
 	}
 	fold, err := transactions.FoldQuantity(ctx, userID, bankOpening.AccountID, usdID)
-	if err != nil || !fold.Equal(decimal.NewFromInt(75)) {
-		t.Errorf("current balance after backdated statement = %s, want 75: %v", fold, err)
+	if err != nil || !fold.Equal(decimal.NewFromInt(100)) {
+		t.Errorf("current balance after backdated statement = %s, want 100: %v", fold, err)
 	}
 }
 
