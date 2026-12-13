@@ -35,9 +35,9 @@ Refresh the client’s tool list when upgrading. Unified now publishes four tool
 | `records` | Accounts, transactions, categories, planning, preferences, advisor and multi-record changes | Read and write |
 | `reports` | Personal and household reports, dashboard, dated balances, prices and positions | Read |
 | `sources` | Saved and current Plaid data, sync diagnostics and uploaded statement batches | Read |
-| `ledger` | Reconciliation, transfer links, corrections, receipts and reversals | Read and write |
+| `ledger` | Reconciliation, transfer links, corrections, receipts, reversals and filling missing bank originals | Read and write |
 
-For example, call `sources` with the following arguments to inspect a statement batch. Replace the sample account ID with one from `records` using `{"action":"read_accounts"}`. Upload statements through the web app. Use `read_plaid_originals` for saved bank records. Only `read_plaid_source` queries the bank provider live.
+For example, call `sources` with the following arguments to inspect a statement batch. Replace the sample account ID with one from `records` using `{"action":"read_accounts"}`. Upload statements through the web app. Use `read_plaid_originals` for saved bank records. Two actions contact Plaid directly. Use `read_plaid_source` in `sources` for a live read and `refill_plaid_originals` in `ledger` to preview or fill missing originals.
 
 ```json
 {"action":"read_imports","input":{"view":"jobs","account_id":42}}
@@ -72,6 +72,10 @@ Use `split_transaction` to replace an unpaired flow’s category allocations. Se
 Check `read_history` with `view: "transfer_candidates"`. Pass `transaction_id_a` and `transaction_id_b` to `confirm_transfer` to link the two flows or `dismiss_transfer` to stop suggesting that pair. Dismissing a suggestion leaves existing links alone. To remove a link, check the partner with `read_transactions` and pass either flow’s `transaction_id` to `unlink_transfer`. If a response is lost, check the links or `transfer_dismissals` before retrying. See `TestMCPUnified_TransferActions`.
 
 For a spending breakdown call `read_transactions` with `spending: true`. The decimal string `spend_total` covers all matching pages. Filter by merchant, category and its subcategories, or request uncategorized entries. For investment activity use `group_trades: true` outside spending and single-asset views. A matched trade counts once toward the page size and returns both legs. On the personal dashboard and household insights, `view: "top_merchants"` accepts a positive `limit` (default 10, capped at 50).
+
+For an existing checking, savings or credit card account, preview a history read by calling `ledger` with `{"action":"refill_plaid_originals","input":{"account_id":42}}`. Replace 42 with your account ID. It uses an active connection with an existing Transactions subscription. Check the counts and repeat with the same account and the returned `preview` value in `input` to apply an approved refill. If the matches or originals changed, preview again. After a lost response, preview before retrying. The operation uses its own pagination cursor. It leaves normal sync progress and ledger entries alone.
+
+In **Transactions → Plaid sources**, expand an entry to see the original payload. A bank description retrieved later appears separately with its receipt time on the same record. Older entries without an archive can receive their first original when a single provider record matches. Some banks omit descriptions or no longer return older activity. MCP returns counts for the refill and omits the original description from live and saved records.
 
 To check a discrepancy without changing the ledger, call `read_plaid_preview`. Supply an Offbook account ID and inclusive `from` and `to` dates in YYYY-MM-DD format. Set `archived_history: true` to preview eligible retired bank history. Both modes use saved records only. Bank sync, preview and archived recovery read the original decimal amount. If a bank amount is missing or cannot fit the ledger exactly (12 integer places and 18 decimal places), sync records a row error and continues with the other transactions. Preview excludes that record and archived recovery skips it.
 

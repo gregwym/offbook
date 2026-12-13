@@ -42,7 +42,9 @@ describe('EditDetailsModal (#569)', () => {
         return HttpResponse.json({ data: [selected], total: 1 })
       }),
       http.get('/api/v1/accounts/:id/plaid-sources/81', () => HttpResponse.json({
-        data: { ...selected, payload: raw, entries: [{ id: 22, symbol: 'USD', amount: '-7', date: '2026-05-11', kind: 'flow', deleted: false }] },
+        data: { ...selected, payload: raw,
+          supplemental_description: { text: 'ORIGINAL BANK MEMO', received_at: '2026-06-03T07:00:00Z' },
+          entries: [{ id: 22, symbol: 'USD', amount: '-7', date: '2026-05-11', kind: 'flow', deleted: false }] },
       })),
     )
     setup()
@@ -50,6 +52,8 @@ describe('EditDetailsModal (#569)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Plaid source' }))
     fireEvent.click(await screen.findByRole('button', { name: /Booked/ }))
     expect((await screen.findByLabelText('Original Plaid transaction')).textContent).toBe(raw)
+    expect(screen.getByText('ORIGINAL BANK MEMO')).toBeInTheDocument()
+    expect(screen.getByText(/Bank description received later/).querySelector('time')).toHaveAttribute('datetime', '2026-06-03T07:00:00Z')
     expect(screen.getByRole('list', { name: 'Associated ledger entries' })).toBeInTheDocument()
     expect(requests).toEqual([String(tx.id)])
   })

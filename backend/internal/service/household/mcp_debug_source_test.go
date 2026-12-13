@@ -97,6 +97,7 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 			End     string `json:"end_date"`
 			Options struct {
 				Accounts []string `json:"account_ids"`
+				Original bool     `json:"include_original_description"`
 			} `json:"options"`
 			Token string `json:"access_token"`
 		}
@@ -126,7 +127,10 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 		case "/investments/transactions/get":
 			rows = `"securities":[],"total_investment_transactions":1,"investment_transactions":[{"investment_transaction_id":"sample-investment","account_id":"reading-investment-account","security_id":"sample-security","date":"2026-12-01","name":"Test","quantity":null,"amount":-9.1250000000000001,"price":0,"fees":0,"type":"sell","subtype":"sell","iso_currency_code":"USD","unofficial_currency_code":null}]`
 		case "/transactions/get":
-			rows = `"total_transactions":1,"transactions":[{"account_id":"reading-card-account","transaction_id":"sample-card-transaction","name":"Test","amount":-7.1250000000000001,"iso_currency_code":"USD","unofficial_currency_code":null,"date":"2026-12-01","location":{},"payment_meta":{},"pending":false,"pending_transaction_id":null,"account_owner":null,"authorized_date":null,"authorized_datetime":null,"datetime":null,"payment_channel":"online","transaction_code":null,"offbook_transaction_ids":[987654321]}]`
+			if !request.Options.Original {
+				t.Error("missing original description request")
+			}
+			rows = `"total_transactions":1,"transactions":[{"account_id":"reading-card-account","transaction_id":"sample-card-transaction","original_description":"private-bank-memo","name":"Test","amount":-7.1250000000000001,"iso_currency_code":"USD","unofficial_currency_code":null,"date":"2026-12-01","location":{},"payment_meta":{},"pending":false,"pending_transaction_id":null,"account_owner":null,"authorized_date":null,"authorized_datetime":null,"datetime":null,"payment_channel":"online","transaction_code":null,"offbook_transaction_ids":[987654321]}]`
 		default:
 			t.Error("unexpected Plaid endpoint: " + r.URL.Path)
 			http.NotFound(w, r)
@@ -179,7 +183,7 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 				t.Fatalf("%s missing %q: %s", view, fragment, raw)
 			}
 		}
-		for _, forbidden := range []string{"provider-echo-never-return", "local-fake-access-token", "private-cursor", "account_owner", "987654321"} {
+		for _, forbidden := range []string{"provider-echo-never-return", "local-fake-access-token", "private-cursor", "private-bank-memo", "original_description", "account_owner", "987654321"} {
 			if strings.Contains(string(raw), forbidden) {
 				t.Fatalf("response returned %q", forbidden)
 			}

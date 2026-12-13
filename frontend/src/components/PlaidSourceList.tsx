@@ -26,6 +26,7 @@ const EVENTS: Record<PlaidSource['event'], string> = {
 }
 
 const REASONS: Record<string, string> = {
+  history_capture: 'Retrieved later for an existing ledger entry.',
   account_retired: 'This is an older link for this account.',
   account_or_history_review: 'The account or its history still needs review.',
   account_not_in_import: 'This account was outside the selected import.',
@@ -177,6 +178,14 @@ function PlaidSourceRecord({ accountID, sourceID }: { accountID: number; sourceI
       <p className="text-gray-600">First received <time dateTime={row.first_seen_at}>{new Date(row.first_seen_at).toLocaleString()}</time>.
         {row.last_seen_at !== row.first_seen_at && <> Last received <time dateTime={row.last_seen_at}>{new Date(row.last_seen_at).toLocaleString()}</time>.</>}
       </p>
+      {row.supplemental_description && (
+        <div>
+          <p className="text-gray-600">Bank description received later on{' '}
+            <time dateTime={row.supplemental_description.received_at}>{new Date(row.supplemental_description.received_at).toLocaleString()}</time>
+          </p>
+          <p className="whitespace-pre-wrap break-words">{row.supplemental_description.text}</p>
+        </div>
+      )}
       {row.entries.length > 0 && (
         <ul aria-label="Associated ledger entries">
           {row.entries.map((entry) => (

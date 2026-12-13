@@ -19,6 +19,7 @@ import (
 type PIIRepository interface {
 	Set(ctx context.Context, entityType string, entityID int64, field, value string) error
 	Get(ctx context.Context, entityType string, entityID int64, field string) (string, error)
+	Records(ctx context.Context, entityType string, entityID int64) ([]model.PIIRecord, error)
 	GetAll(ctx context.Context, entityType string, entityID int64) (map[string]string, error)
 	DeleteAll(ctx context.Context, entityType string, entityID int64) error
 }
@@ -59,11 +60,19 @@ func (r *piiRepo) Get(ctx context.Context, entityType string, entityID int64, fi
 	return rec.Value, nil
 }
 
-func (r *piiRepo) GetAll(ctx context.Context, entityType string, entityID int64) (map[string]string, error) {
+func (r *piiRepo) Records(ctx context.Context, entityType string, entityID int64) ([]model.PIIRecord, error) {
 	var recs []model.PIIRecord
 	if err := r.db.WithContext(ctx).
 		Where("entity_type = ? AND entity_id = ?", entityType, entityID).
 		Find(&recs).Error; err != nil {
+		return nil, err
+	}
+	return recs, nil
+}
+
+func (r *piiRepo) GetAll(ctx context.Context, entityType string, entityID int64) (map[string]string, error) {
+	recs, err := r.Records(ctx, entityType, entityID)
+	if err != nil {
 		return nil, err
 	}
 	out := make(map[string]string, len(recs))

@@ -22,6 +22,8 @@ type sourceCapture struct {
 	security json.RawMessage
 	ledgerID string
 	replaces string
+	prior    *plaidsource.Row
+	current  bool
 }
 
 func newSourceCapture(product, event, account, id, date, request string, at time.Time, payload json.RawMessage) *sourceCapture {
@@ -82,7 +84,7 @@ func loadBankUndos(tx *gorm.DB, item *model.PlaidItem, streams ...[]PlaidTransac
 	err := tx.Raw(`SELECT DISTINCT t.account_id, a.plaid_account_id, t.plaid_transaction_id, s.provider_id
 		FROM transactions t JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
 		LEFT JOIN plaid_source_rows s ON s.transaction_id = t.id AND s.user_id = t.user_id
-			AND s.account_id = t.account_id AND s.product = 'bank' AND s.plaid_item_id = ?
+			AND s.account_id = t.account_id AND s.product = 'bank' AND s.plaid_item_id = ? AND s.reason <> 'history_capture'
 		WHERE t.user_id = ? AND t.source = 'plaid' AND t.deleted_at IS NOT NULL AND t.deleted_by = ?
 			AND t.plaid_transaction_id IS NOT NULL AND a.deleted_at IS NULL AND a.plaid_account_id IS NOT NULL
 			AND (a.plaid_item_id = ? OR a.plaid_item_id IS NULL)`, item.ID, item.UserID, model.DeletedByImportUndo, item.PlaidItemID).Scan(&rows).Error
@@ -222,7 +224,19 @@ func persistSourceCaptures(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 				}
 			}
 		}
-		digest, err := providerPayloadDigest(source.payload, source.security)
+		if old := source.prior; old != nil && old.AccountID != nil && row.AccountID != nil && *old.AccountID == *row.AccountID && row.Reason != "cursor_already_advanced" {
+			text, err := plaidsource.OriginalDescription(string(source.payload))
+			if err != nil {
+				return err
+			}
+			if _, err := repo.FillDescription(ctx, item.UserID, *row.AccountID, old.ID, text, true); err != nil {
+				return err
+			}
+			if source.current && row.Reason == plaidsource.DuplicateAdded && row.TransactionID != nil && *row.TransactionID == *old.TransactionID {
+				continue
+			}
+		}
+		digest, err := source.digest()
 		if err != nil {
 			return err
 		}

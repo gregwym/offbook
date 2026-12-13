@@ -926,6 +926,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err != nil {
 			return err
 		}
+		if err := matchBankSources(ctx, tx, item, sources); err != nil {
+			return err
+		}
 		if currentItem.Cursor != nil && *currentItem.Cursor != startingCursor {
 			for _, source := range sources {
 				source.outcome("ignored", "cursor_already_advanced")
@@ -1015,7 +1018,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			pt.source.outcome("failed", code)
 			payload := syncErrorPayload{PlaidTransaction: pt}
 			if pt.source != nil {
-				digest, err := providerPayloadDigest(pt.source.payload, nil)
+				digest, err := pt.source.digest()
 				if err != nil {
 					return err
 				}
@@ -1243,7 +1246,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// fields survive. Wrap each in a savepoint so a single bad
 		// `modified` doesn't poison the rest of the batch.
 		for _, pt := range modified {
-			var insertedAsNew bool
+			var insertedAsNew, descriptionOnly bool
 			perRowErr := withSavepoint(func() error {
 				ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, pt.PlaidAccountID, accountIDCache)
 				if err != nil {
@@ -1280,6 +1283,11 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					pt.source.outcome("ignored", "linked_ledger_entry_deleted")
 					return nil
 				}
+				if pt.source.alreadyBooked(existing) {
+					descriptionOnly = true
+					pt.source.outcome("ignored", plaidsource.DuplicateAdded)
+					return nil
+				}
 				merged, err := MergePlaidUpdate(existing, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 				if err != nil {
 					return err
@@ -1294,6 +1302,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if err := recordDLQ(pt, classifyRowError(perRowErr), perRowErr); err != nil {
 					return err
 				}
+				continue
+			}
+			if descriptionOnly {
 				continue
 			}
 			if insertedAsNew {

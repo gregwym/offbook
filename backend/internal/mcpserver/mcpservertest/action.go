@@ -16,7 +16,7 @@ func Action(name string, input any) *mcp.CallToolParams {
 		group = "sources"
 	case strings.HasPrefix(name, "read_household"), strings.HasPrefix(name, "read_personal_"), name == "read_balance_at", name == "read_dashboard", name == "read_prices", name == "read_positions":
 		group = "reports"
-	case strings.Contains(name, "correction"), strings.HasSuffix(name, "_transfer"), strings.HasSuffix(name, "_opening"), name == "recover_bank_entries", name == "withdraw_adjustments", name == "report_balance", name == "confirm_difference", name == "read_history", name == "read_reconciliation", name == "read_record_undo", name == "undo_records":
+	case strings.Contains(name, "correction"), strings.HasSuffix(name, "_transfer"), strings.HasSuffix(name, "_opening"), name == "recover_bank_entries", name == "withdraw_adjustments", name == "report_balance", name == "confirm_difference", name == "read_history", name == "read_reconciliation", name == "read_record_undo", name == "undo_records", name == "refill_plaid_originals":
 		group = "ledger"
 	}
 	args := map[string]any{"action": name}

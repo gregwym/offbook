@@ -206,7 +206,8 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 			"withdraw_adjustments": true, "revise_opening": true, "withdraw_opening": true,
 		}
 		actions := map[string]bool{
-			"create_account": false, "update_account": true, "delete_account": true, "report_balance": false, "confirm_difference": false,
+			"refill_plaid_originals": false,
+			"create_account":         false, "update_account": true, "delete_account": true, "report_balance": false, "confirm_difference": false,
 			"create_transaction": false, "edit_transaction": true, "revise_transaction": true, "delete_transaction": true,
 			"split_transaction": true, "review_transactions": true, "bulk_edit_transactions": true, "undo_bulk_edit": true,
 			"confirm_transfer": true, "dismiss_transfer": true, "unlink_transfer": true,

@@ -107,6 +107,7 @@ func (c *SDKClient) debugHoldings(ctx context.Context, token, accountID string) 
 func (c *SDKClient) debugBankPage(ctx context.Context, token, accountID string, window sourceWindow) (sourceBankPage, error) {
 	req := plaid.NewTransactionsGetRequest(token, window.from.Format(time.DateOnly), window.to.Format(time.DateOnly))
 	opts := plaid.NewTransactionsGetRequestOptions()
+	opts.SetIncludeOriginalDescription(true)
 	opts.SetAccountIds([]string{accountID})
 	opts.SetCount(window.limit)
 	opts.SetOffset(window.offset)

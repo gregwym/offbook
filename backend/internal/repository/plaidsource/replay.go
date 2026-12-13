@@ -20,7 +20,7 @@ func (r *Repository) Replay(ctx context.Context, userID, accountID int64, from, 
 	latestSource := db.Model(&Row{}).
 		Select(`DISTINCT ON (plaid_item_id, product, provider_account_id, provider_id)
 			plaid_source_rows.*, `+replayDate+` AS replay_at`).
-		Where("user_id = ? AND account_id = ? AND reason <> 'cursor_already_advanced'", userID, accountID).
+		Where("user_id = ? AND account_id = ? AND reason NOT IN ('cursor_already_advanced', ?)", userID, accountID, HistoryCapture).
 		Order("plaid_item_id, product, provider_account_id, provider_id, " + replayOrder)
 	// Select the latest source for a linked entry before applying the date
 	// filter. Relinking can give a corrected record a different provider ID.

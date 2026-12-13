@@ -17,7 +17,29 @@ type debugPlaidSourceInput struct {
 	TransactionID string `json:"transaction_id,omitempty" jsonschema:"Filter by original Plaid ID. Supply dates unless Offbook already knows the transaction date."`
 }
 
+type refillOriginalsInput struct {
+	AccountID int64  `json:"account_id" jsonschema:"Your connected bank or credit card account ID."`
+	Preview   string `json:"preview,omitempty" jsonschema:"Omit for a preview. To apply, copy the matching preview digest after owner approval."`
+}
+
 func registerDebugPlaidSource(t *mcpserver.DebugTools, svc *plaid.Service) {
+	mcpserver.AddWriteTool(t, "refill_plaid_originals",
+		"Preview missing original descriptions and archived originals for existing entries in one account. Obtain owner approval before applying with the preview digest. Recheck after any interrupted call. Never books entries or advances synchronization.",
+		false, func(ctx context.Context, userID int64, in refillOriginalsInput) (mcpserver.DebugResult, error) {
+			out, err := svc.RefillOriginals(ctx, userID, in.AccountID, in.Preview)
+			switch {
+			case errors.Is(err, plaid.ErrRefillChanged):
+				err = mcpserver.DebugError("The original records or matches changed. Run a new preview.")
+			case errors.Is(err, plaid.ErrDebugSourceUnavailable):
+				err = mcpserver.DebugError("An active, verified bank or card connection is required.")
+			case errors.Is(err, plaid.ErrDebugSourceBusy):
+				err = mcpserver.DebugError("Try again when this connection finishes syncing.")
+			case errors.Is(err, plaid.ErrDebugSourceProduct):
+				err = mcpserver.DebugError("Offbook could not verify existing Transactions access.")
+			}
+			return mcpserver.DebugResult{Data: out}, err
+		})
+
 	mcpserver.AddDebugTool(t, "offbook_plaid_source",
 		"Read current Plaid responses for your connected account, where prior product use is verified. Returns original signs, exact decimal strings, nulls and available Offbook IDs. The holdings snapshot is current and transaction history reflects what Plaid returns now.",
 		func(ctx context.Context, userID int64, in debugPlaidSourceInput) (mcpserver.DebugResult, error) {

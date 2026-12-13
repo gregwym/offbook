@@ -41,6 +41,7 @@ type Row struct {
 func (Row) TableName() string { return "plaid_source_rows" }
 
 type Detail struct {
+	SupplementalDescription *BankDescription `json:"supplemental_description,omitempty"`
 	Row
 	Payload  string  `json:"payload"`
 	Security string  `json:"security,omitempty"`
@@ -74,7 +75,12 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 	}
 	// Synchronization can see a previously added payload again without
 	// applying it. Keep that sighting from reordering accepted revisions.
-	if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {
+	if row.Product == "bank" && (row.Reason == "modified" || row.Outcome == "removed") {
+		// All pages arrive before the first save. Order corrections and
+		// removals by apply time, keeping the original receipt times intact.
+		applied := time.Now().UTC()
+		row.ReplaySeenAt = &applied
+	} else if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {
 		row.ReplaySeenAt = &row.LastSeenAt
 	}
 	insert := db.Clauses(clause.OnConflict{Columns: key, DoNothing: true}).Create(&row)
@@ -173,11 +179,21 @@ func (r *Repository) Find(ctx context.Context, userID, accountID, id int64) (Det
 	if err != nil {
 		return Detail{}, err
 	}
-	fields, err := r.pii.GetAll(ctx, piiEntity, row.ID)
+	fields, err := r.pii.Records(ctx, piiEntity, row.ID)
 	if err != nil {
 		return Detail{}, err
 	}
-	detail := Detail{Row: row, Payload: fields["payload"], Security: fields["security"], Entries: []Entry{}}
+	detail := Detail{Row: row, Entries: []Entry{}}
+	for _, field := range fields {
+		switch field.FieldName {
+		case "payload":
+			detail.Payload = field.Value
+		case "security":
+			detail.Security = field.Value
+		case "original_description":
+			detail.SupplementalDescription = &BankDescription{Text: field.Value, ReceivedAt: field.CreatedAt}
+		}
+	}
 	var ids []int64
 	for _, id := range []*int64{row.TransactionID, row.CashTransactionID} {
 		if id != nil {
