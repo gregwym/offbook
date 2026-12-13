@@ -1071,14 +1071,21 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		}
 		want := map[string]string{prefix + "-execution-0": "1", prefix + "-execution-1": "2", prefix + "-execution-2": "1"}
 		var quantity, proceeds, fees decimal.Decimal
+		type activityPage struct {
+			Data  []model.Transaction
+			Total int
+		}
 		for offset := range 3 {
-			var page struct {
-				Data  []model.Transaction
-				Total int
-			}
-			get(index+fmt.Sprintf("&search=Fixture%%20execution&group_trades=true&limit=1&offset=%d", offset), &page)
+			var page, global activityPage
+			query := fmt.Sprintf("search=Fixture%%20execution&group_trades=true&limit=1&offset=%d", offset)
+			get(index+"&"+query, &page)
 			if page.Total != 3 || len(page.Data) != 2 {
 				t.Fatalf("page %d has %d legs, total %d activities", offset, len(page.Data), page.Total)
+			}
+			get("/transactions?"+query, &global)
+			if global.Total != page.Total || len(global.Data) != 2 ||
+				global.Data[0].ID != page.Data[0].ID || global.Data[1].ID != page.Data[1].ID {
+				t.Fatalf("global page %d differs from account: %d legs, %d activities", offset, len(global.Data), global.Total)
 			}
 			shares, cash := page.Data[0], page.Data[1]
 			if shares.AssetID == account.PrimaryQuoteAssetID {

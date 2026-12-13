@@ -49,7 +49,10 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
       accountQueries.push(params)
       if (params.has('asset_id')) {
         const trade = { ...rows[3], trade_partner: rows[2] }
-        return HttpResponse.json({ data: [trade], total: 1 })
+        if (params.get('offset') === '50') {
+          return HttpResponse.json({ data: [{ ...rows[1], trade_partner: rows[0] }], total: 51 })
+        }
+        return HttpResponse.json({ data: [trade], total: 51 })
       }
       return HttpResponse.json({ data: rows, total: params.has('group_trades') ? 5 : rows.length })
     }),
@@ -109,6 +112,8 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   expect(screen.getByRole('row', { name: /SIM in/ })).toHaveTextContent('+0.0001255 SIM')
   expect(screen.getByRole('row', { name: /USD out/ })).toHaveTextContent('-25.00 USD')
   expect(screen.queryByRole('row', { name: /Sell SIM/ })).not.toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Last page' }))
+  expect(await screen.findByRole('row', { name: /Sell SIM/ })).toHaveTextContent('+12.50 USD')
   const holdingQueries = accountQueries.filter((params) => params.has('asset_id'))
   expect(holdingQueries.length).toBeGreaterThan(0)
   expect(holdingQueries.every((params) => params.get('asset_id') === '2' && !params.has('group_trades'))).toBe(true)

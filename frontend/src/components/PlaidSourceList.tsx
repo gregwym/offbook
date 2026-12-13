@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getPlaidSource, listPlaidSources } from '../api/plaidSources'
 import type { PlaidSource, PlaidSourceDetail } from '../types/plaidSource'
 import { AmountDisplay } from './AmountDisplay'
+import { Pagination } from './Pagination'
 import { DateDisplay } from './DateDisplay'
 import { PlaidReplayPreview } from './PlaidReplayPreview'
 
@@ -60,7 +61,7 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
   const [unbooked, setUnbooked] = useState(false)
   const [page, setPage] = useState(0)
   const [attempt, setAttempt] = useState(0)
-  const [list, setList] = useState<Load<{ data: PlaidSource[]; total: number }>>({ kind: 'loading' })
+  const [list, setList] = useState<Load<{ data: PlaidSource[]; total: number; page: number }>>({ kind: 'loading' })
   const [selected, setSelected] = useState<number>()
   const [showPreview, setShowPreview] = useState(false)
   const invalidDates = from !== '' && to !== '' && from > to
@@ -73,7 +74,10 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
       unbooked, limit: PAGE_SIZE, offset: page * PAGE_SIZE,
     }, controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setList({ kind: 'ready', data })
+        if (controller.signal.aborted) return
+        const last = Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1)
+        if (page > last) setPage(last)
+        else setList({ kind: 'ready', data: { ...data, page } })
       },
       () => {
         if (!controller.signal.aborted) setList({ kind: 'error' })
@@ -89,9 +93,9 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
     setList({ kind: 'loading' })
   }
 
+  const changingPage = list.kind === 'ready' && list.data.page !== page
   const showPage = (next: number) => {
     setSelected(undefined)
-    setList({ kind: 'loading' })
     setPage(next)
   }
 
@@ -130,7 +134,7 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
               : 'No Plaid source has been saved here yet. Records appear as Plaid returns them during normal sync.'}</p>
           )}
           {list.kind === 'ready' && list.data.data.length > 0 && (
-            <ul className="divide-y divide-gray-200 rounded border border-gray-200">
+            <ul inert={changingPage} className="divide-y divide-gray-200 rounded border border-gray-200 inert:opacity-50">
               {list.data.data.map((row) => (
                 <li key={row.id} className="p-3">
                   <button type="button" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? undefined : row.id)}
@@ -144,12 +148,9 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
               ))}
             </ul>
           )}
-          {list.kind === 'ready' && list.data.total > PAGE_SIZE && (
-            <div className="flex items-center justify-between gap-2">
-              <button type="button" className="min-h-10 underline disabled:opacity-40" disabled={page === 0} onClick={() => showPage(page - 1)}>Previous</button>
-              <span>{page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, list.data.total)} of {list.data.total}</span>
-              <button type="button" className="min-h-10 underline disabled:opacity-40" disabled={(page + 1) * PAGE_SIZE >= list.data.total} onClick={() => showPage(page + 1)}>Next</button>
-            </div>
+          {list.kind === 'ready' && (
+            <Pagination page={page} pages={Math.ceil(list.data.total / PAGE_SIZE)} onPage={showPage} loading={changingPage}
+              range={changingPage ? 'Loading Plaid sources…' : `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + list.data.data.length} of ${list.data.total}`} />
           )}
         </>
       )}

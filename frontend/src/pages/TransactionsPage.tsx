@@ -3,6 +3,7 @@ import { ArrowRightLeft, Check, CheckCheck, ChevronDown, ChevronRight, Eye, EyeO
 import { Link, useSearchParams } from 'react-router-dom'
 import { useStore } from 'zustand'
 import { AmountDisplay } from '../components/AmountDisplay'
+import { Pagination } from '../components/Pagination'
 import { DateDisplay } from '../components/DateDisplay'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { SplitTransactionModal } from '../components/SplitTransactionModal'
@@ -218,7 +219,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // clicked on Insights or Budgets. Category and dates stay in the URL so a
   // reload or shared link keeps the same view.
   const spending = !scope && searchParams.get('spending') === '1'
-  const groupTrades = !spending && filteredAccount != null && isBrokerage(filteredAccount)
+  const groupTrades = !spending && (!accountID || (filteredAccount != null && isBrokerage(filteredAccount)))
   const merchant = spending ? searchParams.get('merchant') ?? '' : ''
   useEffect(() => {
     if (!spending) return
@@ -1036,25 +1037,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </table>
       </div>
 
-      {/* #702: no pager when everything fits on one page (or the list is empty).
-          #708: but never strand the user on a page past the end without Prev. */}
-      {(totalPages > 1 || page > 0) && (
-        <nav aria-label="Pagination" className="mt-3 flex items-center justify-end gap-2 text-sm">
-          <button
-            type="button"
-            onClick={() => setPage(page - 1)}
-            disabled={page === 0}
-            className="min-h-9 rounded border border-gray-300 px-3 py-1 disabled:opacity-50"
-          >Prev</button>
-          <span className="text-gray-600">Page {page + 1} / {Math.max(totalPages, page + 1)}</span>
-          <button
-            type="button"
-            onClick={() => setPage(page + 1)}
-            disabled={page + 1 >= totalPages}
-            className="min-h-9 rounded border border-gray-300 px-3 py-1 disabled:opacity-50"
-          >Next</button>
-        </nav>
-      )}
+      <Pagination page={page} pages={totalPages} onPage={setPage} loading={loading} />
 
       {adding && (
         <AddTransactionModal
