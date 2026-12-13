@@ -67,6 +67,59 @@ type sourceLedgerKey struct {
 	plaidID   string
 }
 
+type bankProviderKey struct{ account, id string }
+type bankUndos map[bankProviderKey]sourceLedgerKey
+
+// Recover the original ledger ID for each withdrawn bank entry and any
+// replacement IDs linked to it by earlier syncs. Never infer a match by amount.
+func loadBankUndos(tx *gorm.DB, item *model.PlaidItem) (bankUndos, error) {
+	var rows []struct {
+		AccountID          int64
+		PlaidAccountID     string
+		PlaidTransactionID string
+		ProviderID         string
+	}
+	err := tx.Raw(`SELECT DISTINCT t.account_id, a.plaid_account_id, t.plaid_transaction_id, s.provider_id
+		FROM transactions t JOIN accounts a ON a.id = t.account_id AND a.user_id = t.user_id
+		LEFT JOIN plaid_source_rows s ON s.transaction_id = t.id AND s.user_id = t.user_id
+			AND s.account_id = t.account_id AND s.product = 'bank' AND s.plaid_item_id = ?
+		WHERE t.user_id = ? AND t.source = 'plaid' AND t.deleted_at IS NOT NULL AND t.deleted_by = ?
+			AND t.plaid_transaction_id IS NOT NULL AND a.deleted_at IS NULL AND a.plaid_account_id IS NOT NULL
+			AND (a.plaid_item_id = ? OR a.plaid_item_id IS NULL)`, item.ID, item.UserID, model.DeletedByImportUndo, item.PlaidItemID).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	undone := make(bankUndos, len(rows))
+	for _, r := range rows {
+		original := sourceLedgerKey{r.AccountID, r.PlaidTransactionID}
+		undone[bankProviderKey{r.PlaidAccountID, r.PlaidTransactionID}] = original
+		if r.ProviderID != "" {
+			undone[bankProviderKey{r.PlaidAccountID, r.ProviderID}] = original
+		}
+	}
+	return undone, nil
+}
+
+func (u bankUndos) ignore(pt PlaidTransaction) bool {
+	if pt.PlaidTransactionID == "" {
+		return false
+	}
+	key := bankProviderKey{pt.PlaidAccountID, pt.PlaidTransactionID}
+	original, ok := u[key]
+	if !ok && pt.PendingTransactionID != "" {
+		original, ok = u[bankProviderKey{pt.PlaidAccountID, pt.PendingTransactionID}]
+	}
+	if !ok {
+		return false
+	}
+	// Remember the replacement for the rest of this drain and persist its link
+	// in the existing source archive. Later revisions may omit the pending ID.
+	u[key] = original
+	pt.source.bind(original.accountID, original.plaidID)
+	pt.source.outcome("ignored", "linked_ledger_entry_deleted")
+	return true
+}
+
 func appendBankSources(sources []*sourceCapture, page SyncTransactionsPage) []*sourceCapture {
 	for _, rows := range [][]PlaidTransaction{page.Added, page.Modified} {
 		for _, row := range rows {

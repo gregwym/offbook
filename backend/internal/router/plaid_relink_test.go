@@ -261,10 +261,24 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				switch variant {
 				case replayAdded:
 					rows = append(rows, entry)
-				case replayPending:
+				case replaySamePage:
 					entry["transaction_id"] = "posted-replay"
 					entry["pending_transaction_id"] = "independent-source"
 					rows = append(rows, entry)
+					update := transaction("-checking", "-replayed", "Fixture Older Purchase", 240, 31)
+					update["transaction_id"] = "posted-replay"
+					modified = append(modified, update)
+				case replayPending, replayPendingModified, replayPostedOnly:
+					entry["transaction_id"] = "posted-replay"
+					if variant != replayPostedOnly {
+						entry["pending_transaction_id"] = "independent-source"
+					}
+					if variant == replayPending {
+						rows = append(rows, entry)
+					} else {
+						entry["amount"] = json.Number("31")
+						modified = append(modified, entry)
+					}
 				case replayModified:
 					modified = append(modified, entry)
 				}
@@ -903,7 +917,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 								res := httptest.NewRecorder()
 								api.ServeHTTP(res, req)
 								if res.Code != want || (variant == 0 && !strings.Contains(res.Body.String(), "PLAID_SYNC_ERROR_REPLAY")) {
-									t.Fatalf("resend HTTP %d want %d", res.Code, want)
+									t.Errorf("resend HTTP %d want %d", res.Code, want)
 								}
 							})
 						}

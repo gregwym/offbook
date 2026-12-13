@@ -33,6 +33,9 @@ const (
 	replayAdded int32 = iota + 1
 	replayModified
 	replayPending
+	replayPendingModified
+	replayPostedOnly
+	replaySamePage
 )
 
 // Keep the relink fixture intact for its ordinary web recovery assertions.
@@ -241,19 +244,59 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 		if activeItem != 0 {
 			var external string
 			must(tx.Model(&model.Account{}).Where("id=?", account).Pluck("plaid_account_id", &external).Error)
-			payload, err := json.Marshal(args{"PlaidTransactionID": "independent-source", "PlaidAccountID": external, "Date": day, "Amount": "30.000000000000000001"})
-			must(err)
-			failed := model.PlaidSyncError{UserID: uid, PlaidItemID: activeItem, RawPayload: payload, ErrorCode: model.PlaidSyncErrorCodeValidation, ErrorMessage: "fixture"}
-			must(tx.Create(&failed).Error)
-			for _, variant := range []int32{replayAdded, replayModified, replayPending, 0} {
+			retry := func(id, prior string) int64 {
+				payload, err := json.Marshal(args{"PlaidTransactionID": id, "PendingTransactionID": prior, "PlaidAccountID": external, "Date": day, "Amount": "31"})
+				must(err)
+				failed := model.PlaidSyncError{UserID: uid, PlaidItemID: activeItem, RawPayload: payload, ErrorCode: model.PlaidSyncErrorCodeValidation, ErrorMessage: "fixture"}
+				must(tx.Create(&failed).Error)
+				return failed.ID
+			}
+			direct := retry("independent-source", "")
+			replacement := retry("posted-replay", "independent-source")
+			unlinked := retry("posted-replay", "")
+			for _, tc := range []struct {
+				name     string
+				events   []int32
+				failedID int64
+			}{
+				{"added", []int32{replayAdded}, 0},
+				{"modified", []int32{replayModified}, 0},
+				{"replacement", []int32{replayPending}, 0},
+				{"modified replacement", []int32{replayPending, replayPendingModified}, 0},
+				{"replacement and modification in one sync", []int32{replaySamePage}, 0},
+				{"later update omits pending ID", []int32{replayPending, replayPostedOnly}, 0},
+				{"modified without preceding addition", []int32{replayPendingModified}, 0},
+				{"retry", nil, direct},
+				{"retry replacement", nil, replacement},
+				{"later retry omits pending ID", []int32{replayPending}, unlinked},
+			} {
 				must(tx.SavePoint("resend").Error)
-				resend(tx, variant, failed.ID)
+				for _, variant := range tc.events {
+					resend(tx, variant, 0)
+				}
+				if tc.failedID != 0 {
+					resend(tx, 0, tc.failedID)
+					var failed model.PlaidSyncError
+					must(tx.First(&failed, tc.failedID).Error)
+					if failed.ResolvedAt != nil {
+						t.Errorf("%s marked resolved", tc.name)
+					}
+				}
 				var count int64
 				must(tx.Model(&model.Transaction{}).Where("user_id=? AND plaid_transaction_id IN ('independent-source','posted-replay')", uid).Count(&count).Error)
-				if count != 0 {
-					t.Errorf("resend variant %d reposted an undone entry", variant)
+				after, err := repository.NewTransactionRepository(tx).FoldQuantity(ctx, uid, account, row.AssetID)
+				must(err)
+				if count != 0 || !after.Equal(qty) {
+					t.Errorf("%s reposted an undone entry: live %d, quantity %s to %s", tc.name, count, qty, after)
 				}
 				must(tx.RollbackTo("resend").Error)
+			}
+			// The same amount and new ID alone do not establish a replacement.
+			resend(tx, replayPostedOnly, 0)
+			independent, err := repository.NewTransactionRepository(tx).FoldQuantity(ctx, uid, account, row.AssetID)
+			must(err)
+			if independent.String() != "4064" {
+				t.Fatalf("unrelated update was blocked: %s", independent)
 			}
 		}
 		must(tx.RollbackTo("cycle").Error)

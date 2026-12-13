@@ -252,6 +252,14 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 		}
 
+		undone, err := loadBankUndos(tx, item)
+		if err != nil {
+			return err
+		}
+		if undone.ignore(pt) {
+			return ErrSyncErrorReplay
+		}
+
 		// Resurrect-aware insert path, mirroring SyncTransactions.
 		soft, err := txRepo.FindSoftDeletedByPlaidTransactionIDs(ctx, userID, []string{pt.PlaidTransactionID})
 		if err != nil {
@@ -259,7 +267,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		}
 		wroteLedger := true
 		if len(soft) > 0 {
-			if wasImportUndo(soft[0]) {
+			if soft[0].AccountID != ref.ID {
 				return ErrSyncErrorReplay
 			}
 			merged, err := MergePlaidUpdate(soft[0], pt, ref.ID, ref.AssetID, s.catMapper, userRules)
