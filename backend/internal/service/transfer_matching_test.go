@@ -12,6 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // newTransferFixture seeds a user with two same-currency accounts and
@@ -175,5 +176,86 @@ func TestTransferMatchingService_ProposeMatches_TenantIsolation(t *testing.T) {
 	}
 	if candidates[0].A.UserID != userID || candidates[0].B.UserID != userID {
 		t.Fatalf("candidate pair references a different user: %+v", candidates[0])
+	}
+}
+
+// Pause a confirmation at the repository boundary so a competing write
+// commits first, without timing assumptions.
+type competingPair struct {
+	repository.TransactionRepository
+	beforeLink func()
+}
+
+func (r competingPair) LinkTransferPair(ctx context.Context, uid, a, b int64) (*model.Transaction, *model.Transaction, error) {
+	r.beforeLink()
+	return r.TransactionRepository.LinkTransferPair(ctx, uid, a, b)
+}
+
+func TestTransferMatchingService_CompetingPair(t *testing.T) {
+	first, u, from, to, db := newTransferFixture(t)
+	a := seedTransferTxn(t, db, u, from, "", "-1")
+	b := seedTransferTxn(t, db, u, to, "", "1")
+	c := seedTransferTxn(t, db, u, to, "", "1")
+	ctx := t.Context()
+	repo := repository.NewTransactionRepository(db)
+	second := service.NewTransferMatchingService(competingPair{repo, func() {
+		left, right, err := first.Confirm(ctx, u, b.ID, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if left.ID != b.ID || right.ID != a.ID {
+			t.Fatal("confirmed pair returned in a different order")
+		}
+	}})
+	_, _, err := second.Confirm(ctx, u, a.ID, c.ID)
+	if !errors.Is(err, service.ErrTransferAlreadyLinked) {
+		t.Errorf("second confirmation: got %v, want already linked", err)
+	}
+	for id, want := range map[int64]int64{a.ID: b.ID, b.ID: a.ID, c.ID: 0} {
+		row, e := repo.GetByID(ctx, u, id)
+		if e != nil {
+			t.Fatal(e)
+		}
+		var got int64
+		if row.TransferPairID != nil {
+			got = *row.TransferPairID
+		}
+		if got != want || row.IsTransfer != (want != 0) {
+			t.Errorf("row %d points to %d, want %d", id, got, want)
+		}
+	}
+}
+
+func TestTransferMatchingService_Confirm_RechecksUnits(t *testing.T) {
+	for _, tc := range []struct {
+		name, column string
+	}{{"edited amount", "amount"}, {"different currency", "asset_id"}} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, u, from, to, db := newTransferFixture(t)
+			a := seedTransferTxn(t, db, u, from, "", "-1")
+			b := seedTransferTxn(t, db, u, to, "", "1")
+			repo := repository.NewTransactionRepository(db)
+			svc := service.NewTransferMatchingService(competingPair{repo, func() {
+				var value any = "1.000000000000000001"
+				if tc.column == "asset_id" {
+					value = testutil.LookupAssetID(t, db, "EUR", "fiat")
+				}
+				if err := db.Model(b).Update(tc.column, value).Error; err != nil {
+					t.Fatal(err)
+				}
+			}})
+			if _, _, err := svc.Confirm(t.Context(), u, a.ID, b.ID); !errors.Is(err, service.ErrTransferAmountMismatch) {
+				t.Errorf("stale pair: got %v, want amount mismatch", err)
+			}
+			for _, id := range []int64{a.ID, b.ID} {
+				row, err := repo.GetByID(t.Context(), u, id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if row.IsTransfer || row.TransferPairID != nil {
+					t.Errorf("row %d was linked", id)
+				}
+			}
+		})
 	}
 }

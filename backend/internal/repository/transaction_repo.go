@@ -271,13 +271,8 @@ type TransactionRepository interface {
 	// inference and is deferred (see issue #371 "Out of Scope"). Pure read;
 	// nothing is persisted or linked.
 	ListTransferCandidates(ctx context.Context, userID int64, windowDays int) ([]TransferCandidate, error)
-	// LinkTransferPair sets is_transfer=true and a symmetric transfer_pair_id
-	// (A→B.ID, B→A.ID — same scheme as CreateTradePair) on two existing live
-	// transactions scoped to userID. The repo only enforces user ownership and
-	// row existence; the caller (TransferMatchingService) enforces the
-	// accounting rules (different accounts, kind=flow, opposite amounts, not
-	// already paired). Wrapped in one DB transaction — see database.md on
-	// multi-row writes.
+	// LinkTransferPair locks both live rows owned by userID, validates them
+	// and saves both links in one transaction. Results follow request order.
 	LinkTransferPair(ctx context.Context, userID, idA, idB int64) (*model.Transaction, *model.Transaction, error)
 	// UnlinkTransferPair clears is_transfer+transfer_pair_id on transactionID
 	// and its linked partner (if the partner is still live), scoped to userID.

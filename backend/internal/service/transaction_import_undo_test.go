@@ -179,23 +179,10 @@ func TestUndoImport_RevertsStatementPositions(t *testing.T) {
 func TestUndoImport_UnlinksTransferPartner(t *testing.T) {
 	svc, userID, accountID, g := newImportSvc(t)
 	ctx := context.Background()
+	t.Cleanup(func() { g.Where("account_id = ?", accountID).Delete(&model.IngestionJob{}) })
 	t.Cleanup(func() { g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}) })
 
-	var acct model.Account
-	if err := g.First(&acct, accountID).Error; err != nil {
-		t.Fatal(err)
-	}
-	mkPartner := func(desc string) *model.Transaction {
-		p := &model.Transaction{
-			UserID: userID, AccountID: accountID, AssetID: acct.PrimaryQuoteAssetID, Kind: model.KindFlow,
-			Amount: decimal.NewFromInt(100), Description: &desc,
-			TransactionDate: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), Source: "manual",
-		}
-		if err := g.Create(p).Error; err != nil {
-			t.Fatal(err)
-		}
-		return p
-	}
+	other := seedAccount(t, g, userID)
 	assertFree := func(label string, id int64) {
 		var p model.Transaction
 		if err := g.First(&p, id).Error; err != nil {
@@ -214,7 +201,7 @@ func TestUndoImport_UnlinksTransferPartner(t *testing.T) {
 	if err := g.Where("import_job_id = ? AND amount = ?", *res.JobID, decimal.NewFromInt(-100)).First(&rent).Error; err != nil {
 		t.Fatal(err)
 	}
-	partner := mkPartner("partner-undo")
+	partner := seedTransferTxn(t, g, userID, other, "", "100")
 	txRepo := repository.NewTransactionRepository(g)
 	if _, _, err := txRepo.LinkTransferPair(ctx, userID, rent.ID, partner.ID); err != nil {
 		t.Fatalf("link: %v", err)
@@ -225,7 +212,8 @@ func TestUndoImport_UnlinksTransferPartner(t *testing.T) {
 	assertFree("import undo", partner.ID)
 
 	// Single delete of one leg releases the other.
-	a, b := mkPartner("leg-a"), mkPartner("leg-b")
+	a := seedTransferTxn(t, g, userID, accountID, "", "-100")
+	b := seedTransferTxn(t, g, userID, other, "", "100")
 	if _, _, err := txRepo.LinkTransferPair(ctx, userID, a.ID, b.ID); err != nil {
 		t.Fatalf("link: %v", err)
 	}
