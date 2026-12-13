@@ -25,6 +25,7 @@ export type ReconciliationCheckpoint = {
 
 export type ReconciliationReport = {
   account_id: number
+  statement_status?: 'unverified'
   related?: Record<number, RelatedEntry[]>
   checkpoints: ReconciliationCheckpoint[]
   needs_attention: boolean

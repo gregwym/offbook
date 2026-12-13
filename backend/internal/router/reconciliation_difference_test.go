@@ -90,4 +90,31 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 	if r.NeedsAttention || !r.Checkpoints[0].Difference.IsZero() || !r.Checkpoints[0].Acknowledged || r.Checkpoints[0].Kind != model.KindAdjustment {
 		t.Fatalf("confirmed: %+v", r)
 	}
+
+	// A preview made before a card was linked cannot be posted afterwards.
+	call("POST", path+"/balance", `{"balance":"1215"}`, 200)
+	cp := report().Checkpoints[0]
+	next, err := json.Marshal(service.DifferencePreview{AssetID: cp.AssetID, ObservationID: cp.ObservationID, Current: &cp.Current, Difference: &cp.Difference})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.Account{}).Where("id = ?", acct.Data.ID).Updates(map[string]any{
+		"account_type": "credit_card", "plaid_item_id": "fixture-linked", "plaid_account_id": "fixture-card",
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	r = report()
+	if r.NeedsAttention || len(r.Checkpoints) == 0 || r.Checkpoints[0].Latest || r.Checkpoints[0].CanConfirm || r.Checkpoints[0].Difference.String() != "5" {
+		t.Fatalf("live card should be history only: %+v", r)
+	}
+	for _, endpoint := range []string{path, path + "/reconciliation", "/accounts"} {
+		body := call("GET", endpoint, "", 200).Body.String()
+		if !strings.Contains(body, `"statement_status":"unverified"`) || strings.Contains(body, `"needs_attention":true`) {
+			t.Fatalf("%s: %s", endpoint, body)
+		}
+	}
+	call("POST", target, string(next), 409)
+	if len(report().Checkpoints) != len(r.Checkpoints) {
+		t.Fatal("rejected adjustment changed card history")
+	}
 }

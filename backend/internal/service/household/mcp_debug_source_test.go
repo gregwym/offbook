@@ -194,7 +194,7 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 	read("investment_transactions", portfolio.ID, map[string]any{"from": "2026-12-01", "to": "2026-12-01"}, false, `"type":"sell"`, `"fees":"0"`, `"quantity":null`, `"amount":"-9.1250000000000001"`)
 	read("investment_transactions", portfolio.ID, map[string]any{"transaction_id": "sample-investment"}, false, `"investment_transaction_id":"sample-investment"`, `"offbook_transaction_ids":[]`)
 	currentItem.Store(bankItem.PlaidItemID)
-	read("bank_transactions", bank.ID, map[string]any{"transaction_id": bankID}, false, `"amount":"-7.1250000000000001"`,
+	read("bank_transactions", bank.ID, map[string]any{"transaction_id": bankID}, false, `"amount":"-7.1250000000000001"`, `"liabilities_billed":false`, `"liabilities_consented":null`,
 		fmt.Sprintf(`"offbook_transaction_ids":[%d]`, txn.ID), `"plaid_last_successful_update":"2026-12-01T05:06:07Z"`)
 	currentItem.Store("unbilled-card-item")
 	read("bank_transactions", unbilled.ID, map[string]any{"from": "2026-12-01", "to": "2026-12-01"}, true)

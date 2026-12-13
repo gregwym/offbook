@@ -52,10 +52,11 @@ type ReconciliationCheckpoint struct {
 // observation history, fold-vs-reported at each checkpoint, and whether the
 // account has any unacknowledged unexplained delta.
 type ReconciliationReport struct {
-	AccountID      int64                      `json:"account_id"`
-	Related        map[int64][]RelatedEntry   `json:"related,omitempty"`
-	Checkpoints    []ReconciliationCheckpoint `json:"checkpoints"`
-	NeedsAttention bool                       `json:"needs_attention"`
+	StatementStatus string                     `json:"statement_status,omitempty"`
+	AccountID       int64                      `json:"account_id"`
+	Related         map[int64][]RelatedEntry   `json:"related,omitempty"`
+	Checkpoints     []ReconciliationCheckpoint `json:"checkpoints"`
+	NeedsAttention  bool                       `json:"needs_attention"`
 }
 
 // ReconciliationService builds the read-only reconciliation view and handles
@@ -83,10 +84,20 @@ func NewReconciliationService(
 	}
 }
 
+// A linked card needs a verified statement cutoff. A live report, even
+// one equal to the ledger, cannot establish that a cycle reconciled.
+func statementStatus(a *model.Account) string {
+	if a.AccountType == "credit_card" && (a.PlaidItemID != nil || a.PlaidAccountID != nil) {
+		return "unverified"
+	}
+	return ""
+}
+
 // Report builds the reconciliation view for one account, newest checkpoint
 // first (mirrors the observation repo's existing "newest first" convention).
 func (s *ReconciliationService) Report(ctx context.Context, userID, accountID int64) (*ReconciliationReport, error) {
-	if _, err := s.acctRepo.GetByID(ctx, userID, accountID); err != nil {
+	account, err := s.acctRepo.GetByID(ctx, userID, accountID)
+	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrAccountNotFound
 		}
@@ -124,6 +135,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	related := make(map[int64][]RelatedEntry)
 	comparisons := make(map[int64]*ledgerComparison)
 	checkpoints := make([]ReconciliationCheckpoint, 0, len(observations))
+	status := statementStatus(account)
 	anyFlagged := false
 	for _, o := range observations {
 		tx := byObservation[o.ID]
@@ -169,7 +181,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		cp.AsOf = cp.AsOf.UTC()
 		cp.Ledger = comparison.through(cp.AsOf)
 		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
-		cp.Latest = !seen
+		cp.Latest = !seen && status == ""
 		if tx == nil {
 			cp.PriorFold = cp.Ledger
 			cp.Delta = cp.Difference
@@ -191,7 +203,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			related[id] = comparison.related()
 		}
 	}
-	return &ReconciliationReport{Related: related,
+	return &ReconciliationReport{Related: related, StatementStatus: status,
 		AccountID:      accountID,
 		Checkpoints:    checkpoints,
 		NeedsAttention: anyFlagged,

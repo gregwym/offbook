@@ -28,13 +28,19 @@ type DebugSourceQuery struct {
 	TransactionID string
 }
 
+type cardAccess struct {
+	Billed    bool  `json:"liabilities_billed"`
+	Consented *bool `json:"liabilities_consented"`
+}
+
 type DebugSourceResult struct {
-	AccountID       int64      `json:"offbook_account_id"`
-	Endpoint        string     `json:"endpoint"`
-	LastPlaidUpdate *time.Time `json:"plaid_last_successful_update"`
-	Data            any        `json:"records"`
-	Total           *int64     `json:"plaid_total,omitempty"`
-	NextOffset      *int32     `json:"next_offset,omitempty"`
+	CardAccess      *cardAccess `json:"card_access,omitempty"`
+	AccountID       int64       `json:"offbook_account_id"`
+	Endpoint        string      `json:"endpoint"`
+	LastPlaidUpdate *time.Time  `json:"plaid_last_successful_update"`
+	Data            any         `json:"records"`
+	Total           *int64      `json:"plaid_total,omitempty"`
+	NextOffset      *int32      `json:"next_offset,omitempty"`
 }
 
 type debugBankTransaction struct {
@@ -153,6 +159,13 @@ func (s *Service) ReadDebugSource(ctx context.Context, userID int64, in DebugSou
 		return out, ErrDebugSourceProduct
 	}
 	out.AccountID = account.ID
+	if account.AccountType == "credit_card" {
+		out.CardAccess = &cardAccess{Billed: slices.Contains(provider.Item.Billed, "liabilities")}
+		if provider.Item.Consented != nil {
+			consented := slices.Contains(provider.Item.Consented, "liabilities")
+			out.CardAccess.Consented = &consented
+		}
+	}
 	if provider.Status.Investments != nil {
 		out.LastPlaidUpdate = provider.Status.Investments.LastSuccessfulUpdate
 	}

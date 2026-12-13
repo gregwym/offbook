@@ -99,7 +99,10 @@ func (r *balanceObservationRepo) LatestDifferences(ctx context.Context, userID i
 	var differences []BalanceDifference
 	err := r.db.WithContext(ctx).Raw(`WITH latest AS (
  SELECT DISTINCT ON (account_id,asset_id) * FROM account_balance_observations
- WHERE user_id=? ORDER BY account_id,asset_id,as_of DESC,id DESC
+ WHERE user_id=? AND NOT EXISTS (
+  SELECT 1 FROM accounts a WHERE a.id=account_balance_observations.account_id
+  AND a.account_type='credit_card' AND (a.plaid_item_id IS NOT NULL OR a.plaid_account_id IS NOT NULL)
+ ) ORDER BY account_id,asset_id,as_of DESC,id DESC
  )
  SELECT o.account_id,o.asset_id,o.observed_quantity-COALESCE(SUM(t.amount),0) AS delta
  FROM latest o LEFT JOIN transactions t ON t.user_id=o.user_id AND t.account_id=o.account_id AND t.asset_id=o.asset_id
