@@ -199,8 +199,21 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	}
 	t.Run("unified", func(t *testing.T) {
 		cs := client(token)
+		// Expected destructive flag per grant. Only correction writes have receipts.
+		corrections := map[string]bool{
+			"apply_correction": false, "recover_bank_entries": false, "undo_correction": true,
+			"withdraw_adjustments": true, "revise_opening": true, "withdraw_opening": true,
+		}
+		actions := map[string]bool{"create_account": false, "update_account": true, "delete_account": true, "report_balance": false, "confirm_difference": false}
+		names := []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview"}
+		for name := range corrections {
+			names = append(names, name)
+		}
+		for name := range actions {
+			names = append(names, name)
+		}
 		for _, old := range []*mcp.ClientSession{debug, report} {
-			for _, name := range []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview", "apply_correction", "undo_correction", "withdraw_adjustments", "recover_bank_entries", "revise_opening", "withdraw_opening"} {
+			for _, name := range names {
 				if _, err := old.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 					t.Fatalf("old key could invoke %s", name)
 				}
@@ -210,14 +223,15 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows.Tools) != 37 {
+		if len(rows.Tools) != 31+len(corrections)+len(actions) {
 			t.Fatalf("unexpected tool count %d", len(rows.Tools))
 		}
 		for _, tool := range rows.Tools {
-			destructive := tool.Name == "undo_correction" || tool.Name == "withdraw_adjustments" || tool.Name == "revise_opening" || tool.Name == "withdraw_opening"
-			if destructive || tool.Name == "apply_correction" || tool.Name == "recover_bank_entries" {
+			destructive, receipt := corrections[tool.Name]
+			edit, action := actions[tool.Name]
+			if receipt || action {
 				a := tool.Annotations
-				if a == nil || a.ReadOnlyHint || !a.IdempotentHint || a.DestructiveHint == nil || *a.DestructiveHint != destructive {
+				if a == nil || a.ReadOnlyHint || a.IdempotentHint != receipt || a.DestructiveHint == nil || *a.DestructiveHint != (destructive || edit) {
 					t.Fatalf("incorrect write annotations %s", tool.Name)
 				}
 				continue

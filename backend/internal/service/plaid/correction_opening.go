@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"regexp"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -22,9 +21,6 @@ type StatementWindow struct {
 	OpeningAmount string `json:"opening_amount" jsonschema:"Signed decimal before activity on the first day. Zero requires withdraw_opening."`
 	ClosingAmount string `json:"closing_amount" jsonschema:"Signed decimal after all posted activity through the closing day."`
 }
-
-// Plain decimal strings matching the ledger's NUMERIC(30,18) precision.
-var statementAmount = regexp.MustCompile(`^-?[0-9]{1,12}(\.[0-9]{1,18})?$`)
 
 func (s *CorrectionReceipts) ReviseOpening(ctx context.Context, userID int64, order CorrectionOrder) (CorrectionReceipt, error) {
 	return s.applyOrder(ctx, userID, order, 0, "revise_opening")
@@ -49,15 +45,14 @@ func openingLine(tx *gorm.DB, userID int64, account *model.Account, row *model.T
 	// Dates define the first covered period. Never infer an opening from a later report.
 	from, e1 := time.Parse(time.DateOnly, w.From)
 	_, e2 := time.Parse(time.DateOnly, w.Through)
-	if e1 != nil || e2 != nil || from.Year() == 0 || w.Through < w.From ||
-		!statementAmount.MatchString(w.OpeningAmount) || !statementAmount.MatchString(w.ClosingAmount) {
+	if e1 != nil || e2 != nil || from.Year() == 0 || w.Through < w.From {
 		return CorrectionLine{}, ErrCorrectionSelection
 	}
-	start, err := decimal.NewFromString(w.OpeningAmount)
+	start, err := model.ParseLedgerAmount(w.OpeningAmount)
 	if err != nil || (line.Action != "restore_opening" && start.IsZero() != (line.Action == "withdraw_opening")) {
 		return CorrectionLine{}, ErrCorrectionSelection
 	}
-	closeBalance, err := decimal.NewFromString(w.ClosingAmount)
+	closeBalance, err := model.ParseLedgerAmount(w.ClosingAmount)
 	if err != nil {
 		return CorrectionLine{}, ErrCorrectionSelection
 	}

@@ -49,3 +49,5 @@ No schema change, new institution request, assistant write permission or cleanup
 [ADR-0025, selected bank originals](0025-unified-mcp.md#selected-bank-originals) extends the write exception to separately approved posting and reversal of selected bank originals. Automatic recovery keeps its date limit.
 
 [ADR-0025, correcting an existing bank opening](0025-unified-mcp.md#correcting-an-existing-bank-opening) allows explicit owner-approved revision or withdrawal of a bank opening. Automatic sync still leaves established openings alone.
+
+[ADR-0025, account actions](0025-unified-mcp.md#account-actions) extends the assistant write exception to manual reporting and explicit confirmation of a current difference. Each has its own grant. The service still checks the latest report and ledger under lock.

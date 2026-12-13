@@ -19,6 +19,7 @@ type debugAccountInput struct {
 }
 
 func registerDebugAccounts(t *mcpserver.DebugTools, accounts *service.AccountService) {
+	registerAccountActions(t, accounts)
 	mcpserver.AddDebugTool(t, "offbook_accounts",
 		"List your Offbook accounts, or read one account with current balances, positions where available, and balance and sync provenance.",
 		func(ctx context.Context, userID int64, in debugAccountInput) (mcpserver.DebugResult, error) {

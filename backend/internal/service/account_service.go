@@ -129,22 +129,14 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 	}
 	currency := strings.ToUpper(strings.TrimSpace(in.Currency))
 
-	// Resolve the fiat asset for the account's currency; create on first
-	// encounter so users with exotic currencies aren't blocked.
-	asset, err := s.assetRepo.EnsureBySymbolKind(ctx, currency, model.AssetKindFiat, currency)
-	if err != nil {
-		return nil, fmt.Errorf("resolve currency asset: %w", err)
-	}
-
 	a := &model.Account{
-		UserID:              userID,
-		Name:                strings.TrimSpace(in.Name),
-		InstitutionSlug:     strings.TrimSpace(in.InstitutionSlug),
-		AccountType:         strings.TrimSpace(in.AccountType),
-		Currency:            currency,
-		PrimaryQuoteAssetID: asset.ID,
-		LastFour:            in.LastFour,
-		IsActive:            true,
+		UserID:          userID,
+		Name:            strings.TrimSpace(in.Name),
+		InstitutionSlug: strings.TrimSpace(in.InstitutionSlug),
+		AccountType:     strings.TrimSpace(in.AccountType),
+		Currency:        currency,
+		LastFour:        in.LastFour,
+		IsActive:        true,
 	}
 	if in.IsActive != nil {
 		a.IsActive = *in.IsActive
@@ -152,6 +144,14 @@ func (s *AccountService) Create(ctx context.Context, userID int64, in CreateAcco
 	if err := validate(a); err != nil {
 		return nil, err
 	}
+
+	// Resolve the fiat asset for the account's currency; create on first
+	// encounter so users with exotic currencies aren't blocked.
+	asset, err := s.assetRepo.EnsureBySymbolKind(ctx, currency, model.AssetKindFiat, currency)
+	if err != nil {
+		return nil, fmt.Errorf("resolve currency asset: %w", err)
+	}
+	a.PrimaryQuoteAssetID = asset.ID
 
 	// Create the account row and (when there's an opening balance) seed an
 	// initial cash-position in the same DB transaction so a mid-flight
@@ -266,16 +266,9 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 	if in.AccountType != nil {
 		a.AccountType = strings.TrimSpace(*in.AccountType)
 	}
+	previousCurrency := a.Currency
 	if in.Currency != nil {
-		newCurrency := strings.ToUpper(strings.TrimSpace(*in.Currency))
-		if newCurrency != a.Currency {
-			asset, err := s.assetRepo.EnsureBySymbolKind(ctx, newCurrency, model.AssetKindFiat, newCurrency)
-			if err != nil {
-				return nil, fmt.Errorf("resolve currency asset: %w", err)
-			}
-			a.Currency = newCurrency
-			a.PrimaryQuoteAssetID = asset.ID
-		}
+		a.Currency = strings.ToUpper(strings.TrimSpace(*in.Currency))
 	}
 	if in.LastFour != nil {
 		// Pointer to empty string means "clear it"; pass null pointer to leave alone.
@@ -292,6 +285,13 @@ func (s *AccountService) Update(ctx context.Context, userID, id int64, in Update
 
 	if err := validate(a); err != nil {
 		return nil, err
+	}
+	if a.Currency != previousCurrency {
+		asset, err := s.assetRepo.EnsureBySymbolKind(ctx, a.Currency, model.AssetKindFiat, a.Currency)
+		if err != nil {
+			return nil, fmt.Errorf("resolve currency asset: %w", err)
+		}
+		a.PrimaryQuoteAssetID = asset.ID
 	}
 	if err := s.repo.Update(ctx, a); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -605,6 +605,11 @@ func validate(a *model.Account) error {
 	}
 	if len(a.Currency) != 3 {
 		return ErrInvalidCurrency
+	}
+	for _, r := range a.Currency {
+		if r < 'A' || r > 'Z' {
+			return ErrInvalidCurrency
+		}
 	}
 	if a.LastFour != nil {
 		v := *a.LastFour
