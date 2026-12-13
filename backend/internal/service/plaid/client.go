@@ -126,6 +126,8 @@ type PlaidInvestmentTransaction struct {
 // table. TickerSymbol is preferred; we fall back to ISIN/CUSIP/name
 // when blank.
 type PlaidSecurity struct {
+	ISIN             string
+	CUSIP            string
 	PlaidSecurityID  string
 	TickerSymbol     string
 	Name             string
@@ -146,6 +148,8 @@ type PlaidHolding struct {
 	IsoCurrencyCode  string
 	MissingQuantity  bool
 	MissingValue     bool
+	MissingCost      bool
+	details          string // In-memory SDK fields (e.g. tax lots) distinguish otherwise identical rows.
 }
 
 // SyncTransactionsPage is one page of /transactions/sync output. The cursor
@@ -745,6 +749,8 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 		Holdings []struct {
 			Quantity *decimal.Decimal `json:"quantity"`
 			Value    *decimal.Decimal `json:"institution_value"`
+			Price    decimal.Decimal  `json:"institution_price"`
+			Cost     *decimal.Decimal `json:"cost_basis"`
 		} `json:"holdings"`
 	}
 	err = json.NewDecoder(httpResponse.Body).Decode(&amounts)
@@ -758,18 +764,24 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	}
 	for i, h := range holdings {
 		costBasis := decimal.Zero
-		if cb, ok := h.GetCostBasisOk(); ok && cb != nil {
-			costBasis = decimal.NewFromFloat(*cb)
+		if cb := amounts.Holdings[i].Cost; cb != nil {
+			costBasis = *cb
 		}
 		currency := ""
 		if iso, ok := h.GetIsoCurrencyCodeOk(); ok && iso != nil && *iso != "" {
 			currency = *iso
 		}
+		details, err := json.Marshal(h)
+		if err != nil {
+			return HoldingsResult{}, err
+		}
 		known := amounts.Holdings[i]
 		holding := PlaidHolding{
 			PlaidAccountID:   h.GetAccountId(),
 			PlaidSecurityID:  h.GetSecurityId(),
-			InstitutionPrice: decimal.NewFromFloat(h.GetInstitutionPrice()),
+			InstitutionPrice: known.Price,
+			MissingCost:      known.Cost == nil,
+			details:          string(details),
 			CostBasis:        costBasis,
 			IsoCurrencyCode:  currency,
 			MissingQuantity:  known.Quantity == nil,
@@ -836,6 +848,7 @@ func convertPlaidInvestmentTransaction(it plaid.InvestmentTransaction) PlaidInve
 func convertPlaidSecurity(s plaid.Security) PlaidSecurity {
 	out := PlaidSecurity{
 		PlaidSecurityID: s.GetSecurityId(),
+		ISIN:            s.GetIsin(), CUSIP: s.GetCusip(),
 	}
 	if v, ok := s.GetTickerSymbolOk(); ok && v != nil {
 		out.TickerSymbol = *v

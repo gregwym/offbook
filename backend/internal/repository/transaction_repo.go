@@ -908,6 +908,8 @@ func (r *transactionRepo) FoldByUserAsOf(ctx context.Context, userID int64, asOf
 		Unconfirmed bool
 	}
 	var rows []row
+	args := []any{model.KindOpeningBalance, asOf, userID, asOf}
+	sqlPositions := trendPositions(asOf, "user_id = ?", userID, &args)
 	if err := r.db.WithContext(ctx).Raw(`
 		WITH balances AS (
 			SELECT user_id, account_id, asset_id,
@@ -918,13 +920,13 @@ func (r *transactionRepo) FoldByUserAsOf(ctx context.Context, userID int64, asOf
 			HAVING MIN(transaction_date) <= ?
 		)
 		SELECT p.asset_id, SUM(p.quantity)::text AS qty,
-		       BOOL_OR(`+positionBalanceUnconfirmedSQL+`) IS TRUE AS unconfirmed
-		FROM balances p
+		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS unconfirmed
+		FROM (`+sqlPositions+`) p
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
 		GROUP BY p.asset_id
 		HAVING SUM(p.quantity) <> 0
 		ORDER BY p.asset_id
-	`, model.KindOpeningBalance, asOf, userID, asOf).Scan(&rows).Error; err != nil {
+	`, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]model.Position, 0, len(rows))

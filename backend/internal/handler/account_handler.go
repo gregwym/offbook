@@ -30,6 +30,7 @@ func (h *AccountHandler) Register(g *gin.RouterGroup) {
 	g.PATCH("/accounts/:id", h.Update)
 	g.DELETE("/accounts/:id", h.Delete)
 	g.POST("/accounts/:id/balance", h.UpdateBalance)
+	g.PUT("/accounts/:id/holding-choice", h.ChooseHolding)
 	g.POST("/accounts/:id/reconciliation/adjustment", h.ConfirmDifference)
 }
 
@@ -76,7 +77,7 @@ func (h *AccountHandler) Get(c *gin.Context) {
 	if !ok {
 		return
 	}
-	a, err := h.svc.GetResponse(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
+	a, err := h.svc.OwnerDetail(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -233,6 +234,28 @@ func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 	}
+}
+
+func (h *AccountHandler) ChooseHolding(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	var req service.HoldingChoice
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "Review the current holding first.", "code": "INVALID_REQUEST"})
+		return
+	}
+	err := h.svc.ChooseHolding(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req)
+	if errors.Is(err, service.ErrDifferenceChanged) {
+		c.JSON(http.StatusConflict, gin.H{"error": "Holding changed. Refresh before saving.", "code": "HOLDING_CHANGED"})
+		return
+	}
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.Status(http.StatusNoContent)
 }
 
 func parseID(c *gin.Context) (int64, bool) {

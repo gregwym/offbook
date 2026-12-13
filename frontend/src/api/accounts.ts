@@ -2,6 +2,7 @@ import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
   Account,
   AccountPII,
+  HoldingSource,
   CreateAccountInput,
   UpdateAccountInput,
   UpdateBalanceInput,
@@ -63,4 +64,10 @@ export async function getAccountPII(id: number): Promise<AccountPII> {
 export async function updateAccountPII(id: number, fields: AccountPII): Promise<AccountPII> {
   const res = await apiClient.put<ApiItem<AccountPII>>(`/accounts/${id}/pii`, fields)
   return res.data.data
+}
+
+export async function chooseHolding(accountId: number, source: HoldingSource, assetId: number) {
+  await apiClient.put(`/accounts/${accountId}/holding-choice`, {
+    id: source.id, as_of: source.as_of, previous: source.chosen_asset_id, asset_id: assetId,
+  })
 }

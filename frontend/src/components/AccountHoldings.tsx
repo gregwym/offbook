@@ -1,4 +1,6 @@
+import { Fragment } from 'react'
 import { Link } from 'react-router-dom'
+import { HoldingSources } from './HoldingSources'
 import { AccountBalance } from './AccountBalance'
 import { AmountDisplay } from './AmountDisplay'
 import { PartialBadge } from './PartialBadge'
@@ -7,8 +9,10 @@ import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import type { Account } from '../types/account'
 import { ASSET_KINDS, assetKindLabel } from '../types/asset'
 
-export function AccountHoldings({ account }: { account: Account }) {
+export function AccountHoldings({ account, refreshAccount }: { account: Account; refreshAccount: () => void }) {
   const positions = account.positions ?? []
+  const sources = account.holding_sources ?? []
+  const unmatched = sources.filter((source) => !positions.some((p) => p.asset_id === source.target_id))
 
   return (
     <section className="mt-4 rounded-lg border border-gray-200 bg-white" aria-labelledby="holdings-title">
@@ -56,36 +60,47 @@ export function AccountHoldings({ account }: { account: Account }) {
                   </th>
                 </tr>
                 {group.map((position) => (
-                  <tr key={position.asset_id} className="align-top">
-                    <th scope="row" className="break-words px-3 text-left font-medium text-gray-900 sm:px-4">
-                      <Link
-                        to={assetTransactionsHref(account.id, position.asset_id)}
-                        aria-label={`${position.symbol} ${position.display_name ?? ''} (${assetKindLabel(position.kind)}) transactions`}
-                        className="flex min-h-11 flex-col justify-center rounded-sm text-indigo-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600"
-                      >
-                        {position.symbol}
-                        {position.display_name && position.display_name !== position.symbol && (
-                          <span className="block text-xs font-normal text-gray-600 no-underline">{position.display_name}</span>
+                  <Fragment key={position.asset_id}>
+                    <tr className="align-top">
+                      <th scope="row" className="break-words px-3 text-left font-medium text-gray-900 sm:px-4">
+                        <Link
+                          to={assetTransactionsHref(account.id, position.asset_id)}
+                          aria-label={`${position.symbol} ${position.display_name ?? ''} (${assetKindLabel(position.kind)}) transactions`}
+                          className="flex min-h-11 flex-col justify-center rounded-sm text-indigo-700 underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-indigo-600"
+                        >
+                          {position.symbol}
+                          {position.display_name && position.display_name !== position.symbol && (
+                            <span className="block text-xs font-normal text-gray-600 no-underline">{position.display_name}</span>
+                          )}
+                        </Link>
+                        {position.balance_unconfirmed && (
+                          <span className="mb-2 block text-xs font-normal text-amber-800">
+                            Unverified · no opening or reported quantity
+                          </span>
                         )}
-                      </Link>
-                      {position.balance_unconfirmed && (
-                        <span className="mb-2 block text-xs font-normal text-amber-800">
-                          Unverified · no opening or reported quantity
-                        </span>
-                      )}
-                    </th>
-                    <td className="break-all px-1 py-2 text-right text-xs tabular-nums text-gray-700 sm:text-sm">{position.quantity}</td>
-                    <td className="px-3 py-2 text-right tabular-nums text-gray-900 sm:px-4">
-                      {position.value === null
-                        ? <span className="text-xs text-amber-700">Needs a price</span>
-                        : <AmountDisplay amount={position.value} currency={account.currency} className="!whitespace-normal" />}
-                    </td>
-                  </tr>
+                      </th>
+                      <td className="break-all px-1 py-2 text-right text-xs tabular-nums text-gray-700 sm:text-sm">{position.quantity}</td>
+                      <td className="px-3 py-2 text-right tabular-nums text-gray-900 sm:px-4">
+                        {position.value === null
+                          ? <span className="text-xs text-amber-700">Needs a price</span>
+                          : <AmountDisplay amount={position.value} currency={account.currency} className="!whitespace-normal" />}
+                      </td>
+                    </tr>
+                    {sources.some((s) => s.target_id === position.asset_id) && (
+                      <tr><td colSpan={3}>
+                        <HoldingSources account={account} refreshAccount={refreshAccount} label={position.symbol}
+                          sources={sources.filter((s) => s.target_id === position.asset_id)} />
+                      </td></tr>
+                    )}
+                  </Fragment>
                 ))}
               </tbody>
             )
           })}
         </table>
+      )}
+      {unmatched.length > 0 && (
+        <HoldingSources account={account} refreshAccount={refreshAccount} sources={unmatched} label="Unconfirmed" />
       )}
     </section>
   )

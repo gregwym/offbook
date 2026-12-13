@@ -45,9 +45,10 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	plaidItemRepo := repository.NewPlaidItemRepository(gormDB)
 	assetRepo := repository.NewAssetRepository(gormDB)
 	positionRepo := repository.NewPositionRepository(gormDB)
+	currentPositions := repository.NewCurrentPositionRepository(gormDB)
 	priceRepo := repository.NewPriceRepository(gormDB)
 	balanceObservationRepo := repository.NewBalanceObservationRepository(gormDB)
-	valuationSvc := valuation.NewService(positionRepo, priceRepo, assetRepo, accountRepo)
+	valuationSvc := valuation.NewService(currentPositions, priceRepo, assetRepo, accountRepo)
 	transactionRepo := repository.NewTransactionRepository(gormDB)
 
 	// Reconciliation view + "needs attention" flag (#370): read-only over
@@ -56,7 +57,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	reconciliationSvc := service.NewReconciliationService(transactionRepo, balanceObservationRepo, accountRepo, cfg.ReconciliationFlagPercentThreshold)
 	reconciliationHandler := handler.NewReconciliationHandler(reconciliationSvc)
 
-	accountSvc := service.NewAccountService(gormDB, accountRepo, assetRepo, positionRepo).
+	accountSvc := service.NewAccountService(gormDB, accountRepo, assetRepo, currentPositions).
 		WithPlaidItemRepo(plaidItemRepo).
 		WithValuation(valuationSvc).
 		WithBalanceObservationRepo(balanceObservationRepo).

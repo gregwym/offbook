@@ -290,8 +290,8 @@ func (r *dashboardRepo) ListPositionsForAllocation(ctx context.Context, userID i
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT p.asset_id  AS asset_id,
 		       p.quantity, ass.kind, ass.symbol,
-		       `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed
-		FROM positions p
+		       `+currentUnconfirmedSQL+` AS balance_unconfirmed
+		FROM `+currentPositionsSQL+`
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
 		JOIN assets   ass ON ass.id = p.asset_id
 		WHERE p.deleted_at IS NULL AND p.user_id = ? AND p.quantity <> 0

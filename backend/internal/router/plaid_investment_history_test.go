@@ -276,12 +276,21 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			if strings.HasPrefix(phase, "exchange ") {
 				res["securities"] = append(res["securities"].([]any), exchangeSecurities...)
 				res["holdings"] = append(res["holdings"].([]any), exchangeHoldings...)
-				if phase == "exchange conflicting" {
+				if phase == "exchange conflicting" || phase == "exchange split" || phase == "exchange reversed" {
 					for _, i := range []int{0, 2, 6} {
 						split := maps.Clone(exchangeHoldings[i].(map[string]any))
 						split["quantity"], split["institution_value"] = i+2, 10*(i+2)
+						if phase == "exchange reversed" && i == 0 {
+							split["quantity"], split["institution_value"] = 5, 50
+						}
+						if phase == "exchange conflicting" {
+							split["iso_currency_code"] = "EUR"
+						}
 						res["holdings"] = append(res["holdings"].([]any), split)
 					}
+				}
+				if phase == "exchange reversed" {
+					slices.Reverse(res["holdings"].([]any))
 				}
 				if phase == "exchange negative cash reported" {
 					res["holdings"] = append(res["holdings"].([]any), map[string]any{
@@ -347,7 +356,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			case "repeat original", "no cash snapshot", "missing portfolio snapshot":
 				rows = []any{cashDividend, earlyCancelled, purchase}
 			case "exchange incomplete", "exchange cash available", "exchange margin loan",
-				"exchange unknown total", "exchange different balance currency", "exchange complete", "exchange conflicting":
+				"exchange unknown total", "exchange different balance currency", "exchange complete", "exchange conflicting", "exchange split", "exchange reversed":
 				rows = []any{exchangeBuy, exchangeSale}
 			}
 			next := min(page.Options.Offset+250, len(rows))
@@ -1007,6 +1016,83 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			t.Fatal("only the unambiguous security should have fresh reports")
 		}
 	}
+	t.Run("split quantities and owner choices change only current holdings", func(t *testing.T) {
+		setPhase("exchange split")
+		post(path+"/sync", "", 204)
+		checkExchangeBalance("130", "-290", "0", 8, false)
+		read := func() map[string]service.HoldingSource {
+			var view struct{ Data service.AccountResponse }
+			check(json.Unmarshal(request(http.MethodGet, exchangeDetail, "", 200).Body.Bytes(), &view))
+			sources := map[string]service.HoldingSource{}
+			for _, source := range view.Data.HoldingSources {
+				sources[source.Symbol] = source
+			}
+			return sources
+		}
+		sources := read()
+		for symbol, quantity := range map[string]string{"SIMCOIN0": "3", "SIMCOIN2": "7", "SIMCOIN6": "15"} {
+			row := sources[symbol]
+			var parts []struct{ Quantity string }
+			check(json.Unmarshal(row.Parts, &parts))
+			if len(parts) != 2 || row.Quantity == nil || row.Quantity.String() != quantity || row.AutomaticID == nil || row.ChosenAssetID != nil {
+				t.Fatalf("wrong source details: %+v", row)
+			}
+		}
+		choose := func(detail string, source service.HoldingSource, target int64, status int) {
+			body, err := json.Marshal(service.HoldingChoice{ID: source.ID, AsOf: source.AsOf, Previous: source.ChosenAssetID, AssetID: &target})
+			check(err)
+			request(http.MethodPut, detail+"/holding-choice", string(body), status)
+		}
+		from := sources["SIMCOIN0"]
+		to := *sources["SIMCOIN2"].AutomaticID
+		choose(fmt.Sprintf("/accounts/%d", account.ID), from, to, 409)
+		choose(exchangeDetail, from, to, 204)
+		choose(exchangeDetail, from, to, 409)
+		checkExchangeBalance("130", "-290", "0", 7, false)
+		saved := read()["SIMCOIN0"]
+		shared := repository.NewHouseholdAggregatorRepository(db)
+		scope := []int64{exchange.ID}
+		ctx := context.Background()
+		balances, err := shared.AccountBalances(ctx, scope, time.Now().Add(-time.Hour), time.Now())
+		check(err)
+		// This existing household account table excludes unconfirmed cash.
+		// The 420 security subtotal must include the combined 10 exactly once.
+		if len(balances) != 1 || balances[0].Balance.String() != "420" || balances[0].Complete {
+			t.Fatalf("shared account balance: %+v", balances)
+		}
+		holdings, err := shared.SharedPositions(ctx, scope)
+		check(err)
+		targetIndex := slices.IndexFunc(holdings, func(p repository.SharedPosition) bool { return p.AssetID == to })
+		if len(holdings) != 7 || targetIndex < 0 || holdings[targetIndex].Quantity.String() != "10" {
+			t.Fatalf("shared holdings: %+v", holdings)
+		}
+		trend, err := shared.FoldByAccountSetAsOf(ctx, scope, time.Now().Add(time.Hour))
+		check(err)
+		if len(trend) != 7 || !slices.ContainsFunc(trend, func(p model.Position) bool { return p.AssetID == to && p.Quantity.String() == "10" }) {
+			t.Fatalf("shared trend: %+v", trend)
+		}
+		setPhase("exchange reversed")
+		post(path+"/sync", "", 204)
+		checkExchangeBalance("160", "-290", "0", 7, false)
+		choose(exchangeDetail, saved, 0, 409)
+		saved = read()["SIMCOIN0"]
+		if saved.ChosenAssetID == nil || *saved.ChosenAssetID != to || saved.TargetID == nil || *saved.TargetID != to {
+			t.Fatal("refresh lost manual target")
+		}
+		// Simulate an older response finishing after the current one.
+		check(db.Exec("UPDATE plaid_holding_links SET as_of = ? WHERE account_id = ?", saved.AsOf.Add(time.Hour), exchange.ID).Error)
+		setPhase("exchange split")
+		post(path+"/sync", "", 204)
+		checkExchangeBalance("160", "-290", "0", 7, false)
+		check(db.Exec("UPDATE plaid_holding_links SET as_of = ? WHERE account_id = ?", saved.AsOf, exchange.ID).Error)
+		choose(exchangeDetail, saved, *sources["SIMCOIN6"].AutomaticID, 204)
+		choose(exchangeDetail, read()["SIMCOIN0"], 0, 204)
+		checkExchangeBalance("160", "-290", "0", 8, false)
+		ledger := readLedger(exchange.ID, "SIMCOIN0")
+		if ledger.Quantity.String() != "1" || ledger.Ledger.String() != "1" || countExchangeHistory() != 4 || count("account_id = ? AND source = 'system'", exchange.ID) != anchors {
+			t.Fatalf("changed ledger: %+v", ledger)
+		}
+	})
 	setPhase("exchange negative cash reported")
 	post(path+"/sync", "", 204)
 	checkExchangeBalance("-30", "-310", "0", 8, true)
