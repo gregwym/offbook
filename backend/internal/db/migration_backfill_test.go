@@ -3,12 +3,13 @@ package db_test
 import (
 	"context"
 	"database/sql"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
 
 	_ "github.com/lib/pq"
+
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // TestMigration000013_PositionModelBackfill verifies the ADR-0013 Phase 1
@@ -27,14 +28,7 @@ import (
 //   - the auto-populate triggers on accounts/users fire correctly when a
 //     new row is inserted post-migration without the FK columns set
 func TestMigration000013_PositionModelBackfill(t *testing.T) {
-	loadRepoDotenv(t)
-	baseURL := os.Getenv("TEST_DATABASE_URL")
-	if baseURL == "" {
-		baseURL = os.Getenv("DATABASE_URL")
-	}
-	if baseURL == "" {
-		t.Skip("no DATABASE_URL set; skipping migration backfill test")
-	}
+	baseURL := testutil.BaseDatabaseURL(t)
 
 	migrationsPath, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {

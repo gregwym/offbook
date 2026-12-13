@@ -1,68 +1,29 @@
 package model_test
 
 import (
-	"context"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/db"
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// loadRepoDotenv walks upward from cwd looking for a .env at the repo root
-// (sibling of go.mod) and loads it. `go test` sets cwd to the package dir,
-// so config.Load()'s default lookup of ./.env and ../.env won't find it.
-func loadRepoDotenv() {
-	dir, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	for i := 0; i < 8; i++ {
-		envPath := filepath.Join(dir, ".env")
-		if _, err := os.Stat(envPath); err == nil {
-			_ = godotenv.Load(envPath)
-			return
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return
-		}
-		dir = parent
-	}
+func TestMain(m *testing.M) {
+	os.Exit(testutil.RunWithTestDB(m))
+}
+
+func openTestDB(t *testing.T) *gorm.DB {
+	t.Helper()
+	return testutil.OpenTestDB(t)
 }
 
 // Verifies shopspring/decimal round-trips losslessly through GORM and
 // PostgreSQL NUMERIC(30,18) — the foundation of every monetary calculation
 // in the app. Skipped when no DATABASE_URL is reachable.
-
-func openTestDB(t *testing.T) *gorm.DB {
-	t.Helper()
-	loadRepoDotenv()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		url = os.Getenv("DATABASE_URL")
-	}
-	if url == "" {
-		t.Skip("no DATABASE_URL set; skipping integration test")
-	}
-	g, err := db.Open(url)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := db.Ping(ctx, g); err != nil {
-		t.Skipf("postgres unreachable at %s: %v", url, err)
-	}
-	t.Cleanup(func() { _ = db.Close(g) })
-	return g
-}
 
 func TestDecimalRoundTrip_18Places(t *testing.T) {
 	g := openTestDB(t)

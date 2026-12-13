@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/joho/godotenv"
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/db"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -22,54 +19,13 @@ import (
 
 const testSecret = "household-test-secret"
 
-func loadRepoDotenv() {
-	dir, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	for i := 0; i < 8; i++ {
-		envPath := filepath.Join(dir, ".env")
-		if _, err := os.Stat(envPath); err == nil {
-			_ = godotenv.Load(envPath)
-			return
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return
-		}
-		dir = parent
-	}
+func TestMain(m *testing.M) {
+	os.Exit(testutil.RunWithTestDB(m))
 }
 
 func openTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	loadRepoDotenv()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		url = os.Getenv("DATABASE_URL")
-	}
-	if url == "" {
-		t.Skip("no DATABASE_URL set; skipping integration test")
-	}
-	g, err := db.Open(url)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := db.Ping(ctx, g); err != nil {
-		t.Skipf("db.Ping: %v; skipping integration test", err)
-	}
-	// Close this test's pool when it ends. Registered first, so it runs
-	// after every seed cleanup that still uses g. Without it each test's
-	// idle connections stay open for the whole package run, and the package
-	// outgrew Postgres's default max_connections (100): "too many clients".
-	t.Cleanup(func() {
-		if sqlDB, err := g.DB(); err == nil {
-			_ = sqlDB.Close()
-		}
-	})
-	return g
+	return testutil.OpenTestDB(t)
 }
 
 // newSvc builds a real household.Service backed by Postgres, and pre-seeds
