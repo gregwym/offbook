@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -120,16 +121,21 @@ func (r *transactionRepo) LinkTransferPair(ctx context.Context, userID, idA, idB
 	}
 	var a, b model.Transaction
 	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("user_id = ?", userID).First(&a, idA).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
+		// Lock in a stable order even when callers submit the pair in reverse.
+		var rows []model.Transaction
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("user_id = ? AND id IN ?", userID, []int64{idA, idB}).
+			Order("id").Find(&rows).Error; err != nil {
 			return err
 		}
-		if err := tx.Where("user_id = ?", userID).First(&b, idB).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
+		if len(rows) != 2 {
+			return ErrNotFound
+		}
+		a, b = rows[0], rows[1]
+		if a.ID != idA {
+			a, b = b, a
+		}
+		if err := model.ValidateTransferPair(&a, &b); err != nil {
 			return err
 		}
 		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", a.ID, userID).
