@@ -1289,7 +1289,6 @@ type RowProps = {
   // false when the list is filtered to this one account (#675).
   showAccount?: boolean
   asset?: Asset
-  fractionDigits?: number
   categories: Category[]
   currentCategory?: Category
   onCategoryChange: (catID: number | null) => void
@@ -1321,12 +1320,25 @@ type RowProps = {
 
 const PENDING_HINT = 'Your bank hasn’t posted this yet. Your edits will carry over when it posts.'
 
-function TransactionRow({ tx, account, showAccount = true, asset, fractionDigits, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
+function tradeLegDisplay(leg: Transaction, asset?: Asset, account?: Account) {
+  const isCash = leg.asset_id === account?.primary_quote_asset_id
+  const symbol = asset?.symbol ?? (isCash ? account?.currency : undefined) ?? '—'
+  const decimals = leg.amount.trim().split('.')[1]?.replace(/0+$/, '').length ?? 0
+  const digits = isCash ? Math.max(asset?.precision ?? 2, decimals) : decimals
+  const direction = !/[1-9]/.test(leg.amount) ? 'unchanged' : leg.amount.trim().startsWith('-') ? 'out' : 'in'
+  return {
+    name: `${symbol} ${direction}`,
+    amount: <AmountDisplay amount={leg.amount} currency={symbol} fractionDigits={digits} signed showPlus />,
+  }
+}
+
+function TransactionRow({ tx, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
   // Per ADR-0013, the unit on a transaction is asset_id. Display currency
   // = asset.symbol when available; fall back to the parent account's
   // currency for older rows that haven't been backfilled.
   const currency = asset?.symbol ?? account?.currency ?? 'USD'
-  const amount = <AmountDisplay amount={tx.amount} currency={currency} fractionDigits={fractionDigits} signed />
+  const trade = tx.kind === 'trade_leg' ? tradeLegDisplay(tx, asset, account) : null
+  const amount = trade?.amount ?? <AmountDisplay amount={tx.amount} currency={currency} signed />
   // opening_balance/adjustment rows are reconciliation facts (ADR-0017), not
   // ordinary flow — flag them visually and link to the per-account
   // reconciliation view (#370) rather than letting them blend into spending.
@@ -1336,8 +1348,8 @@ function TransactionRow({ tx, account, showAccount = true, asset, fractionDigits
   const label = tx.description ?? tx.merchant_name ?? 'transaction'
   // Rows lead with the name the user recognises (#579); the raw bank string
   // stays in its own column (desktop) or the meta line (phone).
-  const displayName = txDisplayName(tx) || '—'
-  const rawDescription = txSecondaryDescription(tx)
+  const displayName = trade?.name ?? (txDisplayName(tx) || '—')
+  const rawDescription = trade ? tx.description : txSecondaryDescription(tx)
   const splitCount = tx.splits?.length ?? 0
   const tags = tx.tags ?? []
   // A row already out of spending as a transfer gets no "Hide from
@@ -1424,8 +1436,8 @@ function TransactionRow({ tx, account, showAccount = true, asset, fractionDigits
       <td className="px-2 py-2 align-top text-gray-900 max-md:wrap-anywhere md:px-3">
         {/* A phone has no Amount column: the amount sits on the name line so
             the category picker below gets the row's full width (#590). */}
-        <div className="flex items-start gap-2">
-          <div className="min-w-0 flex-1">
+        <div className={trade ? 'flex flex-wrap items-start gap-2' : 'flex items-start gap-2'}>
+          <div className={trade ? 'min-w-0 flex-auto' : 'min-w-0 flex-1'}>
             <span className="font-medium">{displayName}</span>
             {unreviewed && <span className="sr-only"> (needs review)</span>}
             {isReconciling && account && (
@@ -1519,7 +1531,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, fractionDigits
           <div className="text-xs text-gray-500">
             <DateDisplay value={tx.transaction_date} />
             {rawDescription && (
-              <> · <span className="break-all" title={rawDescription}>{rawDescription}</span></>
+              <> · {trade && 'Source: '}<span className="break-all" title={rawDescription}>{rawDescription}</span></>
             )}
             {showAccount && account?.name && ` · ${account.name}`}
           </div>
@@ -1636,10 +1648,9 @@ function PairedTradeRow({
 
   const securityAsset = assetByID.get(securityLeg.asset_id)
   const cashAsset = assetByID.get(cashLeg.asset_id)
-  const securityCurrency = securityAsset?.symbol ?? '—'
-  const cashCurrency = cashAsset?.symbol ?? (aIsCash !== bIsCash ? account?.currency : undefined) ?? '—'
+  const securityAmount = tradeLegDisplay(securityLeg, securityAsset, account).amount
+  const cashAmount = tradeLegDisplay(cashLeg, cashAsset, account).amount
   const quantity = securityLeg.amount
-  const quantityDecimals = quantity.trim().split('.')[1]?.replace(/0+$/, '').length ?? 0
   const direction = quantity.startsWith('-') ? 'Sell' : 'Buy'
   const title = aIsCash !== bIsCash && securityAsset && /[1-9]/.test(quantity)
     ? `${direction} ${securityAsset.symbol}`
@@ -1668,20 +1679,20 @@ function PairedTradeRow({
             {showAccount && ` · ${account?.name ?? `#${securityLeg.account_id}`}`}
           </div>
           {/* No Amount column on a phone (#590): both legs under the name. */}
-          <div className="mt-1 flex gap-2 text-xs tabular-nums md:hidden">
-            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={quantityDecimals} signed />
+          <div className="mt-1 flex flex-wrap gap-2 text-xs tabular-nums md:hidden">
+            {securityAmount}
             <span className="text-gray-500">
-              <AmountDisplay amount={cashLeg.amount} currency={cashCurrency} signed />
+              {cashAmount}
             </span>
           </div>
         </td>
         <td className="hidden px-3 py-2 text-gray-400 md:table-cell">—</td>
         <td className="hidden px-3 py-2 text-right md:table-cell">
           <div className="tabular-nums">
-            <AmountDisplay amount={quantity} currency={securityCurrency} fractionDigits={quantityDecimals} signed />
+            {securityAmount}
           </div>
           <div className="tabular-nums text-xs text-gray-500">
-            <AmountDisplay amount={cashLeg.amount} currency={cashCurrency} signed />
+            {cashAmount}
           </div>
         </td>
         {showAccount && <td className="hidden px-3 py-2 text-gray-700 md:table-cell">{account?.name ?? `#${securityLeg.account_id}`}</td>}
@@ -1695,7 +1706,6 @@ function PairedTradeRow({
             account={account}
             showAccount={showAccount}
             asset={securityAsset}
-            fractionDigits={quantityDecimals}
             categories={categories}
             currentCategory={securityLeg.category_id ? categoryByID.get(securityLeg.category_id) : undefined}
             onCategoryChange={(catID) => onCategoryChange(securityLeg.id, catID)}

@@ -23,14 +23,14 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
     account_id: portfolio.id,
     source: 'plaid',
     category_id: null,
-    description: 'Execution',
+    description: 'DEBIT',
     description_clean: null,
     merchant_name: null,
     kind: 'trade_leg',
   }
   const rows: Transaction[] = [
-    { ...imported, id: 14, transfer_pair_id: 13, amount: '12.50' },
-    { ...imported, id: 13, transfer_pair_id: 14, asset_id: security.id, amount: '-0.125' },
+    { ...imported, description: 'CREDIT', id: 14, transfer_pair_id: 13, amount: '12.50' },
+    { ...imported, description: 'CREDIT', id: 13, transfer_pair_id: 14, asset_id: security.id, amount: '-0.125' },
     { ...imported, id: 12, transfer_pair_id: 11, amount: '-25.00' },
     { ...imported, id: 11, transfer_pair_id: 12, asset_id: security.id, amount: '0.000125500000', notes: 'Keep this note' },
     { ...imported, id: 15, kind: 'flow', amount: '-45', description: 'Cash withdrawal' },
@@ -66,10 +66,10 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   )
   const buy = await screen.findByRole('row', { name: /Buy SIM/ })
   const sell = screen.getByRole('row', { name: /Sell SIM/ })
-  expect(buy).toHaveTextContent('0.0001255 SIM')
+  expect(buy).toHaveTextContent('+0.0001255 SIM')
   expect(buy).toHaveTextContent('-25.00 USD')
   expect(sell).toHaveTextContent('-0.125 SIM')
-  expect(sell).toHaveTextContent('12.50 USD')
+  expect(sell).toHaveTextContent('+12.50 USD')
   expect(screen.getByText('Cash withdrawal')).toBeVisible()
   expect(screen.getByText('Brokerage fee')).toBeVisible()
   expect(screen.getByRole('link', { name: 'adjustment' })).toBeVisible()
@@ -77,22 +77,37 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   expect(screen.getByText('5 total')).toBeVisible()
 
   fireEvent.click(within(buy).getByRole('button', { name: 'Expand trade' }))
-  const executionRows = screen.getAllByRole('row', { name: /Execution/ })
+  const executionRows = screen.getAllByRole('row', { name: /DEBIT/ })
   expect(executionRows).toHaveLength(2)
   const [securityRow, cashRow] = executionRows
-  expect(within(securityRow).getAllByText('0.0001255 SIM')).toHaveLength(2)
+  expect(within(securityRow).getByText('SIM in')).toBeVisible()
+  expect(within(cashRow).getByText('USD out')).toBeVisible()
+  expect(within(securityRow).getAllByText('+0.0001255 SIM')).toHaveLength(2)
   expect(within(cashRow).getAllByText('-25.00 USD')).toHaveLength(2)
   for (const row of executionRows) {
-    expect(within(row).getAllByRole('combobox', { name: 'Category for Execution' }).length).toBeGreaterThan(0)
+    expect(within(row).getAllByTitle('DEBIT')).toHaveLength(2)
+    expect(within(row).getAllByRole('combobox', { name: 'Category for DEBIT' }).length).toBeGreaterThan(0)
   }
-  fireEvent.click(screen.getByRole('button', { name: 'Note: Keep this note. Edit details for Execution' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Note: Keep this note. Edit details for DEBIT' }))
   expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Keep this note')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+
+  fireEvent.click(within(sell).getByRole('button', { name: 'Expand trade' }))
+  const sold = screen.getByRole('row', { name: /SIM out/ })
+  const received = screen.getByRole('row', { name: /USD in/ })
+  expect(within(sold).getAllByText('-0.125 SIM')).toHaveLength(2)
+  expect(within(received).getAllByText('+12.50 USD')).toHaveLength(2)
+  for (const row of [sold, received]) {
+    expect(within(row).getAllByTitle('CREDIT')).toHaveLength(2)
+  }
 
   fireEvent.click(screen.getByRole('link', { name: 'Holdings' }))
   fireEvent.click(await screen.findByRole('link', { name: /SIM.*Stocks.*transactions/ }))
   const assetBuy = await screen.findByRole('row', { name: /Buy SIM/ })
   expect(assetBuy).toHaveTextContent('-25.00 USD')
+  fireEvent.click(within(assetBuy).getByRole('button', { name: 'Expand trade' }))
+  expect(screen.getByRole('row', { name: /SIM in/ })).toHaveTextContent('+0.0001255 SIM')
+  expect(screen.getByRole('row', { name: /USD out/ })).toHaveTextContent('-25.00 USD')
   expect(screen.queryByRole('row', { name: /Sell SIM/ })).not.toBeInTheDocument()
   const holdingQueries = accountQueries.filter((params) => params.has('asset_id'))
   expect(holdingQueries.length).toBeGreaterThan(0)
