@@ -57,6 +57,32 @@ describe('ReconciliationPage', () => {
     vi.unstubAllGlobals()
   })
 
+  it('can confirm a second investment fill with cash while leaving a changed source ID unresolved', async () => {
+    stubWidth(false)
+    const path = '/api/v1/accounts/1/transactions/evidence'
+    const posted: unknown[] = []
+    const evidence = { source: 'plaid', posted: '2026-03-04', amount: '3', asset_id: 1, version: 'visible' }
+    server.use(
+      http.get(path, () => HttpResponse.json({ data: [
+        { ...evidence, id: 91, decision: 'review', original: { description: 'Second fill', cash: '-30' } },
+        { ...evidence, id: 92, decision: 'conflict', original: { description: 'Revised amount' } },
+      ] })),
+      http.post(path, async ({ request }) => {
+        posted.push(await request.json())
+        return HttpResponse.json({ data: [] })
+      }),
+    )
+    renderReconciliation()
+    fireEvent.click(await screen.findByText(/Transaction evidence/))
+    const choice = await screen.findByLabelText('Match evidence #91')
+    expect(screen.getByText('Cash -30')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Match evidence #92')).toBeNull()
+    fireEvent.change(choice, { target: { value: '-1' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm choice' }))
+    await screen.findByText(/No imported evidence/)
+    expect(posted).toEqual([{ id: 91, match: -1, version: 'visible' }])
+  })
+
   it('separates posted, pending, later activity and independent reports on mobile', async () => {
     stubWidth(false)
     const cp = { ...flagged.checkpoints[1], asset_id: 1, transaction_id: null, kind: undefined, needs_attention: false }

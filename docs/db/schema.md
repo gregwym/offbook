@@ -119,6 +119,7 @@ Schema version: `000067` (golang-migrate head)
 | `source` | `text` | NOT NULL |  |
 | `source_key` | `text` | NOT NULL |  |
 | `digest` | `text` | NOT NULL |  |
+| `reference_digest` | `text` | null |  |
 | `job_id` | `bigint` | null |  |
 | `line` | `integer` | NOT NULL |  |
 | `asset_id` | `bigint` | NOT NULL |  |
@@ -141,6 +142,7 @@ Schema version: `000067` (golang-migrate head)
 **Indexes**
 
 - `active_evidence_key`: `CREATE UNIQUE INDEX active_evidence_key ON public.activity_evidence USING btree (user_id, account_id, source, source_key) WHERE (withdrawn_at IS NULL)`
+- `active_evidence_reference`: `CREATE INDEX active_evidence_reference ON public.activity_evidence USING btree (user_id, account_id, reference_digest) WHERE ((withdrawn_at IS NULL) AND (reference_digest IS NOT NULL))`
 - `evidence_jobs`: `CREATE INDEX evidence_jobs ON public.activity_evidence USING btree (job_id)`
 - `evidence_transactions`: `CREATE INDEX evidence_transactions ON public.activity_evidence USING btree (transaction_id)`
 

@@ -4,7 +4,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -36,24 +35,25 @@ func (s TransactionService) Reviewing(r ImportReview) *TransactionService {
 }
 
 type ActivityEvidence struct {
-	ID            int64                `json:"id"`
-	UserID        int64                `json:"-"`
-	AccountID     int64                `json:"-"`
-	Source        string               `json:"source"`
-	SourceKey     string               `json:"-"`
-	Digest        string               `json:"-"`
-	JobID         *int64               `json:"job_id,omitempty"`
-	Line          int                  `json:"line"`
-	AssetID       int64                `json:"asset_id"`
-	Posted        time.Time            `json:"posted"`
-	Amount        decimal.Decimal      `json:"amount"`
-	TransactionID *int64               `json:"transaction_id,omitempty"`
-	Decision      string               `json:"decision"`
-	CreatedAt     time.Time            `json:"created_at"`
-	WithdrawnAt   *time.Time           `json:"withdrawn_at,omitempty"`
-	Candidates    []Candidate          `json:"candidates,omitempty" gorm:"-"`
-	Version       string               `json:"version,omitempty" gorm:"-"`
-	Original      *ingestion.ParsedRow `json:"original,omitempty" gorm:"-"`
+	ID              int64                `json:"id"`
+	UserID          int64                `json:"-"`
+	AccountID       int64                `json:"-"`
+	Source          string               `json:"source"`
+	SourceKey       string               `json:"-"`
+	Digest          string               `json:"-"`
+	ReferenceDigest *string              `json:"-"`
+	JobID           *int64               `json:"job_id,omitempty"`
+	Line            int                  `json:"line"`
+	AssetID         int64                `json:"asset_id"`
+	Posted          time.Time            `json:"posted"`
+	Amount          decimal.Decimal      `json:"amount"`
+	TransactionID   *int64               `json:"transaction_id,omitempty"`
+	Decision        string               `json:"decision"`
+	CreatedAt       time.Time            `json:"created_at"`
+	WithdrawnAt     *time.Time           `json:"withdrawn_at,omitempty"`
+	Candidates      []Candidate          `json:"candidates,omitempty" gorm:"-"`
+	Version         string               `json:"version,omitempty" gorm:"-"`
+	Original        *ingestion.ParsedRow `json:"original,omitempty" gorm:"-"`
 }
 
 func (ActivityEvidence) TableName() string { return "activity_evidence" }
@@ -73,14 +73,16 @@ func checksum(v ...any) string {
 	return fmt.Sprintf("%x", sha256.Sum256(b))
 }
 
+func (e ActivityEvidence) compatible(r model.Transaction) bool {
+	day := e.Posted.Format(time.DateOnly)
+	return r.AssetID == e.AssetID && (r.Kind == model.KindFlow || r.Kind == model.KindTradeLeg) && r.Amount.Equal(e.Amount) &&
+		(r.TransactionDate.Format(time.DateOnly) == day || r.PostedDate != nil && r.PostedDate.Format(time.DateOnly) == day)
+}
+
 func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
 	var out []Candidate
 	for _, r := range rows {
-		if r.AssetID != e.AssetID || (r.Kind != model.KindFlow && r.Kind != model.KindTradeLeg) || !r.Amount.Equal(e.Amount) || (e.Source == "plaid" && r.Source == "plaid") {
-			continue
-		}
-		day := e.Posted.Format(time.DateOnly)
-		if r.TransactionDate.Format(time.DateOnly) != day && (r.PostedDate == nil || r.PostedDate.Format(time.DateOnly) != day) {
+		if !e.compatible(r) || (e.Source == "plaid" && r.Source == "plaid") {
 			continue
 		}
 		out = append(out, Candidate{r.ID, r.Source, r.Description, r.Pending})
@@ -89,6 +91,10 @@ func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
 }
 
 func (e *ActivityEvidence) save(ctx context.Context, db *gorm.DB, row ingestion.ParsedRow) error {
+	if row.Reference != "" && !row.Report() {
+		key := checksum(e.UserID, e.AccountID, row.Reference)
+		e.ReferenceDigest = &key
+	}
 	b, err := json.Marshal(row)
 	if err != nil {
 		return err
@@ -199,6 +205,32 @@ func (b accountBook) link(source, key string) *ActivityEvidence {
 	return nil
 }
 
+// Check a printed transaction ID before looking for similar amounts.
+// Zero with known=true means the identity is already under review.
+func (b accountBook) reference(uid, aid int64, ref string) (int64, bool) {
+	if ref == "" {
+		return 0, false
+	}
+	var id int64
+	for _, t := range b.Rows {
+		if t.PlaidTransactionID != nil && *t.PlaidTransactionID == ref {
+			id = t.ID
+			break
+		}
+	}
+	digest := checksum(uid, aid, ref)
+	for _, e := range b.Links {
+		if e.ReferenceDigest == nil || *e.ReferenceDigest != digest {
+			continue
+		}
+		if e.TransactionID == nil || id != 0 && *e.TransactionID != id {
+			return 0, true
+		}
+		id = *e.TransactionID
+	}
+	return id, id != 0
+}
+
 // Provider rows still use their native archive. Only collisions require an
 // owner decision. Different IDs from the same provider remain separate.
 func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transaction, cash *model.Transaction) (bool, error) {
@@ -215,27 +247,44 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transac
 		input.Cash = &cash.Amount
 	}
 	e.Digest = checksum(e.AssetID, input, row.Pending)
-	var prior ActivityEvidence
 	q := tx.WithContext(ctx)
-	err := q.Where("user_id=? AND account_id=? AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", uid, aid, e.SourceKey).Take(&prior).Error
-	if err == nil {
+	var b accountBook
+	if err := q.Where("user_id=? AND account_id=? AND withdrawn_at IS NULL AND ((source='plaid' AND source_key=?) OR reference_digest=?)", uid, aid, e.SourceKey, checksum(uid, aid, e.SourceKey)).Find(&b.Links).Error; err != nil {
+		return false, err
+	}
+	if prior := b.link(e.Source, e.SourceKey); prior != nil {
 		if e.Digest == prior.Digest {
 			return true, nil
 		}
-		if err = q.Model(&prior).Update("withdrawn_at", time.Now().UTC()).Error; err != nil {
+		if err := q.Model(prior).Update("withdrawn_at", time.Now().UTC()).Error; err != nil {
 			return false, err
 		}
 		e.Decision = "conflict"
 		e.TransactionID = prior.TransactionID
-	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, err
-	}
-	var candidates []model.Transaction
-	if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?)", uid, aid, row.AssetID, e.Amount, e.Posted, e.Posted).Find(&candidates).Error; err != nil {
-		return false, err
-	}
-	if e.Decision != "conflict" && len(e.candidates(candidates)) == 0 {
-		return false, nil
+	} else if len(b.Links) > 0 {
+		// Compare the exact reference, including the cash leg, before
+		// considering similar postings. A native replay needs no new link.
+		id, _ := b.reference(uid, aid, e.SourceKey)
+		if err := q.Where("user_id=? AND account_id=? AND (id=? OR transfer_pair_id=? OR plaid_transaction_id=?)", uid, aid, id, id, e.SourceKey).Order("id").Find(&b.Rows).Error; err != nil {
+			return false, err
+		}
+		id, _ = b.reference(uid, aid, e.SourceKey)
+		t := b.row(id)
+		if t == nil || t.Pending || !e.compatible(*t) || !sameTrade(b, t, input.Cash) {
+			e.Decision = "conflict"
+		} else if t.PlaidTransactionID != nil && *t.PlaidTransactionID == e.SourceKey {
+			return false, nil
+		} else {
+			e.TransactionID, e.Decision = &id, "linked"
+		}
+	} else {
+		var candidates []model.Transaction
+		if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?)", uid, aid, row.AssetID, e.Amount, e.Posted, e.Posted).Find(&candidates).Error; err != nil {
+			return false, err
+		}
+		if len(e.candidates(candidates)) == 0 {
+			return false, nil
+		}
 	}
 	if row.Pending {
 		e.Decision = "pending"
@@ -315,7 +364,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 			if err := e.populate(raw, b, checksum(b.Rows)); err != nil {
 				return err
 			}
-			if in.Version != e.Version || e.Decision == "pending" || e.Decision == "report" || e.Decision == "created" || in.Match == 0 {
+			if in.Version != e.Version || e.Decision == "pending" || e.Decision == "conflict" || e.Decision == "report" || e.Decision == "created" || in.Match == 0 {
 				return ErrDifferenceChanged
 			}
 			if in.Match > 0 {
@@ -330,29 +379,40 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 				e.TransactionID = &in.Match
 				e.Decision = "linked"
 			} else {
-				if e.TransactionID != nil || e.Decision == "conflict" || e.Original.Cash != nil {
+				if e.TransactionID != nil || in.Match != -1 {
 					return ErrDifferenceChanged
 				}
-				if o, anchor, protected := b.opening(e.AssetID); (o != nil && !e.Posted.After(anchor)) || (o == nil && protected) {
-					return ErrDifferenceChanged
+				assets := []int64{e.AssetID}
+				if e.Original.Cash != nil {
+					assets = append(assets, a.PrimaryQuoteAssetID)
+				}
+				for _, asset := range assets {
+					if o, anchor, protected := b.opening(asset); (o != nil && !beforeDay(anchor, e.Posted)) || (o == nil && protected) {
+						return ErrDifferenceChanged
+					}
 				}
 				t := buildImportTxn(uid, a, e.Source, *e.Original, "review:"+checksum(e.SourceKey), nil, e.JobID)
 				t.AssetID = e.AssetID
 				if e.Source == "plaid" {
 					t.PlaidTransactionID = &e.SourceKey
 				}
-				if err := ts.repo.Create(ctx, &t); err != nil {
+				entries, err := ts.createActivity(ctx, a.PrimaryQuoteAssetID, &t, e.Original.Cash)
+				if err != nil {
 					return err
 				}
-				if err := ts.refreshPosition(ctx, uid, aid, t.AssetID); err != nil {
-					return err
+				for _, entry := range entries {
+					if err := ts.refreshPosition(ctx, uid, aid, entry.AssetID); err != nil {
+						return err
+					}
 				}
 				if e.JobID != nil {
 					for _, receipt := range b.Receipts {
 						if receipt.JobID != *e.JobID || receipt.Undone {
 							continue
 						}
-						receipt.Booked = append(receipt.Booked, BookedEntry{ID: t.ID, Updated: t.UpdatedAt})
+						for _, entry := range entries {
+							receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
+						}
 						data, err := json.Marshal(receipt)
 						if err != nil {
 							return err

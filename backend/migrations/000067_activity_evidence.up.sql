@@ -7,6 +7,7 @@ CREATE TABLE activity_evidence (
     source TEXT NOT NULL,
     source_key TEXT NOT NULL,
     digest TEXT NOT NULL,
+    reference_digest TEXT,
     job_id BIGINT REFERENCES ingestion_jobs(id) ON DELETE CASCADE,
     line INTEGER NOT NULL,
     asset_id BIGINT NOT NULL REFERENCES assets(id),
@@ -19,6 +20,8 @@ CREATE TABLE activity_evidence (
 );
 CREATE UNIQUE INDEX active_evidence_key ON activity_evidence(user_id,account_id,source,source_key)
     WHERE withdrawn_at IS NULL;
+CREATE INDEX active_evidence_reference ON activity_evidence(user_id,account_id,reference_digest)
+    WHERE withdrawn_at IS NULL AND reference_digest IS NOT NULL;
 CREATE INDEX evidence_transactions ON activity_evidence(transaction_id);
 CREATE INDEX evidence_jobs ON activity_evidence(job_id);
 CREATE FUNCTION delete_activity_payload() RETURNS TRIGGER LANGUAGE plpgsql AS $$

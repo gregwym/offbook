@@ -312,7 +312,15 @@ func (b accountBook) effects(v *OpeningChange, added []model.Transaction, review
 					adj.Reason = "Verify whether the evidence covers this adjustment"
 					v.Blocked = adj.Reason
 				default:
-					adj.After = report.ObservedQuantity.Sub(projected.Sub(r.Amount))
+					remaining := report.ObservedQuantity.Sub(projected.Sub(r.Amount))
+					// Evidence can remove some or all of a prior offset. It
+					// cannot justify an opposite or larger adjustment.
+					if !remaining.IsZero() && (remaining.Sign() != r.Amount.Sign() || remaining.Abs().GreaterThan(r.Amount.Abs())) {
+						adj.Reason = "This would reverse or increase the old adjustment. Check the remaining difference"
+						v.Blocked = adj.Reason
+						break
+					}
+					adj.After = remaining
 					adj.Reason = "Same discrepancy confirmed against the statement"
 					next[i].Amount = adj.After
 					projected = closedLedger(next, day, excluded)

@@ -37,6 +37,7 @@ const reviewConfidenceThreshold = 0.8
 // ImportRowResult is the per-row outcome surfaced to the UI for both preview
 // (commit=false) and commit (commit=true) runs.
 type ImportRowResult struct {
+	Conflict    bool             `json:"conflict,omitempty"`
 	Candidates  []Candidate      `json:"candidates,omitempty"`
 	Match       int64            `json:"match,omitempty"`
 	Symbol      string           `json:"symbol,omitempty"`
@@ -205,8 +206,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	lines := make([]importLine, len(ext.Rows))
 	ids := make([]string, 0, len(lines))
+	refs := map[string]int{}
 	occ := map[string]int{}
 	for i, row := range ext.Rows {
+		if row.Reference != "" && !row.Report() {
+			refs[row.Reference]++
+		}
 		base := dedupKey(row)
 		if s.documentHash != "" && s.db != nil {
 			base = checksum(s.documentHash, row.Line, base, row.Symbol)
@@ -303,14 +308,19 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 		rr.Candidates = e.candidates(b.Rows)
 		choice := opt.Matches[row.Line]
-		for _, c := range rr.Candidates {
-			t := b.row(c.ID)
-			if _, chosen := opt.Matches[row.Line]; !chosen && row.Reference != "" && t.PlaidTransactionID != nil && row.Reference == *t.PlaidTransactionID && !c.Pending {
-				choice = c.ID
+		if id, known := b.reference(uid, aid, row.Reference); known || refs[row.Reference] > 1 {
+			match := slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == id && !c.Pending })
+			if !match || used[id] || refs[row.Reference] > 1 || !sameTrade(b, b.row(id), row.Cash) {
+				rr.Candidates = nil
+				rr.Status, rr.Conflict, rr.Error = ImportReviewRow, true, "Conflicting transaction ID. Check the original and revised details."
+				continue
 			}
-		}
-		if choice > 0 && used[choice] && opt.Matches[row.Line] == 0 {
-			choice = 0
+			// This exact ID and both sides of the posting agree.
+			rr.Candidates = nil
+			rr.Status, rr.Match = ImportDuplicate, id
+			e.TransactionID = &rr.Match
+			used[id] = true
+			continue
 		}
 		if choice > 0 {
 			t := b.row(choice)
@@ -461,6 +471,26 @@ func sameTrade(b accountBook, t *model.Transaction, cash *decimal.Decimal) bool 
 	return other != nil && other.Amount.Equal(*cash)
 }
 
+// Confirmation of a deferred occurrence uses the same posting path as an
+// initial import. A trade always has reciprocal security and cash legs.
+func (s *TransactionService) createActivity(ctx context.Context, quote int64, t *model.Transaction, amount *decimal.Decimal) ([]*model.Transaction, error) {
+	if amount == nil {
+		return []*model.Transaction{t}, s.repo.Create(ctx, t)
+	}
+	if t.AssetID == quote || t.ExternalID == nil || t.Amount.IsZero() || amount.Sign() != -t.Amount.Sign() {
+		return nil, ErrDifferenceChanged
+	}
+	cash := *t
+	eid := *t.ExternalID + ":cash"
+	cash.AssetID, cash.Amount, cash.ExternalID = quote, *amount, &eid
+	if t.PlaidTransactionID != nil {
+		id := *t.PlaidTransactionID + ":cash"
+		cash.PlaidTransactionID = &id
+	}
+	t.Kind, cash.Kind = model.KindTradeLeg, model.KindTradeLeg
+	return []*model.Transaction{t, &cash}, s.repo.CreateTradePair(ctx, t, &cash)
+}
+
 func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
 	touched := map[int64]bool{}
 	for i := range lines {
@@ -472,17 +502,8 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 		switch l.result.Status {
 		case ImportNew:
 			t := &l.tx
-			entries := []*model.Transaction{t}
-			if l.row.Cash != nil {
-				cash := *t
-				eid := *t.ExternalID + ":cash"
-				cash.AssetID, cash.Amount, cash.ExternalID = a.PrimaryQuoteAssetID, *l.row.Cash, &eid
-				t.Kind, cash.Kind = model.KindTradeLeg, model.KindTradeLeg
-				if err := s.repo.CreateTradePair(ctx, t, &cash); err != nil {
-					return err
-				}
-				entries = append(entries, &cash)
-			} else if err := s.repo.Create(ctx, t); err != nil {
+			entries, err := s.createActivity(ctx, a.PrimaryQuoteAssetID, t, l.row.Cash)
+			if err != nil {
 				return err
 			}
 			r.InsertedCount += len(entries)
@@ -511,6 +532,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 			}
 		default:
 			e.Decision = "review"
+			if l.result.Conflict {
+				e.Decision = "conflict"
+			}
 		}
 		if s.db != nil && e.JobID != nil {
 			if err := e.save(ctx, s.db, l.row); err != nil {

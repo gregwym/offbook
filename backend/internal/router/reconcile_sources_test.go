@@ -35,7 +35,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := openTestDB(t).Begin()
 	t.Cleanup(func() { db.Rollback() })
-	var rowsLater, firstProvider atomic.Bool
+	var rowsLater, firstProvider, fileFirst atomic.Bool
 	itemID, acctID := "probe-item", "probe-id"
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		item := map[string]any{"item_id": itemID, "products": []string{"transactions"}}
@@ -54,6 +54,11 @@ func TestReconcileSources_HTTP(t *testing.T) {
 						label = "Refund"
 					}
 					added = append(added, map[string]any{"transaction_id": fmt.Sprintf("fixture-%d", i), "account_id": acctID, "amount": amount, "iso_currency_code": "USD", "date": "2025-03-10", "name": label, "pending": false})
+				}
+			}
+			if fileFirst.Load() {
+				for _, id := range []string{"same", "changed"} {
+					added = append(added, map[string]any{"transaction_id": id, "account_id": acctID, "amount": 14, "iso_currency_code": "USD", "date": "2026-10-12", "name": "File first", "pending": false})
 				}
 			}
 			if firstProvider.Load() {
@@ -340,10 +345,43 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	checkCount()
 	firstProvider.Store(true)
 	do("POST", syncPath, "", 204, nil)
+	// A revision with a known transaction ID is never another purchase.
+	revised := "Date,Description,Amount,Transaction ID\n2025-03-12,Original,-13,original-id\n"
+	revisedPreview := upload(linked, "revision.csv", revised, false, nil)
+	if revisedPreview.NewCount != 0 || revisedPreview.Rows[0].Status != service.ImportReviewRow {
+		t.Errorf("changed amount on a known provider ID was not held for review: %+v", revisedPreview.Rows[0])
+	} else {
+		saved := save(linked, revised)
+		if saved.InsertedCount != 0 {
+			t.Fatal("provider conflict became a second purchase")
+		}
+		var conflicts []service.ActivityEvidence
+		do("GET", path(linked)+"/transactions/evidence", "", 200, &conflicts)
+		found := false
+		for _, e := range conflicts {
+			if e.JobID == nil || *e.JobID != *saved.JobID {
+				continue
+			}
+			if e.Decision != "conflict" || e.TransactionID != nil {
+				t.Fatal("incorrect conflict state", e)
+			}
+			found = true
+			do("POST", path(linked)+"/transactions/evidence", fmt.Sprintf(`{"id":%d,"match":-1,"version":%q}`, e.ID, e.Version), 409, nil)
+		}
+		if !found {
+			t.Fatal("lost the conflicting version")
+		}
+		undo(linked, *saved.JobID)
+	}
 	csv := "Date,Description,Amount,Transaction ID\n2025-03-12,Original,-12,original-id\n2026-10-01,Missing,-6,\n"
 	matched := save(linked, csv)
 	if matched.Rows[0].Match == 0 || matched.NewCount != 1 || matched.DuplicateCount != 1 {
 		t.Fatal(matched)
+	}
+	do("POST", syncPath, "", 204, nil)
+	check(db.Model(&service.ActivityEvidence{}).Where("account_id=? AND source_key=? AND decision='conflict' AND withdrawn_at IS NULL", linked.ID, "original-id").Count(&count).Error)
+	if count != 0 {
+		t.Fatal("replaying the same provider ID after matching a file produced a conflict")
 	}
 	alt := upload(linked, "both.pdf", "%PDF second fixture", false, &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{ingestion.NewRow(1, "2025-03-12", "-12", "Original", 1), ingestion.NewRow(2, "2026-10-01", "-6", "Missing", 1)}})
 	if alt.NewCount != 0 || len(alt.Rows[0].Candidates) != 1 || len(alt.Rows[1].Candidates) != 1 {
@@ -362,6 +400,24 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		t.Fatalf("provider lost after undo: %d", count)
 	}
 
+	{
+		save(linked, "Date,Description,Amount,Transaction ID\n2026-10-12,First,-14,same\n2026-10-12,First revised,-15,changed\n")
+		fileFirst.Store(true)
+		for range 2 {
+			do("POST", syncPath, "", 204, nil)
+		}
+		for id, want := range map[string]string{"same": "linked", "changed": "conflict"} {
+			var e service.ActivityEvidence
+			check(db.Where("account_id=? AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", linked.ID, id).Take(&e).Error)
+			if e.Decision != want || (e.TransactionID != nil) != (want == "linked") {
+				t.Fatal(id, e)
+			}
+		}
+		check(db.Model(&model.Transaction{}).Where("account_id=? AND kind=?", linked.ID, model.KindFlow).Count(&count).Error)
+		if count != 6 {
+			t.Fatal("file-first replay duplicated postings", count)
+		}
+	}
 	{
 		card := newAccount("credit_card", "-950")
 		// Date a synthetic account and enable the same statement route as a linked card, with no external connection.
@@ -410,6 +466,8 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			blocked                              bool
 		}{
 			{"-1060", "", "-100", "-1230", true},
+			{"-1150", "related", "-100", "-1320", true},
+			{"-950", "related", "-100", "-1120", true},
 			{"-1100", "independent", "-100", "-1270", false},
 			{"-1060", "independent", "-100", "-1230", false},
 			{"-1060", "related", "-40", "-1170", false},
@@ -434,13 +492,23 @@ func TestReconcileSources_HTTP(t *testing.T) {
 				t.Fatalf("unexpected preview %+v", preview)
 			}
 			v := preview.Changes[0]
+			if tc.blocked && v.Blocked == "" {
+				t.Errorf("unproven offset should be blocked: %s -> %s, opening %s", v.Adjustments[0].Before, v.Adjustments[0].After, tc.amount)
+				continue
+			}
 			if (v.Blocked != "") != tc.blocked || v.Proposed.String() != tc.wantCurrent || len(v.Adjustments) != 1 || v.Adjustments[0].After.String() != tc.wantAdj || len(v.Effects) != 4 {
 				t.Fatalf("wrong effect %+v case %+v", v, tc)
 			}
+			opts.Version = preview.Version
 			if tc.blocked {
+				saved := send(true)
+				check(db.First(&adjustment, adjustment.ID).Error)
+				if saved.InsertedCount != 0 || balance(card) != initial || adjustment.Amount.String() != "-100" {
+					t.Fatal("blocked preview changed the account or its original adjustment")
+				}
+				undo(card, *saved.JobID)
 				continue
 			}
-			opts.Version = preview.Version
 			if tc.choice == "related" && tc.wantAdj == "-40" {
 				// Force a failure after the opening update in the isolated transaction.
 				check(db.Exec("ALTER TABLE transactions ADD CONSTRAINT fixture_fail_revision CHECK (id <> " + fmt.Sprint(adjustment.ID) + " OR amount <> -40)").Error)

@@ -147,6 +147,7 @@ export type OpeningChange = Revision & {
 }
 
 export type ImportRowResult = {
+  conflict?: boolean
   candidates?: Candidate[]
   match?: number
   symbol?: string

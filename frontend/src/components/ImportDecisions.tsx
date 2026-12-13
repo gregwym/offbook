@@ -49,7 +49,7 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
       <div className="max-h-72 divide-y divide-amber-200 overflow-auto">
         {rows.map((r) => <div key={r.line} className="space-y-1 py-2">
           <p>Line {r.line} · {r.date.slice(0, 10)} · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
-          {(r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
+          {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
             <select aria-label={`Handle line ${r.line}`} className="w-full rounded border bg-white p-2"
               value={r.match ?? review.matches?.[r.line] ?? 0}
               onChange={(e) => revise({ ...review, matches: { ...review.matches, [r.line]: Number(e.target.value) } })}>
