@@ -36,7 +36,7 @@ The date-range archive recovery stops before covered history and requires an unr
 
 For [#841](https://github.com/gregwym/offbook/issues/841), allow an explicit source ID in the correction preview. Resolve the actor's active binding or the unique retired replacement, rank revisions before selection and reuse the archive checks for cancellations, currency, pending status and exact amounts. A completed match, conflicting link or same-day flow for the same signed amount blocks selection. This can exclude genuine repeated purchases. The preview projects the effective categorization rules without returning provider text or user tags.
 
-Only explicit source selection can cross the date cutoff and omit the draft. Keep automatic recovery and offset grants unchanged.
+Only explicit source selection can cross the date cutoff and omit the draft. Keep automatic recovery and offset grants unchanged. For [#864](https://github.com/gregwym/offbook/issues/864), report fixed explanations from the existing eligibility checks only in the owner’s explicit preview. Omit provider values. Unknown or inaccessible IDs and rejected writes retain generic errors.
 
 Extend the [ADR-0023](0023-confirm-reconciliation-differences.md) exception to a separate `recover_bank_entries` grant and reversal through `undo_correction`. Require individual owner approval for each. Rebuild the approved selection under the sync and account locks. Use the archive writer once per account, without changing openings. Commit the ledger, source links and one [correction receipt](0026-correction-receipts.md) together. Keep mapped provider text out of approvals and receipts.
 

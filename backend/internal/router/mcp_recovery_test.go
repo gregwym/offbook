@@ -71,7 +71,7 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 			t.Fatalf("%s: %s", name, wire)
 		}
 		if bad {
-			return nil
+			return args{"error": string(wire)}
 		}
 		raw, e := json.Marshal(r.StructuredContent)
 		must(e)
@@ -89,10 +89,18 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 		t.Helper()
 		return call("read_correction_preview", args{"items": []args{item}}, bad)
 	}
+	rejected := func(reason string) {
+		t.Helper()
+		got := preview(true)["error"].(string)
+		if !strings.Contains(got, reason) || strings.Contains(got, "independent-source") || strings.Contains(got, "prior-match") {
+			t.Fatalf("expected %q without provider details, got %s", reason, got)
+		}
+	}
 	other := model.User{Email: fmt.Sprintf("recovery-%d@example.test", source), PasswordHash: "synthetic", LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 	must(tx.Create(&other).Error)
 	_, err = plaid.NewCorrectionReceipts(tx).Preview(ctx, other.ID, []plaid.CorrectionItem{{Action: "recover_source", SourceID: source}}, 0)
-	if !errors.Is(err, plaid.ErrCorrectionSelection) {
+	var detail plaid.RecoveryRejection
+	if !errors.Is(err, plaid.ErrCorrectionSelection) || errors.As(err, &detail) {
 		t.Fatalf("foreign source: %v", err)
 	}
 	var earlier int64
@@ -120,9 +128,9 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	call("withdraw_adjustments", args{"operation_id": "withdraw", "digest": p["digest"], "lines": p["lines"]}, true)
 	must(tx.SavePoint("before_conflicts").Error)
 	must(tx.Exec("UPDATE transactions SET amount=-30 WHERE account_id=? AND kind='flow'", account).Error)
-	preview(true)
+	rejected("same amount on the same day")
 	must(tx.Exec("UPDATE transactions SET deleted_at=now(),deleted_by='user' WHERE account_id=? AND kind='flow'", account).Error)
-	preview(true)
+	rejected("same amount on the same day")
 	must(tx.RollbackTo("before_conflicts").Error)
 	draft := " WHERE user_id=? AND external_id=(SELECT provider_id FROM plaid_source_rows WHERE id=?)"
 	res := tx.Exec("UPDATE plaid_transaction_links SET confirmed_new=true"+draft, uid, source)
@@ -130,7 +138,18 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	if res.RowsAffected != 1 {
 		t.Fatal("missing fixture draft")
 	}
-	preview(true)
+	rejected("already confirmed as new")
+	denied := call("recover_bank_entries", args{"operation_id": "stale-decision", "digest": withRule["digest"], "lines": withRule["lines"]}, true)
+	if !strings.Contains(denied["error"].(string), "obtain a current preview") {
+		t.Fatalf("write exposed the preview decision: %v", denied)
+	}
+	must(tx.Exec("UPDATE plaid_transaction_links SET confirmed_new=false, canonical_id='prior-match'"+draft, uid, source).Error)
+	rejected("already has a canonical match")
+	must(tx.Exec("UPDATE plaid_transaction_links SET transaction_id=(SELECT min(id) FROM transactions WHERE account_id=?)"+draft, account, uid, source).Error)
+	rejected("already matched to a ledger entry")
+	must(tx.Exec("UPDATE plaid_transaction_links SET transaction_id=NULL, canonical_id=external_id, external_id='another-id'"+draft, uid, source).Error)
+	rejected("as its canonical match")
+	must(tx.RollbackTo("before_conflicts").Error)
 	must(tx.Exec("DELETE FROM plaid_transaction_links"+draft, uid, source).Error)
 	preview(false)
 	must(tx.Exec(`DELETE FROM plaid_transaction_links WHERE user_id=? AND account_link_id IN
@@ -309,10 +328,10 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 		(user_id,plaid_item_id,external_id,account_id,institution,name,account_type,currency,retired,relinked_at)
 		SELECT user_id,plaid_item_id,external_id || '-ambiguous',account_id,institution,name,account_type,currency,retired,relinked_at
 		FROM plaid_account_links WHERE account_id=? AND retired AND relinked_at IS NOT NULL`, account).Error)
-	preview(true)
+	rejected("No single eligible account link")
 	must(tx.RollbackTo("archived").Error)
 	must(tx.Exec("UPDATE accounts SET is_active=false WHERE id=?", account).Error)
-	preview(true)
+	rejected("No single eligible account link")
 	must(tx.RollbackTo("archived").Error)
 	// Switch the same synthetic capture to the verified current account.
 	var active struct {
@@ -335,9 +354,9 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	must(err)
 	original["amount"] = json.RawMessage("30.000000000000000001")
 	save()
-	preview(true)
+	rejected("does not match the saved account")
 	must(tx.Exec("UPDATE plaid_source_rows SET plaid_item_id=?,provider_account_id=? WHERE id=?", active.ID, active.ExternalID, source).Error)
-	preview(true) // The older revision still belongs to a different connection.
+	rejected("another connection or source account") // The older revision still belongs to a different connection.
 	original["transaction_id"] = json.RawMessage(`"independent-source"`)
 	save()
 	must(tx.Exec("UPDATE plaid_source_rows SET provider_id='independent-source' WHERE id=?", source).Error)
@@ -348,15 +367,24 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	roundTrip(active.ID)
 	original["iso_currency_code"] = json.RawMessage(`"EUR"`)
 	save()
-	preview(true)
+	rejected("does not match the saved account")
 	original["iso_currency_code"] = json.RawMessage(`"USD"`)
 	original["pending_transaction_id"] = json.RawMessage(`"was-pending"`)
 	save()
-	preview(true)
+	rejected("references a pending transaction")
 	delete(original, "pending_transaction_id")
 	original["pending"] = json.RawMessage("true")
 	save()
-	preview(true)
+	rejected("still pending")
+	must(tx.RollbackTo("archived").Error)
+	must(tx.Exec("UPDATE transactions SET plaid_transaction_id=(SELECT provider_id FROM plaid_source_rows WHERE id=?) WHERE id=(SELECT min(id) FROM transactions WHERE account_id=?)", source, account).Error)
+	rejected("ledger already references this bank ID")
+	must(tx.RollbackTo("archived").Error)
+	var removed plaidsource.Row
+	must(tx.Take(&removed, source).Error)
+	removed.ID, removed.Event, removed.ProviderAccountID, removed.PayloadDigest = 0, "removed", "", "cancelled"
+	must(tx.Create(&removed).Error)
+	rejected("bank reported a removal")
 	must(tx.RollbackTo("archived").Error)
 	must(tx.Exec("UPDATE plaid_source_rows SET event='removed' WHERE id=?", source).Error)
 	preview(true)

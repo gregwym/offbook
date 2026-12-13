@@ -236,6 +236,7 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		EventVersions   int
 		NewestPayloadID int64
 		LegacyRetry     bool
+		Blocked         string
 	}
 	err := tx.Raw(`
 		WITH revisions AS (
@@ -250,22 +251,26 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 				AND provider_account_id = @external AND reason <> 'cursor_already_advanced'
 				AND event IN ('added', 'modified')
 		)
-		SELECT r.* FROM revisions r
+		SELECT r.*, CASE
+			WHEN draft.confirmed_new IS TRUE THEN 'This original was already confirmed as new.'
+			WHEN draft.transaction_id IS NOT NULL THEN 'This original is already matched to a ledger entry.'
+			WHEN draft.canonical_id IS NOT NULL THEN 'This original already has a canonical match.'
+			WHEN EXISTS (SELECT 1 FROM plaid_source_rows removed
+				WHERE removed.user_id = @user AND removed.product = 'bank' AND removed.provider_id = r.provider_id
+					AND removed.event = 'removed' AND removed.reason <> 'cursor_already_advanced'
+					AND ((removed.plaid_item_id = @replacement AND removed.provider_account_id IN ('', @external))
+						OR (removed.plaid_item_id = @original AND removed.provider_account_id IN ('', @active_account)))) THEN 'The bank reported a removal.'
+			WHEN EXISTS (SELECT 1 FROM transactions t
+				WHERE t.user_id = @user AND t.plaid_transaction_id = r.provider_id) THEN 'The ledger already references this bank ID, possibly in a deleted entry.'
+			ELSE '' END AS blocked
+		FROM revisions r
 		LEFT JOIN plaid_transaction_links draft ON draft.user_id = r.user_id AND draft.account_link_id = @link
 			AND draft.external_id = r.provider_id
-		WHERE draft.transaction_id IS NULL AND draft.canonical_id IS NULL AND draft.confirmed_new IS NOT TRUE
-			AND ((@selected = 0 AND draft.id IS NOT NULL AND r.booked_date < @before) OR (@selected > 0 AND r.id = @selected))
+		WHERE ((@selected = 0 AND draft.id IS NOT NULL AND r.booked_date < @before) OR (@selected > 0 AND r.id = @selected))
 			AND r.revision = 1 AND r.account_id = @account
 			AND r.outcome = 'pending_review'
 			AND (r.reason = @ready OR (NOT @ready_only AND r.reason = 'account_or_history_review'))
 			AND r.transaction_id IS NULL AND r.cash_transaction_id IS NULL AND r.provider_id <> '' AND r.booked_date BETWEEN @from AND @to
-			AND NOT EXISTS (SELECT 1 FROM plaid_source_rows removed
-				WHERE removed.user_id = @user AND removed.product = 'bank' AND removed.provider_id = r.provider_id
-					AND removed.event = 'removed' AND removed.reason <> 'cursor_already_advanced'
-					AND ((removed.plaid_item_id = @replacement AND removed.provider_account_id IN ('', @external))
-						OR (removed.plaid_item_id = @original AND removed.provider_account_id IN ('', @active_account))))
-			AND NOT EXISTS (SELECT 1 FROM transactions t
-				WHERE t.user_id = @user AND t.plaid_transaction_id = r.provider_id)
 		ORDER BY r.booked_date, r.provider_id
 	`, map[string]any{"user": item.UserID, "original": item.ID, "active_account": account.ActiveAccountID, "account": account.AccountID,
 		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": scope.before,
@@ -276,13 +281,21 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 	pii := repository.NewPIIRepository(tx)
 	var changes []sourceLedgerChange
 	plan.inputs = make(map[int64]PlaidTransaction)
+	var blocked RecoveryRejection
 	for _, row := range rows {
+		// Exclude resolved rows before counting ambiguous revisions in a range.
+		if row.Blocked != "" {
+			blocked = RecoveryRejection(row.Blocked)
+			continue
+		}
 		if row.EventVersions != 1 || row.ID != row.NewestPayloadID || (row.Event == "modified" && row.LegacyRetry) {
 			plan.ambiguous++
+			blocked = "The saved revisions are ambiguous."
 			continue
 		}
 		raw, err := pii.Get(ctx, "plaid_source_row", row.ID, "payload")
 		if errors.Is(err, repository.ErrNotFound) {
+			blocked = "The original bank payload is missing."
 			continue
 		}
 		if err != nil {
@@ -290,15 +303,22 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		}
 		var original plaidapi.Transaction
 		if err := json.Unmarshal([]byte(raw), &original); err != nil {
+			blocked = "The original bank payload cannot be decoded."
 			continue
 		}
 		input := convertPlaidTransaction(original, []byte(raw))
-		if input.Pending || input.PlaidAccountID != account.ExternalID || input.PlaidTransactionID != row.ProviderID ||
+		if input.Pending {
+			blocked = "The original is still pending."
+			continue
+		}
+		if input.PlaidAccountID != account.ExternalID || input.PlaidTransactionID != row.ProviderID ||
 			original.GetIsoCurrencyCode() != account.Currency || input.Date != row.BookedDate {
+			blocked = "The original does not match the saved account, transaction ID, currency or date."
 			continue
 		}
 		mapped, err := MapPlaidTransaction(input, item.UserID, account.AccountID, account.AssetID, nil, nil)
 		if err != nil {
+			blocked = "The original cannot be mapped to a ledger entry."
 			continue
 		}
 		mapped.Kind = model.KindFlow
@@ -306,6 +326,9 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		changes = append(changes, sourceLedgerChange{ledgerPreviewChange{after: &mapped}, row.ID})
 	}
 	if len(changes) == 0 {
+		if scope.sourceID > 0 && blocked != "" {
+			return plan, "", blocked
+		}
 		return plan, "no_eligible_sources", nil
 	}
 	plan.sources = len(changes)
