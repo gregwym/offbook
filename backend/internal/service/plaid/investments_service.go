@@ -262,16 +262,19 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		prices              []reportedPrice
 		unconfirmed         bool
 		symbol, reason      string
-		previous            time.Time
 		needsPortfolioTotal bool
 		incompleteCostBasis bool
 	}
-	var notices []string
+	type skippedHolding struct {
+		key            observedPositionKey
+		symbol, reason string
+	}
+	var skipped []skippedHolding
 	skip := func(key observedPositionKey, position reportedPosition) {
 		if position.reason == "" {
 			position.reason = "Portfolio total could not confirm this quantity"
 		}
-		notices = append(notices, service.HoldingNoticeLine(key.accountID, position.symbol, position.reason, position.previous))
+		skipped = append(skipped, skippedHolding{key, position.symbol, position.reason})
 	}
 	positions := make(map[observedPositionKey]reportedPosition)
 	for _, h := range snapshot.Holdings {
@@ -386,6 +389,10 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		return result, err
 	}
 	for _, prior := range previous {
+		// Cash and other assets can date a notice but never imply a closure.
+		if !prior.CheckAbsence {
+			continue
+		}
 		id := prior.PlaidAccountID
 		if state.accounts[id].Retired {
 			continue
@@ -396,9 +403,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		key := observedPositionKey{prior.AccountID, prior.AssetID}
 		portfolio, ok := complete[id]
 		position, present := positions[key]
-		position.symbol, position.previous = prior.Symbol, prior.AsOf
 		if present && !position.quantity.IsZero() {
-			positions[key] = position
 			continue
 		}
 		// A zero row and an omitted security need the same proof. Neither
@@ -408,6 +413,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			continue
 		}
 		if !ok || !portfolio.covers(prior.Currency, prior.PrimaryQuoteAssetID) {
+			position.symbol = prior.Symbol
 			skip(key, position)
 			continue
 		}
@@ -480,7 +486,15 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		return result, errInvestmentAssetConflict
 	}
 	if h.recordStatus {
-		if len(notices) != 0 {
+		if len(skipped) != 0 {
+			verified := make(map[observedPositionKey]time.Time, len(previous))
+			for _, prior := range previous {
+				verified[observedPositionKey{prior.AccountID, prior.AssetID}] = prior.AsOf
+			}
+			notices := make([]string, 0, len(skipped))
+			for _, entry := range skipped {
+				notices = append(notices, service.HoldingNoticeLine(entry.key.accountID, entry.symbol, entry.reason, verified[entry.key]))
+			}
 			slices.Sort(notices)
 			message := strings.Join(slices.Compact(notices), "\n")
 			return result, repository.NewPlaidItemRepository(tx).UpdateSyncStatus(ctx, userID, item.ID, "ok_with_errors", &message)

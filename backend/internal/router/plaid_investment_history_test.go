@@ -256,6 +256,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				map[string]any{"security_id": "fictional-equity", "account_id": portfolioID, "quantity": 10, "institution_price": 20, "institution_value": 200, "cost_basis": 77, "iso_currency_code": "USD"},
 				map[string]any{"security_id": "fictional-cash", "account_id": portfolioID, "quantity": 100, "institution_price": 1, "institution_value": 100, "iso_currency_code": "USD"},
 			}
+			if phase == "conflicting cash" {
+				conflict := maps.Clone(res["holdings"].([]any)[1].(map[string]any))
+				conflict["quantity"], conflict["institution_value"] = 101, 101
+				res["holdings"] = append(res["holdings"].([]any), conflict)
+			}
 			if coinPhase {
 				res["securities"] = append(res["securities"].([]any), legacyCoin)
 				if phase != "coin missing holding" {
@@ -447,6 +452,24 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		t.Fatal("recent history did not import")
 	}
 	t.Log("first successful response contains only the dividend; ledger includes the late dividend")
+
+	latestCash := func() model.AccountBalanceObservation {
+		t.Helper()
+		var obs model.AccountBalanceObservation
+		check(db.Where("account_id = ? AND asset_id = ? AND source = 'plaid'", account.ID, account.PrimaryQuoteAssetID).
+			Order("as_of DESC, id DESC").First(&obs).Error)
+		return obs
+	}
+	cash := latestCash()
+	setPhase("conflicting cash")
+	post(path+"/sync", "", 204)
+	var cashDetail struct{ Data service.AccountResponse }
+	check(json.Unmarshal(request(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &cashDetail))
+	wantCashNotice := "USD: Plaid reported different quantities for the same security. Last verified " + cash.AsOf.UTC().Format("2006-01-02 15:04 UTC") + "."
+	if !strings.Contains(cashDetail.Data.HoldingsNotice, wantCashNotice) || latestCash().ID != cash.ID {
+		t.Fatalf("cash conflict: got %q, want unchanged observation and %q", cashDetail.Data.HoldingsNotice, wantCashNotice)
+	}
+	positions("105", "10")
 
 	setPhase("missing page")
 	post(path+"/sync", "", 502)
