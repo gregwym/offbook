@@ -970,6 +970,15 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		}
 		added = state.bankRows(added)
 		modified = state.bankRows(modified)
+		// Check both streams before resurrection, pending adoption or fresh insertion.
+		if len(added)+len(modified) > 0 {
+			undone, err := loadBankUndos(tx, item, added, modified)
+			if err != nil {
+				return err
+			}
+			added = slices.DeleteFunc(added, undone.ignore)
+			modified = slices.DeleteFunc(modified, undone.ignore)
+		}
 		activeRemovals := state.bankRemovals(removed)
 		result.Removed += len(removed) - len(activeRemovals)
 		removed = activeRemovals

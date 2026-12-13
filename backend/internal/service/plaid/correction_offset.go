@@ -21,8 +21,15 @@ type CorrectionOrder struct {
 	Lines       []correctionFields[string] `json:"lines"`
 }
 
-func (r *receiptRow) checkOffsets(tx *gorm.DB) {
-	if r.UndoOf == nil && r.UndoneBy == nil && r.Changes[0].Action == "offset" {
+func (r *receiptRow) checkActiveCorrection(tx *gorm.DB) {
+	if r.UndoOf != nil || r.UndoneBy != nil {
+		return
+	}
+	switch r.Changes[0].Action {
+	case "recover_source":
+		_, err := recoveryUndoLines(tx.Statement.Context, tx, r.UserID, r.Changes)
+		r.NeedsReview = err != nil
+	case "offset":
 		for i := range r.Changes {
 			if r.Changes[i].offsetNeedsReview(tx, r.UserID) {
 				r.NeedsReview = true
@@ -82,6 +89,10 @@ func (s *CorrectionReceipts) ApplyCorrection(ctx context.Context, userID int64, 
 	return s.applyOrder(ctx, userID, in, undoOf, "offset")
 }
 
+func (s *CorrectionReceipts) RecoverBankEntries(ctx context.Context, userID int64, in CorrectionOrder) (CorrectionReceipt, error) {
+	return s.applyOrder(ctx, userID, in, 0, "recover_source")
+}
+
 func (s *CorrectionReceipts) WithdrawAdjustments(ctx context.Context, userID int64, in CorrectionOrder) (CorrectionReceipt, error) {
 	return s.applyOrder(ctx, userID, in, 0, "withdraw_adjustment")
 }
@@ -106,13 +117,14 @@ func (s *CorrectionReceipts) applyOrder(ctx context.Context, userID int64, in Co
 		for _, l := range in.Lines {
 			accounts = append(accounts, l.AccountID)
 			if undoOf == 0 {
-				items = append(items, l.CorrectionItem)
+				items = append(items, CorrectionItem{Action: l.Action, TransactionID: l.TransactionID, SourceID: l.SourceID})
 			}
 		}
 		if err := lockCorrectionAccounts(tx, userID, accounts); err != nil {
 			return nil, err
 		}
-		plan, err := previewCorrections(ctx, tx, userID, items, undoOf)
+		prepared := &bankRecoveryPlan{}
+		plan, err := previewCorrections(ctx, tx, userID, items, undoOf, prepared)
 		if err != nil {
 			return nil, err
 		}
@@ -126,6 +138,9 @@ func (s *CorrectionReceipts) applyOrder(ctx context.Context, userID int64, in Co
 		}
 		if plan.Digest != in.Digest || !bytes.Equal(expected, approved) {
 			return nil, ErrCorrectionConflict
+		}
+		if plan.Lines[0].Action == "recover_source" || plan.Lines[0].Action == "undo_recovery" {
+			return prepared.apply(ctx, tx, userID, plan)
 		}
 		rows := repository.NewTransactionRepository(tx)
 		var changes []CorrectionChange

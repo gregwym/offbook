@@ -125,7 +125,7 @@ func restoreAdjustmentLines(ctx context.Context, tx *gorm.DB, userID int64, chan
 				return nil, ErrCorrectionConflict
 			}
 		}
-		line := CorrectionLine{CorrectionItem: CorrectionItem{Action: "restore_adjustment", TransactionID: r.ID},
+		line := CorrectionLine{Action: "restore_adjustment", TransactionID: r.ID,
 			AccountID: r.AccountID, AssetID: r.AssetID, Date: before.Date, UpdatedAt: r.UpdatedAt.UTC(), Delta: r.Amount, ObservationID: r.CausedByObservationID}
 		if err := withdrawalEvidence(tx, userID, &line); err != nil {
 			return nil, err

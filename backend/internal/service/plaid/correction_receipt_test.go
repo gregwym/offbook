@@ -2,6 +2,7 @@ package plaid_test
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"sync"
 	"testing"
@@ -36,9 +37,9 @@ func TestCorrectionReceipts(t *testing.T) {
 			After: &plaid.CorrectionValue{Date: "2026-12-05", Amount: &amount},
 		}}, nil
 	}
-	count := func(want int64) {
+	count := func(rows, receipts int64) {
 		t.Helper()
-		for _, table := range []string{"transactions", "correction_receipts"} {
+		for table, want := range map[string]int64{"transactions": rows, "correction_receipts": receipts} {
 			var n int64
 			if err := db.Table(table).Where("user_id=?", owner).Count(&n).Error; err != nil || n != want {
 				t.Fatalf("%s count=%d want %d: %v", table, n, want, err)
@@ -65,7 +66,7 @@ func TestCorrectionReceipts(t *testing.T) {
 		if err == nil {
 			t.Fatal("accepted", bad)
 		}
-		count(0)
+		count(0, 0)
 	}
 	var receipts [2]plaid.CorrectionReceipt
 	var errs [2]error
@@ -81,7 +82,7 @@ func TestCorrectionReceipts(t *testing.T) {
 	if first.CreatedAt.IsZero() || !first.CreatedAt.Equal(receipts[1].CreatedAt) {
 		t.Fatal("replay timestamp changed")
 	}
-	count(1)
+	count(1, 1)
 	never := func(*gorm.DB) ([]plaid.CorrectionChange, error) { t.Fatal("executed again"); return nil, nil }
 	if _, err := svc.Record(ctx, owner, "key", sha256.Sum256(nil), 0, never); !errors.Is(err, plaid.ErrCorrectionConflict) {
 		t.Fatal("different request", err)
@@ -111,4 +112,23 @@ func TestCorrectionReceipts(t *testing.T) {
 	if replay, err := svc.Record(ctx, owner, "key", digest, 0, never); err != nil || replay.UndoneBy == nil || *replay.UndoneBy != undo.ID {
 		t.Fatal("replay after undo", err)
 	}
+
+	// Keep the original approved wire order when selectors gain new fields.
+	const prior = `{"operation_id":"prior","digest":"preview","lines":[{"action":"offset","transaction_id":7,"account_id":1,"asset_id":1,"source_id":42,"date":"2026-12-05","updated_at":"2026-12-05T00:00:00Z","original_amount":"-11.250000000000000001","delta":"11.250000000000000001"}]}`
+	var order plaid.CorrectionOrder
+	if err := json.Unmarshal([]byte(prior), &order); err != nil {
+		t.Fatal(err)
+	}
+	old, err := svc.Record(ctx, owner, order.OperationID, sha256.Sum256([]byte(prior)), 0, insert)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if replay, err := svc.ApplyCorrection(ctx, owner, order, 0); err != nil || replay.ID != old.ID {
+		t.Fatal("prior order replay", err)
+	}
+	order.Lines[0].SourceID++
+	if _, err := svc.ApplyCorrection(ctx, owner, order, 0); !errors.Is(err, plaid.ErrCorrectionConflict) {
+		t.Fatal("changed source", err)
+	}
+	count(2, 3)
 }

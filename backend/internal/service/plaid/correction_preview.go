@@ -25,17 +25,20 @@ var ErrCorrectionSelection = errors.New("correction selection is unavailable or 
 type CorrectionItem struct {
 	Action        string `json:"action" jsonschema:"offset adds an opposite adjustment for a posted flow. withdraw_adjustment removes a system adjustment. recover_source projects an unbooked bank original."`
 	TransactionID int64  `json:"transaction_id,omitempty" jsonschema:"Required for offset and withdraw_adjustment only."`
-	SourceID      int64  `json:"source_id,omitempty" jsonschema:"For recover_source only, select one saved bank original by ID. Preview only."`
+	SourceID      int64  `json:"source_id,omitempty" jsonschema:"For recover_source only, select one saved bank original by ID."`
 }
 
 type CorrectionLine = correctionFields[decimal.Decimal]
 
+// Field order is part of the receipt digest. Keep it independent of the preview selector.
 type correctionFields[T any] struct {
-	OriginalID int64  `json:"original_id,omitempty"`
-	Evidence   string `json:"evidence,omitempty"`
-	CorrectionItem
+	OriginalID     int64     `json:"original_id,omitempty"`
+	Evidence       string    `json:"evidence,omitempty"`
+	Action         string    `json:"action"`
+	TransactionID  int64     `json:"transaction_id,omitempty"`
 	AccountID      int64     `json:"account_id"`
 	AssetID        int64     `json:"asset_id"`
+	SourceID       int64     `json:"source_id,omitempty"`
 	CategoryID     *int64    `json:"category_id,omitempty"`
 	Hidden         bool      `json:"hidden,omitempty"`
 	Reviewed       bool      `json:"reviewed,omitempty"`
@@ -80,13 +83,13 @@ func (s *CorrectionReceipts) Preview(ctx context.Context, userID int64, items []
 	var result CorrectionPreview
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = previewCorrections(ctx, tx, userID, items, undoOf)
+		result, err = previewCorrections(ctx, tx, userID, items, undoOf, &bankRecoveryPlan{})
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return result, err
 }
 
-func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []CorrectionItem, undoOf int64) (CorrectionPreview, error) {
+func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []CorrectionItem, undoOf int64, prepared *bankRecoveryPlan) (CorrectionPreview, error) {
 	if undoOf < 0 || (undoOf == 0 && len(items) == 0) || (undoOf > 0 && len(items) > 0) {
 		return CorrectionPreview{}, ErrCorrectionSelection
 	}
@@ -103,9 +106,12 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 		if original.UndoneBy != nil || original.UndoOf != nil {
 			return CorrectionPreview{}, ErrCorrectionConflict
 		}
-		if original.Changes[0].Action == "withdraw_adjustment" {
+		switch original.Changes[0].Action {
+		case "recover_source":
+			plan.Lines, err = recoveryUndoLines(ctx, tx, userID, original.Changes)
+		case "withdraw_adjustment":
 			plan.Lines, err = restoreAdjustmentLines(ctx, tx, userID, original.Changes)
-		} else {
+		default:
 			plan.Lines, err = offsetUndoLines(ctx, tx, userID, original.Changes)
 		}
 		if err != nil {
@@ -125,7 +131,7 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 			if item.TransactionID != 0 || item.SourceID <= 0 {
 				return CorrectionPreview{}, ErrCorrectionSelection
 			}
-			line, err := recoveryLine(ctx, tx, userID, item)
+			line, err := prepared.line(ctx, tx, userID, item)
 			if err != nil {
 				return CorrectionPreview{}, err
 			}
@@ -184,8 +190,7 @@ func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item Correct
 		return CorrectionLine{}, ErrCorrectionSelection
 	}
 	// For existing rows, resolve provenance from the ledger even on approval replay.
-	item.SourceID = 0
-	line := CorrectionLine{CorrectionItem: item, AccountID: account.ID, AssetID: row.AssetID, ObservationID: row.CausedByObservationID,
+	line := CorrectionLine{Action: item.Action, TransactionID: row.ID, AccountID: account.ID, AssetID: row.AssetID, ObservationID: row.CausedByObservationID,
 		Date: row.TransactionDate.Format(time.DateOnly), UpdatedAt: row.UpdatedAt.UTC(), OriginalAmount: row.Amount, Delta: row.Amount.Neg()}
 	switch item.Action {
 	case "withdraw_adjustment":
