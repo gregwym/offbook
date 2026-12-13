@@ -1037,7 +1037,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </table>
       </div>
 
-      <Pagination page={page} pages={totalPages} onPage={setPage} />
+      <Pagination page={page} pages={totalPages} onPage={setPage} loading={loading} />
 
       {adding && (
         <AddTransactionModal

@@ -1079,9 +1079,11 @@ describe('TransactionsPage pagination (#702)', () => {
       click('Go')
       expect(input).toBeInvalid()
     }
+    input.focus()
     fireEvent.change(input, { target: { value: '4' } })
     fireEvent.keyDown(input, { key: 'Enter' })
     await screen.findByText('Fixture 150')
+    expect(input).toHaveFocus()
     click('Forward 5 pages')
     await screen.findByText('Fixture 400')
     click('Back 5 pages')

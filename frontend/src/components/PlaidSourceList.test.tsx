@@ -24,6 +24,14 @@ describe('PlaidSourceList', () => {
     await screen.findByText('1–25 of 101')
     const field = screen.getByRole('spinbutton')
     expect(field.closest('form')?.checkValidity()).toBe(true)
+    field.focus()
+    for (const [value, range] of [['3', '51–75 of 101'], ['2', '26–50 of 101']]) {
+      fireEvent.change(field, { target: { value } })
+      fireEvent.keyDown(field, { key: 'Enter' })
+      await screen.findByText(range)
+      expect(field).toHaveFocus()
+      expect(field).toHaveValue(null)
+    }
     fireEvent.change(field, { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: 'Go' }))
     await screen.findByText('101–101 of 101')

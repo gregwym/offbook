@@ -1,15 +1,25 @@
-import { useRef } from 'react'
+import { useEffect, useLayoutEffect, useRef } from 'react'
 import { ChevronsLeft, ChevronsRight } from 'lucide-react'
 
 type Props = {
   page: number
   pages: number
   onPage: (page: number) => void
+  loading: boolean
   range?: string
 }
 
-export function Pagination({ page, pages, onPage, range }: Props) {
+export function Pagination({ page, pages, onPage, loading, range }: Props) {
   const input = useRef<HTMLInputElement>(null)
+  useEffect(() => {
+    if (input.current) input.current.value = ''
+  }, [page])
+  useLayoutEffect(() => {
+    const field = input.current
+    if (!loading && field && field === document.activeElement) {
+      field.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [loading])
   if (pages <= 1 && page === 0) return null
 
   const last = pages - 1
@@ -44,8 +54,8 @@ export function Pagination({ page, pages, onPage, range }: Props) {
           <span>Page {page + 1} / {Math.max(pages, page + 1)}</span>
           {range && <div className="text-xs">{range}</div>}
         </div>
-        <input key={page} ref={input} type="number" inputMode="numeric" form="" required min={1} max={pages}
-          aria-label="Go to page" placeholder="Page" className="min-h-10 w-20 rounded border border-gray-300 px-2"
+        <input ref={input} type="number" inputMode="numeric" form="" required min={1} max={pages}
+          aria-label="Go to page" placeholder="Page" className="min-h-10 w-20 scroll-my-2 rounded border border-gray-300 px-2"
           onKeyDown={(event) => {
             if (event.key === 'Enter') {
               event.preventDefault()
