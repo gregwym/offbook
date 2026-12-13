@@ -27,3 +27,11 @@ See `TestMCPUnifiedAdvisor_CurrentHousehold`, `TestMCPDebugKey_IndependentOwnedR
 [ADR-0027](0027-ledger-offsets.md) extends the unified catalog with two writes. The original report and debug credentials remain read-only.
 
 [ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) adds the separate withdrawal grant and expands reversal to cover withdrawals. Legacy keys remain read-only.
+
+## Selected bank originals
+
+The date-range archive recovery stops before covered history and requires an unresolved match draft. A missing bank entry can share the first covered day, and an older replacement can lack that draft. Expanding the automatic date range could count an existing entry twice.
+
+For [#841](https://github.com/gregwym/offbook/issues/841), allow an explicit source ID in the correction preview. Resolve the actor's active binding or the unique retired replacement, rank revisions before selection and reuse the archive checks for cancellations, currency, pending status and exact amounts. A completed match, conflicting link or same-day flow for the same signed amount blocks selection. This can exclude genuine repeated purchases. The preview projects the effective categorization rules without returning provider text or user tags.
+
+Only the explicit read can cross the date cutoff and omit the draft. Existing write grants and automatic recovery retain their scope. See the MCP assertions in `TestPlaidRelinkPreservesTheLedger`.

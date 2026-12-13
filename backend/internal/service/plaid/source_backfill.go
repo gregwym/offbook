@@ -54,7 +54,7 @@ func (s *SourceService) PreviewArchivedBankHistory(ctx context.Context, userID, 
 		if err != nil {
 			return err
 		}
-		binding, err := retiredBankBinding(tx, item, accountID)
+		binding, err := retiredBankBinding(tx, item, accountID, true)
 		if err != nil {
 			return err
 		}
@@ -99,7 +99,9 @@ func archivedPreviewLine(row *model.Transaction, symbol string) *SourcePreviewLi
 		PostedDate: optionalPreviewDate(row.PostedDate)}
 }
 
-func retiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64) (*bankBackfillAccount, error) {
+// Range recovery requires transaction links. Explicit selection must check
+// uniqueness across all matching replacements, including those without drafts.
+func retiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64, requireLinks bool) (*bankBackfillAccount, error) {
 	var accounts []bankBackfillAccount
 	err := tx.Raw(`
 		WITH bindings AS (
@@ -120,12 +122,12 @@ func retiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64) (*b
 				AND older.deleted_at IS NOT NULL AND coalesce(older.cursor, '') = '' AND older.created_at >= @created
 			WHERE a.user_id = @user AND a.id = @account AND a.plaid_item_id = @provider AND a.is_active AND a.deleted_at IS NULL
 				AND a.account_type IN ('checking', 'savings', 'credit_card', 'loan')
-				AND EXISTS (SELECT 1 FROM plaid_transaction_links d
-					WHERE d.user_id = a.user_id AND d.account_link_id = retired.id)
+				AND (NOT @require_links OR EXISTS (SELECT 1 FROM plaid_transaction_links d
+					WHERE d.user_id = a.user_id AND d.account_link_id = retired.id))
 		)
 		SELECT account_id, asset_id, replacement_id, link_id, external_id, currency, active_account_id
 		FROM bindings WHERE replacement_count = 1 ORDER BY account_id
-	`, map[string]any{"user": item.UserID, "original": item.ID, "provider": item.PlaidItemID, "created": item.CreatedAt, "account": accountID}).Scan(&accounts).Error
+	`, map[string]any{"user": item.UserID, "original": item.ID, "provider": item.PlaidItemID, "created": item.CreatedAt, "account": accountID, "require_links": requireLinks}).Scan(&accounts).Error
 	if err != nil || len(accounts) != 1 {
 		return nil, err
 	}
@@ -199,6 +201,33 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		return plan, "balance_anchor_unverified", nil
 	}
 
+	plan, reason, err := bankSourceCandidates(ctx, tx, item, account, bankSourceScope{from: from, to: to, before: before, readyOnly: readyOnly})
+	if err != nil || plan.sources == 0 {
+		return plan, reason, err
+	}
+	var ledger []model.Transaction
+	err = tx.Where("user_id = ? AND account_id = ? AND asset_id = ?", item.UserID, account.AccountID, account.AssetID).
+		Order("transaction_date, id").Find(&ledger).Error
+	if err != nil {
+		return archivedBankPlan{}, "", err
+	}
+	balances := previewBalancePoints(account.AssetID, ledger, obs, plan.entries, before)
+	// Recover original movements only. Any discrepancy remains visible.
+	plan.balances = balances
+	plan.ledger, plan.observations, plan.protectedFrom = ledger, obs, before
+	return plan, "", nil
+}
+
+type bankSourceScope struct {
+	from, to, before string
+	readyOnly        bool
+	sourceID         int64
+}
+
+// Resolve revisions before selecting a row. Only an explicit source ID may
+// bypass the archive cutoff and the requirement for an unresolved draft.
+func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, account bankBackfillAccount, scope bankSourceScope) (archivedBankPlan, string, error) {
+	var plan archivedBankPlan
 	// Older captures may have lost their correction label on a retry.
 	// A sole correction can supersede additions only if it is the last distinct
 	// payload saved. Distinct corrections and removals have no safe replay here.
@@ -208,7 +237,7 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		NewestPayloadID int64
 		LegacyRetry     bool
 	}
-	err = tx.Raw(`
+	err := tx.Raw(`
 		WITH revisions AS (
 			SELECT s.*,
 				count(*) OVER (PARTITION BY provider_id, event) AS event_versions,
@@ -222,13 +251,14 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 				AND event IN ('added', 'modified')
 		)
 		SELECT r.* FROM revisions r
-		JOIN plaid_transaction_links draft ON draft.user_id = r.user_id AND draft.account_link_id = @link
-			AND draft.external_id = r.provider_id AND draft.transaction_id IS NULL
-			AND draft.canonical_id IS NULL AND NOT draft.confirmed_new
-		WHERE r.revision = 1 AND r.account_id = @account
+		LEFT JOIN plaid_transaction_links draft ON draft.user_id = r.user_id AND draft.account_link_id = @link
+			AND draft.external_id = r.provider_id
+		WHERE draft.transaction_id IS NULL AND draft.canonical_id IS NULL AND draft.confirmed_new IS NOT TRUE
+			AND ((@selected = 0 AND draft.id IS NOT NULL AND r.booked_date < @before) OR (@selected > 0 AND r.id = @selected))
+			AND r.revision = 1 AND r.account_id = @account
 			AND r.outcome = 'pending_review'
 			AND (r.reason = @ready OR (NOT @ready_only AND r.reason = 'account_or_history_review'))
-			AND r.transaction_id IS NULL AND r.cash_transaction_id IS NULL AND r.provider_id <> '' AND r.booked_date BETWEEN @from AND @to AND r.booked_date < @before
+			AND r.transaction_id IS NULL AND r.cash_transaction_id IS NULL AND r.provider_id <> '' AND r.booked_date BETWEEN @from AND @to
 			AND NOT EXISTS (SELECT 1 FROM plaid_source_rows removed
 				WHERE removed.user_id = @user AND removed.product = 'bank' AND removed.provider_id = r.provider_id
 					AND removed.event = 'removed' AND removed.reason <> 'cursor_already_advanced'
@@ -238,7 +268,8 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 				WHERE t.user_id = @user AND t.plaid_transaction_id = r.provider_id)
 		ORDER BY r.booked_date, r.provider_id
 	`, map[string]any{"user": item.UserID, "original": item.ID, "active_account": account.ActiveAccountID, "account": account.AccountID,
-		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": before, "from": from, "to": to, "ready": archivedHistoryReady, "ready_only": readyOnly}).Scan(&rows).Error
+		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": scope.before,
+		"from": scope.from, "to": scope.to, "ready": archivedHistoryReady, "ready_only": scope.readyOnly, "selected": scope.sourceID}).Scan(&rows).Error
 	if err != nil {
 		return plan, "", err
 	}
@@ -278,15 +309,6 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		return plan, "no_eligible_sources", nil
 	}
 	plan.sources = len(changes)
-	var ledger []model.Transaction
-	err = tx.Where("user_id = ? AND account_id = ? AND asset_id = ?", item.UserID, account.AccountID, account.AssetID).
-		Order("transaction_date, id").Find(&ledger).Error
-	if err != nil {
-		return archivedBankPlan{}, "", err
-	}
-	balances := previewBalancePoints(account.AssetID, ledger, obs, changes, before)
-	// Recover original movements only. Any discrepancy remains visible.
-	plan.entries, plan.balances = changes, balances
-	plan.ledger, plan.observations, plan.protectedFrom = ledger, obs, before
+	plan.entries = changes
 	return plan, "", nil
 }
