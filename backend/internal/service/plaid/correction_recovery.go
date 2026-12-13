@@ -107,10 +107,10 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 		WHEN EXISTS (SELECT FROM plaid_transaction_links WHERE user_id=@user AND external_id=@provider AND account_link_id<>@link)
 			THEN 'Another account link references this bank ID.'
 		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
-			AND reason<>'cursor_already_advanced' AND (transaction_id IS NOT NULL OR cash_transaction_id IS NOT NULL))
+			AND reason NOT IN ('cursor_already_advanced','history_capture') AND (transaction_id IS NOT NULL OR cash_transaction_id IS NOT NULL))
 			THEN 'A saved version of this original already has a ledger link.'
 		WHEN EXISTS (SELECT FROM plaid_source_rows WHERE user_id=@user AND product='bank' AND provider_id=@provider
-			AND reason<>'cursor_already_advanced' AND (plaid_item_id<>@item OR provider_account_id<>@external))
+			AND reason NOT IN ('cursor_already_advanced','history_capture') AND (plaid_item_id<>@item OR provider_account_id<>@external))
 			THEN 'This bank ID appears on another connection or source account.'
 		ELSE '' END`, map[string]any{"user": userID, "account": account.ID, "provider": source.ProviderID, "asset": binding.AssetID, "day": source.BookedDate,
 		"amount": input.Amount.Neg(), "link": binding.LinkID, "item": source.PlaidItemID, "external": source.ProviderAccountID}).Scan(&conflict).Error
@@ -216,7 +216,7 @@ func recoveredEvidence(tx *gorm.DB, userID, sourceID int64) (string, error) {
 		s.event,s.outcome,s.reason,s.transaction_id,s.payload_digest,s.booked_date) ORDER BY s.id)::text
 		FROM plaid_source_rows r JOIN plaid_source_rows s ON s.user_id=r.user_id
 			AND s.product=r.product AND s.provider_id=r.provider_id
-		WHERE r.user_id=? AND r.id=? AND s.reason<>'cursor_already_advanced'`, userID, sourceID).Scan(&evidence).Error
+		WHERE r.user_id=? AND r.id=? AND s.reason NOT IN ('cursor_already_advanced','history_capture')`, userID, sourceID).Scan(&evidence).Error
 	if err != nil {
 		return "", err
 	}

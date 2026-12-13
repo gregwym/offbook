@@ -81,7 +81,7 @@ func withdrawalEvidence(tx *gorm.DB, userID int64, line *CorrectionLine) error {
          FROM account_balance_observations o WHERE o.user_id=? AND o.account_id=? AND o.asset_id=? AND o.id=?),
         (SELECT jsonb_agg(jsonb_build_array(s.id,s.booked_date,s.event,s.outcome,s.reason,s.transaction_id)
                           ORDER BY s.replay_seen_at DESC NULLS LAST,s.id DESC)
-         FROM plaid_source_rows s WHERE s.user_id=? AND s.account_id=? AND
+         FROM plaid_source_rows s WHERE s.user_id=? AND s.account_id=? AND s.reason<>'history_capture' AND
          (s.transaction_id=? OR EXISTS (SELECT FROM plaid_source_rows a WHERE a.user_id=s.user_id AND a.id=?
           AND (s.plaid_item_id,s.product,s.provider_account_id,s.provider_id)=(a.plaid_item_id,a.product,a.provider_account_id,a.provider_id))))
         )::text`, userID, fmt.Sprintf(`[{"action":"withdraw_adjustment","transaction_id":%d}]`, line.TransactionID),

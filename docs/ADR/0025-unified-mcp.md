@@ -69,3 +69,9 @@ The owner can record a manual cash flow, edit metadata, revise amounts or dates,
 Single-row edits, revisions, splits and deletion lock the owner's unpaired flow before reusing the web service. A generic row editor could otherwise revise an opening or remove one side of a trade. Keep those operations on their separate paths. Batch tools reuse the web service's owner filters and version checks for undo. See `TestMCPUnified_EntryActions` and `TestMCPDebugKey_IndependentOwnedRead`.
 
 Transfer confirmation, dismissal and unlinking use the same owner-scoped service as the web app. Each has a separate write tool. A dismissal records a suggestion to skip. Unlink checks the current partner on each update so a stale one-sided link cannot break a different pair. Neither action posts a new amount. See `TestMCPUnified_TransferActions`.
+
+## Supplementing bank originals
+
+For [#873](https://github.com/gregwym/offbook/issues/873), keep one owner-scoped Unified tool, `refill_plaid_originals`. A preview reads the available history for one account. Applying the returned digest repeats the read and checks the selection under the ledger lock. This uses the existing Transactions product and does not call refresh. The report and debug keys retain their existing grants. See `TestMCPRefillOriginals` and `TestMCPDebugKey_IndependentOwnedRead`.
+
+A new revision for a missing description alone could change which evidence a correction uses. Replacing the full payload could discard the booked version. Keep the original bytes and digest and fill only a missing description on the same source in the [private field store](0003-pii-isolation-table.md). For a unique match without an archive, mark the first source as retrieved later. Exclude those sources from replay and correction evidence. The owner can inspect the text in the web app. MCP keeps its existing field selection.

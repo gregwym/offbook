@@ -248,7 +248,7 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 				row_number() OVER (PARTITION BY provider_id ORDER BY (event = 'modified') DESC, id DESC) AS revision
 			FROM plaid_source_rows s
 			WHERE user_id = @user AND plaid_item_id = @replacement AND product = 'bank'
-				AND provider_account_id = @external AND reason <> 'cursor_already_advanced'
+				AND provider_account_id = @external AND reason NOT IN ('cursor_already_advanced','history_capture')
 				AND event IN ('added', 'modified')
 		)
 		SELECT r.*, CASE
@@ -257,7 +257,7 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 			WHEN draft.canonical_id IS NOT NULL THEN 'This original already has a canonical match.'
 			WHEN EXISTS (SELECT 1 FROM plaid_source_rows removed
 				WHERE removed.user_id = @user AND removed.product = 'bank' AND removed.provider_id = r.provider_id
-					AND removed.event = 'removed' AND removed.reason <> 'cursor_already_advanced'
+					AND removed.event = 'removed' AND removed.reason NOT IN ('cursor_already_advanced','history_capture')
 					AND ((removed.plaid_item_id = @replacement AND removed.provider_account_id IN ('', @external))
 						OR (removed.plaid_item_id = @original AND removed.provider_account_id IN ('', @active_account)))) THEN 'The bank reported a removal.'
 			WHEN EXISTS (SELECT 1 FROM transactions t

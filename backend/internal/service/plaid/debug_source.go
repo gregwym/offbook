@@ -146,17 +146,13 @@ func (s *Service) ReadDebugSource(ctx context.Context, userID int64, in DebugSou
 		return out, ErrDebugSourceUnavailable
 	}
 	defer zeroBytes(token)
-	provider, err := client.debugItem(ctx, string(token))
-	if err != nil {
-		return out, err
-	}
 	product := "investments"
 	if in.View == "bank_transactions" {
 		product = "transactions"
 	}
-	if provider.Item.ID != item.PlaidItemID || !slices.Contains(provider.Item.Billed, product) ||
-		(provider.Item.Consented != nil && !slices.Contains(provider.Item.Consented, product)) {
-		return out, ErrDebugSourceProduct
+	provider, err := checkedSourceItem(ctx, client, string(token), item.PlaidItemID, product)
+	if err != nil {
+		return out, err
 	}
 	out.AccountID = account.ID
 	if account.AccountType == "credit_card" {
@@ -260,4 +256,16 @@ func sourcePageProgress(total int64, offset int32, seen int) (*int64, *int32) {
 	}
 	value := int32(next)
 	return &total, &value
+}
+
+func checkedSourceItem(ctx context.Context, client plaidDebugClient, token, itemID, product string) (sourceItem, error) {
+	provider, err := client.debugItem(ctx, token)
+	if err != nil {
+		return sourceItem{}, err
+	}
+	if provider.Item.ID != itemID || !slices.Contains(provider.Item.Billed, product) ||
+		(provider.Item.Consented != nil && !slices.Contains(provider.Item.Consented, product)) {
+		return sourceItem{}, ErrDebugSourceProduct
+	}
+	return provider, nil
 }

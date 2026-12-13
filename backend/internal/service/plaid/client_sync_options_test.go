@@ -55,6 +55,9 @@ func TestSyncTransactions_RequestsPersonalFinanceCategory(t *testing.T) {
 	if !ok {
 		t.Fatalf("request body missing `options` block (captured=%v)", captured)
 	}
+	if opts["include_original_description"] != true {
+		t.Error("missing original description request")
+	}
 	got, ok := opts["include_personal_finance_category"].(bool)
 	if !ok {
 		t.Fatalf("options.include_personal_finance_category missing or wrong type (options=%v)", opts)

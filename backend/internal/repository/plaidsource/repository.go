@@ -41,6 +41,7 @@ type Row struct {
 func (Row) TableName() string { return "plaid_source_rows" }
 
 type Detail struct {
+	SupplementalDescription *BankDescription `json:"supplemental_description,omitempty"`
 	Row
 	Payload  string  `json:"payload"`
 	Security string  `json:"security,omitempty"`
@@ -173,11 +174,21 @@ func (r *Repository) Find(ctx context.Context, userID, accountID, id int64) (Det
 	if err != nil {
 		return Detail{}, err
 	}
-	fields, err := r.pii.GetAll(ctx, piiEntity, row.ID)
+	fields, err := r.pii.Records(ctx, piiEntity, row.ID)
 	if err != nil {
 		return Detail{}, err
 	}
-	detail := Detail{Row: row, Payload: fields["payload"], Security: fields["security"], Entries: []Entry{}}
+	detail := Detail{Row: row, Entries: []Entry{}}
+	for _, field := range fields {
+		switch field.FieldName {
+		case "payload":
+			detail.Payload = field.Value
+		case "security":
+			detail.Security = field.Value
+		case "original_description":
+			detail.SupplementalDescription = &BankDescription{Text: field.Value, ReceivedAt: field.CreatedAt}
+		}
+	}
 	var ids []int64
 	for _, id := range []*int64{row.TransactionID, row.CashTransactionID} {
 		if id != nil {

@@ -3,6 +3,7 @@ package plaid_test
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
@@ -45,7 +47,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	mux.HandleFunc("/transactions/sync", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		resp := map[string]any{"added": []any{}, "modified": []any{}, "removed": []any{}, "has_more": false, "request_id": "r"}
-		switch atomic.AddInt32(&calls, 1) {
+		switch n := atomic.AddInt32(&calls, 1); n {
 		case 1:
 			resp["added"] = []map[string]any{{
 				"transaction_id": "ptx-pending", "account_id": plaidAcctID, "amount": 40.00,
@@ -59,6 +61,27 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 			}}
 			resp["removed"] = []map[string]any{{"transaction_id": "ptx-pending"}}
 			resp["next_cursor"] = "c2"
+		case 4, 5, 6, 7, 8:
+			event := "modified"
+			if n == 4 {
+				event = "added"
+			}
+			amount := 46
+			if n == 6 {
+				amount = 47
+			}
+			posted := map[string]any{
+				"transaction_id": "ptx-posted", "pending_transaction_id": "ptx-pending", "account_id": plaidAcctID,
+				"amount": amount, "iso_currency_code": "USD", "name": "Corner Cafe", "date": "2026-10-11", "pending": false,
+				"original_description": "fixture bank text",
+			}
+			resp[event] = []map[string]any{posted}
+			if n == 8 {
+				correction := maps.Clone(posted)
+				correction["amount"] = 47
+				resp[event] = []map[string]any{correction, posted}
+			}
+			resp["next_cursor"] = "later"
 		default:
 			resp["next_cursor"] = "c2"
 		}
@@ -174,6 +197,31 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	if n != 1 {
 		t.Errorf("rows after idempotent resync = %d, want 1", n)
 	}
+	for i, want := range []int64{-46, -46, -47, -46, -46} {
+		if _, err := svc.SyncTransactions(t.Context(), userID, "item-adopt-1"); err != nil {
+			t.Fatal(err)
+		}
+		var stored model.Transaction
+		if err := g.First(&stored, got.ID).Error; err != nil || !stored.Amount.Equal(decimal.NewFromInt(want)) {
+			t.Fatalf("sync %d: %v, amount %s", i+4, err, stored.Amount)
+		}
+		var sources []plaidsource.Row
+		if err := g.Where("user_id = ? AND provider_id = ?", userID, "ptx-posted").Order("id").Find(&sources).Error; err != nil {
+			t.Fatal(err)
+		}
+		if i < 2 {
+			if !stored.UpdatedAt.Equal(got.UpdatedAt) || len(sources) != 1 || sources[0].Reason != "replaced_pending" {
+				t.Fatalf("description only changed the booking or its evidence on sync %d", i+4)
+			}
+			text, err := repository.NewPIIRepository(g).Get(t.Context(), "plaid_source_row", sources[0].ID, "original_description")
+			if err != nil || text != "fixture bank text" {
+				t.Fatal("missing bank text on existing source")
+			}
+		} else if len(sources) != 2 {
+			t.Fatalf("amount correction produced %d revisions", len(sources))
+		}
+	}
+
 }
 
 // #690: Plaid can remove the pending ID in one drain and add its posted

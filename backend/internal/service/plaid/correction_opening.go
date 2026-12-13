@@ -109,12 +109,12 @@ func openingLine(tx *gorm.DB, userID int64, account *model.Account, row *model.T
         SELECT DISTINCT r.plaid_item_id,r.provider_id FROM transactions t
         JOIN plaid_source_rows r ON r.user_id=t.user_id AND r.transaction_id=t.id AND r.product='bank'
         WHERE t.user_id=? AND t.account_id=? AND t.asset_id=? AND t.deleted_at IS NULL
-        AND t.kind='flow' AND t.transaction_date BETWEEN ?::date AND ?::date AND r.provider_id<>''
+        AND t.kind='flow' AND t.transaction_date BETWEEN ?::date AND ?::date AND r.provider_id<>'' AND r.reason<>'history_capture'
     )
     SELECT COALESCE(jsonb_agg(jsonb_build_array(s.id,s.account_id,s.transaction_id,
         s.booked_date,s.event,s.payload_digest,s.outcome,s.reason) ORDER BY s.replay_seen_at DESC NULLS LAST,s.id DESC),'[]')::text
     FROM ids JOIN plaid_source_rows s USING(plaid_item_id, provider_id)
-    WHERE s.user_id=? AND s.product='bank' AND s.reason<>'cursor_already_advanced'`,
+    WHERE s.user_id=? AND s.product='bank' AND s.reason NOT IN ('cursor_already_advanced','history_capture')`,
 		userID, account.ID, row.AssetID, w.From, w.Through, userID).Scan(&sources).Error
 	if err != nil {
 		return CorrectionLine{}, err

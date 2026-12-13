@@ -572,6 +572,7 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 	// (0, false) and the row stays uncategorized — #181.
 	opts := plaid.NewTransactionsSyncRequestOptions()
 	opts.SetIncludePersonalFinanceCategory(true)
+	opts.SetIncludeOriginalDescription(true)
 	if cursor == "" && daysRequested > 0 {
 		opts.SetDaysRequested(int32(daysRequested))
 	}

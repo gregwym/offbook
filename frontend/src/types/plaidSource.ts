@@ -15,6 +15,7 @@ export type PlaidSource = {
 
 export type PlaidSourceDetail = PlaidSource & {
   payload: string
+  supplemental_description?: { text: string; received_at: string }
   security?: string
   entries: { id: number; symbol: string; amount: string; date: string; kind: string; deleted: boolean }[]
 }
