@@ -2,12 +2,15 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
@@ -146,5 +149,68 @@ func TestTransactionService_ConcurrentCreatesKeepPositionInSync(t *testing.T) {
 	}
 	if !positions[0].Quantity.Equal(want) {
 		t.Errorf("position quantity = %s, want ledger fold %s (lost update)", positions[0].Quantity, want)
+	}
+}
+
+// #856: each input fits NUMERIC(30,18), but the resulting position does not.
+func TestTransactionService_RollBackPositionOverflow(t *testing.T) {
+	for _, op := range []string{"create", "edit", "delete"} {
+		t.Run(op, func(t *testing.T) {
+			svc, uid, account, _, db := newTxSvc(t)
+			t.Cleanup(func() {
+				db.Unscoped().Where("account_id = ?", account).Delete(&model.Transaction{})
+				db.Unscoped().Where("account_id = ?", account).Delete(&model.Position{})
+			})
+			svc.WithStatementPositions(db, repository.NewAssetRepository(db))
+			ctx := t.Context()
+			in := validTxInput(account)
+			add := func(amount string) int64 {
+				t.Helper()
+				in.Amount = decimal.RequireFromString(amount)
+				row, err := svc.Create(ctx, uid, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return row.ID
+			}
+			const max = "999999999999.999999999999999999"
+			add("3")
+			want := "3"
+			var id int64
+			if op != "create" {
+				id = add("-3")
+				want = "0"
+			}
+			if op == "delete" {
+				add(max)
+				want = max
+			}
+			positions := repository.NewPositionRepository(db)
+			before, err := positions.ListByAccountID(ctx, uid, account)
+			if err != nil || len(before) != 1 || before[0].Quantity.String() != want {
+				t.Fatalf("setup: %v %v", before, err)
+			}
+			in.Amount = decimal.RequireFromString(max)
+			switch op {
+			case "create":
+				_, err = svc.Create(ctx, uid, in)
+			case "edit":
+				_, err = svc.Update(ctx, uid, id, service.UpdateTransactionInput{Amount: &in.Amount})
+			case "delete":
+				err = svc.SoftDelete(ctx, uid, id)
+			}
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "22003" {
+				t.Fatalf("expected numeric overflow, got %v", err)
+			}
+			after, err := positions.ListByAccountID(ctx, uid, account)
+			if err != nil || len(after) != 1 || after[0].Quantity.String() != want {
+				t.Fatalf("position changed: %v %v", after, err)
+			}
+			total, err := repository.NewTransactionRepository(db).FoldQuantity(ctx, uid, account, before[0].AssetID)
+			if err != nil || total.String() != want {
+				t.Fatalf("ledger after failed %s = %s, want %s: %v", op, total, want, err)
+			}
+		})
 	}
 }
