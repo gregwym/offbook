@@ -31,7 +31,10 @@ func previewPlaidSource(ctx context.Context, tx *gorm.DB, source plaidsource.Rep
 		if err := json.Unmarshal([]byte(source.Payload), &input); err != nil {
 			return nil, "invalid_source_payload", nil
 		}
-		row := convertPlaidTransaction(input)
+		row, err := convertPlaidTransaction(input, []byte(source.Payload))
+		if err != nil {
+			return nil, "invalid_source_payload", nil
+		}
 		if ledger.ID != 0 && ledger.PlaidTransactionID != nil && row.Pending && *ledger.PlaidTransactionID != row.PlaidTransactionID {
 			return nil, "pending_replaced_by_posted", nil
 		}

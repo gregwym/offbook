@@ -8,6 +8,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
 )
@@ -53,25 +54,65 @@ func TestMCPDebugPlaidArchive_SavedOriginalOnly(t *testing.T) {
 	if err := db.Model(&plaidsource.Row{}).Where("user_id = ? AND plaid_item_id = ? AND event = ?", user, item.ID, "modified").Pluck("id", &saved).Error; err != nil {
 		t.Fatal(err)
 	}
-	t.Run("stored amount preview", func(t *testing.T) {
-		if err := source.Save(ctx, plaidsource.Row{
-			UserID: user, PlaidItemID: item.ID, AccountID: &bank.ID, ProviderAccountID: "archive-card-account",
-			ProviderID: "preview-card", Product: "bank", Event: "added", BookedDate: "2026-12-02", PayloadDigest: "archive-for-preview",
-			FirstRequestID: "preview", FirstSeenAt: sourceAt, LastSeenAt: sourceAt, Outcome: "skipped",
-		}, `{"transaction_id":"preview-card","account_id":"archive-card-account","date":"2026-12-02","amount":11.25,"name":"Books","holder_name":"hidden-holder","routing_number":"hidden-routing","account_number":"hidden-account","location":{"address":"hidden-address"}}`, ""); err != nil {
-			t.Fatal(err)
-		}
-		cs := openReadOnlyKey(t, db, user, model.MCPUnified)
-		args := map[string]any{"account_id": bank.ID, "from": "2026-12-02", "to": "2026-12-02"}
-		out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "read_plaid_preview", Arguments: args})
-		if err != nil || out.IsError {
-			t.Fatalf("preview: %v %+v", err, out)
-		}
-		wire, err := json.Marshal(out)
-		if err != nil || strings.Contains(string(wire), "hidden-") || !strings.Contains(string(wire), `"difference":"-11.25"`) || !strings.Contains(string(wire), `"amount":"-11.25"`) {
-			t.Fatalf("preview amount: %s", wire)
-		}
-	})
+	for _, tc := range []struct {
+		id, date, difference string
+		booked               bool
+	}{
+		{"unbooked", "2026-12-02", "-11.250000000000000001", false},
+		{"rounded", "2026-12-03", "-0.000000000000000001", true},
+	} {
+		t.Run(tc.id, func(t *testing.T) {
+			row := plaidsource.Row{
+				UserID: user, PlaidItemID: item.ID, AccountID: &bank.ID, ProviderAccountID: "archive-card-account",
+				ProviderID: tc.id, Product: "bank", Event: "added", BookedDate: tc.date, PayloadDigest: tc.id,
+				FirstRequestID: "preview", FirstSeenAt: sourceAt, LastSeenAt: sourceAt, Outcome: "skipped",
+			}
+			if tc.booked {
+				date, err := time.Parse(time.DateOnly, tc.date)
+				if err != nil {
+					t.Fatal(err)
+				}
+				description := "Books"
+				prior := &model.Transaction{UserID: user, AccountID: bank.ID, AssetID: bank.PrimaryQuoteAssetID, Source: "plaid",
+					TransactionDate: date, Amount: decimal.RequireFromString("-11.25"), PlaidTransactionID: &tc.id,
+					Kind: model.KindFlow, Description: &description}
+				if err := db.Create(prior).Error; err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { db.Unscoped().Delete(prior) })
+				row.Outcome, row.TransactionID = "booked", &prior.ID
+			}
+			raw := `{"transaction_id":"` + tc.id + `","account_id":"archive-card-account","date":"` + tc.date + `","amount":11.250000000000000001,"name":"Books","holder_name":"hidden-holder","routing_number":"hidden-routing","account_number":"hidden-account","location":{"address":"hidden-address"}}`
+			if err := source.Save(ctx, row, raw, ""); err != nil {
+				t.Fatal(err)
+			}
+			cs := openReadOnlyKey(t, db, user, model.MCPUnified)
+			args := map[string]any{"account_id": bank.ID, "from": tc.date, "to": tc.date}
+			out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "read_plaid_preview", Arguments: args})
+			if err != nil || out.IsError {
+				t.Fatalf("preview: %v %+v", err, out)
+			}
+			wire, err := json.Marshal(out)
+			if err != nil || strings.Contains(string(wire), "hidden-") {
+				t.Fatal("unexpected raw source field")
+			}
+			var res struct{ Data plaid.SourcePreview }
+			body, err := json.Marshal(out.StructuredContent)
+			if err != nil || json.Unmarshal(body, &res) != nil {
+				t.Fatal("invalid preview")
+			}
+			p := res.Data
+			if p.Sources != 1 || len(p.Excluded) != 0 || len(p.Changes) != 1 || len(p.Balances) != 1 ||
+				p.Changes[0].After == nil || p.Changes[0].After.Amount.String() != "-11.250000000000000001" ||
+				p.Balances[0].Difference.String() != tc.difference {
+				t.Fatalf("want balance difference %s, got %s", tc.difference, body)
+			}
+			before := p.Changes[0].Before
+			if (before != nil) != tc.booked || (tc.booked && (before.ID != *row.TransactionID || before.Amount.String() != "-11.25")) {
+				t.Fatalf("wrong prior entry: %s", body)
+			}
+		})
+	}
 	t.Run("preview", func(t *testing.T) {
 		cs := openReadOnlyKey(t, db, user, model.MCPUnified)
 		for _, tc := range []struct {
