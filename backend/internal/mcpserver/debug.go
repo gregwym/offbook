@@ -28,6 +28,8 @@ type DebugResult struct {
 	ReadAt     time.Time `json:"read_at"`
 	Data       any       `json:"data"`
 	Total      *int64    `json:"total,omitempty"`
+
+	AdjustmentsToReview []int64 `json:"adjustments_to_review,omitempty"`
 }
 
 // DebugError is a message safe to show to a client, such as a missing record

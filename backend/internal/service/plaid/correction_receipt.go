@@ -22,13 +22,16 @@ var (
 
 // A missing side means the row did not exist. Zero is a recorded amount.
 type CorrectionValue struct {
-	Version *time.Time       `json:"version,omitempty"`
-	Date    string           `json:"date"`
-	Amount  *decimal.Decimal `json:"amount"`
+	RemovedAt *time.Time       `json:"removed_at,omitempty"`
+	Evidence  string           `json:"evidence,omitempty"`
+	Version   *time.Time       `json:"version,omitempty"`
+	Date      string           `json:"date"`
+	Amount    *decimal.Decimal `json:"amount"`
 }
 
 // Keep source payloads, account details and free text out of receipts.
 type CorrectionChange struct {
+	WithdrawnBy     int64            `json:"withdrawn_by,omitempty"`
 	OriginalVersion *time.Time       `json:"original_version,omitempty"`
 	Action          string           `json:"action"`
 	AccountID       int64            `json:"account_id"`

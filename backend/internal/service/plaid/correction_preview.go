@@ -30,6 +30,8 @@ type CorrectionItem struct {
 type CorrectionLine = correctionFields[decimal.Decimal]
 
 type correctionFields[T any] struct {
+	OriginalID int64  `json:"original_id,omitempty"`
+	Evidence   string `json:"evidence,omitempty"`
 	CorrectionItem
 	AccountID      int64     `json:"account_id"`
 	AssetID        int64     `json:"asset_id"`
@@ -93,7 +95,11 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 		if original.UndoneBy != nil || original.UndoOf != nil {
 			return CorrectionPreview{}, ErrCorrectionConflict
 		}
-		plan.Lines, err = offsetUndoLines(ctx, tx, userID, original.Changes)
+		if original.Changes[0].Action == "withdraw_adjustment" {
+			plan.Lines, err = restoreAdjustmentLines(ctx, tx, userID, original.Changes)
+		} else {
+			plan.Lines, err = offsetUndoLines(ctx, tx, userID, original.Changes)
+		}
 		if err != nil {
 			return CorrectionPreview{}, err
 		}
@@ -155,6 +161,8 @@ func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item Correct
 		if row.Kind != model.KindAdjustment || row.Source != "system" || row.ImportJobID != nil {
 			return CorrectionLine{}, ErrCorrectionSelection
 		}
+		err = withdrawalEvidence(tx, userID, &line)
+		return line, err
 	case "offset":
 		if row.Kind != model.KindFlow {
 			return CorrectionLine{}, ErrCorrectionSelection
@@ -235,7 +243,7 @@ func correctionPosition(ctx context.Context, tx *gorm.DB, userID int64, key obse
         o.as_of AS reported_at, o.observed_quantity AS reported_quantity
         FROM (
             SELECT COALESCE(SUM(amount) FILTER (WHERE NOT pending),0) AS posted_before,
-                   SUM(amount) AS including_pending_before, BOOL_OR(kind='opening_balance') AS has_opening
+                   COALESCE(SUM(amount),0) AS including_pending_before, BOOL_OR(kind='opening_balance') AS has_opening
             FROM transactions WHERE user_id=? AND account_id=? AND asset_id=? AND deleted_at IS NULL
         ) totals LEFT JOIN (
             SELECT id, as_of, observed_quantity FROM account_balance_observations

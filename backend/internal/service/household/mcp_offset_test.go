@@ -120,13 +120,17 @@ func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 	req["operation_id"] = "second"
 	call(cs, "apply_correction", req, true)
 	call(foreign, "read_correction_preview", args{"undo_of": id}, true)
-	reverse := func() args {
+	withdraw := func(id any, op string) args {
+		p := call(cs, "read_correction_preview", args{"items": []args{{"transaction_id": id, "action": "withdraw_adjustment"}}}, false)
+		return order(op, p)
+	}
+	undoOrder := func(id any, op string) args {
 		p := call(cs, "read_correction_preview", args{"undo_of": id}, false)
-		u := order("undo", p)
+		u := order(op, p)
 		u["undo_of"] = id
 		return u
 	}
-	u := reverse()
+	u := undoOrder(id, "undo")
 	call(cs, "apply_correction", order("wrong-tool", u), true)
 	wrong := order("wrong-tool", req)
 	wrong["undo_of"] = 0
@@ -134,13 +138,27 @@ func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 	flow(first, "2")
 	call(cs, "undo_correction", u, true)
 	check(2, 1, "1")
-	u = reverse()
+	u = undoOrder(id, "undo")
 	call(foreign, "undo_correction", u, true)
+
+	// Restoring one member preserves its row version but invalidates the
+	// earlier approval to remove the whole group.
+	member := receipt["changes"].([]any)[1].(args)["transaction_id"]
+	single := call(cs, "withdraw_adjustments", withdraw(member, "one"), false)
+	putBack := undoOrder(single["receipt_id"], "put-back")
+	call(cs, "undo_correction", putBack, false)
+	fresh := undoOrder(id, "undo")
+	if fresh["digest"] == u["digest"] {
+		t.Error("group preview ignored member restoration")
+	}
+	call(cs, "undo_correction", u, true)
+	check(2, 3, "3")
+	u = fresh
 	undo := call(cs, "undo_correction", u, false)
 	if undo["undo_of"] != id || call(cs, "undo_correction", u, false)["receipt_id"] != undo["receipt_id"] {
 		t.Fatal("undo replay")
 	}
-	check(0, 2, "-4.000000000000000001")
+	check(0, 4, "-4.000000000000000001")
 	u["operation_id"] = "again"
 	call(cs, "undo_correction", u, true)
 	call(cs, "read_correction_preview", args{"undo_of": id}, true)
@@ -149,16 +167,90 @@ func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 	edited := call(cs, "read_correction_preview", args{"undo_of": applied["receipt_id"]}, false)
 	staleUndo := order("edited", edited)
 	staleUndo["undo_of"] = applied["receipt_id"]
-	must(db.Model(&model.Transaction{}).Where("user_id=? AND kind=?", user, model.KindAdjustment).Update("notes", "later edit").Error)
+	target := applied["changes"].([]any)[1].(args)["transaction_id"]
+	must(db.Model(&model.Transaction{}).Where("user_id=? AND id=?", user, int64(target.(float64))).Update("notes", "later edit").Error)
 	call(cs, "undo_correction", staleUndo, true)
 	audit := call(cs, "read_correction_receipt", args{"operation_id": "third"}, false)
 	if audit["needs_review"] != true {
 		t.Fatal("missing review warning")
 	}
 	call(cs, "read_correction_preview", args{"undo_of": applied["receipt_id"]}, true)
+	review := func(filters args, want int) {
+		t.Helper()
+		filters["account_id"] = first.ID
+		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "read_reconciliation", Arguments: filters})
+		must(err)
+		raw, err := json.Marshal(res.StructuredContent)
+		must(err)
+		var result struct {
+			IDs []int64 `json:"adjustments_to_review"`
+		}
+		must(json.Unmarshal(raw, &result))
+		if res.IsError || len(result.IDs) != want || (want == 1 && float64(result.IDs[0]) != target) {
+			t.Fatalf("unexpected review list %s", raw)
+		}
+	}
+	review(args{}, 1)
+	review(args{"from": "2026-09-02"}, 0)
+	review(args{"asset_id": first.PrimaryQuoteAssetID + 1}, 0)
+	review(args{"to": "2026-09-01"}, 1)
+	remove := withdraw(target, "remove")
+	call(cs, "apply_correction", remove, true)
+	call(cs, "withdraw_adjustments", next, true)
+	call(foreign, "withdraw_adjustments", remove, true)
+	must(db.Model(&model.Transaction{}).Where("id=?", debit).Update("notes", "original changed").Error)
+	call(cs, "withdraw_adjustments", remove, true)
+	check(2, 5, "3")
+	remove = withdraw(target, "remove")
+	removal := call(cs, "withdraw_adjustments", remove, false)
+	if call(cs, "withdraw_adjustments", remove, false)["receipt_id"] != removal["receipt_id"] {
+		t.Fatal("withdraw retry")
+	}
+	call(cs, "apply_correction", remove, true)
+	remove["operation_id"] = "another"
+	call(cs, "withdraw_adjustments", remove, true)
+	review(args{}, 0)
+	check(1, 6, "-4.000000000000000001")
+	audit = call(cs, "read_correction_receipt", args{"operation_id": "third"}, false)
+	if audit["needs_review"] != nil || audit["changes"].([]any)[1].(args)["withdrawn_by"] != removal["receipt_id"] {
+		t.Fatal("missing withdrawal link")
+	}
+	back := undoOrder(removal["receipt_id"], "restore")
+	call(cs, "withdraw_adjustments", order("wrong", back), true)
+	call(foreign, "undo_correction", back, true)
+	restored := call(cs, "undo_correction", back, false)
+	if call(cs, "undo_correction", back, false)["receipt_id"] != restored["receipt_id"] {
+		t.Fatal("restore retry")
+	}
+	back["operation_id"] = "again-restore"
+	call(cs, "undo_correction", back, true)
+	call(cs, "withdraw_adjustments", remove, true)
+	check(2, 7, "3")
+	review(args{}, 1)
+	var row model.Transaction
+	must(db.First(&row, "id=?", int64(target.(float64))).Error)
+	if row.Notes == nil || *row.Notes != "later edit" || row.DeletedBy != nil {
+		t.Fatal("metadata not restored")
+	}
+
+	// A later adjustment for the same observation must not be doubled by undo.
+	obs := model.AccountBalanceObservation{UserID: user, AccountID: first.ID, AssetID: first.PrimaryQuoteAssetID, AsOf: row.TransactionDate, Source: "plaid", ObservedQuantity: decimal.Zero}
+	must(db.Create(&obs).Error)
+	t.Cleanup(func() { db.Delete(&obs) })
+	adjustment := func() int64 {
+		a := model.Transaction{UserID: user, AccountID: first.ID, AssetID: obs.AssetID, Amount: decimal.NewFromInt(-3), TransactionDate: obs.AsOf, Source: "system", Kind: model.KindAdjustment, CausedByObservationID: &obs.ID}
+		must(db.Create(&a).Error)
+		return a.ID
+	}
+	old := adjustment()
+	removed := call(cs, "withdraw_adjustments", withdraw(old, "remove-old"), false)
+	replace := undoOrder(removed["receipt_id"], "restore-old")
+	adjustment()
+	call(cs, "undo_correction", replace, true)
+	call(cs, "read_correction_preview", args{"undo_of": removed["receipt_id"]}, true)
 	_ = client(user)
 	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "apply_correction", Arguments: next}); err == nil {
 		t.Fatal("revoked key accepted")
 	}
-	check(2, 3, "3")
+	check(3, 8, "3")
 }

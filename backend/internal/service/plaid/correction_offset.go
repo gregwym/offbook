@@ -15,7 +15,7 @@ import (
 )
 
 // Amounts in the approval must be exact strings. Only planner values are posted.
-type OffsetOrder struct {
+type CorrectionOrder struct {
 	OperationID string                     `json:"operation_id" jsonschema:"Unique for this operation. Reuse only for an identical retry."`
 	Digest      string                     `json:"digest"`
 	Lines       []correctionFields[string] `json:"lines"`
@@ -23,8 +23,11 @@ type OffsetOrder struct {
 
 func (r *receiptRow) checkOffsets(tx *gorm.DB) {
 	if r.UndoOf == nil && r.UndoneBy == nil && r.Changes[0].Action == "offset" {
-		_, err := offsetUndoLines(tx.Statement.Context, tx, r.UserID, r.Changes)
-		r.NeedsReview = err != nil
+		for i := range r.Changes {
+			if r.Changes[i].offsetNeedsReview(tx, r.UserID) {
+				r.NeedsReview = true
+			}
+		}
 	}
 }
 
@@ -40,7 +43,7 @@ func offsetUndoLines(ctx context.Context, tx *gorm.DB, userID int64, changes []C
 		if err != nil {
 			return nil, err
 		}
-		offset, err := correctionLine(ctx, tx, userID, CorrectionItem{Action: "withdraw_adjustment", TransactionID: ch.TransactionID}, false)
+		offset, err := correctionLine(ctx, tx, userID, CorrectionItem{Action: "withdraw_adjustment", TransactionID: ch.TransactionID}, true)
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +78,23 @@ func lockCorrectionAccounts(tx *gorm.DB, userID int64, accounts []int64) error {
 	return nil
 }
 
-func (s *CorrectionReceipts) ApplyOffsets(ctx context.Context, userID int64, in OffsetOrder, undoOf int64) (CorrectionReceipt, error) {
+func (s *CorrectionReceipts) ApplyCorrection(ctx context.Context, userID int64, in CorrectionOrder, undoOf int64) (CorrectionReceipt, error) {
+	return s.applyOrder(ctx, userID, in, undoOf, "offset")
+}
+
+func (s *CorrectionReceipts) WithdrawAdjustments(ctx context.Context, userID int64, in CorrectionOrder) (CorrectionReceipt, error) {
+	return s.applyOrder(ctx, userID, in, 0, "withdraw_adjustment")
+}
+
+func (s *CorrectionReceipts) applyOrder(ctx context.Context, userID int64, in CorrectionOrder, undoOf int64, action string) (CorrectionReceipt, error) {
+	// Check the tool boundary even for a retry that would return a stored receipt.
+	if undoOf == 0 {
+		for _, line := range in.Lines {
+			if line.Action != action {
+				return CorrectionReceipt{}, ErrCorrectionSelection
+			}
+		}
+	}
 	raw, err := json.Marshal(in)
 	if err != nil {
 		return CorrectionReceipt{}, err
@@ -85,9 +104,6 @@ func (s *CorrectionReceipts) ApplyOffsets(ctx context.Context, userID int64, in 
 		var items []CorrectionItem
 		var accounts []int64
 		for _, l := range in.Lines {
-			if undoOf == 0 && l.Action != "offset" {
-				return nil, ErrCorrectionSelection
-			}
 			accounts = append(accounts, l.AccountID)
 			if undoOf == 0 {
 				items = append(items, l.CorrectionItem)
@@ -114,15 +130,31 @@ func (s *CorrectionReceipts) ApplyOffsets(ctx context.Context, userID int64, in 
 		rows := repository.NewTransactionRepository(tx)
 		var changes []CorrectionChange
 		for _, line := range plan.Lines {
-			if undoOf != 0 {
+			if line.Action == "restore_adjustment" {
+				change, err := restoreAdjustment(tx, userID, line)
+				if err != nil {
+					return nil, err
+				}
+				changes = append(changes, change)
+				continue
+			}
+			if line.Action == "withdraw_adjustment" {
 				if err := rows.SoftDelete(ctx, userID, line.TransactionID); err != nil {
 					return nil, err
 				}
+				var removed model.Transaction
+				if e := tx.Unscoped().Select("deleted_at").Take(&removed, "user_id=? AND id=?", userID, line.TransactionID).Error; e != nil {
+					return nil, e
+				}
 				changes = append(changes, CorrectionChange{
+					OriginalID: line.OriginalID, SourceID: line.SourceID,
 					Action: line.Action, AccountID: line.AccountID, AssetID: line.AssetID, TransactionID: line.TransactionID,
-					Before: &CorrectionValue{Date: line.Date, Amount: &line.OriginalAmount, Version: &line.UpdatedAt},
+					Before: &CorrectionValue{RemovedAt: &removed.DeletedAt.Time, Evidence: line.Evidence, Date: line.Date, Amount: &line.OriginalAmount, Version: &line.UpdatedAt},
 				})
 				continue
+			}
+			if line.Action != "offset" {
+				return nil, ErrCorrectionSelection
 			}
 			dt, err := time.Parse(time.DateOnly, line.Date)
 			if err != nil {

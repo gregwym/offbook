@@ -21,3 +21,5 @@ A missing result can mean an uncommitted transaction. Check again with the same 
 See `TestCorrectionReceipts`, `TestMCPUnified_CorrectionReceipt` and `TestMCPDebugKey_IndependentOwnedRead`.
 
 [ADR-0027](0027-ledger-offsets.md) uses this transaction for offsets and reversals. It adds version timestamps to the stored changes and a computed review warning to active offset receipts.
+
+[ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) records the deletion time and a fingerprint of the supporting evidence on a withdrawal. The operation hash and request digest stay private.

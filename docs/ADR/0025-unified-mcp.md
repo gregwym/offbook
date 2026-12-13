@@ -25,3 +25,5 @@ See `TestMCPUnifiedAdvisor_CurrentHousehold`, `TestMCPDebugKey_IndependentOwnedR
 [ADR-0026](0026-correction-receipts.md) adds an owner-only historical receipt query to this catalog. Its storage changes do not enable write tools.
 
 [ADR-0027](0027-ledger-offsets.md) extends the unified catalog with two writes. The original report and debug credentials remain read-only.
+
+[ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) adds the separate withdrawal grant and expands reversal to cover withdrawals. Legacy keys remain read-only.

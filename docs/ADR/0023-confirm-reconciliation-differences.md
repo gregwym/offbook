@@ -43,3 +43,5 @@ A difference can persist across pulls. No delay or amount threshold authorizes a
 No schema change, new institution request, assistant write permission or cleanup of prior adjustments is required. Corrections to existing accounts require separate authorization. See the owner route test, account balance tests, Plaid history and relink fixtures, statement import and undo tests, and the manual balance journey in acceptance.
 
 [ADR-0027](0027-ledger-offsets.md) supersedes the assistant write restriction only for explicitly authorized offsets and their reversal. The latest-difference and sync rules above are unchanged.
+
+[ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) extends this exception to separately approved withdrawal and restoration of selected system adjustments.
