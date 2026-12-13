@@ -184,6 +184,7 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 			registerReports(s, tools, reports, family, "read_household_")
 			read.grant.Ledger.HouseholdID = 0
 			registerReports(s, tools, reports, read, "read_personal_")
+			s.AddReceivingMiddleware(unifiedTools)
 		}
 		return s
 	}

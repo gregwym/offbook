@@ -10,6 +10,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -155,7 +156,7 @@ func TestMCPUnifiedAdvisor_CurrentHousehold(t *testing.T) {
 	debug := openReadOnlyDebug(t, db, user)
 	read := func(cs *mcp.ClientSession, name string, args map[string]any, denied bool) string {
 		t.Helper()
-		out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+		out, err := cs.CallTool(t.Context(), mcpservertest.Action(name, args))
 		if err != nil {
 			t.Fatal(err)
 		}

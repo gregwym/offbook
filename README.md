@@ -28,7 +28,38 @@ Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start w
 
 During iteration, connect OpenBot directly to the Streamable HTTP endpoint at `/api/v1/mcp`. Check the assistants assigned to the connection first. Every assigned assistant can use **all current and future unified tools**, including deletion and ledger writes, without a gateway prompt. Leave shared read-only connections unchanged. In **Settings → MCP access**, create a unified key and copy it once into the intended connection’s private `Authorization` header as `Bearer <key>`. Never paste a key into chat.
 
-Check discovery and try `read_accounts`, `read_personal_overview` or `read_household_overview` before requesting changes. Use `read_plaid_originals` for saved records. Only use `read_plaid_source` if a live Plaid request is intended. Confirm each intended change with the owner before writing. To add per-assistant permissions later, use Agent Gateway with distinct clients and separate grants for each tool. Review new tools, require owner approval for writes and disable direct access.
+Refresh the client’s tool list when upgrading. Unified now publishes four tools. Use each previous name as an `action` and put its arguments in `input`. A client that calls the old name directly gets an error. The separate report and debug keys keep their original names and read-only permissions.
+
+| Tool | Actions | Access |
+| --- | --- | --- |
+| `records` | Accounts, transactions, categories, planning, preferences, advisor and multi-record changes | Read and write |
+| `reports` | Personal and household reports, dashboard, dated balances, prices and positions | Read |
+| `sources` | Saved and current Plaid data, sync diagnostics and uploaded statement batches | Read |
+| `ledger` | Reconciliation, transfer links, corrections, receipts and reversals | Read and write |
+
+For example, call `sources` with the following arguments to inspect a statement batch. Replace the sample account ID with one from `records` using `{"action":"read_accounts"}`. Upload statements through the web app. Use `read_plaid_originals` for saved bank records. Only `read_plaid_source` queries the bank provider live.
+
+```json
+{"action":"read_imports","input":{"view":"jobs","account_id":42}}
+```
+
+Each tool lists its actions in the schema. Send `{"action":"read_imports","describe":true}` to see the action’s input schema without running it. Check the action’s own annotations. A grant to a mixed tool includes every write in that tool. Confirm each change with the owner before writing. Require separate approval for deletions. The direct endpoint has no confirmation screen.
+
+### Editing a group of records
+
+Call `records` with `{"action":"read_records","input":{"table":"savings_goals"}}` to discover writable fields. Add an `id` to read the selected row. The [field inventory](docs/ADR/0029-unified-record-actions.md) covers the available tables and exclusions. The following read-only example previews a target change.
+
+```json
+{"action":"read_record_preview","input":{"edits":[{"table":"savings_goals","action":"update","id":17,"fields":{"target_amount":"500.00"}}]}}
+```
+
+Use strings for every field value, including amounts, dates, booleans and referenced IDs. Omit the row ID on create. Supply the ID and omit fields on delete. After approval, pass the same edits, the returned `digest` and a unique `operation_id` to `records` with action `apply_records`. Domain checks can still reject a batch during application. Check `ledger` with `read_correction_receipt` before retrying a lost response. Reuse the operation ID only for an identical retry.
+
+For a record receipt, call `ledger` with `read_record_undo` and `undo_of` set to the receipt ID. After separate approval send `undo_records` with that ID, the new digest and a fresh operation ID. Later changes can prevent reversal. Bank recovery uses the dedicated actions below so posting and matching commit together.
+
+### Account and ledger actions
+
+The action names below are passed inside the corresponding tool.
 
 Account writes are `create_account`, `update_account`, `report_balance`, `confirm_difference` and `delete_account`. Use a display label and at most the four-digit suffix. Keep the account holder, full account number, routing number and address in the web app. Deletion hides the account. It does not disconnect a bank.
 

@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
@@ -63,7 +64,7 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	type args = map[string]any
 	call := func(name string, input args, bad bool) args {
 		t.Helper()
-		r, e := cs.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: input})
+		r, e := cs.CallTool(ctx, mcpservertest.Action(name, input))
 		must(e)
 		wire, e := json.Marshal(r)
 		must(e)
@@ -175,6 +176,22 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 		t.Fatal("missing decision impact")
 	}
 	rejected("already confirmed as new")
+	linkID := decisionLine["confirmed_new_link_id"]
+	edits := []args{{"table": "plaid_transaction_links", "action": "update", "id": linkID, "fields": args{"confirmed_new": "false"}}}
+	check := func(want string) {
+		state := call("read_records", args{"table": "plaid_transaction_links", "id": linkID}, false)
+		if state["values"].(args)["confirmed_new"] != want {
+			t.Fatal(state)
+		}
+	}
+	check("true")
+	trial := call("read_record_preview", args{"edits": edits}, false)
+	check("true")
+	saved := call("apply_records", args{"edits": edits, "digest": trial["digest"], "operation_id": "link-edit"}, false)
+	check("false")
+	back := call("read_record_undo", args{"undo_of": saved["receipt_id"]}, false)
+	call("undo_records", args{"undo_of": saved["receipt_id"], "digest": back["digest"], "operation_id": "link-undo"}, false)
+	check("true")
 	resolveOrder := args{"operation_id": "resolve", "digest": decisionPlan["digest"], "lines": decisionPlan["lines"]}
 	must(tx.Exec("UPDATE plaid_transaction_links SET amount=amount+1"+draft, uid, source).Error)
 	resolvePreview(true)

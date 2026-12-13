@@ -6,8 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -90,7 +89,7 @@ func TestMCPUnified_AccountActions(t *testing.T) {
 	}
 	latest := func() args {
 		t.Helper()
-		res, e := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_reconciliation", Arguments: read})
+		res, e := cs.CallTool(t.Context(), mcpservertest.Action("read_reconciliation", read))
 		must(e)
 		raw, e := json.Marshal(res.StructuredContent)
 		must(e)
@@ -132,7 +131,7 @@ func TestMCPUnified_AccountActions(t *testing.T) {
 		if name != "read_personal_data_health" {
 			input["account_id"] = linked.ID
 		}
-		res, e := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: input})
+		res, e := cs.CallTool(t.Context(), mcpservertest.Action(name, input))
 		must(e)
 		raw, e := json.Marshal(res.StructuredContent)
 		must(e)

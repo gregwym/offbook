@@ -2,6 +2,8 @@
 
 Accepted for the query phase of [#841](https://github.com/gregwym/offbook/issues/841).
 
+The [four-tool contract](0029-unified-record-actions.md) supersedes individual Unified tool names and grants, including the account and daily transaction sections below.
+
 See [direct access during iteration](#direct-access-during-iteration) for the current connection policy.
 
 ## Context

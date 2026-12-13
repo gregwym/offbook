@@ -6,10 +6,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
+
 	"github.com/shopspring/decimal"
 )
 
@@ -88,7 +89,7 @@ func TestMCPDebugPlaidArchive_SavedOriginalOnly(t *testing.T) {
 			}
 			cs := openReadOnlyKey(t, db, user, model.MCPUnified)
 			args := map[string]any{"account_id": bank.ID, "from": tc.date, "to": tc.date}
-			out, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "read_plaid_preview", Arguments: args})
+			out, err := cs.CallTool(ctx, mcpservertest.Action("read_plaid_preview", args))
 			if err != nil || out.IsError {
 				t.Fatalf("preview: %v %+v", err, out)
 			}
@@ -124,7 +125,7 @@ func TestMCPDebugPlaidArchive_SavedOriginalOnly(t *testing.T) {
 			{foreign.ID, "2026-12-01", true, true}, {foreign.ID, "2026-12-01", false, true},
 			{bank.ID, "2026-12-02", false, true}, {bank.ID, "", true, true},
 		} {
-			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_plaid_preview", Arguments: map[string]any{"account_id": tc.id, "from": tc.from, "to": "2026-12-01", "archived_history": tc.archived}})
+			res, err := cs.CallTool(t.Context(), mcpservertest.Action("read_plaid_preview", map[string]any{"account_id": tc.id, "from": tc.from, "to": "2026-12-01", "archived_history": tc.archived}))
 			if err != nil || res.IsError != tc.denied {
 				t.Fatalf("preview %+v: %v %+v", tc, err, res)
 			}
@@ -159,7 +160,7 @@ func TestMCPDebugPlaidArchive_SavedOriginalOnly(t *testing.T) {
 				{map[string]any{"account_id": portfolio.ID, "source_id": saved}, true, nil},
 				{map[string]any{"account_id": foreign.ID}, true, nil},
 			} {
-				res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: tc.args})
+				res, err := session.CallTool(ctx, mcpservertest.Action(name, tc.args))
 				if err != nil || res.IsError != tc.wantError {
 					t.Fatalf("archive access failed: %v (%+v)", err, res)
 				}

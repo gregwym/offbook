@@ -100,6 +100,20 @@ func TestMCPDebugDiagnostics_SavedStateWithOwningGrant(t *testing.T) {
 	create(&model.PlaidSyncError{UserID: user, PlaidItemID: item.ID, ErrorCode: model.PlaidSyncErrorCodeMapping, ErrorMessage: "sample mapping error",
 		RawPayload: json.RawMessage(`{"PlaidTransactionID":"sample-error-row","Amount":"-4.125","source_provider_id":"before-relink-id","source_digest":"omit-secret-echo"}`)})
 
+	unified := openReadOnlyKey(t, db, user, model.MCPUnified)
+	for _, sample := range []struct {
+		account, job int64
+		bad          bool
+	}{{own.ID, ownJob.ID, false}, {foreign.ID, foreignJob.ID, true}} {
+		result, err := unified.CallTool(ctx, &mcp.CallToolParams{Name: "sources", Arguments: map[string]any{"action": "read_imports", "input": map[string]any{"view": "staged_rows", "account_id": sample.account, "job_id": sample.job}}})
+		if err != nil || result.IsError != sample.bad {
+			t.Fatal(result, err)
+		}
+		data, _ := json.Marshal(result.StructuredContent)
+		if !sample.bad && !strings.Contains(string(data), "parsed ledger sample") {
+			t.Fatal(string(data))
+		}
+	}
 	issued, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueUserKey(ctx, model.MCPDebug, user)
 	if err != nil {
 		t.Fatal(err)
