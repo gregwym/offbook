@@ -371,7 +371,35 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		if !found {
 			t.Fatal("lost the conflicting version")
 		}
-		undo(linked, *saved.JobID)
+		// An unlinked conflicting document must not invalidate the native
+		// posting or prevent independent confirmation by a correct file.
+		var original model.Transaction
+		check(db.Where("account_id=? AND plaid_transaction_id=?", linked.ID, "original-id").Take(&original).Error)
+		correct := "Date,Description,Amount,Transaction ID\n2025-03-12,Verified,-12,original-id\n"
+		for _, removed := range []bool{false, true} {
+			if removed {
+				undo(linked, *saved.JobID)
+			}
+			for range 2 {
+				do("POST", syncPath, "", 204, nil)
+			}
+			check(db.Model(&service.ActivityEvidence{}).Where("account_id=? AND source='plaid' AND source_key=? AND decision='conflict' AND withdrawn_at IS NULL", linked.ID, "original-id").Count(&count).Error)
+			if count != 0 {
+				t.Errorf("native replay became a conflict (document withdrawn=%t)", removed)
+			}
+			proof := upload(linked, "activity.csv", correct, false, nil)
+			if proof.Rows[0].Match != original.ID || proof.DuplicateCount != 1 {
+				t.Errorf("correct evidence lost its posting (document withdrawn=%t): %+v", removed, proof.Rows[0])
+				continue
+			}
+			if !removed {
+				receipt := save(linked, correct)
+				if receipt.Rows[0].Match != original.ID || receipt.InsertedCount != 0 {
+					t.Fatal("correct file did not support the original")
+				}
+				undo(linked, *receipt.JobID)
+			}
+		}
 	}
 	csv := "Date,Description,Amount,Transaction ID\n2025-03-12,Original,-12,original-id\n2026-10-01,Missing,-6,\n"
 	matched := save(linked, csv)

@@ -218,17 +218,24 @@ func (b accountBook) reference(uid, aid int64, ref string) (int64, bool) {
 			break
 		}
 	}
+	known := id != 0
 	digest := checksum(uid, aid, ref)
 	for _, e := range b.Links {
 		if e.ReferenceDigest == nil || *e.ReferenceDigest != digest {
 			continue
 		}
-		if e.TransactionID == nil || id != 0 && *e.TransactionID != id {
+		// An unlinked document can block a new posting, but has no
+		// posting of its own to contradict a known ledger identity.
+		known = true
+		if e.TransactionID == nil {
+			continue
+		}
+		if id != 0 && *e.TransactionID != id {
 			return 0, true
 		}
 		id = *e.TransactionID
 	}
-	return id, id != 0
+	return id, known
 }
 
 // Provider rows still use their native archive. Only collisions require an
