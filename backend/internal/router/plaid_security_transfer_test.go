@@ -187,13 +187,17 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	assertLedger(expectedCurrent, 0)
 
 	// Redelivery keeps the same source. Undo must use the persisted receipt.
-	apply := func(p plaid.CorrectionPreview, op string) plaid.CorrectionReceipt {
+	orderFor := func(p plaid.CorrectionPreview, op string) plaid.CorrectionOrder {
 		t.Helper()
 		raw, e := json.Marshal(p)
 		check(e)
-		order := plaid.OffsetOrder{OperationID: op}
+		order := plaid.CorrectionOrder{OperationID: op}
 		check(json.Unmarshal(raw, &order))
-		receipt, e := corrections.ApplyOffsets(t.Context(), user.ID, order, p.UndoOf)
+		return order
+	}
+	apply := func(p plaid.CorrectionPreview, op string) plaid.CorrectionReceipt {
+		t.Helper()
+		receipt, e := corrections.ApplyCorrection(t.Context(), user.ID, orderFor(p, op), p.UndoOf)
 		check(e)
 		return receipt
 	}
@@ -202,6 +206,24 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	assertLedger("130", 1)
 	reverse, err := plaid.NewCorrectionReceipts(db).Preview(t.Context(), user.ID, nil, receipt.ID)
 	check(err)
+	// A changed source date invalidates a withdrawal even at unchanged quantity.
+	targets := []plaid.CorrectionItem{{Action: "withdraw_adjustment", TransactionID: receipt.Changes[0].TransactionID}}
+	old, err := corrections.Preview(t.Context(), user.ID, targets, 0)
+	check(err)
+	move := func(ago int) {
+		t.Helper()
+		check(db.Model(&plaidsource.Row{}).Where("user_id=? AND id=?", user.ID, planned.Lines[0].SourceID).Update("booked_date", day(ago)).Error)
+	}
+	move(59)
+	if _, err := corrections.WithdrawAdjustments(t.Context(), user.ID, orderFor(old, "stale")); err != plaid.ErrCorrectionConflict {
+		t.Fatalf("wrong result after source date changed: %v", err)
+	}
+	alerts, err := corrections.AdjustmentsToReview(t.Context(), user.ID, account.ID, stable.ID, "", "")
+	check(err)
+	if len(alerts) != 1 || alerts[0] != targets[0].TransactionID {
+		t.Fatalf("wrong alerts %v", alerts)
+	}
+	move(60)
 	apply(reverse, "undo")
 	assertLedger(expectedCurrent, 0)
 

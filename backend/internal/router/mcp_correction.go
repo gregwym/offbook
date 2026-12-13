@@ -13,7 +13,7 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 	if !t.IsUnified() {
 		return
 	}
-	mcpserver.AddDebugTool(t, "correction_preview", "Preview selected items or supply undo_of alone to reverse an offset receipt. Compare ledger sums with any reported quantity at its own timestamp. A null unit price means valuation is unavailable.",
+	mcpserver.AddDebugTool(t, "correction_preview", "Preview selected items or supply undo_of alone to reverse one correction receipt. Compare ledger sums with any reported quantity at its own timestamp. A null unit price means valuation is unavailable.",
 		func(ctx context.Context, userID int64, in struct {
 			Items  []plaid.CorrectionItem `json:"items,omitempty"`
 			UndoOf int64                  `json:"undo_of,omitempty"`
@@ -41,8 +41,7 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 			}
 			return mcpserver.DebugResult{Data: receipt}, err
 		})
-	apply := func(ctx context.Context, userID int64, in plaid.OffsetOrder, undoOf int64) (mcpserver.DebugResult, error) {
-		receipt, err := svc.ApplyOffsets(ctx, userID, in, undoOf)
+	result := func(receipt plaid.CorrectionReceipt, err error) (mcpserver.DebugResult, error) {
 		switch {
 		case errors.Is(err, plaid.ErrReceiptSelector):
 			err = mcpserver.DebugError("Provide a unique operation ID.")
@@ -52,17 +51,21 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 		return mcpserver.DebugResult{Data: receipt}, err
 	}
 	mcpserver.AddWriteTool(t, "apply_correction", "Add opposite adjustments for posted flows, leaving originals intact. Copy the digest and lines from read_correction_preview (offset items only). Require owner approval in Agent Gateway.", false,
-		func(ctx context.Context, userID int64, in plaid.OffsetOrder) (mcpserver.DebugResult, error) {
-			return apply(ctx, userID, in, 0)
+		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
+			return result(svc.ApplyCorrection(ctx, userID, in, 0))
 		})
-	mcpserver.AddWriteTool(t, "undo_correction", "Remove all unchanged offsets from one receipt. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
+	mcpserver.AddWriteTool(t, "withdraw_adjustments", "Remove selected system adjustments. Copy the digest and lines from read_correction_preview (withdraw_adjustment items only). Require separate owner approval in Agent Gateway.", true,
+		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
+			return result(svc.WithdrawAdjustments(ctx, userID, in))
+		})
+	mcpserver.AddWriteTool(t, "undo_correction", "Reverse one receipt in full by removing unchanged offsets or restoring withdrawn adjustments. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in struct {
-			plaid.OffsetOrder
+			plaid.CorrectionOrder
 			UndoOf int64 `json:"undo_of"`
 		}) (mcpserver.DebugResult, error) {
 			if in.UndoOf <= 0 {
 				return mcpserver.DebugResult{}, mcpserver.DebugError("Provide a positive receipt ID.")
 			}
-			return apply(ctx, userID, in.OffsetOrder, in.UndoOf)
+			return result(svc.ApplyCorrection(ctx, userID, in.CorrectionOrder, in.UndoOf))
 		})
 }

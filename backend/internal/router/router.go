@@ -210,7 +210,8 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 		DebugTools: func(t *mcpserver.DebugTools) {
 			registerDebugAccounts(t, accountSvc)
 			registerDebugTransactions(t, transactionSvc)
-			registerDebugReconciliation(t, reconciliationSvc)
+			corrections := plaidsvc.NewCorrectionReceipts(gormDB)
+			registerDebugReconciliation(t, reconciliationSvc, corrections)
 			registerDebugPrices(t, accountSvc, positionRepo, priceRepo, transactionSvc)
 			registerDebugPlans(t, budgetSvc, savingsGoalSvc)
 			registerDebugCategories(t, categorySvc, ruleSvc, verdictSvc)
@@ -223,7 +224,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugHistory(t, gormDB, transferMatchingSvc)
 			registerDebugSync(t, gormDB, plaidSvc)
 			registerDebugPlaidArchive(t, plaidSourceSvc)
-			registerCorrectionTools(t, plaidsvc.NewCorrectionReceipts(gormDB))
+			registerCorrectionTools(t, corrections)
 			registerDebugPlaidSource(t, plaidSvc)
 		},
 	})

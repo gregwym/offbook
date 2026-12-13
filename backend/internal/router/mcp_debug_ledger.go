@@ -9,6 +9,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
 type debugDateRange struct {
@@ -260,9 +261,12 @@ type debugReconciliationInput struct {
 	AssetID   int64 `json:"asset_id,omitempty" jsonschema:"Only checkpoints for this asset."`
 }
 
-func registerDebugReconciliation(t *mcpserver.DebugTools, reconciliations *service.ReconciliationService) {
-	mcpserver.AddDebugTool(t, "offbook_reconciliation",
-		"Read the stored observation history for your account, including reported quantities, ledger balances before reconciliation, and linked adjustment entries.",
+func registerDebugReconciliation(t *mcpserver.DebugTools, reconciliations *service.ReconciliationService, corrections *plaid.CorrectionReceipts) {
+	description := "Read the stored observation history for your account, including reported quantities, ledger balances before reconciliation, and linked adjustment entries."
+	if t.IsUnified() {
+		description += " The adjustments_to_review list covers offset IDs in the selected date and asset range, independently of checkpoint pagination."
+	}
+	mcpserver.AddDebugTool(t, "offbook_reconciliation", description,
 		func(ctx context.Context, userID int64, in debugReconciliationInput) (mcpserver.DebugResult, error) {
 			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
@@ -289,6 +293,10 @@ func registerDebugReconciliation(t *mcpserver.DebugTools, reconciliations *servi
 					rows = append(rows, row)
 				}
 			}
-			return debugListPage(rows, in.debugPage), nil
+			result := debugListPage(rows, in.debugPage)
+			if t.IsUnified() {
+				result.AdjustmentsToReview, err = corrections.AdjustmentsToReview(ctx, userID, in.AccountID, in.AssetID, in.From, in.To)
+			}
+			return result, err
 		})
 }
