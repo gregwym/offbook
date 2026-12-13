@@ -1049,9 +1049,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			switch {
 			case strings.Contains(msg, "no local account for plaid_account_id"):
 				return model.PlaidSyncErrorCodeMapping
-			case strings.Contains(msg, "parse date"), strings.Contains(msg, "parse authorized_date"):
+			case errors.Is(err, errMissingBankAmount), strings.Contains(msg, "parse date"), strings.Contains(msg, "parse authorized_date"):
 				return model.PlaidSyncErrorCodeValidation
-			case strings.Contains(msg, "numeric field overflow"), strings.Contains(msg, "value out of range"):
+			case errors.Is(err, errBankAmountRange), strings.Contains(msg, "numeric field overflow"), strings.Contains(msg, "value out of range"):
 				return model.PlaidSyncErrorCodeDecimalOverflow
 			case strings.Contains(msg, "transaction_id empty"), strings.Contains(msg, "account_id empty"):
 				return model.PlaidSyncErrorCodeValidation

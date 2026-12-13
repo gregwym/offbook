@@ -174,7 +174,7 @@ type RemovedPlaidTransaction struct {
 type PlaidTransaction struct {
 	PlaidTransactionID string
 	PlaidAccountID     string
-	Amount             decimal.Decimal // Plaid sign convention
+	Amount             *decimal.Decimal // Plaid sign convention. Missing is distinct from zero.
 	Currency           string
 	Name               string  // Plaid `name` (raw description)
 	MerchantName       *string // Plaid `merchant_name` (may be nil)
@@ -665,18 +665,12 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 		}
 	}
 	for i, t := range resp.GetAdded() {
-		row, err := convertPlaidTransaction(t, raw.Added[i])
-		if err != nil {
-			return SyncTransactionsPage{}, err
-		}
+		row := convertPlaidTransaction(t, raw.Added[i])
 		row.source = newSourceCapture("bank", "added", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Added[i])
 		page.Added = append(page.Added, row)
 	}
 	for i, t := range resp.GetModified() {
-		row, err := convertPlaidTransaction(t, raw.Modified[i])
-		if err != nil {
-			return SyncTransactionsPage{}, err
-		}
+		row := convertPlaidTransaction(t, raw.Modified[i])
 		row.source = newSourceCapture("bank", "modified", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Modified[i])
 		page.Modified = append(page.Modified, row)
 	}
@@ -925,21 +919,18 @@ func convertPlaidSecurity(s plaid.Security) PlaidSecurity {
 
 // convertPlaidTransaction uses the original decimal for sync and replay.
 // The SDK rounds to float64. Keep Plaid's sign until the ledger mapper runs.
-func convertPlaidTransaction(t plaid.Transaction, raw json.RawMessage) (PlaidTransaction, error) {
+func convertPlaidTransaction(t plaid.Transaction, raw json.RawMessage) PlaidTransaction {
 	var fields struct {
 		Amount *decimal.Decimal `json:"amount"`
 	}
-	if err := json.Unmarshal(raw, &fields); err != nil || fields.Amount == nil || !fitsLedgerAmount(*fields.Amount) {
-		return PlaidTransaction{}, errors.New("plaid: missing or invalid transaction amount")
-	}
-	amount := *fields.Amount
-	if amount.IsZero() {
-		amount = decimal.Zero
+	// Validate in the per-row mapper so a bad amount cannot reject a whole page.
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		fields.Amount = nil
 	}
 	out := PlaidTransaction{
 		PlaidTransactionID: t.GetTransactionId(),
 		PlaidAccountID:     t.GetAccountId(),
-		Amount:             amount,
+		Amount:             fields.Amount,
 		Currency:           t.GetIsoCurrencyCode(),
 		Name:               t.GetName(),
 		Date:               t.GetDate(),
@@ -963,15 +954,5 @@ func convertPlaidTransaction(t plaid.Transaction, raw json.RawMessage) (PlaidTra
 		out.PFCPrimary = pfc.GetPrimary()
 		out.PFCDetailed = pfc.GetDetailed()
 	}
-	return out, nil
-}
-
-// transactions.amount is numeric(30,18). Reject overflow or a change
-// in value at storage precision. Extra trailing zeros are harmless.
-func fitsLedgerAmount(v decimal.Decimal) bool {
-	if v.IsZero() {
-		return true
-	}
-	digitsBeforePoint := int64(v.NumDigits()) + int64(v.Exponent())
-	return digitsBeforePoint <= 12 && digitsBeforePoint >= -17 && v.Equal(v.Truncate(18))
+	return out
 }

@@ -74,7 +74,7 @@ func TestBankAmountPrecision(t *testing.T) {
 		t.Run(tc.amount, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				_, _ = io.WriteString(w, `{"added":[{"transaction_id":"a","amount":`+tc.amount+`}],"modified":[{"transaction_id":"b","amount":`+tc.amount+`}],"removed":[],"next_cursor":"","has_more":false,"request_id":"fixture"}`)
+				_, _ = io.WriteString(w, `{"added":[{"transaction_id":"a","account_id":"acct","date":"2026-12-02","amount":`+tc.amount+`}],"modified":[{"transaction_id":"b","account_id":"acct","date":"2026-12-02","amount":`+tc.amount+`}],"removed":[],"next_cursor":"","has_more":false,"request_id":"fixture"}`)
 			}))
 			defer srv.Close()
 			client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "fixture", Secret: "fixture", Env: srv.URL})
@@ -82,17 +82,18 @@ func TestBankAmountPrecision(t *testing.T) {
 				t.Fatal(err)
 			}
 			page, err := client.SyncTransactions(t.Context(), "fixture", "", 0)
-			if tc.want == "" {
-				if err == nil {
-					t.Fatal("accepted missing amount or value outside ledger precision")
+			if err != nil || len(page.Added) != 1 || len(page.Modified) != 1 {
+				t.Fatalf("sync must return both rows: %v", err)
+			}
+			for _, row := range []plaidsvc.PlaidTransaction{page.Added[0], page.Modified[0]} {
+				mapped, err := plaidsvc.MapPlaidTransaction(row, 1, 2, 3, nil, nil)
+				if tc.want == "" {
+					if err == nil {
+						t.Fatal("accepted missing amount or value outside ledger precision")
+					}
+				} else if err != nil || mapped.Amount.Neg().String() != tc.want {
+					t.Fatalf("amount on %s: %v, %v", row.PlaidTransactionID, mapped.Amount, err)
 				}
-				return
-			}
-			if err != nil {
-				t.Fatal(err)
-			}
-			if len(page.Added) != 1 || len(page.Modified) != 1 || page.Added[0].Amount.String() != tc.want || page.Modified[0].Amount.String() != tc.want {
-				t.Fatalf("wrong amount on add or update: %+v", page)
 			}
 		})
 	}
