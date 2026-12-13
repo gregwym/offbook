@@ -12,7 +12,9 @@ Use the first current balance returned alongside a successful import, including 
 
 Show posted, signed pending and the ledger including pending alongside the dated bank figure. Before there is a basis for the opening, show the balance as unknown. The issuer may already include pending charges. Its current figure is independent of statement history.
 
-For newly inserted posted history dated before the first report day, subtract the signed amount once from the original system opening and extend the date as needed. Leave settlements of existing pending entries, retries, removals and subsequent reports out of this calculation. Use the original observation, ledger and existing correction receipts. Other openings, adjustments, non-Plaid observations or owner decisions prevent automatic revision. Entries dated on the report day cannot reliably be assigned to an earlier cutoff by date alone. Any difference remains visible.
+For newly inserted posted history dated before the first report day, subtract the signed amount once from the original system opening and extend the date as needed. A pending reference alone does not mean a local entry was replaced. Exclude actual settlements of existing pending entries, retries, removals and later reports. If a matching first Plaid report left no opening in an older version, the original opening was implicitly zero. Create its row against that first report only when eligible history arrives.
+
+Protect explicit corrections, withdrawn openings, adjustments and imported statements. An owner-confirmed match records a cutoff without editing the opening. Offset only entries strictly earlier than both the first report and every such close, keeping the matched total and receipt intact. A date cannot prove which entries the bank included. Same-day entries remain in the ledger for review, and an issuer that omits earlier postings can still leave a visible difference.
 
 ## Owner confirmation
 
@@ -26,4 +28,4 @@ Recheck the owner, locked ledger, preview and prior confirmation before saving. 
 
 ## Evidence and recovery
 
-See `TestService_SyncItem_OpeningFollowsImportedHistory`, `TestService_SyncItem_FirstBankReport`, `TestCardOpening_ExistingMissingReportAndDecision`, `TestReconciliationOwnerConfirmation` and the account and reconciliation page tests. Migration 65 adds only a nullable statement receipt. Restoring the previous images stops new actions. Retain the column and all owner decisions.
+See `TestService_SyncItem_OpeningFollowsImportedHistory`, `TestService_SyncItem_FirstBankReport`, `TestCardOpening_ExistingMissingReportAndDecision`, `TestCardOpening_LateHistory`, `TestReconciliationOwnerConfirmation` and the account and reconciliation page tests. Migration 65 adds only a nullable statement receipt. Restoring the previous images stops new actions. Retain the column and all owner decisions.

@@ -990,7 +990,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		pendingCleared := make(map[int64]bool)
 		fresh := make(map[int64][]string)
 		rememberInsert := func(row model.Transaction, pt PlaidTransaction, n int64) {
-			if n > 0 && !row.Pending && pt.PendingTransactionID == "" {
+			// A replacement returns before insertion. The provider can also
+			// reference a pending ID that was never in this ledger.
+			if n > 0 && !row.Pending {
 				fresh[row.AccountID] = append(fresh[row.AccountID], pt.PlaidTransactionID)
 			}
 		}

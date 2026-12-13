@@ -367,6 +367,132 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 	}
 }
 
+func TestCardOpening_LateHistory(t *testing.T) {
+	for _, tc := range []struct {
+		name, action, wantOpening, wantTotal string
+		legacy, unseenPending                bool
+		chargeDaysAgo                        int
+	}{
+		{"unknown pending predecessor", "", "-35", "-50", false, true, 30},
+		{"confirmed match", "match", "-35", "-50", false, false, 30},
+		{"after matched close", "match", "-40", "-55", false, false, 1},
+		{"legacy implicit zero", "", "5", "-50", true, false, 30},
+		{"confirmed adjustment", "adjustment", "-40", "-57", false, false, 30},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := openPlaidTestDB(t)
+			ctx := t.Context()
+			user := seedPlaidTestUser(t, db)
+			now := time.Now().UTC()
+			day := func(days int) string { return now.AddDate(0, 0, -days).Format(time.DateOnly) }
+			var round atomic.Int32
+			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				n := round.Load()
+				switch r.URL.Path {
+				case "/accounts/get":
+					report := "50"
+					if tc.legacy && n == 0 {
+						report = "null"
+					}
+					fmt.Fprintf(w, `{"accounts":[{"account_id":"card","name":"Card","type":"credit","subtype":"credit card","balances":{"current":%s,"iso_currency_code":"USD"}}],"item":{"item_id":"late","products":["transactions"]}}`, report)
+				case "/transactions/sync":
+					entry := map[string]any{"account_id": "card", "name": "Charge", "iso_currency_code": "USD", "transaction_id": "recent", "date": day(7), "amount": 10}
+					if tc.legacy {
+						entry["amount"] = 50
+					}
+					if n > 0 {
+						entry["transaction_id"], entry["date"], entry["amount"] = "old", day(tc.chargeDaysAgo), 5
+						if tc.unseenPending {
+							entry["pending_transaction_id"] = "never-imported"
+						}
+					}
+					if err := json.NewEncoder(w).Encode(map[string]any{"added": []any{entry}, "modified": []any{}, "removed": []any{}, "next_cursor": fmt.Sprint(n + 1), "has_more": false}); err != nil {
+						t.Error(err)
+					}
+				default:
+					t.Errorf("unexpected request %s", r.URL.Path)
+				}
+			}))
+			defer upstream.Close()
+			svc := newOpeningService(t, db, user, "late", upstream.URL)
+			if err := svc.SyncItem(ctx, user, "late"); err != nil {
+				t.Fatal(err)
+			}
+			accounts := repository.NewAccountRepository(db)
+			rows := repository.NewTransactionRepository(db)
+			obs := repository.NewBalanceObservationRepository(db)
+			a, err := accounts.FindByPlaidAccountID(ctx, user, "card")
+			if err != nil {
+				t.Fatal(err)
+			}
+			asset := a.PrimaryQuoteAssetID
+			if tc.legacy {
+				opening, err := service.ReconcilePosition(ctx, rows, obs, user, a.ID, asset, decimal.NewFromInt(-50), now, "plaid")
+				if err != nil || opening != nil {
+					t.Fatalf("legacy opening %+v: %v", opening, err)
+				}
+			}
+			first, err := obs.ListByAccountAsset(ctx, user, a.ID, asset)
+			if err != nil || len(first) != 1 {
+				t.Fatalf("first report %+v: %v", first, err)
+			}
+			if tc.action != "" {
+				details := service.NewAccountService(db, accounts, repository.NewAssetRepository(db), repository.NewPositionRepository(db))
+				in := service.CardStatementInput{Day: day(3), Balance: "-50"}
+				if tc.action == "adjustment" {
+					in.Balance = "-52"
+				}
+				preview, err := details.CardStatement(ctx, user, a.ID, in)
+				if err != nil {
+					t.Fatal(err)
+				}
+				in.Action, in.Version, in.Confirmed = tc.action, preview.Version, true
+				if _, err := details.CardStatement(ctx, user, a.ID, in); err != nil {
+					t.Fatal(err)
+				}
+			}
+			for i := int32(1); i <= 2; i++ {
+				round.Store(i)
+				if err := svc.SyncItem(ctx, user, "late"); err != nil {
+					t.Fatal(err)
+				}
+				total, err := rows.FoldQuantity(ctx, user, a.ID, asset)
+				if err != nil || total.String() != tc.wantTotal {
+					t.Errorf("round %d: ledger %s, want %s: %v", i, total, tc.wantTotal, err)
+				}
+				entries, err := rows.ListReconciling(ctx, user, a.ID)
+				wantEntries := 1
+				if tc.action == "adjustment" {
+					wantEntries++
+				}
+				if err != nil || len(entries) != wantEntries || entries[0].Kind != model.KindOpeningBalance ||
+					entries[0].Amount.String() != tc.wantOpening || entries[0].CausedByObservationID == nil || *entries[0].CausedByObservationID != first[0].ID {
+					t.Fatalf("round %d: opening should be %s against first report, got %+v: %v", i, tc.wantOpening, entries, err)
+				}
+				if tc.action != "" {
+					report, err := service.NewReconciliationService(rows, obs, accounts, 0.3).Report(ctx, user, a.ID)
+					if err != nil {
+						t.Fatal(err)
+					}
+					found := false
+					for _, cp := range report.Checkpoints {
+						if cp.Resolution != nil && cp.Resolution.Action == tc.action {
+							found = true
+							if tc.action == "match" && !cp.Difference.IsZero() {
+								t.Errorf("matched statement changed: %+v", cp)
+							}
+						}
+					}
+					if !found {
+						t.Fatal("missing owner decision")
+					}
+				}
+			}
+		})
+	}
+}
+
 func TestCardOpening_ExistingMissingReportAndDecision(t *testing.T) {
 	db := openPlaidTestDB(t)
 	ctx := t.Context()
