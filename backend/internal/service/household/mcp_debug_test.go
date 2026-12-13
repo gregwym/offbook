@@ -200,7 +200,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	t.Run("unified", func(t *testing.T) {
 		cs := client(token)
 		for _, old := range []*mcp.ClientSession{debug, report} {
-			for _, name := range []string{"read_accounts", "read_plaid_preview", "apply_correction"} {
+			for _, name := range []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "apply_correction"} {
 				if _, err := old.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 					t.Fatalf("old key could invoke %s", name)
 				}
@@ -210,7 +210,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows.Tools) != 29 {
+		if len(rows.Tools) != 30 {
 			t.Fatalf("unexpected tool count %d", len(rows.Tools))
 		}
 		for _, tool := range rows.Tools {

@@ -34,6 +34,8 @@ For a spending breakdown call `read_transactions` with `spending: true`. The dec
 
 To check a discrepancy without changing the ledger, grant `read_plaid_preview`. Supply an Offbook account ID and inclusive `from` and `to` dates in YYYY-MM-DD format. Set `archived_history: true` to preview eligible retired bank history. Both modes use saved records only. Bank sync, preview and archived recovery read the original decimal amount. If a bank amount is missing or cannot fit the ledger exactly (12 integer places and 18 decimal places), sync records a row error and continues with the other transactions. Preview excludes that record and archived recovery skips it. Review new and changed tool definitions in the gateway before granting access.
 
+Use `read_correction_receipt` with either an `operation_id` (to check a lost response) or a `receipt_id`. It returns your recorded changes and any reversal link. A missing receipt can mean work is still in progress. Check again before retrying. The query cannot create or undo a correction. This phase has no production receipt writer. See [correction receipts](docs/ADR/0026-correction-receipts.md).
+
 Under **Manage read-only report and debug keys**, existing clients keep their original tools. Replace or revoke each key independently. Removing gateway permissions leaves direct keys active. To disconnect, disable the gateway connection and revoke its unified key in Settings. See [MCP credential boundaries](docs/ADR/0025-unified-mcp.md).
 
 ## Development options
