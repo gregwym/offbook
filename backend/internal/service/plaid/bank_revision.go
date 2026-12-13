@@ -87,9 +87,6 @@ func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, s
 			if !match {
 				continue
 			}
-			if incoming == old.PayloadDigest && old.Reason != plaidsource.HistoryCapture {
-				break
-			}
 			src.row.PayloadDigest = old.PayloadDigest
 			src.prior = &old
 			src.current = i == 0 && old.Outcome == "booked" && old.TransactionID != nil && !changed[key]

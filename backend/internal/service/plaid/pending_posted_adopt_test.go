@@ -61,7 +61,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 			}}
 			resp["removed"] = []map[string]any{{"transaction_id": "ptx-pending"}}
 			resp["next_cursor"] = "c2"
-		case 4, 5, 6, 7, 8:
+		case 4, 5, 6, 7, 8, 9:
 			event := "modified"
 			if n == 4 {
 				event = "added"
@@ -76,9 +76,12 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 				"original_description": "fixture bank text",
 			}
 			resp[event] = []map[string]any{posted}
-			if n == 8 {
+			if n >= 8 {
 				correction := maps.Clone(posted)
 				correction["amount"] = 47
+				if n == 9 {
+					delete(posted, "original_description")
+				}
 				resp[event] = []map[string]any{correction, posted}
 			}
 			resp["next_cursor"] = "later"
@@ -197,9 +200,13 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	if n != 1 {
 		t.Errorf("rows after idempotent resync = %d, want 1", n)
 	}
-	for i, want := range []int64{-46, -46, -47, -46, -46} {
-		if _, err := svc.SyncTransactions(t.Context(), userID, "item-adopt-1"); err != nil {
+	for i, want := range []int64{-46, -46, -47, -46, -46, -46} {
+		result, err := svc.SyncTransactions(t.Context(), userID, "item-adopt-1")
+		if err != nil {
 			t.Fatal(err)
+		}
+		if i >= 4 && result.Modified != 2 {
+			t.Fatalf("sync %d: expected both corrections, got %d", i+4, result.Modified)
 		}
 		var stored model.Transaction
 		if err := g.First(&stored, got.ID).Error; err != nil || !stored.Amount.Equal(decimal.NewFromInt(want)) {
@@ -219,9 +226,13 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 			}
 		} else if len(sources) != 2 {
 			t.Fatalf("amount correction produced %d revisions", len(sources))
+		} else if i >= 4 {
+			replay, err := plaidsource.New(g).Replay(t.Context(), userID, acct.ID, "2026-10-11", "2026-10-11")
+			if err != nil || len(replay) != 2 || replay[0].ID != sources[0].ID || replay[1].Event != "removed" || replay[1].ProviderID != "ptx-pending" {
+				t.Fatalf("sync %d: replay lost the return to the initial amount: %v", i+4, err)
+			}
 		}
 	}
-
 }
 
 // #690: Plaid can remove the pending ID in one drain and add its posted

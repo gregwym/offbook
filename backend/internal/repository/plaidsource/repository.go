@@ -75,7 +75,12 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 	}
 	// Synchronization can see a previously added payload again without
 	// applying it. Keep that sighting from reordering accepted revisions.
-	if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {
+	if row.Product == "bank" && row.Reason == "modified" {
+		// Corrections on one page share a receipt time. Apply them in
+		// save order even when the last one reuses an older source ID.
+		applied := time.Now().UTC()
+		row.ReplaySeenAt = &applied
+	} else if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {
 		row.ReplaySeenAt = &row.LastSeenAt
 	}
 	insert := db.Clauses(clause.OnConflict{Columns: key, DoNothing: true}).Create(&row)

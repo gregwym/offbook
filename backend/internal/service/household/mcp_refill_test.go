@@ -119,6 +119,8 @@ func TestMCPRefillOriginals(t *testing.T) {
 		if in.Cursor == cursor || strings.HasPrefix(in.Cursor, "daily-") {
 			modified := row("early")
 			switch mode.Load() {
+			case "saved-omitted":
+				modified = original
 			case "different", "no-text":
 			case "batch":
 				modified = strings.Replace(modified, `"hidden-original"`, `"another"`, 1) + "," + strings.Replace(modified, `"hidden-original"`, "null", 1)
@@ -323,6 +325,35 @@ func TestMCPRefillOriginals(t *testing.T) {
 	if order("withdraw_adjustment", adjustment)["digest"] != withdraw["digest"] {
 		t.Fatal("refill changed withdrawal evidence")
 	}
+	syncDaily := func(t *testing.T, change string) {
+		t.Helper()
+		mode.Store(change)
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/items/refill-item/sync-transactions", nil)
+		req.AddCookie(ownerCookie)
+		res := httptest.NewRecorder()
+		app.Config.Handler.ServeHTTP(res, req)
+		if res.Code != http.StatusOK {
+			t.Fatalf("sync: %d %s", res.Code, res.Body)
+		}
+	}
+	undo := args{"undo_of": receipt["receipt_id"]}
+	before := correction(session, "read_correction_preview", undo, false)
+	syncDaily(t, "saved-omitted")
+	var saved model.Transaction
+	if err := db.First(&saved, booked[0].ID).Error; err != nil || !saved.UpdatedAt.Equal(booked[0].UpdatedAt) || !saved.Amount.Equal(booked[0].Amount) {
+		t.Errorf("exact redelivery changed the booking: %v, amount %s", err, saved.Amount)
+	}
+	current, err := repo.Find(ctx, owner, account.ID, detail.ID)
+	if err != nil || current.Event != "added" || current.SupplementalDescription == nil || current.SupplementalDescription.Text != "hidden-original" {
+		t.Errorf("exact redelivery changed the source: %v, event %s", err, current.Event)
+	}
+	if order("withdraw_adjustment", adjustment)["digest"] != withdraw["digest"] {
+		t.Error("exact redelivery changed withdrawal evidence")
+	}
+	if correction(session, "read_correction_preview", undo, false)["digest"] != before["digest"] {
+		t.Fatal("exact redelivery changed receipt undo evidence")
+	}
+	check(2)
 	correction(session, "withdraw_adjustments", withdraw, false)
 	var ledger []model.Transaction
 	if err := db.Where("user_id = ? AND account_id = ?", owner, account.ID).Order("id").Find(&ledger).Error; err != nil || len(ledger) != len(booked) {
@@ -342,14 +373,7 @@ func TestMCPRefillOriginals(t *testing.T) {
 	correction(session, "read_correction_preview", offset, true)
 	for _, change := range []string{"different", "null", "no-text", "batch", "amount"} {
 		t.Run(change, func(t *testing.T) {
-			mode.Store(change)
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/items/refill-item/sync-transactions", nil)
-			req.AddCookie(ownerCookie)
-			res := httptest.NewRecorder()
-			app.Config.Handler.ServeHTTP(res, req)
-			if res.Code != http.StatusOK {
-				t.Fatalf("sync: %d %s", res.Code, res.Body)
-			}
+			syncDaily(t, change)
 			var entry model.Transaction
 			if err := db.First(&entry, early.ID).Error; err != nil {
 				t.Fatal(err)
