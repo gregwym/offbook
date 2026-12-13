@@ -42,6 +42,12 @@ Extend the [ADR-0023](0023-confirm-reconciliation-differences.md) exception to a
 
 Check every effective revision for that provider ID, including removals without account or ledger links. Flag an unverifiable active receipt and refuse the entire reversal. Reuse archive undo with the stored IDs and versions. Before filtering either added or modified rows, collect replacement links from both streams. A modification may supply the only pending ID for an earlier addition in the same sync. Check failed-row retries against the same withdrawal rules. Link ignored replacement captures to the deleted entry in the existing archive so a later update can omit the pending ID. Keep these links scoped to the owner, connection and account. Ordinary user deletions retain their existing replay rules. See `TestPlaidRelinkPreservesTheLedger` for MCP, sync and retry checks.
 
+### Resolving an unposted decision on a retired replacement
+
+A replacement can be retired after a separate-transaction decision and before import. The ordinary preview continues to reject that decision. For [#884](https://github.com/gregwym/offbook/issues/884), select the original with `resolve_confirmed_new: true` on a `recover_source` item. It requires a unique retired binding, an unmatched confirmed decision and the same date and signed amount as the latest eligible original. All existing cancellation, duplicate and ledger checks still apply.
+
+The preview identifies the decision in `confirmed_new_link_id`. After explicit approval, `recover_bank_entries` matches it to the new entry in the same transaction as posting. Clearing the flag alone could leave an unposted draft. The receipt records the affected decision. Approved reversal restores the flag, removes the match and follows the usual archive withdrawal rules. A changed match blocks reversal. Range and automatic imports never resolve decisions. See `TestPlaidRelinkPreservesTheLedger`.
+
 ## Correcting an existing bank opening
 
 An incorrect opening can move the history of every following period. A later report may reflect activity absent from the first statement. Computing the opening backward from that report would hide the discrepancy. The owner instead supplies the first period and both signed totals, checks the detail, then approves the exact change. See `TestMCPUnified_OpeningEvidence`.

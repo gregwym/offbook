@@ -82,6 +82,21 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 		return CorrectionLine{}, RecoveryRejection("The saved connection or source account differs from the matching account link.")
 	}
 	scope := bankSourceScope{from: source.BookedDate, to: source.BookedDate, before: source.BookedDate, sourceID: item.SourceID}
+	var decision transactionLink
+	if item.ResolveConfirmedNew {
+		if current.ID == source.PlaidItemID {
+			return CorrectionLine{}, RecoveryRejection("Only retired replacements can resolve a confirmed original.")
+		}
+		err := tx.Select("id, date::text AS date, amount").Where("user_id=? AND account_link_id=? AND external_id=? AND confirmed_new AND transaction_id IS NULL AND canonical_id IS NULL",
+			userID, binding.LinkID, source.ProviderID).Find(&decision).Error
+		if err != nil {
+			return CorrectionLine{}, err
+		}
+		if decision.ID == 0 {
+			return CorrectionLine{}, RecoveryRejection("No unmatched confirmed-new decision exists for this original.")
+		}
+		scope.confirmedNewLinkID = decision.ID
+	}
 	plan, _, err := bankSourceCandidates(ctx, tx, current, *binding, scope)
 	if err != nil {
 		return CorrectionLine{}, err
@@ -89,6 +104,9 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 	input, ok := plan.inputs[source.ID]
 	if !ok {
 		return CorrectionLine{}, RecoveryRejection("Select the latest unbooked bank version awaiting review.")
+	}
+	if decision.ID != 0 && (decision.Date != input.Date || !decision.Amount.Equal(input.Amount.Neg())) {
+		return CorrectionLine{}, RecoveryRejection("The confirmed date or amount differs from the original.")
 	}
 	if input.PendingTransactionID != "" {
 		return CorrectionLine{}, RecoveryRejection("The original references a pending transaction.")
@@ -147,7 +165,7 @@ func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, 
 		return CorrectionLine{}, err
 	}
 	p.rows[source.ID] = mapped
-	return CorrectionLine{Action: item.Action, SourceID: source.ID, AccountID: account.ID, AssetID: binding.AssetID, Date: source.BookedDate, UpdatedAt: source.FirstSeenAt.UTC(),
+	return CorrectionLine{ConfirmedNewLinkID: decision.ID, Action: item.Action, SourceID: source.ID, AccountID: account.ID, AssetID: binding.AssetID, Date: source.BookedDate, UpdatedAt: source.FirstSeenAt.UTC(),
 		CategoryID: mapped.CategoryID, Hidden: mapped.HiddenAt != nil, Reviewed: mapped.ReviewedAt != nil, Delta: mapped.Amount, Evidence: fmt.Sprintf("%x", sha256.Sum256(evidence))}, nil
 }
 
@@ -190,7 +208,7 @@ func (p *bankRecoveryPlan) apply(ctx context.Context, tx *gorm.DB, userID int64,
 	// RETURNING has no guaranteed order. Keep changes in approval order.
 	var changes []CorrectionChange
 	for _, line := range plan.Lines {
-		ch := CorrectionChange{Action: "recover_source", SourceID: line.SourceID, AccountID: line.AccountID, AssetID: line.AssetID}
+		ch := CorrectionChange{ConfirmedNewLinkID: line.ConfirmedNewLinkID, Action: "recover_source", SourceID: line.SourceID, AccountID: line.AccountID, AssetID: line.AssetID}
 		if undo {
 			ch.TransactionID = line.TransactionID
 			ch.Before = &CorrectionValue{Date: line.Date, Amount: &line.OriginalAmount, Version: &line.UpdatedAt}
@@ -202,6 +220,23 @@ func (p *bankRecoveryPlan) apply(ctx context.Context, tx *gorm.DB, userID int64,
 			}
 			ch.TransactionID = entry.TransactionID
 			ch.After = &CorrectionValue{Date: line.Date, Amount: &line.Delta, Version: &entry.UpdatedAt, Evidence: evidence}
+		}
+		if ch.ConfirmedNewLinkID != 0 {
+			q := tx.Model(&transactionLink{}).Where("user_id=? AND id=? AND canonical_id IS NULL", userID, ch.ConfirmedNewLinkID)
+			var res *gorm.DB
+			if undo {
+				res = q.Where("NOT confirmed_new AND transaction_id=?", ch.TransactionID).
+					Updates(map[string]any{"confirmed_new": true, "transaction_id": nil})
+			} else {
+				res = q.Where("confirmed_new AND transaction_id IS NULL").
+					Updates(map[string]any{"confirmed_new": false, "transaction_id": ch.TransactionID})
+			}
+			if res.Error != nil {
+				return nil, res.Error
+			}
+			if res.RowsAffected != 1 {
+				return nil, ErrCorrectionConflict
+			}
 		}
 		changes = append(changes, ch)
 	}
@@ -248,6 +283,23 @@ func recoveryUndoLines(ctx context.Context, tx *gorm.DB, userID int64, changes [
 		}
 		if split || evidence != ch.After.Evidence {
 			return nil, ErrCorrectionConflict
+		}
+		if ch.ConfirmedNewLinkID != 0 {
+			var matches bool
+			err := tx.Raw(`SELECT EXISTS (SELECT FROM plaid_transaction_links d
+                JOIN plaid_account_links l ON l.id=d.account_link_id AND l.user_id=d.user_id
+                JOIN plaid_source_rows s ON s.plaid_item_id=l.plaid_item_id AND s.user_id=l.user_id AND s.account_id=l.account_id
+                AND s.provider_account_id=l.external_id AND s.provider_id=d.external_id AND s.transaction_id=d.transaction_id
+                WHERE d.user_id=? AND d.id=? AND NOT d.confirmed_new AND d.canonical_id IS NULL AND l.retired
+                AND d.transaction_id=? AND s.id=? AND l.account_id=? AND d.date=? AND d.amount=?)`,
+				userID, ch.ConfirmedNewLinkID, ch.TransactionID, ch.SourceID, ch.AccountID, ch.After.Date, ch.After.Amount).Scan(&matches).Error
+			if err != nil {
+				return nil, err
+			}
+			if !matches {
+				return nil, ErrCorrectionConflict
+			}
+			row.ConfirmedNewLinkID = ch.ConfirmedNewLinkID
 		}
 		row.Action = "undo_recovery"
 		lines = append(lines, row)

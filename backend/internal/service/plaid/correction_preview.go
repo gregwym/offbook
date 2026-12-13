@@ -23,6 +23,8 @@ import (
 var ErrCorrectionSelection = errors.New("correction selection is unavailable or inconsistent")
 
 type CorrectionItem struct {
+	ResolveConfirmedNew bool `json:"resolve_confirmed_new,omitempty" jsonschema:"Only for recover_source. Resolve an unposted confirmed-new decision on a retired replacement by matching it to the recovered entry."`
+
 	Statement     *StatementWindow `json:"statement,omitempty"`
 	Action        string           `json:"action" jsonschema:"offset adds an opposite adjustment for a posted flow. withdraw_adjustment removes a system adjustment. recover_source projects an unbooked bank original. revise_opening and withdraw_opening require the existing bank opening ID and a confirmed statement."`
 	TransactionID int64            `json:"transaction_id,omitempty" jsonschema:"Required except for recover_source."`
@@ -33,6 +35,8 @@ type CorrectionLine = correctionFields[decimal.Decimal]
 
 // Field order is part of the receipt digest. Keep it independent of the preview selector.
 type correctionFields[T any] struct {
+	ConfirmedNewLinkID int64 `json:"confirmed_new_link_id,omitempty"`
+
 	OriginalID     int64     `json:"original_id,omitempty"`
 	Evidence       string    `json:"evidence,omitempty"`
 	Action         string    `json:"action"`
@@ -79,7 +83,7 @@ type CorrectionPreview struct {
 
 func (s *CorrectionReceipts) Preview(ctx context.Context, userID int64, items []CorrectionItem, undoOf int64) (CorrectionPreview, error) {
 	for _, item := range items {
-		if item.Action != "recover_source" && item.SourceID != 0 {
+		if item.Action != "recover_source" && (item.SourceID != 0 || item.ResolveConfirmedNew) {
 			return CorrectionPreview{}, ErrCorrectionSelection
 		}
 	}
