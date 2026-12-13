@@ -294,6 +294,38 @@ func (s *TransactionService) Get(ctx context.Context, userID, id int64) (*model.
 	return s.transactionForDisplay(ctx, t)
 }
 
+func (s *TransactionService) withUnpairedFlow(ctx context.Context, userID, id int64, apply func(*TransactionService) error) error {
+	return s.inTx(ctx, func(ts *TransactionService) error {
+		if err := ts.repo.LockUnpairedFlow(ctx, userID, id); err != nil {
+			if errors.Is(err, repository.ErrNotFound) {
+				return ErrTransactionNotFound
+			}
+			return err
+		}
+		return apply(ts)
+	})
+}
+
+func (s *TransactionService) UpdateFlow(ctx context.Context, userID, id int64, in UpdateTransactionInput) error {
+	return s.withUnpairedFlow(ctx, userID, id, func(ts *TransactionService) error {
+		_, err := ts.Update(ctx, userID, id, in)
+		return err
+	})
+}
+
+func (s *TransactionService) DeleteFlow(ctx context.Context, userID, id int64) error {
+	return s.withUnpairedFlow(ctx, userID, id, func(ts *TransactionService) error {
+		return ts.SoftDelete(ctx, userID, id)
+	})
+}
+
+func (s *TransactionService) SplitFlow(ctx context.Context, userID, id int64, lines []SplitInput) error {
+	return s.withUnpairedFlow(ctx, userID, id, func(ts *TransactionService) error {
+		_, err := ts.ReplaceSplits(ctx, userID, id, lines)
+		return err
+	})
+}
+
 func (s *TransactionService) Update(ctx context.Context, userID, id int64, in UpdateTransactionInput) (*model.Transaction, error) {
 	t, err := s.repo.GetByID(ctx, userID, id)
 	if err != nil {

@@ -61,3 +61,9 @@ This extends the [ADR-0023](0023-confirm-reconciliation-differences.md) assistan
 For the initial rollout, use a single direct Streamable HTTP connection to the existing endpoint. This supersedes the gateway-only setup and mandatory gateway approval in this record and [ADR-0027](0027-ledger-offsets.md) during iteration. It does not change server-side permissions, ledger checks or the private field exclusions. Direct access already works with a unified bearer key. The owner must explicitly issue the unified key. Neither legacy key gains write access.
 
 Anyone assigned to the connection can use all current and future unified tools without a gateway prompt. Verify the client assignments before entering the key. Never upgrade a shared read-only connection implicitly. Revoke the unified key to stop direct access. When per-assistant controls are needed, move the key to the gateway, revoke direct access and review individual tool grants and approvals.
+
+## Daily transaction actions
+
+The owner can record a manual cash flow, edit metadata, revise amounts or dates, soft-delete or split a flow, mark transactions reviewed, bulk-edit and undo a bulk edit. Each action has its own write tool. No ordinary write promises a correction receipt or automatic retry. These actions extend the assistant write exception in [ADR-0023](0023-confirm-reconciliation-differences.md). The legacy keys stay read-only.
+
+Single-row edits, revisions, splits and deletion lock the owner's unpaired flow before reusing the web service. A generic row editor could otherwise revise an opening or remove one side of a trade. Keep those operations on their separate paths. Batch tools reuse the web service's owner filters and version checks for undo. See `TestMCPUnified_EntryActions` and `TestMCPDebugKey_IndependentOwnedRead`.

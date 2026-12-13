@@ -84,6 +84,7 @@ func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
 type TransactionRepository interface {
 	Create(ctx context.Context, t *model.Transaction) error
 	GetByID(ctx context.Context, userID, id int64) (*model.Transaction, error)
+	LockUnpairedFlow(ctx context.Context, userID, id int64) error
 	List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error)
 	// ListTags returns the user's distinct tags on live rows with how many
 	// rows carry each, alphabetical (case-insensitive) (#544).
@@ -348,6 +349,17 @@ func (r *transactionRepo) GetByID(ctx context.Context, userID, id int64) (*model
 		return nil, err
 	}
 	return &rows[0], nil
+}
+
+// LockUnpairedFlow keeps the selection valid until the caller commits the edit.
+func (r *transactionRepo) LockUnpairedFlow(ctx context.Context, userID, id int64) error {
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").Where("user_id = ? AND id = ? AND kind = ? AND NOT is_transfer AND transfer_pair_id IS NULL", userID, id, model.KindFlow).
+		Take(&model.Transaction{}).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
 }
 
 // attachSplits fills Splits on each row with one query (#438).
