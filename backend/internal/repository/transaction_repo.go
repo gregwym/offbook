@@ -467,7 +467,7 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	}
 
 	var total int64
-	if f.GroupTrades && f.AccountID != nil && f.AssetID == nil && !f.Spending {
+	if f.GroupTrades && f.AssetID == nil && !f.Spending {
 		var err error
 		q, total, err = r.tradeActivityPage(ctx, q, limit, f.Offset)
 		if err != nil {

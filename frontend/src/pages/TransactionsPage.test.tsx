@@ -1062,6 +1062,43 @@ describe('TransactionsPage pagination (#702)', () => {
     expect(within(pager).getByRole('button', { name: 'Next' })).toBeEnabled()
   })
 
+  it('pages global activities without dropping filters and rejects invalid page numbers', async () => {
+    const queries: URLSearchParams[] = []
+    server.use(http.get(`${API}/transactions`, ({ request }) => {
+      const q = new URL(request.url).searchParams
+      if (!q.has('reviewed')) queries.push(q)
+      return HttpResponse.json({ data: [{ ...bankRow, description: `Fixture ${q.get('offset')}` }], total: 551 })
+    }))
+    useTransactionsStore.setState({ filter: { from: '2026-01-01', to: '2026-02-01', search: 'Fixture' } })
+    renderPage(<TransactionsPage />)
+    const pager = within(await screen.findByRole('navigation', { name: 'Pagination' }))
+    const click = (name: string) => fireEvent.click(pager.getByRole('button', { name }))
+    const input = pager.getByRole('spinbutton', { name: 'Go to page' })
+    for (const value of ['', '0', '2.5', '13']) {
+      fireEvent.change(input, { target: { value } })
+      click('Go')
+      expect(input).toBeInvalid()
+    }
+    fireEvent.change(input, { target: { value: '4' } })
+    fireEvent.keyDown(input, { key: 'Enter' })
+    await screen.findByText('Fixture 150')
+    click('Forward 5 pages')
+    await screen.findByText('Fixture 400')
+    click('Back 5 pages')
+    await screen.findByText('Fixture 150')
+    click('Last page')
+    await screen.findByText('Fixture 550')
+    expect(pager.getByRole('button', { name: 'Next' })).toBeDisabled()
+    click('First page')
+    await screen.findByText('Fixture 0')
+    expect(queries.map(q => q.get('offset'))).toEqual(['0', '150', '400', '150', '550', '0'])
+    for (const q of queries) {
+      expect(Object.fromEntries(q)).toMatchObject({
+        group_trades: 'true', from: '2026-01-01', to: '2026-02-01', search: 'Fixture', limit: '50',
+      })
+    }
+  })
+
   it('gives Search two columns of the desktop filter row', async () => {
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
@@ -1125,6 +1162,21 @@ describe('TransactionsPage stale page after a shrinking write (#708)', () => {
     await screen.findByText('PAGED 51')
     await waitFor(() => expect(screen.queryByText('PAGED 1')).not.toBeInTheDocument())
   }
+
+  it('returns to the previous page after deleting its only successor', async () => {
+    const { rows } = installPagedInbox(51)
+    rows[50].source = 'plaid'
+    server.use(http.delete(`${API}/transactions/51`, () => {
+      rows.pop()
+      return new HttpResponse(null, { status: 204 })
+    }))
+    await openPage2()
+    fireEvent.click(screen.getAllByRole('button', { name: 'More actions for PAGED 51' })[0])
+    fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete PAGED 51' }))
+    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('PAGED 1')).toBeVisible()
+    expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument()
+  })
 
   it('reviewing the sole row on page 2 shows the remaining 50, not inbox zero', async () => {
     installPagedInbox(51)

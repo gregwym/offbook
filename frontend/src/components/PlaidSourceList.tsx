@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { getPlaidSource, listPlaidSources } from '../api/plaidSources'
 import type { PlaidSource, PlaidSourceDetail } from '../types/plaidSource'
 import { AmountDisplay } from './AmountDisplay'
+import { Pagination } from './Pagination'
 import { DateDisplay } from './DateDisplay'
 import { PlaidReplayPreview } from './PlaidReplayPreview'
 
@@ -73,7 +74,10 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
       unbooked, limit: PAGE_SIZE, offset: page * PAGE_SIZE,
     }, controller.signal).then(
       (data) => {
-        if (!controller.signal.aborted) setList({ kind: 'ready', data })
+        if (controller.signal.aborted) return
+        const last = Math.max(0, Math.ceil(data.total / PAGE_SIZE) - 1)
+        if (page > last) setPage(last)
+        else setList({ kind: 'ready', data })
       },
       () => {
         if (!controller.signal.aborted) setList({ kind: 'error' })
@@ -144,12 +148,9 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
               ))}
             </ul>
           )}
-          {list.kind === 'ready' && list.data.total > PAGE_SIZE && (
-            <div className="flex items-center justify-between gap-2">
-              <button type="button" className="min-h-10 underline disabled:opacity-40" disabled={page === 0} onClick={() => showPage(page - 1)}>Previous</button>
-              <span>{page * PAGE_SIZE + 1}–{Math.min((page + 1) * PAGE_SIZE, list.data.total)} of {list.data.total}</span>
-              <button type="button" className="min-h-10 underline disabled:opacity-40" disabled={(page + 1) * PAGE_SIZE >= list.data.total} onClick={() => showPage(page + 1)}>Next</button>
-            </div>
+          {list.kind === 'ready' && (
+            <Pagination page={page} pages={Math.ceil(list.data.total / PAGE_SIZE)} onPage={showPage}
+              range={`${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + list.data.data.length} of ${list.data.total}`} />
           )}
         </>
       )}
