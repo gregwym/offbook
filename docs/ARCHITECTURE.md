@@ -119,6 +119,10 @@ One instance hosts many users; each user belongs to at most one household. Two s
 
 **Scope state:** `users.last_scope` ∈ {`personal`, `household`}. `GET /me/scope` returns active + available scopes. `PATCH /me/scope` persists the switch. Defaults to `household` if the user is a member of one, else `personal`.
 
+## MCP access
+
+The [stateless MCP endpoint](ADR/0025-unified-mcp.md) builds the tool catalog from the bearer key on every request. The web session alone manages keys. A gateway can restrict individual tools per client. Offbook still checks the issuing user's access before each read. The MCP adapter has no dependency on the account PII service.
+
 ## PII Isolation
 
 ### Table: `pii_store`

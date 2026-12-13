@@ -1,6 +1,7 @@
 package household_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -35,9 +37,9 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Delete(session) })
 
-	manage := func(method string, expected int, withSession bool, bearer string) string {
+	manageKey := func(path, method string, expected int, withSession bool, bearer string) string {
 		t.Helper()
-		req := httptest.NewRequest(method, "/api/v1/me/mcp-debug-key", strings.NewReader("{}"))
+		req := httptest.NewRequest(method, "/api/v1/me/"+path, strings.NewReader("{}"))
 		req.Header.Set("Content-Type", "application/json")
 		if withSession {
 			req.AddCookie(&http.Cookie{Name: auth.SessionCookieName, Value: sessionToken})
@@ -48,10 +50,10 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		w := httptest.NewRecorder()
 		engine.ServeHTTP(w, req)
 		if w.Code != expected {
-			t.Fatalf("%s debug key: HTTP %d, want %d", method, w.Code, expected)
+			t.Fatalf("%s %s: HTTP %d, want %d", method, path, w.Code, expected)
 		}
 		if withSession && w.Header().Get("Cache-Control") != "no-store" {
-			t.Fatal("debug key response is cacheable")
+			t.Fatal("key response is cacheable")
 		}
 		if method != http.MethodPut || expected != http.StatusOK {
 			return w.Body.String()
@@ -62,6 +64,14 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		}
 		return response.Data.Key
 	}
+	manage := func(method string, expected int, withSession bool, bearer string) string {
+		t.Helper()
+		return manageKey("mcp-debug-key", method, expected, withSession, bearer)
+	}
+	unified := func(method string, expected int) string {
+		t.Helper()
+		return manageKey("mcp-unified-key", method, expected, true, "")
+	}
 	reportSettings := readKeySession(t, db, engine, testSecret, user)
 	reportKey := reportSettings(http.MethodPut, model.ScopePersonal, http.StatusOK)
 	if got := manage(http.MethodGet, http.StatusOK, true, ""); got != `{"data":{"active":false}}` {
@@ -71,9 +81,21 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	if got := manage(http.MethodGet, http.StatusOK, true, ""); got != `{"data":{"active":true}}` {
 		t.Fatal("debug status must report only whether a key is active")
 	}
-	for _, candidate := range []string{reportKey, key} {
+	if unified(http.MethodGet, http.StatusOK) != `{"data":{"active":false}}` {
+		t.Fatal("unexpected unified access")
+	}
+	token := unified(http.MethodPut, http.StatusOK)
+	if unified(http.MethodGet, http.StatusOK) != `{"data":{"active":true}}` {
+		t.Fatal("status must only report access")
+	}
+	var hash string
+	if err := db.Model(&model.User{}).Select("mcp_unified_key_hash").Where("id = ?", user).Scan(&hash).Error; err != nil || hash != auth.HashToken(token, testSecret) {
+		t.Fatal("missing unified key hash")
+	}
+	for _, candidate := range []string{reportKey, key, token} {
 		for _, method := range []string{http.MethodGet, http.MethodPut, http.MethodDelete} {
 			manage(method, http.StatusUnauthorized, false, candidate)
+			manageKey("mcp-unified-key", method, http.StatusUnauthorized, false, candidate)
 		}
 	}
 	var storedHash string
@@ -84,7 +106,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		t.Fatal("expected only the hash of the issued key in users")
 	}
 
-	// Simulate a restart before using either key. Both resolve from the same
+	// Simulate a restart before using the keys. They resolve from the same
 	// persistent state; neither needs an authenticated browser session.
 	srv := httptest.NewServer(router.New(cfg, db))
 	t.Cleanup(srv.Close)
@@ -161,6 +183,91 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 			t.Fatalf("revoked key HTTP %d, want 401", w.Code)
 		}
 	}
+	t.Run("unified", func(t *testing.T) {
+		cs := client(token)
+		for _, old := range []*mcp.ClientSession{debug, report} {
+			for _, name := range []string{"read_accounts", "apply_correction"} {
+				if _, err := old.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
+					t.Fatalf("old key could invoke %s", name)
+				}
+			}
+		}
+		rows, err := cs.ListTools(t.Context(), nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(rows.Tools) != 28 {
+			t.Fatalf("unexpected tool count %d", len(rows.Tools))
+		}
+		for _, tool := range rows.Tools {
+			if !strings.HasPrefix(tool.Name, "read_") || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || strings.Contains(tool.Name, "pii") {
+				t.Fatalf("unexpected tool %s", tool.Name)
+			}
+		}
+		pii := repository.NewPIIRepository(db)
+		t.Cleanup(func() {
+			if err := pii.DeleteAll(context.Background(), "account", own.ID); err != nil {
+				t.Error(err)
+			}
+		})
+		for _, field := range []string{"holder_name", "account_number", "routing_number", "address"} {
+			if err := pii.Set(t.Context(), "account", own.ID, field, "hidden-"+field); err != nil {
+				t.Fatal(err)
+			}
+		}
+		call := func(name string, args map[string]any, wantError bool) string {
+			t.Helper()
+			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+			if err != nil || res.IsError != wantError {
+				t.Fatalf("%s: %v, %+v", name, err, res)
+			}
+			raw, err := json.Marshal(res)
+			if err != nil || strings.Contains(string(raw), "hidden-") || strings.Contains(string(raw), foreign.Name) || strings.Contains(string(raw), hash) || strings.Contains(string(raw), token) {
+				t.Fatalf("%s exposed private data", name)
+			}
+			return string(raw)
+		}
+		thread := &model.AIThread{UserID: user}
+		if err := db.Create(thread).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Unscoped().Delete(thread) })
+		msg := &model.AIMessage{ThreadID: thread.ID, Role: "assistant", Content: "answer shown", ContextSnapshot: json.RawMessage(`{"account":{"address":"hidden-snapshot"}}`)}
+		if err := db.Create(msg).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Unscoped().Delete(msg) })
+		if !strings.Contains(call("read_advisor", map[string]any{"thread_id": thread.ID}, false), "answer shown") {
+			t.Fatal("missing advisor message")
+		}
+		call("read_accounts", nil, false)
+		if !strings.Contains(call("read_accounts", map[string]any{"account_id": own.ID}, false), own.Name) {
+			t.Fatal("missing own account")
+		}
+		call("read_accounts", map[string]any{"account_id": foreign.ID}, true)
+		call("read_household_overview", nil, true)
+		family := seedHouseholdRow(t, db, other, "Test household", 30)
+		addMember(t, db, family.ID, other, model.RoleOwner, nil)
+		member := addMember(t, db, family.ID, user, model.RoleContributor, nil)
+		for _, book := range []string{"personal", "household"} {
+			for _, name := range []string{"overview", "budgets", "holdings", "data_health"} {
+				if !strings.Contains(call("read_"+book+"_"+name, nil, false), `"book":"`+book+`"`) {
+					t.Fatalf("wrong book for %s %s", book, name)
+				}
+			}
+		}
+		if err := db.Model(member).Update("left_at", time.Now().UTC()).Error; err != nil {
+			t.Fatal(err)
+		}
+		call("read_household_overview", nil, true)
+		call("read_personal_overview", nil, false)
+		fresh := unified(http.MethodPut, http.StatusOK)
+		refused(cs, token)
+		next := client(fresh)
+		unified(http.MethodDelete, http.StatusNoContent)
+		refused(next, fresh)
+		read(debug, map[string]any{}, false)
+	})
 	replacement := manage(http.MethodPut, http.StatusOK, true, "")
 	refused(debug, key)
 	current := client(replacement)

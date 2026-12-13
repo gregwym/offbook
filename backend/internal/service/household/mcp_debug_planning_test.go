@@ -23,8 +23,13 @@ import (
 
 func openReadOnlyDebug(t *testing.T, db *gorm.DB, userID int64) *mcp.ClientSession {
 	t.Helper()
+	return openReadOnlyKey(t, db, userID, model.MCPDebug)
+}
+
+func openReadOnlyKey(t *testing.T, db *gorm.DB, userID int64, kind model.MCPKeyKind) *mcp.ClientSession {
+	t.Helper()
 	ctx := t.Context()
-	token, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueDebug(ctx, userID)
+	token, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueUserKey(ctx, kind, userID)
 	if err != nil {
 		t.Fatal(err)
 	}

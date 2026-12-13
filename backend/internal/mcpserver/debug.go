@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gregwym/offbook/backend/internal/logging"
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 type DebugTools struct {
@@ -32,6 +34,12 @@ func (e DebugError) Error() string { return string(e) }
 // AddDebugTool ties a named read to the authenticated user and rechecks the
 // credential before the callback. The callback cannot pick an identity.
 func AddDebugTool[I any](t *DebugTools, name, description string, read func(context.Context, int64, I) (DebugResult, error)) {
+	if t.reader.grant.Kind == model.MCPUnified {
+		name = "read_" + strings.TrimPrefix(name, "offbook_")
+		if name == "read_plaid_archive" {
+			name = "read_plaid_originals"
+		}
+	}
 	tool := &mcp.Tool{
 		Name: name, Description: description,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},

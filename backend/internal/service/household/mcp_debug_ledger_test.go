@@ -66,7 +66,7 @@ func TestMCPDebugLedger_ReadOnlyFiltersAndSources(t *testing.T) {
 	}
 	t.Cleanup(func() { db.Delete(price) })
 	cfg := config.Config{SessionSecret: testSecret, FrontendURL: "http://localhost"}
-	token, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueDebug(ctx, user)
+	token, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueUserKey(ctx, model.MCPDebug, user)
 	if err != nil {
 		t.Fatal(err)
 	}

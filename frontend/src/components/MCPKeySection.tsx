@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { getMCPDebugKeyStatus, getMCPKeyScope, issueMCPDebugKey, issueMCPKey, mcpEndpoint, revokeMCPDebugKey, revokeMCPKey } from '../api/mcpKey'
+import { getMCPDebugKeyStatus, getMCPUnifiedKeyStatus, getMCPKeyScope, issueMCPDebugKey, issueMCPUnifiedKey, issueMCPKey, mcpEndpoint, revokeMCPDebugKey, revokeMCPUnifiedKey, revokeMCPKey } from '../api/mcpKey'
 import { useScopeStore } from '../store/scopeStore'
 import type { Scope } from '../types/scope'
 
@@ -103,7 +103,25 @@ export function MCPKeySection() {
   )
 }
 
-export function MCPDebugKeySection() {
+export function MCPAccess() {
+  return <section aria-labelledby="mcp-heading" className="space-y-3">
+    <h2 id="mcp-heading" className="text-lg font-semibold text-gray-900">MCP access</h2>
+    <UserKeySection kind="unified" />
+    <details className="space-y-3">
+      <summary className="cursor-pointer text-sm font-medium">Manage read-only report and debug keys</summary>
+      <MCPKeySection />
+      <UserKeySection kind="debug" />
+    </details>
+  </section>
+}
+
+const userKeys = {
+  debug: { status: getMCPDebugKeyStatus, issue: issueMCPDebugKey, revoke: revokeMCPDebugKey, title: 'Debug' },
+  unified: { status: getMCPUnifiedKeyStatus, issue: issueMCPUnifiedKey, revoke: revokeMCPUnifiedKey, title: 'Unified' },
+}
+
+export function UserKeySection({ kind }: { kind: keyof typeof userKeys }) {
+  const api = userKeys[kind]
   const [active, setActive] = useState<boolean | null>(null)
   const [key, setKey] = useState('')
   const [busy, setBusy] = useState(false)
@@ -112,13 +130,13 @@ export function MCPDebugKeySection() {
 
   useEffect(() => {
     let current = true
-    getMCPDebugKeyStatus().then((next) => {
+    api.status().then((next) => {
       if (current) setActive(next)
     }).catch(() => {
-      if (current) setError('Could not check the current debug key.')
+      if (current) setError('Could not check the current ' + kind + ' key.')
     })
     return () => { current = false }
-  }, [attempt])
+  }, [api, attempt, kind])
 
   async function change(action: 'issue' | 'revoke') {
     setBusy(true)
@@ -126,10 +144,10 @@ export function MCPDebugKeySection() {
     setKey('')
     try {
       if (action === 'issue') {
-        setKey(await issueMCPDebugKey())
+        setKey(await api.issue())
         setActive(true)
       } else {
-        await revokeMCPDebugKey()
+        await api.revoke()
         setActive(false)
       }
     } catch {
@@ -140,25 +158,26 @@ export function MCPDebugKeySection() {
     }
   }
 
-  return <section aria-labelledby="mcp-debug-heading" className="space-y-3">
-    <h2 id="mcp-debug-heading" className="text-lg font-semibold text-gray-900">MCP debug access</h2>
+  return <section aria-label={api.title + " key"} className="space-y-3">
     <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
       <p className="text-sm text-gray-600">
-        A debug key lets an MCP client you trust read financial records from your Offbook account for troubleshooting.
-        It stays active until you replace or revoke it here.
+        {kind === 'unified'
+          ? 'Use one key for personal reports, shared household reports and detailed records. Keep it only in Agent Gateway. Anyone with this key can bypass gateway approvals and use all unified tools, including writes as they become available.'
+          : 'A debug key lets a trusted client read financial records for troubleshooting.'}
+        {' '}Replacing or revoking this key stops its access immediately.
       </p>
       {active !== null && <>
-        <p aria-live="polite" className="text-sm">{active ? 'Debug key active.' : 'No active debug key.'}</p>
+        <p aria-live="polite" className="text-sm">{active ? api.title + ' key active.' : 'No active ' + kind + ' key.'}</p>
         {active && <MCPConnection />}
         <div className="flex flex-wrap gap-2">
           <button type="button" className={button} disabled={busy} onClick={() => void change('issue')}>
-            {active ? 'Replace debug key' : 'Create debug key'}
+            {active ? 'Replace' : 'Create'} {kind} key
           </button>
-          {active && <button type="button" className={button} disabled={busy} onClick={() => void change('revoke')}>Revoke debug key</button>}
+          {active && <button type="button" className={button} disabled={busy} onClick={() => void change('revoke')}>Revoke {kind} key</button>}
         </div>
-        {key && <NewKey label="New debug key" value={key} onDone={() => setKey('')} />}
+        {key && <NewKey label={'New ' + kind + ' key'} value={key} onDone={() => setKey('')} />}
       </>}
-      {active === null && !error && <p aria-live="polite">Checking debug access…</p>}
+      {active === null && !error && <p aria-live="polite">Checking {kind} access…</p>}
       {error && <div role="alert" className="text-sm text-red-700">{error} <button type="button" className={button} onClick={() => { setError(''); setAttempt(attempt + 1) }}>Check again</button></div>}
     </div>
   </section>
