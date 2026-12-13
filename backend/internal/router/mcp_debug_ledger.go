@@ -164,14 +164,26 @@ type debugTransactionInput struct {
 	Reviewed      *bool  `json:"reviewed,omitempty" jsonschema:"Filter by review status."`
 }
 
+type transactionQuery struct {
+	debugTransactionInput
+	Spending       bool    `json:"spending,omitempty" jsonschema:"Use spending allocations and include spend_total across all matching pages."`
+	Merchant       string  `json:"merchant,omitempty" jsonschema:"Exact merchant label. Requires spending."`
+	SubcategoryIDs []int64 `json:"subcategory_ids,omitempty" jsonschema:"Include these subcategories with category_id in spending mode."`
+	Method         string  `json:"categorization_method,omitempty" jsonschema:"Filter by manual, rule, or plaid_default."`
+	Uncategorized  bool    `json:"uncategorized,omitempty" jsonschema:"Only rows without a category. Omit category_id."`
+	GroupTrades    bool    `json:"group_trades,omitempty" jsonschema:"Page pairs as a single activity outside spending and single-asset views."`
+}
+
 func registerDebugTransactions(t *mcpserver.DebugTools, transactions *service.TransactionService) {
-	mcpserver.AddDebugTool(t, "offbook_transactions",
+	mcpserver.AddFilteredRead(t, "offbook_transactions",
 		"Read your ledger entries, including transaction splits, notes, tags, and links to imported and reconciling records. Specify a transaction ID for details, or use filters to search.",
-		func(ctx context.Context, userID int64, in debugTransactionInput) (mcpserver.DebugResult, error) {
+		func(old debugTransactionInput) transactionQuery { return transactionQuery{debugTransactionInput: old} },
+		func(ctx context.Context, userID int64, in transactionQuery) (mcpserver.DebugResult, error) {
 			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
 			}
-			hasFilters := in.AccountID != nil || in.AssetID != nil || in.CategoryID != nil ||
+			hasFilters := in.Spending || in.Merchant != "" || len(in.SubcategoryIDs) > 0 || in.Method != "" || in.Uncategorized || in.GroupTrades ||
+				in.AccountID != nil || in.AssetID != nil || in.CategoryID != nil ||
 				in.Search != "" || in.Tag != "" || in.Reviewed != nil || in.From != "" || in.To != "" || in.debugPage != (debugPage{})
 			if in.TransactionID != 0 {
 				if in.TransactionID < 0 || hasFilters {
@@ -195,14 +207,44 @@ func registerDebugTransactions(t *mcpserver.DebugTools, transactions *service.Tr
 			if err != nil {
 				return mcpserver.DebugResult{}, err
 			}
-			rows, total, err := transactions.List(ctx, userID, repository.TransactionFilter{
+			if in.Method != "" && in.Method != "manual" && in.Method != "rule" && in.Method != "plaid_default" {
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Unknown categorization method.")
+			}
+			if in.Uncategorized && in.CategoryID != nil {
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Choose a category or uncategorized.")
+			}
+			if in.Merchant != "" && !in.Spending {
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Merchant requires spending.")
+			}
+			if len(in.SubcategoryIDs) > 0 && (!in.Spending || in.CategoryID == nil) {
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Subcategories require spending and a category.")
+			}
+			for _, id := range in.SubcategoryIDs {
+				if id <= 0 {
+					return mcpserver.DebugResult{}, mcpserver.DebugError("Subcategory IDs must be positive.")
+				}
+			}
+			f := repository.TransactionFilter{
 				AccountID: in.AccountID, AssetID: in.AssetID, CategoryID: in.CategoryID,
 				Search: in.Search, Tag: in.Tag, Reviewed: in.Reviewed, From: from, To: to, Limit: in.Limit, Offset: in.Offset,
-			})
+				Spending: in.Spending, Merchant: in.Merchant, SubcategoryIDs: in.SubcategoryIDs,
+				UncategorizedOnly: in.Uncategorized, CategorizationMethod: in.Method,
+				GroupTrades: in.GroupTrades && in.AssetID == nil && !in.Spending,
+			}
+			rows, total, err := transactions.List(ctx, userID, f)
 			if rows == nil {
 				rows = []model.Transaction{}
 			}
-			return mcpserver.DebugResult{Data: rows, Total: &total}, err
+			out := mcpserver.DebugResult{Data: rows, Total: &total}
+			if err == nil && in.Spending {
+				spent, err := transactions.SpendTotal(ctx, userID, f)
+				if err != nil {
+					return mcpserver.DebugResult{}, err
+				}
+				amount := spent.String()
+				out.SpendTotal = &amount
+			}
+			return out, err
 		})
 	mcpserver.AddDebugTool(t, "offbook_transaction_tags", "List your tags and how many live transactions use each one.",
 		func(ctx context.Context, userID int64, _ struct{}) (mcpserver.DebugResult, error) {

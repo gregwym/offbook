@@ -23,10 +23,11 @@ func (t *DebugTools) IsUnified() bool {
 }
 
 type DebugResult struct {
-	Source string    `json:"source"`
-	ReadAt time.Time `json:"read_at"`
-	Data   any       `json:"data"`
-	Total  *int64    `json:"total,omitempty"`
+	SpendTotal *string   `json:"spend_total,omitempty"`
+	Source     string    `json:"source"`
+	ReadAt     time.Time `json:"read_at"`
+	Data       any       `json:"data"`
+	Total      *int64    `json:"total,omitempty"`
 }
 
 // DebugError is a message safe to show to a client, such as a missing record
@@ -76,5 +77,16 @@ func AddDebugTool[I any](t *DebugTools, name, description string, read func(cont
 			return toolError("Offbook could not return this result. Try narrowing the query."), nil, nil
 		}
 		return nil, json.RawMessage(raw), nil
+	})
+}
+
+// AddFilteredRead exposes the extra inputs only on the unified key.
+func AddFilteredRead[Old, New any](t *DebugTools, name, description string, extend func(Old) New, read func(context.Context, int64, New) (DebugResult, error)) {
+	if t.IsUnified() {
+		AddDebugTool(t, name, description, read)
+		return
+	}
+	AddDebugTool(t, name, description, func(ctx context.Context, userID int64, in Old) (DebugResult, error) {
+		return read(ctx, userID, extend(in))
 	})
 }
