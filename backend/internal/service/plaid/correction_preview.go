@@ -27,16 +27,18 @@ type CorrectionItem struct {
 	TransactionID int64  `json:"transaction_id" jsonschema:"The original entry in your ledger. Select each ID only once."`
 }
 
-type CorrectionLine struct {
+type CorrectionLine = correctionFields[decimal.Decimal]
+
+type correctionFields[T any] struct {
 	CorrectionItem
-	AccountID      int64           `json:"account_id"`
-	AssetID        int64           `json:"asset_id"`
-	SourceID       int64           `json:"source_id,omitempty"`
-	ObservationID  *int64          `json:"observation_id,omitempty"`
-	Date           string          `json:"date"`
-	UpdatedAt      time.Time       `json:"updated_at"`
-	OriginalAmount decimal.Decimal `json:"original_amount"`
-	Delta          decimal.Decimal `json:"delta"`
+	AccountID      int64     `json:"account_id"`
+	AssetID        int64     `json:"asset_id"`
+	SourceID       int64     `json:"source_id,omitempty"`
+	ObservationID  *int64    `json:"observation_id,omitempty"`
+	Date           string    `json:"date"`
+	UpdatedAt      time.Time `json:"updated_at"`
+	OriginalAmount T         `json:"original_amount"`
+	Delta          T         `json:"delta"`
 }
 
 type CorrectionPosition struct {
@@ -56,32 +58,46 @@ type CorrectionPosition struct {
 }
 
 type CorrectionPreview struct {
+	UndoOf       int64                `json:"undo_of,omitempty"`
 	Lines        []CorrectionLine     `json:"lines"`
 	Positions    []CorrectionPosition `json:"positions"`
 	QuoteAssetID int64                `json:"quote_asset_id"`
 	Digest       string               `json:"digest,omitempty"`
 }
 
-func (s *CorrectionReceipts) Preview(ctx context.Context, userID int64, items []CorrectionItem) (CorrectionPreview, error) {
+func (s *CorrectionReceipts) Preview(ctx context.Context, userID int64, items []CorrectionItem, undoOf int64) (CorrectionPreview, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	var result CorrectionPreview
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		result, err = previewCorrections(ctx, tx, userID, items)
+		result, err = previewCorrections(ctx, tx, userID, items, undoOf)
 		return err
 	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
 	return result, err
 }
 
-func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []CorrectionItem) (CorrectionPreview, error) {
-	if len(items) == 0 {
+func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []CorrectionItem, undoOf int64) (CorrectionPreview, error) {
+	if undoOf < 0 || (undoOf == 0 && len(items) == 0) || (undoOf > 0 && len(items) > 0) {
 		return CorrectionPreview{}, ErrCorrectionSelection
 	}
 	user, err := repository.NewUserRepository(tx).GetByID(ctx, userID)
 	if err != nil {
 		return CorrectionPreview{}, err
 	}
-	plan := CorrectionPreview{QuoteAssetID: user.PrimaryCurrencyAssetID}
+	plan := CorrectionPreview{UndoOf: undoOf, QuoteAssetID: user.PrimaryCurrencyAssetID}
+	if undoOf != 0 {
+		original, err := findReceipt(tx, userID, "", undoOf)
+		if err != nil {
+			return CorrectionPreview{}, err
+		}
+		if original.UndoneBy != nil || original.UndoOf != nil {
+			return CorrectionPreview{}, ErrCorrectionConflict
+		}
+		plan.Lines, err = offsetUndoLines(ctx, tx, userID, original.Changes)
+		if err != nil {
+			return CorrectionPreview{}, err
+		}
+	}
 	seen := map[int64]bool{}
 	var keys []observedPositionKey
 	deltas := map[observedPositionKey]decimal.Decimal{}
@@ -90,11 +106,13 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 			return CorrectionPreview{}, ErrCorrectionSelection
 		}
 		seen[item.TransactionID] = true
-		line, err := correctionLine(ctx, tx, userID, item)
+		line, err := correctionLine(ctx, tx, userID, item, false)
 		if err != nil {
 			return CorrectionPreview{}, err
 		}
 		plan.Lines = append(plan.Lines, line)
+	}
+	for _, line := range plan.Lines {
 		key := observedPositionKey{line.AccountID, line.AssetID}
 		if _, ok := deltas[key]; !ok {
 			keys = append(keys, key)
@@ -118,7 +136,7 @@ func previewCorrections(ctx context.Context, tx *gorm.DB, userID int64, items []
 	return plan, nil
 }
 
-func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item CorrectionItem) (CorrectionLine, error) {
+func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item CorrectionItem, checkingOffset bool) (CorrectionLine, error) {
 	row, err := repository.NewTransactionRepository(tx).GetByID(ctx, userID, item.TransactionID)
 	if err != nil {
 		return CorrectionLine{}, err
@@ -146,6 +164,9 @@ func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item Correct
 			if err != nil {
 				return CorrectionLine{}, err
 			}
+		}
+		if checkingOffset {
+			return line, nil
 		}
 		var active bool
 		err = tx.Raw(`SELECT EXISTS (SELECT 1 FROM correction_receipts r

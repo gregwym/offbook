@@ -49,19 +49,38 @@ func AddDebugTool[I any](t *DebugTools, name, description string, read func(cont
 		Name: name, Description: description,
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true},
 	}
+	addLedgerTool(t, tool, read)
+}
+
+// AddWriteTool is available only to newly issued unified credentials.
+func AddWriteTool[I any](t *DebugTools, name, description string, destructive bool, write func(context.Context, int64, I) (DebugResult, error)) {
+	if !t.IsUnified() {
+		return
+	}
+	addLedgerTool(t, &mcp.Tool{
+		Name: name, Description: description,
+		Annotations: &mcp.ToolAnnotations{DestructiveHint: &destructive, IdempotentHint: true},
+	}, write)
+}
+
+func addLedgerTool[I any](t *DebugTools, tool *mcp.Tool, call func(context.Context, int64, I) (DebugResult, error)) {
+	const retry = "Check the receipt by operation ID before retrying."
 	mcp.AddTool(t.server, tool, func(ctx context.Context, _ *mcp.CallToolRequest, in I) (*mcp.CallToolResult, any, error) {
 		ctx = logging.WithPrivateLogs(ctx)
 		g := t.reader.grant
 		if err := t.reader.grants.Authorize(ctx, g); err != nil {
-			return toolError("This credential can no longer be used for this read."), nil, nil
+			return toolError("This credential can no longer be used for this tool."), nil, nil
 		}
-		out, err := read(ctx, g.Ledger.UserID, in)
+		out, err := call(ctx, g.Ledger.UserID, in)
 		var safe DebugError
 		switch {
 		case errors.As(err, &safe):
 			return toolError(safe.Error()), nil, nil
 		case err != nil:
-			t.reader.logf("mcp: debug read %s failed (%T)", name, err)
+			t.reader.logf("mcp: tool %s failed (%T)", tool.Name, err)
+			if !tool.Annotations.ReadOnlyHint {
+				return toolError(retry), nil, nil
+			}
 			return toolError("Offbook could not complete this read."), nil, nil
 		}
 		if out.Source == "" {
@@ -74,6 +93,9 @@ func AddDebugTool[I any](t *DebugTools, name, description string, read func(cont
 		// that support either representation. Limit unexpectedly large reads.
 		raw, err := json.Marshal(out)
 		if err != nil || len(raw) > maxRequestBytes {
+			if !tool.Annotations.ReadOnlyHint {
+				return toolError(retry), nil, nil
+			}
 			return toolError("Offbook could not return this result. Try narrowing the query."), nil, nil
 		}
 		return nil, json.RawMessage(raw), nil

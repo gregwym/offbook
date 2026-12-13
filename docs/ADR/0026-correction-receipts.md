@@ -19,3 +19,5 @@ The unified key can read a receipt by ID or operation ID for its owner. Store a 
 A missing result can mean an uncommitted transaction. Check again with the same operation ID. Keep the table on application rollback. Dropping it destroys replay protection and reversal history without reverting any ledger entries. Restore receipts and ledger together from a consistent backup.
 
 See `TestCorrectionReceipts`, `TestMCPUnified_CorrectionReceipt` and `TestMCPDebugKey_IndependentOwnedRead`.
+
+[ADR-0027](0027-ledger-offsets.md) uses this transaction for offsets and reversals. It adds version timestamps to the stored changes and a computed review warning to active offset receipts.
