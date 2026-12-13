@@ -75,9 +75,9 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 	}
 	// Synchronization can see a previously added payload again without
 	// applying it. Keep that sighting from reordering accepted revisions.
-	if row.Product == "bank" && row.Reason == "modified" {
-		// Corrections on one page share a receipt time. Apply them in
-		// save order even when the last one reuses an older source ID.
+	if row.Product == "bank" && (row.Reason == "modified" || row.Outcome == "removed") {
+		// All pages arrive before the first save. Order corrections and
+		// removals by apply time, keeping the original receipt times intact.
 		applied := time.Now().UTC()
 		row.ReplaySeenAt = &applied
 	} else if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {

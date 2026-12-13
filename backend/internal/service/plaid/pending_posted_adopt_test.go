@@ -85,6 +85,16 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 				resp[event] = []map[string]any{correction, posted}
 			}
 			resp["next_cursor"] = "later"
+		case 10:
+			resp["modified"] = []map[string]any{{
+				"transaction_id": "ptx-posted", "account_id": plaidAcctID, "amount": 48,
+				"iso_currency_code": "USD", "name": "Corner Cafe", "date": "2026-10-11", "pending": false,
+			}}
+			resp["has_more"] = true
+			resp["next_cursor"] = "correction"
+		case 11:
+			resp["removed"] = []map[string]any{{"transaction_id": "ptx-posted", "account_id": plaidAcctID}}
+			resp["next_cursor"] = "cancelled"
 		default:
 			resp["next_cursor"] = "c2"
 		}
@@ -233,6 +243,35 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 			}
 		}
 	}
+	t.Run("correction then cancellation on the next page", func(t *testing.T) {
+		result, err := svc.SyncTransactions(t.Context(), userID, "item-adopt-1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if result.Modified != 1 || result.Removed != 1 {
+			t.Fatalf("modified=%d removed=%d, want one each", result.Modified, result.Removed)
+		}
+		var cancelled model.Transaction
+		if err := g.Unscoped().First(&cancelled, got.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if !cancelled.DeletedAt.Valid || !cancelled.Amount.Equal(decimal.NewFromInt(-48)) {
+			t.Fatalf("deleted=%v amount=%s, want cancelled after correction", cancelled.DeletedAt.Valid, cancelled.Amount)
+		}
+		replay, err := plaidsource.New(g).Replay(t.Context(), userID, acct.ID, "2026-10-11", "2026-10-11")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, row := range replay {
+			if row.ProviderID == "ptx-posted" {
+				if row.Event != "removed" || row.Outcome != "removed" {
+					t.Fatalf("replay selected %s/%s, want removed/removed", row.Event, row.Outcome)
+				}
+				return
+			}
+		}
+		t.Fatal("missing cancellation in replay")
+	})
 }
 
 // #690: Plaid can remove the pending ID in one drain and add its posted
