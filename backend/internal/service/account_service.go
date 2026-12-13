@@ -606,6 +606,11 @@ func validate(a *model.Account) error {
 	if len(a.Currency) != 3 {
 		return ErrInvalidCurrency
 	}
+	for _, r := range a.Currency {
+		if r < 'A' || r > 'Z' {
+			return ErrInvalidCurrency
+		}
+	}
 	if a.LastFour != nil {
 		v := *a.LastFour
 		if len(v) != 4 {

@@ -43,13 +43,20 @@ func TestMCPUnified_AccountActions(t *testing.T) {
 
 	// A failed account change must not publish a new currency to all users.
 	var before, after int64
-	assets := db.Model(&model.Asset{}).Where("symbol IN ?", []string{"BADCREATE", "BADUPDATE"})
+	assets := db.Model(&model.Asset{}).Where("symbol IN ?", []string{"BADCREATE", "BADUPDATE", "US1", "EU7"})
 	must(assets.Count(&before).Error)
 	call(cs, "create_account", args{"name": "lab", "institution_slug": "manual", "account_type": "checking", "currency": "BADCREATE"}, true)
 	call(cs, "update_account", args{"account_id": id, "currency": "BADUPDATE"}, true)
+	call(cs, "create_account", args{"name": "lab", "institution_slug": "manual", "account_type": "checking", "currency": "US1"}, true)
+	call(cs, "update_account", args{"account_id": id, "currency": "EU7"}, true)
 	must(assets.Count(&after).Error)
 	if before != after {
 		t.Errorf("invalid currencies added %d global assets", after-before)
+	}
+
+	euroID := call(cs, "create_account", args{"name": "Euro", "institution_slug": "manual", "account_type": "checking", "currency": " eur "}, false)["account_id"]
+	if got := call(cs, "read_accounts", args{"account_id": euroID}, false)["currency"]; got != "EUR" {
+		t.Fatalf("new currency = %v", got)
 	}
 
 	accountID := int64(id.(float64))
