@@ -162,7 +162,7 @@ export function UserKeySection({ kind }: { kind: keyof typeof userKeys }) {
     <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
       <p className="text-sm text-gray-600">
         {kind === 'unified'
-          ? 'Use one key for reports, shared household data and ledger changes. A direct connection gives every assigned assistant all available tools, including account deletion and ledger corrections. Direct calls bypass gateway approvals. Check who can use the connection before adding this key. Keep read-only clients on their existing keys.'
+          ? 'Use one key for reports, shared household data and ledger changes. A direct connection gives every assigned assistant all available tools, including account deletion, ledger corrections and changes to categories, rules, budgets, goals and transaction links. Direct calls bypass gateway approvals. Check who can use the connection before adding this key. Keep read-only clients on their existing keys.'
           : 'A debug key lets a trusted client read financial records for troubleshooting.'}
         {' '}Replacing or revoking this key stops its access immediately.
       </p>

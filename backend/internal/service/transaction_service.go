@@ -118,7 +118,8 @@ func (s *TransactionService) WithJobRepo(r repository.IngestionJobRepository) *T
 	return s
 }
 
-func (s *TransactionService) Create(ctx context.Context, userID int64, in CreateTransactionInput) (*model.Transaction, error) {
+// PrepareCreate validates a new flow and projects its rule effects without posting it.
+func (s *TransactionService) PrepareCreate(ctx context.Context, userID int64, in CreateTransactionInput) (*model.Transaction, error) {
 	src := strings.TrimSpace(in.Source)
 	if src == "" {
 		src = "manual"
@@ -177,6 +178,14 @@ func (s *TransactionService) Create(ctx context.Context, userID int64, in Create
 		categorization.Apply(t, categorization.Compile(rules))
 	}
 
+	return t, nil
+}
+
+func (s *TransactionService) Create(ctx context.Context, userID int64, in CreateTransactionInput) (*model.Transaction, error) {
+	t, err := s.PrepareCreate(ctx, userID, in)
+	if err != nil {
+		return nil, err
+	}
 	err = s.inTx(ctx, func(ts *TransactionService) error {
 		if err := ts.repo.Create(ctx, t); err != nil {
 			return fmt.Errorf("create transaction: %w", err)

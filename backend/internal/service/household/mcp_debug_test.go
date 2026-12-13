@@ -13,6 +13,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
@@ -201,7 +202,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		cs := client(token)
 		// Expected destructive flag per grant. Only correction writes have receipts.
 		corrections := map[string]bool{
-			"apply_correction": false, "recover_bank_entries": false, "undo_correction": true,
+			"apply_records": true, "undo_records": true, "apply_correction": false, "recover_bank_entries": false, "undo_correction": true,
 			"withdraw_adjustments": true, "revise_opening": true, "withdraw_opening": true,
 		}
 		actions := map[string]bool{
@@ -210,7 +211,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 			"split_transaction": true, "review_transactions": true, "bulk_edit_transactions": true, "undo_bulk_edit": true,
 			"confirm_transfer": true, "dismiss_transfer": true, "unlink_transfer": true,
 		}
-		names := []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview"}
+		names := []string{"records", "sources", "reports", "ledger", "read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview"}
 		for name := range corrections {
 			names = append(names, name)
 		}
@@ -228,21 +229,57 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows.Tools) != 31+len(corrections)+len(actions) {
-			t.Fatalf("unexpected tool count %d", len(rows.Tools))
+		if len(rows.Tools) != 4 {
+			t.Fatal(rows.Tools)
 		}
+		seen := map[string]bool{}
 		for _, tool := range rows.Tools {
-			destructive, receipt := corrections[tool.Name]
-			edit, action := actions[tool.Name]
-			if receipt || action {
-				a := tool.Annotations
-				if a == nil || a.ReadOnlyHint || a.IdempotentHint != receipt || a.DestructiveHint == nil || *a.DestructiveHint != (destructive || edit) {
-					t.Fatalf("incorrect write annotations %s", tool.Name)
-				}
-				continue
+			ro := tool.Name == "reports" || tool.Name == "sources"
+			if !ro && tool.Name != "records" && tool.Name != "ledger" || tool.Annotations == nil || tool.Annotations.ReadOnlyHint != ro || tool.Annotations.DestructiveHint == nil || *tool.Annotations.DestructiveHint == ro {
+				t.Fatal(tool)
 			}
-			if !strings.HasPrefix(tool.Name, "read_") || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || strings.Contains(tool.Name, "pii") {
-				t.Fatalf("unexpected tool %s", tool.Name)
+			schema := tool.InputSchema.(map[string]any)
+			for _, v := range schema["properties"].(map[string]any)["action"].(map[string]any)["enum"].([]any) {
+				name := v.(string)
+				if seen[name] || strings.Contains(name, "pii") {
+					t.Fatal(name)
+				}
+				seen[name] = true
+				p := mcpservertest.Action(name, nil)
+				if p.Name != tool.Name {
+					t.Fatal(name, tool.Name)
+				}
+				p.Arguments.(map[string]any)["describe"] = true
+				result, err := cs.CallTool(t.Context(), p)
+				if err != nil || result.IsError {
+					t.Fatal(name, err)
+				}
+				raw, _ := json.Marshal(result.StructuredContent)
+				var spec struct {
+					Annotations *mcp.ToolAnnotations
+					InputSchema map[string]any
+				}
+				if err := json.Unmarshal(raw, &spec); err != nil || spec.Annotations == nil || spec.InputSchema == nil {
+					t.Fatal(name, string(raw))
+				}
+				destructive, receipt := corrections[name]
+				edit, action := actions[name]
+				a := spec.Annotations
+				if receipt || action {
+					if a.ReadOnlyHint || a.IdempotentHint != receipt || a.DestructiveHint == nil || *a.DestructiveHint != (destructive || edit) {
+						t.Fatal(name)
+					}
+				} else if !strings.HasPrefix(name, "read_") || !a.ReadOnlyHint {
+					t.Fatal(name)
+				}
+			}
+		}
+		if len(seen) != 34+len(corrections)+len(actions) {
+			t.Fatal(len(seen))
+		}
+		for _, p := range []*mcp.CallToolParams{{Name: "read_accounts"}, {Name: "delete_account"}, {Name: "reports", Arguments: map[string]any{"action": "delete_account"}}} {
+			if _, err := cs.CallTool(t.Context(), p); err == nil {
+				t.Fatal(p.Name)
 			}
 		}
 		pii := repository.NewPIIRepository(db)
@@ -258,7 +295,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		}
 		call := func(name string, args map[string]any, wantError bool) string {
 			t.Helper()
-			res, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: args})
+			res, err := cs.CallTool(t.Context(), mcpservertest.Action(name, args))
 			if err != nil || res.IsError != wantError {
 				t.Fatalf("%s: %v, %+v", name, err, res)
 			}
@@ -281,18 +318,18 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if !strings.Contains(call("read_advisor", map[string]any{"thread_id": thread.ID}, false), "answer shown") {
 			t.Fatal("missing advisor message")
 		}
-		call("read_accounts", nil, false)
+		call("read_accounts", map[string]any{}, false)
 		if !strings.Contains(call("read_accounts", map[string]any{"account_id": own.ID}, false), own.Name) {
 			t.Fatal("missing own account")
 		}
 		call("read_accounts", map[string]any{"account_id": foreign.ID}, true)
-		call("read_household_overview", nil, true)
+		call("read_household_overview", map[string]any{}, true)
 		family := seedHouseholdRow(t, db, other, "Test household", 30)
 		addMember(t, db, family.ID, other, model.RoleOwner, nil)
 		member := addMember(t, db, family.ID, user, model.RoleContributor, nil)
 		for _, book := range []string{"personal", "household"} {
 			for _, name := range []string{"overview", "budgets", "holdings", "data_health"} {
-				if !strings.Contains(call("read_"+book+"_"+name, nil, false), `"book":"`+book+`"`) {
+				if !strings.Contains(call("read_"+book+"_"+name, map[string]any{}, false), `"book":"`+book+`"`) {
 					t.Fatalf("wrong book for %s %s", book, name)
 				}
 			}
@@ -300,8 +337,8 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err := db.Model(member).Update("left_at", time.Now().UTC()).Error; err != nil {
 			t.Fatal(err)
 		}
-		call("read_household_overview", nil, true)
-		call("read_personal_overview", nil, false)
+		call("read_household_overview", map[string]any{}, true)
+		call("read_personal_overview", map[string]any{}, false)
 		fresh := unified(http.MethodPut, http.StatusOK)
 		refused(cs, token)
 		next := client(fresh)
