@@ -315,6 +315,9 @@ export function AccountsPage() {
                     </>
                   )}
                   <ReportedProvenance account={a} />
+                  {a.statement_status === 'unverified' && (
+                    <div className="mt-0.5 text-xs text-gray-500">Statement not verified</div>
+                  )}
                   {canUpdateBalance(a) && (
                     <button
                       type="button"

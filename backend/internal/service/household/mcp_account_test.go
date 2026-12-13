@@ -3,6 +3,7 @@ package household_test
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -125,6 +126,20 @@ func TestMCPUnified_AccountActions(t *testing.T) {
 	linked := seedAccount(t, db, user, "bank")
 	must(db.Model(linked).Update("plaid_account_id", "linked").Error)
 	call(cs, "report_balance", args{"account_id": linked.ID, "balance": "5"}, true)
+	must(db.Model(linked).Update("account_type", "credit_card").Error)
+	for _, name := range []string{"read_accounts", "read_reconciliation", "read_personal_data_health"} {
+		input := args{}
+		if name != "read_personal_data_health" {
+			input["account_id"] = linked.ID
+		}
+		res, e := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: name, Arguments: input})
+		must(e)
+		raw, e := json.Marshal(res.StructuredContent)
+		must(e)
+		if res.IsError || !strings.Contains(string(raw), `"statement_status":"unverified"`) || strings.Contains(string(raw), `"needs_attention":true`) {
+			t.Fatalf("%s missing unverified card: %s", name, raw)
+		}
+	}
 	cash := call(cs, "create_account", args{"name": "Wallet", "institution_slug": "manual", "account_type": "cash"}, false)
 	first := call(cs, "report_balance", args{"account_id": cash["account_id"], "balance": "-2.000000000000000001", "as_of": "2026-01-01"}, false)
 	if txn := first["recorded"].(args); txn["kind"] != "opening_balance" || txn["amount"] != "-2.000000000000000001" {

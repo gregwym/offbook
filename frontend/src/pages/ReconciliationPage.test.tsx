@@ -57,6 +57,21 @@ describe('ReconciliationPage', () => {
     vi.unstubAllGlobals()
   })
 
+  it.each([true, false])('keeps card reports informational without a verified statement (wide=%s)', async (wide) => {
+    stubWidth(wide)
+    const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: '-110' }
+    const report = { ...reconciliationReport, statement_status: 'unverified',
+      checkpoints: [{ ...flagged.checkpoints[1], source: 'plaid', kind: undefined, transaction_id: null, needs_attention: false, difference: '0' }] }
+    server.use(
+      http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })),
+      http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })),
+    )
+    renderReconciliation()
+    expect(await screen.findByText(/Statement not verified/)).toBeVisible()
+    fireEvent.click(screen.getByText(/Balance history/))
+    expect(screen.queryByText(/balances match|transactions matched|Preview adjustment|Confirm adjustment/i)).toBeNull()
+  })
+
   it.each([201, 409])('requires a preview and reloads after confirmation (%i)', async (status) => {
     const posted: unknown[] = []
     const preview = { observation_id: 7, asset_id: 1, difference: '-10', current: '110' }

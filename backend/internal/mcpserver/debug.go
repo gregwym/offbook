@@ -29,6 +29,7 @@ type DebugResult struct {
 	Data       any       `json:"data"`
 	Total      *int64    `json:"total,omitempty"`
 
+	StatementStatus     string  `json:"statement_status,omitempty"`
 	AdjustmentsToReview []int64 `json:"adjustments_to_review,omitempty"`
 }
 

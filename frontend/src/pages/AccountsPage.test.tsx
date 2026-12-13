@@ -17,6 +17,15 @@ describe('AccountsPage smoke', () => {
     await expectHealthySmoke()
   })
 
+  it('keeps a card with no reports unverified', async () => {
+    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
+      data: [{ ...fx.account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_at: null }], total: 1,
+    })))
+    renderPage(<AccountsPage />)
+    expect(await screen.findByText('Statement not verified')).toBeVisible()
+    expect(screen.queryByText(/Review differences/)).toBeNull()
+  })
+
   // ONB-01: a brand-new user sees a next step, not a dead-end table row.
   it('offers an add-account call to action when there are no accounts', async () => {
     server.use(http.get('/api/v1/accounts', () => HttpResponse.json({ data: [], total: 0 })))

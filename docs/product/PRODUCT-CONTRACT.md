@@ -4,7 +4,7 @@ Use the [vision and delivery order](../ROADMAP.md) and [monthly scenario](DAILY-
 
 ## Financial invariants
 - Transactions, balances, positions, prices and reconciliation adjustments are auditable facts.
-- The ledger determines current and historical balances. A first report may anchor an opening. Later reports reveal differences without changing the ledger. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).
+- The ledger determines current and historical balances. A first report may anchor an opening. Later reports reveal differences without changing the ledger. A [linked credit card](../ADR/0028-linked-card-statements.md) needs a verified statement and cutoff. Keep live reports as history and never adjust against them. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).
 - Review state, categorization, splitting, visibility, tags and reports must not silently alter account holdings or balances.
 - Import retry, account resync and pending-to-posted updates are idempotent and preserve user overrides.
 - Transfers, credit-card payments, refunds and trade legs do not double-count spending or net worth.

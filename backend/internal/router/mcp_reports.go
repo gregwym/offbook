@@ -180,6 +180,7 @@ type accountHealth struct {
 	HoldingsPending  bool    `json:"holdings_pending,omitempty"`
 	SyncStatus       *string `json:"sync_status,omitempty"`
 	NeedsAttention   *bool   `json:"needs_attention,omitempty"`
+	StatementStatus  string  `json:"statement_status,omitempty"`
 	AdjustmentAmount *string `json:"adjustment_amount,omitempty"`
 }
 type healthReport struct {
@@ -220,7 +221,7 @@ func (r mcpReports) DataHealth(ctx context.Context, l mcpserver.Ledger) (*health
 			return nil, err
 		}
 		for _, row := range rows {
-			a := accountHealth{Name: row.Name, Currency: row.Currency, BalanceComplete: row.BalanceComplete, SyncStatus: row.LastSyncStatus, NeedsAttention: &row.NeedsAttention, HoldingsPending: row.HoldingsPending}
+			a := accountHealth{StatementStatus: row.StatementStatus, Name: row.Name, Currency: row.Currency, BalanceComplete: row.BalanceComplete, SyncStatus: row.LastSyncStatus, NeedsAttention: &row.NeedsAttention, HoldingsPending: row.HoldingsPending}
 			if row.LastObservedAt != nil {
 				day := row.LastObservedAt.UTC().Format(time.DateOnly)
 				a.LastObservedOn = &day

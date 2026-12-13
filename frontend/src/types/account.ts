@@ -55,6 +55,7 @@ export type Account = {
   // transaction sync, not a balance observation). Null for accounts with no
   // recorded observation (manual accounts; a Plaid account never reconciled).
   last_observed_at: string | null
+  statement_status?: 'unverified'
   last_observed_source: string | null
   // last_observed_balance is the figure that observation reported, signed
   // like balance (#673). Null unless it was a cash-balance observation.

@@ -295,6 +295,7 @@ func registerDebugReconciliation(t *mcpserver.DebugTools, reconciliations *servi
 				}
 			}
 			result := debugListPage(rows, in.debugPage)
+			result.StatementStatus = report.StatementStatus
 			if t.IsUnified() {
 				result.AdjustmentsToReview, err = corrections.AdjustmentsToReview(ctx, userID, in.AccountID, in.AssetID, in.From, in.To)
 			}

@@ -74,11 +74,13 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
       setPosting(false)
     }
   }
+  const unverified = report?.statement_status === 'unverified'
   const differences = report?.checkpoints.filter((cp) => cp.latest && cp.difference && cp.difference !== '0') ?? []
 
   const ackProps = (cp: ReconciliationCheckpoint) => ({
     cp,
     unit: symbol(cp.asset_id),
+    unverified,
     acknowledging: cp.transaction_id != null && acknowledging === cp.transaction_id,
     note,
     onNoteChange: setNote,
@@ -98,7 +100,14 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
           : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
       </p>}
-      {report && !account.balance_unconfirmed && !differences.length && report.checkpoints.length > 0 && (
+      {unverified && (
+        <section className="mb-3 space-y-1 text-sm">
+          <h2 className="font-medium">Statement not verified</h2>
+          <p>Current activity may include pending charges. We need the statement balance and which transactions closed with it to check this card.</p>
+          {account.last_observed_balance != null && <p>Bank balance {account.last_observed_balance} {account.currency}</p>}
+        </section>
+      )}
+      {report && !unverified && !account.balance_unconfirmed && !differences.length && report.checkpoints.length > 0 && (
         <p className="mb-3 font-medium text-emerald-800">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>
       )}
       {differences.map((cp) => {
@@ -152,7 +161,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
       {report && report.checkpoints.length > 0 && <details>
         <summary className="cursor-pointer py-3 font-medium">Balance history ({report.checkpoints.length})</summary>
-        <p className="text-sm text-gray-500">{RECONCILIATION_INTRO}</p>
+        <p className="text-sm text-gray-500">{unverified ? 'These reports show past balances. Differences here do not call for an adjustment.' : RECONCILIATION_INTRO}</p>
       {!loading && report && report.checkpoints.length > 0 && wide && (
         <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-white">
           <table className="min-w-full divide-y divide-gray-200 text-sm">
@@ -202,6 +211,7 @@ function recordedAsLabel(kind: string | undefined): string {
 }
 
 type CheckpointProps = {
+  unverified: boolean
   cp: ReconciliationCheckpoint
   unit: string
   acknowledging: boolean
@@ -272,7 +282,7 @@ function CheckpointCard(props: CheckpointProps) {
           <AmountDisplay amount={cp.delta} fractionDigits={2} signed />
         </dd>
       </dl>
-      <p className="mt-2 text-xs text-gray-500">{explain(cp)}</p>
+      <p className="mt-2 text-xs text-gray-500">{props.unverified && !cp.kind ? 'Balance report only' : explain(cp)}</p>
       {(cp.needs_attention || cp.acknowledged) && (
         <div className="mt-2">
           <Status {...props} />

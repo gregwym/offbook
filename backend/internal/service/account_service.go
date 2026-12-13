@@ -367,6 +367,7 @@ func (s *AccountService) fillReconciliation(ctx context.Context, userID int64, r
 		return fmt.Errorf("list accounts needing attention: %w", err)
 	}
 	for _, r := range resps {
+		r.StatementStatus = statementStatus(r.Account)
 		sum, ok := summaries[r.ID]
 		if !ok {
 			continue

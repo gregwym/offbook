@@ -114,7 +114,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
             {account.balance_unconfirmed && <span>Missing report · unverified</span>}
             <span className="font-medium underline">{account.needs_attention
               ? 'Review differences'
-              : account.last_observed_at && !account.balance_unconfirmed
+              : account.statement_status === 'unverified'
+                ? 'Statement not verified'
+                : account.last_observed_at && !account.balance_unconfirmed
                 ? `Matched · ${account.last_observed_at.slice(0, 10)}`
                 : 'View history'}</span>
           </Link>
