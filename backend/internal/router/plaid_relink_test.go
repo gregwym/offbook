@@ -393,6 +393,10 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		if tx.Total != 1 {
 			t.Fatal("expected the authorized charge on the original connection")
 		}
+		// Only the card can open while the checking authorization is pending.
+		if got := systemRows(); got != 1 {
+			t.Fatalf("before reversal: got %d system entries, want only the card opening", got)
+		}
 		revokePreauthorization.Store(true)
 		request("POST", "/plaid/items/old-item/sync", "", 204)
 		revokePreauthorization.Store(false)
@@ -400,10 +404,17 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		if tx.Total != 0 {
 			t.Fatal("the original institution removed the authorization")
 		}
+		if got := systemRows(); got != 1 {
+			t.Fatalf("reversal drain used the earlier report: got %d system entries", got)
+		}
+		request("POST", "/plaid/items/old-item/sync", "", 204)
 	}
+	// The reversed authorization must leave no extra 40 in the opening.
 	originalNet, replacementNet := "3635", "3606"
 	if knownIDs && !emptyHistory {
-		originalNet, replacementNet = "3675", "3646"
+		if got := systemRows(); got != 2 {
+			t.Fatalf("after reversal: got %d system entries, want one opening per account", got)
+		}
 	}
 	if mixed {
 		replacementNet = originalNet

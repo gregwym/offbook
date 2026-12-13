@@ -542,7 +542,8 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 			out.reportedCash[da.PlaidAccountID] = quantity
 			if !binding.deferCash && (!combined || !out.syncsBankTransactions()) {
 				err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-					return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx), repository.NewPositionRepository(tx), acct, &quantity)
+					deferOpening := supportsBankTransactions(accountType) && out.productAccess.granted(LinkTransactions)
+					return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx), repository.NewPositionRepository(tx), acct, &quantity, deferOpening)
 				})
 				if err != nil {
 					return out, err
@@ -872,7 +873,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	var added, modified []PlaidTransaction
 	var removed []RemovedPlaidTransaction
 	var sources []*sourceCapture
-	historyComplete := false
+	var historyStatus plaid.TransactionsUpdateStatus
 	startingCursor := cursor
 	diagnostic.phase = "provider_failed"
 	for {
@@ -890,12 +891,13 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 		diagnostic.observe(page)
-		historyComplete = page.UpdateStatus == "HISTORICAL_UPDATE_COMPLETE"
+		historyStatus = page.UpdateStatus
 		cursor = page.NextCursor
 		if !page.HasMore {
 			break
 		}
 	}
+	historyComplete := historyStatus == plaid.TRANSACTIONSUPDATESTATUS_HISTORICAL_UPDATE_COMPLETE
 	diagnostic.phase = "import_failed"
 
 	// Load the user's categorization rules once for the whole drain.
@@ -972,6 +974,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		result.Removed += len(removed) - len(activeRemovals)
 		removed = activeRemovals
 		accountIDCache := map[string]accountRef{}
+		// The balance was read before this drain. A posting or reversal can
+		// clear the last pending row after that read, leaving a stale first report.
+		pendingCleared := make(map[int64]bool)
 		spIdx := 0
 
 		// withSavepoint wraps fn in a Postgres SAVEPOINT so a row-level
@@ -1101,6 +1106,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					if err != nil {
 						return err
 					}
+					if !incoming.Pending && (existing.Pending || incoming.PendingTransactionID != "") {
+						pendingCleared[ref.ID] = true
+					}
 					ReviveSoftDeleted(existing, &merged, time.Now())
 					return txRepo.ResurrectByPlaidTransactionID(ctx, userID, ptxID, merged)
 				})
@@ -1143,6 +1151,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					// the user deleted comes back unreviewed with a note
 					// (#696, ReviveSoftDeleted).
 					if pt.PendingTransactionID != "" && pt.PendingTransactionID != pt.PlaidTransactionID {
+						pendingCleared[ref.ID] = true
 						var pending model.Transaction
 						perr := tx.WithContext(ctx).Unscoped().
 							Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PendingTransactionID).
@@ -1267,6 +1276,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if err != nil {
 					return err
 				}
+				if existing.Pending && !merged.Pending {
+					pendingCleared[ref.ID] = true
+				}
 				pt.source.outcome("booked", "modified")
 				return txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PlaidTransactionID, merged)
 			})
@@ -1303,7 +1315,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				ownedAccounts = ownedAccounts.Where("id NOT IN ?", retiredAccountIDs)
 			}
 			var matching model.Transaction
-			err := tx.Model(&model.Transaction{}).Select("id", "account_id").
+			err := tx.Model(&model.Transaction{}).Select("id", "account_id", "pending").
 				Where("user_id = ? AND plaid_transaction_id = ? AND account_id IN (?)", userID, ptxID, ownedAccounts).
 				Take(&matching).Error
 			if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
@@ -1317,6 +1329,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				}
 				result.Removed++
 				continue
+			}
+			if matching.Pending {
+				pendingCleared[matching.AccountID] = true
 			}
 			removal.source.bind(matching.AccountID, ptxID)
 			err = txRepo.SoftDeleteByPlaidTransactionID(ctx, userID, ptxID)
@@ -1344,7 +1359,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			if qty, ok := reportedCash[*acct.PlaidAccountID]; ok {
 				report = &qty
 			}
-			if err := reconcileCash(ctx, txRepo, obsRepo, posRepo, acct, report); err != nil {
+			// Older responses without an update status keep their existing behavior.
+			deferOpening := (historyStatus != "" && !historyComplete) || pendingCleared[acct.ID]
+			if err := reconcileCash(ctx, txRepo, obsRepo, posRepo, acct, report, deferOpening); err != nil {
 				return err
 			}
 		}
@@ -1395,12 +1412,41 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	return result, nil
 }
 
+// A first observation fixes the opening, even for an exact match. Wait until
+// the opening no longer depends on whether current includes pending activity.
+// Established accounts still record every report for comparison (ADR-0024).
+func cashReportReady(ctx context.Context, rows repository.TransactionRepository, acct model.Account, asOf time.Time, deferOpening bool) (bool, error) {
+	anchored, err := rows.HasBalanceHistory(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
+	if err != nil || anchored || deferOpening {
+		return anchored, err
+	}
+	entries, err := rows.ListByAccountAndAsset(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
+	if err != nil {
+		return false, err
+	}
+	pending := decimal.Zero
+	day := asOf.UTC().Format(time.DateOnly)
+	for _, row := range entries {
+		if row.Pending && row.Source == "plaid" && row.TransactionDate.Format(time.DateOnly) <= day {
+			pending = pending.Add(row.Amount)
+		}
+	}
+	return pending.IsZero(), nil
+}
+
 // A transactions-only drain has no new report. Never recycle a cached
 // ledger position as if it came from the institution.
-func reconcileCash(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, positions repository.PositionRepository, acct model.Account, report *decimal.Decimal) error {
+func reconcileCash(ctx context.Context, rows repository.TransactionRepository, obs repository.BalanceObservationRepository, positions repository.PositionRepository, acct model.Account, report *decimal.Decimal, deferOpening bool) error {
 	if report != nil {
-		if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, time.Now().UTC(), "plaid"); err != nil {
+		now := time.Now().UTC()
+		ready, err := cashReportReady(ctx, rows, acct, now, deferOpening)
+		if err != nil {
 			return err
+		}
+		if ready {
+			if _, err := service.ReconcilePosition(ctx, rows, obs, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID, *report, now, "plaid"); err != nil {
+				return err
+			}
 		}
 	}
 	qty, err := rows.FoldQuantity(ctx, acct.UserID, acct.ID, acct.PrimaryQuoteAssetID)
