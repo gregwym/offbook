@@ -26,6 +26,9 @@ func (r *receiptRow) checkActiveCorrection(tx *gorm.DB) {
 		return
 	}
 	switch r.Changes[0].Action {
+	case "opening":
+		_, err := openingUndo(tx, r.UserID, r.Changes)
+		r.NeedsReview = err != nil
 	case "recover_source":
 		_, err := recoveryUndoLines(tx.Statement.Context, tx, r.UserID, r.Changes)
 		r.NeedsReview = err != nil
@@ -117,7 +120,7 @@ func (s *CorrectionReceipts) applyOrder(ctx context.Context, userID int64, in Co
 		for _, l := range in.Lines {
 			accounts = append(accounts, l.AccountID)
 			if undoOf == 0 {
-				items = append(items, CorrectionItem{Action: l.Action, TransactionID: l.TransactionID, SourceID: l.SourceID})
+				items = append(items, CorrectionItem{Statement: l.Statement, Action: l.Action, TransactionID: l.TransactionID, SourceID: l.SourceID})
 			}
 		}
 		if err := lockCorrectionAccounts(tx, userID, accounts); err != nil {
@@ -145,15 +148,22 @@ func (s *CorrectionReceipts) applyOrder(ctx context.Context, userID int64, in Co
 		rows := repository.NewTransactionRepository(tx)
 		var changes []CorrectionChange
 		for _, line := range plan.Lines {
-			if line.Action == "restore_adjustment" {
+			switch line.Action {
+			case "revise_opening", "withdraw_opening", "restore_opening":
+				change, err := changeOpening(tx, userID, line)
+				if err != nil {
+					return nil, err
+				}
+				changes = append(changes, change)
+				continue
+			case "restore_adjustment":
 				change, err := restoreAdjustment(tx, userID, line)
 				if err != nil {
 					return nil, err
 				}
 				changes = append(changes, change)
 				continue
-			}
-			if line.Action == "withdraw_adjustment" {
+			case "withdraw_adjustment":
 				if err := rows.SoftDelete(ctx, userID, line.TransactionID); err != nil {
 					return nil, err
 				}

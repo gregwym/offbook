@@ -10,6 +10,7 @@ import (
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -17,6 +18,49 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
+
+func correctionClients(t *testing.T, db *gorm.DB) (func(int64) *mcp.ClientSession, func(*mcp.ClientSession, string, map[string]any, bool) map[string]any) {
+	t.Helper()
+	ctx := t.Context()
+	must := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(router.New(config.Config{SessionSecret: testSecret, FrontendURL: "http://localhost"}, db))
+	t.Cleanup(server.Close)
+	keys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret)
+	client := func(uid int64) *mcp.ClientSession {
+		token, err := keys.IssueUserKey(ctx, model.MCPUnified, uid)
+		must(err)
+		c := mcp.NewClient(&mcp.Implementation{Name: "test-offset", Version: "1"}, nil)
+		cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/api/v1/mcp", HTTPClient: &http.Client{Transport: mcpBearer(token)}, MaxRetries: -1}, nil)
+		must(err)
+		t.Cleanup(func() { _ = cs.Close() })
+		return cs
+	}
+
+	call := func(session *mcp.ClientSession, name string, input map[string]any, bad bool) map[string]any {
+		t.Helper()
+		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: input})
+		must(err)
+		wire, err := json.Marshal(res)
+		must(err)
+		if strings.Contains(string(wire), "private-marker") || res.IsError != bad {
+			t.Fatalf("%s: %s", name, wire)
+		}
+		if bad {
+			return nil
+		}
+		body, err := json.Marshal(res.StructuredContent)
+		must(err)
+		var r struct{ Data map[string]any }
+		must(json.Unmarshal(body, &r))
+		return r.Data
+	}
+	return client, call
+}
 
 func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 	_, db := newAggregator(t)
@@ -41,38 +85,9 @@ func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 		return row.ID
 	}
 	debit, credit := flow(first, "-7.000000000000000001"), flow(second, "20")
-	server := httptest.NewServer(router.New(config.Config{SessionSecret: testSecret, FrontendURL: "http://localhost"}, db))
-	t.Cleanup(server.Close)
-	keys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret)
-	client := func(uid int64) *mcp.ClientSession {
-		token, err := keys.IssueUserKey(ctx, model.MCPUnified, uid)
-		must(err)
-		c := mcp.NewClient(&mcp.Implementation{Name: "test-offset", Version: "1"}, nil)
-		cs, err := c.Connect(ctx, &mcp.StreamableClientTransport{Endpoint: server.URL + "/api/v1/mcp", HTTPClient: &http.Client{Transport: mcpBearer(token)}, MaxRetries: -1}, nil)
-		must(err)
-		t.Cleanup(func() { _ = cs.Close() })
-		return cs
-	}
+	client, call := correctionClients(t, db)
 	cs, foreign := client(user), client(other)
 	type args = map[string]any
-	call := func(session *mcp.ClientSession, name string, input args, bad bool) args {
-		t.Helper()
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: input})
-		must(err)
-		wire, err := json.Marshal(res)
-		must(err)
-		if strings.Contains(string(wire), "private-marker") || res.IsError != bad {
-			t.Fatalf("%s: %s", name, wire)
-		}
-		if bad {
-			return nil
-		}
-		body, err := json.Marshal(res.StructuredContent)
-		must(err)
-		var r struct{ Data args }
-		must(json.Unmarshal(body, &r))
-		return r.Data
-	}
 	preview := func() args {
 		return call(cs, "read_correction_preview", args{"items": []args{{"transaction_id": credit, "action": "offset"}, {"transaction_id": debit, "action": "offset"}}}, false)
 	}

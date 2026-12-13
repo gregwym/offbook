@@ -25,3 +25,5 @@ See `TestCorrectionReceipts`, `TestMCPUnified_CorrectionReceipt` and `TestMCPDeb
 [ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) records the deletion time and a fingerprint of the supporting evidence on a withdrawal. The operation hash and request digest stay private.
 
 [ADR-0025, selected bank originals](0025-unified-mcp.md#selected-bank-originals) uses one receipt for a selection and checks bank revisions again on lookup and reversal. The field order of the approved order is part of its digest. Keep it independent of the preview selector. See `TestCorrectionReceipts` for replay of a source-linked offset.
+
+[ADR-0025, correcting an existing bank opening](0025-unified-mcp.md#correcting-an-existing-bank-opening) adds the owner-confirmed period and signed totals to opening changes in the existing receipt. No statement text is stored.

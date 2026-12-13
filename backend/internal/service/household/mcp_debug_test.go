@@ -200,7 +200,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	t.Run("unified", func(t *testing.T) {
 		cs := client(token)
 		for _, old := range []*mcp.ClientSession{debug, report} {
-			for _, name := range []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview", "apply_correction", "undo_correction", "withdraw_adjustments", "recover_bank_entries"} {
+			for _, name := range []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview", "apply_correction", "undo_correction", "withdraw_adjustments", "recover_bank_entries", "revise_opening", "withdraw_opening"} {
 				if _, err := old.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 					t.Fatalf("old key could invoke %s", name)
 				}
@@ -210,11 +210,11 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows.Tools) != 35 {
+		if len(rows.Tools) != 37 {
 			t.Fatalf("unexpected tool count %d", len(rows.Tools))
 		}
 		for _, tool := range rows.Tools {
-			destructive := tool.Name == "undo_correction" || tool.Name == "withdraw_adjustments"
+			destructive := tool.Name == "undo_correction" || tool.Name == "withdraw_adjustments" || tool.Name == "revise_opening" || tool.Name == "withdraw_opening"
 			if destructive || tool.Name == "apply_correction" || tool.Name == "recover_bank_entries" {
 				a := tool.Annotations
 				if a == nil || a.ReadOnlyHint || !a.IdempotentHint || a.DestructiveHint == nil || *a.DestructiveHint != destructive {

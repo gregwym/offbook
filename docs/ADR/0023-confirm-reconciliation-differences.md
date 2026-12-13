@@ -47,3 +47,5 @@ No schema change, new institution request, assistant write permission or cleanup
 [ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) extends this exception to separately approved withdrawal and restoration of selected system adjustments.
 
 [ADR-0025, selected bank originals](0025-unified-mcp.md#selected-bank-originals) extends the write exception to separately approved posting and reversal of selected bank originals. Automatic recovery keeps its date limit.
+
+[ADR-0025, correcting an existing bank opening](0025-unified-mcp.md#correcting-an-existing-bank-opening) allows explicit owner-approved revision or withdrawal of a bank opening. Automatic sync still leaves established openings alone.
