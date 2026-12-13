@@ -29,6 +29,20 @@ export async function revokeMCPDebugKey() {
   await apiClient.delete('/me/mcp-debug-key')
 }
 
+export async function getMCPUnifiedKeyStatus() {
+  const res = await apiClient.get<ApiItem<{ active: boolean }>>('/me/mcp-unified-key')
+  return res.data.data.active
+}
+
+export async function issueMCPUnifiedKey() {
+  const res = await apiClient.put<ApiItem<{ key: string }>>('/me/mcp-unified-key', {})
+  return res.data.data.key
+}
+
+export async function revokeMCPUnifiedKey() {
+  await apiClient.delete('/me/mcp-unified-key')
+}
+
 export function mcpEndpoint() {
   return new URL(apiClient.getUri({ url: '/mcp' }), window.location.origin).href
 }

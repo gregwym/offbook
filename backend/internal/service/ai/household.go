@@ -116,6 +116,19 @@ func (s *Service) ListSharedMessages(ctx context.Context, userID, householdID, t
 	return s.messages.ListByThread(ctx, threadID)
 }
 
+// ListHouseholdMessages matches ListSharedThreads even when the caller
+// created the thread in a different household.
+func (s *Service) ListHouseholdMessages(ctx context.Context, userID, householdID, threadID int64) ([]model.AIMessage, error) {
+	thread, err := s.GetSharedThread(ctx, userID, householdID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	if !thread.SharedWithHousehold || thread.HouseholdID == nil || *thread.HouseholdID != householdID {
+		return nil, ErrThreadNotFound
+	}
+	return s.messages.ListByThread(ctx, threadID)
+}
+
 // SendSharedMessage streams a turn in a shared thread. The system prompt
 // is built from the household context (not the personal context). User
 // attribution lands on `ai_messages.user_id` so the UI can render whose

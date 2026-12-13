@@ -12,8 +12,9 @@ import (
 var ErrMCPHouseholdUnavailable = errors.New("an active household membership is required")
 
 const (
-	mcpKeyPrefix      = "offbook_read_"
-	mcpDebugKeyPrefix = "offbook_debug_"
+	mcpKeyPrefix        = "offbook_read_"
+	mcpDebugKeyPrefix   = "offbook_debug_"
+	mcpUnifiedKeyPrefix = "offbook_unified_"
 )
 
 type MCPKeyService struct {
@@ -65,29 +66,33 @@ func (s *MCPKeyService) Revoke(ctx context.Context, userID int64) error {
 	return s.keys.Set(ctx, userID, nil, false)
 }
 
-func (s *MCPKeyService) DebugStatus(ctx context.Context, userID int64) (bool, error) {
-	_, err := s.keys.DebugFor(ctx, userID)
+func (s *MCPKeyService) UserKeyStatus(ctx context.Context, kind model.MCPKeyKind, userID int64) (bool, error) {
+	_, err := s.keys.UserKeyFor(ctx, kind, userID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return false, nil
 	}
 	return err == nil, err
 }
 
-func (s *MCPKeyService) IssueDebug(ctx context.Context, userID int64) (string, error) {
+func (s *MCPKeyService) IssueUserKey(ctx context.Context, kind model.MCPKeyKind, userID int64) (string, error) {
 	raw, err := NewToken()
 	if err != nil {
 		return "", err
 	}
-	token := mcpDebugKeyPrefix + raw
+	prefix := mcpDebugKeyPrefix
+	if kind == model.MCPUnified {
+		prefix = mcpUnifiedKeyPrefix
+	}
+	token := prefix + raw
 	hash := HashToken(token, s.secret)
-	if err := s.keys.SetDebug(ctx, userID, &hash); err != nil {
+	if err := s.keys.SetUserKey(ctx, kind, userID, &hash); err != nil {
 		return "", err
 	}
 	return token, nil
 }
 
-func (s *MCPKeyService) RevokeDebug(ctx context.Context, userID int64) error {
-	return s.keys.SetDebug(ctx, userID, nil)
+func (s *MCPKeyService) RevokeUserKey(ctx context.Context, kind model.MCPKeyKind, userID int64) error {
+	return s.keys.SetUserKey(ctx, kind, userID, nil)
 }
 
 func (s *MCPKeyService) Authenticate(ctx context.Context, token string) (repository.MCPReadGrant, error) {
@@ -97,7 +102,9 @@ func (s *MCPKeyService) Authenticate(ctx context.Context, token string) (reposit
 	case len(token) == len(mcpKeyPrefix)+64 && strings.HasPrefix(token, mcpKeyPrefix):
 		grant, err = s.keys.Find(ctx, HashToken(token, s.secret))
 	case len(token) == len(mcpDebugKeyPrefix)+64 && strings.HasPrefix(token, mcpDebugKeyPrefix):
-		grant, err = s.keys.FindDebug(ctx, HashToken(token, s.secret))
+		grant, err = s.keys.FindUserKey(ctx, model.MCPDebug, HashToken(token, s.secret))
+	case len(token) == len(mcpUnifiedKeyPrefix)+64 && strings.HasPrefix(token, mcpUnifiedKeyPrefix):
+		grant, err = s.keys.FindUserKey(ctx, model.MCPUnified, HashToken(token, s.secret))
 	default:
 		return repository.MCPReadGrant{}, ErrInvalidCredentials
 	}
@@ -107,15 +114,21 @@ func (s *MCPKeyService) Authenticate(ctx context.Context, token string) (reposit
 	return grant, err
 }
 
-func (s *MCPKeyService) CheckDebug(ctx context.Context, userID int64, keyHash string) error {
-	grant, err := s.keys.DebugFor(ctx, userID)
+func (s *MCPKeyService) CheckUserKey(ctx context.Context, kind model.MCPKeyKind, userID, householdID int64, keyHash string) error {
+	grant, err := s.keys.UserKeyFor(ctx, kind, userID)
 	if errors.Is(err, repository.ErrNotFound) {
 		return ErrInvalidCredentials
 	}
-	if err == nil && grant.KeyHash != keyHash {
+	if err != nil {
+		return err
+	}
+	if grant.KeyHash != keyHash {
 		return ErrInvalidCredentials
 	}
-	return err
+	if householdID != 0 && (grant.HouseholdID == nil || *grant.HouseholdID != householdID) {
+		return ErrInvalidCredentials
+	}
+	return nil
 }
 
 // CheckReadBook rechecks eligibility immediately before reading a report.

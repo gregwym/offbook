@@ -1,9 +1,9 @@
 // Package mcpserver serves Offbook's read-only Model Context Protocol
 // endpoint (Streamable HTTP, stateless, JSON responses).
 //
-// Report credentials grant one book. Debug credentials grant named reads
-// for their owner under Offbook's usual visibility rules. Both credentials
-// are resolved on each HTTP request and checked again before each read.
+// Report keys select one book. Debug keys select named detail reads.
+// A unified key exposes both sets, with separate tools for each book.
+// Every call rechecks its credential before reading.
 package mcpserver
 
 import (
@@ -18,6 +18,8 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // Path is the route under /api/v1 that Register serves.
@@ -33,8 +35,7 @@ const (
 		"The generated_at timestamp is when Offbook prepared the report. Use data_health for available balance observation dates."
 )
 
-// Ledger is the one book a credential reads. It is fixed when the credential
-// is issued; nothing in a request can change it.
+// Ledger identifies a book resolved from the credential, never from tool input.
 type Ledger struct {
 	UserID int64
 	// HouseholdID is 0 for the user's personal book.
@@ -49,7 +50,7 @@ type Grant struct {
 	KeyHash      string `json:"-"`
 	CredentialID int64
 	Ledger       Ledger
-	Debug        bool
+	Kind         model.MCPKeyKind
 }
 
 var (
@@ -158,7 +159,10 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 	// carries over from one credential to the next.
 	build := func(g Grant) *mcp.Server {
 		text := instructions
-		if g.Debug {
+		switch g.Kind {
+		case model.MCPUnified:
+			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings."
+		case model.MCPDebug:
 			text = "Read-only troubleshooting for the Offbook user who issued this credential. Use the named tools and their filters to read records visible to that user."
 		}
 		s := mcp.NewServer(
@@ -166,25 +170,21 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 			&mcp.ServerOptions{Instructions: text, SchemaCache: cache},
 		)
 		read := reader{grants: grants, grant: g, logf: logf}
-		if g.Debug {
+		if g.Kind == model.MCPDebug || g.Kind == model.MCPUnified {
 			if opts.DebugTools != nil {
 				opts.DebugTools(&DebugTools{server: s, reader: read})
 			}
-			return s
 		}
-		mcp.AddTool(s, tools.overview, func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, O, error) {
-			return readReport(ctx, read, "overview", func(ctx context.Context) (O, error) { return reports.Overview(ctx, g.Ledger) })
-		})
-		// The SDK validates in.Month against monthPattern before this runs.
-		mcp.AddTool(s, tools.budgets, func(ctx context.Context, _ *mcp.CallToolRequest, in budgetsInput) (*mcp.CallToolResult, B, error) {
-			return readReport(ctx, read, "budgets", func(ctx context.Context) (B, error) { return reports.Budgets(ctx, g.Ledger, in.Month) })
-		})
-		mcp.AddTool(s, tools.holdings, func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, H, error) {
-			return readReport(ctx, read, "holdings", func(ctx context.Context) (H, error) { return reports.Holdings(ctx, g.Ledger) })
-		})
-		mcp.AddTool(s, tools.dataHealth, func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, D, error) {
-			return readReport(ctx, read, "data_health", func(ctx context.Context) (D, error) { return reports.DataHealth(ctx, g.Ledger) })
-		})
+		switch g.Kind {
+		case model.MCPReport:
+			registerReports(s, tools, reports, read, "")
+		case model.MCPUnified:
+			family := read
+			family.requireHousehold = true
+			registerReports(s, tools, reports, family, "read_household_")
+			read.grant.Ledger.HouseholdID = 0
+			registerReports(s, tools, reports, read, "read_personal_")
+		}
 		return s
 	}
 	// AddTool panics on a schema it cannot use; build once here so that
@@ -207,6 +207,27 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 	return h, nil
 }
 
+func registerReports[O, B, H, D any](s *mcp.Server, tools toolSet, reports Reports[O, B, H, D], read reader, prefix string) {
+	named := func(tool *mcp.Tool) *mcp.Tool {
+		copy := *tool
+		copy.Name = prefix + tool.Name
+		return &copy
+	}
+	mcp.AddTool(s, named(tools.overview), func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, O, error) {
+		return readReport(ctx, read, "overview", func(ctx context.Context) (O, error) { return reports.Overview(ctx, read.grant.Ledger) })
+	})
+	// The SDK validates in.Month against monthPattern before this runs.
+	mcp.AddTool(s, named(tools.budgets), func(ctx context.Context, _ *mcp.CallToolRequest, in budgetsInput) (*mcp.CallToolResult, B, error) {
+		return readReport(ctx, read, "budgets", func(ctx context.Context) (B, error) { return reports.Budgets(ctx, read.grant.Ledger, in.Month) })
+	})
+	mcp.AddTool(s, named(tools.holdings), func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, H, error) {
+		return readReport(ctx, read, "holdings", func(ctx context.Context) (H, error) { return reports.Holdings(ctx, read.grant.Ledger) })
+	})
+	mcp.AddTool(s, named(tools.dataHealth), func(ctx context.Context, _ *mcp.CallToolRequest, _ noInput) (*mcp.CallToolResult, D, error) {
+		return readReport(ctx, read, "data_health", func(ctx context.Context) (D, error) { return reports.DataHealth(ctx, read.grant.Ledger) })
+	})
+}
+
 func tryBuild(build func(Grant) *mcp.Server) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -214,19 +235,24 @@ func tryBuild(build func(Grant) *mcp.Server) (err error) {
 		}
 	}()
 	build(Grant{})
-	build(Grant{Debug: true})
+	build(Grant{Kind: model.MCPDebug})
+	build(Grant{Kind: model.MCPUnified})
 	return nil
 }
 
 // reader runs one read for one grant.
 type reader struct {
-	grants Grants
-	grant  Grant
-	logf   func(format string, args ...any)
+	requireHousehold bool
+	grants           Grants
+	grant            Grant
+	logf             func(format string, args ...any)
 }
 
 func readReport[T any](ctx context.Context, r reader, tool string, read func(context.Context) (T, error)) (*mcp.CallToolResult, T, error) {
 	var zero T
+	if r.requireHousehold && !r.grant.Ledger.IsHousehold() {
+		return toolError("No active household membership is available."), zero, nil
+	}
 	if err := r.grants.Authorize(ctx, r.grant); err != nil {
 		if errors.Is(err, ErrNotAllowed) {
 			return toolError("This credential may no longer read its ledger."), zero, nil

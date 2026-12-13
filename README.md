@@ -24,6 +24,14 @@ In **Accounts**, open **Import** for the account on the statement. Choose a CSV 
 
 Offbook reads UTF-8 CSVs with or without a byte-order mark. A report can start with a short title or account summary above the column headings. If it starts with a recognizable transaction, the mapping form numbers the columns from left to right and keeps the first payment. Numbered columns work with both signed amounts and split debit and credit amounts.
 
+## Connect Agent Gateway to Offbook
+
+In **Settings → MCP access**, create a unified key. Copy it once into the gateway’s remote Streamable HTTP connection for your Offbook origin at `/api/v1/mcp`. Set Bearer authentication. Keep the key out of chats and assistant configurations. A direct key holder bypasses gateway approvals and can use every unified tool as it becomes available.
+
+Start with no grants. Give each assistant a separate gateway identity. Review and grant individual tools. For example, `read_household_overview` gives a shared summary. Grant `read_personal_overview` and `read_accounts` separately for personal reports and details. Use `read_plaid_originals` for saved records. Grant `read_plaid_source` separately only when you want a live Plaid request. This release of the catalog contains queries only. Require your own approval on each write when write tools ship.
+
+Under **Manage read-only report and debug keys**, existing clients keep their original tools. Replace or revoke each key independently. Removing gateway permissions leaves direct keys active. To disconnect, disable the gateway connection and revoke its unified key in Settings. See [MCP credential boundaries](docs/ADR/0025-unified-mcp.md).
+
 ## Development options
 
 ### Dev Docker with live reload

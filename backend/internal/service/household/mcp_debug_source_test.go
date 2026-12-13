@@ -136,7 +136,7 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 	}))
 	t.Cleanup(plaid.Close)
 
-	issued, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueDebug(ctx, user)
+	issued, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueUserKey(ctx, model.MCPDebug, user)
 	if err != nil {
 		t.Fatal(err)
 	}

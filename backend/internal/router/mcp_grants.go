@@ -5,6 +5,7 @@ import (
 	"errors"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
@@ -22,13 +23,13 @@ func (g mcpGrants) Resolve(ctx context.Context, token string) (mcpserver.Grant, 
 	if grant.HouseholdID != nil {
 		ledger.HouseholdID = *grant.HouseholdID
 	}
-	return mcpserver.Grant{KeyHash: grant.KeyHash, CredentialID: grant.UserID, Ledger: ledger, Debug: grant.Debug}, nil
+	return mcpserver.Grant{KeyHash: grant.KeyHash, CredentialID: grant.UserID, Ledger: ledger, Kind: grant.Kind}, nil
 }
 
 func (g mcpGrants) Authorize(ctx context.Context, grant mcpserver.Grant) error {
 	var err error
-	if grant.Debug {
-		err = g.keys.CheckDebug(ctx, grant.Ledger.UserID, grant.KeyHash)
+	if grant.Kind != model.MCPReport {
+		err = g.keys.CheckUserKey(ctx, grant.Kind, grant.Ledger.UserID, grant.Ledger.HouseholdID, grant.KeyHash)
 	} else {
 		err = g.keys.CheckReadBook(ctx, grant.Ledger.UserID, grant.Ledger.HouseholdID, grant.KeyHash)
 	}

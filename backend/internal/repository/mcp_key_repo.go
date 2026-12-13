@@ -14,7 +14,7 @@ type MCPReadGrant struct {
 	KeyHash     string `json:"-"`
 	UserID      int64
 	HouseholdID *int64
-	Debug       bool
+	Kind        model.MCPKeyKind `gorm:"-"`
 }
 
 type MCPKeyRepository struct{ db *gorm.DB }
@@ -31,7 +31,7 @@ func (r *MCPKeyRepository) eligibleHousehold() *gorm.DB {
 }
 
 func (r *MCPKeyRepository) Set(ctx context.Context, userID int64, hash *string, household bool) error {
-	user := r.db.WithContext(ctx).Model(&model.User{}).Where("id = ?", userID)
+	user := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).Where("id = ?", userID)
 	values := map[string]any{"mcp_key_hash": hash, "mcp_household_id": nil}
 	if household {
 		eligible := r.eligibleHousehold()
@@ -56,9 +56,20 @@ func (r *MCPKeyRepository) Find(ctx context.Context, hash string) (MCPReadGrant,
 	return r.find(ctx, "mcp_key_hash = ?", hash)
 }
 
-func (r *MCPKeyRepository) SetDebug(ctx context.Context, userID int64, hash *string) error {
+func userKeyColumn(kind model.MCPKeyKind) string {
+	switch kind {
+	case model.MCPDebug:
+		return "mcp_debug_key_hash"
+	case model.MCPUnified:
+		return "mcp_unified_key_hash"
+	default:
+		panic("expected a user-scoped MCP key")
+	}
+}
+
+func (r *MCPKeyRepository) SetUserKey(ctx context.Context, kind model.MCPKeyKind, userID int64, hash *string) error {
 	result := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).Where("id = ?", userID).
-		UpdateColumn("mcp_debug_key_hash", hash)
+		UpdateColumn(userKeyColumn(kind), hash)
 	if result.Error != nil {
 		return result.Error
 	}
@@ -68,18 +79,26 @@ func (r *MCPKeyRepository) SetDebug(ctx context.Context, userID int64, hash *str
 	return nil
 }
 
-func (r *MCPKeyRepository) DebugFor(ctx context.Context, userID int64) (MCPReadGrant, error) {
-	return r.findDebug(ctx, "id = ?", userID)
+func (r *MCPKeyRepository) UserKeyFor(ctx context.Context, kind model.MCPKeyKind, userID int64) (MCPReadGrant, error) {
+	return r.userKey(ctx, kind, "id = ?", userID)
 }
 
-func (r *MCPKeyRepository) FindDebug(ctx context.Context, hash string) (MCPReadGrant, error) {
-	return r.findDebug(ctx, "mcp_debug_key_hash = ?", hash)
+func (r *MCPKeyRepository) FindUserKey(ctx context.Context, kind model.MCPKeyKind, hash string) (MCPReadGrant, error) {
+	return r.userKey(ctx, kind, userKeyColumn(kind)+" = ?", hash)
 }
 
-func (r *MCPKeyRepository) findDebug(ctx context.Context, condition string, arg any) (MCPReadGrant, error) {
-	var grant MCPReadGrant
-	err := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).Select("id AS user_id, mcp_debug_key_hash AS key_hash, TRUE AS debug").
-		Where("mcp_debug_key_hash IS NOT NULL").Where(condition, arg).Take(&grant).Error
+func (r *MCPKeyRepository) userKey(ctx context.Context, kind model.MCPKeyKind, condition string, arg any) (MCPReadGrant, error) {
+	col := userKeyColumn(kind)
+	grant := MCPReadGrant{Kind: kind}
+	q := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).
+		Where(col+" IS NOT NULL").Where(condition, arg)
+	fields := "id AS user_id, " + col + " AS key_hash"
+	if kind == model.MCPUnified {
+		q = q.Select(fields+", (?) AS household_id", r.eligibleHousehold())
+	} else {
+		q = q.Select(fields)
+	}
+	err := q.Take(&grant).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		err = ErrNotFound
 	}
@@ -88,7 +107,7 @@ func (r *MCPKeyRepository) findDebug(ctx context.Context, condition string, arg 
 
 func (r *MCPKeyRepository) find(ctx context.Context, condition string, arg any) (MCPReadGrant, error) {
 	var grant MCPReadGrant
-	err := r.db.WithContext(ctx).Model(&model.User{}).
+	err := r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{}).
 		Select("id AS user_id, mcp_key_hash AS key_hash, mcp_household_id AS household_id").
 		Where("mcp_key_hash IS NOT NULL").Where(condition, arg).
 		Where("mcp_household_id IS NULL OR mcp_household_id IN (?)", r.eligibleHousehold()).

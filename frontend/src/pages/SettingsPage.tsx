@@ -5,7 +5,7 @@ import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import { AlertTriangle, Bot, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
 import { PlaidRelinkModal } from '../components/PlaidRelinkModal'
-import { MCPDebugKeySection, MCPKeySection } from '../components/MCPKeySection'
+import { MCPAccess } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
 import {
   createLinkToken,
@@ -42,8 +42,7 @@ export function SettingsPage() {
       </div>
       <CategoriesSection />
       <AISettingsSection />
-      <MCPKeySection />
-      <MCPDebugKeySection />
+      <MCPAccess />
       <PriceSettingsSection />
       <CategorizationSettingsSection />
       <LinkedInstitutionsSection />

@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
-import { MCPDebugKeySection, MCPKeySection } from './MCPKeySection'
+import { MCPAccess, MCPKeySection, UserKeySection } from './MCPKeySection'
 
 const route = '/api/v1/me/mcp-key'
 
@@ -73,7 +73,7 @@ it('manages its own debug key and only shows the value on issuance', async () =>
     }),
     http.delete(debugRoute, () => { active = false; return new HttpResponse(null, { status: 204 }) }),
   )
-  const first = renderPage(<><MCPKeySection /><MCPDebugKeySection /></>)
+  const first = renderPage(<><MCPKeySection /><UserKeySection kind="debug" /></>)
   fireEvent.click(await screen.findByRole('button', { name: 'Create debug key' }))
   const key = await screen.findByLabelText('New debug key')
   expect(key).toHaveAttribute('type', 'password')
@@ -81,7 +81,7 @@ it('manages its own debug key and only shows the value on issuance', async () =>
   expect(screen.getByText('Authorization: Bearer <key>')).toBeInTheDocument()
   expect(screen.getByText('No active read key.')).toBeInTheDocument()
   first.unmount()
-  renderPage(<MCPDebugKeySection />)
+  renderPage(<UserKeySection kind="debug" />)
   await screen.findByText('Debug key active.')
   expect(screen.queryByLabelText('New debug key')).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Replace debug key' }))
@@ -89,4 +89,29 @@ it('manages its own debug key and only shows the value on issuance', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Revoke debug key' }))
   expect(await screen.findByText('No active debug key.')).toBeInTheDocument()
   expect(screen.queryByLabelText('New debug key')).not.toBeInTheDocument()
+})
+
+it('keeps unified access opt-in and independent of read-only keys', async () => {
+  const route = '/api/v1/me/mcp-unified-key'
+  let issued = 0
+  server.use(
+    http.put(route, () => HttpResponse.json({ data: { key: 'unified-sample-' + ++issued } })),
+    http.delete(route, () => new HttpResponse(null, { status: 204 })),
+  )
+  renderPage(<MCPAccess />)
+  expect(await screen.findByText('No active unified key.')).toBeInTheDocument()
+  expect(screen.getByText(/bypass gateway approvals/)).toBeVisible()
+  expect(issued).toBe(0)
+  fireEvent.click(screen.getByRole('button', { name: 'Create unified key' }))
+  const key = await screen.findByLabelText('New unified key')
+  expect(key).toHaveAttribute('type', 'password')
+  expect(key).toHaveValue('unified-sample-1')
+  fireEvent.click(screen.getByRole('button', { name: 'Replace unified key' }))
+  expect(await screen.findByLabelText('New unified key')).toHaveValue('unified-sample-2')
+  fireEvent.click(screen.getByRole('button', { name: 'Revoke unified key' }))
+  expect(await screen.findByText('No active unified key.')).toBeVisible()
+  expect(screen.queryByLabelText('New unified key')).not.toBeInTheDocument()
+  fireEvent.click(screen.getByText(/Manage read-only/))
+  expect(screen.getByText('No active debug key.')).toBeVisible()
+  expect(screen.getByText('No active read key.')).toBeVisible()
 })

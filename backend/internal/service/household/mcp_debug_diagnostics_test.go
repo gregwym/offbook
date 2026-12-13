@@ -100,7 +100,7 @@ func TestMCPDebugDiagnostics_SavedStateWithOwningGrant(t *testing.T) {
 	create(&model.PlaidSyncError{UserID: user, PlaidItemID: item.ID, ErrorCode: model.PlaidSyncErrorCodeMapping, ErrorMessage: "sample mapping error",
 		RawPayload: json.RawMessage(`{"PlaidTransactionID":"sample-error-row","Amount":"-4.125","source_provider_id":"before-relink-id","source_digest":"omit-secret-echo"}`)})
 
-	issued, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueDebug(ctx, user)
+	issued, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueUserKey(ctx, model.MCPDebug, user)
 	if err != nil {
 		t.Fatal(err)
 	}
