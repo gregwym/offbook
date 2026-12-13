@@ -583,7 +583,7 @@ func testFirstBankReport(t *testing.T, includesPending, sameID bool) {
 				if i == 1 {
 					tc.opening = -20
 				}
-				if i < 4 && !(i >= 2 && includesPending) {
+				if i < 4 && (i < 2 || !includesPending) {
 					tc.report = -50
 				}
 			}
