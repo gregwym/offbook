@@ -222,6 +222,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugPreferences(t, userRepo, userSettingsSvc, scopeSvc, assetRepo, householdSvc)
 			registerDebugImports(t, gormDB, transactionSvc)
 			registerDebugHistory(t, gormDB, transferMatchingSvc)
+			registerTransferActions(t, transferMatchingSvc)
 			registerDebugSync(t, gormDB, plaidSvc)
 			registerDebugPlaidArchive(t, plaidSourceSvc)
 			registerCorrectionTools(t, corrections)

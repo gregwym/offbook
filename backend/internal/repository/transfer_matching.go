@@ -168,18 +168,21 @@ func (r *transactionRepo) UnlinkTransferPair(ctx context.Context, userID, transa
 		if !t.IsTransfer || t.TransferPairID == nil {
 			return ErrNotFound
 		}
-		partnerID := *t.TransferPairID
-		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", t.ID, userID).
-			Updates(map[string]any{"is_transfer": false, "transfer_pair_id": nil}).Error; err != nil {
-			return err
+		clearLink := func(id, partner int64) *gorm.DB {
+			return tx.Model(&model.Transaction{}).
+				Where("user_id = ? AND id = ? AND kind = ? AND is_transfer AND transfer_pair_id = ?", userID, id, model.KindFlow, partner).
+				Updates(map[string]any{"is_transfer": false, "transfer_pair_id": nil})
 		}
-		// The partner may already be gone (soft-deleted after linking) —
-		// that's fine, there's nothing left to unlink on that side.
-		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", partnerID, userID).
-			Updates(map[string]any{"is_transfer": false, "transfer_pair_id": nil}).Error; err != nil {
-			return err
+		result := clearLink(t.ID, *t.TransferPairID)
+		if result.Error != nil {
+			return result.Error
 		}
-		return nil
+		if result.RowsAffected != 1 {
+			return ErrNotFound
+		}
+		// An older one-sided reference can point into another valid pair.
+		// Only release a live partner that still points back to this row.
+		return clearLink(*t.TransferPairID, t.ID).Error
 	})
 }
 

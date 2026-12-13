@@ -72,8 +72,7 @@ func (s *TransferMatchingService) Dismiss(ctx context.Context, userID, idA, idB 
 	return nil
 }
 
-// Unlink clears is_transfer+transfer_pair_id on transactionID and its
-// linked partner, restoring both rows to ordinary flow transactions.
+// Unlink clears the selected flow’s link and any reciprocal link.
 func (s *TransferMatchingService) Unlink(ctx context.Context, userID, transactionID int64) error {
 	if err := s.repo.UnlinkTransferPair(ctx, userID, transactionID); err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
