@@ -275,7 +275,7 @@ type TransactionRepository interface {
 	// and saves both links in one transaction. Results follow request order.
 	LinkTransferPair(ctx context.Context, userID, idA, idB int64) (*model.Transaction, *model.Transaction, error)
 	// UnlinkTransferPair clears is_transfer+transfer_pair_id on transactionID
-	// and its linked partner (if the partner is still live), scoped to userID.
+	// and its live partner if the link is mutual, scoped to userID.
 	// Returns ErrNotFound if transactionID doesn't exist or isn't currently
 	// linked as a transfer.
 	UnlinkTransferPair(ctx context.Context, userID, transactionID int64) error
