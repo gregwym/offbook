@@ -36,6 +36,7 @@ const (
 	replayPendingModified
 	replayPostedOnly
 	replaySamePage
+	replayLinkInUpdate
 )
 
 // Keep the relink fixture intact for its ordinary web recovery assertions.
@@ -264,6 +265,7 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 				{"replacement", []int32{replayPending}, 0},
 				{"modified replacement", []int32{replayPending, replayPendingModified}, 0},
 				{"replacement and modification in one sync", []int32{replaySamePage}, 0},
+				{"only modification links the same-sync addition", []int32{replayLinkInUpdate}, unlinked},
 				{"later update omits pending ID", []int32{replayPending, replayPostedOnly}, 0},
 				{"modified without preceding addition", []int32{replayPendingModified}, 0},
 				{"retry", nil, direct},

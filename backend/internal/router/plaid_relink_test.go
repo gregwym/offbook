@@ -261,12 +261,17 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				switch variant {
 				case replayAdded:
 					rows = append(rows, entry)
-				case replaySamePage:
+				case replaySamePage, replayLinkInUpdate:
 					entry["transaction_id"] = "posted-replay"
-					entry["pending_transaction_id"] = "independent-source"
-					rows = append(rows, entry)
 					update := transaction("-checking", "-replayed", "Fixture Older Purchase", 240, 31)
 					update["transaction_id"] = "posted-replay"
+					if variant == replayLinkInUpdate {
+						entry["amount"] = json.Number("31")
+						update["pending_transaction_id"] = "independent-source"
+					} else {
+						entry["pending_transaction_id"] = "independent-source"
+					}
+					rows = append(rows, entry)
 					modified = append(modified, update)
 				case replayPending, replayPendingModified, replayPostedOnly:
 					entry["transaction_id"] = "posted-replay"

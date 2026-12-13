@@ -972,7 +972,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		modified = state.bankRows(modified)
 		// Check both streams before resurrection, pending adoption or fresh insertion.
 		if len(added)+len(modified) > 0 {
-			undone, err := loadBankUndos(tx, item)
+			undone, err := loadBankUndos(tx, item, added, modified)
 			if err != nil {
 				return err
 			}

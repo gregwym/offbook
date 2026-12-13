@@ -252,7 +252,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 		}
 
-		undone, err := loadBankUndos(tx, item)
+		undone, err := loadBankUndos(tx, item, []PlaidTransaction{pt})
 		if err != nil {
 			return err
 		}

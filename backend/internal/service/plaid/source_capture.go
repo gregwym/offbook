@@ -72,7 +72,7 @@ type bankUndos map[bankProviderKey]sourceLedgerKey
 
 // Recover the original ledger ID for each withdrawn bank entry and any
 // replacement IDs linked to it by earlier syncs. Never infer a match by amount.
-func loadBankUndos(tx *gorm.DB, item *model.PlaidItem) (bankUndos, error) {
+func loadBankUndos(tx *gorm.DB, item *model.PlaidItem, streams ...[]PlaidTransaction) (bankUndos, error) {
 	var rows []struct {
 		AccountID          int64
 		PlaidAccountID     string
@@ -97,24 +97,30 @@ func loadBankUndos(tx *gorm.DB, item *model.PlaidItem) (bankUndos, error) {
 			undone[bankProviderKey{r.PlaidAccountID, r.ProviderID}] = original
 		}
 	}
+	// Either version of the same posted ID may carry the pending ID. Gather
+	// links from the entire drain before deciding whether to post any version.
+	for _, stream := range streams {
+		for _, pt := range stream {
+			if pt.PendingTransactionID == "" || pt.PlaidTransactionID == "" {
+				continue
+			}
+			pending := bankProviderKey{pt.PlaidAccountID, pt.PendingTransactionID}
+			posted := bankProviderKey{pt.PlaidAccountID, pt.PlaidTransactionID}
+			_, known := undone[posted]
+			if original, ok := undone[pending]; ok && !known {
+				undone[posted] = original
+			}
+		}
+	}
 	return undone, nil
 }
 
 func (u bankUndos) ignore(pt PlaidTransaction) bool {
-	if pt.PlaidTransactionID == "" {
+	original, ok := u[bankProviderKey{pt.PlaidAccountID, pt.PlaidTransactionID}]
+	if !ok || pt.PlaidTransactionID == "" {
 		return false
 	}
-	key := bankProviderKey{pt.PlaidAccountID, pt.PlaidTransactionID}
-	original, ok := u[key]
-	if !ok && pt.PendingTransactionID != "" {
-		original, ok = u[bankProviderKey{pt.PlaidAccountID, pt.PendingTransactionID}]
-	}
-	if !ok {
-		return false
-	}
-	// Remember the replacement for the rest of this drain and persist its link
-	// in the existing source archive. Later revisions may omit the pending ID.
-	u[key] = original
+	// Persist the link for later revisions that omit the pending ID.
 	pt.source.bind(original.accountID, original.plaidID)
 	pt.source.outcome("ignored", "linked_ledger_entry_deleted")
 	return true
