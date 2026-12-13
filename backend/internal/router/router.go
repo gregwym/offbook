@@ -223,7 +223,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 			registerDebugHistory(t, gormDB, transferMatchingSvc)
 			registerDebugSync(t, gormDB, plaidSvc)
 			registerDebugPlaidArchive(t, plaidSourceSvc)
-			registerCorrectionReads(t, plaidsvc.NewCorrectionReceipts(gormDB))
+			registerCorrectionTools(t, plaidsvc.NewCorrectionReceipts(gormDB))
 			registerDebugPlaidSource(t, plaidSvc)
 		},
 	})

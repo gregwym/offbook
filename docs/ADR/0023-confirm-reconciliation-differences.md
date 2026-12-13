@@ -41,3 +41,5 @@ Without a position, the account awaits holdings. Older empty portfolios with no 
 A difference can persist across pulls. No delay or amount threshold authorizes a write. Reconciliation history and acknowledgments remain available. Acknowledging a previous adjustment changes only its review metadata. A confirmed adjustment affects quantity and net worth from its date and remains excluded from spending and income.
 
 No schema change, new institution request, assistant write permission or cleanup of prior adjustments is required. Corrections to existing accounts require separate authorization. See the owner route test, account balance tests, Plaid history and relink fixtures, statement import and undo tests, and the manual balance journey in acceptance.
+
+[ADR-0027](0027-ledger-offsets.md) supersedes the assistant write restriction only for explicitly authorized offsets and their reversal. The latest-difference and sync rules above are unchanged.

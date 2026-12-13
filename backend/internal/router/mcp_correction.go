@@ -9,24 +9,25 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
-func registerCorrectionReads(t *mcpserver.DebugTools, svc *plaid.CorrectionReceipts) {
+func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionReceipts) {
 	if !t.IsUnified() {
 		return
 	}
-	mcpserver.AddDebugTool(t, "correction_preview", "Preview selected offsets or withdrawals without writing. Compare ledger sums with any reported quantity at its own timestamp. A null unit price means valuation is unavailable.",
+	mcpserver.AddDebugTool(t, "correction_preview", "Preview selected items or supply undo_of alone to reverse an offset receipt. Compare ledger sums with any reported quantity at its own timestamp. A null unit price means valuation is unavailable.",
 		func(ctx context.Context, userID int64, in struct {
-			Items []plaid.CorrectionItem `json:"items"`
+			Items  []plaid.CorrectionItem `json:"items,omitempty"`
+			UndoOf int64                  `json:"undo_of,omitempty"`
 		}) (mcpserver.DebugResult, error) {
-			plan, err := svc.Preview(ctx, userID, in.Items)
+			plan, err := svc.Preview(ctx, userID, in.Items, in.UndoOf)
 			switch {
 			case errors.Is(err, plaid.ErrCorrectionSelection), errors.Is(err, repository.ErrNotFound):
 				err = mcpserver.DebugError("Check the selected entries, their posted status and current source evidence.")
 			case errors.Is(err, plaid.ErrCorrectionConflict):
-				err = mcpserver.DebugError("A selected entry already has an offset. Check the existing receipt.")
+				err = mcpserver.DebugError("Check the existing receipt and current ledger before proceeding.")
 			}
 			return mcpserver.DebugResult{Data: plan}, err
 		})
-	mcpserver.AddDebugTool(t, "correction_receipt", "Read a historical correction and its reversal link by operation ID or receipt ID. A receipt does not verify the current ledger.",
+	mcpserver.AddDebugTool(t, "correction_receipt", "Read a historical correction and its reversal link by operation ID or receipt ID. For an active offset, needs_review means the current entries or source could not be verified.",
 		func(ctx context.Context, userID int64, in struct {
 			ReceiptID   int64  `json:"receipt_id,omitempty"`
 			OperationID string `json:"operation_id,omitempty" jsonschema:"Original operation ID to look up a lost response."`
@@ -39,5 +40,29 @@ func registerCorrectionReads(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 				err = mcpserver.DebugError("No matching correction receipt is available.")
 			}
 			return mcpserver.DebugResult{Data: receipt}, err
+		})
+	apply := func(ctx context.Context, userID int64, in plaid.OffsetOrder, undoOf int64) (mcpserver.DebugResult, error) {
+		receipt, err := svc.ApplyOffsets(ctx, userID, in, undoOf)
+		switch {
+		case errors.Is(err, plaid.ErrReceiptSelector):
+			err = mcpserver.DebugError("Provide a unique operation ID.")
+		case errors.Is(err, plaid.ErrCorrectionSelection), errors.Is(err, plaid.ErrCorrectionConflict), errors.Is(err, repository.ErrNotFound):
+			err = mcpserver.DebugError("Check the operation receipt and obtain a current preview before submitting another correction.")
+		}
+		return mcpserver.DebugResult{Data: receipt}, err
+	}
+	mcpserver.AddWriteTool(t, "apply_correction", "Add opposite adjustments for posted flows, leaving originals intact. Copy the digest and lines from read_correction_preview (offset items only). Require owner approval in Agent Gateway.", false,
+		func(ctx context.Context, userID int64, in plaid.OffsetOrder) (mcpserver.DebugResult, error) {
+			return apply(ctx, userID, in, 0)
+		})
+	mcpserver.AddWriteTool(t, "undo_correction", "Remove all unchanged offsets from one receipt. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
+		func(ctx context.Context, userID int64, in struct {
+			plaid.OffsetOrder
+			UndoOf int64 `json:"undo_of"`
+		}) (mcpserver.DebugResult, error) {
+			if in.UndoOf <= 0 {
+				return mcpserver.DebugResult{}, mcpserver.DebugError("Provide a positive receipt ID.")
+			}
+			return apply(ctx, userID, in.OffsetOrder, in.UndoOf)
 		})
 }

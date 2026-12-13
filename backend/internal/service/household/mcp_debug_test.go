@@ -200,7 +200,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	t.Run("unified", func(t *testing.T) {
 		cs := client(token)
 		for _, old := range []*mcp.ClientSession{debug, report} {
-			for _, name := range []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview", "apply_correction"} {
+			for _, name := range []string{"read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview", "apply_correction", "undo_correction"} {
 				if _, err := old.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 					t.Fatalf("old key could invoke %s", name)
 				}
@@ -210,10 +210,17 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows.Tools) != 31 {
+		if len(rows.Tools) != 33 {
 			t.Fatalf("unexpected tool count %d", len(rows.Tools))
 		}
 		for _, tool := range rows.Tools {
+			if tool.Name == "apply_correction" || tool.Name == "undo_correction" {
+				a := tool.Annotations
+				if a == nil || a.ReadOnlyHint || !a.IdempotentHint || a.DestructiveHint == nil || *a.DestructiveHint != (tool.Name == "undo_correction") {
+					t.Fatalf("incorrect write annotations %s", tool.Name)
+				}
+				continue
+			}
 			if !strings.HasPrefix(tool.Name, "read_") || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || strings.Contains(tool.Name, "pii") {
 				t.Fatalf("unexpected tool %s", tool.Name)
 			}

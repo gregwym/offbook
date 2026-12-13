@@ -23,3 +23,5 @@ A key survives a restart. Replacing or revoking it invalidates the previous toke
 See `TestMCPUnifiedAdvisor_CurrentHousehold`, `TestMCPDebugKey_IndependentOwnedRead`, `TestMCPDebugPlaidArchive_SavedOriginalOnly` and `MCPKeySection.test.tsx` for the session, book, privacy and rotation checks.
 
 [ADR-0026](0026-correction-receipts.md) adds an owner-only historical receipt query to this catalog. Its storage changes do not enable write tools.
+
+[ADR-0027](0027-ledger-offsets.md) extends the unified catalog with two writes. The original report and debug credentials remain read-only.

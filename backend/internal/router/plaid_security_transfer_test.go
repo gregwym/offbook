@@ -178,12 +178,31 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	debit := assertLedger(expectedCurrent, 0)
 	corrections := plaid.NewCorrectionReceipts(db)
 	selection := []plaid.CorrectionItem{{Action: "offset", TransactionID: debit.ID}}
-	planned, err := corrections.Preview(t.Context(), user.ID, selection)
+	planned, err := corrections.Preview(t.Context(), user.ID, selection, 0)
 	check(err)
 	if len(planned.Lines) != 1 || planned.Lines[0].SourceID == 0 || planned.Lines[0].Date != day(60) || planned.Lines[0].Delta.String() != "80" ||
 		len(planned.Positions) != 1 || planned.Positions[0].AssetID != stable.ID || planned.Positions[0].PostedAfter.String() != "130" {
 		t.Fatalf("unexpected correction preview: %+v", planned)
 	}
+	assertLedger(expectedCurrent, 0)
+
+	// Redelivery keeps the same source. Undo must use the persisted receipt.
+	apply := func(p plaid.CorrectionPreview, op string) plaid.CorrectionReceipt {
+		t.Helper()
+		raw, e := json.Marshal(p)
+		check(e)
+		order := plaid.OffsetOrder{OperationID: op}
+		check(json.Unmarshal(raw, &order))
+		receipt, e := corrections.ApplyOffsets(t.Context(), user.ID, order, p.UndoOf)
+		check(e)
+		return receipt
+	}
+	receipt := apply(planned, "offset")
+	request("POST", syncPath, "", 204)
+	assertLedger("130", 1)
+	reverse, err := plaid.NewCorrectionReceipts(db).Preview(t.Context(), user.ID, nil, receipt.ID)
+	check(err)
+	apply(reverse, "undo")
 	assertLedger(expectedCurrent, 0)
 
 	parsed, err := time.Parse(time.DateOnly, day(61))
@@ -236,7 +255,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	const note = "fixture owner note"
 	check(db.Model(&debit).Updates(map[string]any{"asset_id": account.PrimaryQuoteAssetID, "amount": -104, "notes": note}).Error)
 	request("POST", syncPath, "", 204)
-	if _, err := corrections.Preview(t.Context(), user.ID, selection); err != plaid.ErrCorrectionSelection {
+	if _, err := corrections.Preview(t.Context(), user.ID, selection, 0); err != plaid.ErrCorrectionSelection {
 		t.Fatalf("expected to reject changed source mapping, got %v", err)
 	}
 	previewURL := fmt.Sprintf("%s/preview?from=%s&to=%s", sourcePath, day(60), day(60))

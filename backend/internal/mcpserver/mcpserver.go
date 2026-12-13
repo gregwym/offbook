@@ -1,9 +1,9 @@
-// Package mcpserver serves Offbook's read-only Model Context Protocol
+// Package mcpserver serves Offbook's Model Context Protocol
 // endpoint (Streamable HTTP, stateless, JSON responses).
 //
 // Report keys select one book. Debug keys select named detail reads.
-// A unified key exposes both sets, with separate tools for each book.
-// Every call rechecks its credential before reading.
+// A unified key exposes both sets, with separate book reads and owner-only corrections.
+// Every call rechecks its credential before execution.
 package mcpserver
 
 import (
@@ -161,7 +161,7 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 		text := instructions
 		switch g.Kind {
 		case model.MCPUnified:
-			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings."
+			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings. Preview corrections first. Require owner approval for each apply or undo in Agent Gateway."
 		case model.MCPDebug:
 			text = "Read-only troubleshooting for the Offbook user who issued this credential. Use the named tools and their filters to read records visible to that user."
 		}

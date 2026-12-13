@@ -22,28 +22,31 @@ var (
 
 // A missing side means the row did not exist. Zero is a recorded amount.
 type CorrectionValue struct {
-	Date   string           `json:"date"`
-	Amount *decimal.Decimal `json:"amount"`
+	Version *time.Time       `json:"version,omitempty"`
+	Date    string           `json:"date"`
+	Amount  *decimal.Decimal `json:"amount"`
 }
 
 // Keep source payloads, account details and free text out of receipts.
 type CorrectionChange struct {
-	Action        string           `json:"action"`
-	AccountID     int64            `json:"account_id"`
-	AssetID       int64            `json:"asset_id"`
-	TransactionID int64            `json:"transaction_id"`
-	OriginalID    int64            `json:"original_id,omitempty"`
-	SourceID      int64            `json:"source_id,omitempty"`
-	Before        *CorrectionValue `json:"before"`
-	After         *CorrectionValue `json:"after"`
+	OriginalVersion *time.Time       `json:"original_version,omitempty"`
+	Action          string           `json:"action"`
+	AccountID       int64            `json:"account_id"`
+	AssetID         int64            `json:"asset_id"`
+	TransactionID   int64            `json:"transaction_id"`
+	OriginalID      int64            `json:"original_id,omitempty"`
+	SourceID        int64            `json:"source_id,omitempty"`
+	Before          *CorrectionValue `json:"before"`
+	After           *CorrectionValue `json:"after"`
 }
 
 type CorrectionReceipt struct {
-	ID        int64              `json:"receipt_id"`
-	CreatedAt time.Time          `json:"created_at" gorm:"default:now()"`
-	UndoOf    *int64             `json:"undo_of,omitempty"`
-	UndoneBy  *int64             `json:"undone_by,omitempty" gorm:"->"`
-	Changes   []CorrectionChange `json:"changes" gorm:"serializer:json"`
+	NeedsReview bool               `json:"needs_review,omitempty" gorm:"-"`
+	ID          int64              `json:"receipt_id"`
+	CreatedAt   time.Time          `json:"created_at" gorm:"default:now()"`
+	UndoOf      *int64             `json:"undo_of,omitempty"`
+	UndoneBy    *int64             `json:"undone_by,omitempty" gorm:"->"`
+	Changes     []CorrectionChange `json:"changes" gorm:"serializer:json"`
 }
 
 type receiptRow struct {
@@ -80,10 +83,12 @@ type CorrectionReceipts struct{ db *gorm.DB }
 func NewCorrectionReceipts(db *gorm.DB) *CorrectionReceipts { return &CorrectionReceipts{db: db} }
 
 func (s *CorrectionReceipts) Lookup(ctx context.Context, userID int64, operationID string, receiptID int64) (CorrectionReceipt, error) {
-	row, err := findReceipt(s.db.WithContext(logging.WithPrivateLogs(ctx)), userID, operationID, receiptID)
+	db := s.db.WithContext(logging.WithPrivateLogs(ctx))
+	row, err := findReceipt(db, userID, operationID, receiptID)
 	if err != nil {
 		return CorrectionReceipt{}, err
 	}
+	row.checkOffsets(db)
 	return row.CorrectionReceipt, nil
 }
 
@@ -126,6 +131,7 @@ func (s *CorrectionReceipts) Record(ctx context.Context, userID int64, operation
 			if !bytes.Equal(existing.RequestDigest, digest[:]) || !sameTarget(existing.UndoOf, undoOf) {
 				return ErrCorrectionConflict
 			}
+			existing.checkOffsets(tx)
 			result = existing.CorrectionReceipt
 			return nil
 		}
