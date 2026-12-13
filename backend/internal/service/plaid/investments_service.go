@@ -217,8 +217,16 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 
 	holdingSecurities := make(map[string]string)
 	for _, h := range h.snapshot.Holdings {
-		if security, known := securities[h.PlaidSecurityID]; known && !h.Quantity.IsZero() {
+		security, known := securities[h.PlaidSecurityID]
+		if !known {
+			continue
+		}
+		// A missing quantity is a partial response. Keep its trades and
+		// other reports, but do not use it to establish a live security.
+		if h.MissingQuantity || !h.Quantity.IsZero() {
 			delete(missing, h.PlaidAccountID)
+		}
+		if !h.Quantity.IsZero() {
 			symbol := SecuritySymbol(security)
 			if id, seen := holdingSecurities[symbol]; !seen {
 				holdingSecurities[symbol] = h.PlaidSecurityID
@@ -256,6 +264,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		needsPortfolioTotal bool
 		incompleteCostBasis bool
 	}
+	incomplete := false
 	positions := make(map[observedPositionKey]reportedPosition)
 	for _, h := range snapshot.Holdings {
 		if state.accounts[h.PlaidAccountID].Retired {
@@ -281,7 +290,9 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		} else if assetID != ref.AssetID {
 			// Count cash once in the portfolio, but keep the observation
 			// on the old balance without opening a second one.
-			if !conflicting && !h.MissingQuantity {
+			if conflicting || h.MissingQuantity {
+				incomplete = true
+			} else {
 				assetBySecurity[securityKey] = ref.AssetID
 				cashAliases[h.PlaidAccountID] = assetID
 				if err := repository.NewBalanceObservationRepository(tx).Insert(ctx, &model.AccountBalanceObservation{
@@ -352,7 +363,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	if err != nil {
 		return result, err
 	}
-	incomplete := false
 	for _, prior := range previous {
 		id := prior.PlaidAccountID
 		if state.accounts[id].Retired {
@@ -365,9 +375,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		portfolio, ok := complete[id]
 		position, present := positions[key]
 		if present && !position.quantity.IsZero() {
-			if position.unconfirmed || (position.needsPortfolioTotal && !ok) {
-				incomplete = true
-			}
 			continue
 		}
 		// A zero row and an omitted security need the same proof. Neither
@@ -391,9 +398,23 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	}
 	prices := make(map[quoteKey]decimal.Decimal)
 	for key, reported := range positions {
-		_, portfolioConfirmed := complete[reported.plaidAccountID]
-		if reported.unconfirmed || (reported.needsPortfolioTotal && !portfolioConfirmed) {
+		portfolio, confirmed := complete[reported.plaidAccountID]
+		if reported.unconfirmed || (reported.needsPortfolioTotal && !confirmed) {
+			incomplete = true
 			continue
+		}
+		// A first zero can anchor an opening just as a positive report can.
+		// Require the same coverage as a closure, except for explicit cash.
+		ref := accountIDCache[reported.plaidAccountID]
+		if reported.quantity.IsZero() && key.assetID != ref.AssetID {
+			quote, err := assets.GetByID(ctx, ref.AssetID)
+			if err != nil {
+				return result, err
+			}
+			if !confirmed || !portfolio.covers(quote.Symbol, ref.AssetID) {
+				incomplete = true
+				continue
+			}
 		}
 		p := reportedHolding{key: key, quantity: reported.quantity, asOf: asOf}
 		if !reported.incompleteCostBasis {
@@ -436,7 +457,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	}
 	if h.recordStatus {
 		if incomplete {
-			message := "Investment holdings incomplete for a previously reported security. Retry sync in Linked Institutions."
+			message := "Some investment balances could not be verified. Retry sync in Linked Institutions."
 			return result, repository.NewPlaidItemRepository(tx).UpdateSyncStatus(ctx, userID, item.ID, "ok_with_errors", &message)
 		}
 		return result, repository.NewPlaidItemRepository(tx).MarkHoldingsSynced(ctx, userID, item.ID, h.asOf)
