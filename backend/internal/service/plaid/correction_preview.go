@@ -161,10 +161,8 @@ func correctionLine(ctx context.Context, tx *gorm.DB, userID int64, item Correct
 		if row.Kind != model.KindAdjustment || row.Source != "system" || row.ImportJobID != nil {
 			return CorrectionLine{}, ErrCorrectionSelection
 		}
-		if !checkingOffset {
-			err = withdrawalEvidence(tx, userID, &line)
-			return line, err
-		}
+		err = withdrawalEvidence(tx, userID, &line)
+		return line, err
 	case "offset":
 		if row.Kind != model.KindFlow {
 			return CorrectionLine{}, ErrCorrectionSelection
