@@ -26,6 +26,24 @@ describe('AccountsPage smoke', () => {
     expect(screen.queryByText(/Review differences/)).toBeNull()
   })
 
+  it('keeps stale holdings distinct from a fresh card report on the same connection', async () => {
+    const linked = { ...fx.account1, plaid_item_id: 'mixed', last_observed_at: new Date().toISOString(), last_observed_source: 'plaid' }
+    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
+      data: [
+        { ...linked, id: 1, name: 'Portfolio', account_type: 'investment', last_sync_status: 'ok_with_errors', holdings_notice: 'SYN: conflicting quantities.' },
+        { ...linked, id: 2, name: 'Card', account_type: 'credit_card', last_sync_status: 'ok' },
+      ], total: 2,
+    })))
+    renderPage(<AccountsPage />)
+    const portfolio = (await screen.findByRole('link', { name: 'Portfolio' })).closest('tr')!
+    expect(portfolio).toHaveTextContent('Partial report')
+    fireEvent.click(within(portfolio).getAllByRole('button', { name: 'Holdings not updated' })[0])
+    expect(portfolio).toHaveTextContent('SYN: conflicting quantities.')
+    const card = screen.getByRole('link', { name: 'Card' }).closest('tr')!
+    expect(card).toHaveTextContent(/Reported .+ by your bank/)
+    expect(card).not.toHaveTextContent(/Holdings not updated|errors|SYN/)
+  })
+
   // ONB-01: a brand-new user sees a next step, not a dead-end table row.
   it('offers an add-account call to action when there are no accounts', async () => {
     server.use(http.get('/api/v1/accounts', () => HttpResponse.json({ data: [], total: 0 })))

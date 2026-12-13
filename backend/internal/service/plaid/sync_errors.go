@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // Sync-error management domain errors.
@@ -35,6 +36,7 @@ var (
 // fanning out N+1 follow-up calls.
 type PlaidItemSummary struct {
 	model.PlaidItem
+	HoldingsNotice       string        `json:"holdings_notice,omitempty"`
 	UnresolvedSyncErrors int64         `json:"unresolved_sync_errors"`
 	ReauthorizeFor       []LinkProduct `json:"reauthorize_for,omitempty"`
 	NeedsRelinkReview    bool          `json:"needs_relink_review,omitempty"`
@@ -91,7 +93,12 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			}
 			return it.InvestmentTransactionsEnabled
 		})
+		notice, holdingsOnly := service.HoldingsNotice(&it, nil)
+		if holdingsOnly {
+			it.LastSyncError = nil
+		}
 		out = append(out, PlaidItemSummary{
+			HoldingsNotice:       notice,
 			PlaidItem:            it,
 			UnresolvedSyncErrors: counts[it.ID],
 			ReauthorizeFor:       canRequest,

@@ -33,7 +33,8 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
   const status = account.last_sync_status
   if (status === null) return null
 
-  const label = pillLabel(status, account.last_synced_at)
+  const notice = status === 'ok_with_errors' && account.holdings_notice
+  const label = notice ? 'Holdings not updated' : pillLabel(status, account.last_synced_at)
   const tone = pillTone(status)
   if (status === 'reauth_required') {
     return (
@@ -47,7 +48,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
       </Link>
     )
   }
-  const expandable = (status === 'error' || status === 'ok_with_errors') && !!account.last_sync_error
+  const expandable = !!notice || (status === 'error' || status === 'ok_with_errors') && !!account.last_sync_error
   const stale = isStale(status, account.last_synced_at, (now ?? Date.now)())
 
   return (
@@ -71,8 +72,8 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
         )}
       </div>
       {expandable && open && (
-        <div className="max-w-xs whitespace-pre-wrap rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs text-red-700">
-          {account.last_sync_error}
+        <div className={`max-w-xs wrap-anywhere whitespace-pre-wrap rounded-md border px-2 py-1 text-xs ${notice ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-700'}`}>
+          {notice || account.last_sync_error}
         </div>
       )}
     </div>

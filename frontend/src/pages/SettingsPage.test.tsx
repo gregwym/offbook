@@ -30,6 +30,21 @@ describe('SettingsPage smoke', () => {
     await expectHealthySmoke()
   })
 
+  it('distinguishes a holdings notice from actual import errors', async () => {
+    const common = { user_id: 1, status: 'active', last_sync_status: 'ok_with_errors' }
+    server.use(http.get(`${API}/plaid/items`, () => HttpResponse.json({
+      data: [
+        { ...common, id: 1, plaid_item_id: 'mixed', institution_name: 'Mixed', holdings_notice: 'Some holdings were not updated.' },
+        { ...common, id: 2, plaid_item_id: 'bank', institution_name: 'Bank', last_sync_error: '1 row failed to import', unresolved_sync_errors: 1 },
+      ], total: 2,
+    })))
+    renderPage(<SettingsPage />)
+    expect(await screen.findByText('Some holdings were not updated.')).toBeVisible()
+    expect(screen.getAllByText(/with errors/)).toHaveLength(1)
+    expect(screen.getByText(/1 row failed to import/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Review 1 sync errors for Bank' })).toBeVisible()
+  })
+
   it('reviews a relink from Linked Institutions and syncs the original connection choice', async () => {
     let confirmed = false
     let synced = false

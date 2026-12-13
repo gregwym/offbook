@@ -46,6 +46,14 @@ describe('SyncStatusPill', () => {
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
   })
 
+  it('explains skipped holdings inline without calling the sync a failure', () => {
+    const account = { ...withStatus('ok_with_errors'), holdings_notice: 'SYN: Plaid reported different quantities.' }
+    render(<SyncStatusPill account={account} now={now} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Holdings not updated' }))
+    expect(screen.getByText(account.holdings_notice)).toBeVisible()
+    expect(screen.queryByText(/errors|retry/i)).toBeNull()
+  })
+
   it('labels ok_with_errors distinctly from a clean ok sync', () => {
     render(<SyncStatusPill account={withStatus('ok_with_errors', '2026-07-09T23:00:00Z')} now={now} />)
     expect(screen.getByText(/errors/)).toBeInTheDocument()

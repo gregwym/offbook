@@ -23,7 +23,12 @@ export function AccountHoldings({ account }: { account: Account }) {
           </div>
         )}
       </div>
-      {account.holdings_pending ? (
+      {account.holdings_notice && (
+        <p className="wrap-anywhere whitespace-pre-line bg-amber-50 px-3 py-2 text-sm text-amber-900 sm:px-4">
+          {account.holdings_notice}
+        </p>
+      )}
+      {account.holdings_pending && !account.holdings_notice ? (
         <p className="border-t border-gray-100 px-3 py-4 text-sm text-amber-700 sm:px-4">
           Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
         </p>

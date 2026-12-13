@@ -271,6 +271,13 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			if strings.HasPrefix(phase, "exchange ") {
 				res["securities"] = append(res["securities"].([]any), exchangeSecurities...)
 				res["holdings"] = append(res["holdings"].([]any), exchangeHoldings...)
+				if phase == "exchange conflicting" {
+					for _, i := range []int{0, 2, 6} {
+						split := maps.Clone(exchangeHoldings[i].(map[string]any))
+						split["quantity"], split["institution_value"] = i+2, 10*(i+2)
+						res["holdings"] = append(res["holdings"].([]any), split)
+					}
+				}
 				if phase == "exchange negative cash reported" {
 					res["holdings"] = append(res["holdings"].([]any), map[string]any{
 						"security_id": "fictional-cash", "account_id": exchangeID, "quantity": -310,
@@ -335,7 +342,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			case "repeat original", "no cash snapshot", "missing portfolio snapshot":
 				rows = []any{cashDividend, earlyCancelled, purchase}
 			case "exchange incomplete", "exchange cash available", "exchange margin loan",
-				"exchange unknown total", "exchange different balance currency", "exchange complete":
+				"exchange unknown total", "exchange different balance currency", "exchange complete", "exchange conflicting":
 				rows = []any{exchangeBuy, exchangeSale}
 			}
 			next := min(page.Options.Offset+250, len(rows))
@@ -923,6 +930,59 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	checkExchangeBalance("-10", "-290", "0", 8, false)
 	if countExchangeHistory() != 4 || count("account_id = ? AND source = 'system'", exchange.ID) != anchors {
 		t.Error("replay changed the original activity or added another reconciliation entry")
+	}
+	// One connection, three ambiguous securities and four fresh quantities.
+	reportCount := func(symbol string) int64 {
+		t.Helper()
+		var n int64
+		check(db.Model(&model.AccountBalanceObservation{}).Where("account_id = ? AND asset_id IN (?)", exchange.ID,
+			db.Model(&model.Asset{}).Select("id").Where("symbol = ?", symbol)).Count(&n).Error)
+		return n
+	}
+	old, fresh := reportCount("SIMCOIN0"), reportCount("SIMCOIN1")
+	var lastNotice string
+	for i, phase := range []string{"exchange conflicting", "exchange conflicting", "exchange complete"} {
+		setPhase(phase)
+		post(path+"/sync", "", 204)
+		checkExchangeBalance("-10", "-290", "0", 8, false)
+		var items struct{ Data []plaid.PlaidItemSummary }
+		check(json.Unmarshal(request(http.MethodGet, "/plaid/items", "", 200).Body.Bytes(), &items))
+		summary := items.Data[0]
+		var detail struct{ Data service.AccountResponse }
+		check(json.Unmarshal(request(http.MethodGet, exchangeDetail, "", 200).Body.Bytes(), &detail))
+		notice := detail.Data.HoldingsNotice
+		var list struct{ Data []service.AccountResponse }
+		check(json.Unmarshal(request(http.MethodGet, "/accounts", "", 200).Body.Bytes(), &list))
+		if len(list.Data) != 4 || summary.UnresolvedSyncErrors != 0 || summary.LastSyncError != nil ||
+			countExchangeHistory() != 4 || count("account_id = ? AND source = 'system'", exchange.ID) != anchors {
+			t.Fatalf("%s: changed accounts, transactions or reported an import error", phase)
+		}
+		for _, a := range list.Data {
+			expected := "ok"
+			if a.ID == exchange.ID && i < 2 {
+				expected = "ok_with_errors"
+			}
+			if a.LastSyncStatus == nil || *a.LastSyncStatus != expected || a.LastSyncError != nil ||
+				(a.ID == exchange.ID && a.HoldingsNotice != notice) || (a.ID != exchange.ID && a.HoldingsNotice != "") {
+				t.Fatalf("%s: unexpected notice for %s: %q", phase, a.AccountType, a.HoldingsNotice)
+			}
+		}
+		if i == 2 {
+			if notice != "" || summary.HoldingsNotice != "" || summary.LastSyncStatus != "ok" || reportCount("SIMCOIN0") != old+1 {
+				t.Fatal("clean snapshot did not restore normal reporting")
+			}
+			continue
+		}
+		if summary.HoldingsNotice == "" || strings.Contains(summary.HoldingsNotice, "SIMCOIN") || strings.Contains(strings.ToLower(summary.HoldingsNotice), "retry") ||
+			strings.Count(notice, "different quantities") != 3 || strings.Count(notice, "Last verified") != 3 ||
+			!strings.Contains(notice, "SIMCOIN0") || !strings.Contains(notice, "SIMCOIN2") || !strings.Contains(notice, "SIMCOIN6") ||
+			strings.Contains(notice, "SIMCOIN1") || (i == 1 && notice != lastNotice) {
+			t.Fatalf("wrong or unstable notice: %q, %q", summary.HoldingsNotice, notice)
+		}
+		lastNotice = notice
+		if reportCount("SIMCOIN0") != old || reportCount("SIMCOIN1") != fresh+int64(i)+1 {
+			t.Fatal("only the unambiguous security should have fresh reports")
+		}
 	}
 	setPhase("exchange negative cash reported")
 	post(path+"/sync", "", 204)
