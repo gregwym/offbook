@@ -162,7 +162,7 @@ export function UserKeySection({ kind }: { kind: keyof typeof userKeys }) {
     <div className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
       <p className="text-sm text-gray-600">
         {kind === 'unified'
-          ? 'Use one key for personal reports, shared household reports and detailed records. Keep it only in Agent Gateway. Anyone with this key can bypass gateway approvals, edit or delete accounts, report balances, confirm differences and make or undo ledger corrections. Require your approval for every write.'
+          ? 'Use one key for reports, shared household data and ledger changes. A direct connection gives every assigned assistant all available tools, including account deletion and ledger corrections. Direct calls bypass gateway approvals. Check who can use the connection before adding this key. Keep read-only clients on their existing keys.'
           : 'A debug key lets a trusted client read financial records for troubleshooting.'}
         {' '}Replacing or revoking this key stops its access immediately.
       </p>

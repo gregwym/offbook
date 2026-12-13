@@ -161,7 +161,7 @@ func NewHandler[O, B, H, D any](grants Grants, reports Reports[O, B, H, D], opts
 		text := instructions
 		switch g.Kind {
 		case model.MCPUnified:
-			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings. Preview corrections first. Require owner approval for every write in Agent Gateway. Check account and reconciliation history before repeating a write."
+			text = "Read reports and financial records for the key owner. Household reports require active membership. Amounts are exact decimal strings. Preview corrections first. Direct access includes all available writes without a gateway prompt. Get owner approval before writing. If a response is lost, check the correction receipt or current records before retrying."
 		case model.MCPDebug:
 			text = "Read-only troubleshooting for the Offbook user who issued this credential. Use the named tools and their filters to read records visible to that user."
 		}

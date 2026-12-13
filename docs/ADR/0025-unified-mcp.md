@@ -2,6 +2,8 @@
 
 Accepted for the query phase of [#841](https://github.com/gregwym/offbook/issues/841).
 
+See [direct access during iteration](#direct-access-during-iteration) for the current connection policy.
+
 ## Context
 
 A fixed-book report key cannot trace a total to an entry. A debug key has the details but lacks the four reports. Reusing either key for broader access would change the permissions of installed clients. Replacing the debug key would disconnect them.
@@ -53,3 +55,9 @@ Keep the approved dates and totals alongside the prior and resulting row values 
 Agent Gateway grants tools individually. A generic account editor that could also post a balance, confirm an adjustment or delete the account would combine different permissions. Reuse the owner-scoped account services behind five independent writes. Validate account fields before resolving a new currency in the shared asset catalog. Return only account IDs and any recorded ledger entry. The private fields in [ADR-0003](0003-pii-isolation-table.md) remain web-only.
 
 This extends the [ADR-0023](0023-confirm-reconciliation-differences.md) assistant write exception. Only the first manual observation can establish an opening. After checking related activity, the owner can approve a separate confirmation for the latest checkpoint. Reject a superseded report even when the new amount is identical. These ordinary account writes do not use [correction receipts](0026-correction-receipts.md). An ambiguous result requires reading the current state before requesting another write. See `TestMCPUnified_AccountActions`.
+
+## Direct access during iteration
+
+For the initial rollout, use a single direct Streamable HTTP connection to the existing endpoint. This supersedes the gateway-only setup and mandatory gateway approval in this record and [ADR-0027](0027-ledger-offsets.md) during iteration. It does not change server-side permissions, ledger checks or the private field exclusions. Direct access already works with a unified bearer key. The owner must explicitly issue the unified key. Neither legacy key gains write access.
+
+Anyone assigned to the connection can use all current and future unified tools without a gateway prompt. Verify the client assignments before entering the key. Never upgrade a shared read-only connection implicitly. Revoke the unified key to stop direct access. When per-assistant controls are needed, move the key to the gateway, revoke direct access and review individual tool grants and approvals.

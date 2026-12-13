@@ -101,6 +101,8 @@ it('keeps unified access opt-in and independent of read-only keys', async () => 
   renderPage(<MCPAccess />)
   expect(await screen.findByText('No active unified key.')).toBeInTheDocument()
   expect(screen.getByText(/bypass gateway approvals/)).toBeVisible()
+  expect(screen.getByText(/every assigned assistant all available tools/)).toHaveTextContent(/account deletion/)
+  expect(screen.queryByText(/only in Agent Gateway/)).not.toBeInTheDocument()
   expect(issued).toBe(0)
   fireEvent.click(screen.getByRole('button', { name: 'Create unified key' }))
   const key = await screen.findByLabelText('New unified key')

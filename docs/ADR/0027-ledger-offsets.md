@@ -8,6 +8,8 @@ A historical movement can distort holdings while its original evidence must surv
 
 ## Decision
 
+[Direct access during iteration](0025-unified-mcp.md#direct-access-during-iteration) supersedes the gateway-only requirement below for this phase. Preview and receipt checks remain in force.
+
 Extend [the unified catalog](0025-unified-mcp.md) with separately granted apply and undo tools. This supersedes only the assistant write restriction in [ADR-0023](0023-confirm-reconciliation-differences.md) for those two actions. Leave its sync and latest-difference behavior intact. Keep the unified key exclusively in Agent Gateway. Require personal approval on every write there. Direct possession of this key bypasses those approvals.
 
 Rebuild the preview under the owner sync lock and account locks. Match its digest and all submitted lines. Derive amounts from the ledger. Append opposite system adjustments on the original dates and assets. Refresh affected positions in the [receipt transaction](0026-correction-receipts.md). Leave original entries, observations and source records alone.
