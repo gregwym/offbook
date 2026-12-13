@@ -183,7 +183,6 @@ func (s *Service) applyArchiveBankPlan(ctx context.Context, tx *gorm.DB, userID 
 	plan archivedBankPlan, rules []categorization.CompiledRule,
 ) (archivedRecoveryAccount, error) {
 	out := archivedRecoveryAccount{AccountID: binding.AccountID}
-	repo := repository.NewTransactionRepository(tx)
 	var entries []model.Transaction
 	var sourceIDs []int64
 	for _, change := range plan.entries {
@@ -194,6 +193,12 @@ func (s *Service) applyArchiveBankPlan(ctx context.Context, tx *gorm.DB, userID 
 		entries = append(entries, entry)
 		sourceIDs = append(sourceIDs, change.sourceID)
 	}
+	return storeRecoveredEntries(ctx, tx, userID, binding, entries, sourceIDs)
+}
+
+func storeRecoveredEntries(ctx context.Context, tx *gorm.DB, userID int64, binding bankBackfillAccount, entries []model.Transaction, sourceIDs []int64) (archivedRecoveryAccount, error) {
+	out := archivedRecoveryAccount{AccountID: binding.AccountID}
+	repo := repository.NewTransactionRepository(tx)
 	// Bound SQL parameters per insert while keeping all accounts in the same transaction.
 	for batch := range slices.Chunk(entries, 250) {
 		count, err := repo.CreateBatch(ctx, batch)

@@ -45,3 +45,5 @@ No schema change, new institution request, assistant write permission or cleanup
 [ADR-0027](0027-ledger-offsets.md) supersedes the assistant write restriction only for explicitly authorized offsets and their reversal. The latest-difference and sync rules above are unchanged.
 
 [ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) extends this exception to separately approved withdrawal and restoration of selected system adjustments.
+
+[ADR-0025, selected bank originals](0025-unified-mcp.md#selected-bank-originals) extends the write exception to separately approved posting and reversal of selected bank originals. Automatic recovery keeps its date limit.

@@ -35,7 +35,14 @@ func recoveryBinding(tx *gorm.DB, current *model.PlaidItem, source plaidsource.R
 	return &binding, err
 }
 
-func recoveryLine(ctx context.Context, tx *gorm.DB, userID int64, item CorrectionItem) (CorrectionLine, error) {
+// Keep mapped rows local to one preview or write. They can contain private text.
+type bankRecoveryPlan struct {
+	mapper *CategoryMapper
+	rules  []categorization.CompiledRule
+	rows   map[int64]model.Transaction
+}
+
+func (p *bankRecoveryPlan) line(ctx context.Context, tx *gorm.DB, userID int64, item CorrectionItem) (CorrectionLine, error) {
 	var source plaidsource.Row
 	if err := tx.Where("user_id=? AND id=? AND product='bank'", userID, item.SourceID).Find(&source).Error; err != nil {
 		return CorrectionLine{}, err
@@ -91,15 +98,19 @@ func recoveryLine(ctx context.Context, tx *gorm.DB, userID int64, item Correctio
 	if conflict || input.Amount.IsZero() {
 		return CorrectionLine{}, ErrCorrectionSelection
 	}
-	mapper, err := NewCategoryMapper(ctx, repository.NewPlaidCategoryMapRepository(tx))
-	if err != nil {
-		return CorrectionLine{}, err
+	if p.mapper == nil {
+		p.mapper, err = NewCategoryMapper(ctx, repository.NewPlaidCategoryMapRepository(tx))
+		if err != nil {
+			return CorrectionLine{}, err
+		}
+		rules, err := repository.NewCategorizationRuleRepository(tx).List(ctx, userID)
+		if err != nil {
+			return CorrectionLine{}, err
+		}
+		p.rules = categorization.Compile(rules)
+		p.rows = make(map[int64]model.Transaction)
 	}
-	rules, err := repository.NewCategorizationRuleRepository(tx).List(ctx, userID)
-	if err != nil {
-		return CorrectionLine{}, err
-	}
-	mapped, err := MapPlaidTransaction(input, userID, account.ID, binding.AssetID, mapper, categorization.Compile(rules))
+	mapped, err := MapPlaidTransaction(input, userID, account.ID, binding.AssetID, p.mapper, p.rules)
 	if err != nil {
 		return CorrectionLine{}, ErrCorrectionSelection
 	}
@@ -110,6 +121,111 @@ func recoveryLine(ctx context.Context, tx *gorm.DB, userID int64, item Correctio
 	if err != nil {
 		return CorrectionLine{}, err
 	}
-	return CorrectionLine{CorrectionItem: item, AccountID: account.ID, AssetID: binding.AssetID, Date: source.BookedDate, UpdatedAt: source.FirstSeenAt.UTC(),
+	p.rows[source.ID] = mapped
+	return CorrectionLine{Action: item.Action, SourceID: source.ID, AccountID: account.ID, AssetID: binding.AssetID, Date: source.BookedDate, UpdatedAt: source.FirstSeenAt.UTC(),
 		CategoryID: mapped.CategoryID, Hidden: mapped.HiddenAt != nil, Reviewed: mapped.ReviewedAt != nil, Delta: mapped.Amount, Evidence: fmt.Sprintf("%x", sha256.Sum256(evidence))}, nil
+}
+
+// Reuse the archive writer and undo path once per account. Only bank entries
+// in the account's quote asset reach this path. Never touch its opening.
+func (p *bankRecoveryPlan) apply(ctx context.Context, tx *gorm.DB, userID int64, plan CorrectionPreview) ([]CorrectionChange, error) {
+	byAccount := make(map[int64][]CorrectionLine)
+	for _, line := range plan.Lines {
+		byAccount[line.AccountID] = append(byAccount[line.AccountID], line)
+	}
+	booked := make(map[int64]archivedRecoveryEntry)
+	undo := plan.UndoOf != 0
+	for _, pos := range plan.Positions {
+		account := archivedRecoveryAccount{AccountID: pos.AccountID}
+		var rows []model.Transaction
+		var ids []int64
+		for _, line := range byAccount[pos.AccountID] {
+			if undo {
+				account.Entries = append(account.Entries, archivedRecoveryEntry{SourceID: line.SourceID, TransactionID: line.TransactionID, UpdatedAt: line.UpdatedAt})
+			} else {
+				rows = append(rows, p.rows[line.SourceID])
+				ids = append(ids, line.SourceID)
+			}
+		}
+		if undo {
+			if err := undoArchivedBankAccount(tx, userID, account); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		binding := bankBackfillAccount{AccountID: pos.AccountID, AssetID: pos.AssetID}
+		result, err := storeRecoveredEntries(ctx, tx, userID, binding, rows, ids)
+		if err != nil {
+			return nil, err
+		}
+		for _, entry := range result.Entries {
+			booked[entry.SourceID] = entry
+		}
+	}
+	// RETURNING has no guaranteed order. Keep changes in approval order.
+	var changes []CorrectionChange
+	for _, line := range plan.Lines {
+		ch := CorrectionChange{Action: "recover_source", SourceID: line.SourceID, AccountID: line.AccountID, AssetID: line.AssetID}
+		if undo {
+			ch.TransactionID = line.TransactionID
+			ch.Before = &CorrectionValue{Date: line.Date, Amount: &line.OriginalAmount, Version: &line.UpdatedAt}
+		} else {
+			entry := booked[line.SourceID]
+			evidence, err := recoveredEvidence(tx, userID, line.SourceID)
+			if err != nil {
+				return nil, err
+			}
+			ch.TransactionID = entry.TransactionID
+			ch.After = &CorrectionValue{Date: line.Date, Amount: &line.Delta, Version: &entry.UpdatedAt, Evidence: evidence}
+		}
+		changes = append(changes, ch)
+	}
+	return changes, nil
+}
+
+// A cancellation can lack both the bank account and the ledger link.
+// Include every effective revision of this provider ID, even unlinked ones.
+func recoveredEvidence(tx *gorm.DB, userID, sourceID int64) (string, error) {
+	var evidence string
+	err := tx.Raw(`SELECT jsonb_agg(jsonb_build_array(s.id,s.account_id,s.plaid_item_id,s.provider_account_id,
+		s.event,s.outcome,s.reason,s.transaction_id,s.payload_digest,s.booked_date) ORDER BY s.id)::text
+		FROM plaid_source_rows r JOIN plaid_source_rows s ON s.user_id=r.user_id
+			AND s.product=r.product AND s.provider_id=r.provider_id
+		WHERE r.user_id=? AND r.id=? AND s.reason<>'cursor_already_advanced'`, userID, sourceID).Scan(&evidence).Error
+	if err != nil {
+		return "", err
+	}
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(evidence))), nil
+}
+
+func recoveryUndoLines(ctx context.Context, tx *gorm.DB, userID int64, changes []CorrectionChange) ([]CorrectionLine, error) {
+	var lines []CorrectionLine
+	for _, ch := range changes {
+		if ch.Action != "recover_source" || ch.After == nil || ch.After.Version == nil || ch.SourceID <= 0 {
+			return nil, ErrCorrectionConflict
+		}
+		// As with an offset, require an unchanged posted flow with no active offset.
+		row, err := correctionLine(ctx, tx, userID, CorrectionItem{Action: "offset", TransactionID: ch.TransactionID}, false)
+		if err != nil {
+			return nil, err
+		}
+		if row.SourceID != ch.SourceID || row.AccountID != ch.AccountID || row.AssetID != ch.AssetID ||
+			!row.UpdatedAt.Equal(*ch.After.Version) || !row.OriginalAmount.Equal(*ch.After.Amount) || row.Date != ch.After.Date {
+			return nil, ErrCorrectionConflict
+		}
+		var split bool
+		if err := tx.Raw("SELECT EXISTS (SELECT FROM transaction_splits WHERE transaction_id=?)", ch.TransactionID).Scan(&split).Error; err != nil {
+			return nil, err
+		}
+		evidence, err := recoveredEvidence(tx, userID, ch.SourceID)
+		if err != nil {
+			return nil, err
+		}
+		if split || evidence != ch.After.Evidence {
+			return nil, ErrCorrectionConflict
+		}
+		row.Action = "undo_recovery"
+		lines = append(lines, row)
+	}
+	return lines, nil
 }

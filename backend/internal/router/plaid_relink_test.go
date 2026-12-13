@@ -69,7 +69,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
 	var reportPreauthorization, revokePreauthorization atomic.Bool
 	var sendOriginalIncrement, hideOriginalCard, showBothOriginalCheckingIDs atomic.Bool
-	var archivedRevision atomic.Int32
+	var archivedRevision, resend atomic.Int32
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -254,6 +254,21 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					}
 				}
 			}
+			if variant := resend.Load(); variant > 0 {
+				entry := transaction("-checking", "-replayed", "Fixture Older Purchase", 240, 30)
+				entry["transaction_id"] = "independent-source"
+				entry["amount"] = json.Number("30.000000000000000001")
+				if variant == replayAdded {
+					rows = append(rows, entry)
+				} else if variant == replayPending {
+					entry["transaction_id"] = "posted-replay"
+					entry["pending_transaction_id"] = "independent-source"
+					rows = append(rows, entry)
+				} else {
+					modified = append(modified, entry)
+				}
+				next = request.Cursor + "-resend"
+			}
 			response["added"], response["modified"], response["removed"] = rows, modified, removed
 			response["next_cursor"], response["has_more"], response["transactions_update_status"] = next, false, "HISTORICAL_UPDATE_COMPLETE"
 		default:
@@ -266,7 +281,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	}))
 	defer fixture.Close()
 	gin.SetMode(gin.TestMode)
-	engine := router.New(config.Config{SessionSecret: "synthetic-only-session-secret", PlaidClientID: "fixture-id", PlaidSecret: "fixture-secret", PlaidEnv: fixture.URL, PlaidTokenKey: make([]byte, 32)}, g)
+	cfg := config.Config{SessionSecret: "synthetic-only-session-secret", PlaidClientID: "fixture-id", PlaidSecret: "fixture-secret", PlaidEnv: fixture.URL, PlaidTokenKey: make([]byte, 32)}
+	engine := router.New(cfg, g)
 	var session *http.Cookie
 	var requestContext context.Context
 	request := func(method, path, body string, want int) []byte {
@@ -873,7 +889,22 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 							t.Fatalf("unexpected archived purchase: %+v", change)
 						}
 						if !rotateBeforeReplacement {
-							checkRecoveryPreview(t, g, user.ID, a.ID, change.SourceID, change.After.Date)
+							checkRecoveryPreview(t, g, user.ID, a.ID, change.SourceID, change.After.Date, func(db *gorm.DB, variant int32, failedID int64) {
+								api := router.New(cfg, db)
+								resend.Store(variant)
+								defer resend.Store(0)
+								path, want := "/api/v1/plaid/items/"+oldItem+"/sync", http.StatusNoContent
+								if variant == 0 {
+									path, want = fmt.Sprintf("/api/v1/plaid/errors/%d/retry", failedID), http.StatusUnprocessableEntity
+								}
+								req := httptest.NewRequest("POST", path, nil)
+								req.AddCookie(session)
+								res := httptest.NewRecorder()
+								api.ServeHTTP(res, req)
+								if res.Code != want || (variant == 0 && !strings.Contains(res.Body.String(), "PLAID_SYNC_ERROR_REPLAY")) {
+									t.Fatalf("resend HTTP %d want %d", res.Code, want)
+								}
+							})
 						}
 						point := preview.Data.Balances[len(preview.Data.Balances)-1]
 						if point.Difference.String() != "-30" {

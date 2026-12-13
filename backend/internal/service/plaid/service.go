@@ -1062,6 +1062,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 
 		// Inserts. Two cases per `added`:
 		//   1. plaid_transaction_id matches a soft-deleted local row →
+		//      preserve an import undo or a relink deletion, otherwise
 		//      resurrect (clear deleted_at + overlay via MergePlaidUpdate
 		//      so user-edited notes/category survive the round-trip).
 		//   2. otherwise → single-row insert with ON CONFLICT DO NOTHING.
@@ -1088,7 +1089,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if !ok {
 					continue
 				}
-				if state.accounts[incoming.PlaidAccountID].RelinkedAt != nil {
+				if state.accounts[incoming.PlaidAccountID].RelinkedAt != nil || wasImportUndo(existing) {
 					incoming.source.outcome("ignored", "linked_ledger_entry_deleted")
 					resurrectedIDs[ptxID] = struct{}{}
 					continue
@@ -1158,6 +1159,10 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 							Order("deleted_at IS NOT NULL, id DESC").
 							First(&pending).Error
 						if perr == nil {
+							if wasImportUndo(pending) {
+								pt.source.outcome("ignored", "linked_ledger_entry_deleted")
+								return nil
+							}
 							merged, err := MergePlaidUpdate(pending, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 							if err != nil {
 								return err
@@ -1235,7 +1240,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// fields survive. Wrap each in a savepoint so a single bad
 		// `modified` doesn't poison the rest of the batch.
 		for _, pt := range modified {
-			var insertedAsNew bool
+			var insertedAsNew, ignoredDeletion bool
 			perRowErr := withSavepoint(func() error {
 				ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, pt.PlaidAccountID, accountIDCache)
 				if err != nil {
@@ -1245,10 +1250,11 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				var existing model.Transaction
 				query := tx.WithContext(ctx).
 					Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PlaidTransactionID)
-				if state.accounts[pt.PlaidAccountID].RelinkedAt != nil {
-					query = query.Unscoped().Order("deleted_at IS NOT NULL, id DESC")
+				query = query.Unscoped()
+				if state.accounts[pt.PlaidAccountID].RelinkedAt == nil {
+					query = query.Where("deleted_at IS NULL OR deleted_by=?", model.DeletedByImportUndo)
 				}
-				err = query.First(&existing).Error
+				err = query.Order("deleted_at IS NOT NULL, id DESC").First(&existing).Error
 				if errors.Is(err, gorm.ErrRecordNotFound) {
 					// Plaid sent a `modified` for something we never
 					// recorded. Treat as a fresh insert so we don't lose it.
@@ -1269,6 +1275,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					return err
 				}
 				if existing.DeletedAt.Valid {
+					ignoredDeletion = true
 					pt.source.outcome("ignored", "linked_ledger_entry_deleted")
 					return nil
 				}
@@ -1286,6 +1293,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if err := recordDLQ(pt, classifyRowError(perRowErr), perRowErr); err != nil {
 					return err
 				}
+				continue
+			}
+			if ignoredDeletion {
 				continue
 			}
 			if insertedAsNew {
@@ -1492,4 +1502,8 @@ func resolveAccount(
 	ref := accountRef{ID: a.ID, AssetID: a.PrimaryQuoteAssetID}
 	cache[plaidAcctID] = ref
 	return ref, nil
+}
+
+func wasImportUndo(t model.Transaction) bool {
+	return t.DeletedAt.Valid && t.DeletedBy != nil && *t.DeletedBy == model.DeletedByImportUndo
 }

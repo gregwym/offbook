@@ -27,7 +27,7 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 			}
 			return mcpserver.DebugResult{Data: plan}, err
 		})
-	mcpserver.AddDebugTool(t, "correction_receipt", "Read a historical correction and its reversal link by operation ID or receipt ID. For an active offset, needs_review means the current entries or source could not be verified.",
+	mcpserver.AddDebugTool(t, "correction_receipt", "Read a historical correction and its reversal link by operation ID or receipt ID. For an active offset or bank recovery, needs_review means the current entries or source could not be verified.",
 		func(ctx context.Context, userID int64, in struct {
 			ReceiptID   int64  `json:"receipt_id,omitempty"`
 			OperationID string `json:"operation_id,omitempty" jsonschema:"Original operation ID to look up a lost response."`
@@ -45,7 +45,7 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 		switch {
 		case errors.Is(err, plaid.ErrReceiptSelector):
 			err = mcpserver.DebugError("Provide a unique operation ID.")
-		case errors.Is(err, plaid.ErrCorrectionSelection), errors.Is(err, plaid.ErrCorrectionConflict), errors.Is(err, repository.ErrNotFound):
+		case errors.Is(err, plaid.ErrCorrectionSelection), errors.Is(err, plaid.ErrArchiveHistoryChanged), errors.Is(err, plaid.ErrCorrectionConflict), errors.Is(err, repository.ErrNotFound):
 			err = mcpserver.DebugError("Check the operation receipt and obtain a current preview before submitting another correction.")
 		}
 		return mcpserver.DebugResult{Data: receipt}, err
@@ -54,11 +54,15 @@ func registerCorrectionTools(t *mcpserver.DebugTools, svc *plaid.CorrectionRecei
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.ApplyCorrection(ctx, userID, in, 0))
 		})
+	mcpserver.AddWriteTool(t, "recover_bank_entries", "Post only selected missing bank entries. Copy the digest and lines from read_correction_preview (recover_source items only). Require separate owner approval in Agent Gateway.", false,
+		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
+			return result(svc.RecoverBankEntries(ctx, userID, in))
+		})
 	mcpserver.AddWriteTool(t, "withdraw_adjustments", "Remove selected system adjustments. Copy the digest and lines from read_correction_preview (withdraw_adjustment items only). Require separate owner approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in plaid.CorrectionOrder) (mcpserver.DebugResult, error) {
 			return result(svc.WithdrawAdjustments(ctx, userID, in))
 		})
-	mcpserver.AddWriteTool(t, "undo_correction", "Reverse one receipt in full by removing unchanged offsets or restoring withdrawn adjustments. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
+	mcpserver.AddWriteTool(t, "undo_correction", "Reverse one receipt in full by removing unchanged offsets or recovered bank entries, or restoring withdrawn adjustments. Copy undo_of, digest and lines from read_correction_preview. Require separate owner approval in Agent Gateway.", true,
 		func(ctx context.Context, userID int64, in struct {
 			plaid.CorrectionOrder
 			UndoOf int64 `json:"undo_of"`

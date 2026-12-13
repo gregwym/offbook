@@ -15,6 +15,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
@@ -28,8 +29,14 @@ func (b recoveryBearer) RoundTrip(req *http.Request) (*http.Response, error) {
 	return http.DefaultTransport.RoundTrip(r)
 }
 
+const (
+	replayAdded int32 = iota + 1
+	replayModified
+	replayPending
+)
+
 // Keep the relink fixture intact for its ordinary web recovery assertions.
-func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64, day string) {
+func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64, day string, resend func(*gorm.DB, int32, int64)) {
 	ctx := t.Context()
 	must := func(e error) {
 		t.Helper()
@@ -125,6 +132,133 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	must(tx.Exec(`DELETE FROM plaid_transaction_links WHERE user_id=? AND account_link_id IN
 		(SELECT id FROM plaid_account_links WHERE account_id=? AND retired)`, uid, account).Error)
 	preview(false)
+	roundTrip := func(activeItem int64) {
+		t.Helper()
+		must(tx.SavePoint("cycle").Error)
+		makeOrder := func(op string, plan args) args {
+			return args{"operation_id": op, "digest": plan["digest"], "lines": plan["lines"]}
+		}
+		call("recover_bank_entries", makeOrder("stale", p), true)
+		proposal := preview(false)
+		if activeItem == 0 {
+			// Book two saved originals in reverse ID order in one retired account.
+			var second plaidsource.Row
+			must(tx.Take(&second, source).Error)
+			second.ID, second.ProviderID, second.PayloadDigest = 0, "second-original", "second"
+			must(tx.Create(&second).Error)
+			pii := repository.NewPIIRepository(tx)
+			raw, err := pii.Get(ctx, "plaid_source_row", source, "payload")
+			must(err)
+			var data map[string]json.RawMessage
+			must(json.Unmarshal([]byte(raw), &data))
+			data["amount"], data["transaction_id"] = json.RawMessage("17"), json.RawMessage(`"second-original"`)
+			rawBody, err := json.Marshal(data)
+			must(err)
+			must(pii.Set(ctx, "plaid_source_row", second.ID, "payload", string(rawBody)))
+			proposal = call("read_correction_preview", args{"items": []args{{"action": "recover_source", "source_id": second.ID}, item}}, false)
+		}
+		order := makeOrder("recover", proposal)
+		var foreign plaid.CorrectionOrder
+		raw, err := json.Marshal(order)
+		must(err)
+		must(json.Unmarshal(raw, &foreign))
+		if _, err := plaid.NewCorrectionReceipts(tx).RecoverBankEntries(ctx, other.ID, foreign); err == nil {
+			t.Fatal("foreign recovery")
+		}
+		receipt := call("recover_bank_entries", order, false)
+		id := receipt["receipt_id"]
+		if call("recover_bank_entries", order, false)["receipt_id"] != id {
+			t.Fatal("retry")
+		}
+		call("apply_correction", order, true)
+		call("recover_bank_entries", makeOrder("again", proposal), true)
+		preview(true)
+		changes := receipt["changes"].([]any)
+		lines := proposal["lines"].([]any)
+		if len(changes) != len(lines) {
+			t.Fatal("partial recovery")
+		}
+		for i, change := range changes {
+			if change.(args)["source_id"] != lines[i].(args)["source_id"] {
+				t.Fatal("source order changed")
+			}
+		}
+		rowID := changes[len(changes)-1].(args)["transaction_id"]
+		var row model.Transaction
+		must(tx.First(&row, int64(rowID.(float64))).Error)
+		if row.HiddenAt == nil || row.ReviewedAt == nil {
+			t.Fatal("missed rule")
+		}
+		booked, e := repository.NewTransactionRepository(tx).FoldQuantity(ctx, uid, account, row.AssetID)
+		must(e)
+		if booked.String() != proposal["positions"].([]any)[0].(args)["posted_after"] || row.Amount.String() != lines[len(lines)-1].(args)["delta"] {
+			t.Fatal("posted amount or position differs from preview", booked, row.Amount)
+		}
+		lookup := func() args { return call("read_correction_receipt", args{"receipt_id": id}, false) }
+		if lookup()["needs_review"] == true {
+			t.Fatal("unmodified recovery flagged")
+		}
+		rev := call("read_correction_preview", args{"undo_of": id}, false)
+		undo := makeOrder("undo", rev)
+		undo["undo_of"] = id
+		must(tx.SavePoint("edits").Error)
+		must(tx.Create(&model.TransactionSplit{UserID: uid, TransactionID: row.ID, Amount: row.Amount}).Error)
+		call("undo_correction", undo, true)
+		must(tx.RollbackTo("edits").Error)
+		must(tx.Exec("UPDATE transactions SET transfer_pair_id=(SELECT min(id) FROM transactions WHERE user_id=? AND id<>?) WHERE id=?", uid, row.ID, row.ID).Error)
+		call("undo_correction", undo, true)
+		must(tx.RollbackTo("edits").Error)
+		offset := call("read_correction_preview", args{"items": []args{{"action": "offset", "transaction_id": row.ID}}}, false)
+		call("apply_correction", makeOrder("offset-recovery", offset), false)
+		call("undo_correction", undo, true)
+		must(tx.RollbackTo("edits").Error)
+		must(tx.Model(&model.Transaction{}).Where("id=?", row.ID).Update("notes", "later").Error)
+		call("undo_correction", undo, true)
+		if lookup()["needs_review"] != true {
+			t.Fatal("change not flagged")
+		}
+		must(tx.RollbackTo("edits").Error)
+		must(tx.Exec(`INSERT INTO plaid_source_rows(user_id,plaid_item_id,provider_account_id,provider_id,product,event,booked_date,payload_digest,first_request_id,first_seen_at,last_seen_at,outcome,reason)
+ SELECT user_id,plaid_item_id,'',provider_id,product,'removed','','gone','later',now(),now(),'removed','no_live_ledger_entry' FROM plaid_source_rows WHERE id=?`, source).Error)
+		call("undo_correction", undo, true)
+		if lookup()["needs_review"] != true {
+			t.Fatal("change not flagged")
+		}
+		must(tx.RollbackTo("edits").Error)
+		undone := call("undo_correction", undo, false)
+		if call("undo_correction", undo, false)["receipt_id"] != undone["receipt_id"] {
+			t.Fatal("undo retry")
+		}
+		preview(true)
+		qty, e := repository.NewTransactionRepository(tx).FoldQuantity(ctx, uid, account, row.AssetID)
+		must(e)
+		if call("recover_bank_entries", order, false)["undone_by"] != undone["receipt_id"] {
+			t.Fatal("lost reversal link on retry")
+		}
+		if qty.String() != "4095" {
+			t.Fatal(qty)
+		}
+		if activeItem != 0 {
+			var external string
+			must(tx.Model(&model.Account{}).Where("id=?", account).Pluck("plaid_account_id", &external).Error)
+			payload, err := json.Marshal(args{"PlaidTransactionID": "independent-source", "PlaidAccountID": external, "Date": day, "Amount": "30.000000000000000001"})
+			must(err)
+			failed := model.PlaidSyncError{UserID: uid, PlaidItemID: activeItem, RawPayload: payload, ErrorCode: model.PlaidSyncErrorCodeValidation, ErrorMessage: "fixture"}
+			must(tx.Create(&failed).Error)
+			for _, variant := range []int32{replayAdded, replayModified, replayPending, 0} {
+				must(tx.SavePoint("resend").Error)
+				resend(tx, variant, failed.ID)
+				var count int64
+				must(tx.Model(&model.Transaction{}).Where("user_id=? AND plaid_transaction_id IN ('independent-source','posted-replay')", uid).Count(&count).Error)
+				if count != 0 {
+					t.Errorf("resend variant %d reposted an undone entry", variant)
+				}
+				must(tx.RollbackTo("resend").Error)
+			}
+		}
+		must(tx.RollbackTo("cycle").Error)
+	}
+	roundTrip(0)
 	must(tx.SavePoint("archived").Error)
 	must(tx.Exec(`INSERT INTO plaid_account_links
 		(user_id,plaid_item_id,external_id,account_id,institution,name,account_type,currency,retired,relinked_at)
@@ -166,6 +300,7 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	if current["lines"].([]any)[0].(args)["delta"] != "-30.000000000000000001" {
 		t.Fatal("lost source precision")
 	}
+	roundTrip(active.ID)
 	original["iso_currency_code"] = json.RawMessage(`"EUR"`)
 	save()
 	preview(true)

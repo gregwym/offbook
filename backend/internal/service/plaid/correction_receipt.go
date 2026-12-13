@@ -91,7 +91,7 @@ func (s *CorrectionReceipts) Lookup(ctx context.Context, userID int64, operation
 	if err != nil {
 		return CorrectionReceipt{}, err
 	}
-	row.checkOffsets(db)
+	row.checkActiveCorrection(db)
 	return row.CorrectionReceipt, nil
 }
 
@@ -134,7 +134,7 @@ func (s *CorrectionReceipts) Record(ctx context.Context, userID int64, operation
 			if !bytes.Equal(existing.RequestDigest, digest[:]) || !sameTarget(existing.UndoOf, undoOf) {
 				return ErrCorrectionConflict
 			}
-			existing.checkOffsets(tx)
+			existing.checkActiveCorrection(tx)
 			result = existing.CorrectionReceipt
 			return nil
 		}

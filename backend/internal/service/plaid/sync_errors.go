@@ -259,6 +259,9 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		}
 		wroteLedger := true
 		if len(soft) > 0 {
+			if wasImportUndo(soft[0]) {
+				return ErrSyncErrorReplay
+			}
 			merged, err := MergePlaidUpdate(soft[0], pt, ref.ID, ref.AssetID, s.catMapper, userRules)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
