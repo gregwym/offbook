@@ -174,7 +174,7 @@ type RemovedPlaidTransaction struct {
 type PlaidTransaction struct {
 	PlaidTransactionID string
 	PlaidAccountID     string
-	Amount             decimal.Decimal // Plaid sign convention
+	Amount             *decimal.Decimal // Plaid sign convention. Missing is distinct from zero.
 	Currency           string
 	Name               string  // Plaid `name` (raw description)
 	MerchantName       *string // Plaid `merchant_name` (may be nil)
@@ -665,12 +665,12 @@ func (c *SDKClient) SyncTransactions(ctx context.Context, accessToken, cursor st
 		}
 	}
 	for i, t := range resp.GetAdded() {
-		row := convertPlaidTransaction(t)
+		row := convertPlaidTransaction(t, raw.Added[i])
 		row.source = newSourceCapture("bank", "added", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Added[i])
 		page.Added = append(page.Added, row)
 	}
 	for i, t := range resp.GetModified() {
-		row := convertPlaidTransaction(t)
+		row := convertPlaidTransaction(t, raw.Modified[i])
 		row.source = newSourceCapture("bank", "modified", row.PlaidAccountID, row.PlaidTransactionID, row.Date, resp.GetRequestId(), received, raw.Modified[i])
 		page.Modified = append(page.Modified, row)
 	}
@@ -917,14 +917,20 @@ func convertPlaidSecurity(s plaid.Security) PlaidSecurity {
 	return out
 }
 
-// convertPlaidTransaction reshapes the SDK type into our slim struct.
-// Amount stays in Plaid's sign convention (positive = outflow); the
-// service-side mapper flips for project storage.
-func convertPlaidTransaction(t plaid.Transaction) PlaidTransaction {
+// convertPlaidTransaction uses the original decimal for sync and replay.
+// The SDK rounds to float64. Keep Plaid's sign until the ledger mapper runs.
+func convertPlaidTransaction(t plaid.Transaction, raw json.RawMessage) PlaidTransaction {
+	var fields struct {
+		Amount *decimal.Decimal `json:"amount"`
+	}
+	// Validate in the per-row mapper so a bad amount cannot reject a whole page.
+	if err := json.Unmarshal(raw, &fields); err != nil {
+		fields.Amount = nil
+	}
 	out := PlaidTransaction{
 		PlaidTransactionID: t.GetTransactionId(),
 		PlaidAccountID:     t.GetAccountId(),
-		Amount:             decimal.NewFromFloat(t.GetAmount()),
+		Amount:             fields.Amount,
 		Currency:           t.GetIsoCurrencyCode(),
 		Name:               t.GetName(),
 		Date:               t.GetDate(),

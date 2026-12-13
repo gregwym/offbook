@@ -261,7 +261,7 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		if err := json.Unmarshal([]byte(raw), &original); err != nil {
 			continue
 		}
-		input := convertPlaidTransaction(original)
+		input := convertPlaidTransaction(original, []byte(raw))
 		if input.Pending || input.PlaidAccountID != account.ExternalID || input.PlaidTransactionID != row.ProviderID ||
 			original.GetIsoCurrencyCode() != account.Currency || input.Date != row.BookedDate {
 			continue

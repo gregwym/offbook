@@ -133,6 +133,20 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 			if tool.Annotations == nil || !tool.Annotations.ReadOnlyHint {
 				t.Fatalf("tool %s is not marked read-only", tool.Name)
 			}
+			if tool.Name == "offbook_transactions" || tool.Name == "offbook_household" || tool.Name == "offbook_dashboard" {
+				schema, err := json.Marshal(tool.InputSchema)
+				var input struct{ Properties map[string]any }
+				if err != nil || json.Unmarshal(schema, &input) != nil || input.Properties == nil {
+					t.Fatalf("cannot inspect %s inputs", tool.Name)
+				}
+				field := "limit"
+				if tool.Name == "offbook_transactions" {
+					field = "spending"
+				}
+				if _, ok := input.Properties[field]; ok {
+					t.Fatalf("unexpected %s on legacy %s", field, tool.Name)
+				}
+			}
 			names = append(names, tool.Name)
 		}
 		if !reflect.DeepEqual(names, expected) {
@@ -186,7 +200,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 	t.Run("unified", func(t *testing.T) {
 		cs := client(token)
 		for _, old := range []*mcp.ClientSession{debug, report} {
-			for _, name := range []string{"read_accounts", "apply_correction"} {
+			for _, name := range []string{"read_accounts", "read_plaid_preview", "apply_correction"} {
 				if _, err := old.CallTool(t.Context(), &mcp.CallToolParams{Name: name}); err == nil || !strings.Contains(err.Error(), "unknown tool") {
 					t.Fatalf("old key could invoke %s", name)
 				}
@@ -196,7 +210,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(rows.Tools) != 28 {
+		if len(rows.Tools) != 29 {
 			t.Fatalf("unexpected tool count %d", len(rows.Tools))
 		}
 		for _, tool := range rows.Tools {

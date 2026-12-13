@@ -30,7 +30,7 @@ func TestMapPlaidTransaction_KeepCategoryRuleKeepsPFCDefault(t *testing.T) {
 		{ID: 1, MatchType: "contains", Pattern: "UBER", IsActive: true, AddTags: model.Tags{"reimbursable"}},
 	})
 	in := plaidsvc.PlaidTransaction{
-		PlaidTransactionID: "ptx-keep-cat", PlaidAccountID: "pacct", Amount: decimal.RequireFromString("23.40"),
+		PlaidTransactionID: "ptx-keep-cat", PlaidAccountID: "pacct", Amount: new(decimal.RequireFromString("23.40")),
 		Currency: "USD", Name: "UBER GIFT CARD", Date: "2026-05-16",
 		PFCPrimary: "GENERAL_MERCHANDISE", PFCDetailed: "GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES",
 	}

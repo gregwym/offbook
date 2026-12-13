@@ -65,6 +65,32 @@ func TestMCPDebugLedger_ReadOnlyFiltersAndSources(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Delete(price) })
+	t.Run("unified filters", func(t *testing.T) {
+		cs := openReadOnlyKey(t, db, user, model.MCPUnified)
+		for _, tc := range []struct {
+			args   map[string]any
+			denied bool
+		}{
+			{map[string]any{"merchant": merchant, "spending": true, "uncategorized": true, "limit": 1}, false},
+			{map[string]any{"merchant": merchant}, true},
+			{map[string]any{"spending": true, "subcategory_ids": []int64{1}}, true},
+			{map[string]any{"transaction_id": entry.ID, "group_trades": true}, true},
+			{map[string]any{"categorization_method": "unknown"}, true},
+			{map[string]any{"category_id": 1, "uncategorized": true}, true},
+		} {
+			out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_transactions", Arguments: tc.args})
+			if err != nil || out.IsError != tc.denied {
+				t.Fatalf("entry filter %+v: %v %+v", tc, err, out)
+			}
+			data, err := json.Marshal(out.StructuredContent)
+			if err != nil || strings.Contains(string(data), private) {
+				t.Fatal("unexpected ledger output")
+			}
+			if !tc.denied && (!strings.Contains(string(data), `"spend_total":"6.002"`) || !strings.Contains(string(data), `"total":2`)) {
+				t.Fatalf("spending over all pages: %s", data)
+			}
+		}
+	})
 	cfg := config.Config{SessionSecret: testSecret, FrontendURL: "http://localhost"}
 	token, err := auth.NewMCPKeyService(repository.NewMCPKeyRepository(db), testSecret).IssueUserKey(ctx, model.MCPDebug, user)
 	if err != nil {
@@ -128,5 +154,74 @@ func TestMCPDebugLedger_ReadOnlyFiltersAndSources(t *testing.T) {
 				t.Fatal("returned another user's notes")
 			}
 		})
+	}
+}
+
+func TestMCPUnified_TopMerchantLimit(t *testing.T) {
+	_, db := newAggregator(t)
+	user := seedUser(t, db, "merchant-reader")
+	hh := seedHouseholdRow(t, db, user, "Merchants", 30)
+	addMember(t, db, hh.ID, user, model.RoleOwner, nil)
+	account := seedAccount(t, db, user, "shared merchants")
+	private := seedAccount(t, db, user, "private merchants")
+	setShare(t, db, account.ID, hh.ID, model.VisibilityBalanceAndTxns)
+	when := seedWhen()
+	seedMerchantTxnH(t, db, user, account.ID, "Cafe", when, "-12", false)
+	seedMerchantTxnH(t, db, user, account.ID, "Books", when, "-24", false)
+	seedMerchantTxnH(t, db, user, private.ID, "Solo", when, "-48", false)
+	cs := openReadOnlyKey(t, db, user, model.MCPUnified)
+	for tool, first := range map[string]string{"read_household": "Books", "read_dashboard": "Solo"} {
+		for _, limit := range []int{1, 0} {
+			args := map[string]any{"view": "top_merchants", "from": when.Format(time.DateOnly), "to": when.Format(time.DateOnly), "limit": limit}
+			out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+			if err != nil || out.IsError != (limit == 0) {
+				t.Fatalf("%s limit=%d: %v %+v", tool, limit, err, out)
+			}
+			if limit == 0 {
+				continue
+			}
+			raw, err := json.Marshal(out.StructuredContent)
+			var got struct{ Data []struct{ Merchant string } }
+			if err != nil || json.Unmarshal(raw, &got) != nil || len(got.Data) != 1 || got.Data[0].Merchant != first {
+				t.Fatalf("%s top merchant: %s", tool, raw)
+			}
+		}
+	}
+}
+
+func TestMCPUnified_GroupTradesByActivity(t *testing.T) {
+	_, db := newAggregator(t)
+	user := seedUser(t, db, "mcp-trade-reader")
+	account := seedAccount(t, db, user, "mcp-trade")
+	asset := seedAsset(t, db, fmt.Sprintf("MCP-TRADE-%d", user), model.AssetKindEquity, account.PrimaryQuoteAssetID)
+	day := seedWhen()
+	leg := func(assetID int64, amount int64, pair *int64) int64 {
+		t.Helper()
+		row := &model.Transaction{AccountID: account.ID, UserID: user, AssetID: assetID, Amount: decimal.NewFromInt(amount), Kind: model.KindTradeLeg, TransactionDate: day, TransferPairID: pair, Source: "manual"}
+		if err := db.Create(row).Error; err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { db.Unscoped().Delete(row) })
+		return row.ID
+	}
+	units := leg(asset, 2, nil)
+	cash := leg(account.PrimaryQuoteAssetID, -48, &units)
+	if err := db.Model(&model.Transaction{}).Where("id = ?", units).Update("transfer_pair_id", cash).Error; err != nil {
+		t.Fatal(err)
+	}
+	cs := openReadOnlyKey(t, db, user, model.MCPUnified)
+	for _, args := range []map[string]any{{"group_trades": true, "limit": 1}, {"group_trades": true, "limit": 1, "account_id": account.ID}} {
+		out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_transactions", Arguments: args})
+		if err != nil || out.IsError {
+			t.Fatalf("grouped activity: %v %+v", err, out)
+		}
+		raw, err := json.Marshal(out.StructuredContent)
+		var got struct {
+			Total int
+			Data  []struct{ ID int64 }
+		}
+		if err != nil || json.Unmarshal(raw, &got) != nil || got.Total != 1 || len(got.Data) != 2 || got.Data[0].ID != cash || got.Data[1].ID != units {
+			t.Errorf("incomplete trade: %s", raw)
+		}
 	}
 }

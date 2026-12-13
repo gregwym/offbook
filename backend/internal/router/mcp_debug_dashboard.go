@@ -15,9 +15,25 @@ type debugDashboardInput struct {
 	Months int    `json:"months,omitempty" jsonschema:"Number of calendar months included in a trend, capped at the dashboard limit of 36."`
 }
 
+type dashboardQuery struct {
+	debugDashboardInput
+	Limit *int `json:"limit,omitempty" jsonschema:"Number of top merchants. Defaults to 10 and caps at 50."`
+}
+
+func merchantLimit(value *int) (int, error) {
+	if value == nil {
+		return 10, nil
+	}
+	if *value <= 0 {
+		return 0, mcpserver.DebugError("Limit must be positive.")
+	}
+	return min(*value, 50), nil
+}
+
 func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardService) {
-	mcpserver.AddDebugTool(t, "offbook_dashboard", "Read your personal financial summaries and trends from Offbook.",
-		func(ctx context.Context, userID int64, in debugDashboardInput) (mcpserver.DebugResult, error) {
+	mcpserver.AddFilteredRead(t, "offbook_dashboard", "Read your personal financial summaries and trends from Offbook.",
+		func(old debugDashboardInput) dashboardQuery { return dashboardQuery{debugDashboardInput: old} },
+		func(ctx context.Context, userID int64, in dashboardQuery) (mcpserver.DebugResult, error) {
 			from, to, err := in.parse()
 			if err != nil {
 				return mcpserver.DebugResult{}, err
@@ -41,7 +57,11 @@ func registerDebugDashboard(t *mcpserver.DebugTools, svc *service.DashboardServi
 			case "category_trend":
 				return debugRecord(svc.CategoryTrendThrough(ctx, userID, through, months))
 			case "top_merchants":
-				return debugRecord(svc.TopMerchants(ctx, userID, start, end, 0))
+				limit, err := merchantLimit(in.Limit)
+				if err != nil {
+					return mcpserver.DebugResult{}, err
+				}
+				return debugRecord(svc.TopMerchants(ctx, userID, start, end, limit))
 			case "recurring":
 				return debugRecord(svc.Recurring(ctx, userID))
 			case "trades":

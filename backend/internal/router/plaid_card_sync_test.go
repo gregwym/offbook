@@ -99,6 +99,11 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			wantLog: []string{"credit_accounts=1", "received=1 credit_received=1 credit_imported=0", "credit_present=no unresolved=1 mapping_failed=1"},
 		},
 		{
+			name: "card amount cannot be rounded on retry", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "excess_scale", wantStatus: "ok_with_errors", wantCalls: 1, wantHTTP: 204, wantRows: 1,
+			wantLog: []string{"received=2 credit_received=2 credit_imported=1", "credit_present=yes unresolved=1", "storage_failed=1"},
+		},
+		{
 			name: "card row fails to write", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
 			cursor: private + "_cursor", row: "overflow", wantStatus: "ok_with_errors", wantCalls: 1, wantHTTP: 204,
 			wantLog: []string{"received=1 credit_received=1 credit_imported=0", "credit_present=no unresolved=1", "storage_failed=1"},
@@ -183,6 +188,11 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 								"date": "2026-08-01", "amount": amount, "iso_currency_code": "USD",
 							}
 							added = append(added, row)
+							if tc.row == "excess_scale" {
+								bad := maps.Clone(row)
+								bad["transaction_id"], bad["amount"] = postedID+"-too-small", json.Number("0.0000000000000000001")
+								added = append(added, bad)
+							}
 							if tc.row == "posted_conflict" {
 								if call == 1 {
 									pending := maps.Clone(row)
@@ -312,6 +322,17 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			for _, secret := range []string{private, "2918.37", "2918372918372", "4321"} {
 				if strings.Contains(syncLogs, secret) {
 					t.Errorf("sync logs contain synthetic private data (%q)", secret)
+				}
+			}
+			if tc.row == "excess_scale" {
+				var failure model.PlaidSyncError
+				if err := g.Where("user_id = ? AND resolved_at IS NULL", user.ID).Take(&failure).Error; err != nil {
+					t.Fatal(err)
+				}
+				request(http.MethodPost, fmt.Sprintf("/plaid/errors/%d/retry", failure.ID), "", 422)
+				var count int64
+				if err := g.Model(&model.Transaction{}).Where("user_id = ? AND plaid_transaction_id = ?", user.ID, postedID+"-too-small").Count(&count).Error; err != nil || count != 0 {
+					t.Fatal("an invalid amount reached the ledger on retry", err)
 				}
 			}
 			if tc.row == "unmapped" {

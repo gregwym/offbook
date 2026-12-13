@@ -63,3 +63,38 @@ func TestSyncTransactions_RequestsPersonalFinanceCategory(t *testing.T) {
 		t.Errorf("include_personal_finance_category = false, want true")
 	}
 }
+
+func TestBankAmountPrecision(t *testing.T) {
+	for _, tc := range []struct{ amount, want string }{
+		{"11.250000000000000001", "11.250000000000000001"},
+		{"-999999999999.999999999999999999", "-999999999999.999999999999999999"},
+		{"0.0000000000000000010", "0.000000000000000001"},
+		{"0", "0"}, {"0.0000000000000000001", ""}, {"1e12", ""}, {"null", ""},
+	} {
+		t.Run(tc.amount, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = io.WriteString(w, `{"added":[{"transaction_id":"a","account_id":"acct","date":"2026-12-02","amount":`+tc.amount+`}],"modified":[{"transaction_id":"b","account_id":"acct","date":"2026-12-02","amount":`+tc.amount+`}],"removed":[],"next_cursor":"","has_more":false,"request_id":"fixture"}`)
+			}))
+			defer srv.Close()
+			client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "fixture", Secret: "fixture", Env: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			page, err := client.SyncTransactions(t.Context(), "fixture", "", 0)
+			if err != nil || len(page.Added) != 1 || len(page.Modified) != 1 {
+				t.Fatalf("sync must return both rows: %v", err)
+			}
+			for _, row := range []plaidsvc.PlaidTransaction{page.Added[0], page.Modified[0]} {
+				mapped, err := plaidsvc.MapPlaidTransaction(row, 1, 2, 3, nil, nil)
+				if tc.want == "" {
+					if err == nil {
+						t.Fatal("accepted missing amount or value outside ledger precision")
+					}
+				} else if err != nil || mapped.Amount.Neg().String() != tc.want {
+					t.Fatalf("amount on %s: %v, %v", row.PlaidTransactionID, mapped.Amount, err)
+				}
+			}
+		})
+	}
+}

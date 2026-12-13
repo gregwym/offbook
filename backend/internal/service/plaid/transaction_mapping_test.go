@@ -15,7 +15,7 @@ func TestMapPlaidTransaction_SignFlipAndDates(t *testing.T) {
 	in := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-1",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(5.43), // Plaid: positive = outflow
+		Amount:             new(decimal.NewFromFloat(5.43)), // Plaid: positive = outflow
 		Currency:           "USD",
 		Name:               "Blue Bottle SF",
 		MerchantName:       &merchant,
@@ -61,7 +61,7 @@ func TestMapPlaidTransaction_NilAuthorizedDate(t *testing.T) {
 	in := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-2",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(-100), // refund: Plaid negative = inflow
+		Amount:             new(decimal.NewFromFloat(-100)), // refund: Plaid negative = inflow
 		Currency:           "USD",
 		Name:               "Payroll deposit",
 		Date:               "2026-05-01",
@@ -83,7 +83,7 @@ func TestMapPlaidTransaction_PrecisionPreserved(t *testing.T) {
 		PlaidTransactionID: "ptx-3",
 		PlaidAccountID:     "pacct-1",
 		// Choose a value that hurts when round-tripped through float.
-		Amount:   decimal.RequireFromString("0.123456789012345"),
+		Amount:   new(decimal.RequireFromString("0.123456789012345")),
 		Currency: "USD",
 		Name:     "Micro txn",
 		Date:     "2026-05-01",
@@ -102,7 +102,7 @@ func TestMapPlaidTransaction_RejectsBadDate(t *testing.T) {
 	in := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-bad",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromInt(1),
+		Amount:             new(decimal.NewFromInt(1)),
 		Date:               "not-a-date",
 	}
 	if _, err := plaidsvc.MapPlaidTransaction(in, 1, 2, 1, nil, nil); err == nil {
@@ -116,7 +116,7 @@ func TestMapPlaidTransaction_DateIsUTC(t *testing.T) {
 	in := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-tz",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromInt(1),
+		Amount:             new(decimal.NewFromInt(1)),
 		Date:               "2026-01-31",
 	}
 	got, err := plaidsvc.MapPlaidTransaction(in, 1, 2, 1, nil, nil)

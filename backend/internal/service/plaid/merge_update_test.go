@@ -36,7 +36,7 @@ func TestMergePlaidUpdate_PendingToPosted(t *testing.T) {
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-1",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(52.13), // posted (Plaid +ve = outflow)
+		Amount:             new(decimal.NewFromFloat(52.13)), // posted (Plaid +ve = outflow)
 		Currency:           "USD",
 		Name:               "TARTINE BAKERY",
 		MerchantName:       &merchant,
@@ -98,7 +98,7 @@ func TestMergePlaidUpdate_NilFieldsClearable(t *testing.T) {
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-x",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(1),
+		Amount:             new(decimal.NewFromFloat(1)),
 		Currency:           "USD",
 		Name:               "X",
 		Date:               "2026-05-10",
@@ -130,7 +130,7 @@ func TestMergePlaidUpdate_PreservesReviewedAt(t *testing.T) {
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-9",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(10.00),
+		Amount:             new(decimal.NewFromFloat(10.00)),
 		Currency:           "USD",
 		Name:               "COFFEE",
 		Date:               "2026-05-11",
@@ -160,7 +160,7 @@ func TestMergePlaidUpdate_PreservesHiddenAt(t *testing.T) {
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-10",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(12.34),
+		Amount:             new(decimal.NewFromFloat(12.34)),
 		Currency:           "USD",
 		Name:               "COFFEE",
 		Date:               "2026-05-11",
@@ -193,7 +193,7 @@ func TestMergePlaidUpdate_RuleRenameSurvivesModify(t *testing.T) {
 		{ID: 5, CategoryID: new(int64(9)), MatchType: "contains", Pattern: "AMZN", IsActive: true, RenameMerchant: &clean},
 	})
 	in := plaidsvc.PlaidTransaction{
-		PlaidTransactionID: "ptx-r", PlaidAccountID: "pa", Amount: decimal.RequireFromString("12.34"),
+		PlaidTransactionID: "ptx-r", PlaidAccountID: "pa", Amount: new(decimal.RequireFromString("12.34")),
 		Name: "AMZN MKTP US*2K4", MerchantName: &raw, Date: "2026-05-16",
 	}
 	added, err := plaidsvc.MapPlaidTransaction(in, 1, 11, 1, nil, rules)
@@ -203,7 +203,7 @@ func TestMergePlaidUpdate_RuleRenameSurvivesModify(t *testing.T) {
 	if added.MerchantName == nil || *added.MerchantName != clean {
 		t.Fatalf("added merchant = %v, want Amazon", added.MerchantName)
 	}
-	in.Amount = decimal.RequireFromString("12.99")
+	in.Amount = new(decimal.RequireFromString("12.99"))
 	merged, err := plaidsvc.MergePlaidUpdate(added, in, 11, 1, nil, rules)
 	if err != nil {
 		t.Fatalf("MergePlaidUpdate: %v", err)
@@ -224,7 +224,7 @@ func TestMergePlaidUpdate_RuleHideOnAddOnly(t *testing.T) {
 		{ID: 6, CategoryID: new(int64(9)), MatchType: "contains", Pattern: "SWEEP", IsActive: true, HideMatches: true},
 	})
 	in := plaidsvc.PlaidTransaction{
-		PlaidTransactionID: "ptx-h", PlaidAccountID: "pa", Amount: decimal.RequireFromString("500"),
+		PlaidTransactionID: "ptx-h", PlaidAccountID: "pa", Amount: new(decimal.RequireFromString("500")),
 		Name: "CASH SWEEP TO MMF", Date: "2026-05-16", Pending: true,
 	}
 	added, err := plaidsvc.MapPlaidTransaction(in, 1, 11, 1, nil, rules)
@@ -255,7 +255,7 @@ func TestMergePlaidUpdate_RuleMarkReviewedOnAddOnly(t *testing.T) {
 		{ID: 7, CategoryID: new(int64(9)), MatchType: "contains", Pattern: "PAYROLL", IsActive: true, MarkReviewed: true},
 	})
 	in := plaidsvc.PlaidTransaction{
-		PlaidTransactionID: "ptx-r", PlaidAccountID: "pa", Amount: decimal.RequireFromString("-2500"),
+		PlaidTransactionID: "ptx-r", PlaidAccountID: "pa", Amount: new(decimal.RequireFromString("-2500")),
 		Name: "ACME PAYROLL", Date: "2026-05-15", Pending: true,
 	}
 	added, err := plaidsvc.MapPlaidTransaction(in, 1, 11, 1, nil, rules)
@@ -295,7 +295,7 @@ func TestMergePlaidUpdate_PreservesTags(t *testing.T) {
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-tags-posted",
 		PlaidAccountID:     "pacct-1",
-		Amount:             decimal.NewFromFloat(21),
+		Amount:             new(decimal.NewFromFloat(21)),
 		Currency:           "USD",
 		Name:               "HOTEL",
 		Date:               "2026-05-11",
@@ -317,7 +317,7 @@ func TestMergePlaidUpdate_RuleAddTagsOnAddOnly(t *testing.T) {
 		{ID: 7, CategoryID: new(int64(9)), MatchType: "contains", Pattern: "UBER", IsActive: true, AddTags: model.Tags{"work-travel"}},
 	})
 	in := plaidsvc.PlaidTransaction{
-		PlaidTransactionID: "ptx-t", PlaidAccountID: "pa", Amount: decimal.RequireFromString("18.40"),
+		PlaidTransactionID: "ptx-t", PlaidAccountID: "pa", Amount: new(decimal.RequireFromString("18.40")),
 		Name: "UBER TRIP", Date: "2026-05-15", Pending: true,
 	}
 	added, err := plaidsvc.MapPlaidTransaction(in, 1, 11, 1, nil, rules)
@@ -351,7 +351,7 @@ func TestMergePlaidUpdate_PinnedMerchantSurvives(t *testing.T) {
 	})
 	in := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-posted", PendingTransactionID: "ptx-pending", PlaidAccountID: "pa",
-		Amount: decimal.RequireFromString("6.50"), Name: "SQ *BLUE BOTTLE 123", MerchantName: &bank, Date: "2026-05-18",
+		Amount: new(decimal.RequireFromString("6.50")), Name: "SQ *BLUE BOTTLE 123", MerchantName: &bank, Date: "2026-05-18",
 	}
 	edited := time.Date(2026, 5, 17, 8, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {

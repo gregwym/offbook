@@ -33,9 +33,15 @@ type debugHouseholdInput struct {
 	Months         int    `json:"months,omitempty" jsonschema:"Household trend months. Net worth accepts up to 60. Other trends cap at 36."`
 }
 
+type householdQuery struct {
+	debugHouseholdInput
+	Limit *int `json:"limit,omitempty" jsonschema:"Number of top merchants. Defaults to 10 and caps at 50."`
+}
+
 func registerDebugHousehold(t *mcpserver.DebugTools, members repository.HouseholdMemberRepository, householdSvc *household.Service, aggregate *household.Aggregator) {
-	mcpserver.AddDebugTool(t, "offbook_household", "Read existing shared household views under your current membership and account-sharing rules.",
-		func(ctx context.Context, userID int64, in debugHouseholdInput) (mcpserver.DebugResult, error) {
+	mcpserver.AddFilteredRead(t, "offbook_household", "Read existing shared household views under your current membership and account-sharing rules.",
+		func(old debugHouseholdInput) householdQuery { return householdQuery{debugHouseholdInput: old} },
+		func(ctx context.Context, userID int64, in householdQuery) (mcpserver.DebugResult, error) {
 			hhID, err := debugHouseholdID(ctx, members, userID)
 			if err != nil {
 				return mcpserver.DebugResult{}, err
@@ -81,7 +87,11 @@ func registerDebugHousehold(t *mcpserver.DebugTools, members repository.Househol
 			case "category_trend":
 				return debugRecord(aggregate.CategoryTrendThrough(ctx, hhID, through, min(in.Months, service.MaxDashboardTrendMonths)))
 			case "top_merchants":
-				return debugRecord(aggregate.TopMerchants(ctx, hhID, start, end, 0))
+				limit, err := merchantLimit(in.Limit)
+				if err != nil {
+					return mcpserver.DebugResult{}, err
+				}
+				return debugRecord(aggregate.TopMerchants(ctx, hhID, start, end, limit))
 			case "cash_flow":
 				return debugRecord(aggregate.CashFlowThrough(ctx, hhID, through, min(in.Months, service.MaxDashboardTrendMonths)))
 			case "advisor_context":

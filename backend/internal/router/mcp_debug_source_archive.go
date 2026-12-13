@@ -21,6 +21,31 @@ type debugPlaidArchiveInput struct {
 }
 
 func registerDebugPlaidArchive(t *mcpserver.DebugTools, svc *plaid.SourceService) {
+	if t.IsUnified() {
+		mcpserver.AddDebugTool(t, "plaid_preview", "Preview changes and balances from stored Plaid sources for a date range without syncing or writing.",
+			func(ctx context.Context, userID int64, in struct {
+				AccountID       int64  `json:"account_id"`
+				From            string `json:"from" jsonschema:"Inclusive date in YYYY-MM-DD."`
+				To              string `json:"to" jsonschema:"Inclusive date in YYYY-MM-DD."`
+				ArchivedHistory bool   `json:"archived_history,omitempty" jsonschema:"Check eligible retired bank history instead of replaying current records."`
+			}) (mcpserver.DebugResult, error) {
+				dates := debugDateRange{From: in.From, To: in.To}
+				from, to, err := dates.parse()
+				if err != nil || from == nil || to == nil || in.AccountID <= 0 {
+					return mcpserver.DebugResult{}, mcpserver.DebugError("Provide your account ID and a valid date range.")
+				}
+				var data any
+				if in.ArchivedHistory {
+					data, err = svc.PreviewArchivedBankHistory(ctx, userID, in.AccountID, in.From, in.To)
+				} else {
+					data, err = svc.Preview(ctx, userID, in.AccountID, in.From, in.To)
+				}
+				if errors.Is(err, repository.ErrNotFound) {
+					err = mcpserver.DebugError("No account with that ID is available.")
+				}
+				return mcpserver.DebugResult{Source: "plaid_saved_by_offbook_sync", Data: data}, err
+			})
+	}
 	mcpserver.AddDebugTool(t, "offbook_plaid_archive",
 		"Read your Plaid originals and changes saved during Offbook sync, their source timestamps, and linked ledger entries. Empty means Offbook did not save a matching original. This tool only reads saved records.",
 		func(ctx context.Context, userID int64, in debugPlaidArchiveInput) (mcpserver.DebugResult, error) {

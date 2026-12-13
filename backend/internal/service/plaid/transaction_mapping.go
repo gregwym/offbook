@@ -1,13 +1,30 @@
 package plaid
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 )
+
+var (
+	errMissingBankAmount = errors.New("plaid: missing transaction amount")
+	errBankAmountRange   = errors.New("plaid: transaction amount exceeds ledger precision")
+)
+
+// transactions.amount is numeric(30,18). Reject overflow or a change
+// in value at storage precision. Extra trailing zeros are harmless.
+func fitsLedgerAmount(v decimal.Decimal) bool {
+	if v.IsZero() {
+		return true
+	}
+	digitsBeforePoint := int64(v.NumDigits()) + int64(v.Exponent())
+	return digitsBeforePoint <= 12 && digitsBeforePoint >= -17 && v.Equal(v.Truncate(18))
+}
 
 // MapPlaidTransaction reshapes a Plaid transaction into our row format.
 //
@@ -44,6 +61,13 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, m
 	}
 	if p.PlaidAccountID == "" {
 		return model.Transaction{}, fmt.Errorf("plaid: account_id empty for transaction %s", p.PlaidTransactionID)
+	}
+
+	if p.Amount == nil {
+		return model.Transaction{}, errMissingBankAmount
+	}
+	if !fitsLedgerAmount(*p.Amount) {
+		return model.Transaction{}, errBankAmountRange
 	}
 
 	txDate, err := time.Parse("2006-01-02", p.Date)
