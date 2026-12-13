@@ -396,11 +396,13 @@ func (r *transactionRepo) attachSplits(ctx context.Context, rows []model.Transac
 
 func (r *transactionRepo) ReplaceSplits(ctx context.Context, userID, txnID int64, splits []model.TransactionSplit) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var n int64
-		if err := tx.Model(&model.Transaction{}).Where("user_id = ? AND id = ?", userID, txnID).Count(&n).Error; err != nil {
-			return err
+		// Bulk undo compares the parent timestamp, even when only split lines changed.
+		parent := tx.Model(&model.Transaction{}).Where("user_id = ? AND id = ?", userID, txnID).
+			UpdateColumn("updated_at", gorm.Expr("clock_timestamp()"))
+		if parent.Error != nil {
+			return parent.Error
 		}
-		if n == 0 {
+		if parent.RowsAffected == 0 {
 			return ErrNotFound
 		}
 		if err := tx.Where("transaction_id = ? AND user_id = ?", txnID, userID).Delete(&model.TransactionSplit{}).Error; err != nil {

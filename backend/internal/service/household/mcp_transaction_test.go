@@ -129,3 +129,44 @@ func TestMCPUnified_EntryActions(t *testing.T) {
 	call(cs, "read_transactions", read, true)
 	balance("3")
 }
+
+func TestMCPUnified_BulkUndoAfterSplits(t *testing.T) {
+	_, db := newAggregator(t)
+	uid := seedUser(t, db, "split-undo")
+	client, call := correctionClients(t, db)
+	cs := client(uid)
+	type args = map[string]any
+	t.Cleanup(func() {
+		db.Unscoped().Where("user_id=?", uid).Delete(&model.Transaction{})
+		db.Unscoped().Where("user_id=?", uid).Delete(&model.Position{})
+	})
+	account := call(cs, "create_account", args{"name": "cash", "account_type": "checking", "institution_slug": "manual"}, false)
+	create := func() args {
+		return call(cs, "create_transaction", args{"account_id": account["account_id"], "amount": "-3", "transaction_date": "2026-10-01"}, false)
+	}
+	first, second := create(), create()
+	ids := []any{first["transaction_id"], second["transaction_id"]}
+	split := args{"transaction_id": first["transaction_id"], "splits": []args{{"amount": "-1"}, {"amount": "-2"}}}
+	for _, step := range []string{"add", "replace", "clear"} {
+		batch := call(cs, "bulk_edit_transactions", args{"ids": ids, "hidden": true}, false)
+		if batch["updated"] != float64(2) {
+			t.Fatal(batch)
+		}
+		switch step {
+		case "replace":
+			split["splits"] = []args{{"amount": "-2.5"}, {"amount": "-0.5"}}
+		case "clear":
+			split["splits"] = []args{}
+		}
+		call(cs, "split_transaction", split, false)
+		undone := call(cs, "undo_bulk_edit", args{"undo": batch["undo"]}, false)
+		a, b := call(cs, "read_transactions", first, false), call(cs, "read_transactions", second, false)
+		if undone["restored"] != float64(1) || a["hidden_at"] == nil || b["hidden_at"] != nil {
+			t.Errorf("%s: restored=%v, edited hidden=%v, unchanged hidden=%v", step, undone["restored"], a["hidden_at"] != nil, b["hidden_at"] != nil)
+		}
+		call(cs, "edit_transaction", args{"transaction_id": first["transaction_id"], "hidden": false}, false)
+	}
+	if got := call(cs, "read_accounts", account, false)["balance"]; got != "-6" {
+		t.Fatal(got)
+	}
+}
