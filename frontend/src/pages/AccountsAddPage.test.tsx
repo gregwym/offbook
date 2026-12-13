@@ -3,22 +3,40 @@ import { http, HttpResponse } from 'msw'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
 import { server } from '../test/server'
+import { loadPendingLink } from '../lib/plaidOAuth'
 import { AccountsAddPage } from './AccountsAddPage'
 
-// Simulate Plaid Link completing instantly: open() reports success.
+const link = vi.hoisted(() => ({
+  result: 'success' as 'success' | 'cancel' | 'error' | 'load failure',
+  opened: [] as string[],
+}))
 vi.mock('react-plaid-link', () => ({
-  usePlaidLink: ({ onSuccess }: { onSuccess: (t: string) => void }) => ({
-    ready: true,
-    open: () => onSuccess('public-sandbox-token'),
+  usePlaidLink: ({ token, onSuccess, onExit }: {
+    token: string
+    onSuccess: (t: string) => void
+    onExit: (error: unknown) => void
+  }) => ({
+    ready: link.result !== 'load failure',
+    error: link.result === 'load failure' ? new Error('load') : null,
+    open: () => {
+      link.opened.push(token)
+      if (link.result === 'success') onSuccess('public-sandbox-token')
+      else onExit(link.result === 'cancel' ? null : { error_code: 'INSTITUTION_DOWN', display_message: 'Bank offline' })
+    },
   }),
 }))
 
 const API = '/api/v1'
-const bank = { id: 'ins_bank', name: 'Platypus Bank', products: ['transactions'] }
+function connect() {
+  fireEvent.click(screen.getByRole('button', { name: 'Connect an institution' }))
+}
 
 describe('AccountsAddPage smoke', () => {
   beforeEach(() => {
     resetStores()
+    window.sessionStorage.clear()
+    link.result = 'success'
+    link.opened = []
   })
 
   it('offers one Plaid entry and a manual option', async () => {
@@ -30,50 +48,63 @@ describe('AccountsAddPage smoke', () => {
     ])
   })
 
-  it('distinguishes Coinbase One Card and same-name results by institution ID', async () => {
-    let selection: unknown
+  it('opens Link directly and only starts investment-only Link on request after cancellation', async () => {
+    const requests: unknown[] = []
+    const writes = vi.fn()
     server.use(
-      http.post(`${API}/plaid/institutions/search`, async ({ request }) => {
-        expect(await request.json()).toEqual({ query: 'Coinbase' })
-        return HttpResponse.json({ data: [
-          { id: 'ins_crypto', name: 'Coinbase Crypto', products: ['transactions', 'investments'] },
-          { id: 'ins_card', name: 'Coinbase One Card', products: ['transactions'] },
-          { id: 'ins_other', name: 'Coinbase One Card', products: ['investments'] },
-        ] })
+      http.post(API + '/plaid/link/token', async ({ request }) => {
+        requests.push(await request.json())
+        return HttpResponse.json({ data: { link_token: 'link-' + requests.length, expiration: '2099-12-01T00:00:00Z' } })
       }),
-      http.post(`${API}/plaid/link/token`, async ({ request }) => {
-        selection = await request.json()
-        return HttpResponse.json({ error: 'Plaid error: INVALID_PRODUCT\nPlaid request ID: LastRequest' }, { status: 502 })
-      }),
+      http.post(API + '/accounts', writes),
+      http.post(API + '/plaid/link/exchange', writes),
     )
+    link.result = 'cancel'
     renderPage(<AccountsAddPage />)
-    searchFor('Coinbase')
-    const card = await screen.findByRole('button', { name: 'Coinbase One Card Bank and card transactions' })
-    expect(screen.getByRole('button', { name: 'Coinbase One Card Investment holdings' })).toBeVisible()
-    fireEvent.click(card)
-    expect(await screen.findByText(/Plaid error: INVALID_PRODUCT/)).toHaveTextContent('Plaid request ID: LastRequest')
-    expect(selection).toEqual({ institution_id: 'ins_card' })
+    connect()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(await screen.findByLabelText('Account name')).toBeVisible()
+    expect(requests).toEqual([{ product: 'transactions' }])
+    expect(link.opened).toEqual(['link-1'])
+    expect(loadPendingLink()).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry with investments only' }))
+    expect(await screen.findByLabelText('Account name')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('button', { name: 'Connect an institution' })).toBeVisible()
+    expect(link.opened).toEqual(['link-1', 'link-2'])
+    expect(requests).toEqual([{ product: 'transactions' }, { product: 'investments' }])
+    expect(writes).not.toHaveBeenCalled()
   })
 
-  it('lets the user search again after a directory error or empty result', async () => {
-    server.use(
-      http.post(`${API}/plaid/institutions/search`, async ({ request }) => {
-        const { query } = await request.json() as { query: string }
-        if (query === 'unknown') return HttpResponse.json({ data: [] })
-        if (query === 'error') return HttpResponse.json({ error: 'Plaid couldn’t search for institutions.' }, { status: 502 })
-        return HttpResponse.json({ data: [bank] })
-      }),
-    )
+  it.each(['error', 'load failure'] as const)('distinguishes Link %s from cancellation and can retry', async (result) => {
+    link.result = result
+    server.use(http.post(API + '/plaid/link/token', () =>
+      HttpResponse.json({ data: { link_token: 'link-1', notice: 'Only transactions requested.' } })))
     renderPage(<AccountsAddPage />)
-    searchFor('error')
-    expect(await screen.findByRole('alert')).toHaveTextContent('Plaid couldn’t search for institutions.')
-    const input = screen.getByLabelText('Institution name')
-    fireEvent.change(input, { target: { value: 'unknown' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
-    expect(await screen.findByRole('status')).toHaveTextContent('No matches.')
-    fireEvent.change(input, { target: { value: 'Platypus' } })
-    fireEvent.click(screen.getByRole('button', { name: 'Search' }))
-    expect(await screen.findByRole('button', { name: /platypus bank/i })).toBeVisible()
+    connect()
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t connect through Plaid')
+    expect(screen.getByText(result === 'error' ? 'Bank offline' : 'Plaid couldn’t load. Try again.')).toBeVisible()
+    expect(screen.getByText('Only transactions requested.')).toBeVisible()
+    expect(screen.queryByLabelText('Account name')).toBeNull()
+    expect(loadPendingLink()).toBeNull()
+    link.result = 'cancel'
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByLabelText('Account name')).toBeVisible()
+  })
+
+  it('allows investment-only retry after a token error', async () => {
+    const requests: unknown[] = []
+    server.use(http.post(API + '/plaid/link/token', async ({ request }) => {
+      requests.push(await request.json())
+      return HttpResponse.json({ error: 'Plaid error: INVALID_PRODUCT\nPlaid request ID: LastRequest' }, { status: 502 })
+    }))
+    renderPage(<AccountsAddPage />)
+    connect()
+    expect(await screen.findByText(/Plaid error: INVALID_PRODUCT/)).toHaveTextContent('Plaid request ID: LastRequest')
+    fireEvent.click(screen.getByRole('button', { name: 'Retry with investments only' }))
+    await screen.findByRole('alert')
+    expect(requests).toEqual([{ product: 'transactions' }, { product: 'investments' }])
+    expect(link.opened).toEqual([])
   })
 
   it('resumes the sync for the linked item instead of re-linking when sync fails', async () => {
@@ -81,7 +112,6 @@ describe('AccountsAddPage smoke', () => {
     let exchangeCalls = 0
     let syncAttempts = 0
     server.use(
-      http.post(`${API}/plaid/institutions/search`, () => HttpResponse.json({ data: [bank] })),
       http.post(`${API}/plaid/link/token`, () => {
         tokenCalls++
         return HttpResponse.json({ data: { link_token: 'link-sandbox-1' } })
@@ -98,9 +128,9 @@ describe('AccountsAddPage smoke', () => {
       }),
     )
     renderPage(<AccountsAddPage />)
-    searchFor('Platypus')
-    fireEvent.click(await screen.findByRole('button', { name: /platypus bank/i }))
-
+    connect()
+    expect(await screen.findByRole('button', { name: 'Retry import' })).toBeVisible()
+    expect(screen.queryByRole('button', { name: /investments only/ })).toBeNull()
     expect(await screen.findByText(/connected, but the import didn’t finish/i)).toBeTruthy()
     expect(screen.getByRole('link', { name: /go to accounts/i })).toBeTruthy()
 
@@ -152,9 +182,3 @@ describe('AccountsAddPage smoke', () => {
     expect((await screen.findByRole('alert')).textContent).toMatch(/as a number/i)
   })
 })
-
-function searchFor(name: string) {
-  fireEvent.click(screen.getByRole('button', { name: 'Connect an institution' }))
-  fireEvent.change(screen.getByLabelText('Institution name'), { target: { value: name } })
-  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
-}

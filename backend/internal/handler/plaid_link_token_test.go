@@ -2,7 +2,6 @@ package handler_test
 
 import (
 	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -37,7 +36,6 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		product   string
-		mixed     bool
 		responses []string
 		wantError string
 	}{
@@ -46,33 +44,15 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			product:   "investments",
 			responses: []string{success},
 		},
-		{
-			name:      "mixed institution requests holdings when supported",
-			product:   "transactions",
-			mixed:     true,
-			responses: []string{success},
-		},
-		{
-			name:      "mixed institution still rejected after dropping only Identity",
-			product:   "transactions",
-			mixed:     true,
-			responses: []string{invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
-			wantError: "Plaid rejected the connection request even without account holder names. Share this message with your Offbook administrator.\nPlaid error: INVALID_PRODUCT\nPlaid request ID: FinalRequest",
-		},
-		{
-			name:      "bank succeeds with Identity",
-			product:   "transactions",
-			responses: []string{success},
-		},
-		{
-			name:      "bank succeeds with Transactions only",
-			product:   "transactions",
-			responses: []string{invalid, success},
-		},
+		{name: "default with both consents and optional name", product: "transactions", responses: []string{success}},
+		{name: "without optional identity", product: "transactions", responses: []string{invalid, success}},
+		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, success}},
+		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
+		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
 		{
 			name:      "bank still rejected with Transactions only",
 			product:   "transactions",
-			responses: []string{invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
+			responses: []string{invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
 			wantError: "Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.\nPlaid error: INVALID_PRODUCT\nPlaid request ID: FinalRequest",
 		},
 		{
@@ -110,23 +90,6 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			var requests []map[string]any
 			upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
-				if r.URL.Path == "/institutions/get_by_id" {
-					var body map[string]any
-					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
-						t.Error(err)
-					}
-					if body["institution_id"] != "ins_fixture" || !reflect.DeepEqual(body["country_codes"], []any{"US"}) {
-						t.Errorf("unexpected institution lookup: %#v", body)
-					}
-					products := []string{tc.product}
-					if tc.mixed {
-						products = append(products, "investments")
-					}
-					_ = json.NewEncoder(w).Encode(map[string]any{"institution": map[string]any{
-						"institution_id": "ins_fixture", "products": products,
-					}})
-					return
-				}
 				if r.Method != http.MethodPost || r.URL.Path != "/link/token/create" {
 					t.Errorf("unexpected upstream request: %s %s", r.Method, r.URL.Path)
 				}
@@ -163,7 +126,7 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			svc := plaidsvc.NewService(client, box, repository.NewPlaidItemRepository(nil), nil, nil, nil, nil, nil, nil, nil, nil)
 			router := gin.New()
 			handler.NewPlaidHandler(svc, "sandbox").Register(router.Group("/api/v1"))
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/link/token", strings.NewReader(`{"institution_id":"ins_fixture"}`))
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/link/token", strings.NewReader(`{"product":"`+tc.product+`"}`))
 			res := httptest.NewRecorder()
 			router.ServeHTTP(res, req.WithContext(auth.WithUser(req.Context(), 1)))
 			upstream.Close()
@@ -171,6 +134,7 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			var got struct {
 				Data struct {
 					LinkToken string `json:"link_token"`
+					Notice    string `json:"notice"`
 				} `json:"data"`
 				Error string `json:"error"`
 				Code  string `json:"code"`
@@ -179,6 +143,9 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.wantError == "" {
+				if (len(requests) > 1) != (got.Data.Notice != "") {
+					t.Errorf("unexpected scope notice: %q", got.Data.Notice)
+				}
 				if res.Code != http.StatusOK || got.Data.LinkToken != token {
 					t.Errorf("status = %d, response = %s, want 200 with Link token", res.Code, res.Body)
 				}
@@ -202,9 +169,14 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				}
 				if tc.product == "transactions" {
 					want["transactions"] = map[string]any{"days_requested": float64(730)}
-				}
-				if tc.mixed {
-					want["required_if_supported_products"] = []any{"investments"}
+					switch i {
+					case 0, 1:
+						want["additional_consented_products"] = []any{"investments", "liabilities"}
+					case 2:
+						want["additional_consented_products"] = []any{"investments"}
+					case 3:
+						want["additional_consented_products"] = []any{"liabilities"}
+					}
 				}
 				if !reflect.DeepEqual(body, want) {
 					t.Errorf("attempt %d = %#v, want %#v", i+1, body, want)
@@ -214,71 +186,15 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 	}
 }
 
-func TestSearchInstitutions_CombinesSupportedInstitutionsByID(t *testing.T) {
-	const mixed = `{"institution_id":"ins_mixed","name":"Coinbase Crypto","products":["transactions","investments","identity"]}`
-	const card = `{"institution_id":"ins_card","name":"Coinbase One Card","products":["transactions"]}`
-	const namesakeBank = `{"institution_id":"ins_same_bank","name":"Example","products":["transactions"]}`
-	const namesakeBroker = `{"institution_id":"ins_same_broker","name":"Example","products":["investments"]}`
-	calls := make(chan string, 4)
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body struct {
-			Query     string   `json:"query"`
-			Products  []string `json:"products"`
-			Countries []string `json:"country_codes"`
-		}
-		if r.Method != http.MethodPost || r.URL.Path != "/institutions/search" ||
-			json.NewDecoder(r.Body).Decode(&body) != nil || body.Query != "Coinbase" ||
-			!reflect.DeepEqual(body.Countries, []string{"US"}) || len(body.Products) != 1 {
-			t.Error("unexpected Plaid institution search")
-			w.WriteHeader(http.StatusBadRequest)
-			return
-		}
-		calls <- body.Products[0]
-		w.Header().Set("Content-Type", "application/json")
-		switch body.Products[0] {
-		case "transactions":
-			_, _ = io.WriteString(w, `{"institutions":[`+mixed+`,`+card+`,`+namesakeBank+`]}`)
-		case "investments":
-			_, _ = io.WriteString(w, `{"institutions":[`+mixed+`,`+namesakeBroker+`]}`)
-		default:
-			t.Errorf("unexpected search product %s", body.Products[0])
-			w.WriteHeader(http.StatusBadRequest)
-		}
-	}))
-	t.Cleanup(upstream.Close)
-	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "fake", Secret: "fake", Env: upstream.URL})
-	if err != nil {
-		t.Fatal(err)
-	}
-	box, err := crypto.NewSecretBox(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc := plaidsvc.NewService(client, box, repository.NewPlaidItemRepository(nil), nil, nil, nil, nil, nil, nil, nil, nil)
+func TestCreateLinkToken_RejectsUnknownOrAmbiguousRequests(t *testing.T) {
 	api := gin.New()
-	handler.NewPlaidHandler(svc, "sandbox").Register(api.Group("/api/v1"))
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/institutions/search", strings.NewReader(`{"query":" Coinbase "}`))
-	res := httptest.NewRecorder()
-	api.ServeHTTP(res, req.WithContext(auth.WithUser(req.Context(), 1)))
-	if res.Code != http.StatusOK || len(calls) != 2 {
-		t.Fatalf("status=%d calls=%d body=%s", res.Code, len(calls), res.Body)
-	}
-	if first, second := <-calls, <-calls; first != "transactions" || second != "investments" {
-		t.Fatalf("searches = %s, %s", first, second)
-	}
-	var got struct {
-		Data []plaidsvc.Institution `json:"data"`
-	}
-	if err := json.Unmarshal(res.Body.Bytes(), &got); err != nil {
-		t.Fatal(err)
-	}
-	want := []plaidsvc.Institution{
-		{ID: "ins_mixed", Name: "Coinbase Crypto", Products: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions, plaidsvc.LinkInvestments}},
-		{ID: "ins_card", Name: "Coinbase One Card", Products: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions}},
-		{ID: "ins_same_bank", Name: "Example", Products: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions}},
-		{ID: "ins_same_broker", Name: "Example", Products: []plaidsvc.LinkProduct{plaidsvc.LinkInvestments}},
-	}
-	if !reflect.DeepEqual(got.Data, want) {
-		t.Fatalf("institutions = %#v, want %#v", got.Data, want)
+	handler.NewPlaidHandler(nil, "sandbox").Register(api.Group("/api/v1"))
+	for _, body := range []string{"{}", "{\"product\":\"statements\"}", "{\"product\":\"investments\",\"plaid_item_id\":\"old\"}"} {
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/link/token", strings.NewReader(body))
+		res := httptest.NewRecorder()
+		api.ServeHTTP(res, req.WithContext(auth.WithUser(req.Context(), 1)))
+		if res.Code != http.StatusBadRequest {
+			t.Errorf("%s: got %d", body, res.Code)
+		}
 	}
 }

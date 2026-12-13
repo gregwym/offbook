@@ -17,7 +17,7 @@ export type PlaidItem = {
   needs_relink_review?: boolean
   replaces_item_id?: string
   replacement_pending?: boolean
-  reauthorize_for?: PlaidInstitution["products"]
+  reauthorize_for?: Array<'transactions' | 'investments'>
   created_at: string
   updated_at: string
 }
@@ -43,6 +43,7 @@ export type PlaidSyncError = {
 export type LinkTokenResponse = {
   link_token: string
   expiration: string
+  notice?: string
 }
 
 // ExchangeResponse — POST /plaid/link/exchange. `item_id` is the Plaid
@@ -52,12 +53,6 @@ export type ExchangeResponse = {
   item_id: string
   institution?: string | null
   status: string
-}
-
-export type PlaidInstitution = {
-  id: string
-  name: string
-  products: Array<'transactions' | 'investments'>
 }
 
 type RelinkAccount = { id: number; name: string; mask?: string; currency: string; account_type: string }

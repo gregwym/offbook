@@ -25,13 +25,12 @@ import (
 // Client is the minimum Plaid surface this project depends on. New methods
 // land here as new milestones come online (accounts, transactions sync).
 type Client interface {
-	SearchInstitutions(ctx context.Context, query string) ([]Institution, error)
 	FetchInstitutionName(ctx context.Context, institutionID string) (string, error)
 
 	// CreateLinkToken returns a short-lived link_token for the frontend to
 	// hand to Plaid Link. userID is opaque to Plaid but Plaid requires *some*
 	// stable per-user identifier for fraud signal.
-	CreateLinkToken(ctx context.Context, userID int64, institutionID string) (LinkToken, error)
+	CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error)
 
 	// CreateUpdateLinkToken returns a link_token that launches Plaid Link in
 	// "update mode" against an existing Item's accessToken — used by the
@@ -292,16 +291,11 @@ const (
 	LinkInvestments  LinkProduct = "investments"
 )
 
-type Institution struct {
-	ID       string        `json:"id"`
-	Name     string        `json:"name"`
-	Products []LinkProduct `json:"products"`
-}
-
 // LinkToken is the result of /link/token/create.
 type LinkToken struct {
 	Token      string    // pass to Plaid Link
 	Expiration time.Time // ~4 hours from issue
+	Notice     string
 }
 
 // Item is the result of /item/public_token/exchange.
@@ -371,78 +365,23 @@ func resolveEnv(env string) plaid.Environment {
 	}
 }
 
-func (c *SDKClient) SearchInstitutions(ctx context.Context, query string) ([]Institution, error) {
-	institutions := make([]Institution, 0)
-	seen := make(map[string]bool)
-	// A Plaid search with both products only returns their intersection.
-	for _, product := range []plaid.Products{plaid.PRODUCTS_TRANSACTIONS, plaid.PRODUCTS_INVESTMENTS} {
-		req := plaid.NewInstitutionsSearchRequest(query, c.countryCode)
-		req.SetProducts([]plaid.Products{product})
-		res, _, err := c.api.PlaidApi.InstitutionsSearch(ctx).InstitutionsSearchRequest(*req).Execute()
-		if err != nil {
-			details, _ := plaid.ToPlaidError(err)
-			return nil, safePlaidDiagnostic("Plaid couldn’t search for institutions. Try again.", details)
-		}
-		for _, result := range res.GetInstitutions() {
-			id := result.GetInstitutionId()
-			products := institutionProducts(result.GetProducts())
-			if seen[id] || len(products) == 0 {
-				continue
-			}
-			seen[id] = true
-			institutions = append(institutions, Institution{ID: id, Name: result.GetName(), Products: products})
-		}
-	}
-	return institutions, nil
-}
-
-func institutionProducts(supported []plaid.Products) []LinkProduct {
-	var products []LinkProduct
-	for _, product := range []LinkProduct{LinkTransactions, LinkInvestments} {
-		if slices.Contains(supported, plaid.Products(product)) {
-			products = append(products, product)
-		}
-	}
-	return products
-}
-
-func (c *SDKClient) getInstitution(ctx context.Context, institutionID string) (plaid.Institution, error) {
+func (c *SDKClient) FetchInstitutionName(ctx context.Context, institutionID string) (string, error) {
 	req := plaid.NewInstitutionsGetByIdRequest(institutionID, c.countryCode)
 	result, _, err := c.api.PlaidApi.InstitutionsGetById(ctx).InstitutionsGetByIdRequest(*req).Execute()
-	return result.GetInstitution(), err
-}
-
-func (c *SDKClient) FetchInstitutionName(ctx context.Context, institutionID string) (string, error) {
-	institution, err := c.getInstitution(ctx, institutionID)
+	institution := result.GetInstitution()
 	return institution.GetName(), err
 }
 
-func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, institutionID string) (LinkToken, error) {
-	institution, err := c.getInstitution(ctx, institutionID)
-	if err != nil {
-		details, _ := plaid.ToPlaidError(err)
-		return LinkToken{}, safePlaidDiagnostic("Plaid couldn’t look up the selected institution. Try again.", details)
-	}
-	supported := institution.GetProducts()
-	hasTransactions := slices.Contains(supported, plaid.PRODUCTS_TRANSACTIONS)
-	hasInvestments := slices.Contains(supported, plaid.PRODUCTS_INVESTMENTS)
-
+func (c *SDKClient) CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error) {
 	req := plaid.NewLinkTokenCreateRequest(c.clientName, c.language, c.countryCode)
 	req.SetUser(*plaid.NewLinkTokenCreateRequestUser(fmt.Sprintf("user-%d", userID)))
-	switch {
-	case hasTransactions:
-		req.SetProducts([]plaid.Products{plaid.PRODUCTS_TRANSACTIONS})
+	req.SetProducts([]plaid.Products{plaid.Products(product)})
+	if product == LinkTransactions {
 		transactions := plaid.NewLinkTokenTransactions()
 		transactions.SetDaysRequested(plaidMaxTransactionHistoryDays)
 		req.SetTransactions(*transactions)
 		req.SetOptionalProducts([]plaid.Products{plaid.PRODUCTS_IDENTITY})
-		if hasInvestments {
-			req.SetRequiredIfSupportedProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
-		}
-	case hasInvestments:
-		req.SetProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
-	default:
-		return LinkToken{}, ErrUnsupportedInstitution
+		req.SetAdditionalConsentedProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS, plaid.PRODUCTS_LIABILITIES})
 	}
 	return c.createLinkToken(ctx, req)
 }
@@ -468,31 +407,35 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 	}
 
 	call := c.api.PlaidApi.LinkTokenCreate(ctx)
-	resp, _, err := call.LinkTokenCreateRequest(*req).Execute()
-	if err != nil {
+	var notice string
+	for {
+		resp, _, err := call.LinkTokenCreateRequest(*req).Execute()
+		if err == nil {
+			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: notice}, nil
+		}
 		details, _ := plaid.ToPlaidError(err)
-		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.OptionalProducts, plaid.PRODUCTS_IDENTITY) {
+		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.Products, plaid.PRODUCTS_TRANSACTIONS) {
 			return LinkToken{}, safeLinkTokenError(details)
 		}
-
-		req.OptionalProducts = nil
-		resp, _, err = call.LinkTokenCreateRequest(*req).Execute()
-		if err != nil {
-			details, _ = plaid.ToPlaidError(err)
-			if details.GetErrorCode() == invalidProductCode {
-				message := "Plaid rejected the connection request even without account holder names. Share this message with your Offbook administrator."
-				if len(req.RequiredIfSupportedProducts) == 0 {
-					message = "Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator."
-				}
-				return LinkToken{}, safePlaidDiagnostic(message, details)
-			}
-			return LinkToken{}, safeLinkTokenError(details)
+		// INVALID_PRODUCT does not reliably identify the unavailable add-on.
+		// Keep the required product and try each consent separately before giving up.
+		switch {
+		case len(req.OptionalProducts) > 0:
+			req.OptionalProducts = nil
+			notice = "Plaid could not request account holder names."
+		case len(req.AdditionalConsentedProducts) == 2:
+			req.SetAdditionalConsentedProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
+			notice = "This connection won’t request credit and loan details or holder names."
+		case slices.Contains(req.AdditionalConsentedProducts, plaid.PRODUCTS_INVESTMENTS):
+			req.SetAdditionalConsentedProducts([]plaid.Products{plaid.PRODUCTS_LIABILITIES})
+			notice = "This connection won’t request investments or holder names."
+		case len(req.AdditionalConsentedProducts) > 0:
+			req.AdditionalConsentedProducts = nil
+			notice = "Only bank and card transactions were requested."
+		default:
+			return LinkToken{}, safePlaidDiagnostic("Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.", details)
 		}
 	}
-	return LinkToken{
-		Token:      resp.GetLinkToken(),
-		Expiration: resp.GetExpiration(),
-	}, nil
 }
 
 const (

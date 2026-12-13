@@ -44,8 +44,6 @@ var (
 	// item_id that doesn't exist or doesn't belong to the session user.
 	// Handlers should 404.
 	ErrItemNotFound = errors.New("plaid item not found")
-
-	ErrUnsupportedInstitution = errors.New("plaid institution lacks transactions and investment holdings")
 )
 
 // reauthErrorCodes are Plaid `error_code` values that mean the stored
@@ -251,19 +249,12 @@ func (s *Service) Configured() bool {
 	return s != nil && s.client != nil && s.box != nil && s.itemRepo != nil
 }
 
-func (s *Service) SearchInstitutions(ctx context.Context, query string) ([]Institution, error) {
-	if !s.Configured() {
-		return nil, ErrNotConfigured
-	}
-	return s.client.SearchInstitutions(ctx, query)
-}
-
 // CreateLinkToken returns a one-shot token for the institution picker.
-func (s *Service) CreateLinkToken(ctx context.Context, userID int64, institutionID string) (LinkToken, error) {
+func (s *Service) CreateLinkToken(ctx context.Context, userID int64, product LinkProduct) (LinkToken, error) {
 	if !s.Configured() {
 		return LinkToken{}, ErrNotConfigured
 	}
-	return s.client.CreateLinkToken(ctx, userID, institutionID)
+	return s.client.CreateLinkToken(ctx, userID, product)
 }
 
 // CreateUpdateLinkToken returns a link_token that launches Plaid Link in
@@ -559,7 +550,7 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 	// Plaid can accept the renewed credentials before reflecting the new
 	// grants. With no product to run, account discovery clears the old login
 	// error so the scheduler can check for the grants on its next pass.
-	if item.LastSyncStatus == "reauth_required" && !out.syncsBankTransactions() && !investmentsGranted {
+	if item.LastSyncStatus == "reauth_required" && !out.syncsBankTransactions() && !out.syncsHoldings() {
 		if err := s.itemRepo.ClearReauthorization(ctx, item); err != nil {
 			return out, fmt.Errorf("plaid: clear renewed login status: %w", err)
 		}
@@ -728,6 +719,13 @@ func (a SyncAccountsResult) syncsBankTransactions() bool {
 	return a.hasBankAccounts && (a.productAccess.granted(LinkTransactions) || a.productAccess.unknown())
 }
 
+// Consent alone must not start a holdings pull for a bank-only selection.
+// Preserve legacy product-based refresh when consent metadata is absent.
+func (a SyncAccountsResult) syncsHoldings() bool {
+	return a.productAccess.granted(LinkInvestments) &&
+		(len(a.portfoliosNeedingHoldings) > 0 || a.productAccess.Consented == nil)
+}
+
 func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID string, accounts SyncAccountsResult, legacyHoldings bool, source string) (error, error, error) {
 	access := accounts.productAccess
 	var transactions SyncTransactionsResult
@@ -744,7 +742,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 		}
 		transactions, transactionsErr = s.syncTransactions(ctx, userID, plaidItemID, daysRequested, &diagnostic, accounts.reportedCash)
 	}
-	if access.granted(LinkInvestments) || legacyHoldings {
+	if accounts.syncsHoldings() || legacyHoldings {
 		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
 		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, len(accounts.investmentAccountIDs) > 0, transactionsErr == nil && transactions.Failed == 0)

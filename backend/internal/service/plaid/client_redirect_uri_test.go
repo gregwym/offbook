@@ -33,10 +33,6 @@ func TestCreateLinkToken_RedirectURI(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var captured map[string]any
 			mux := http.NewServeMux()
-			mux.HandleFunc("/institutions/get_by_id", func(w http.ResponseWriter, r *http.Request) {
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"institution":{"institution_id":"ins_test","products":["transactions"]}}`))
-			})
 			mux.HandleFunc("/link/token/create", func(w http.ResponseWriter, r *http.Request) {
 				body, err := io.ReadAll(r.Body)
 				if err != nil {
@@ -62,7 +58,7 @@ func TestCreateLinkToken_RedirectURI(t *testing.T) {
 			if tc.update {
 				_, err = client.CreateUpdateLinkToken(context.Background(), 7, "access-sandbox-x", nil)
 			} else {
-				_, err = client.CreateLinkToken(context.Background(), 7, "ins_test")
+				_, err = client.CreateLinkToken(context.Background(), 7, plaidsvc.LinkTransactions)
 			}
 			if err != nil {
 				t.Fatalf("create link token: %v", err)

@@ -113,28 +113,41 @@ export function PlaidOAuthReturnPage() {
 
   const onExit = useCallback((err: PlaidLinkError | null) => {
     if (handledRef.current) return
+    handledRef.current = true
     clearPendingLink()
     if (err?.error_code === 'INVALID_LINK_TOKEN') {
       setStep('expired')
       return
     }
+    if (mode === 'new') {
+      const state = err
+        ? { plaidError: err.display_message || 'Plaid couldn’t finish the connection. Try again.' }
+        : { plaidDismissed: true }
+      navigate('/accounts/add', { replace: true, state })
+      return
+    }
     setError(err ? err.display_message || err.error_message || null : null)
     setStep('exited')
-  }, [])
+  }, [mode, navigate])
 
-  const { open, ready } = usePlaidLink({
+  const { open, ready, error: loadError } = usePlaidLink({
     token: step === 'opening_link' ? (pending?.linkToken ?? null) : null,
-    receivedRedirectUri: window.location.href,
+    receivedRedirectUri: step === 'opening_link' ? window.location.href : undefined,
     onSuccess,
     onExit,
   })
 
   useEffect(() => {
-    if (step === 'opening_link' && ready && !openedRef.current) {
+    if (step !== 'opening_link' || openedRef.current) return
+    if (loadError) {
+      clearPendingLink()
+      return
+    }
+    if (ready) {
       openedRef.current = true
       open()
     }
-  }, [step, ready, open])
+  }, [step, ready, open, loadError])
 
   // Reload after a successful Link: pick the import back up.
   useEffect(() => {
@@ -144,7 +157,8 @@ export function PlaidOAuthReturnPage() {
     }
   }, [initialStep, pending, runSyncs])
 
-  const busy = step === 'opening_link' || step === 'exchanging' || step === 'syncing' || step === 'done'
+  const loadFailed = step === 'opening_link' && loadError
+  const busy = (step === 'opening_link' && !loadFailed) || step === 'exchanging' || step === 'syncing' || step === 'done'
 
   return (
     <div className="max-w-xl">
@@ -168,9 +182,9 @@ export function PlaidOAuthReturnPage() {
             ) : (
               <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
                 <div role="alert" className="font-medium">
-                  {problemTitle(step, itemId)}
+                  {loadFailed ? 'Plaid couldn’t load' : problemTitle(step, itemId)}
                 </div>
-                <p className="mt-1 whitespace-pre-wrap">{error ?? problemHint(step)}</p>
+                <p className="mt-1 whitespace-pre-wrap">{loadFailed ? 'Return and try again.' : error ?? problemHint(step)}</p>
                 <div className="mt-3 flex flex-wrap items-center gap-3">
                   {step === 'failed' && itemId ? (
                     <>
