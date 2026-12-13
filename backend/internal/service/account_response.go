@@ -60,12 +60,20 @@ type AccountResponse struct {
 	LastObservedBalance *decimal.Decimal `json:"last_observed_balance"`
 
 	// Unconfirmed is independent of missing prices. A missing report is not zero.
-	Unconfirmed     bool   `json:"balance_unconfirmed,omitempty"`
-	StatementStatus string `json:"statement_status,omitempty"`
-	NeedsAttention  bool   `json:"needs_attention"`
-	AttentionCount  int    `json:"attention_count"`
+	Unconfirmed     bool         `json:"balance_unconfirmed,omitempty"`
+	Card            *CardBalance `json:"card_balance,omitempty"`
+	StatementStatus string       `json:"statement_status,omitempty"`
+	NeedsAttention  bool         `json:"needs_attention"`
+	AttentionCount  int          `json:"attention_count"`
 	// Only a single difference in the account currency has an amount.
 	AttentionAmount *decimal.Decimal `json:"attention_amount"`
+}
+
+// Posted is nil until a balance is known. Pending is a signed ledger delta.
+type CardBalance struct {
+	StatementDay string           `json:"statement_day,omitempty"`
+	Posted       *decimal.Decimal `json:"posted"`
+	Pending      decimal.Decimal  `json:"pending"`
 }
 
 // UnpricedAsset identifies a holding whose price chain was stale or missing

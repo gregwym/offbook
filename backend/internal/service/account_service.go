@@ -382,6 +382,52 @@ func (s *AccountService) fillReconciliation(ctx context.Context, userID int64, r
 			r.AttentionAmount = &d
 		}
 	}
+	return s.fillCardBalances(ctx, userID, resps)
+}
+
+func (s *AccountService) fillCardBalances(ctx context.Context, userID int64, resps []*AccountResponse) error {
+	cards := map[int64]*AccountResponse{}
+	ids := []int64{}
+	for _, a := range resps {
+		if a.StatementStatus == "" {
+			continue
+		}
+		ids = append(ids, a.ID)
+		cards[a.ID] = a
+		a.Card = &CardBalance{}
+	}
+	if len(ids) == 0 || s.db == nil {
+		return nil
+	}
+	var sums []struct {
+		ID           int64
+		StatementDay string
+		Pending      decimal.Decimal
+		Known        bool
+	}
+	err := s.db.WithContext(ctx).Raw(`SELECT a.id,COALESCE(sum(t.amount) FILTER (WHERE t.pending),0) pending,
+   COALESCE((SELECT to_char(max(b.as_of) AT TIME ZONE 'UTC','YYYY-MM-DD')
+      FROM account_balance_observations b WHERE b.account_id=a.id AND b.user_id=a.user_id AND b.card_resolution IS NOT NULL),'') AS statement_day,
+   (COALESCE(bool_or(t.kind IN ('opening_balance','adjustment')),false) OR EXISTS (
+      SELECT FROM account_balance_observations b WHERE b.account_id=a.id AND b.asset_id=a.primary_quote_asset_id AND b.user_id=a.user_id)) AS known
+   FROM accounts a LEFT JOIN transactions t ON t.account_id=a.id AND t.user_id=a.user_id
+     AND t.asset_id=a.primary_quote_asset_id AND t.deleted_at IS NULL
+   WHERE a.user_id=? AND a.id IN ? GROUP BY a.id`, userID, ids).Scan(&sums).Error
+	if err != nil {
+		return err
+	}
+	for _, sum := range sums {
+		a := cards[sum.ID]
+		a.Card.StatementDay = sum.StatementDay
+		a.Card.Pending = sum.Pending
+		if sum.Known {
+			posted := a.Balance.Sub(sum.Pending)
+			a.Card.Posted = &posted
+		} else {
+			a.Unconfirmed = true
+			a.BalanceComplete = false
+		}
+	}
 	return nil
 }
 

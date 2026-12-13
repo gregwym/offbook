@@ -100,6 +100,7 @@ POST /api/v1/accounts
 POST /api/v1/accounts/:id/balance
 POST /api/v1/accounts/:id/imports/:job_id/undo
 POST /api/v1/accounts/:id/reconciliation/adjustment
+POST /api/v1/accounts/:id/reconciliation/statement
 POST /api/v1/accounts/:id/trades
 POST /api/v1/accounts/:id/transactions/import
 POST /api/v1/accounts/:id/transactions/import/extract

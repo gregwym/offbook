@@ -12,6 +12,7 @@ import (
 // source of truth. The first report may establish the opening. Later
 // adjustments require the owner's confirmation (ADR-0023).
 type AccountBalanceObservation struct {
+	CardResolution   *CardResolution `gorm:"type:jsonb;serializer:json" json:"-"`
 	ID               int64           `gorm:"primaryKey" json:"id"`
 	UserID           int64           `gorm:"not null" json:"user_id"`
 	AccountID        int64           `gorm:"not null" json:"account_id"`
@@ -23,6 +24,13 @@ type AccountBalanceObservation struct {
 	// undoing the import removes it with the adjustment it caused (#483).
 	ImportJobID *int64    `json:"import_job_id,omitempty"`
 	CreatedAt   time.Time `json:"created_at"`
+}
+
+type CardResolution struct {
+	Action          string          `json:"action"`
+	Excluded        []int64         `json:"excluded,omitempty"`
+	Ledger          decimal.Decimal `json:"ledger"`
+	PreviousOpening decimal.Decimal `json:"previous_opening"`
 }
 
 func (AccountBalanceObservation) TableName() string { return "account_balance_observations" }

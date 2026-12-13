@@ -24,3 +24,5 @@ Frequent pending activity may keep an account unconfirmed indefinitely. This is 
 See TestService_SyncItem_FirstBankReport for both reporting conventions, account discovery, partial history, a report that catches up one sync after posting, cursor continuity, an established zero opening and a replay.
 
 [ADR-0025, correcting an existing bank opening](0025-unified-mcp.md#correcting-an-existing-bank-opening) covers approved corrections to older entries. It leaves the first-report timing and implicit zero unchanged.
+
+[ADR-0030](0030-card-openings.md) replaces only the wait for history or pending settlements on a combined Plaid credit card import.

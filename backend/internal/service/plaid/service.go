@@ -988,6 +988,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// The balance was read before this drain. A posting or reversal can
 		// clear the last pending row after that read, leaving a stale first report.
 		pendingCleared := make(map[int64]bool)
+		fresh := make(map[int64][]string)
 		spIdx := 0
 
 		// withSavepoint wraps fn in a Postgres SAVEPOINT so a row-level
@@ -1071,12 +1072,84 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 
-		// Inserts. Two cases per `added`:
-		//   1. plaid_transaction_id matches a soft-deleted local row →
-		//      resurrect (clear deleted_at + overlay via MergePlaidUpdate
-		//      so user-edited notes/category survive the round-trip).
-		//   2. otherwise → single-row insert with ON CONFLICT DO NOTHING.
-		// Both paths run inside a savepoint so one bad row just DLQs.
+		// A correction can be the first successful delivery of a posted ID.
+		// Look for its local hold before counting any insertion as history.
+		bookNew := func(pt PlaidTransaction, ref accountRef) error {
+			// Adopt the hold to keep user edits and splits. A live row wins,
+			// otherwise revive the latest removed hold (#690, #696).
+			if pt.PendingTransactionID != "" && pt.PendingTransactionID != pt.PlaidTransactionID {
+				pendingCleared[ref.ID] = true
+				var pending model.Transaction
+				perr := tx.WithContext(ctx).Unscoped().
+					Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PendingTransactionID).
+					Order("deleted_at IS NOT NULL, id DESC").
+					First(&pending).Error
+				if perr == nil {
+					merged, err := MergePlaidUpdate(pending, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
+					if err != nil {
+						return err
+					}
+					var postedExists bool
+					err = tx.WithContext(ctx).Raw(`SELECT EXISTS (
+						SELECT 1 FROM transactions
+						WHERE user_id = ? AND plaid_transaction_id = ? AND deleted_at IS NULL
+					)`, userID, pt.PlaidTransactionID).Scan(&postedExists).Error
+					if err != nil {
+						return err
+					}
+					if postedExists {
+						return errors.New("posted Plaid transaction already exists")
+					}
+					id := pt.PlaidTransactionID
+					merged.PlaidTransactionID = &id
+					if pending.DeletedAt.Valid {
+						ReviveSoftDeleted(pending, &merged, time.Now())
+						res := tx.WithContext(ctx).Unscoped().Save(&merged)
+						if res.Error != nil {
+							return res.Error
+						}
+						if res.RowsAffected == 0 {
+							return repository.ErrNotFound
+						}
+						result.Resurrected++
+					} else {
+						if err := txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PendingTransactionID, merged); err != nil {
+							return err
+						}
+						result.Modified++
+					}
+					if pt.source != nil {
+						pt.source.replaces = pt.PendingTransactionID
+					}
+					pt.source.outcome("booked", "replaced_pending")
+					diagnostic.imported(pt, 1)
+					return nil
+				} else if !errors.Is(perr, gorm.ErrRecordNotFound) {
+					return perr
+				}
+			}
+			row, err := MapPlaidTransaction(pt, userID, ref.ID, ref.AssetID, s.catMapper, userRules)
+			if err != nil {
+				return err
+			}
+			n, err := txRepo.CreateBatch(ctx, []model.Transaction{row})
+			if err != nil {
+				return err
+			}
+			result.Inserted += n
+			if n > 0 && !row.Pending {
+				fresh[row.AccountID] = append(fresh[row.AccountID], pt.PlaidTransactionID)
+			}
+			if n == 0 {
+				pt.source.outcome("ignored", plaidsource.DuplicateAdded)
+			} else {
+				pt.source.outcome("booked", "")
+			}
+			diagnostic.imported(pt, n)
+			return nil
+		}
+
+		// Restore deleted rows with the same ID before processing new IDs.
 		if len(added) > 0 {
 			plaidIDs := make([]string, 0, len(added))
 			addedByPlaidID := make(map[string]PlaidTransaction, len(added))
@@ -1148,91 +1221,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						return err
 					}
 					pt.source.bind(ref.ID, pt.PlaidTransactionID)
-					// Posted replacement of a pending row under a new ID:
-					// adopt the existing row so the user's category, notes,
-					// review state and splits survive (the pending ID is
-					// then a benign no-op in `removed`).
-					//
-					// Plaid may also remove the pending ID in an earlier
-					// drain than the one that adds the posted row (#690).
-					// The pending row is then soft-deleted, so the lookup
-					// is Unscoped: a live row wins, else the newest
-					// soft-deleted one is adopted and brought back live
-					// (same policy as the resurrect-by-same-ID pass). A row
-					// the user deleted comes back unreviewed with a note
-					// (#696, ReviveSoftDeleted).
-					if pt.PendingTransactionID != "" && pt.PendingTransactionID != pt.PlaidTransactionID {
-						pendingCleared[ref.ID] = true
-						var pending model.Transaction
-						perr := tx.WithContext(ctx).Unscoped().
-							Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", userID, ref.ID, pt.PendingTransactionID).
-							Order("deleted_at IS NOT NULL, id DESC").
-							First(&pending).Error
-						if perr == nil {
-							merged, err := MergePlaidUpdate(pending, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
-							if err != nil {
-								return err
-							}
-							var postedExists bool
-							err = tx.WithContext(ctx).Raw(`SELECT EXISTS (
-								SELECT 1 FROM transactions
-								WHERE user_id = ? AND plaid_transaction_id = ? AND deleted_at IS NULL
-							)`, userID, pt.PlaidTransactionID).Scan(&postedExists).Error
-							if err != nil {
-								return err
-							}
-							if postedExists {
-								return errors.New("posted Plaid transaction already exists")
-							}
-							id := pt.PlaidTransactionID
-							merged.PlaidTransactionID = &id
-							if pending.DeletedAt.Valid {
-								ReviveSoftDeleted(pending, &merged, time.Now())
-								res := tx.WithContext(ctx).Unscoped().Save(&merged)
-								if res.Error != nil {
-									return res.Error
-								}
-								if res.RowsAffected == 0 {
-									return repository.ErrNotFound
-								}
-								result.Resurrected++
-								if pt.source != nil {
-									pt.source.replaces = pt.PendingTransactionID
-								}
-								pt.source.outcome("booked", "replaced_pending")
-								diagnostic.imported(pt, 1)
-								return nil
-							}
-							if err := txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PendingTransactionID, merged); err != nil {
-								return err
-							}
-							result.Modified++
-							if pt.source != nil {
-								pt.source.replaces = pt.PendingTransactionID
-							}
-							pt.source.outcome("booked", "replaced_pending")
-							diagnostic.imported(pt, 1)
-							return nil
-						} else if !errors.Is(perr, gorm.ErrRecordNotFound) {
-							return perr
-						}
-					}
-					row, err := MapPlaidTransaction(pt, userID, ref.ID, ref.AssetID, s.catMapper, userRules)
-					if err != nil {
-						return err
-					}
-					n, err := txRepo.CreateBatch(ctx, []model.Transaction{row})
-					if err != nil {
-						return err
-					}
-					result.Inserted += n
-					if n == 0 {
-						pt.source.outcome("ignored", plaidsource.DuplicateAdded)
-					} else {
-						pt.source.outcome("booked", "")
-					}
-					diagnostic.imported(pt, n)
-					return nil
+					return bookNew(pt, ref)
 				})
 				if perRowErr != nil {
 					if err := recordDLQ(pt, classifyRowError(perRowErr), perRowErr); err != nil {
@@ -1246,7 +1235,6 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// fields survive. Wrap each in a savepoint so a single bad
 		// `modified` doesn't poison the rest of the batch.
 		for _, pt := range modified {
-			var insertedAsNew, descriptionOnly bool
 			perRowErr := withSavepoint(func() error {
 				ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, pt.PlaidAccountID, accountIDCache)
 				if err != nil {
@@ -1261,20 +1249,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				}
 				err = query.First(&existing).Error
 				if errors.Is(err, gorm.ErrRecordNotFound) {
-					// Plaid sent a `modified` for something we never
-					// recorded. Treat as a fresh insert so we don't lose it.
-					row, mapErr := MapPlaidTransaction(pt, userID, ref.ID, ref.AssetID, s.catMapper, userRules)
-					if mapErr != nil {
-						return mapErr
-					}
-					n, batchErr := txRepo.CreateBatch(ctx, []model.Transaction{row})
-					if batchErr != nil {
-						return batchErr
-					}
-					diagnostic.imported(pt, n)
-					insertedAsNew = true
-					pt.source.outcome("booked", "")
-					return nil
+					return bookNew(pt, ref)
 				}
 				if err != nil {
 					return err
@@ -1284,7 +1259,6 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					return nil
 				}
 				if pt.source.alreadyBooked(existing) {
-					descriptionOnly = true
 					pt.source.outcome("ignored", plaidsource.DuplicateAdded)
 					return nil
 				}
@@ -1295,23 +1269,18 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				if existing.Pending && !merged.Pending {
 					pendingCleared[ref.ID] = true
 				}
+				if err := txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PlaidTransactionID, merged); err != nil {
+					return err
+				}
 				pt.source.outcome("booked", "modified")
-				return txRepo.UpdateByPlaidTransactionID(ctx, userID, pt.PlaidTransactionID, merged)
+				result.Modified++
+				diagnostic.imported(pt, 1)
+				return nil
 			})
 			if perRowErr != nil {
 				if err := recordDLQ(pt, classifyRowError(perRowErr), perRowErr); err != nil {
 					return err
 				}
-				continue
-			}
-			if descriptionOnly {
-				continue
-			}
-			if insertedAsNew {
-				result.Inserted++
-			} else {
-				result.Modified++
-				diagnostic.imported(pt, 1)
 			}
 		}
 
@@ -1377,6 +1346,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			var report *decimal.Decimal
 			if qty, ok := reportedCash[*acct.PlaidAccountID]; ok {
 				report = &qty
+			}
+			if acct.AccountType == "credit_card" {
+				if err := reconcileCard(ctx, tx, acct, report, fresh[acct.ID], historyStatus == "NOT_READY"); err != nil {
+					return err
+				}
+				continue
 			}
 			// Older responses without an update status keep their existing behavior.
 			deferOpening := (historyStatus != "" && !historyComplete) || pendingCleared[acct.ID]
