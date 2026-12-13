@@ -105,11 +105,12 @@ type SyncAccountsResult struct {
 // the cursor still advances and other rows still commit (see #80 +
 // docs/ADR/0011).
 type SyncTransactionsResult struct {
-	Inserted    int64 `json:"inserted"`
-	Resurrected int   `json:"resurrected"`
-	Modified    int   `json:"modified"`
-	Removed     int   `json:"removed"`
-	Failed      int   `json:"failed"`
+	Inserted       int64 `json:"inserted"`
+	Resurrected    int   `json:"resurrected"`
+	Modified       int   `json:"modified"`
+	Removed        int   `json:"removed"`
+	Failed         int   `json:"failed"`
+	historyPending bool
 }
 
 // Service orchestrates the Plaid Link flow: issue link tokens, exchange
@@ -746,7 +747,7 @@ func (s *Service) syncItemData(ctx context.Context, userID int64, plaidItemID st
 	if accounts.syncsHoldings() || legacyHoldings {
 		diagnostic.holdingsAttempted = true
 		// Keep the bank failure or partial-sync status while saving positions.
-		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, len(accounts.investmentAccountIDs) > 0, transactionsErr == nil && transactions.Failed == 0)
+		holdings, holdingsErr = s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, len(accounts.investmentAccountIDs) > 0, transactionsErr == nil && transactions.Failed == 0 && !transactions.historyPending)
 	}
 	diagnostic.write(source, s.creditTransactionsPresent(ctx, userID, diagnostic.creditAccountIDs),
 		s.unresolvedSyncErrors(ctx, userID, accounts), transactionsErr, holdingsErr)
@@ -948,10 +949,14 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		entries := make([]historyEntry, 0, len(added)+len(modified))
 		for _, rows := range [][]PlaidTransaction{added, modified} {
 			for _, row := range rows {
-				entries = append(entries, historyEntry{row.PlaidAccountID, row.PlaidTransactionID, row.PendingTransactionID, row.Date, row.Name, row.Amount.Neg()})
+				var amount decimal.Decimal
+				if row.Amount != nil {
+					amount = row.Amount.Neg()
+				}
+				entries = append(entries, historyEntry{row.PlaidAccountID, row.PlaidTransactionID, row.PendingTransactionID, row.Date, row.Name, amount})
 			}
 		}
-		reviewPending, err = state.check(tx, entries, historyComplete, false)
+		overlap, err := state.check(tx, entries, historyComplete, false)
 		if errors.Is(err, errRelinkLoading) {
 			reviewWait = err
 			return persistSourceCaptures(ctx, tx, item, sources)
@@ -959,8 +964,16 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err != nil {
 			return err
 		}
-		if reviewPending {
-			return persistSourceCaptures(ctx, tx, item, sources)
+		if overlap {
+			result.historyPending = true
+			if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
+				return err
+			}
+			result.Inserted, err = s.recoverLiveHistory(ctx, tx, currentItem, sources, userRules)
+			if err != nil {
+				return err
+			}
+			return pendingHistory(tx, currentItem)
 		}
 		for _, source := range sources {
 			if source.row.Event == "removed" && source.row.ProviderID == "" {

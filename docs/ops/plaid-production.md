@@ -12,6 +12,10 @@ For ordinary new connections, Offbook requests Transactions (730 days), keeps Id
 
 On INVALID_PRODUCT from Plaid, ordinary new connections retry without Identity, then with each extra consent separately (Investments first), then Transactions alone. The page reports reduced scope. Reauthorization and investment-only requests never use this fallback. Check [billing](https://plaid.com/docs/account/billing/) for your plan. Transactions can incur subscription fees on linking. For portfolios with permission, the initial sync can start separate holdings and investment transaction charges. Consent alone on a bank or card does not trigger investment sync. Items with Investments already added retain their holdings checks, including when a portfolio is no longer present locally. Explicitly missing consent still prevents the request.
 
+## Matching a replacement connection
+
+In Settings → Linked Institutions, review the accounts that Offbook could not identify. The next sync checks the transactions automatically. When old and new IDs overlap, Offbook can import verified earlier bank activity and check the first covered day against existing bank IDs. It holds uncertain entries and unverified portfolio snapshots for another sync. Existing openings and saved decisions stay in place. See [ADR-0029](../ADR/0029-automatic-relink-history.md) and `TestPlaidRelinkPreservesTheLedger`.
+
 ## OAuth redirect URI strategy for Tailscale-private hosts
 
 Plaid's OAuth-based institutions (most large US banks in **production** —

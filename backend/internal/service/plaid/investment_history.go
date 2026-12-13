@@ -151,7 +151,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 			}
 			entries = append(entries, historyEntry{row.PlaidAccountID, id, "", row.Date, row.Name, row.Amount.Neg()})
 		}
-		reviewPending, err = state.check(tx, entries, true, true)
+		overlap, err := state.check(tx, entries, true, true)
 		if errors.Is(err, errRelinkLoading) {
 			reviewWait = err
 			return persistSourceCaptures(ctx, tx, item, sources)
@@ -159,8 +159,11 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err != nil {
 			return err
 		}
-		if reviewPending {
-			return persistSourceCaptures(ctx, tx, item, sources)
+		if overlap {
+			if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
+				return err
+			}
+			return pendingHistory(tx, activeItem)
 		}
 		if holdings.deferred != nil {
 			holdings, holdingsErr = holdings.deferred.apply(ctx, tx, activeItem, state)

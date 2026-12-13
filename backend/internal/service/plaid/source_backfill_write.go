@@ -77,21 +77,24 @@ func archivePlanDigest(binding bankBackfillAccount, plan archivedBankPlan) (stri
 // foreign-key checks also serialize new rows, then lock existing inputs before
 // reading the protection date (which includes soft-deleted transactions).
 func lockRetiredBankBinding(tx *gorm.DB, item *model.PlaidItem, accountID int64) (*bankBackfillAccount, error) {
-	account := tx.Exec("SELECT id FROM accounts WHERE user_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE", item.UserID, accountID)
-	if account.Error != nil || account.RowsAffected != 1 {
-		return nil, account.Error
-	}
-	binding, err := retiredBankBinding(tx, item, accountID, true)
-	if err != nil || binding == nil {
+	if err := lockBankHistory(tx, item, accountID); err != nil {
 		return nil, err
+	}
+	return retiredBankBinding(tx, item, accountID, true)
+}
+
+func lockBankHistory(tx *gorm.DB, item *model.PlaidItem, accountID int64) error {
+	account := tx.Exec("SELECT id FROM accounts WHERE user_id = ? AND id = ? AND deleted_at IS NULL FOR UPDATE", item.UserID, accountID)
+	if account.Error != nil {
+		return account.Error
 	}
 	if err := tx.Exec("SELECT id FROM transactions WHERE user_id = ? AND account_id = ? ORDER BY id FOR UPDATE", item.UserID, accountID).Error; err != nil {
-		return nil, err
+		return err
 	}
 	if err := tx.Exec("SELECT id FROM account_balance_observations WHERE user_id = ? AND account_id = ? ORDER BY id FOR SHARE", item.UserID, accountID).Error; err != nil {
-		return nil, err
+		return err
 	}
-	return binding, nil
+	return nil
 }
 
 func (s *Service) RecoverArchivedBankHistory(ctx context.Context, userID int64, itemID string, selections []ArchivedBankSelection) (ArchivedBankRecovery, error) {
@@ -131,7 +134,7 @@ func (s *Service) RecoverArchivedBankHistory(ctx context.Context, userID int64, 
 			if binding == nil || binding.ReplacementID != selection.ReplacementID {
 				return ErrArchiveHistoryChanged
 			}
-			plan, _, err := planArchivedBankHistory(ctx, tx, item, *binding, selection.From, selection.To, false)
+			plan, _, err := planArchivedBankHistory(ctx, tx, item, *binding, bankSourceScope{from: selection.From, to: selection.To})
 			if err != nil {
 				return err
 			}

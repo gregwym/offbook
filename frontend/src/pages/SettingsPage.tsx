@@ -1081,7 +1081,7 @@ function LinkedInstitutionsSection() {
                     )}
                     {it.replacement_pending && (
                       <p className="mt-0.5 text-xs text-gray-500">
-                        {it.replaces_item_id ? 'Reauthorize the original connection before undoing the replacement.' : 'Offbook could not identify an original connection for all of these accounts.'}
+                        {it.replaces_item_id ? 'Offbook checks for missing history on each sync and holds uncertain entries. To undo the replacement, reauthorize the original connection first.' : 'Offbook could not identify an original connection for all of these accounts.'}
                       </p>
                     )}
                   </div>

@@ -63,7 +63,7 @@ func (s *SourceService) PreviewArchivedBankHistory(ctx context.Context, userID, 
 			return nil
 		}
 		out.ReplacementID = binding.ReplacementID
-		plan, reason, err := planArchivedBankHistory(ctx, tx, item, *binding, from, to, false)
+		plan, reason, err := planArchivedBankHistory(ctx, tx, item, *binding, bankSourceScope{from: from, to: to})
 		if err != nil {
 			return err
 		}
@@ -158,7 +158,7 @@ func (plan archivedBankPlan) previewEntries(currency string) []SourcePreviewEntr
 }
 
 func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, account bankBackfillAccount,
-	from, to string, readyOnly bool,
+	scope bankSourceScope,
 ) (archivedBankPlan, string, error) {
 	var plan archivedBankPlan
 	obs, err := repository.NewBalanceObservationRepository(tx).ListByAccountAsset(ctx, item.UserID, account.AccountID, account.AssetID)
@@ -174,10 +174,19 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		return plan, "balance_anchor_unverified", nil
 	}
 	var first string
-	err = tx.Model(&model.Transaction{}).Unscoped().
+	covered := tx.Model(&model.Transaction{}).Unscoped().
 		Where("user_id = ? AND account_id = ? AND NOT pending AND kind NOT IN ?", item.UserID, account.AccountID,
-			[]string{model.KindOpeningBalance, model.KindAdjustment}).
-		Select("COALESCE(MIN(transaction_date)::text, '')").Scan(&first).Error
+			[]string{model.KindOpeningBalance, model.KindAdjustment})
+	// Earlier batches from this same replacement must not move the
+	// protection date backward and strand later arrivals in the gap.
+	if scope.automatic() {
+		covered = covered.Where(`NOT EXISTS (SELECT FROM plaid_source_rows s
+   WHERE s.user_id = transactions.user_id AND s.account_id = transactions.account_id
+    AND s.plaid_item_id = ? AND s.provider_account_id = ? AND s.product = 'bank'
+    AND s.transaction_id = transactions.id AND s.outcome = 'booked' AND s.reason = 'archived_history')`,
+			account.ReplacementID, account.ExternalID)
+	}
+	err = covered.Select("COALESCE(MIN(transaction_date)::text, '')").Scan(&first).Error
 	if err != nil {
 		return plan, "", err
 	}
@@ -201,8 +210,15 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 		return plan, "balance_anchor_unverified", nil
 	}
 
-	plan, reason, err := bankSourceCandidates(ctx, tx, item, account, bankSourceScope{from: from, to: to, before: before, readyOnly: readyOnly})
-	if err != nil || plan.sources == 0 {
+	scope.before = before
+	if scope.automatic() && first == before {
+		scope.includeFirst, err = firstDayCovered(tx, item.UserID, account, scope)
+		if err != nil {
+			return plan, "", err
+		}
+	}
+	plan, reason, err := bankSourceCandidates(ctx, tx, item, account, scope)
+	if err != nil || plan.sources == 0 || scope.automatic() {
 		return plan, reason, err
 	}
 	var ledger []model.Transaction
@@ -219,13 +235,44 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 }
 
 type bankSourceScope struct {
-	from, to, before string
-	readyOnly        bool
-	sourceID         int64
+	from, to, before        string
+	readyOnly, includeFirst bool
+	live                    map[bankProviderKey]string
+	sourceID                int64
 }
 
-// Resolve revisions before selecting a row. Only an explicit source ID may
-// bypass the archive cutoff and the requirement for an unresolved draft.
+func (s bankSourceScope) automatic() bool { return s.readyOnly || s.live != nil }
+
+// Require positive evidence for every existing first-day movement. Matching
+// dates and amounts alone cannot establish identity after an ID change.
+func firstDayCovered(tx *gorm.DB, userID int64, account bankBackfillAccount, scope bankSourceScope) (bool, error) {
+	var rows []struct{ ProviderID, PayloadDigest string }
+	err := tx.Raw(`SELECT s.provider_id,s.payload_digest FROM transactions t
+		LEFT JOIN plaid_source_rows s ON s.user_id = t.user_id AND s.product = 'bank'
+			AND s.plaid_item_id = @item AND s.provider_account_id = @external AND s.account_id = t.account_id
+			AND s.transaction_id = t.id AND s.provider_id = t.plaid_transaction_id AND s.booked_date = @day
+			AND s.event = 'added' AND s.reason <> 'cursor_already_advanced'
+			AND t.deleted_at IS NULL AND NOT t.pending AND t.source = 'plaid'
+			AND NOT EXISTS (SELECT FROM plaid_source_rows other WHERE other.user_id = s.user_id
+				AND other.plaid_item_id = s.plaid_item_id AND other.product = 'bank' AND other.provider_id = s.provider_id
+				AND other.id <> s.id AND other.reason <> 'cursor_already_advanced')
+		WHERE t.user_id = @user AND t.account_id = @account AND t.transaction_date = @day
+			AND t.kind NOT IN ('opening_balance', 'adjustment')`, map[string]any{"user": userID, "account": account.AccountID,
+		"item": account.ReplacementID, "external": account.ExternalID, "day": scope.before}).Scan(&rows).Error
+	if err != nil {
+		return false, err
+	}
+	for _, row := range rows {
+		if row.ProviderID == "" || (scope.live != nil && scope.live[bankProviderKey{account.ExternalID, row.ProviderID}] != row.PayloadDigest) {
+			return false, nil
+		}
+	}
+	return len(rows) > 0, nil
+}
+
+// A completed live fetch can cover a sibling account in full while
+// another account holds the cursor. Such a sibling has no draft.
+// Only the automatic path may include a proven first day in a range.
 func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, account bankBackfillAccount, scope bankSourceScope) (archivedBankPlan, string, error) {
 	var plan archivedBankPlan
 	// Older captures may have lost their correction label on a retry.
@@ -266,7 +313,9 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		FROM revisions r
 		LEFT JOIN plaid_transaction_links draft ON draft.user_id = r.user_id AND draft.account_link_id = @link
 			AND draft.external_id = r.provider_id
-		WHERE ((@selected = 0 AND draft.id IS NOT NULL AND r.booked_date < @before) OR (@selected > 0 AND r.id = @selected))
+		WHERE ((@selected = 0 AND (draft.id IS NOT NULL OR @live)
+			AND (r.booked_date < @before OR (@include_first AND r.booked_date = @before)))
+			OR (@selected > 0 AND r.id = @selected))
 			AND r.revision = 1 AND r.account_id = @account
 			AND r.outcome = 'pending_review'
 			AND (r.reason = @ready OR (NOT @ready_only AND r.reason = 'account_or_history_review'))
@@ -274,7 +323,8 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		ORDER BY r.booked_date, r.provider_id
 	`, map[string]any{"user": item.UserID, "original": item.ID, "active_account": account.ActiveAccountID, "account": account.AccountID,
 		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": scope.before,
-		"from": scope.from, "to": scope.to, "ready": archivedHistoryReady, "ready_only": scope.readyOnly, "selected": scope.sourceID}).Scan(&rows).Error
+		"from": scope.from, "to": scope.to, "ready": archivedHistoryReady, "ready_only": scope.readyOnly,
+		"live": scope.live != nil, "include_first": scope.includeFirst, "selected": scope.sourceID}).Scan(&rows).Error
 	if err != nil {
 		return plan, "", err
 	}
@@ -284,6 +334,9 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 	var blocked RecoveryRejection
 	for _, row := range rows {
 		// Exclude resolved rows before counting ambiguous revisions in a range.
+		if scope.live != nil && scope.live[bankProviderKey{row.ProviderAccountID, row.ProviderID}] != row.PayloadDigest {
+			continue
+		}
 		if row.Blocked != "" {
 			blocked = RecoveryRejection(row.Blocked)
 			continue
@@ -320,6 +373,18 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		if err != nil {
 			blocked = "The original cannot be mapped to a ledger entry."
 			continue
+		}
+		if scope.automatic() {
+			if input.PendingTransactionID != "" || input.Amount.IsZero() {
+				continue
+			}
+			conflict, err := bankConflict(tx, item.UserID, account, row.Row, input)
+			if err != nil {
+				return plan, "", err
+			}
+			if conflict != "" {
+				continue
+			}
 		}
 		mapped.Kind = model.KindFlow
 		plan.inputs[row.ID] = input

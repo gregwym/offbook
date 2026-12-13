@@ -58,18 +58,11 @@ export type ExchangeResponse = {
 
 type RelinkAccount = { id: number; name: string; mask?: string; currency: string; account_type: string }
 
-export type PlaidRelinkReview =
-  | {
-      kind: 'account'
-      account: RelinkAccount
-      accounts?: Array<{ id: number; name: string; last_four?: string }>
-    }
-  | {
-      kind: 'transaction'
-      account: RelinkAccount
-      transaction: { id: number; date: string; description: string; amount: string }
-      transactions?: Array<{ id: number; transaction_date: string; description?: string; amount: string; notes?: string }>
-    }
+export type PlaidRelinkReview = {
+  kind: 'account'
+  account: RelinkAccount
+  accounts?: Array<{ id: number; name: string; last_four?: string }>
+}
 
 export type PlaidRelinkSelection = {
   kind: PlaidRelinkReview['kind']

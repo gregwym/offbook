@@ -24,10 +24,9 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
     setLoading(true)
     setError('')
     try {
-      const reviewID = review.kind === 'account' ? review.account.id : review.transaction.id
       await confirmRelink(itemID, {
         kind: review.kind,
-        review_id: reviewID,
+        review_id: review.account.id,
         ...(selection === 'new' ? { new: true } : { match_id: Number(selection) }),
       })
       setSelection('')
@@ -63,13 +62,8 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
             <p className="text-sm text-gray-700">
               {review.account.name}{review.account.mask ? ` ····${review.account.mask}` : ''}
             </p>
-            {review.kind === 'transaction' && (
-              <p className="text-sm text-gray-700">
-                {review.transaction.date.slice(0, 10)} · {review.transaction.description} · {review.transaction.amount} {review.account.currency}
-              </p>
-            )}
             <label className="block text-sm font-medium text-gray-800">
-              {review.kind === 'account' ? 'Which existing account matches?' : 'Which existing transaction matches?'}
+              Which existing account matches?
               <select
                 value={selection}
                 onChange={(event) => setSelection(event.target.value)}
@@ -77,16 +71,10 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
                 className="mt-1 block min-h-[44px] w-full rounded-md border border-gray-300 px-2"
               >
                 <option value="">Choose a match</option>
-                <option value="new">{review.kind === 'account' ? 'This is a separate account' : 'This is a separate transaction'}</option>
-                {review.kind === 'account'
-                  ? review.accounts?.map((row) => (
-                    <option key={row.id} value={row.id}>{row.name}{row.last_four ? ` ····${row.last_four}` : ''}</option>
-                  ))
-                  : review.transactions?.map((row) => (
-                    <option key={row.id} value={row.id}>
-                      {row.transaction_date.slice(0, 10)} · {row.description} · {row.amount}{row.notes ? ` · ${row.notes}` : ''}
-                    </option>
-                  ))}
+                <option value="new">This is a separate account</option>
+                {review.accounts?.map((row) => (
+                  <option key={row.id} value={row.id}>{row.name}{row.last_four ? ` ····${row.last_four}` : ''}</option>
+                ))}
               </select>
             </label>
           </>

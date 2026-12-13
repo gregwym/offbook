@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
 type transactionLink struct {
@@ -79,7 +80,7 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 		byAccount[entry.account] = append(byAccount[entry.account], entry)
 	}
 	var verified []int64
-	var incomplete, needsReview bool
+	var incomplete, overlap bool
 	for externalID, account := range h.accounts {
 		if account.Retired || account.RelinkedAt == nil || account.AccountID == nil {
 			continue
@@ -131,7 +132,7 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 			}
 			id := h.canonical(externalID, entry.id)
 			if other, taken := canonicalInput[id]; taken && other != entry.id {
-				return false, errors.New("two Plaid records claim the same ledger entry; review the matches in Linked Institutions")
+				return false, errors.New("two Plaid records claim the same ledger entry; history remains pending")
 			}
 			canonicalInput[id] = entry.id
 			for _, candidate := range []string{id, h.canonical(externalID, entry.relatedID)} {
@@ -158,7 +159,7 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 			if _, err := time.Parse(time.DateOnly, entry.date); err != nil {
 				continue // the existing importer handles invalid dates
 			}
-			needsReview = true
+			overlap = true
 			draft := transactionLink{
 				UserID: account.UserID, AccountLinkID: account.ID, ExternalID: entry.id,
 				Date: entry.date, Description: entry.description, Amount: entry.amount,
@@ -172,7 +173,7 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 		}
 	}
 	switch {
-	case needsReview:
+	case overlap:
 		return true, nil
 	case incomplete:
 		return false, errRelinkLoading
@@ -181,6 +182,12 @@ func (h itemHistory) check(tx *gorm.DB, entries []historyEntry, complete, portfo
 	default:
 		return false, nil
 	}
+}
+
+// Keep the shared cursor until the provider can identify the overlap.
+func pendingHistory(tx *gorm.DB, item *model.PlaidItem) error {
+	message := "Some history overlaps existing entries. Offbook will check again on the next sync."
+	return repository.NewPlaidItemRepository(tx).UpdateSyncStatus(tx.Statement.Context, item.UserID, item.ID, "ok_with_errors", &message)
 }
 
 var errRelinkLoading = errors.New("transaction history is still loading from Plaid; sync again in Linked Institutions")

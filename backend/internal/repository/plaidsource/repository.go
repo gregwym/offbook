@@ -102,6 +102,11 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 				updates["replay_seen_at"] = row.ReplaySeenAt
 			}
 		}
+		// A held cursor repeats the exact original. Keep its booking or
+		// withdrawal intact without marking a different payload as applied.
+		if row.Product == "bank" && row.Outcome == "pending_review" {
+			db = db.Where("reason NOT IN ?", []string{"archived_history", "archived_history_undone"})
+		}
 		return db.Model(&Row{}).
 			Where("user_id = ? AND plaid_item_id = ? AND product = ? AND provider_account_id = ? AND provider_id = ? AND payload_digest = ? AND last_seen_at <= ?",
 				row.UserID, row.PlaidItemID, row.Product, row.ProviderAccountID, row.ProviderID, row.PayloadDigest, row.LastSeenAt).
