@@ -39,16 +39,14 @@ type OriginalRefill struct {
 
 type refillBinding struct {
 	ItemID, AccountID, AssetID, LinkID int64
-	ExternalID, Currency               string
+	ExternalID, Currency, AccountType  string
 }
 
 func refillAccount(tx *gorm.DB, userID, accountID int64, lock bool) (refillBinding, error) {
-	q := tx.Table("accounts a").Select("a.id AS account_id, a.primary_quote_asset_id AS asset_id, i.id AS item_id, l.id AS link_id, l.external_id, l.currency").
+	q := tx.Table("accounts a").Select("a.id AS account_id, a.primary_quote_asset_id AS asset_id, i.id AS item_id, a.plaid_account_id AS external_id, quote.symbol AS currency, a.account_type").
 		Joins("JOIN plaid_items i ON i.user_id = a.user_id AND i.plaid_item_id = a.plaid_item_id AND i.deleted_at IS NULL AND i.status = 'active'").
-		Joins("JOIN plaid_account_links l ON l.plaid_item_id = i.id AND l.user_id = a.user_id AND l.account_id = a.id AND NOT l.retired").
-		Joins("JOIN assets quote ON quote.id = a.primary_quote_asset_id AND quote.symbol = l.currency").
-		Where("a.user_id = ? AND a.id = ? AND a.deleted_at IS NULL AND a.is_active AND a.account_type IN ('checking','savings','credit_card')", userID, accountID).
-		Where("l.external_id = a.plaid_account_id AND l.account_type = a.account_type AND (l.relinked_at IS NULL OR l.history_verified)")
+		Joins("JOIN assets quote ON quote.id = a.primary_quote_asset_id").
+		Where("a.user_id = ? AND a.id = ? AND a.deleted_at IS NULL AND a.is_active AND a.account_type IN ('checking','savings','credit_card')", userID, accountID)
 	if lock {
 		q = q.Clauses(clause.Locking{Strength: "SHARE"})
 	}
@@ -59,7 +57,28 @@ func refillAccount(tx *gorm.DB, userID, accountID int64, lock bool) (refillBindi
 	if len(rows) != 1 || rows[0].ExternalID == "" {
 		return refillBinding{}, ErrDebugSourceUnavailable
 	}
-	return rows[0], nil
+	// Direct connections need no relink record. An existing decision for
+	// this provider ID or a competing active binding must still be honored.
+	b := rows[0]
+	links := tx.Where("user_id = ? AND plaid_item_id = ?", userID, b.ItemID).
+		Where("external_id = ? OR (account_id = ? AND NOT retired)", b.ExternalID, b.AccountID)
+	if lock {
+		links = links.Clauses(clause.Locking{Strength: "SHARE"})
+	}
+	var matches []accountLink
+	if err := links.Find(&matches).Error; err != nil {
+		return refillBinding{}, err
+	}
+	for _, link := range matches {
+		if link.Retired || link.AccountID == nil || *link.AccountID != b.AccountID ||
+			link.ExternalID != b.ExternalID || link.AccountType != b.AccountType ||
+			(link.Currency != "" && link.Currency != b.Currency) ||
+			(link.RelinkedAt != nil && !link.HistoryVerified) {
+			return refillBinding{}, ErrDebugSourceUnavailable
+		}
+		b.LinkID = link.ID
+	}
+	return b, nil
 }
 
 // RefillOriginals drains a separate read from the start. A provider error
@@ -179,8 +198,10 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 	out.Ledger = len(entries)
 	out.Returned = len(rows)
 	var aliases []transactionLink
-	if err := tx.Where("user_id = ? AND account_link_id = ?", userID, b.LinkID).Find(&aliases).Error; err != nil {
-		return err
+	if b.LinkID != 0 {
+		if err := tx.Where("user_id = ? AND account_link_id = ?", userID, b.LinkID).Find(&aliases).Error; err != nil {
+			return err
+		}
 	}
 	var originals []plaidsource.Row
 	if err := tx.Where("user_id = ? AND product = 'bank' AND (account_id = ? OR (plaid_item_id = ? AND provider_account_id IN ('', ?)))", userID, b.AccountID, b.ItemID, b.ExternalID).

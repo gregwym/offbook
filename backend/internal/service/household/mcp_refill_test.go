@@ -26,6 +26,14 @@ import (
 )
 
 func TestMCPRefillOriginals(t *testing.T) {
+	for _, binding := range []string{"linked", "direct", "empty-currency"} {
+		t.Run(binding, func(t *testing.T) {
+			testMCPRefillOriginals(t, binding)
+		})
+	}
+}
+
+func testMCPRefillOriginals(t *testing.T, binding string) {
 	ctx := t.Context()
 	_, db := newAggregator(t)
 	owner := seedUser(t, db, "refill")
@@ -46,11 +54,21 @@ func TestMCPRefillOriginals(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { db.Unscoped().Delete(item) })
-	if err := db.Model(account).Updates(map[string]any{"plaid_item_id": item.PlaidItemID, "plaid_account_id": "acct"}).Error; err != nil {
+	kind := "checking"
+	if binding == "direct" {
+		kind = "credit_card"
+	}
+	if err := db.Model(account).Updates(map[string]any{"plaid_item_id": item.PlaidItemID, "plaid_account_id": "acct", "account_type": kind}).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := db.Exec(`INSERT INTO plaid_account_links(user_id,plaid_item_id,external_id,account_id,institution,name,account_type,currency) VALUES(?,?,'acct',?,'fixture','fixture','checking','USD')`, owner, item.ID, account.ID).Error; err != nil {
-		t.Fatal(err)
+	if binding != "direct" {
+		currency := "USD"
+		if binding == "empty-currency" {
+			currency = ""
+		}
+		if err := db.Exec(`INSERT INTO plaid_account_links(user_id,plaid_item_id,external_id,account_id,institution,name,account_type,currency) VALUES(?,?,'acct',?,'fixture','fixture','checking',?)`, owner, item.ID, account.ID, currency).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	day := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	t.Cleanup(func() {
@@ -182,6 +200,19 @@ func TestMCPRefillOriginals(t *testing.T) {
 		return body.Data
 	}
 	call(foreign.ID, "", true)
+	if binding == "linked" {
+		for _, change := range []map[string]any{
+			{"currency": "EUR"}, {"retired": true}, {"relinked_at": day}, {"account_id": nil}, {"external_id": "other"},
+		} {
+			if err := db.Table("plaid_account_links").Where("plaid_item_id = ?", item.ID).Updates(change).Error; err != nil {
+				t.Fatal(err)
+			}
+			call(account.ID, "", true)
+			if err := db.Exec(`UPDATE plaid_account_links SET currency = 'USD', retired = false, relinked_at = NULL, account_id = ?, external_id = 'acct' WHERE plaid_item_id = ?`, account.ID, item.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
 	for _, state := range []struct {
 		status string
 		cursor string
