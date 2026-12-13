@@ -219,9 +219,10 @@ func planArchivedBankHistory(ctx context.Context, tx *gorm.DB, item *model.Plaid
 }
 
 type bankSourceScope struct {
-	from, to, before string
-	readyOnly        bool
-	sourceID         int64
+	confirmedNewLinkID int64
+	from, to, before   string
+	readyOnly          bool
+	sourceID           int64
 }
 
 // Resolve revisions before selecting a row. Only an explicit source ID may
@@ -252,7 +253,7 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 				AND event IN ('added', 'modified')
 		)
 		SELECT r.*, CASE
-			WHEN draft.confirmed_new IS TRUE THEN 'This original was already confirmed as new.'
+			WHEN draft.confirmed_new IS TRUE AND draft.id <> @resolve THEN 'This original was already confirmed as new.'
 			WHEN draft.transaction_id IS NOT NULL THEN 'This original is already matched to a ledger entry.'
 			WHEN draft.canonical_id IS NOT NULL THEN 'This original already has a canonical match.'
 			WHEN EXISTS (SELECT 1 FROM plaid_source_rows removed
@@ -274,7 +275,7 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 		ORDER BY r.booked_date, r.provider_id
 	`, map[string]any{"user": item.UserID, "original": item.ID, "active_account": account.ActiveAccountID, "account": account.AccountID,
 		"replacement": account.ReplacementID, "external": account.ExternalID, "link": account.LinkID, "before": scope.before,
-		"from": scope.from, "to": scope.to, "ready": archivedHistoryReady, "ready_only": scope.readyOnly, "selected": scope.sourceID}).Scan(&rows).Error
+		"from": scope.from, "to": scope.to, "ready": archivedHistoryReady, "ready_only": scope.readyOnly, "selected": scope.sourceID, "resolve": scope.confirmedNewLinkID}).Scan(&rows).Error
 	if err != nil {
 		return plan, "", err
 	}

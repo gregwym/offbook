@@ -31,6 +31,8 @@ type CorrectionValue struct {
 
 // Keep source payloads, account details and free text out of receipts.
 type CorrectionChange struct {
+	ConfirmedNewLinkID int64 `json:"confirmed_new_link_id,omitempty"`
+
 	Statement       *StatementWindow `json:"statement,omitempty"`
 	WithdrawnBy     int64            `json:"withdrawn_by,omitempty"`
 	OriginalVersion *time.Time       `json:"original_version,omitempty"`

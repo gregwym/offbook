@@ -139,6 +139,89 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 		t.Fatal("missing fixture draft")
 	}
 	rejected("already confirmed as new")
+	must(tx.SavePoint("resolve_decision").Error)
+	resolve := args{"action": "recover_source", "source_id": source, "resolve_confirmed_new": true}
+	selected := []args{resolve}
+	resolvePreview := func(bad bool) args { return call("read_correction_preview", args{"items": selected}, bad) }
+	// The fixture has an earlier addition and a later bank correction.
+	must(tx.Exec("UPDATE plaid_transaction_links SET amount=-30, date=?"+draft, day, uid, source).Error)
+	proofPII := repository.NewPIIRepository(tx)
+	payload, e := proofPII.Get(ctx, "plaid_source_row", source, "payload")
+	must(e)
+	for i, amount := range []int{12, -34, -9} {
+		var copyRow plaidsource.Row
+		must(tx.Take(&copyRow, source).Error)
+		provider := fmt.Sprintf("confirmed-%d", i)
+		copyRow.ID, copyRow.ProviderID, copyRow.PayloadDigest = 0, provider, provider
+		must(tx.Create(&copyRow).Error)
+		var fields map[string]json.RawMessage
+		must(json.Unmarshal([]byte(payload), &fields))
+		fields["amount"] = json.RawMessage(fmt.Sprint(amount))
+		fields["transaction_id"] = json.RawMessage(fmt.Sprintf("%q", provider))
+		body, err := json.Marshal(fields)
+		must(err)
+		must(proofPII.Set(ctx, "plaid_source_row", copyRow.ID, "payload", string(body)))
+		must(tx.Exec(`INSERT INTO plaid_transaction_links(user_id,account_link_id,external_id,confirmed_new,date,description,amount)
+            SELECT user_id,account_link_id,?,true,date,description,? FROM plaid_transaction_links`+draft, provider, -amount, uid, source).Error)
+		selected = append(selected, args{"action": "recover_source", "source_id": copyRow.ID, "resolve_confirmed_new": true})
+	}
+	must(tx.SavePoint("verified_decision").Error)
+	decisionPlan := resolvePreview(false)
+	if len(decisionPlan["lines"].([]any)) != len(selected) {
+		t.Fatal("partial decision preview")
+	}
+	decisionLine := decisionPlan["lines"].([]any)[0].(args)
+	if decisionLine["confirmed_new_link_id"] == nil || decisionLine["delta"] != "-30" {
+		t.Fatal("missing decision impact")
+	}
+	rejected("already confirmed as new")
+	resolveOrder := args{"operation_id": "resolve", "digest": decisionPlan["digest"], "lines": decisionPlan["lines"]}
+	must(tx.Exec("UPDATE plaid_transaction_links SET amount=amount+1"+draft, uid, source).Error)
+	resolvePreview(true)
+	call("recover_bank_entries", resolveOrder, true)
+	must(tx.RollbackTo("verified_decision").Error)
+	must(tx.Exec("UPDATE transactions SET amount=-30 WHERE account_id=? AND kind='flow'", account).Error)
+	if !strings.Contains(resolvePreview(true)["error"].(string), "same amount on the same day") {
+		t.Fatal("duplicate not detected")
+	}
+	must(tx.RollbackTo("verified_decision").Error)
+	// Force a late failure on the last link, after the archive writer and earlier matches.
+	must(tx.Exec(`CREATE FUNCTION skip_last_match() RETURNS trigger LANGUAGE plpgsql AS $$
+        BEGIN RETURN NULL; END $$`).Error)
+	must(tx.Exec(`CREATE TRIGGER skip_last_match BEFORE UPDATE ON plaid_transaction_links
+        FOR EACH ROW WHEN (OLD.external_id='confirmed-2') EXECUTE FUNCTION skip_last_match()`).Error)
+	call("recover_bank_entries", resolveOrder, true)
+	if resolvePreview(false)["digest"] != decisionPlan["digest"] {
+		t.Fatal("partial write on failed match")
+	}
+	must(tx.RollbackTo("verified_decision").Error)
+	receipt := call("recover_bank_entries", resolveOrder, false)
+	id := receipt["receipt_id"]
+	if call("recover_bank_entries", resolveOrder, false)["receipt_id"] != id {
+		t.Fatal("duplicate recovery")
+	}
+	if len(receipt["changes"].([]any)) != len(selected) {
+		t.Fatal("partial decision recovery")
+	}
+	bookedID := receipt["changes"].([]any)[0].(args)["transaction_id"]
+	var n int64
+	must(tx.Raw("SELECT count(*) FROM plaid_transaction_links"+draft+" AND NOT confirmed_new AND transaction_id=?", uid, source, bookedID).Scan(&n).Error)
+	if n != 1 {
+		t.Fatal("decision not linked")
+	}
+	reverse := call("read_correction_preview", args{"undo_of": id}, false)
+	revOrder := args{"operation_id": "reverse-resolve", "digest": reverse["digest"], "lines": reverse["lines"], "undo_of": id}
+	must(tx.SavePoint("linked").Error)
+	must(tx.Exec("UPDATE plaid_transaction_links SET transaction_id=NULL"+draft, uid, source).Error)
+	call("undo_correction", revOrder, true)
+	must(tx.RollbackTo("linked").Error)
+	call("undo_correction", revOrder, false)
+	must(tx.Raw("SELECT count(*) FROM plaid_transaction_links"+draft+" AND confirmed_new AND transaction_id IS NULL", uid, source).Scan(&n).Error)
+	if n != 1 {
+		t.Fatal("decision not restored")
+	}
+	must(tx.RollbackTo("resolve_decision").Error)
+	selected = selected[:1]
 	denied := call("recover_bank_entries", args{"operation_id": "stale-decision", "digest": withRule["digest"], "lines": withRule["lines"]}, true)
 	if !strings.Contains(denied["error"].(string), "obtain a current preview") {
 		t.Fatalf("write exposed the preview decision: %v", denied)
@@ -363,6 +446,9 @@ func checkRecoveryPreview(t *testing.T, db *gorm.DB, uid, account, source int64,
 	current := preview(false)
 	if current["lines"].([]any)[0].(args)["delta"] != "-30.000000000000000001" {
 		t.Fatal("lost source precision")
+	}
+	if !strings.Contains(resolvePreview(true)["error"].(string), "Only retired replacements") {
+		t.Fatal("accepted active decision")
 	}
 	roundTrip(active.ID)
 	original["iso_currency_code"] = json.RawMessage(`"EUR"`)
