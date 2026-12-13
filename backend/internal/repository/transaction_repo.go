@@ -84,6 +84,7 @@ func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
 type TransactionRepository interface {
 	Create(ctx context.Context, t *model.Transaction) error
 	GetByID(ctx context.Context, userID, id int64) (*model.Transaction, error)
+	LockUnpairedFlow(ctx context.Context, userID, id int64) error
 	List(ctx context.Context, userID int64, f TransactionFilter) ([]model.Transaction, int64, error)
 	// ListTags returns the user's distinct tags on live rows with how many
 	// rows carry each, alphabetical (case-insensitive) (#544).
@@ -350,6 +351,17 @@ func (r *transactionRepo) GetByID(ctx context.Context, userID, id int64) (*model
 	return &rows[0], nil
 }
 
+// LockUnpairedFlow keeps the selection valid until the caller commits the edit.
+func (r *transactionRepo) LockUnpairedFlow(ctx context.Context, userID, id int64) error {
+	err := r.db.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
+		Select("id").Where("user_id = ? AND id = ? AND kind = ? AND NOT is_transfer AND transfer_pair_id IS NULL", userID, id, model.KindFlow).
+		Take(&model.Transaction{}).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrNotFound
+	}
+	return err
+}
+
 // attachSplits fills Splits on each row with one query (#438).
 func (r *transactionRepo) attachSplits(ctx context.Context, rows []model.Transaction) error {
 	if len(rows) == 0 {
@@ -384,11 +396,13 @@ func (r *transactionRepo) attachSplits(ctx context.Context, rows []model.Transac
 
 func (r *transactionRepo) ReplaceSplits(ctx context.Context, userID, txnID int64, splits []model.TransactionSplit) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		var n int64
-		if err := tx.Model(&model.Transaction{}).Where("user_id = ? AND id = ?", userID, txnID).Count(&n).Error; err != nil {
-			return err
+		// Bulk undo compares the parent timestamp, even when only split lines changed.
+		parent := tx.Model(&model.Transaction{}).Where("user_id = ? AND id = ?", userID, txnID).
+			UpdateColumn("updated_at", gorm.Expr("clock_timestamp()"))
+		if parent.Error != nil {
+			return parent.Error
 		}
-		if n == 0 {
+		if parent.RowsAffected == 0 {
 			return ErrNotFound
 		}
 		if err := tx.Where("transaction_id = ? AND user_id = ?", txnID, userID).Delete(&model.TransactionSplit{}).Error; err != nil {

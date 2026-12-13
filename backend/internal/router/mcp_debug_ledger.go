@@ -176,6 +176,7 @@ type transactionQuery struct {
 }
 
 func registerDebugTransactions(t *mcpserver.DebugTools, transactions *service.TransactionService) {
+	registerTransactionActions(t, transactions)
 	mcpserver.AddFilteredRead(t, "offbook_transactions",
 		"Read your ledger entries, including transaction splits, notes, tags, and links to imported and reconciling records. Specify a transaction ID for details, or use filters to search.",
 		func(old debugTransactionInput) transactionQuery { return transactionQuery{debugTransactionInput: old} },
