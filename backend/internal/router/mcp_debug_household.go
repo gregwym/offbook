@@ -99,6 +99,10 @@ type debugAdvisorInput struct {
 }
 
 func registerDebugAdvisor(t *mcpserver.DebugTools, members repository.HouseholdMemberRepository, advisor *ai.Service) {
+	listShared := advisor.ListSharedMessages
+	if t.IsUnified() {
+		listShared = advisor.ListHouseholdMessages
+	}
 	mcpserver.AddDebugTool(t, "offbook_advisor", "Read your saved advisor threads and messages, including threads shared into your current household.",
 		func(ctx context.Context, userID int64, in debugAdvisorInput) (mcpserver.DebugResult, error) {
 			if err := in.validate(); err != nil {
@@ -129,7 +133,7 @@ func registerDebugAdvisor(t *mcpserver.DebugTools, members repository.HouseholdM
 			var rows []model.AIMessage
 			var err error
 			if in.Shared {
-				rows, err = advisor.ListSharedMessages(ctx, userID, hhID, in.ThreadID)
+				rows, err = listShared(ctx, userID, hhID, in.ThreadID)
 			} else {
 				thread, check := advisor.GetThread(ctx, userID, in.ThreadID)
 				if check == nil && !thread.SharedWithHousehold {

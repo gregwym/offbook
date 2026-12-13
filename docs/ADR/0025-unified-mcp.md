@@ -12,10 +12,12 @@ Keep both read-only contracts. A signed-in user can explicitly create one unifie
 
 Register separate personal and household tools for overview, budgets, holdings and data health. A missing family membership makes a household report unavailable. Personal reports still work. Reuse the detail queries with read-oriented names. Grant live Plaid reads separately from saved originals. Never delegate session or key management. Account holder name, bank account number, routing number and address stay in the owner's web UI under [ADR-0003](0003-pii-isolation-table.md). Return selected source fields and omit opaque advisor snapshots.
 
+For `read_advisor`, the household list and individual messages require an active membership and a thread shared with that same household. Creating a thread gives no exception. Personal queries still return the user’s private threads. The legacy debug tool retains its existing author access.
+
 ## Consequences
 
 The gateway needs separate client identities to tell assistants apart. An upstream key bypasses its policy. Keep it only in the gateway, grant individual tools and review new definitions. Read-only hints guide discovery. The gateway administrator decides access. This phase adds no write tool and leaves [ADR-0023](0023-confirm-reconciliation-differences.md) in force.
 
 A key survives a restart. Replacing or revoking it invalidates the previous token on the next request. The previous binary rejects unified tokens. Revoke unused keys before rollback since a later upgrade can recognize a retained hash again. Rolling back migration 63 drops unified hashes. Existing report and debug hashes remain.
 
-See `TestMCPDebugKey_IndependentOwnedRead`, `TestMCPDebugPlaidArchive_SavedOriginalOnly` and `MCPKeySection.test.tsx` for the session, book, privacy and rotation checks.
+See `TestMCPUnifiedAdvisor_CurrentHousehold`, `TestMCPDebugKey_IndependentOwnedRead`, `TestMCPDebugPlaidArchive_SavedOriginalOnly` and `MCPKeySection.test.tsx` for the session, book, privacy and rotation checks.

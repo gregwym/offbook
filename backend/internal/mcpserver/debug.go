@@ -18,6 +18,10 @@ type DebugTools struct {
 	reader reader
 }
 
+func (t *DebugTools) IsUnified() bool {
+	return t.reader.grant.Kind == model.MCPUnified
+}
+
 type DebugResult struct {
 	Source string    `json:"source"`
 	ReadAt time.Time `json:"read_at"`
@@ -34,7 +38,7 @@ func (e DebugError) Error() string { return string(e) }
 // AddDebugTool ties a named read to the authenticated user and rechecks the
 // credential before the callback. The callback cannot pick an identity.
 func AddDebugTool[I any](t *DebugTools, name, description string, read func(context.Context, int64, I) (DebugResult, error)) {
-	if t.reader.grant.Kind == model.MCPUnified {
+	if t.IsUnified() {
 		name = "read_" + strings.TrimPrefix(name, "offbook_")
 		if name == "read_plaid_archive" {
 			name = "read_plaid_originals"
