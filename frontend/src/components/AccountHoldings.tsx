@@ -12,7 +12,7 @@ import { ASSET_KINDS, assetKindLabel } from '../types/asset'
 export function AccountHoldings({ account, refreshAccount }: { account: Account; refreshAccount: () => void }) {
   const positions = account.positions ?? []
   const sources = account.holding_sources ?? []
-  const unmatched = sources.filter((source) => !positions.some((p) => p.asset_id === source.target_id))
+  const withoutPosition = sources.filter((source) => !positions.some((p) => p.asset_id === source.target_id))
 
   return (
     <section className="mt-4 rounded-lg border border-gray-200 bg-white" aria-labelledby="holdings-title">
@@ -99,9 +99,11 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
           })}
         </table>
       )}
-      {unmatched.length > 0 && (
-        <HoldingSources account={account} refreshAccount={refreshAccount} sources={unmatched} label="Unconfirmed" />
-      )}
+      {Array.from(new Set(withoutPosition.map((s) => s.target_id)), (target) => {
+        const group = withoutPosition.filter((s) => s.target_id === target)
+        const label = target === null ? 'Unconfirmed' : group.map((s) => s.symbol).join(' + ')
+        return <HoldingSources key={target ?? 'unconfirmed'} account={account} refreshAccount={refreshAccount} sources={group} label={label} />
+      })}
     </section>
   )
 }

@@ -128,6 +128,27 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
   expect(screen.getByText('Needs a price').closest('tr')).not.toHaveTextContent('Unverified')
 })
 
+it('keeps reported zeros separate from missing quantities and from other assets', async () => {
+  const zero = {
+    id: 81, symbol: 'SYN', quantity: '0', ledger: '10', automatic_id: 23, target_id: 23,
+    chosen_asset_id: 23, as_of: '2026-02-03T12:00:00Z', parts: [{ quantity: '0' }],
+  }
+  server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: {
+    ...account1, account_type: 'crypto', positions: [],
+    holding_sources: [
+      zero,
+      { ...zero, id: 82, symbol: 'OTHER', ledger: '2', automatic_id: 24, target_id: 24, chosen_asset_id: 24 },
+      { ...zero, id: 83, symbol: 'UNKNOWN', ledger: null, automatic_id: null, target_id: null,
+        chosen_asset_id: null, quantity: null, parts: [{ quantity: null }] },
+    ],
+  } })))
+  openAccount('/accounts/1/holdings')
+  fireEvent.click(await screen.findByText('SYN · Plaid details'))
+  expect(screen.getByText('Plaid 0 · Ledger 10')).toBeVisible()
+  expect(screen.getByText('OTHER · Plaid details')).toHaveTextContent('Difference to review: -2')
+  expect(screen.getByText('Unconfirmed · Plaid details')).not.toHaveTextContent('Difference to review')
+})
+
 it('expands Plaid quantities, previews a cross-symbol match and restores automatic matching', async () => {
   const source = {
     id: 81, symbol: 'SYN2', quantity: '3.000000000000000001', ledger: '1', automatic_id: 23,

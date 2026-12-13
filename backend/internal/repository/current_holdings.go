@@ -14,13 +14,14 @@ const HoldingLinksSQL = `SELECT h.*, a.user_id,
 
 // Replace a mapped position once. A normal single report still follows
 // the ledger. A manual move consumes its original position too.
+// A known zero must still replace the ledger row before display filters it.
 const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
  mapped AS (
    SELECT user_id,account_id,target_id AS asset_id,SUM(quantity) AS quantity,
           MAX(as_of) AS updated_at, MIN(id) AS link_id
    FROM sources s WHERE target_id IS NOT NULL
    GROUP BY user_id,account_id,target_id
-   HAVING bool_and(quantity IS NOT NULL) AND SUM(quantity)<>0 AND
+   HAVING bool_and(quantity IS NOT NULL) AND
      (count(*)>1 OR bool_or(chosen_asset_id IS NOT NULL OR jsonb_array_length(parts)>1)
       OR EXISTS (SELECT 1 FROM sources moved WHERE moved.account_id=s.account_id
          AND moved.source_asset_id=s.target_id AND moved.chosen_asset_id<>s.target_id))
