@@ -346,11 +346,12 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 }
 
 func TestService_SyncItem_FirstBankReport(t *testing.T) {
-	t.Run("reported before posting", func(t *testing.T) { testFirstBankReport(t, true) })
-	t.Run("reported after posting", func(t *testing.T) { testFirstBankReport(t, false) })
+	t.Run("reported before posting", func(t *testing.T) { testFirstBankReport(t, true, false) })
+	t.Run("reported after posting", func(t *testing.T) { testFirstBankReport(t, false, false) })
+	t.Run("same ID posting before report", func(t *testing.T) { testFirstBankReport(t, false, true) })
 }
 
-func testFirstBankReport(t *testing.T, includesPending bool) {
+func testFirstBankReport(t *testing.T, includesPending, sameID bool) {
 	db := openPlaidTestDB(t)
 	ctx := t.Context()
 	userID := seedPlaidTestUser(t, db)
@@ -367,7 +368,8 @@ func testFirstBankReport(t *testing.T, includesPending bool) {
 		switch r.URL.Path {
 		case "/accounts/get":
 			bank, card := 100, 50
-			if n >= 3 || (n == 2 && includesPending) {
+			// In one convention the report catches up only after the posting drain.
+			if n >= 4 || (n >= 2 && includesPending) {
 				bank, card = 120, 58
 			}
 			fmt.Fprintf(w, `{"accounts":[
@@ -375,8 +377,16 @@ func testFirstBankReport(t *testing.T, includesPending bool) {
             {"account_id":"card","name":"Card","type":"credit","subtype":"credit card","balances":{"current":%d,"iso_currency_code":"USD"}}],
             "item":{"item_id":"first-report","products":["transactions"]}}`, bank, card)
 		case "/transactions/sync":
+			var request struct{ Cursor string }
+			if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
+				t.Error(err)
+			}
+			if n > 0 && request.Cursor != fmt.Sprint(n) {
+				t.Errorf("round %d: previous cursor = %q", n, request.Cursor)
+			}
 			status := "HISTORICAL_UPDATE_COMPLETE"
 			added := []map[string]any{}
+			modified := []map[string]any{}
 			removed := []map[string]any{}
 			switch n {
 			case 0:
@@ -389,17 +399,21 @@ func testFirstBankReport(t *testing.T, includesPending bool) {
 				deposit["pending"], charge["pending"] = true, true
 				added = append(added, activity("bank", "older-bank", 15), activity("card", "older-card", 20), deposit, charge)
 			case 3:
+				if sameID {
+					modified = append(modified, activity("bank", "deposit", -20), activity("card", "charge", 8))
+					break
+				}
 				deposit, charge := activity("bank", "posted-deposit", -20), activity("card", "posted-charge", 8)
 				deposit["pending_transaction_id"], charge["pending_transaction_id"] = "deposit", "charge"
 				added = append(added, deposit, charge)
 				removed = append(removed, map[string]any{"account_id": "bank", "transaction_id": "deposit"}, map[string]any{"account_id": "card", "transaction_id": "charge"})
-			case 4:
+			case 5:
 				// Established accounts must keep new reports even with pending activity.
 				later := activity("card", "later", 2)
 				later["pending"] = true
 				added = append(added, later)
 			}
-			if err := json.NewEncoder(w).Encode(map[string]any{"added": added, "modified": []any{}, "removed": removed, "next_cursor": fmt.Sprint(n + 1), "has_more": false, "transactions_update_status": status}); err != nil {
+			if err := json.NewEncoder(w).Encode(map[string]any{"added": added, "modified": modified, "removed": removed, "next_cursor": fmt.Sprint(n + 1), "has_more": false, "transactions_update_status": status}); err != nil {
 				t.Error(err)
 			}
 		default:
@@ -418,7 +432,7 @@ func testFirstBankReport(t *testing.T, includesPending bool) {
 	if _, err := svc.SyncAccounts(ctx, userID, itemID); err != nil {
 		t.Fatal(err)
 	}
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 7; i++ {
 		round.Store(int32(i))
 		if err := svc.SyncItem(ctx, userID, itemID); err != nil {
 			t.Fatal(err)
@@ -429,30 +443,41 @@ func testFirstBankReport(t *testing.T, includesPending bool) {
 			balances []int64
 			report   int64
 		}{
-			{"bank", 125, []int64{0, -10, -5, 120, 120, 120}, 120},
-			{"card", 0, []int64{0, -30, -58, -58, -60, -60}, -58},
+			{"bank", 125, []int64{0, -10, -5, -5, 120, 120, 120}, 120},
+			{"card", 0, []int64{0, -30, -58, -58, -58, -60, -60}, -58},
 		} {
 			acct, err := accounts.FindByPlaidAccountID(ctx, userID, tc.id)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if i == 3 {
+				entries, err := transactions.ListByAccountAndAsset(ctx, userID, acct.ID, usdID)
+				if err != nil || len(entries) != 3 {
+					t.Fatalf("%s: want three posted transactions during the wait, got %d: %v", tc.id, len(entries), err)
+				}
+				for _, entry := range entries {
+					if entry.Pending {
+						t.Errorf("%s: posting was deferred with the balance report", tc.id)
+					}
+				}
 			}
 			fold, err := transactions.FoldQuantity(ctx, userID, acct.ID, usdID)
 			if err != nil || !fold.Equal(decimal.NewFromInt(tc.balances[i])) {
 				t.Errorf("round %d %s ledger = %s, want %d: %v", i, tc.id, fold, tc.balances[i], err)
 			}
 			summary, err := details.GetResponse(ctx, userID, acct.ID)
-			if err != nil || summary.Unconfirmed != (i < 3) || summary.BalanceComplete != (i >= 3) || !summary.Balance.Equal(fold) {
+			if err != nil || summary.Unconfirmed != (i < 4) || summary.BalanceComplete != (i >= 4) || !summary.Balance.Equal(fold) {
 				t.Errorf("round %d %s account = %+v: %v", i, tc.id, summary, err)
 			}
 			reports, err := observations.ListByAccountAsset(ctx, userID, acct.ID, usdID)
-			if err != nil || len(reports) != max(0, i-2) || len(reports) > 0 && !reports[0].ObservedQuantity.Equal(decimal.NewFromInt(tc.report)) {
+			if err != nil || len(reports) != max(0, i-3) || len(reports) > 0 && !reports[0].ObservedQuantity.Equal(decimal.NewFromInt(tc.report)) {
 				t.Errorf("round %d %s reports = %+v: %v", i, tc.id, reports, err)
 			}
 			rows, err := transactions.ListReconciling(ctx, userID, acct.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if i < 3 || tc.opening == 0 {
+			if i < 4 || tc.opening == 0 {
 				if len(rows) != 0 {
 					t.Errorf("round %d %s unexpected opening or adjustment", i, tc.id)
 				}

@@ -404,6 +404,10 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 		if tx.Total != 0 {
 			t.Fatal("the original institution removed the authorization")
 		}
+		if got := systemRows(); got != 1 {
+			t.Fatalf("reversal drain used the earlier report: got %d system entries", got)
+		}
+		request("POST", "/plaid/items/old-item/sync", "", 204)
 	}
 	// The reversed authorization must leave no extra 40 in the opening.
 	originalNet, replacementNet := "3635", "3606"
