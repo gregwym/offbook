@@ -15,11 +15,12 @@ import (
 // ReconciliationCheckpoint keeps historical entries separate from the
 // live comparison of a reported quantity and the ledger through that day.
 type ReconciliationCheckpoint struct {
-	ObservationID    int64           `json:"observation_id"`
-	AssetID          int64           `json:"asset_id"`
-	AsOf             time.Time       `json:"as_of"`
-	Source           string          `json:"source"`
-	ObservedQuantity decimal.Decimal `json:"observed_quantity"`
+	Resolution       *model.CardResolution `json:"resolution,omitempty"`
+	ObservationID    int64                 `json:"observation_id"`
+	AssetID          int64                 `json:"asset_id"`
+	AsOf             time.Time             `json:"as_of"`
+	Source           string                `json:"source"`
+	ObservedQuantity decimal.Decimal       `json:"observed_quantity"`
 	// PriorFold is the ledger balance before this checkpoint's reconciling
 	// row was applied. Plaid activity is dated by day and adjustments use
 	// their linked observation order within that day.
@@ -180,9 +181,16 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 		}
 		cp.AsOf = cp.AsOf.UTC()
 		cp.Ledger = comparison.through(cp.AsOf)
+		if o.CardResolution != nil {
+			cp.Resolution = o.CardResolution
+			cp.Ledger = closedLedger(comparison.rows, cp.AsOf.Format(time.DateOnly), o.CardResolution.Excluded)
+		}
 		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
 		cp.Latest = !seen && status == ""
-		if tx == nil {
+		if cp.Resolution != nil {
+			cp.PriorFold = cp.Resolution.Ledger
+			cp.Delta = o.ObservedQuantity.Sub(cp.PriorFold)
+		} else if tx == nil {
 			cp.PriorFold = cp.Ledger
 			cp.Delta = cp.Difference
 		}

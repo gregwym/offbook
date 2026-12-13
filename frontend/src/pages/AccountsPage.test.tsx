@@ -19,11 +19,14 @@ describe('AccountsPage smoke', () => {
 
   it('keeps a card with no reports unverified', async () => {
     server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
-      data: [{ ...fx.account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_at: null }], total: 1,
+      data: [{ ...fx.account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: null, last_observed_at: null, card_balance: { posted: null, pending: '-3' }, balance: '9876', balance_complete: false }], total: 1,
     })))
     renderPage(<AccountsPage />)
     expect(await screen.findByText('Statement not verified')).toBeVisible()
     expect(screen.queryByText(/Review differences/)).toBeNull()
+    expect(screen.getByText('Balance unknown')).toBeVisible()
+    expect(screen.getByText('Bank balance unavailable')).toBeVisible()
+    expect(screen.queryByText(/9,876/)).toBeNull()
   })
 
   it('keeps stale holdings distinct from a fresh card report on the same connection', async () => {

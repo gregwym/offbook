@@ -53,3 +53,5 @@ No schema change, new institution request, assistant write permission or cleanup
 [ADR-0025, account actions](0025-unified-mcp.md#account-actions) extends the assistant write exception to manual reporting and explicit confirmation of a current difference. Each has its own grant. The service still checks the latest report and ledger under lock.
 
 [ADR-0025, daily transaction actions](0025-unified-mcp.md#daily-transaction-actions) extends the assistant write exception to separately authorized transaction tools. They cannot revise or delete a system opening or adjustment as a flow.
+
+[ADR-0030](0030-card-openings.md) replaces only the fixed opening and implicit zero rules for the first combined Plaid card import.

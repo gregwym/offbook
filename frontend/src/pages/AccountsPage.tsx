@@ -5,7 +5,7 @@ import { accountHoldingsHref, accountTransactionsHref, canUpdateBalance, isBroke
 import { listItems } from '../api/plaid'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
-import { AccountBalance } from '../components/AccountBalance'
+import { AccountBalance, LedgerBalance } from '../components/AccountBalance'
 import { AttentionLink } from '../components/AttentionLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { PartialBadge } from '../components/PartialBadge'
@@ -294,7 +294,7 @@ export function AccountsPage() {
                       )}
                     </div>
                   ) : (
-                    <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency} />
+                    <LedgerBalance account={a} />
                   )}
                   {!a.balance_complete && !a.holdings_pending && (
                     <>
@@ -318,7 +318,7 @@ export function AccountsPage() {
                   )}
                   <ReportedProvenance account={a} />
                   {a.statement_status === 'unverified' && (
-                    <div className="mt-0.5 text-xs text-gray-500">Statement not verified</div>
+                    <div className="mt-0.5 text-xs text-gray-500">{a.card_balance?.statement_day ? 'Statement confirmed · ' + a.card_balance.statement_day : 'Statement not verified'}</div>
                   )}
                   {canUpdateBalance(a) && (
                     <button
@@ -622,6 +622,9 @@ function errMsg(err: unknown): string {
 function ReportedProvenance({ account: a }: { account: Account }) {
   const line = reportedLine(a)
   if (line.kind === 'none') return null
+  if (line.kind === 'when' && a.card_balance && a.last_observed_balance != null) {
+    return <div className="mt-0.5 text-xs text-gray-500">Bank reported <AccountBalance liability balance={a.last_observed_balance} currency={a.currency} /> <TimeAgo when={line.at} /></div>
+  }
   if (line.kind === 'when') {
     return (
       <div className="mt-0.5 text-xs text-gray-500">

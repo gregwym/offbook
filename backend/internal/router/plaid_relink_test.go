@@ -181,7 +181,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			if request.Cursor == "" {
 				cardCharge := 15
 				if resume {
-					// The card starts exactly balanced, with no opening to update.
+					// A balanced card starts with an explicit zero estimate.
 					cardCharge = 460
 					if request.AccessToken == newItem {
 						rows = append(rows, transaction("-card", "-early-card", "Fixture Archived Card", 210, 7))
@@ -665,6 +665,10 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			if err := g.Where("account_id=? AND kind=?", a.ID, model.KindOpeningBalance).First(&beforeOpening).Error; err != nil {
 				t.Fatal(err)
 			}
+			var cardOpening model.Transaction
+			if err := g.Where("account_id=? AND kind=?", card.AccountID, model.KindOpeningBalance).First(&cardOpening).Error; err != nil || !cardOpening.Amount.IsZero() {
+				t.Fatalf("expected an initial zero opening: %v", err)
+			}
 			cancelCtx, cancel := context.WithCancel(context.Background())
 			sawInsert := false
 			callback := g.Callback().Create().After("gorm:create")
@@ -735,9 +739,11 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				t.Fatal("reversal failed to restore the original opening")
 			}
 			read("Fixture+Archived+Card")
-			var openings int64
-			if tx.Total != 0 || g.Model(&model.Transaction{}).Where("account_id = ? AND kind = ?", card.AccountID, model.KindOpeningBalance).Count(&openings).Error != nil || openings != 0 {
-				t.Fatal("reversal left the recovered card transaction or opening in the ledger")
+			var openings []model.Transaction
+			if tx.Total != 0 || g.Where("account_id = ? AND kind = ?", card.AccountID, model.KindOpeningBalance).Find(&openings).Error != nil ||
+				len(openings) != 1 || openings[0].ID != cardOpening.ID || !openings[0].Amount.IsZero() ||
+				!openings[0].TransactionDate.Equal(cardOpening.TransactionDate) {
+				t.Fatal("reversal must withdraw the recovered card transaction and restore the original zero opening")
 			}
 		}
 		var accountMatches, recordedMatches int

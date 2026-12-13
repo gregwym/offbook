@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2 } from 'lucide-react'
 import { acknowledgeAdjustment, confirmDifference, getReconciliation } from '../api/reconciliation'
+import { CardStatement } from '../components/CardStatement'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { reportedSubject, sourceLabel } from '../lib/balanceSource'
 import { TimeAgo } from '../components/TimeAgo'
@@ -95,16 +96,18 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   return (
     <div>
       {notice && <p role="status" className="mb-2 text-sm">{notice}</p>}
-      {account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">
+      {!unverified && account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">
         {account.account_type === 'investment' || account.account_type === 'crypto'
           ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
           : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
       </p>}
       {unverified && (
         <section className="mb-3 space-y-1 text-sm">
-          <h2 className="font-medium">Statement not verified</h2>
-          <p>Current activity may include pending charges. We need the statement balance and which transactions closed with it to check this card.</p>
-          {account.last_observed_balance != null && <p>Bank balance {account.last_observed_balance} {account.currency}</p>}
+          <CardStatement key={account.id} account={account} checkpoints={report.checkpoints} onSaved={() => {
+            setNotice('Statement confirmed.')
+            void load()
+            refreshAccount()
+          }} />
         </section>
       )}
       {report && !unverified && !account.balance_unconfirmed && !differences.length && report.checkpoints.length > 0 && (
@@ -241,7 +244,7 @@ function CheckpointRow(props: CheckpointProps) {
           <AmountDisplay amount={cp.delta} fractionDigits={2} signed />
         </td>
         <td className="px-4 py-2">
-          <KindChip kind={cp.kind} />
+          {cp.resolution ? explain(cp) : <KindChip kind={cp.kind} />}
         </td>
         <td className="px-4 py-2">
           <Status {...props} />
@@ -266,7 +269,7 @@ function CheckpointCard(props: CheckpointProps) {
     >
       <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
         <TimeAgo when={cp.as_of} /> · {props.unit}
-        <KindChip kind={cp.kind} />
+        {!cp.resolution && <KindChip kind={cp.kind} />}
       </div>
       <dl className="mt-2 grid grid-cols-[1fr_auto] gap-x-3 gap-y-1">
         <dt className="text-gray-600">{sourceLabel(cp.source)} reported</dt>
@@ -282,7 +285,7 @@ function CheckpointCard(props: CheckpointProps) {
           <AmountDisplay amount={cp.delta} fractionDigits={2} signed />
         </dd>
       </dl>
-      <p className="mt-2 text-xs text-gray-500">{props.unverified && !cp.kind ? 'Balance report only' : explain(cp)}</p>
+      <p className="mt-2 text-xs text-gray-500">{props.unverified && !cp.kind && !cp.resolution ? 'Balance report only' : explain(cp)}</p>
       {(cp.needs_attention || cp.acknowledged) && (
         <div className="mt-2">
           <Status {...props} />
@@ -299,6 +302,7 @@ function CheckpointCard(props: CheckpointProps) {
 
 // explain is the card's one-line plain-language reading of a checkpoint.
 function explain(cp: ReconciliationCheckpoint): string {
+  if (cp.resolution) return 'Confirmed statement · ' + cp.resolution.action
   if (cp.kind === 'opening_balance') return 'The difference was recorded as this account’s opening balance.'
   if (cp.kind === 'adjustment') return 'The difference was recorded as an adjustment.'
   return cp.difference && cp.difference !== '0' ? 'No adjustment was recorded.' : 'Your transactions matched.'

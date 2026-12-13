@@ -988,6 +988,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// The balance was read before this drain. A posting or reversal can
 		// clear the last pending row after that read, leaving a stale first report.
 		pendingCleared := make(map[int64]bool)
+		fresh := make(map[int64][]string)
+		rememberInsert := func(row model.Transaction, pt PlaidTransaction, n int64) {
+			if n > 0 && !row.Pending && pt.PendingTransactionID == "" {
+				fresh[row.AccountID] = append(fresh[row.AccountID], pt.PlaidTransactionID)
+			}
+		}
 		spIdx := 0
 
 		// withSavepoint wraps fn in a Postgres SAVEPOINT so a row-level
@@ -1226,6 +1232,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						return err
 					}
 					result.Inserted += n
+					rememberInsert(row, pt, n)
 					if n == 0 {
 						pt.source.outcome("ignored", plaidsource.DuplicateAdded)
 					} else {
@@ -1272,6 +1279,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						return batchErr
 					}
 					diagnostic.imported(pt, n)
+					rememberInsert(row, pt, n)
 					insertedAsNew = true
 					pt.source.outcome("booked", "")
 					return nil
@@ -1377,6 +1385,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			var report *decimal.Decimal
 			if qty, ok := reportedCash[*acct.PlaidAccountID]; ok {
 				report = &qty
+			}
+			if acct.AccountType == "credit_card" {
+				if err := reconcileCard(ctx, tx, acct, report, fresh[acct.ID], historyStatus == "NOT_READY"); err != nil {
+					return err
+				}
+				continue
 			}
 			// Older responses without an update status keep their existing behavior.
 			deferOpening := (historyStatus != "" && !historyComplete) || pendingCleared[acct.ID]

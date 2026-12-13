@@ -30,7 +30,7 @@ import type { BulkEditAction, BulkEditPrior, CreateTransactionInput, TagCount, T
 import { TRANSACTION_SOURCES } from '../types/transaction'
 import { ModalShell } from '../components/ModalShell'
 import { PartialBadge } from '../components/PartialBadge'
-import { AccountBalance } from '../components/AccountBalance'
+import { LedgerBalance } from '../components/AccountBalance'
 import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
 import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { RowActionsMenu, type RowAction } from '../components/RowActionsMenu'
@@ -1841,7 +1841,7 @@ function AccountHeader({ account, onUpdateBalance, onShowAll }: {
         <div className="text-right">
           <div className="text-xs font-medium uppercase tracking-wider text-gray-500">Balance</div>
           <div aria-label="Account balance" className="text-lg font-semibold text-gray-900">
-            <AccountBalance accountType={account.account_type} balance={account.balance} currency={account.currency} />
+            <LedgerBalance account={account} />
             {!account.balance_complete && <PartialBadge />}
           </div>
         </div>

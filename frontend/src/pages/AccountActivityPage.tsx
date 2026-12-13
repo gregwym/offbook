@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { ArrowLeft } from 'lucide-react'
 import { Link, NavLink, Navigate, useParams } from 'react-router-dom'
 import { getAccount } from '../api/accounts'
-import { AccountBalance } from '../components/AccountBalance'
+import { TimeAgo } from '../components/TimeAgo'
+import { AccountBalance, LedgerBalance } from '../components/AccountBalance'
 import { PartialBadge } from '../components/PartialBadge'
 import { accountHoldingsHref, accountTransactionsHref, isBrokerage } from '../lib/accountActions'
 import { useAssetsStore } from '../store/assetsStore'
@@ -92,7 +93,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
             <div className="flex flex-wrap items-center gap-1.5 text-sm text-gray-600">
               <span>Balance</span>
               <div aria-label="Account balance" className="font-semibold text-gray-900">
-                <AccountBalance accountType={account.account_type} balance={account.balance} currency={account.currency} />
+                <LedgerBalance account={account} />
               </div>
               {!account.balance_complete && <PartialBadge />}
             </div>
@@ -109,13 +110,15 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           <Link to={`${transactionsPath}/reconciliation`} className={`mb-3 flex min-h-10 flex-wrap items-center gap-x-2 rounded-md px-3 py-2 text-sm ${account.needs_attention ? 'bg-amber-50 text-amber-900' : 'bg-gray-50 text-gray-600'}`}>
             <span className="font-medium">Reconciliation</span>
             {account.last_observed_balance != null && (
-              <span className="wrap-anywhere">{isBrokerage(account) ? 'Reported cash' : 'Reported'} {account.last_observed_balance} {account.currency}</span>
+              account.card_balance
+                ? <span>Bank reported <AccountBalance liability balance={account.last_observed_balance} currency={account.currency} /> {account.last_observed_at && <TimeAgo when={account.last_observed_at} />}</span>
+                : <span className="wrap-anywhere">{isBrokerage(account) ? 'Reported cash' : 'Reported'} {account.last_observed_balance} {account.currency}</span>
             )}
             {account.balance_unconfirmed && <span>Missing report · unverified</span>}
             <span className="font-medium underline">{account.needs_attention
               ? 'Review differences'
               : account.statement_status === 'unverified'
-                ? 'Statement not verified'
+                ? (account.card_balance?.statement_day ? 'Statement confirmed · ' + account.card_balance.statement_day : 'Statement not verified')
                 : account.last_observed_at && !account.balance_unconfirmed && !account.holdings_notice
                 ? `Matched · ${account.last_observed_at.slice(0, 10)}`
                 : 'View history'}</span>

@@ -251,8 +251,15 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 			cursor := "historical"
 			switch request.Cursor {
 			case "":
-				added = append(added, activity(bankID, "bank-recent", recentDate, 10), activity(cardID, "card-recent", recentDate, 10))
+				pending := activity(cardID, "card-pending", recentDate, 8)
+				pending["pending"] = true
+				added = append(added, activity(bankID, "bank-recent", recentDate, 10), activity(cardID, "card-recent", recentDate, 10), pending)
 				cursor = "recent-only"
+			case "historical":
+				cursor = "replayed"
+			case "replayed":
+				cursor = "after-edit"
+				added = append(added, activity(cardID, "late-entry", olderDate, 4))
 			case "recent-only":
 				added = append(added, activity(bankID, "bank-earliest", olderDate, 25), activity(cardID, "card-earliest", olderDate, 5))
 			}
@@ -313,7 +320,7 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		t.Fatal(err)
 	}
 	bankOpening := assertOpening(bankID, recentDate, 110, 100)
-	cardOpening := assertOpening(cardID, recentDate, -40, -50)
+	cardOpening := assertOpening(cardID, recentDate, -40, -58)
 	for _, stage := range []string{"older history", "empty replay"} {
 		if err := svc.SyncItem(ctx, userID, itemID); err != nil {
 			t.Fatalf("%s: %v", stage, err)
@@ -321,10 +328,25 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 		if got := assertOpening(bankID, recentDate, 110, 75); got.ID != bankOpening.ID || *got.CausedByObservationID != *bankOpening.CausedByObservationID {
 			t.Errorf("%s: bank opening was replaced instead of reusing its original observation", stage)
 		}
-		if got := assertOpening(cardID, recentDate, -40, -55); got.ID != cardOpening.ID || *got.CausedByObservationID != *cardOpening.CausedByObservationID {
+		if got := assertOpening(cardID, olderDate, -35, -58); got.ID != cardOpening.ID || *got.CausedByObservationID != *cardOpening.CausedByObservationID {
 			t.Errorf("%s: card opening was replaced instead of reusing its original observation", stage)
 		}
 	}
+
+	// A later manual correction protects the opening even when the bank
+	// delivers a different historical entry with the next cursor.
+	if err := db.Exec(`INSERT INTO correction_receipts (user_id,operation_hash,request_digest,changes)
+		VALUES (?,repeat('a',32)::bytea,repeat('b',32)::bytea,?::jsonb)`,
+		userID, fmt.Sprintf(`[{"action":"opening","transaction_id":%d}]`, cardOpening.ID)).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&cardOpening).Update("amount", "-34").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := svc.SyncItem(ctx, userID, itemID); err != nil {
+		t.Fatal(err)
+	}
+	assertOpening(cardID, olderDate, -34, -61)
 
 	// A backdated statement must not generate an offset.
 	if err := db.Transaction(func(tx *gorm.DB) error {
@@ -342,6 +364,111 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 	fold, err := transactions.FoldQuantity(ctx, userID, bankOpening.AccountID, usdID)
 	if err != nil || !fold.Equal(decimal.NewFromInt(75)) {
 		t.Errorf("current balance after backdated statement = %s, want 75: %v", fold, err)
+	}
+}
+
+func TestCardOpening_ExistingMissingReportAndDecision(t *testing.T) {
+	db := openPlaidTestDB(t)
+	ctx := t.Context()
+	user := seedPlaidTestUser(t, db)
+	day := time.Now().UTC().AddDate(0, 0, -4).Format(time.DateOnly)
+	older := time.Now().UTC().AddDate(0, 0, -30).Format(time.DateOnly)
+	const item = "existing-card"
+	var round atomic.Int32
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		n := round.Load()
+		switch r.URL.Path {
+		case "/accounts/get":
+			balance := "null"
+			if n > 0 {
+				balance = "0"
+			}
+			fmt.Fprintf(w, `{"accounts":[{"account_id":"existing","name":"Card","type":"credit","subtype":"credit card","balances":{"current":%s,"iso_currency_code":"USD"}}],"item":{"item_id":"existing-card","products":["transactions"]}}`, balance)
+		case "/transactions/sync":
+			added, removed := []any{}, []any{}
+			add := func(id, date string, amount int, pending bool) {
+				added = append(added, map[string]any{"transaction_id": id, "account_id": "existing", "date": date, "amount": amount, "pending": pending, "name": "Sample", "iso_currency_code": "USD"})
+			}
+			switch n {
+			case 0:
+				add("posted", day, 40, false)
+				add("pending", day, 8, true)
+				add("refund", day, -3, true)
+			case 2:
+				add("history", older, 10, false)
+			case 3:
+				for _, id := range []string{"pending", "refund"} {
+					removed = append(removed, map[string]string{"transaction_id": id, "account_id": "existing"})
+				}
+			case 4:
+				add("later", older, 6, false)
+			}
+			if err := json.NewEncoder(w).Encode(map[string]any{"added": added, "modified": []any{}, "removed": removed, "next_cursor": fmt.Sprint(n + 1), "has_more": false, "transactions_update_status": "INITIAL_UPDATE_COMPLETE"}); err != nil {
+				t.Error(err)
+			}
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+		}
+	}))
+	defer upstream.Close()
+	svc := newOpeningService(t, db, user, item, upstream.URL)
+	accounts := repository.NewAccountRepository(db)
+	rows := repository.NewTransactionRepository(db)
+	obs := repository.NewBalanceObservationRepository(db)
+	positions := repository.NewPositionRepository(db)
+	assets := repository.NewAssetRepository(db)
+	details := service.NewAccountService(db, accounts, assets, positions).WithValuation(
+		valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)).WithBalanceObservationRepo(obs).WithReconciliation(service.NewReconciliationService(rows, obs, accounts, 0.3))
+	for i, want := range []string{"-45", "-5", "-5", "0", "-10"} {
+		round.Store(int32(i))
+		if err := svc.SyncItem(ctx, user, item); err != nil {
+			t.Fatal(err)
+		}
+		a, err := accounts.FindByPlaidAccountID(ctx, user, "existing")
+		if err != nil {
+			t.Fatal(err)
+		}
+		summary, err := details.GetResponse(ctx, user, a.ID)
+		if err != nil || summary.Balance.String() != want {
+			t.Fatalf("round %d: %+v %v", i, summary, err)
+		}
+		entries, err := rows.ListReconciling(ctx, user, a.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			if !summary.Unconfirmed || summary.Card == nil || summary.Card.Posted != nil || summary.LastObservedBalance != nil || len(entries) != 0 {
+				t.Fatal("missing report established an opening")
+			}
+			continue
+		}
+		if summary.Card == nil || summary.Card.Posted == nil || summary.Card.Posted.String() != []string{"", "0", "0", "0", "-10"}[i] || summary.Card.Pending.String() != []string{"", "-5", "-5", "0", "0"}[i] || (i == 4 && summary.Card.StatementDay != day) {
+			t.Fatalf("round %d card summary: %+v", i, summary.Card)
+		}
+		if len(entries) != 1 || entries[0].Amount.String() != []string{"", "40", "50", "50", "46"}[i] || summary.LastObservedBalance == nil || !summary.LastObservedBalance.IsZero() {
+			t.Fatalf("round %d: %+v %+v", i, entries, summary)
+		}
+		if i == 3 {
+			in := service.CardStatementInput{Day: day, Balance: "-4"}
+			p, err := details.CardStatement(ctx, user, a.ID, in)
+			if err != nil || !p.Ledger.IsZero() || len(p.ClosingDay) != 1 {
+				t.Fatalf("preview %+v %v", p, err)
+			}
+			in.Excluded = []int64{p.ClosingDay[0].ID}
+			excluded, err := details.CardStatement(ctx, user, a.ID, in)
+			if err != nil || excluded.Ledger.String() != "40" {
+				t.Fatalf("closing cutoff %+v %v", excluded, err)
+			}
+			in.Version, in.Action, in.Confirmed = p.Version, "opening", true
+			if _, err := details.CardStatement(ctx, user, a.ID, in); err != service.ErrDifferenceChanged {
+				t.Fatalf("stale cutoff %v", err)
+			}
+			in.Excluded = nil
+			if _, err := details.CardStatement(ctx, user, a.ID, in); err != nil {
+				t.Fatal(err)
+			}
+		}
 	}
 }
 
@@ -444,15 +571,25 @@ func testFirstBankReport(t *testing.T, includesPending, sameID bool) {
 			report   int64
 		}{
 			{"bank", 125, []int64{0, -10, -5, -5, 120, 120, 120}, 120},
-			{"card", 0, []int64{0, -30, -58, -58, -58, -60, -60}, -58},
+			{"card", 0, []int64{0, -50, -58, -58, -58, -60, -60}, -58},
 		} {
 			acct, err := accounts.FindByPlaidAccountID(ctx, userID, tc.id)
 			if err != nil {
 				t.Fatal(err)
 			}
+			first, postedCount := 4, 3
+			if tc.id == "card" {
+				first, postedCount = 1, 4
+				if i == 1 {
+					tc.opening = -20
+				}
+				if i < 4 && !(i >= 2 && includesPending) {
+					tc.report = -50
+				}
+			}
 			if i == 3 {
 				entries, err := transactions.ListByAccountAndAsset(ctx, userID, acct.ID, usdID)
-				if err != nil || len(entries) != 3 {
+				if err != nil || len(entries) != postedCount {
 					t.Fatalf("%s: want three posted transactions during the wait, got %d: %v", tc.id, len(entries), err)
 				}
 				for _, entry := range entries {
@@ -466,18 +603,18 @@ func testFirstBankReport(t *testing.T, includesPending, sameID bool) {
 				t.Errorf("round %d %s ledger = %s, want %d: %v", i, tc.id, fold, tc.balances[i], err)
 			}
 			summary, err := details.GetResponse(ctx, userID, acct.ID)
-			if err != nil || summary.Unconfirmed != (i < 4) || summary.BalanceComplete != (i >= 4) || !summary.Balance.Equal(fold) {
+			if err != nil || summary.Unconfirmed != (i < first) || summary.BalanceComplete != (i >= first) || !summary.Balance.Equal(fold) {
 				t.Errorf("round %d %s account = %+v: %v", i, tc.id, summary, err)
 			}
 			reports, err := observations.ListByAccountAsset(ctx, userID, acct.ID, usdID)
-			if err != nil || len(reports) != max(0, i-3) || len(reports) > 0 && !reports[0].ObservedQuantity.Equal(decimal.NewFromInt(tc.report)) {
+			if err != nil || len(reports) != max(0, i-first+1) || len(reports) > 0 && !reports[0].ObservedQuantity.Equal(decimal.NewFromInt(tc.report)) {
 				t.Errorf("round %d %s reports = %+v: %v", i, tc.id, reports, err)
 			}
 			rows, err := transactions.ListReconciling(ctx, userID, acct.ID)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if i < 4 || tc.opening == 0 {
+			if i < first {
 				if len(rows) != 0 {
 					t.Errorf("round %d %s unexpected opening or adjustment", i, tc.id)
 				}
