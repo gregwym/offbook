@@ -16,6 +16,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
@@ -165,7 +166,7 @@ func TestMCPRefillOriginals(t *testing.T) {
 	t.Cleanup(func() { _ = session.Close() })
 	call := func(id int64, preview string, fail bool) plaid.OriginalRefill {
 		t.Helper()
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "refill_plaid_originals", Arguments: map[string]any{"account_id": id, "preview": preview}})
+		res, err := session.CallTool(ctx, mcpservertest.Action("refill_plaid_originals", map[string]any{"account_id": id, "preview": preview}))
 		if err != nil || res.IsError != fail {
 			t.Fatalf("refill: %v %+v", err, res)
 		}
@@ -395,7 +396,7 @@ func TestMCPRefillOriginals(t *testing.T) {
 			if err != nil || !strings.Contains(detail.Payload, "hidden-original") || detail.SupplementalDescription != nil {
 				t.Error("existing description was replaced")
 			}
-			result, err := session.CallTool(ctx, &mcp.CallToolParams{Name: "read_correction_preview", Arguments: offset})
+			result, err := session.CallTool(ctx, mcpservertest.Action("read_correction_preview", offset))
 			if err != nil || !result.IsError {
 				t.Fatalf("later archive became offset evidence: %v", err)
 			}

@@ -7,8 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
-
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -35,7 +34,7 @@ func TestMCPUnified_CorrectionReceipt(t *testing.T) {
 	cs := openReadOnlyKey(t, db, owner, model.MCPUnified)
 	read := func(args map[string]any, wantError bool) string {
 		t.Helper()
-		out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_correction_receipt", Arguments: args})
+		out, err := cs.CallTool(t.Context(), mcpservertest.Action("read_correction_receipt", args))
 		if err != nil || out.IsError != wantError {
 			t.Fatalf("unexpected result %v %v", out, err)
 		}

@@ -14,6 +14,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
@@ -78,7 +79,7 @@ func TestMCPDebugLedger_ReadOnlyFiltersAndSources(t *testing.T) {
 			{map[string]any{"categorization_method": "unknown"}, true},
 			{map[string]any{"category_id": 1, "uncategorized": true}, true},
 		} {
-			out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_transactions", Arguments: tc.args})
+			out, err := cs.CallTool(t.Context(), mcpservertest.Action("read_transactions", tc.args))
 			if err != nil || out.IsError != tc.denied {
 				t.Fatalf("entry filter %+v: %v %+v", tc, err, out)
 			}
@@ -173,7 +174,7 @@ func TestMCPUnified_TopMerchantLimit(t *testing.T) {
 	for tool, first := range map[string]string{"read_household": "Books", "read_dashboard": "Solo"} {
 		for _, limit := range []int{1, 0} {
 			args := map[string]any{"view": "top_merchants", "from": when.Format(time.DateOnly), "to": when.Format(time.DateOnly), "limit": limit}
-			out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+			out, err := cs.CallTool(t.Context(), mcpservertest.Action(tool, args))
 			if err != nil || out.IsError != (limit == 0) {
 				t.Fatalf("%s limit=%d: %v %+v", tool, limit, err, out)
 			}
@@ -211,7 +212,7 @@ func TestMCPUnified_GroupTradesByActivity(t *testing.T) {
 	}
 	cs := openReadOnlyKey(t, db, user, model.MCPUnified)
 	for _, args := range []map[string]any{{"group_trades": true, "limit": 1}, {"group_trades": true, "limit": 1, "account_id": account.ID}} {
-		out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_transactions", Arguments: args})
+		out, err := cs.CallTool(t.Context(), mcpservertest.Action("read_transactions", args))
 		if err != nil || out.IsError {
 			t.Fatalf("grouped activity: %v %+v", err, out)
 		}

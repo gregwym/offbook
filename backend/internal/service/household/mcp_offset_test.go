@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/config"
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
@@ -43,7 +44,7 @@ func correctionClients(t *testing.T, db *gorm.DB) (func(int64) *mcp.ClientSessio
 
 	call := func(session *mcp.ClientSession, name string, input map[string]any, bad bool) map[string]any {
 		t.Helper()
-		res, err := session.CallTool(ctx, &mcp.CallToolParams{Name: name, Arguments: input})
+		res, err := session.CallTool(ctx, mcpservertest.Action(name, input))
 		must(err)
 		wire, err := json.Marshal(res)
 		must(err)
@@ -193,7 +194,7 @@ func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 	review := func(filters args, want int) {
 		t.Helper()
 		filters["account_id"] = first.ID
-		res, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "read_reconciliation", Arguments: filters})
+		res, err := cs.CallTool(ctx, mcpservertest.Action("read_reconciliation", filters))
 		must(err)
 		raw, err := json.Marshal(res.StructuredContent)
 		must(err)
@@ -264,7 +265,7 @@ func TestMCPUnified_OffsetAndUndo(t *testing.T) {
 	call(cs, "undo_correction", replace, true)
 	call(cs, "read_correction_preview", args{"undo_of": removed["receipt_id"]}, true)
 	_ = client(user)
-	if _, err := cs.CallTool(ctx, &mcp.CallToolParams{Name: "apply_correction", Arguments: next}); err == nil {
+	if _, err := cs.CallTool(ctx, mcpservertest.Action("apply_correction", next)); err == nil {
 		t.Fatal("revoked key accepted")
 	}
 	check(3, 8, "3")

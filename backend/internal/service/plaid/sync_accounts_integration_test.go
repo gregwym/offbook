@@ -7,16 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
-	"github.com/joho/godotenv"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
-	"github.com/gregwym/offbook/backend/internal/db"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -24,48 +21,13 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// loadRepoDotenvForPlaid mirrors the helper used by repo/model integration
-// tests — `go test` runs in the package dir so the default ./.env / ../.env
-// lookup in config.Load won't find the repo-root file.
-func loadRepoDotenvForPlaid() {
-	dir, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	for i := 0; i < 8; i++ {
-		envPath := filepath.Join(dir, ".env")
-		if _, err := os.Stat(envPath); err == nil {
-			_ = godotenv.Load(envPath)
-			return
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return
-		}
-		dir = parent
-	}
+func TestMain(m *testing.M) {
+	os.Exit(testutil.RunWithTestDB(m))
 }
 
 func openPlaidTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	loadRepoDotenvForPlaid()
-	url := os.Getenv("TEST_DATABASE_URL")
-	if url == "" {
-		url = os.Getenv("DATABASE_URL")
-	}
-	if url == "" {
-		t.Skip("no DATABASE_URL set; skipping integration test")
-	}
-	g, err := db.Open(url)
-	if err != nil {
-		t.Fatalf("db.Open: %v", err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-	defer cancel()
-	if err := db.Ping(ctx, g); err != nil {
-		t.Skipf("db.Ping: %v; skipping integration test", err)
-	}
-	return g
+	return testutil.OpenTestDB(t)
 }
 
 func seedPlaidTestUser(t *testing.T, g *gorm.DB) int64 {

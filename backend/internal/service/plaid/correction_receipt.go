@@ -29,8 +29,12 @@ type CorrectionValue struct {
 	Amount    *decimal.Decimal `json:"amount"`
 }
 
-// Keep source payloads, account details and free text out of receipts.
+// Record edits retain only approved business fields. Never include private
+// banking details, notes or original source payloads.
 type CorrectionChange struct {
+	Record             *RecordChange `json:"record,omitempty"`
+	ConfirmedNewLinkID int64         `json:"confirmed_new_link_id,omitempty"`
+
 	Statement       *StatementWindow `json:"statement,omitempty"`
 	WithdrawnBy     int64            `json:"withdrawn_by,omitempty"`
 	OriginalVersion *time.Time       `json:"original_version,omitempty"`
@@ -62,7 +66,15 @@ type receiptRow struct {
 
 func validChanges(changes []CorrectionChange) bool {
 	for _, c := range changes {
+		if c.Action != "record" && c.Record != nil {
+			return false
+		}
 		switch c.Action {
+		case "record":
+			if c.Record == nil || !c.Record.valid() {
+				return false
+			}
+			continue
 		case "opening", "offset", "withdraw_adjustment", "recover_source":
 		default:
 			return false

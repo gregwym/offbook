@@ -7,9 +7,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -59,7 +59,7 @@ func TestMCPUnified_CorrectionPreview(t *testing.T) {
 	}
 	read := func(bad bool, items ...selection) string {
 		t.Helper()
-		out, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_correction_preview", Arguments: map[string]any{"items": items}})
+		out, err := cs.CallTool(t.Context(), mcpservertest.Action("read_correction_preview", map[string]any{"items": items}))
 		if err != nil || out.IsError != bad {
 			t.Fatalf("unexpected preview %v %v", out, err)
 		}

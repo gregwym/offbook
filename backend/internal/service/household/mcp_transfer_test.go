@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/gregwym/offbook/backend/internal/mcpserver/mcpservertest"
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestMCPUnified_TransferActions(t *testing.T) {
@@ -25,7 +25,7 @@ func TestMCPUnified_TransferActions(t *testing.T) {
 	}
 	history := func(view string, want int) {
 		t.Helper()
-		r, err := cs.CallTool(t.Context(), &mcp.CallToolParams{Name: "read_history", Arguments: args{"view": view}})
+		r, err := cs.CallTool(t.Context(), mcpservertest.Action("read_history", args{"view": view}))
 		if err != nil {
 			t.Fatal(err)
 		}

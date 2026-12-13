@@ -2,6 +2,8 @@
 
 Accepted for the query phase of [#841](https://github.com/gregwym/offbook/issues/841).
 
+The [four-tool contract](0029-unified-record-actions.md) supersedes individual Unified tool names and grants, including the account and daily transaction sections below.
+
 See [direct access during iteration](#direct-access-during-iteration) for the current connection policy.
 
 ## Context
@@ -42,6 +44,12 @@ Extend the [ADR-0023](0023-confirm-reconciliation-differences.md) exception to a
 
 Check every effective revision for that provider ID, including removals without account or ledger links. Flag an unverifiable active receipt and refuse the entire reversal. Reuse archive undo with the stored IDs and versions. Before filtering either added or modified rows, collect replacement links from both streams. A modification may supply the only pending ID for an earlier addition in the same sync. Check failed-row retries against the same withdrawal rules. Link ignored replacement captures to the deleted entry in the existing archive so a later update can omit the pending ID. Keep these links scoped to the owner, connection and account. Ordinary user deletions retain their existing replay rules. See `TestPlaidRelinkPreservesTheLedger` for MCP, sync and retry checks.
 
+### Resolving an unposted decision on a retired replacement
+
+A replacement can be retired after a separate-transaction decision and before import. The ordinary preview continues to reject that decision. For [#884](https://github.com/gregwym/offbook/issues/884), select the original with `resolve_confirmed_new: true` on a `recover_source` item. It requires a unique retired binding, an unmatched confirmed decision and the same date and signed amount as the latest eligible original. All existing cancellation, duplicate and ledger checks still apply.
+
+The preview identifies the decision in `confirmed_new_link_id`. After explicit approval, `recover_bank_entries` matches it to the new entry in the same transaction as posting. Clearing the flag alone could leave an unposted draft. The receipt records the affected decision. Approved reversal restores the flag, removes the match and follows the usual archive withdrawal rules. A changed match blocks reversal. Range and automatic imports never resolve decisions. See `TestPlaidRelinkPreservesTheLedger`.
+
 ## Correcting an existing bank opening
 
 An incorrect opening can move the history of every following period. A later report may reflect activity absent from the first statement. Computing the opening backward from that report would hide the discrepancy. The owner instead supplies the first period and both signed totals, checks the detail, then approves the exact change. See `TestMCPUnified_OpeningEvidence`.
@@ -72,10 +80,10 @@ Transfer confirmation, dismissal and unlinking use the same owner-scoped service
 
 ## Supplementing bank originals
 
-For [#873](https://github.com/gregwym/offbook/issues/873), keep one owner-scoped Unified tool, `refill_plaid_originals`. A preview reads the available history for one account. Applying the returned digest repeats the read and checks the selection under the ledger lock. This uses the existing Transactions product and does not call refresh. The report and debug keys retain their existing grants. See `TestMCPRefillOriginals` and `TestMCPDebugKey_IndependentOwnedRead`.
+For [#873](https://github.com/gregwym/offbook/issues/873), expose `refill_plaid_originals` as an owner-scoped action in the [Unified ledger tool](0029-unified-record-actions.md). A preview reads the available history for one account. Applying the returned digest repeats the read and checks the selection under the ledger lock. This uses the existing Transactions product and does not call refresh. The report and debug keys retain their existing grants. See `TestMCPRefillOriginals` and `TestMCPDebugKey_IndependentOwnedRead`.
 
 A new revision for a description alone could change which evidence a correction uses. Sync and refill compare both payloads without `original_description`. A changed, null or omitted memo leaves the first nonempty text and the correction evidence intact. An exact resend of the current booking also preserves withdrawal and receipt undo previews (`TestMCPRefillOriginals`).
 
-Real amount changes follow the normal update path. Bank corrections from the same page share a receipt time, so replay uses the order in which they were applied, including a return to a previous amount (`TestService_SyncTransactions_PostedAdoptsPendingRow`).
+Real amount changes follow the normal update path. Replay orders bank corrections and removals by save time. This preserves a return to a previous amount on the same page and a cancellation on a later page (`TestService_SyncTransactions_PostedAdoptsPendingRow`).
 
 Replacing the full payload could discard the booked version. Keep the original bytes and digest and fill only a missing description on the same source in the [private field store](0003-pii-isolation-table.md). For a unique match without an archive, mark the first source as retrieved later. Exclude those sources from replay and correction evidence. The owner can inspect the text in the web app. MCP keeps its existing field selection.

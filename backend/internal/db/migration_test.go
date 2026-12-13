@@ -15,8 +15,9 @@ import (
 	"github.com/golang-migrate/migrate/v4"
 	migratepg "github.com/golang-migrate/migrate/v4/database/postgres"
 	_ "github.com/golang-migrate/migrate/v4/source/file"
-	"github.com/joho/godotenv"
 	_ "github.com/lib/pq"
+
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // TestMigrations_UpDownUpIsIdempotent walks every migration version N from 1
@@ -30,7 +31,7 @@ import (
 //
 // The test runs against an ephemeral database created next to the
 // DATABASE_URL target — the prod/dev DB is never touched. Requires a role
-// with CREATEDB; the test skips with a clear message if the privilege is
+// with CREATEDB; local tests skip with a clear message if the privilege is
 // missing.
 //
 // Schema-only snapshot: column types, nullability, defaults + index
@@ -39,14 +40,7 @@ import (
 // snapshotted — schema reversibility is what we're testing here. Data
 // integrity is covered by the regular integration suite.
 func TestMigrations_UpDownUpIsIdempotent(t *testing.T) {
-	loadRepoDotenv(t)
-	baseURL := os.Getenv("TEST_DATABASE_URL")
-	if baseURL == "" {
-		baseURL = os.Getenv("DATABASE_URL")
-	}
-	if baseURL == "" {
-		t.Skip("no DATABASE_URL set; skipping migration round-trip test")
-	}
+	baseURL := testutil.BaseDatabaseURL(t)
 
 	migrationsPath, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
@@ -101,26 +95,6 @@ func TestMigrations_UpDownUpIsIdempotent(t *testing.T) {
 
 // --- helpers ---
 
-func loadRepoDotenv(t *testing.T) {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		return
-	}
-	for i := 0; i < 8; i++ {
-		envPath := filepath.Join(dir, ".env")
-		if _, err := os.Stat(envPath); err == nil {
-			_ = godotenv.Load(envPath)
-			return
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			return
-		}
-		dir = parent
-	}
-}
-
 // listMigrationVersions returns the sorted unique version numbers parsed from
 // the *.up.sql filenames in dir.
 func listMigrationVersions(dir string) ([]uint, error) {
@@ -155,9 +129,7 @@ func listMigrationVersions(dir string) ([]uint, error) {
 
 // createEphemeralDB issues CREATE DATABASE against the same Postgres
 // instance referenced by baseURL and returns a URL pointing at the new DB
-// plus a cleanup that drops it. If the role lacks CREATEDB privilege the
-// test is skipped rather than failed — local devs may have a locked-down
-// role even if CI doesn't.
+// plus a cleanup that drops it. Only local runs may skip if the role lacks CREATEDB.
 func createEphemeralDB(t *testing.T, baseURL string) (string, func()) {
 	t.Helper()
 	u, err := url.Parse(baseURL)
@@ -179,13 +151,15 @@ func createEphemeralDB(t *testing.T, baseURL string) (string, func()) {
 	}
 	defer func() { _ = admin.Close() }()
 	if err := admin.Ping(); err != nil {
+		if os.Getenv("GITHUB_ACTIONS") == "true" {
+			t.Fatalf("admin db ping: %v", err)
+		}
 		t.Skipf("admin db ping failed: %v; skipping", err)
 	}
 
 	dbName := fmt.Sprintf("offbook_migtest_%d", time.Now().UnixNano())
 	if _, err := admin.Exec(fmt.Sprintf("CREATE DATABASE %q", dbName)); err != nil {
-		// permission_denied → role lacks CREATEDB; treat as skip, not fail.
-		if strings.Contains(err.Error(), "permission denied") {
+		if os.Getenv("GITHUB_ACTIONS") != "true" && strings.Contains(err.Error(), "permission denied") {
 			t.Skipf("role lacks CREATEDB privilege: %v", err)
 		}
 		t.Fatalf("create ephemeral db: %v", err)

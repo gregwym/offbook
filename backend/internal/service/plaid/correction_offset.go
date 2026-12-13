@@ -120,7 +120,7 @@ func (s *CorrectionReceipts) applyOrder(ctx context.Context, userID int64, in Co
 		for _, l := range in.Lines {
 			accounts = append(accounts, l.AccountID)
 			if undoOf == 0 {
-				items = append(items, CorrectionItem{Statement: l.Statement, Action: l.Action, TransactionID: l.TransactionID, SourceID: l.SourceID})
+				items = append(items, CorrectionItem{ResolveConfirmedNew: l.ConfirmedNewLinkID != 0, Statement: l.Statement, Action: l.Action, TransactionID: l.TransactionID, SourceID: l.SourceID})
 			}
 		}
 		if err := lockCorrectionAccounts(tx, userID, accounts); err != nil {
