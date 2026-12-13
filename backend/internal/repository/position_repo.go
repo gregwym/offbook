@@ -26,11 +26,17 @@ type PositionRepository interface {
 }
 
 type positionRepo struct {
-	db *gorm.DB
+	current bool
+	db      *gorm.DB
 }
 
 func NewPositionRepository(db *gorm.DB) PositionRepository {
 	return &positionRepo{db: db}
+}
+
+// Explicit opt-in keeps trades, reconciliation and import on the ledger.
+func NewCurrentPositionRepository(db *gorm.DB) PositionRepository {
+	return &positionRepo{db: db, current: true}
 }
 
 func (r *positionRepo) GetByID(ctx context.Context, userID, id int64) (*model.Position, error) {
@@ -56,8 +62,8 @@ const holdingsPendingSQL = `(
 		  AND i.deleted_at IS NULL
 	)
 	AND NOT EXISTS (
-		SELECT 1 FROM positions held
-		WHERE held.user_id = a.user_id AND held.account_id = a.id AND held.deleted_at IS NULL
+		SELECT 1 FROM ` + currentPositionsSQL + `
+		WHERE p.user_id = a.user_id AND p.account_id = a.id AND p.deleted_at IS NULL
 	)
 )`
 
@@ -88,8 +94,13 @@ const positionBalanceUnconfirmedSQL = `(
 )`
 
 func (r *positionRepo) projectedPositions(ctx context.Context) *gorm.DB {
-	return r.db.WithContext(ctx).Table("positions AS p").
-		Select("p.*, " + positionBalanceUnconfirmedSQL + " AS balance_unconfirmed").
+	query, unconfirmed := r.db.WithContext(ctx).Table("positions AS p"), positionBalanceUnconfirmedSQL
+	if r.current {
+		// Both branches already exclude deleted rows.
+		query, unconfirmed = r.db.WithContext(ctx).Unscoped().Table(currentPositionsSQL), currentUnconfirmedSQL
+	}
+	return query.
+		Select("p.*, " + unconfirmed + " AS balance_unconfirmed").
 		Joins("JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id")
 }
 

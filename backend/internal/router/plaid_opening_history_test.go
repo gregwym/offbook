@@ -40,16 +40,20 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 		{name: "unknown cash stays unobserved", unknownCash: true},
 		{name: "missing quantity without cash then recovery", holdingCase: "missing without cash"},
 		{name: "missing quantity with zero cash then recovery", holdingCase: "missing with zero cash"},
+		{name: "owner match with a reported zero replaces only the current quantity", holdingCase: "zero"},
 		{name: "identical source row is counted once", holdingCase: "duplicate"},
 		{name: "conflicting source rows stay unobserved even when their values add up", holdingCase: "conflict"},
 		{name: "a total and its components are not three positions", holdingCase: "total and parts"},
+		{name: "same symbol different securities require a decision", holdingCase: "ambiguous"},
 		{name: "unconfirmed split still imports trades", holdingCase: "unconfirmed"},
 		{name: "unconfirmed split does not replace a confirmed balance", holdingCase: "later unconfirmed"},
 	} {
 		name, staged, unknownCash := test.name, test.staged, test.unknownCash
 		t.Run(name, func(t *testing.T) {
+			zero := test.holdingCase == "zero"
 			missingQuantity := test.holdingCase == "missing without cash" || test.holdingCase == "missing with zero cash"
-			unconfirmed := test.holdingCase == "unconfirmed" || test.holdingCase == "conflict" || test.holdingCase == "total and parts"
+			split := test.holdingCase == "conflict" || test.holdingCase == "total and parts"
+			unconfirmed := test.holdingCase == "unconfirmed" || split || test.holdingCase == "ambiguous"
 			check := func(err error) {
 				t.Helper()
 				if err != nil {
@@ -67,18 +71,25 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					check(db.Unscoped().Where("user_id = ?", user.ID).Delete(row).Error)
 				}
 				check(db.Unscoped().Delete(&user).Error)
-				assets := db.Model(&model.Asset{}).Select("id").Where("symbol = ?", prefix)
+				assets := db.Model(&model.Asset{}).Select("id").Where("symbol IN ?", []string{prefix, prefix + "-B"})
 				check(db.Where("asset_id IN (?)", assets).Delete(&model.Price{}).Error)
-				check(db.Where("symbol = ?", prefix).Delete(&model.Asset{}).Error)
+				check(db.Where("symbol IN ?", []string{prefix, prefix + "-B"}).Delete(&model.Asset{}).Error)
 			})
 
 			itemID, accountID := prefix+"-item", prefix+"-portfolio"
 			item := map[string]any{"item_id": itemID, "products": []string{"investments"}, "consented_products": []string{"investments"}}
 			firstSecurity, otherSecurity, cash := "first-stock", "other-stock", "cash"
 			security := func(id, ticker, kind string) map[string]any {
-				return map[string]any{"security_id": id, "ticker_symbol": ticker, "type": kind, "iso_currency_code": "USD"}
+				return map[string]any{"security_id": id, "ticker_symbol": ticker, "isin": "XS0000000001", "type": kind, "iso_currency_code": "USD"}
 			}
 			securities := []any{security(firstSecurity, prefix, "equity"), security(otherSecurity, prefix, "equity"), security(cash, "USD", "cash")}
+			if zero {
+				securities[1] = security(otherSecurity, prefix+"-B", "equity")
+				securities[1].(map[string]any)["isin"] = "XS0000000002"
+			}
+			if test.holdingCase == "ambiguous" {
+				securities[1].(map[string]any)["isin"] = "XS0000000002"
+			}
 			holding := func(id string, quantity, price int) map[string]any {
 				return map[string]any{"security_id": id, "account_id": accountID, "quantity": quantity, "institution_price": price, "institution_value": quantity * price, "iso_currency_code": "USD"}
 			}
@@ -94,7 +105,13 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 				if staged && step >= 2 {
 					cashQuantity = 10
 				}
-				total := 100 + cashQuantity
+				total, shares := 100+cashQuantity, 10
+				if zero {
+					total = 120
+					if step > 0 {
+						total, shares = 20, 0
+					}
+				}
 				if unknownCash || test.holdingCase == "unconfirmed" || (test.holdingCase == "later unconfirmed" && step >= 4) {
 					total = 101
 				}
@@ -112,6 +129,8 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 					}
 					holdings := []any{holding(firstSecurity, 4, 10), holding(otherSecurity, 6, 10), cashHolding}
 					switch {
+					case zero:
+						holdings = []any{holding(firstSecurity, shares, 10), holding(otherSecurity, 2, 10), cashHolding}
 					case missingQuantity && step < 4:
 						stock := holding(firstSecurity, 10, 10)
 						stock["quantity"] = nil
@@ -199,6 +218,46 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 				check(json.Unmarshal(call(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &reply))
 				return reply.Data
 			}
+			if zero {
+				before := readAccount()
+				if before.Balance.String() != "120" || len(before.HoldingSources) != 2 {
+					t.Fatalf("expected two holdings worth 120: %+v", before)
+				}
+				for _, holding := range before.HoldingSources {
+					if holding.AutomaticID == nil {
+						t.Fatal("expected a match for each security")
+					}
+					check(db.Create(&model.Price{AssetID: *holding.AutomaticID, QuoteAssetID: account.PrimaryQuoteAssetID, Price: decimal.NewFromInt(10), AsOf: older, Source: "plaid"}).Error)
+				}
+				source := before.HoldingSources[0]
+				if source.Symbol != prefix {
+					t.Fatalf("missing first security: %+v", source)
+				}
+				choice, err := json.Marshal(service.HoldingChoice{ID: source.ID, AsOf: source.AsOf, AssetID: source.AutomaticID})
+				check(err)
+				call(http.MethodPut, fmt.Sprintf("/accounts/%d/holding-choice", account.ID), string(choice), 204)
+				for step := int32(1); step <= 2; step++ {
+					phase.Store(step)
+					sync()
+					view := readAccount()
+					if len(view.HoldingSources) != 2 {
+						t.Fatalf("missing holding sources: %+v", view.HoldingSources)
+					}
+					a := view.HoldingSources[0]
+					if a.ChosenAssetID == nil || *a.ChosenAssetID != *source.AutomaticID || a.Quantity == nil || !a.Quantity.IsZero() || a.Ledger == nil || a.Ledger.String() != "10" {
+						t.Fatalf("expected saved choice, reported zero and ledger 10: %+v", a)
+					}
+					var summary struct{ Data service.DashboardSummary }
+					check(json.Unmarshal(call(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &summary))
+					var history struct{ Data []service.NetWorthPoint }
+					check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=2", "", 200).Body.Bytes(), &history))
+					if view.Balance.String() != "20" || view.Positions == nil || len(*view.Positions) != 1 || (*view.Positions)[0].Symbol != prefix+"-B" ||
+						summary.Data.NetWorth != "20" || len(history.Data) != 2 || history.Data[0].Total != "120" || history.Data[1].Total != "20" {
+						t.Errorf("step %d: account=%s net worth=%s history=%+v, want 20, 20 and [120, 20]", step, view.Balance, summary.Data.NetWorth, history.Data)
+					}
+				}
+				return
+			}
 			if missingQuantity {
 				items := call(http.MethodGet, "/plaid/items", "", 200)
 				if !strings.Contains(items.Body.String(), `"last_sync_status":"ok_with_errors"`) {
@@ -223,7 +282,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 				phase.Store(step)
 				sync()
 				wantStatus := "ok"
-				if unknownCash || unconfirmed || test.holdingCase == "later unconfirmed" {
+				if unknownCash || (unconfirmed && !split) || test.holdingCase == "later unconfirmed" {
 					wantStatus = "ok_with_errors"
 				}
 				items := call(http.MethodGet, "/plaid/items", "", 200)
@@ -299,6 +358,14 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			if test.holdingCase == "later unconfirmed" && len(stockSnapshots) != 1 {
 				t.Fatalf("expected only the original confirmed observation, got %d", len(stockSnapshots))
 			}
+			if staged {
+				// Ten current shares, even though delayed trades add six more to
+				// the opening on the ledger. Keep the ledger cash and past months.
+				latestTotal = "40"
+			}
+			if split {
+				latestTotal = "100"
+			}
 			var history struct{ Data []service.NetWorthPoint }
 			check(json.Unmarshal(call(http.MethodGet, "/dashboard/net-worth?months=3", "", 200).Body.Bytes(), &history))
 			if len(history.Data) != 3 || history.Data[0].Total != pastTotal || history.Data[1].Total != pastTotal || history.Data[2].Total != latestTotal {
@@ -309,13 +376,23 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 				check(db.Create(&model.Price{AssetID: stock.ID, QuoteAssetID: account.PrimaryQuoteAssetID, Price: decimal.NewFromInt(10), AsOf: time.Now().UTC(), Source: "manual"}).Error)
 			}
 			accountView := readAccount()
+			if test.holdingCase == "ambiguous" {
+				if len(accountView.HoldingSources) != 2 || accountView.HoldingSources[0].TargetID != nil || accountView.HoldingSources[1].TargetID != nil {
+					t.Fatal("homonyms merged")
+				}
+			}
 			wantCurrent := latestTotal
 			if unknownCash {
 				if history.Data[2].Complete || !accountView.Unconfirmed || accountView.BalanceComplete {
 					t.Fatal("missing cash marked complete")
 				}
 			}
-			if unconfirmed {
+			if split {
+				wantCurrent = "100"
+				if accountView.Positions == nil || len(*accountView.Positions) != 1 || (*accountView.Positions)[0].Quantity.String() != "10" || !accountView.BalanceComplete || !stockTraded.Equal(decimal.NewFromInt(4)) {
+					t.Fatalf("expected current 10 on ledger 4: %+v", accountView)
+				}
+			} else if unconfirmed {
 				wantCurrent = "40"
 				if history.Data[2].Complete || accountView.BalanceComplete || accountView.Positions == nil ||
 					len(*accountView.Positions) != 1 || !(*accountView.Positions)[0].Unconfirmed || !accountView.Unconfirmed || !stockTraded.Equal(decimal.NewFromInt(4)) {

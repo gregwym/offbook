@@ -121,12 +121,13 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	}
 	defer zeroBytes(tokenBytes)
 
+	started := time.Now().UTC()
 	snapshot, err := s.client.FetchHoldings(ctx, string(tokenBytes))
 	if err != nil {
 		return HoldingsReconcileResult{}, err
 	}
 
-	plan := holdingsImport{snapshot, portfoliosNeedingHoldings, time.Now().UTC(), recordStatus}
+	plan := holdingsImport{snapshot, portfoliosNeedingHoldings, started, recordStatus}
 	if withHistory {
 		// Resolve asset IDs in the history transaction. Record the quantities
 		// only after its trades, so the initial opening excludes those flows.
@@ -192,8 +193,8 @@ type holdingsImport struct {
 func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, state itemHistory) (HoldingsReconcileResult, error) {
 	snapshot, userID, plaidItemID, asOf := h.snapshot, item.UserID, item.PlaidItemID, h.asOf
 	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
-	holdings, repeated := uniqueReportedHoldings(snapshot.Holdings)
-	snapshot.Holdings = holdings
+	groups := groupHoldings(snapshot.Holdings)
+	snapshot.Holdings = uniqueReportedHoldings(snapshot.Holdings)
 	// The holdings response is newer than account discovery. An explicitly
 	// zero total can confirm an empty snapshot; an omitted account cannot.
 	missing := make(map[string]bool)
@@ -264,6 +265,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		symbol, reason      string
 		needsPortfolioTotal bool
 		incompleteCostBasis bool
+		split               bool
 	}
 	type skippedHolding struct {
 		key            observedPositionKey
@@ -276,6 +278,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 		skipped = append(skipped, skippedHolding{key, position.symbol, position.reason})
 	}
+	identities := make(map[observedPositionKey][]investmentSecurityKey)
 	positions := make(map[observedPositionKey]reportedPosition)
 	for _, h := range snapshot.Holdings {
 		if state.accounts[h.PlaidAccountID].Retired {
@@ -291,11 +294,12 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			continue
 		}
 		securityKey := investmentSecurityKey{h.PlaidAccountID, h.PlaidSecurityID}
-		repeat, duplicate := repeated[securityKey]
-		conflicting := repeat.conflict
+		group := groups[securityKey]
+		duplicate := len(group.rows) > 1
+		conflicting := duplicate && group.conflict
 		reason := ""
 		switch {
-		case repeat.quantitiesDiffer:
+		case group.quantitiesDiffer:
 			reason = "Plaid reported different quantities for the same security"
 		case conflicting:
 			reason = "Plaid returned conflicting details for the same security"
@@ -342,7 +346,16 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		// A snapshot can contain several holdings for the same ledger asset.
 		key := observedPositionKey{ref.ID, assetID}
 		position, anotherSecurity := positions[key]
+		if SecurityKind(security.Type, security.IsCashEquivalent) != model.AssetKindFiat {
+			identities[key] = append(identities[key], securityKey)
+		}
 		position.plaidAccountID = h.PlaidAccountID
+		if conflicting && group.quantity != nil && SecurityKind(security.Type, security.IsCashEquivalent) != model.AssetKindFiat {
+			// Split quantities inform the current view, never a historical opening.
+			position.split = true
+			h.Quantity = *group.quantity
+			h.InstitutionPrice = group.price
+		}
 		position.quantity = position.quantity.Add(h.Quantity)
 		position.unconfirmed = position.unconfirmed || conflicting || h.MissingQuantity
 		position.symbol = SecuritySymbol(security)
@@ -362,10 +375,41 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		positions[key] = position
 	}
 	complete := completePortfolios(snapshot, assetBySecurity, asOf)
-	for key, repeat := range repeated {
-		if repeat.conflict {
+	for key, group := range groups {
+		if group.conflict {
 			delete(complete, key.accountID)
 		}
+	}
+	for key, keys := range identities {
+		if len(keys) < 2 {
+			continue
+		}
+		first := keys[0]
+		ambiguous := false
+		for _, other := range keys[1:] {
+			if !sameInstrument(securities[first.securityID], securities[other.securityID]) {
+				ambiguous = true
+				break
+			}
+		}
+		if ambiguous {
+			delete(complete, first.accountID)
+			position := positions[key]
+			position.unconfirmed, position.split, position.reason = true, false, "Different securities share a ticker. Review the matches in Holdings"
+			positions[key] = position
+		}
+	}
+	for _, keys := range identities {
+		if len(keys) < 2 {
+			continue
+		}
+		_, confirmed := complete[keys[0].accountID]
+		for _, k := range keys {
+			groups[k].ambiguous = !confirmed
+		}
+	}
+	if err := storeHoldingLinks(ctx, tx, item, accountIDCache, h.snapshot, groups, securities, assetBySecurity, asOf); err != nil {
+		return result, err
 	}
 	// Neither cash identity is absent. Other securities still reconcile.
 	for id, alias := range cashAliases {
@@ -429,28 +473,30 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	prices := make(map[quoteKey]decimal.Decimal)
 	for key, reported := range positions {
 		portfolio, confirmed := complete[reported.plaidAccountID]
-		if reported.unconfirmed || (reported.needsPortfolioTotal && !confirmed) {
-			skip(key, reported)
-			continue
-		}
-		// A first zero can anchor an opening just as a positive report can.
-		// Require the same coverage as a closure, except for explicit cash.
-		ref := accountIDCache[reported.plaidAccountID]
-		if reported.quantity.IsZero() && key.assetID != ref.AssetID {
-			quote, err := assets.GetByID(ctx, ref.AssetID)
-			if err != nil {
-				return result, err
-			}
-			if !confirmed || !portfolio.covers(quote.Symbol, ref.AssetID) {
+		if !reported.split {
+			if reported.unconfirmed || (reported.needsPortfolioTotal && !confirmed) {
 				skip(key, reported)
 				continue
 			}
+			// A first zero can anchor an opening just as a positive report can.
+			// Require the same coverage as a closure, except for explicit cash.
+			ref := accountIDCache[reported.plaidAccountID]
+			if reported.quantity.IsZero() && key.assetID != ref.AssetID {
+				quote, err := assets.GetByID(ctx, ref.AssetID)
+				if err != nil {
+					return result, err
+				}
+				if !confirmed || !portfolio.covers(quote.Symbol, ref.AssetID) {
+					skip(key, reported)
+					continue
+				}
+			}
+			p := reportedHolding{key: key, quantity: reported.quantity, asOf: asOf}
+			if !reported.incompleteCostBasis {
+				p.cost = &reported.costBasis
+			}
+			result.reports = append(result.reports, p)
 		}
-		p := reportedHolding{key: key, quantity: reported.quantity, asOf: asOf}
-		if !reported.incompleteCostBasis {
-			p.cost = &reported.costBasis
-		}
-		result.reports = append(result.reports, p)
 		for _, quote := range reported.prices {
 			market := quoteKey{key.assetID, quote.currency}
 			if previous, found := prices[market]; found && !previous.Equal(quote.amount) {
@@ -504,34 +550,19 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	return result, nil
 }
 
-type repeatedHolding struct{ conflict, quantitiesDiffer bool }
-
-// Plaid's quantity is the total for a security. Keep one record per account and
-// security, and track whether repeated records disagree on any field we use.
-func uniqueReportedHoldings(holdings []PlaidHolding) ([]PlaidHolding, map[investmentSecurityKey]repeatedHolding) {
-	indexBySecurity := make(map[investmentSecurityKey]int, len(holdings))
-	unique := make([]PlaidHolding, 0, len(holdings))
-	repeated := make(map[investmentSecurityKey]repeatedHolding)
-	for _, holding := range holdings {
-		key := investmentSecurityKey{holding.PlaidAccountID, holding.PlaidSecurityID}
-		index, found := indexBySecurity[key]
-		if !found {
-			indexBySecurity[key] = len(unique)
-			unique = append(unique, holding)
-			continue
+// Only a single unambiguous report can establish an opening. Keep
+// provider order for asset resolution, and all rows for the current view.
+func uniqueReportedHoldings(rows []PlaidHolding) []PlaidHolding {
+	seen := map[investmentSecurityKey]bool{}
+	unique := make([]PlaidHolding, 0, len(rows))
+	for _, row := range rows {
+		k := investmentSecurityKey{row.PlaidAccountID, row.PlaidSecurityID}
+		if !seen[k] {
+			seen[k] = true
+			unique = append(unique, row)
 		}
-		first := unique[index]
-		repeat := repeated[key]
-		different := !first.Quantity.Equal(holding.Quantity)
-		repeat.quantitiesDiffer = repeat.quantitiesDiffer || (!first.MissingQuantity && !holding.MissingQuantity && different)
-		repeat.conflict = repeat.conflict ||
-			first.MissingQuantity != holding.MissingQuantity || different ||
-			first.MissingValue != holding.MissingValue || !first.InstitutionValue.Equal(holding.InstitutionValue) ||
-			first.IsoCurrencyCode != holding.IsoCurrencyCode || !first.InstitutionPrice.Equal(holding.InstitutionPrice) ||
-			!first.CostBasis.Equal(holding.CostBasis)
-		repeated[key] = repeat
 	}
-	return unique, repeated
+	return unique
 }
 
 // A missing holding can establish zero only when the reported holdings

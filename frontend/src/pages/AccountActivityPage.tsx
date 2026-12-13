@@ -126,7 +126,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
         )}
       </section>
       {view.kind === 'transactions' && <TransactionsPage scope={{ account, refreshAccount }} />}
-      {view.kind === 'holdings' && <AccountHoldings account={account} />}
+      {view.kind === 'holdings' && <AccountHoldings account={account} refreshAccount={refreshAccount} />}
       {view.kind === 'reconciliation' && <ReconciliationPage key={account.id} account={account} refreshAccount={refreshAccount} />}
     </>
   )

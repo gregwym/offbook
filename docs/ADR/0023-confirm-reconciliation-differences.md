@@ -2,6 +2,8 @@
 
 **Status:** Accepted for #804, 2026-12-12. Partially supersedes [ADR-0017](0017-event-sourced-quantity.md). [ADR-0024](0024-first-bank-report.md) replaces only the first-report timing in decision 2 for linked bank and card activity. [ADR-0028](0028-linked-card-statements.md) supersedes decisions 3–5 for live reports on Plaid credit cards. The [polling schedule](0021-plaid-polling-sync.md) is unchanged.
 
+[ADR 0031](0031-plaid-holding-links.md) supersedes only the current valuation of split and owner-matched Plaid holdings. The original ledger and closed-month rules still apply.
+
 ## Why change
 
 A bank can report a new balance before the matching activity arrives. A second pull can repeat the same report. Posting an adjustment and later reversing it makes the register harder to explain. Moving the opening instead silently rewrites month-end history. Showing the report as the main balance would also disagree with a rebuild from transactions.

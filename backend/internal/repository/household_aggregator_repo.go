@@ -351,8 +351,8 @@ func (r *householdAggregatorRepo) SharedPositions(ctx context.Context, accountID
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT a.id AS account_id, a.primary_quote_asset_id, currency.symbol AS balance_currency,
 		       a.user_id, p.asset_id, p.quantity, asset.kind, asset.symbol,
-		       `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed
-		FROM positions p
+		       `+currentUnconfirmedSQL+` AS balance_unconfirmed
+		FROM `+currentPositionsSQL+`
 		JOIN accounts a ON a.id = p.account_id AND a.deleted_at IS NULL
 		LEFT JOIN assets currency ON currency.id = a.primary_quote_asset_id AND currency.kind = 'fiat'
 		JOIN assets asset ON asset.id = p.asset_id
@@ -371,23 +371,28 @@ func (r *householdAggregatorRepo) FoldByAccountSetAsOf(ctx context.Context, acco
 		Qty     string
 	}
 	var rows []row
+	args := []any{accountIDs, accountIDs, model.KindOpeningBalance, asOf}
+	sqlPositions := trendPositions(asOf, "account_id IN ?", accountIDs, &args)
 	if err := r.db.WithContext(ctx).Raw(`
 		WITH day0 AS (
 			SELECT account_id, asset_id, MIN(transaction_date) AS first_date
 			FROM transactions
 			WHERE deleted_at IS NULL AND account_id IN ?
 			GROUP BY account_id, asset_id
-		)
-		SELECT t.asset_id, COALESCE(SUM(t.amount), 0)::text AS qty
+		),
+ balances AS (
+ SELECT t.user_id,t.account_id,t.asset_id,SUM(t.amount) AS quantity
 		FROM transactions t
 		JOIN day0 d ON d.account_id = t.account_id AND d.asset_id = t.asset_id
 		WHERE t.deleted_at IS NULL
 		  AND t.account_id IN ?
 		  AND CASE WHEN t.kind = ? THEN d.first_date ELSE t.transaction_date END <= ?
-		GROUP BY t.asset_id
-		HAVING COALESCE(SUM(t.amount), 0) <> 0
-		ORDER BY t.asset_id
-	`, accountIDs, accountIDs, model.KindOpeningBalance, asOf).Scan(&rows).Error; err != nil {
+		GROUP BY t.user_id,t.account_id,t.asset_id
+ )
+ SELECT asset_id,SUM(quantity)::text AS qty
+ FROM (`+sqlPositions+`) p
+ GROUP BY asset_id HAVING SUM(quantity)<>0 ORDER BY asset_id
+	`, args...).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	out := make([]model.Position, 0, len(rows))
@@ -466,8 +471,8 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		                     OR COALESCE(rate.as_of >= ?, FALSE)))) AS complete
 		FROM accounts a
 		JOIN assets qa ON qa.id = a.primary_quote_asset_id
-		LEFT JOIN positions p ON p.deleted_at IS NULL AND p.account_id = a.id
-		CROSS JOIN LATERAL (SELECT `+positionBalanceUnconfirmedSQL+` AS balance_unconfirmed) valuation
+		LEFT JOIN `+currentPositionsSQL+` ON p.deleted_at IS NULL AND p.account_id = a.id
+		CROSS JOIN LATERAL (SELECT `+currentUnconfirmedSQL+` AS balance_unconfirmed) valuation
 		LEFT JOIN LATERAL (
 		       SELECT pr.price, pr.as_of
 		       FROM prices pr

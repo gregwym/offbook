@@ -1,0 +1,60 @@
+package repository
+
+import "time"
+
+// A decision belongs to an active account connection, never to a ticker
+// globally. Keep the provider identifier out of the response.
+const HoldingLinksSQL = `SELECT h.*, a.user_id,
+ COALESCE(h.chosen_asset_id, CASE WHEN NOT h.ambiguous THEN h.source_asset_id END) AS target_id
+ FROM plaid_holding_links h
+ JOIN accounts a ON a.id=h.account_id AND a.deleted_at IS NULL
+ JOIN plaid_items i ON i.id=h.plaid_item_id AND i.user_id=a.user_id AND i.deleted_at IS NULL
+ AND a.plaid_item_id=i.plaid_item_id AND a.plaid_account_id IS NOT NULL
+ WHERE h.present AND a.is_active AND a.account_type IN ('investment','crypto')`
+
+// Replace a mapped position once. A normal single report still follows
+// the ledger. A manual move consumes its original position too.
+// A known zero must still replace the ledger row before display filters it.
+const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
+ mapped AS (
+   SELECT user_id,account_id,target_id AS asset_id,SUM(quantity) AS quantity,
+          MAX(as_of) AS updated_at, MIN(id) AS link_id
+   FROM sources s WHERE target_id IS NOT NULL
+   GROUP BY user_id,account_id,target_id
+   HAVING bool_and(quantity IS NOT NULL) AND
+     (count(*)>1 OR bool_or(chosen_asset_id IS NOT NULL OR jsonb_array_length(parts)>1)
+      OR EXISTS (SELECT 1 FROM sources moved WHERE moved.account_id=s.account_id
+         AND moved.source_asset_id=s.target_id AND moved.chosen_asset_id<>s.target_id))
+ ), replaced AS (
+   SELECT account_id,asset_id FROM mapped
+   UNION
+   SELECT s.account_id,s.source_asset_id FROM sources s
+   JOIN mapped m ON m.account_id=s.account_id AND m.asset_id=s.target_id
+ )`
+
+const currentPositionsSQL = `(WITH ` + mappedHoldingsSQL + `
+ SELECT p.id,p.user_id,p.account_id,p.asset_id,p.quantity,p.cost_basis,p.updated_at,p.deleted_at,false AS mapped
+ FROM positions p WHERE p.deleted_at IS NULL AND NOT EXISTS (
+   SELECT FROM replaced r WHERE r.account_id=p.account_id AND r.asset_id=p.asset_id)
+ UNION ALL
+ SELECT COALESCE(p.id,-m.link_id),m.user_id,m.account_id,m.asset_id,m.quantity,
+        NULL::numeric,m.updated_at,NULL::timestamptz,true
+ FROM mapped m LEFT JOIN positions p ON p.user_id=m.user_id AND p.account_id=m.account_id
+   AND p.asset_id=m.asset_id AND p.deleted_at IS NULL
+) p`
+
+const currentUnconfirmedSQL = "(NOT p.mapped AND " + positionBalanceUnconfirmedSQL + ")"
+
+// Closed months always use the original fold. The open month overlays
+// just the mapped positions, inside the same personal or shared scope.
+func trendPositions(asOf time.Time, scope string, value any, args *[]any) string {
+	if asOf.Before(time.Now()) {
+		return "SELECT *,false AS mapped FROM balances"
+	}
+	*args = append(*args, value)
+	return `WITH ` + mappedHoldingsSQL + `
+ SELECT b.user_id,b.account_id,b.asset_id,b.quantity,false AS mapped FROM balances b
+ WHERE NOT EXISTS (SELECT FROM replaced r WHERE r.account_id=b.account_id AND r.asset_id=b.asset_id)
+ UNION ALL
+ SELECT user_id,account_id,asset_id,quantity,true FROM mapped WHERE ` + scope
+}

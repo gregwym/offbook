@@ -41,7 +41,8 @@ type AccountResponse struct {
 	// non-nil slice: [] when the balance is complete.
 	UnpricedAssets []UnpricedAsset `json:"unpriced_assets"`
 	// Positions are included on the detail response for investment and crypto accounts.
-	Positions *[]AccountPosition `json:"positions,omitempty"`
+	Positions      *[]AccountPosition `json:"positions,omitempty"`
+	HoldingSources []HoldingSource    `json:"holding_sources,omitempty"`
 
 	// LastObservedAt/LastObservedSource surface the most recent
 	// account_balance_observations row (ADR-0017) across the account's

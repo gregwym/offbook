@@ -17,6 +17,19 @@ export type UnpricedAsset = {
   quote_asset_id?: number
 }
 
+export type HoldingSource = {
+  security_name?: string
+  id: number
+  symbol: string
+  as_of: string
+  automatic_id: number | null
+  chosen_asset_id: number | null
+  target_id: number | null
+  quantity: string | null
+  ledger: string | null
+  parts: { quantity: string | null; reason?: 'duplicate' | 'total' | 'included' }[]
+}
+
 export type Account = {
   id: number
   user_id: number
@@ -39,6 +52,7 @@ export type Account = {
   unpriced_assets?: UnpricedAsset[]
   // Included only when reading one investment or crypto account.
   positions?: AccountPosition[]
+  holding_sources?: HoldingSource[]
   last_four?: string | null
   plaid_account_id?: string | null
   plaid_item_id?: string | null

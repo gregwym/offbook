@@ -127,3 +127,77 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
   expect(screen.getByRole('link', { name: /USD.*transactions/ })).toHaveAttribute('href', '/accounts/1/holdings/1')
   expect(screen.getByText('Needs a price').closest('tr')).not.toHaveTextContent('Unverified')
 })
+
+it('keeps reported zeros separate from missing quantities and from other assets', async () => {
+  const zero = {
+    id: 81, symbol: 'SYN', quantity: '0', ledger: '10', automatic_id: 23, target_id: 23,
+    chosen_asset_id: 23, as_of: '2026-02-03T12:00:00Z', parts: [{ quantity: '0' }],
+  }
+  server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: {
+    ...account1, account_type: 'crypto', positions: [],
+    holding_sources: [
+      zero,
+      { ...zero, id: 82, symbol: 'OTHER', ledger: '2', automatic_id: 24, target_id: 24, chosen_asset_id: 24 },
+      { ...zero, id: 83, symbol: 'UNKNOWN', ledger: null, automatic_id: null, target_id: null,
+        chosen_asset_id: null, quantity: null, parts: [{ quantity: null }] },
+    ],
+  } })))
+  openAccount('/accounts/1/holdings')
+  fireEvent.click(await screen.findByText('SYN · Plaid details'))
+  expect(screen.getByText('Plaid 0 · Ledger 10')).toBeVisible()
+  expect(screen.getByText('OTHER · Plaid details')).toHaveTextContent('Difference to review: -2')
+  expect(screen.getByText('Unconfirmed · Plaid details')).not.toHaveTextContent('Difference to review')
+})
+
+it('expands Plaid quantities, previews a cross-symbol match and restores automatic matching', async () => {
+  const source = {
+    id: 81, symbol: 'SYN2', quantity: '3.000000000000000001', ledger: '1', automatic_id: 23,
+    as_of: '2026-02-03T12:00:00Z',
+    parts: [{ quantity: '1' }, { quantity: '2.000000000000000001' }, { quantity: '1', reason: 'duplicate' }],
+  }
+  const target = {
+    ...source, id: 82, symbol: 'SYN', quantity: '7', ledger: '7', automatic_id: 22, target_id: 22,
+    chosen_asset_id: null, parts: [{ quantity: '7' }],
+  }
+  let manual = false
+  const writes: unknown[] = []
+  server.use(
+    http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: {
+      ...account1, account_type: 'crypto',
+      positions: [
+        { asset_id: 22, symbol: 'SYN', kind: 'crypto', quantity: manual ? '10.000000000000000001' : '7', value: '70' },
+        ...manual ? [] : [{ asset_id: 23, symbol: 'SYN2', kind: 'crypto', quantity: source.quantity, value: '30' }],
+      ],
+      holding_sources: [{ ...source, target_id: manual ? 22 : 23, chosen_asset_id: manual ? 22 : null }, target],
+    } })),
+    http.get('/api/v1/assets', () => HttpResponse.json({ data: [
+      { id: 22, symbol: 'SYN', kind: 'crypto' }, { id: 23, symbol: 'SYN2', kind: 'crypto' },
+    ] })),
+    http.put('/api/v1/accounts/1/holding-choice', async ({ request }) => {
+      writes.push(await request.json())
+      manual = !manual
+      return new HttpResponse(null, { status: 204 })
+    }),
+  )
+  openAccount('/accounts/1/holdings')
+  fireEvent.click(await screen.findByText('SYN2 · Plaid details'))
+  expect(screen.getByText(/Difference to review: 2.000000000000000001/)).toBeVisible()
+  expect(screen.getByText(/Duplicate, excluded/)).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Change match for SYN2' }))
+  await screen.findByRole('option', { name: /^SYN ·/ })
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '22' } })
+  expect(screen.getByText(/After saving: SYN · 10.000000000000000001/)).toBeVisible()
+  expect(writes).toEqual([])
+  fireEvent.click(screen.getByRole('button', { name: 'Save match' }))
+  await screen.findByRole('cell', { name: '10.000000000000000001' })
+  expect(screen.queryByRole('link', { name: /SYN2.*transactions/ })).toBeNull()
+  fireEvent.click(screen.getByText('SYN · Plaid details'))
+  fireEvent.click(screen.getByRole('button', { name: 'Change match for SYN2' }))
+  fireEvent.change(screen.getByRole('combobox'), { target: { value: '0' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save match' }))
+  await screen.findByRole('link', { name: /SYN2.*transactions/ })
+  expect(writes).toEqual([
+    { id: 81, as_of: source.as_of, previous: null, asset_id: 22 },
+    { id: 81, as_of: source.as_of, previous: 22, asset_id: 0 },
+  ])
+})
