@@ -20,7 +20,7 @@ export function OrganizeTransactions({ onChange }: { onChange: () => void }) {
         setResult(undefined)
       } else {
         const next = await applyRules('organize', action === 'preview')
-        setMessage(formatApplyResult(next))
+        setMessage(formatApplyResult(next, 'organize'))
         setResult(next)
       }
       if (action !== 'preview') onChange()

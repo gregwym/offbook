@@ -129,12 +129,24 @@ describe('TransactionsPage review inbox (#424)', () => {
     )
     renderPage(<TransactionsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await screen.findByText(/2 would change category/)
+    await screen.findByText(/2 would change category, 1 with tag changes/)
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
     fireEvent.click(screen.getByRole('button', { name: 'Apply to all personal accounts' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Undo organization' }))
     await screen.findByText(/2 transactions are back/)
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
+  })
+
+  it('reports tag changes without implying additions when a disabled rule only removes a tag', async () => {
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const { dry_run } = await request.json() as { dry_run?: boolean }
+      return HttpResponse.json({ data: { scanned: 1, updated: 1, tagged: 1, skipped_manual: 0, dry_run: !!dry_run } })
+    }))
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    await screen.findByText(/1 would have tag changes/)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to all personal accounts' }))
+    await screen.findByText(/1 had tag changes/)
   })
 
   it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {

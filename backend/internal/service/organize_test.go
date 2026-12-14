@@ -280,6 +280,10 @@ func TestOrganize_KeepOwnerTags(t *testing.T) {
 	if err := g.Model(&rule).Update("is_active", false).Error; err != nil {
 		t.Fatal(err)
 	}
+	if r, err := svc.Preview(ctx, uid, "organize"); err != nil || r.Tagged != 1 || r.Updated != 1 {
+		t.Fatalf("preview obsolete tag removal: %+v %v", r, err)
+	}
+	check("Mine", "new")
 	if r, err := svc.Apply(ctx, uid, "organize"); err != nil || r.Tagged != 1 {
 		t.Fatalf("remove obsolete tag: %+v %v", r, err)
 	}
