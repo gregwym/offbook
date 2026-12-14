@@ -24,6 +24,12 @@ A later Plaid portfolio can establish a zero report for a previously reported se
 
 For example, if a portfolio with cash and nine shares later reports only cash covering the whole account, the owner sees a zero report against nine booked shares. Only a booked sale or an owner-confirmed correction changes the ledger. See `TestBrokerageClosedHolding` and `TestPlaidInvestmentHistory_CombinedAndScheduledSync`.
 
+### Broker rounding and omitted sales (#902)
+
+Sum the institution values at full precision. Accept an exact match or a nonzero reported total equal to the sum rounded once to the currency’s accounting precision. Keep the reported total intact. A more precise discrepancy, unknown currency precision or a zero total requires exact equality. No tolerance applies to quantities. For example, USD 100 and USD 12.348 support a report of USD 112.35 but not USD 112.34 or USD 112.349.
+
+After booking activity, revisit unconfirmed holdings even when the current response has no new trades. If a security is absent and the ledger is negative, verify the outgoing quantities against booked ordinary sales. A short sale or missing evidence cannot establish an opening. Keep unconfirmed quantities marked as such and reserve price suggestions for confirmed holdings. See `TestCompletePortfolios_ReportedPrecision` and `TestBrokerageRoundedSales`.
+
 ## Split holdings and first reports (#832)
 
 [Plaid reports quantity as a total](https://plaid.com/docs/api/products/investments/#investmentsholdingsget). Group rows within one account. Count identical reports for the same security once. If rows for that security disagree, do not choose one or add them, even when their values sum to the account balance. Keep the original trade history. Distinct security IDs mapped to one asset can contribute separate quantities when the portfolio total checks out.

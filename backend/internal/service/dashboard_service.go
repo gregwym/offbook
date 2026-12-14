@@ -39,8 +39,7 @@ type DashboardSummary struct {
 	Period           PeriodWindow `json:"period"`
 	NetWorth         string       `json:"net_worth"`
 	NetWorthComplete bool         `json:"net_worth_complete"`
-	// NetWorthUnpriced names each asset left out of NetWorth (#599), so the
-	// UI can say which price or exchange rate is missing; [] when complete.
+	// NetWorthUnpriced suggests prices and exchange rates for confirmed quantities.
 	// NetWorthCurrency is the quote currency the headline is in (the user's
 	// primary currency), for "EUR → USD" wording. Both need the asset repo.
 	NetWorthUnpriced []UnpricedAsset                 `json:"net_worth_unpriced"`

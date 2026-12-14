@@ -43,14 +43,12 @@ export type Account = {
   // (per ADR-0013). Derived server-side from the chosen currency on
   // create — clients shouldn't try to mutate it.
   primary_quote_asset_id: number
-  // balance is derived server-side from positions × prices (ADR-0013) on
-  // GET responses. balance_complete=false means some position had no fresh
-  // price, so balance is a partial sum — never treat it as the full value.
+  // The server derives the balance from positions × prices (ADR-0013).
+  // A complete balance needs confirmed quantities and fresh prices.
   balance: string
   balance_complete: boolean
   holdings_pending?: boolean
-  // unpriced_assets names each holding behind balance_complete=false (#530)
-  // so the UI can say which one needs a price. [] when complete.
+  // Price suggestions cover confirmed quantities only.
   unpriced_assets?: UnpricedAsset[]
   // Included only when reading one investment or crypto account.
   positions?: AccountPosition[]

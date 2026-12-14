@@ -181,11 +181,10 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err != nil {
 			return err
 		}
-		err = persistSourceCaptures(ctx, tx, item, sources)
-		if err != nil {
+		if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
 			return err
 		}
-		return nil
+		return reconcileAbsentHoldings(ctx, tx, item.UserID, selected, holdings)
 	})
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
@@ -468,6 +467,11 @@ func applyInvestmentHistory(
 			return result, err
 		}
 	}
+	return result, nil
+}
+
+// Look up the booked originals after capture, even if this poll returned no trades.
+func reconcileAbsentHoldings(ctx context.Context, tx *gorm.DB, userID int64, accounts map[string]model.Account, holdings HoldingsReconcileResult) error {
 	posRepo := repository.NewPositionRepository(tx)
 	for plaidID, account := range accounts {
 		portfolio, ok := holdings.complete[plaidID]
@@ -476,17 +480,17 @@ func applyInvestmentHistory(
 		}
 		positions, err := posRepo.ListByAccountID(ctx, userID, account.ID)
 		if err != nil {
-			return result, err
+			return err
 		}
 		for _, position := range positions {
-			if position.AssetID == account.PrimaryQuoteAssetID || position.Quantity.IsZero() || portfolio.held[position.AssetID] {
+			if position.AssetID == account.PrimaryQuoteAssetID || !position.BalanceUnconfirmed || portfolio.held[position.AssetID] {
 				continue
 			}
 			key := observedPositionKey{account.ID, position.AssetID}
 			if err := reconcileAbsentInvestmentPosition(ctx, tx, userID, key, portfolio.asOf); err != nil {
-				return result, err
+				return err
 			}
 		}
 	}
-	return result, nil
+	return nil
 }

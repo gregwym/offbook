@@ -27,7 +27,10 @@ func TestCompletePortfolios_ReportedPrecision(t *testing.T) {
 			snapshot := HoldingsResult{PortfolioBalances: map[string]ReportedBalances{"acct": b}}
 			assets := map[investmentSecurityKey]int64{}
 			for i, id := range []string{"a", "b"} {
-				snapshot.Holdings = append(snapshot.Holdings, PlaidHolding{PlaidAccountID: "acct", PlaidSecurityID: id, IsoCurrencyCode: tc.code, Quantity: decimal.NewFromInt(1), InstitutionValue: decimal.RequireFromString(tc.part)})
+				snapshot.Holdings = append(snapshot.Holdings, PlaidHolding{
+					PlaidAccountID: "acct", PlaidSecurityID: id, IsoCurrencyCode: tc.code,
+					Quantity: decimal.NewFromInt(1), InstitutionValue: decimal.RequireFromString(tc.part),
+				})
 				assets[investmentSecurityKey{"acct", id}] = int64(i + 1)
 			}
 			_, ok := completePortfolios(snapshot, assets, time.Now())["acct"]

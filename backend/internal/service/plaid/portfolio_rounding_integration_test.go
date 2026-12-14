@@ -34,7 +34,11 @@ func TestBrokerageRoundedSales(t *testing.T) {
 				return map[string]any{"account_id": id, "security_id": symbol, "quantity": qty, "institution_price": price, "institution_value": value, "iso_currency_code": "USD"}
 			}
 			trade := func(symbol, kind, subtype string, qty, days int) map[string]any {
-				return map[string]any{"account_id": id, "security_id": symbol, "investment_transaction_id": kind + symbol, "type": kind, "subtype": subtype, "quantity": qty, "amount": qty, "price": 1, "date": now.AddDate(0, 0, -days).Format(time.DateOnly), "name": kind, "iso_currency_code": "USD"}
+				return map[string]any{
+					"account_id": id, "security_id": symbol, "investment_transaction_id": kind + symbol,
+					"type": kind, "subtype": subtype, "quantity": qty, "amount": qty, "price": 1,
+					"date": now.AddDate(0, 0, -days).Format(time.DateOnly), "name": kind, "iso_currency_code": "USD",
+				}
 			}
 			securities := []any{security("USD", "cash"), security("SIMKEEP", "equity"), security(first, "equity"), security("SIMSALEB", "equity"), security("SIMNOPRICE", "equity")}
 			var stage atomic.Value
@@ -54,13 +58,20 @@ func TestBrokerageRoundedSales(t *testing.T) {
 					total = "113.35"
 					holdings = append(holdings, holding("SIMNOPRICE", 1, nil, 1))
 				}
-				if step == "precise" {
+				switch step {
+				case "precise":
 					total = "112.350000000000000001"
-				}
-				if step == "mismatch" {
+				case "mismatch":
 					total = "112.34"
+				case "missing value":
+					holdings = append(holdings, holding("SIMNOPRICE", 0, nil, nil))
+				case "missing cash":
+					total, holdings = "12.35", holdings[1:]
 				}
-				acct := map[string]any{"account_id": id, "type": "investment", "subtype": "brokerage", "name": "Broker", "balances": map[string]any{"current": total, "available": 100, "iso_currency_code": "USD"}}
+				acct := map[string]any{
+					"account_id": id, "type": "investment", "subtype": "brokerage", "name": "Broker",
+					"balances": map[string]any{"current": total, "available": 100, "iso_currency_code": "USD"},
+				}
 				response := map[string]any{"accounts": []any{acct}, "item": map[string]any{"item_id": "review", "products": []string{"investments"}}, "request_id": "fixture"}
 				switch r.URL.Path {
 				case "/accounts/get":
@@ -164,7 +175,7 @@ func TestBrokerageRoundedSales(t *testing.T) {
 				syncAndCheck("first", closedOne, closedTwo, "112.348", false, "SIMNOPRICE")
 				return
 			case "existing sales":
-				for _, step := range []string{"mismatch", "precise"} {
+				for _, step := range []string{"mismatch", "precise", "missing value", "missing cash"} {
 					syncAndCheck(step, "trade -3 held -3", "trade -7 held -7", "112.348", true, "")
 				}
 				syncAndCheck("empty history", closedOne, closedTwo, "112.348", false, "")
