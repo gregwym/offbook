@@ -50,7 +50,8 @@ func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categori
 
 func (c *PatternCategorizer) Name() string { return c.provider }
 
-// Categorize rejects a malformed batch before it can be cached as abstentions.
+// Categorize returns only unambiguous suggestions alongside AnalysisInvalid.
+// With that error, omitted references are not abstentions.
 func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []categorization.Candidate, options []categorization.CategoryOption) ([]categorization.Verdict, error) {
 	if len(candidates) == 0 {
 		return nil, nil
@@ -190,24 +191,48 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 		}
 	}
 	var wire struct {
-		Verdicts []struct {
-			categorization.Verdict
-			Ref        *int     `json:"ref"`
-			Confidence *float64 `json:"confidence"`
-		} `json:"verdicts"`
+		Verdicts []json.RawMessage `json:"verdicts"`
 	}
 	if json.Unmarshal([]byte(s), &wire) != nil || wire.Verdicts == nil {
 		return nil, service.AnalysisInvalid
 	}
-	out := make([]categorization.Verdict, 0, len(wire.Verdicts))
-	for _, item := range wire.Verdicts {
-		_, known := slugs[item.CategorySlug]
-		if !known || item.Ref == nil || *item.Ref < 0 || *item.Ref >= count || item.Confidence == nil || *item.Confidence < 0 || *item.Confidence > 1 {
-			return nil, service.AnalysisInvalid
+	var failure error
+	seen := make([]bool, count)
+	byRef := make([]categorization.Verdict, count)
+	for _, raw := range wire.Verdicts {
+		var key struct {
+			Ref *int `json:"ref"`
 		}
-		item.Verdict.Ref = *item.Ref
+		if json.Unmarshal(raw, &key) != nil || key.Ref == nil || *key.Ref < 0 || *key.Ref >= count {
+			failure = service.AnalysisInvalid
+			continue
+		}
+		ref := *key.Ref
+		if seen[ref] {
+			// A duplicate invalidates both answers, regardless of their order.
+			byRef[ref] = categorization.Verdict{}
+			failure = service.AnalysisInvalid
+			continue
+		}
+		seen[ref] = true
+		var item struct {
+			categorization.Verdict
+			Confidence *float64 `json:"confidence"`
+		}
+		err := json.Unmarshal(raw, &item)
+		_, known := slugs[item.CategorySlug]
+		if err != nil || !known || item.CategorySlug == "" || item.Confidence == nil || *item.Confidence < 0 || *item.Confidence > 1 {
+			failure = service.AnalysisInvalid
+			continue
+		}
 		item.Verdict.Confidence = *item.Confidence
-		out = append(out, item.Verdict)
+		byRef[ref] = item.Verdict
 	}
-	return out, nil
+	out := make([]categorization.Verdict, 0, len(wire.Verdicts))
+	for _, v := range byRef {
+		if v.CategorySlug != "" {
+			out = append(out, v)
+		}
+	}
+	return out, failure
 }

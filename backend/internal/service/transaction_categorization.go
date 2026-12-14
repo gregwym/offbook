@@ -400,7 +400,8 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		*budget--
 		res.Calls++
 		verdicts, err := cat.Categorize(ctx, candidates, b.options)
-		if err != nil {
+		partial := res.DryRun && errors.Is(err, AnalysisInvalid) && len(verdicts) > 0
+		if err != nil && !partial {
 			var failure AnalysisFailure
 			if errors.As(err, &failure) {
 				return failure
@@ -418,7 +419,10 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			approved[v.Ref] = v
 		}
 		for i, g := range batch {
-			v := approved[i]
+			v, ok := approved[i]
+			if partial && !ok {
+				continue
+			}
 			data, err := json.Marshal(v)
 			if err != nil {
 				return err
@@ -430,8 +434,15 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			b.cache[g.cacheKey] = saved
 			res.PendingPatterns--
 			res.SavedPatterns++
-			b.pending = b.pending[1:]
 		}
+		if partial {
+			b.pending = slices.DeleteFunc(b.pending, func(g *pattern) bool {
+				_, saved := b.cache[g.cacheKey]
+				return saved
+			})
+			return AnalysisInvalid
+		}
+		b.pending = b.pending[len(batch):]
 	}
 	return nil
 }
@@ -603,7 +614,10 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			}
 			budget = new(1)
 		}
-		if err := s.analyze(ctx, uid, b, budget, &res); err != nil {
+		err = s.analyze(ctx, uid, b, budget, &res)
+		// A partial preview must carry both the refreshed key and the error:
+		// the error stops the client from automatically resending bad groups.
+		if err != nil && !(preview && errors.Is(err, AnalysisInvalid) && res.SavedPatterns > 0) {
 			return res, err
 		}
 		if !daily {
@@ -666,7 +680,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		for _, o := range b.options {
 			res.Options = append(res.Options, PatternOption{o.ID, o.Name, b.budget(o.ID)})
 		}
-		return res, nil
+		return res, err
 	}
 	if len(selected)+len(skipped) != 0 {
 		return res, ErrPatternChanged

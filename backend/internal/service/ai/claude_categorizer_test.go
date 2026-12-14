@@ -209,18 +209,33 @@ func TestPatternProviderFailures(t *testing.T) {
 	}
 }
 
-func TestPatternMalformedVerdictInvalidatesBatch(t *testing.T) {
+func TestPatternMalformedVerdictPreservesOtherRefs(t *testing.T) {
 	for _, bad := range []string{
 		`{"ref":1,"category_slug":"not-a-real-slug","confidence":0.99}`,
 		`{"category_slug":"food","confidence":1}`,
 		`{"ref":1,"category_slug":"food"}`,
 		`{"ref":2,"category_slug":"food","confidence":0.8}`,
 		`{"ref":1,"category_slug":"food","confidence":1.1}`,
+		`{"ref":1,"category_slug":"food","confidence":"unknown"}`,
+		`{"ref":"bad","category_slug":"food","confidence":1}`,
+		`null`,
 	} {
 		text := `{"verdicts":[{"ref":0,"category_slug":"food","confidence":1},` + bad + `]}`
 		got, err := parseCategorizeJSON(text, 2, map[string]struct{}{"food": {}})
-		if err != service.AnalysisInvalid || len(got) != 0 {
+		if err != service.AnalysisInvalid || len(got) != 1 || got[0].Ref != 0 || got[0].CategorySlug != "food" {
 			t.Fatal(bad, got, err)
+		}
+	}
+}
+
+func TestPatternAmbiguousRefStaysPending(t *testing.T) {
+	const valid = `{"ref":0,"category_slug":"food","confidence":0.9}`
+	const invalid = `{"ref":0,"category_slug":"unknown","confidence":1}`
+	for _, pair := range []string{valid + "," + valid, valid + "," + invalid, invalid + "," + valid} {
+		text := `{"verdicts":[` + pair + `,{"ref":1,"category_slug":"food","confidence":1}]}`
+		got, err := parseCategorizeJSON(text, 2, map[string]struct{}{"food": {}})
+		if err != service.AnalysisInvalid || len(got) != 1 || got[0].Ref != 1 {
+			t.Fatal(pair, got, err)
 		}
 	}
 }

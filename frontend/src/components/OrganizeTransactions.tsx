@@ -25,7 +25,7 @@ const analysisErrors = new Map([
   ['ANALYSIS_QUOTA', 'The provider reported insufficient quota. Check your API billing and limits.'],
   ['ANALYSIS_TIMEOUT', 'The provider timed out. Check usage before trying again.'],
   ['ANALYSIS_TRUNCATED', 'The model reached its output limit. Check usage and consider another model in Settings.'],
-  ['ANALYSIS_INVALID', 'The model returned an unusable result. Check the model in Settings before retrying.'],
+  ['ANALYSIS_INVALID', 'The model returned an unusable result. No automatic retry. Check API usage before trying again.'],
   ['ANALYSIS_UNAVAILABLE', 'Could not complete the provider request. Check service availability and usage before retrying.'],
   ['ANALYSIS_SAVE', 'Could not save the full batch. Reopen the preview before retrying.'],
 ])
@@ -126,8 +126,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       setMessage(progress(saved, remaining) + '. Preview refreshed. Check the suggestions before applying.')
     } catch (err) {
-      const data = isAxiosError<{ code?: string, saved_patterns?: number, pending_patterns?: number }>(err) ? err.response?.data : undefined
+      const data = isAxiosError<{ code?: string, saved_patterns?: number, pending_patterns?: number, data?: ApplyResult }>(err) ? err.response?.data : undefined
       const code = data?.code ?? ''
+      const partial = data?.data
+      if (code === 'ANALYSIS_INVALID' && partial?.dry_run && partial.saved_patterns) {
+        showResult(partial)
+        setMessage('')
+        setError('Some suggestions were invalid. Analysis paused. Saved groups will be skipped if you continue. ' +
+          progress(saved + partial.saved_patterns, partial.pending_patterns ?? 0))
+        return
+      }
       const reason = analysisErrors.get(code)
       if (!reason || ['PATTERN_CHANGED', 'ANALYSIS_SETTINGS', 'ANALYSIS_BUSY', 'ANALYSIS_SAVE'].includes(code)) {
         setResult(undefined)
