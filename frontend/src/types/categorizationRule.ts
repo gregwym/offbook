@@ -63,7 +63,8 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
   clear_amount_max?: boolean
 }
 
-// Mirrors service.ApplyResult — three counts returned by POST /apply.
+export type PatternCategory = { name: string, parent_id?: number }
+export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean }
 export type PatternGroup = {
   key: string
   merchant: string
@@ -75,6 +76,7 @@ export type PatternGroup = {
   from: string
   to: string
   create?: boolean
+  reliable?: boolean
   parent?: string
   reason: string
   evidence?: string
@@ -96,7 +98,7 @@ export type ApplyResult = {
   saved_patterns?: number
   calls?: number
   groups?: PatternGroup[]
-  options?: { id: number, name: string, budget: string }[]
+  options?: PatternOption[]
   scanned: number
   updated: number
   skipped_manual: number

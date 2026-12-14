@@ -53,12 +53,18 @@ const (
 // Claim the user before reading the cache so overlapping calls cannot both miss.
 var activeAnalyses sync.Map
 
+type PatternCategory struct {
+	Name     string `json:"name"`
+	ParentID *int64 `json:"parent_id,omitempty"`
+}
+
 type PatternRequest struct {
-	AnalysisKey string           `json:"analysis_key"`
-	Analyze     bool             `json:"analyze"`
-	Choices     map[string]int64 `json:"choices"`
-	Selected    []string         `json:"selected"`
-	Skip        []string         `json:"skip"`
+	Creates     map[string]PatternCategory `json:"creates"`
+	AnalysisKey string                     `json:"analysis_key"`
+	Analyze     bool                       `json:"analyze"`
+	Choices     map[string]int64           `json:"choices"`
+	Selected    []string                   `json:"selected"`
+	Skip        []string                   `json:"skip"`
 }
 
 type PatternGroup struct {
@@ -75,6 +81,7 @@ type PatternGroup struct {
 	Create          bool            `json:"create,omitempty"`
 	Reason          string          `json:"reason"`
 	Evidence        string          `json:"evidence,omitempty"`
+	Reliable        bool            `json:"reliable,omitempty"`
 	Review          bool            `json:"review"`
 	NoSuggestion    bool            `json:"no_suggestion,omitempty"`
 	FromID          int64           `json:"from_id"`
@@ -484,10 +491,12 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 			}
 			name := strings.TrimSpace(v.NewName)
 			parent := b.slugs[v.Parent]
-			validParent := v.Parent == "" || parent != 0 && b.cats[parent].ParentID == nil && v.Parent != "transfer" && v.Parent != "income"
+			validParent := v.Parent == "" || b.canParent(parent)
 			if validParent && g.Count > 1 && g.Direction == "debit" && name != "" && utf8.RuneCountInString(name) <= MaxCategoryName &&
 				!slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return strings.EqualFold(o.Name, name) }) {
 				g.Create = true
+				g.Reliable = threshold > 0 && v.Confidence >= threshold && !g.mixed &&
+					(g.mapped == 0 || g.mapped == id) && (from == 0 || from == id)
 				g.To = name
 				g.Review = true
 				if parent != 0 {
@@ -577,10 +586,16 @@ func (r *patternRow) count(res *ApplyResult) {
 	}
 }
 
+func (b *patternBook) canParent(id int64) bool {
+	c, ok := b.cats[id]
+	return ok && id != 0 && c.ParentID == nil && c.Slug != "transfer" && c.Slug != "income"
+}
+
 type PatternOption struct {
-	ID     int64  `json:"id"`
-	Name   string `json:"name"`
-	Budget string `json:"budget"`
+	CanParent bool   `json:"can_parent,omitempty"`
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	Budget    string `json:"budget"`
 }
 
 func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget *int) (ApplyResult, error) {
@@ -657,11 +672,16 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		if selected[g.Key] {
 			delete(selected, g.Key)
-			if g.NoSuggestion && req.Choices[g.Key] == 0 {
-				return res, ErrPatternChanged
-			}
-			if id := req.Choices[g.Key]; id != 0 {
-				if !g.Review || b.cats[id].ID == 0 || b.cats[id].Slug == "transfer" {
+			id := req.Choices[g.Key]
+			if draft, ok := req.Creates[g.Key]; ok {
+				if !g.Review || id != 0 || draft.ParentID != nil && !b.canParent(*draft.ParentID) {
+					return res, ErrPatternChanged
+				}
+				g.Create = true
+				g.To = strings.Join(strings.Fields(draft.Name), " ")
+				g.parentID = draft.ParentID
+			} else if id != 0 {
+				if !g.Review || !slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return o.ID == id }) {
 					return res, ErrPatternChanged
 				}
 				g.Create = false
@@ -669,7 +689,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					setCategory(&g.rows[i].after, id, "manual")
 				}
 			}
-			if g.Review && !g.Create && g.rows[0].after.CategoryID == nil {
+			if g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
 				return res, ErrPatternChanged
 			}
 		} else if req.Selected != nil || len(req.Skip) > 0 || g.Review {
@@ -679,7 +699,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	}
 	if preview {
 		for _, o := range b.options {
-			res.Options = append(res.Options, PatternOption{o.ID, o.Name, b.budget(o.ID)})
+			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID)})
 		}
 		return res, err
 	}

@@ -2,15 +2,17 @@ import { isAxiosError } from 'axios'
 import { useState, type ReactNode } from 'react'
 import { applyRules, undoApplyRun } from '../api/categorizationRules'
 import { formatApplyResult, formatUndoResult } from '../lib/ruleChanges'
-import type { ApplyResult, PatternGroup } from '../types/categorizationRule'
+import type { ApplyResult } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { AmountDisplay } from './AmountDisplay'
+import { CategoryEditor, Impact, Selection } from './OrganizationPreview'
+import {
+  applySelection, assign, destination, draftProblem, field, groupBy, number,
+  proposalsFor, total, transactions, type Assignment, type CategoryDraft, type Proposal,
+} from '../lib/organization'
 
 type Decision = 'apply' | 'skip' | 'later'
-const number = (n: number) => n.toLocaleString('en-US')
-const transactions = (n: number) => number(n) + (n === 1 ? ' transaction' : ' transactions')
-const total = (groups: PatternGroup[]) => groups.reduce((n, g) => n + g.count, 0)
-
+const steps = ['Analysis', 'Categories', 'Assign', 'Preview']
 const groupCount = (n: number) => number(n) + (n === 1 ? ' group' : ' groups')
 const progress = (saved: number, remaining: number) =>
   groupCount(saved) + ' saved this run · ' + groupCount(remaining) + ' remaining'
@@ -30,11 +32,12 @@ const analysisErrors = new Map([
   ['ANALYSIS_SAVE', 'Could not save the full batch. Reopen the preview before retrying.'],
 ])
 
-function GroupList({ title, groups, hint, children }: {
+function GroupList({ title, groups, hint, bulk, children }: {
   title: ReactNode
-  groups: PatternGroup[]
+  groups: Assignment[]
   hint?: string
-  children: (g: PatternGroup) => ReactNode
+  bulk?: ReactNode
+  children: (g: Assignment) => ReactNode
 }) {
   const [open, setOpen] = useState(false)
   if (!groups.length) return null
@@ -42,36 +45,10 @@ function GroupList({ title, groups, hint, children }: {
     <summary className="cursor-pointer py-3 font-medium">{title} · {transactions(total(groups))}</summary>
     {open && <>
       {hint && <p className="pb-2 text-xs">{hint}</p>}
+      {bulk}
       <div className="divide-y divide-gray-200">{groups.map(children)}</div>
     </>}
   </details>
-}
-
-function Selection({ groups, choices }: { groups: PatternGroup[], choices: Record<string, number> }) {
-  let category = 0, reviewOnly = 0, tags = 0, reviews = 0, manual = 0, sourceOnly = 0
-  for (const g of groups) {
-    const changed = choices[g.key] ? choices[g.key] !== g.from_id : g.changes_category
-    if (changed) category += g.count
-    if (g.marks_reviewed) reviews += g.count
-    if (g.changes_tags) tags += g.count
-    if (g.review) manual += g.count
-    if (!changed && !g.review && !g.changes_tags) {
-      if (g.marks_reviewed) reviewOnly += g.count
-      else sourceOnly += g.count
-    }
-  }
-  return <div role="status" className="space-y-1 rounded-lg bg-indigo-50 p-4">
-    <p className="text-base font-semibold text-indigo-950">{transactions(total(groups))} selected</p>
-    {groups.length > 0 && <>
-      <p>Category changes · {number(category)}</p>
-      <p>Marked reviewed only · {number(reviewOnly)}</p>
-      {tags > 0 && <p>Automatic tag changes · {number(tags)}</p>}
-      {sourceOnly > 0 && <p>Category source only · {number(sourceOnly)}</p>}
-      {manual > 0 && <p>Saved as your category choices · {number(manual)}</p>}
-      <p className="text-xs">Marked reviewed in total · {number(reviews)}</p>
-    </>}
-    <p className="pt-1 text-xs">Preview only. Apply locally without an AI call.</p>
-  </div>
 }
 
 export function OrganizeTransactions({ onChange, accountName }: {
@@ -83,25 +60,45 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [decisions, setDecisions] = useState<Record<string, Decision>>({})
-  const [choices, setChoices] = useState<Record<string, number>>({})
+  const [step, setStep] = useState(1)
+  const [drafts, setDrafts] = useState<Record<string, CategoryDraft>>({})
+  const [choices, setChoices] = useState<Record<string, string>>({})
   const [includeReady, setIncludeReady] = useState(true)
   const groups = result?.groups ?? []
-  const ready = groups.filter(g => !g.review)
-  const proposals = groups.filter(g => g.review && !g.no_suggestion)
-  const uncategorized = groups.filter(g => g.no_suggestion && !g.from_id)
-  const unchanged = groups.filter(g => g.no_suggestion && g.from_id)
-  const decision = (g: PatternGroup) => decisions[g.key] ?? (includeReady && !g.review ? 'apply' : 'later')
-  const selectedGroups = groups.filter(g => decision(g) === 'apply')
-  const selected = selectedGroups.map(g => g.key)
-  const skipped = groups.filter(g => decision(g) === 'skip')
+  const options = result?.options ?? []
+  const proposals = proposalsFor(groups, options, drafts)
+  const problem = draftProblem(proposals, options)
+  // Keep a merchant in its original section while the user edits its destination.
+  const rows = groups.map(g => assign(g, proposals, options))
+  const assigned = new Map(groups.map((g, i) => [g.key, choices[g.key] ? assign(g, proposals, options, choices[g.key]) : rows[i]]))
+  const ready = rows.filter(g => g.ready)
+  const declined = rows.filter(g => g.create && g.blocked)
+  const ambiguous = rows.filter(g => !g.ready && !g.no_suggestion && !(g.create && g.blocked))
+  const decision = (g: Assignment) => decisions[g.key] ?? (includeReady && g.ready ? 'apply' : 'later')
+  const selected = [...assigned.values()].filter(g => !g.blocked && decision(g) === 'apply')
+  const skipped = rows.filter(g => decision(g) === 'skip')
   const skip = skipped.map(g => g.key)
-  const count = total(selectedGroups)
+  const count = total(selected)
+  const hasSelection = count > 0 || skip.length > 0
   const skipLabel = 'Skip ' + transactions(total(skipped))
 
-  function resetSelection(selectReady: boolean) {
-    setDecisions({})
-    setChoices({})
-    setIncludeReady(selectReady)
+  function changeDraft(proposal: Proposal, draft: CategoryDraft) {
+    const affected = new Set(proposal.groups.map(g => g.key))
+    for (const [key, target] of Object.entries(choices)) {
+      if (target === proposal.key) affected.add(key)
+    }
+    setDrafts({ ...drafts, [proposal.key]: draft })
+    setChoices(Object.fromEntries(Object.entries(choices).filter(([key]) => !affected.has(key))))
+    const next = { ...decisions }
+    for (const key of affected) {
+      if (choices[key] || draft.mode === 'decline') next[key] = 'later'
+    }
+    setDecisions(next)
+  }
+
+  function toggleReady(include: boolean) {
+    setIncludeReady(include)
+    setDecisions(include ? Object.fromEntries(Object.entries(decisions).filter(([k]) => !ready.some(g => g.key === k))) : {})
   }
 
   async function analyze(preview: ApplyResult) {
@@ -169,13 +166,18 @@ export function OrganizeTransactions({ onChange, accountName }: {
         return
       }
       const apply = action === 'apply'
-      const picks = Object.fromEntries(selected.filter(k => choices[k]).map(k => [k, choices[k]]))
-      const next = await applyRules('organize', !apply, apply && groups.length ? { selected, skip, choices: picks } : undefined)
+      const next = await applyRules('organize', !apply, apply && groups.length ? applySelection(selected, skip) : undefined)
       if (apply && skip.length && !selected.length) setMessage('Skipped selected groups. No transactions changed.')
       else if (next.dry_run && next.groups?.length) setMessage('')
       else setMessage(formatApplyResult(next, 'organize'))
       showResult(next)
-      if (action === 'preview') resetSelection(true)
+      if (!apply) {
+        setStep(1)
+        setDrafts({})
+        setChoices({})
+        setDecisions({})
+        setIncludeReady(true)
+      }
       if (apply) onChange()
     } catch {
       setError(action === 'undo' ? 'Could not undo. Check the latest run in Rules.' :
@@ -188,33 +190,34 @@ export function OrganizeTransactions({ onChange, accountName }: {
     }
   }
 
-  function groupRow(g: PatternGroup) {
-    const choice = result?.options?.find(o => o.id === choices[g.key])
-    const target = choice?.name ?? g.to
-    const budget = choice?.budget ?? g.budget_to
-    const pickFirst = g.review && !g.changes_category
+  function groupRow(original: Assignment) {
+    const g = assigned.get(original.key)!
+    const target = g.to
+    const budget = g.budget_to
     const state = decision(g)
     const label = g.merchant + ' · ' + number(g.count) + (g.direction === 'debit' ? ' out' : ' in')
     const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
     return <div key={g.key} className="space-y-2 py-3">
       <div className="flex items-center justify-between gap-2">
         <label className="flex min-h-10 items-center gap-2 font-medium">
-          {(!pickFirst || choice) && <input type="checkbox" disabled={busy}
+          {!g.blocked && <input type="checkbox" disabled={busy}
             checked={state === 'apply'} onChange={e => setDecisions({ ...decisions, [g.key]: e.target.checked ? 'apply' : 'later' })} />}
           {label}
         </label>
         {!g.no_suggestion && <button type="button" disabled={busy} className="min-h-10 shrink-0 px-2 text-indigo-700"
           onClick={() => setDecisions({ ...decisions, [g.key]: state === 'skip' ? 'later' : 'skip' })}>{state === 'skip' ? 'Unskip' : 'Skip'}</button>}
       </div>
-      {g.review && !g.no_suggestion && <p className="text-xs text-amber-800">{g.reason}</p>}
+      {g.review && !original.ready && !g.no_suggestion && <p className="text-xs text-amber-800">{g.reason}</p>}
       {g.review && <select aria-label={'Category for ' + g.merchant} disabled={busy}
-        className="min-h-10 w-full rounded-md border border-gray-300 px-2" value={choice?.id ?? 0}
+        className={field} value={choices[g.key] ?? ''}
         onChange={e => {
-          setChoices({ ...choices, [g.key]: Number(e.target.value) })
+          setChoices({ ...choices, [g.key]: e.target.value })
           setDecisions({ ...decisions, [g.key]: 'later' })
         }}>
-        <option value={0}>{pickFirst ? 'Choose a category…' : (g.create ? 'Create ' + (g.parent ? g.parent + ' / ' : '') : '') + g.to}</option>
-        {result?.options?.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+        <option value="">{original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : '') + original.to}</option>
+        {proposals.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key)).map(p =>
+          <option key={p.key} value={p.key}>Create {destination(p.draft, options)}</option>)}
+        {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>}
       <p>{target === g.from ? g.from + ' unchanged' : g.from + ' → ' + target}</p>
       <details className="text-xs">
@@ -229,71 +232,109 @@ export function OrganizeTransactions({ onChange, accountName }: {
     </div>
   }
 
-  return (
-    <>
-      <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
-        {busy && !result ? 'Checking…' : 'Organize transactions'}
-      </button>
-      {(result || message || error) && (
-        <ModalShell size="2xl" aria-label="Organize transactions">
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-contain p-5 text-sm text-gray-700">
-            <div>
-              <h2 className="text-lg font-semibold text-gray-900">Organize transactions</h2>
-              <p>All personal accounts · All dates</p>
-            </div>
-            {message && (!result?.dry_run || !groups.length) && <p role="status">{message}</p>}
-            {error && !result && <p role="alert">{error}</p>}
-            {result?.dry_run && <>
-              {!!groups.length && <>
-                <Selection groups={selectedGroups} choices={choices} />
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span>{number(result.scanned)} scanned</span>
-                  {selected.length + skip.length > 0 ?
-                    <button type="button" disabled={busy} className="min-h-10 text-indigo-700" onClick={() => resetSelection(false)}>Clear selection</button> :
-                    !!ready.length && <button type="button" disabled={busy} className="min-h-10 text-indigo-700" onClick={() => resetSelection(true)}>Select ready</button>}
-                </div>
+  const firstReview = !groups.length ? 4 : proposals.length ? 2 : 3
+  const applyLabel = !groups.length ? 'Apply to all personal accounts' : count ? 'Apply to ' + transactions(count) : skipLabel
+  const nextLabel = step === 1 ? 'Continue' : step === 2 ? 'Assign transactions' : step === 3 ?
+    (hasSelection ? 'Preview changes' : 'Nothing selected') : applyLabel
+
+  return <>
+    <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
+      {busy && !result ? 'Checking…' : 'Organize transactions'}
+    </button>
+    {(result || message || error) && <ModalShell size="2xl" fullscreen aria-label="Organize transactions">
+      <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-semibold">Organize transactions</h2>
+          <button type="button" disabled={busy} className="min-h-11 text-sm text-indigo-700"
+            onClick={() => { setMessage(''); setError(''); setResult(undefined) }}>Close</button>
+        </div>
+        {result?.dry_run && <ol className="flex gap-1.5 text-xs font-medium">
+          {steps.map((title, i) => <li key={title} aria-current={step === i + 1 ? 'step' : undefined}
+            className={'grow border-t-4 pt-1 ' + (step > i ? 'border-indigo-600 text-indigo-700' : 'border-gray-200 text-gray-500')}>
+            {i === 1 && !proposals.length ? '–' : step > i + 1 ? '✓' : i + 1} {title}
+          </li>)}
+        </ol>}
+      </header>
+      <div key={result?.dry_run ? step : 'result'} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm text-gray-700">
+        {!result?.dry_run && <>
+          {message && <p role="status">{message}</p>}
+          {error && <p role="alert">{error}</p>}
+          {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo organization</button>}
+        </>}
+        {result?.dry_run && step === 1 && <>
+          <h3 className="text-xl font-semibold text-gray-900">Review your history</h3>
+          <p>All personal accounts · All dates · {number(result.scanned)} scanned</p>
+          <div className="space-y-2 rounded-xl bg-indigo-50 p-4 text-indigo-950">
+            <p className="font-semibold">Local results and saved analysis</p>
+            <p>{transactions(total(rows.filter(g => !g.review)))} ready · {number(proposals.length)} {proposals.length === 1 ? 'new category' : 'new categories'} proposed</p>
+            <p>Continue with these results without sending anything.</p>
+          </div>
+          <section className="space-y-3 rounded-xl border border-gray-200 p-4">
+            <h4 className="font-semibold">Optional AI analysis</h4>
+            {result.model ? <>
+              <p>{result.model} · {groupCount(result.pending_patterns ?? 0)} without a saved analysis</p>
+              {!!result.pending_patterns && <>
+                <p>Send eligible merchant names, direction, counts and categories from history. API charges may apply. Saved groups are skipped.</p>
+                <button type="button" disabled={busy} className="min-h-11 w-full rounded-lg border border-indigo-200 font-semibold text-indigo-700 disabled:opacity-50"
+                  onClick={() => void run('analyze')}>Analyze history with AI</button>
               </>}
-              <div className="divide-y divide-gray-200 border-y border-gray-200">
-                <GroupList title="Ready" groups={ready} hint="Uncheck to leave a group alone. Skip hides the suggestion when you apply.">{groupRow}</GroupList>
-                <GroupList title={<span className="text-amber-800">{number(proposals.length)} {proposals.length === 1 ? 'group' : 'groups'} to check</span>} groups={proposals}
-                  hint="Choose a category if needed, then check to save as your choice. Skip hides a suggestion when you apply. Leave unchecked to decide later.">{groupRow}</GroupList>
-                <GroupList title="Uncategorized" groups={uncategorized} hint="No reliable suggestion. Choose a category and check the group to save your choice.">{groupRow}</GroupList>
-                <GroupList title="Keep current category" groups={unchanged} hint="No change needed. To save a personal choice, pick a category and check the group.">{groupRow}</GroupList>
-                <details>
-                  <summary className="cursor-pointer py-3 font-medium">Optional AI analysis{result.model && !!result.pending_patterns && ' · May cost extra'}</summary>
-                  {result.model ? <div className="space-y-2 pb-3">
-                    <p>{result.model} · {groupCount(result.pending_patterns ?? 0)} without a saved analysis</p>
-                    {!!result.pending_patterns && <>
-                      <p>Send eligible merchant names, direction, counts and categories from history, regardless of your selection. API charges may apply. Saved groups are skipped. No transactions change until you apply.</p>
-                      <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void run('analyze')}>Analyze history with AI</button>
-                    </>}
-                    {error && <p role="alert">{error}</p>}
-                    {groups.length > 0 && message && <p role="status">{message}</p>}
-                  </div> : <p className="pb-3">Choose a model and enable categorization in Settings to analyze history.</p>}
-                </details>
-                <details>
-                  <summary className="cursor-pointer py-3 font-medium">How local changes work</summary>
-                  <p className="pb-3">Rules, bank categories and past choices are checked locally. Manual categories, personal tags and splits stay intact. A matching rule can add a removed tag again. Applying does not call AI.</p>
-                </details>
-              </div>
-            </>}
+            </> : <p>Choose a model and enable categorization in Settings to analyze history.</p>}
+            {error && <p role="alert" className="text-amber-900">{error}</p>}
+            {message && <p role="status">{message}</p>}
+          </section>
+          <p>Manual categories, personal tags and splits stay intact. A matching rule can add a removed tag again. Nothing changes until you apply.</p>
+        </>}
+        {result?.dry_run && step === 2 && <>
+          <h3 className="text-xl font-semibold text-gray-900">Confirm categories</h3>
+          <p>Decide once for all matching merchants. You’ll choose transactions next.</p>
+          {proposals.map(p => <CategoryEditor key={p.key} proposal={p} options={options} onChange={draft => changeDraft(p, draft)} />)}
+          <p>Only categories used by selected transactions will be created when you apply.</p>
+        </>}
+        {result?.dry_run && step === 3 && <>
+          <h3 className="text-xl font-semibold text-gray-900">Assign transactions</h3>
+          <Selection groups={selected} />
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{transactions(total(ready))} ready</span>
+            {hasSelection && <button type="button" className="min-h-11 text-indigo-700" onClick={() => toggleReady(false)}>Clear selection</button>}
+            {ready.some(g => decision(g) !== 'apply') && <button type="button" className="min-h-11 text-indigo-700" onClick={() => toggleReady(true)}>Select ready</button>}
           </div>
-          <div className="shrink-0 border-t border-gray-200 p-4 text-sm">
-            {result?.dry_run && !!skip.length && !!count && <p className="mb-2 text-right">Also skip {transactions(total(skipped))}</p>}
-            <div className="flex items-center justify-between gap-2">
-              <button type="button" disabled={busy} className="min-h-11 px-2" onClick={() => { setMessage(''); setError(''); setResult(undefined) }}>Close</button>
-              {result?.dry_run && (!!groups.length || result.updated > 0) && (
-                <button type="button" disabled={busy || !!groups.length && !count && !skip.length} className="min-h-11 rounded-md bg-indigo-600 px-3 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600" onClick={() => void run('apply')}>
-                  {!groups.length ? 'Apply to all personal accounts' : count ? 'Apply to ' + transactions(count) : skip.length ? skipLabel : 'Nothing selected'}
-                </button>
-              )}
-              {result?.run_id && (
-                <button type="button" disabled={busy} className="min-h-11 px-3 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo organization</button>
-              )}
-            </div>
+          <div className="divide-y divide-gray-200 border-y border-gray-200">
+            <GroupList title={<span className="text-amber-800">{groupCount(ambiguous.length)} to check</span>} groups={ambiguous}
+              hint="Check to save as your choice. Skip hides a suggestion when you apply. Leave unchecked to decide later.">{groupRow}</GroupList>
+            {groupBy(ready, g => g.to).map(([target, matches]) =>
+              <GroupList key={target} title={target} groups={matches}
+                bulk={matches.length > 1 && <label className="flex min-h-11 items-center gap-2 font-medium">
+                  <input type="checkbox" checked={matches.every(g => decision(g) === 'apply')} onChange={e => {
+                    const updated = { ...decisions }
+                    for (const g of matches) updated[g.key] = e.target.checked ? 'apply' : 'later'
+                    setDecisions(updated)
+                  }} />Select all for {target}
+                </label>}
+                hint="Uncheck to leave a group alone. Skip hides the suggestion when you apply.">{groupRow}</GroupList>)}
+            <GroupList title="Declined" groups={declined} hint="Leave unchanged or choose another category.">{groupRow}</GroupList>
+            <GroupList title="Uncategorized" groups={rows.filter(g => g.no_suggestion && !g.from_id)} hint="No reliable suggestion. Choose a category and check the group to save your choice.">{groupRow}</GroupList>
+            <GroupList title="Keep current category" groups={rows.filter(g => g.no_suggestion && g.from_id)} hint="To save a personal choice, pick a category and check the group.">{groupRow}</GroupList>
           </div>
-        </ModalShell>
-      )}
-    </>
-  )
+        </>}
+        {result?.dry_run && step === 4 && <>
+          <h3 className="text-xl font-semibold text-gray-900">Preview changes</h3>
+          {groups.length ? <Impact groups={selected} /> : <p>{message}</p>}
+          {!!skip.length && <p>Hide suggestions for {transactions(total(skipped))}. Skipping does not change transactions.</p>}
+          <p>Apply locally without an AI call. You can undo the latest transaction changes.</p>
+        </>}
+      </div>
+      {result?.dry_run && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">
+        {step === 2 && problem && <p role="alert" className="mb-2 text-red-700">{problem}</p>}
+        {step === 3 && !!skip.length && !!count && <p className="mb-2 text-right">Also skip {transactions(total(skipped))}</p>}
+        <div className="flex items-center justify-between gap-2">
+          {step > 1 && <button type="button" disabled={busy} className="min-h-11 px-2 text-indigo-700"
+            onClick={() => setStep(step === firstReview ? 1 : step - 1)}>Back</button>}
+          {(groups.length > 0 || result.updated > 0) && <button key={step} type="button"
+            disabled={busy || step === 2 && !!problem || step === 3 && !hasSelection}
+            className="ml-auto min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600"
+            onClick={() => step === 4 ? void run('apply') : setStep(step === 1 ? firstReview : step + 1)}>{nextLabel}</button>}
+        </div>
+      </footer>}
+    </ModalShell>}
+  </>
 }

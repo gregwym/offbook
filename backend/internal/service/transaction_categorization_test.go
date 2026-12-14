@@ -598,3 +598,85 @@ func TestPatternHistory_ConflictingChoicesStillVisible(t *testing.T) {
 		t.Fatal(p, err)
 	}
 }
+
+func TestPatternWizardSharedCategoryApplyUndo(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	food := categorySlugID(t, db, "food-and-dining")
+	shopping := categorySlugID(t, db, "shopping")
+	for _, name := range []string{"Cafe", "Bistro", "Shop", "Other"} {
+		for range 2 {
+			mkTxn(t, db, uid, acct, merchant(name), withPlaidDefaultCategory(food))
+		}
+	}
+	f := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		var out []categorization.Verdict
+		for _, c := range in {
+			out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: "food-and-dining", NewName: "Coffee", Parent: "food-and-dining", Confidence: .95})
+		}
+		return out
+	}}
+	svc, _ := patternsForTest(t, db, uid, f)
+	preview, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || preview.PendingPatterns != 4 {
+		t.Fatal(preview, err)
+	}
+	p, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
+	if err != nil || len(p.Groups) != 4 || p.RunID != nil {
+		t.Fatal(p, err)
+	}
+	keys := map[string]string{}
+	for _, g := range p.Groups {
+		if !g.Create || !g.Reliable || !g.Review || g.To != "Coffee" {
+			t.Fatal(g)
+		}
+		keys[strings.ToLower(g.Merchant)] = g.Key
+	}
+	check := func(applied bool) {
+		t.Helper()
+		var cats []model.Category
+		if err := db.Where("user_id=? AND name IN ?", uid, []string{"Coffee", "Cafe visits"}).Find(&cats).Error; err != nil || len(cats) != 0 && !applied || applied && (len(cats) != 1 || cats[0].Name != "Cafe visits" || cats[0].ParentID == nil || *cats[0].ParentID != shopping) {
+			t.Fatal(cats, err)
+		}
+		var rows []model.Transaction
+		if err := db.Where("user_id=?", uid).Find(&rows).Error; err != nil || len(rows) != 8 {
+			t.Fatal(rows, err)
+		}
+		for _, row := range rows {
+			want := food
+			if applied {
+				switch *row.MerchantName {
+				case "Cafe", "Bistro":
+					want = cats[0].ID
+				case "Shop":
+					want = shopping
+				}
+			}
+			if row.CategoryID == nil || *row.CategoryID != want {
+				t.Fatal(row)
+			}
+		}
+	}
+	check(false)
+	draft := service.PatternCategory{Name: "Cafe  visits", ParentID: &shopping}
+	req := service.PatternRequest{
+		Selected: []string{keys["cafe"], keys["bistro"], keys["shop"]},
+		Creates:  map[string]service.PatternCategory{keys["cafe"]: draft, keys["bistro"]: {Name: "Coffee", ParentID: new(int64(-1))}},
+		Choices:  map[string]int64{keys["shop"]: shopping},
+	}
+	if _, err := svc.Organize(ctx, uid, false, req); err != service.ErrPatternChanged {
+		t.Fatal(err)
+	}
+	check(false)
+	req.Creates[keys["bistro"]] = draft
+	res, err := svc.Organize(ctx, uid, false, req)
+	if err != nil || res.Updated != 6 || res.RunID == nil || f.calls != 1 {
+		t.Fatal(res, err)
+	}
+	check(true)
+	undo, err := svc.UndoApply(ctx, uid, *res.RunID)
+	if err != nil || undo.RowsRestored == nil || *undo.RowsRestored != 6 {
+		t.Fatal(undo, err)
+	}
+	check(false)
+}
