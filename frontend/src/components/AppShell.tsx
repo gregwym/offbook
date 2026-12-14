@@ -14,6 +14,7 @@ import {
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { HouseholdJoinModal } from './HouseholdJoinModal'
+import { OffbookMark } from './OffbookMark'
 import { ReconnectBanner } from './ReconnectBanner'
 import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
@@ -86,7 +87,10 @@ export function AppShell() {
   const sidebar = (
     <>
       <div className="flex items-center justify-between px-6 py-5">
-        <span className="text-lg font-semibold text-gray-900">offbook</span>
+        <span className="inline-flex items-center gap-2 text-lg font-semibold text-gray-900">
+          <OffbookMark size={28} />
+          Offbook
+        </span>
         {/* Close button only visible inside the mobile drawer. */}
         <button
           type="button"
@@ -179,7 +183,10 @@ export function AppShell() {
           >
             <Menu size={22} />
           </button>
-          <span className="text-base font-semibold text-gray-900">offbook</span>
+          <span className="inline-flex items-center gap-2 text-base font-semibold text-gray-900">
+            <OffbookMark size={24} />
+            Offbook
+          </span>
         </div>
         {/* Tighter horizontal padding on mobile so narrow viewports actually
             get usable width. The mx-auto + max-w-6xl still caps wide layouts. */}

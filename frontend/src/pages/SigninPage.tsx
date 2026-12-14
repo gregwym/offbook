@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { Link, Navigate } from 'react-router-dom'
+import { OffbookMark } from '../components/OffbookMark'
 import { useAuthStore } from '../store/authStore'
 import { AuthShell } from './SetupAdminPage'
 
@@ -36,7 +37,10 @@ export function SigninPage() {
 
   return (
     <AuthShell>
-      <h1 className="text-xl font-semibold text-gray-900">Sign in to Offbook</h1>
+      <h1 className="inline-flex items-center gap-2 text-xl font-semibold text-gray-900">
+        <OffbookMark size={32} />
+        Sign in to Offbook
+      </h1>
       <p className="mt-1 text-sm text-gray-500">Your data stays on this instance.</p>
 
       <form onSubmit={submit} className="mt-6 space-y-4">
