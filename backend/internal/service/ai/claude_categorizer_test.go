@@ -20,8 +20,8 @@ func strp(s string) *string { return &s }
 // TestClaudeCategorizer_Roundtrip drives a batch of candidates through the
 // categorizer against a fake Messages endpoint. Locks down: the payload sent
 // upstream carries only merchant/amount-sign fields (ADR-0022
-// §4 PII minimization) plus the category slug list, and a hallucinated slug
-// absent from options is dropped rather than trusted.
+// §4 PII minimization) plus the category slug list, and an omitted uncertain ref
+// leaves both confident suggestions intact.
 func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -35,7 +35,6 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 		gotBody = body
 		inner := `{"verdicts":[` +
 			`{"ref":0,"category_slug":"groceries","confidence":0.92},` +
-			`{"ref":1,"category_slug":"not-a-real-slug","confidence":0.99},` +
 			`{"ref":2,"category_slug":"dining","confidence":0.3}` +
 			`]}`
 		writeExtractText(t, w, inner)
@@ -65,9 +64,8 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 		t.Fatalf("Categorize: %v", err)
 	}
 
-	// The hallucinated "not-a-real-slug" verdict must be dropped.
 	if len(verdicts) != 2 {
-		t.Fatalf("verdicts = %d, want 2 (hallucinated slug dropped)", len(verdicts))
+		t.Fatalf("verdicts = %d, want 2 (uncertain ref omitted)", len(verdicts))
 	}
 	if verdicts[0].Ref != 0 || verdicts[0].CategorySlug != "groceries" || verdicts[0].Confidence != 0.92 {
 		t.Errorf("verdicts[0] = %+v", verdicts[0])
@@ -141,9 +139,10 @@ func TestPatternOpenAI(t *testing.T) {
 		}
 		var req struct {
 			Model    string
+			Effort   *string `json:"reasoning_effort"`
 			Messages []openAIMessage
 		}
-		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "selected" || len(req.Messages) != 2 {
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "selected" || req.Effort != nil || len(req.Messages) != 2 {
 			t.Error("unexpected model or format", err)
 			return
 		}
@@ -151,8 +150,8 @@ func TestPatternOpenAI(t *testing.T) {
 		if req.Messages[1].Content != want {
 			t.Errorf("unexpected wire fields %s", req.Messages[1].Content)
 		}
-		msg := openAIMessage{Role: "assistant", Content: `{"verdicts":[{"category_slug":"food","confidence":1},{"ref":0,"category_slug":"food","confidence":0.89,"new_name":"Coffee","parent":"food"}]}`}
-		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+		msg := openAIMessage{Role: "assistant", Content: `{"verdicts":[{"ref":0,"category_slug":"food","confidence":0.89,"new_name":"Coffee","parent":"food"}]}`}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": msg}}})
 	}))
 	defer srv.Close()
 	cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "openai", Model: "selected", Token: "fixture", Endpoint: srv.URL + "/v1/"})
@@ -162,5 +161,66 @@ func TestPatternOpenAI(t *testing.T) {
 	got, err := cat.Categorize(t.Context(), []categorization.Candidate{{MerchantName: new("Cafe"), Count: 24, Current: "food", Bank: "FOOD_AND_DRINK_COFFEE", AmountSign: "debit"}}, []categorization.CategoryOption{{ID: 587, Slug: "food", Name: "Food", Count: 73}})
 	if err != nil || len(got) != 1 || got[0].NewName != "Coffee" || got[0].Confidence != .89 {
 		t.Fatal(got, err)
+	}
+}
+
+func TestPatternProviderFailures(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+		want   service.AnalysisFailure
+	}{
+		{"unauthorized", 401, "private", service.AnalysisDenied},
+		{"forbidden", 403, "private", service.AnalysisDenied},
+		{"rejected", 400, "private", service.AnalysisRejected},
+		{"rate", 429, "private", service.AnalysisLimited},
+		{"quota", 429, `{"error":{"code":"insufficient_quota","message":"private"}}`, service.AnalysisQuota},
+		{"timeout", 504, "private", service.AnalysisTimeout},
+		{"unavailable", 503, "private", service.AnalysisUnavailable},
+		{"invalid JSON", 200, `{"choices":[{"finish_reason":"stop","message":{"content":"private"}}]}`, service.AnalysisInvalid},
+		{"bad reference", 200, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"verdicts\":[{}]}"}}]}`, service.AnalysisInvalid},
+		{"missing finish", 200, `{"choices":[{"message":{"content":"{\"verdicts\":[]}"}}]}`, service.AnalysisInvalid},
+		{"length", 200, `{"choices":[{"finish_reason":"length","message":{"content":""}}]}`, service.AnalysisTruncated},
+		{"claude", 200, `{"stop_reason":"max_tokens","content":[{"type":"text","text":"{\"verdicts\":[]}"}]}`, service.AnalysisTruncated},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			provider := "openai"
+			if tc.name == "claude" {
+				provider = "claude"
+			}
+			cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: provider, Model: "demo", Token: "fixture", Endpoint: srv.URL})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := cat.Categorize(t.Context(), []categorization.Candidate{{Count: 1}}, nil)
+			if len(got) != 0 || !errors.Is(err, tc.want) || strings.Contains(err.Error(), "private") {
+				t.Fatal(got, err)
+			}
+		})
+	}
+	if categorizationTransportError(context.DeadlineExceeded) != service.AnalysisTimeout {
+		t.Fatal("lost client timeout")
+	}
+}
+
+func TestPatternMalformedVerdictInvalidatesBatch(t *testing.T) {
+	for _, bad := range []string{
+		`{"ref":1,"category_slug":"not-a-real-slug","confidence":0.99}`,
+		`{"category_slug":"food","confidence":1}`,
+		`{"ref":1,"category_slug":"food"}`,
+		`{"ref":2,"category_slug":"food","confidence":0.8}`,
+		`{"ref":1,"category_slug":"food","confidence":1.1}`,
+	} {
+		text := `{"verdicts":[{"ref":0,"category_slug":"food","confidence":1},` + bad + `]}`
+		got, err := parseCategorizeJSON(text, 2, map[string]struct{}{"food": {}})
+		if err != service.AnalysisInvalid || len(got) != 0 {
+			t.Fatal(bad, got, err)
+		}
 	}
 }

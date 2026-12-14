@@ -1,3 +1,4 @@
+import { isAxiosError } from 'axios'
 import { useState, type ReactNode } from 'react'
 import { applyRules, undoApplyRun } from '../api/categorizationRules'
 import { formatApplyResult, formatUndoResult } from '../lib/ruleChanges'
@@ -9,6 +10,25 @@ type Decision = 'apply' | 'skip' | 'later'
 const number = (n: number) => n.toLocaleString('en-US')
 const transactions = (n: number) => number(n) + (n === 1 ? ' transaction' : ' transactions')
 const total = (groups: PatternGroup[]) => groups.reduce((n, g) => n + g.count, 0)
+
+const groupCount = (n: number) => number(n) + (n === 1 ? ' group' : ' groups')
+const progress = (saved: number, remaining: number) =>
+  groupCount(saved) + ' saved this run · ' + groupCount(remaining) + ' remaining'
+
+const analysisErrors = new Map([
+  ['PATTERN_CHANGED', 'The preview is out of date. Close and reopen Organize transactions.'],
+  ['ANALYSIS_SETTINGS', 'Confirm your model and enable categorization in Settings.'],
+  ['ANALYSIS_BUSY', 'Analysis is already running. Reopen the preview when it finishes.'],
+  ['ANALYSIS_DENIED', 'The provider denied access. Check the API token and model permissions in Settings.'],
+  ['ANALYSIS_REJECTED', 'The provider rejected the request. Check the model and endpoint in Settings.'],
+  ['ANALYSIS_LIMITED', 'The provider is limiting requests. Wait before trying again.'],
+  ['ANALYSIS_QUOTA', 'The provider reported insufficient quota. Check your API billing and limits.'],
+  ['ANALYSIS_TIMEOUT', 'The provider timed out. Check usage before trying again.'],
+  ['ANALYSIS_TRUNCATED', 'The model reached its output limit. Check usage and consider another model in Settings.'],
+  ['ANALYSIS_INVALID', 'The model returned an unusable result. Check the model in Settings before retrying.'],
+  ['ANALYSIS_UNAVAILABLE', 'Could not complete the provider request. Check service availability and usage before retrying.'],
+  ['ANALYSIS_SAVE', 'Could not save the full batch. Reopen the preview before retrying.'],
+])
 
 function GroupList({ title, groups, hint, children }: {
   title: ReactNode
@@ -84,6 +104,46 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setIncludeReady(selectReady)
   }
 
+  async function analyze(preview: ApplyResult) {
+    let key = preview.analysis_key
+    let saved = 0
+    let remaining = preview.pending_patterns ?? 0
+    try {
+      while (remaining > 0) {
+        setMessage('Analyzing history · ' + progress(saved, remaining))
+        const next = await applyRules('organize', true, { analyze: true, analysis_key: key })
+        const pending = next.pending_patterns ?? 0
+        if (!next.dry_run || pending >= remaining || (!next.calls && pending)) {
+          setResult(undefined)
+          setMessage('')
+          setError('Analysis stopped without confirmed progress. Reopen the preview before retrying.')
+          return
+        }
+        saved += next.saved_patterns ?? 0
+        remaining = pending
+        key = next.analysis_key
+        showResult(next)
+      }
+      setMessage(progress(saved, remaining) + '. Preview refreshed. Check the suggestions before applying.')
+    } catch (err) {
+      const data = isAxiosError<{ code?: string, saved_patterns?: number, pending_patterns?: number }>(err) ? err.response?.data : undefined
+      const code = data?.code ?? ''
+      const reason = analysisErrors.get(code)
+      if (!reason || ['PATTERN_CHANGED', 'ANALYSIS_SETTINGS', 'ANALYSIS_BUSY', 'ANALYSIS_SAVE'].includes(code)) {
+        setResult(undefined)
+      }
+      if (code === 'ANALYSIS_SAVE') saved += data?.saved_patterns ?? 0
+      setMessage('')
+      setError((reason ?? 'Could not confirm the last batch. Reopen the preview and check usage before retrying.') +
+        ' Last confirmed progress · ' + progress(saved, data?.pending_patterns ?? remaining))
+    }
+  }
+
+  function showResult(next: ApplyResult) {
+    next.groups?.sort((a, b) => Number(!!b.create) - Number(!!a.create) || Number(b.changes_category) - Number(a.changes_category) || b.count - a.count)
+    setResult(next)
+  }
+
   async function run(action: 'preview' | 'analyze' | 'apply' | 'undo') {
     setBusy(true)
     setError('')
@@ -96,30 +156,21 @@ export function OrganizeTransactions({ onChange, accountName }: {
         onChange()
         return
       }
+      if (action === 'analyze') {
+        if (result) await analyze(result)
+        return
+      }
       const apply = action === 'apply'
       const picks = Object.fromEntries(selected.filter(k => choices[k]).map(k => [k, choices[k]]))
-      let next = action === 'analyze' && result ? result : await applyRules('organize', !apply, apply && groups.length ? { selected, skip, choices: picks } : undefined)
-      if (action === 'analyze') {
-        const maxCalls = next.pending_patterns ?? 0
-        let calls = 0
-        while (next.pending_patterns && calls < maxCalls) {
-          setMessage('Analyzing history · ' + next.pending_patterns + ' groups remaining')
-          next = await applyRules('organize', true, { analyze: true, analysis_key: result?.analysis_key })
-          if (!next.calls) break
-          calls += next.calls
-        }
-      }
+      const next = await applyRules('organize', !apply, apply && groups.length ? { selected, skip, choices: picks } : undefined)
       if (apply && skip.length && !selected.length) setMessage('Skipped selected groups. No transactions changed.')
       else if (next.dry_run && next.groups?.length) setMessage('')
       else setMessage(formatApplyResult(next, 'organize'))
-      next.groups?.sort((a, b) => Number(!!b.create) - Number(!!a.create) || Number(b.changes_category) - Number(a.changes_category) || b.count - a.count)
-      setResult(next)
+      showResult(next)
       if (action === 'preview') resetSelection(true)
-      if (action === 'analyze' && next.groups?.length) setMessage('Preview refreshed. Check the suggestions before applying.')
       if (apply) onChange()
     } catch {
       setError(action === 'undo' ? 'Could not undo. Check the latest run in Rules.' :
-        action === 'analyze' ? 'Could not finish analysis. Check the model and token in Settings. Completed groups are saved.' :
         'Could not finish organizing. Preview again to check what remains.')
       setResult(undefined)
       setMessage('')
@@ -183,7 +234,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
               <p>All personal accounts · All dates</p>
             </div>
             {message && (!result?.dry_run || !groups.length) && <p role="status">{message}</p>}
-            {error && <p role="alert">{error}</p>}
+            {error && !result && <p role="alert">{error}</p>}
             {result?.dry_run && <>
               {!!groups.length && <>
                 <Selection groups={selectedGroups} choices={choices} />
@@ -203,11 +254,12 @@ export function OrganizeTransactions({ onChange, accountName }: {
                 <details>
                   <summary className="cursor-pointer py-3 font-medium">Optional AI analysis{result.model && !!result.pending_patterns && ' · May cost extra'}</summary>
                   {result.model ? <div className="space-y-2 pb-3">
-                    <p>{result.model} · {result.pending_patterns ?? 0} groups without a saved analysis</p>
+                    <p>{result.model} · {groupCount(result.pending_patterns ?? 0)} without a saved analysis</p>
                     {!!result.pending_patterns && <>
-                      <p>Send eligible merchant names, direction, counts and categories from history, regardless of your selection. API charges may apply. No transactions change until you apply.</p>
+                      <p>Send eligible merchant names, direction, counts and categories from history, regardless of your selection. API charges may apply. Saved groups are skipped. No transactions change until you apply.</p>
                       <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void run('analyze')}>Analyze history with AI</button>
                     </>}
+                    {error && <p role="alert">{error}</p>}
                     {groups.length > 0 && message && <p role="status">{message}</p>}
                   </div> : <p className="pb-3">Choose a model and enable categorization in Settings to analyze history.</p>}
                 </details>

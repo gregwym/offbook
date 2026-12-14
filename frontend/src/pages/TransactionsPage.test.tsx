@@ -137,6 +137,36 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
   })
 
+  it('stops on truncated history, shows saved progress and resumes only on request', async () => {
+    let calls = 0
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { analyze?: boolean, dry_run?: boolean, analysis_key?: string }
+      if (body.analyze) expect(body.analysis_key).toBe(calls ? 'remaining' : 'consent')
+      expect(body.dry_run).toBe(true)
+      if (body.analyze && ++calls === 2) {
+        return HttpResponse.json({ code: 'ANALYSIS_TRUNCATED', error: 'private provider text' }, { status: 502 })
+      }
+      return HttpResponse.json({ data: { dry_run: true, scanned: 21, updated: 0, skipped_manual: 0,
+        model: 'openai / gpt-6-luna', analysis_key: calls ? 'remaining' : 'consent', calls: body.analyze ? 1 : 0,
+        saved_patterns: calls === 1 ? 20 : calls === 3 ? 1 : 0,
+        pending_patterns: calls === 0 ? 21 : calls === 3 ? 0 : 1 } })
+    }))
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    fireEvent.click(await screen.findByText(/Optional AI analysis/))
+    const analyze = () => fireEvent.click(screen.getByRole('button', { name: 'Analyze history with AI' }))
+    analyze()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/output limit/i)
+    expect(alert).toHaveTextContent(/20 groups saved.*1 group remaining/i)
+    expect(alert).not.toHaveTextContent(/private|token/i)
+    expect(calls).toBe(2)
+    analyze()
+    await screen.findByText(/0 groups without a saved analysis/)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(calls).toBe(3)
+  })
+
   it('analyzes history only on request and submits only the chosen proposal and skip', async () => {
     const calls: unknown[] = []
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {

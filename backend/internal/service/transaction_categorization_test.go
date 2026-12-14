@@ -236,6 +236,11 @@ func TestPatternHistory_KeepReviewedCategory(t *testing.T) {
 			got.ReviewedAt == nil || !got.ReviewedAt.Equal(*row.ReviewedAt) || len(got.Tags) != 1 || got.Tags[0] != "personal" {
 			t.Fatalf("want %s with original review and tags: %+v %v", method, got, err)
 		}
+		current, err := svc.Preview(ctx, uid, "organize")
+		if err != nil {
+			t.Fatal(err)
+		}
+		analyze.AnalysisKey = current.AnalysisKey
 		again, err := svc.Organize(ctx, uid, true, analyze)
 		if err != nil || len(again.Groups) != want || fake.calls != 1 {
 			t.Fatalf("after %s: %+v calls=%d %v", method, again, fake.calls, err)
@@ -305,7 +310,11 @@ func TestPatternHistory_PreviewApplySkipUndo(t *testing.T) {
 		t.Fatal(res, err)
 	}
 	check(1)
-	again, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
+	current, err := svc.Preview(ctx, uid, "organize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: current.AnalysisKey})
 	if err != nil || len(again.Groups) != 0 || f.calls != 1 {
 		t.Fatal(again, err)
 	}
@@ -350,6 +359,7 @@ func TestPatternConsentAndModelSwitch(t *testing.T) {
 		lastKey = preview.AnalysisKey
 		for i := range 2 {
 			r, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: lastKey})
+			lastKey = r.AnalysisKey
 			if err != nil || r.Calls != 1-i {
 				t.Fatal(r, err)
 			}
@@ -485,12 +495,12 @@ func TestPatternConfiguredProvider(t *testing.T) {
 					if r.Header.Get("Authorization") != "Bearer openai-fixture" || r.Header.Get("x-api-key") != "" {
 						t.Error("OpenAI key routing")
 					}
-					fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, answer)
+					fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, answer)
 				} else {
 					if r.Header.Get("x-api-key") != "claude-fixture" || r.Header.Get("Authorization") != "" {
 						t.Error("Claude key routing")
 					}
-					fmt.Fprintf(w, `{"content":[{"type":"text","text":%q}]}`, answer)
+					fmt.Fprintf(w, `{"stop_reason":"end_turn","content":[{"type":"text","text":%q}]}`, answer)
 				}
 			}))
 			defer server.Close()
@@ -545,6 +555,7 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 		if err != nil || len(next.Groups) != 4 || next.Updated != 1 || next.PendingPatterns != 0 || fake.calls != 1 {
 			t.Fatal(next, err)
 		}
+		analysis.AnalysisKey = next.AnalysisKey
 		check(next.Groups)
 	}
 	applied, err := svc.Organize(ctx, uid, false, service.PatternRequest{})

@@ -101,9 +101,20 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 	if req.Scope == "organize" {
 		result, err := h.svc.Organize(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.DryRun, req.PatternRequest)
 		if err != nil {
+			var failure service.AnalysisFailure
 			switch {
-			case errors.Is(err, service.ErrPatternChanged), errors.Is(err, service.ErrCategorizationSettings), errors.Is(err, service.ErrPatternProvider):
-				c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PATTERN_UNAVAILABLE"})
+			case errors.Is(err, service.ErrPatternChanged):
+				c.JSON(http.StatusConflict, gin.H{"error": service.ErrPatternChanged.Error(), "code": "PATTERN_CHANGED"})
+			case errors.Is(err, service.ErrCategorizationSettings):
+				c.JSON(http.StatusConflict, gin.H{"error": service.ErrCategorizationSettings.Error(), "code": "ANALYSIS_SETTINGS"})
+			case errors.Is(err, service.ErrAnalysisBusy):
+				c.JSON(http.StatusConflict, gin.H{"error": service.ErrAnalysisBusy.Error(), "code": "ANALYSIS_BUSY"})
+			case errors.As(err, &failure):
+				c.JSON(http.StatusBadGateway, gin.H{"error": "Provider analysis failed", "code": failure, "pending_patterns": result.PendingPatterns})
+			case errors.Is(err, service.ErrAnalysisSave):
+				c.JSON(http.StatusInternalServerError, gin.H{"error": service.ErrAnalysisSave.Error(), "code": "ANALYSIS_SAVE", "saved_patterns": result.SavedPatterns, "pending_patterns": result.PendingPatterns})
+			case req.Analyze:
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "History analysis failed", "code": "ANALYSIS_FAILED"})
 			default:
 				h.writeServiceError(c, err)
 			}

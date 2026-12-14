@@ -93,6 +93,7 @@ export type ApplyResult = {
   model?: string
   analysis_key?: string
   pending_patterns?: number
+  saved_patterns?: number
   calls?: number
   groups?: PatternGroup[]
   options?: { id: number, name: string, budget: string }[]
