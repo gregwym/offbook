@@ -1,0 +1,93 @@
+import type { PatternCategory, PatternGroup, PatternOption } from '../types/categorizationRule'
+
+export type CategoryDraft = {
+  mode: 'create' | 'existing' | 'decline'
+  name: string
+  parent?: number
+  existing?: number
+}
+export type Proposal = { key: string, groups: PatternGroup[], draft: CategoryDraft }
+export type Assignment = PatternGroup & {
+  existing?: number
+  creation?: PatternCategory
+  blocked?: boolean
+  ready: boolean
+}
+
+const clean = (name: string) => name.trim().replace(/\s+/g, ' ')
+export const proposalKey = (g: PatternGroup) => 'new:' + clean(g.to).toLowerCase()
+
+export function groupBy<T>(rows: T[], key: (item: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const item of rows) {
+    const id = key(item)
+    if (!groups.has(id)) groups.set(id, [])
+    groups.get(id)!.push(item)
+  }
+  return [...groups.entries()]
+}
+
+export function proposalsFor(groups: PatternGroup[], options: PatternOption[], drafts: Record<string, CategoryDraft>): Proposal[] {
+  return groupBy(groups.filter(g => g.create), proposalKey).map(([key, matching]) => {
+    const first = matching[0]
+    const parent = options.find(o => o.can_parent && o.name === first.parent)
+    return { key, groups: matching, draft: drafts[key] ?? { mode: 'create', name: clean(first.to), parent: parent?.id } }
+  })
+}
+
+export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
+  const names = new Set(options.map(o => o.name.toLowerCase()))
+  for (const { draft } of proposals) {
+    if (draft.mode === 'decline') continue
+    if (draft.mode === 'existing') {
+      if (!options.some(o => o.id === draft.existing)) return 'Choose an existing category for ' + draft.name + '.'
+      continue
+    }
+    const name = clean(draft.name)
+    if (!name || Array.from(name).length > 60) return 'Category names must contain 1–60 characters.'
+    if (names.has(name.toLowerCase())) return name + ' is already in use. Rename it or choose an existing category.'
+    names.add(name.toLowerCase())
+  }
+  return ''
+}
+
+export function destination(draft: CategoryDraft, options: PatternOption[]) {
+  const parent = options.find(o => o.id === draft.parent)
+  return (parent ? parent.name + ' / ' : '') + clean(draft.name)
+}
+
+// Resolve from the original group each time. Never write a draft name or
+// category back into the model result when navigating between steps.
+export function assign(g: PatternGroup, proposals: Proposal[], options: PatternOption[], override?: string): Assignment {
+  const key = override || (g.create ? proposalKey(g) : '')
+  const draft = proposals.find(p => p.key === key)?.draft
+  const ready = !g.review || !!(g.create && g.reliable && !override)
+  if (draft?.mode === 'create') {
+    const parent = options.find(o => o.id === draft.parent)
+    return { ...g, ready, to: destination(draft, options), changes_category: true,
+      creation: { name: clean(draft.name), parent_id: draft.parent }, budget_to: parent?.budget ?? 'No active budget' }
+  }
+  const existing = options.find(o => o.id === (override ? Number(override) : draft?.existing))
+  if (existing && (!draft || draft.mode === 'existing')) {
+    return { ...g, ready, existing: existing.id, to: existing.name, changes_category: existing.id !== g.from_id, budget_to: existing.budget }
+  }
+  if (g.create || override) {
+    return { ...g, ready: false, blocked: true, to: g.from, changes_category: false, budget_to: g.budget_from }
+  }
+  return { ...g, ready, blocked: g.review && !g.changes_category }
+}
+
+export function applySelection(selected: Assignment[], skip: string[]) {
+  const choices: Record<string, number> = {}
+  const creates: Record<string, PatternCategory> = {}
+  for (const g of selected) {
+    if (g.existing) choices[g.key] = g.existing
+    if (g.creation) creates[g.key] = g.creation
+  }
+  return { selected: selected.map(g => g.key), skip, choices, ...(Object.keys(creates).length ? { creates } : {}) }
+}
+
+export const number = (n: number) => n.toLocaleString('en-US')
+export const transactions = (n: number) => number(n) + (n === 1 ? ' transaction' : ' transactions')
+export const total = (groups: PatternGroup[]) => groups.reduce((n, g) => n + g.count, 0)
+export const field = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-white px-3 text-base text-gray-900'

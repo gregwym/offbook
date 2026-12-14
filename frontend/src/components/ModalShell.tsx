@@ -19,19 +19,23 @@ export function ModalShell({
   children,
   size = 'lg',
   sheet = false,
+  fullscreen = false,
   'aria-label': ariaLabel,
   'aria-labelledby': ariaLabelledBy,
 }: {
   children: ReactNode
   size?: keyof typeof widths
   sheet?: boolean
+  fullscreen?: boolean
   'aria-label'?: string
   'aria-labelledby'?: string
 }) {
-  const backdrop = sheet
+  const backdrop = sheet || fullscreen
     ? 'fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 sm:items-center sm:p-4'
     : 'fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4'
-  const panel = sheet
+  const panel = fullscreen
+    ? 'h-dvh sm:h-[min(48rem,calc(100dvh-2rem))] sm:rounded-xl'
+    : sheet
     ? 'max-h-[90dvh] rounded-t-lg sm:max-h-[calc(100dvh-2rem)] sm:rounded-lg'
     : 'max-h-[calc(100dvh-2rem)] rounded-lg'
   return (
