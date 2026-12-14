@@ -617,7 +617,8 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		err = s.analyze(ctx, uid, b, budget, &res)
 		// A partial preview must carry both the refreshed key and the error:
 		// the error stops the client from automatically resending bad groups.
-		if err != nil && !(preview && errors.Is(err, AnalysisInvalid) && res.SavedPatterns > 0) {
+		partialPreview := preview && res.SavedPatterns > 0 && errors.Is(err, AnalysisInvalid)
+		if err != nil && !partialPreview {
 			return res, err
 		}
 		if !daily {
