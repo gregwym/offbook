@@ -114,9 +114,10 @@ type Transaction struct {
 	// adoption clears it on the same row, keeping the user's edits.
 	Pending bool `gorm:"not null;default:false" json:"pending"`
 	// Tags (#544) are user labels ("vacation", "reimbursable"). Metadata
-	// only — never affects ledger, spending or budgets. User-owned: sync
-	// never touches them.
+	// only — never affects ledger, spending or budgets.
 	Tags Tags `gorm:"type:text[];not null;default:'{}'" json:"tags"`
+	// AutoTags is the subset added by rules or merchant history.
+	AutoTags Tags `gorm:"type:text[];not null;default:'{}'" json:"-"`
 	// ImportJobID links a statement-imported row to the ingestion_jobs audit
 	// row that created it, so the import can be undone as a unit.
 	ImportJobID *int64 `json:"import_job_id,omitempty"`

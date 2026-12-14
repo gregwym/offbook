@@ -43,7 +43,7 @@ export function OrganizeTransactions({ onChange }: { onChange: () => void }) {
         <ModalShell aria-label="Organize transactions">
           <div className="space-y-4 p-5 text-sm text-gray-700">
             <h2 className="text-lg font-semibold text-gray-900">Organize all personal accounts</h2>
-            <p>This covers all dates, regardless of list filters. Offbook checks your rules, past choices and eligible saved suggestions. It keeps manual categories, splits and existing tags. If a match is missing, correct one example and run again. Conflicting choices need review.</p>
+            <p>This covers all dates, regardless of list filters. Offbook checks your rules, past choices and eligible saved suggestions. It replaces automatic tags and keeps manual tags, manual categories and splits. A matching rule can add a removed tag again. If a match is missing, correct one example and run again. Conflicting choices need review.</p>
             {message && <p role="status">{message}</p>}
             {error && <p role="alert">{error}</p>}
             <div className="flex flex-wrap justify-end gap-3">

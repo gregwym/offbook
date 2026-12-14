@@ -17,7 +17,7 @@ func ordinaryFlows(q *gorm.DB) *gorm.DB {
 func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	err := ordinaryFlows(db.WithContext(ctx).Model(&model.Transaction{})).
-		Select("transactions.account_id, transactions.asset_id, transactions.amount, transactions.merchant_name, transactions.description_clean, transactions.category_id, transactions.tags").
+		Select("transactions.account_id, transactions.asset_id, transactions.amount, transactions.merchant_name, transactions.description_clean, transactions.category_id, transactions.tags, transactions.auto_tags").
 		Joins("JOIN categories c ON c.id=transactions.category_id AND c.deleted_at IS NULL AND (c.user_id IS NULL OR c.user_id=?) AND c.slug <> ?", uid, model.ReconciliationCategorySlug).
 		Where("transactions.user_id = ? AND transactions.categorization_method = 'manual'", uid).
 		Order("transactions.id").Find(&rows).Error
@@ -39,7 +39,7 @@ func EnabledVerdicts(ctx context.Context, db *gorm.DB, uid int64, threshold floa
 func SaveOrganization(ctx context.Context, db *gorm.DB, t *model.Transaction, priorReview *time.Time) (bool, error) {
 	result := ordinaryFlows(db.WithContext(ctx).Model(t)).
 		Where("user_id=? AND updated_at=? AND reviewed_at IS NOT DISTINCT FROM ?", t.UserID, t.UpdatedAt, priorReview).
-		Select("category_id", "categorization_method", "categorization_rule_id", "tags", "reviewed_at", "updated_at").
+		Select("category_id", "categorization_method", "categorization_rule_id", "tags", "auto_tags", "reviewed_at", "updated_at").
 		Updates(t)
 	return result.RowsAffected == 1, result.Error
 }

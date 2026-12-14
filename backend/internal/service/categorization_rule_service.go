@@ -486,7 +486,9 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 
 				if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
 					result.SkippedManual++
-					continue
+					if !organize {
+						continue
+					}
 				}
 				if organize {
 					change, err := organizer.existing(ctx, tx, rules, row, &result)

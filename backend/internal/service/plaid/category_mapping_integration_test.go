@@ -166,7 +166,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if err := g.Where("slug = ?", "shopping").First(&shopping).Error; err != nil {
 		t.Fatal(err)
 	}
-	if err := g.Model(&rule).Update("category_id", shopping.ID).Error; err != nil {
+	if err := g.Model(&rule).Updates(map[string]any{"category_id": shopping.ID, "add_tags": model.Tags{"home"}}).Error; err != nil {
 		t.Fatal(err)
 	}
 	organize := service.NewCategorizationRuleService(rules, repository.NewCategoryRepository(g)).WithBulkApply(txRepo, g)
@@ -180,7 +180,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 		t.Fatal(err)
 	}
 	got, err := txRepo.GetByID(ctx, userID, afterFirst.ID)
-	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || len(got.Tags) != 1 || got.Tags[0] != "work" || got.ReviewedAt == nil {
+	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || len(got.Tags) != 1 || got.Tags[0] != "home" || len(got.AutoTags) != 1 || got.AutoTags[0] != "home" || got.ReviewedAt == nil {
 		t.Fatalf("organized after resync: %+v %v", got, err)
 	}
 

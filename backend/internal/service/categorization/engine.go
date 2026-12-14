@@ -337,6 +337,7 @@ func (d Decision) SetActions(tx *model.Transaction) {
 		tags := make(model.Tags, 0, len(tx.Tags)+len(add))
 		tags = append(tags, tx.Tags...)
 		tx.Tags = append(tags, add...)
+		tx.AutoTags = append(tx.AutoTags, add...)
 	}
 }
 

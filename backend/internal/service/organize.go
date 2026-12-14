@@ -47,6 +47,7 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, threshold float6
 		if key.name == "" {
 			continue
 		}
+		t.Tags = personalTags(t)
 		c := o.choices[key]
 		if c.count == 0 {
 			c.category = *t.CategoryID
@@ -133,16 +134,34 @@ func (s *CategorizationRuleService) WithVerdictThreshold(v float64) *Categorizat
 	return s
 }
 
+func personalTags(row *model.Transaction) model.Tags {
+	if len(row.AutoTags) == 0 {
+		return row.Tags
+	}
+	return slices.DeleteFunc(slices.Clone(row.Tags), func(tag string) bool {
+		return slices.ContainsFunc(row.AutoTags, func(auto string) bool { return strings.EqualFold(tag, auto) })
+	})
+}
+
 // Existing rows may have a wrong automatic category. Only a fresh decision
 // can resolve them. A stored bank default alone is not new evidence.
 func (o Organizer) existing(ctx context.Context, tx *gorm.DB, rules []categorization.CompiledRule, row *model.Transaction, result *ApplyResult) (*model.RuleApplyChange, error) {
 	next := *row
 	d, _ := categorization.Match(rules, row)
 	d.Hide, d.RenameMerchant = false, nil
+	// Start from the owner's labels, then reapply today's automatic ones.
+	next.Tags = personalTags(row)
+	next.AutoTags = model.Tags{}
+	manual := row.CategorizationMethod != nil && *row.CategorizationMethod == "manual"
+	if manual {
+		d.CategoryID, d.MarkReviewed = nil, false
+	}
 	d.SetActions(&next)
-	o.finish(&next, d.SetsCategory(), false)
+	if !manual {
+		o.finish(&next, d.SetsCategory(), false)
+	}
 	category := next.CategoryID != nil && (row.CategoryID == nil || *row.CategoryID != *next.CategoryID)
-	tagged := len(next.Tags) > len(row.Tags)
+	tagged := !slices.Equal(next.Tags, row.Tags)
 	reviewed := next.ReviewedAt != nil && row.ReviewedAt == nil
 	if !category && !reviewed && !tagged && (d.CategoryID == nil || d.SameAs(row)) {
 		return nil, nil

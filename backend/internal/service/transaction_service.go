@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -413,6 +414,9 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		if t.Tags, err = s.canonicalTags(ctx, userID, tags); err != nil {
 			return nil, err
 		}
+		t.AutoTags = slices.DeleteFunc(t.AutoTags, func(tag string) bool {
+			return !slices.ContainsFunc(t.Tags, func(current string) bool { return strings.EqualFold(tag, current) })
+		})
 	}
 	if in.Reviewed != nil {
 		if *in.Reviewed {

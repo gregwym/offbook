@@ -233,3 +233,142 @@ func TestOrganize_ManualClear(t *testing.T) {
 		}
 	}
 }
+
+func TestOrganize_KeepOwnerTags(t *testing.T) {
+	svc, uid, acct, cat, g := newRuleApplySvc(t)
+	ctx := t.Context()
+	row := mkTxn(t, g, uid, acct, withDescription("Coffee"))
+	repo := repository.NewTransactionRepository(g)
+	edit := service.NewTransactionService(repo, repository.NewAccountRepository(g), repository.NewCategoryRepository(g))
+	setTags := func(tags ...string) {
+		if _, err := edit.Update(ctx, uid, row.ID, service.UpdateTransactionInput{Tags: &tags}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setTags("Mine")
+	rule := model.CategorizationRule{UserID: uid, Pattern: "Coffee", MatchType: "contains", CategoryID: &cat, AddTags: model.Tags{"old"}, IsActive: true}
+	if err := g.Create(&rule).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&rule) })
+	if _, err := svc.Apply(ctx, uid, "organize"); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&rule).Update("add_tags", model.Tags{"new"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	check := func(tags ...string) {
+		t.Helper()
+		got, err := repo.GetByID(ctx, uid, row.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(got.Tags, tags) {
+			t.Errorf("got %v want %v", got.Tags, tags)
+		}
+	}
+	check("Mine", "old")
+	if _, err := svc.Apply(ctx, uid, "organize"); err != nil {
+		t.Fatal(err)
+	}
+	check("Mine", "new")
+	setTags("Mine")
+	if _, err := svc.Apply(ctx, uid, "organize"); err != nil {
+		t.Fatal(err)
+	}
+	check("Mine", "new")
+	if err := g.Model(&rule).Update("is_active", false).Error; err != nil {
+		t.Fatal(err)
+	}
+	if r, err := svc.Apply(ctx, uid, "organize"); err != nil || r.Tagged != 1 {
+		t.Fatalf("remove obsolete tag: %+v %v", r, err)
+	}
+	check("Mine")
+}
+
+func TestOrganize_TagOrigin(t *testing.T) {
+	svc, uid, acct, g := newImportSvc(t)
+	ctx := t.Context()
+	rules := repository.NewCategorizationRuleRepository(g)
+	svc.WithRuleRepo(rules).WithStatementPositions(g, repository.NewAssetRepository(g))
+	repo := repository.NewTransactionRepository(g)
+	organize := service.NewCategorizationRuleService(rules, repository.NewCategoryRepository(g)).WithBulkApply(repo, g)
+	rule := model.CategorizationRule{UserID: uid, Pattern: "Flower", MatchType: "contains", AddTags: model.Tags{"work"}, IsActive: true}
+	if err := g.Create(&rule).Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		g.Unscoped().Where("account_id = ?", acct).Delete(&model.Transaction{})
+		g.Unscoped().Where("account_id = ?", acct).Delete(&model.Position{})
+		g.Unscoped().Where("user_id = ?", uid).Delete(&model.IngestionJob{})
+	})
+	csv := "Date,Description,Amount\n2026-05-16,Flower,-2\n2026-05-17,Flower,-2\n2026-05-18,Flower,-2\n"
+	importRows := func(want int) {
+		r, err := svc.ImportDocument(ctx, uid, acct, csvDoc("flowers.csv", csv), mustExtract(t, csv), true)
+		if err != nil || r.InsertedCount != want || r.AdjustmentsWritten != 0 {
+			t.Fatalf("import %+v %v", r, err)
+		}
+	}
+	importRows(3)
+	var rows []model.Transaction
+	if err := g.Where("account_id=? AND source='csv'", acct).Order("transaction_date").Find(&rows).Error; err != nil || len(rows) != 3 {
+		t.Fatalf("rows %d %v", len(rows), err)
+	}
+	set := func(i int, tags ...string) {
+		if _, err := svc.Update(ctx, uid, rows[i].ID, service.UpdateTransactionInput{Tags: &tags}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(i int, tags ...string) {
+		t.Helper()
+		v, err := repo.GetByID(ctx, uid, rows[i].ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(v.Tags, tags) || !v.Amount.Equal(rows[i].Amount) {
+			t.Errorf("row %d got %v want %v, amount %v", i, v.Tags, tags, v.Amount)
+		}
+	}
+	set(1)
+	set(1, "work")
+	set(2, "work", "Mine")
+	for i := range rows {
+		note := "Keep"
+		if _, err := svc.Update(ctx, uid, rows[i].ID, service.UpdateTransactionInput{Notes: &note}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := g.Model(&rule).Update("add_tags", model.Tags{"home"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	preview, err := organize.Preview(ctx, uid, "organize")
+	if err != nil || preview.Tagged != 3 || preview.RunID != nil {
+		t.Errorf("preview %+v %v", preview, err)
+	}
+	check(0, "work")
+	check(1, "work")
+	check(2, "work", "Mine")
+	res, err := organize.Apply(ctx, uid, "organize")
+	if err != nil || res.RunID == nil {
+		t.Fatalf("run %+v %v", res, err)
+	}
+	importRows(0)
+	if r, err := organize.Apply(ctx, uid, "organize"); err != nil || r.Updated != 0 {
+		t.Errorf("repeat %+v %v", r, err)
+	}
+	check(0, "home")
+	check(1, "work", "home")
+	check(2, "Mine", "home")
+	if _, err := organize.UndoApply(ctx, uid, *res.RunID); err != nil {
+		t.Fatal(err)
+	}
+	check(0, "work")
+	check(1, "work")
+	check(2, "work", "Mine")
+	if _, err := organize.Apply(ctx, uid, "organize"); err != nil {
+		t.Fatal(err)
+	}
+	check(0, "home")
+	check(1, "work", "home")
+	check(2, "Mine", "home")
+}
