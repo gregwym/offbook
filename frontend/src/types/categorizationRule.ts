@@ -79,6 +79,11 @@ export type PatternGroup = {
   reason: string
   evidence?: string
   review: boolean
+  no_suggestion?: boolean
+  from_id: number
+  changes_category: boolean
+  changes_tags: boolean
+  marks_reviewed: boolean
   amount: string
   symbol: string
   budget_from: string
