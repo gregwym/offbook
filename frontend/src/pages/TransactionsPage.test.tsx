@@ -536,6 +536,9 @@ describe('TransactionsPage row actions menu (#554)', () => {
     const menu = screen.getByRole('menu', { name: 'Actions for CORNER CAFE' })
     // Portalled out of the table so a dimmed (hidden) row can't cover it.
     expect(menu.closest('table')).toBeNull()
+    // A scroll queued while bringing the trigger into view can arrive after opening.
+    fireEvent.scroll(window)
+    expect(menu).toBeInTheDocument()
     const items = within(menu).getAllByRole('menuitem')
     expect(items.map((i) => i.getAttribute('aria-label'))).toEqual([
       'Edit details for CORNER CAFE',
@@ -551,6 +554,12 @@ describe('TransactionsPage row actions menu (#554)', () => {
     fireEvent.keyDown(menu, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(more).toHaveFocus()
+
+    fireEvent.click(more)
+    const rect = more.getBoundingClientRect()
+    more.getBoundingClientRect = () => ({ ...rect, top: rect.top - 43 })
+    fireEvent.scroll(window)
+    expect(screen.queryByRole('menu')).toBeNull()
 
     // Edit details (#569) opens the merchant/notes dialog.
     fireEvent.click(more)

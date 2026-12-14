@@ -104,6 +104,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	}
 	t.Cleanup(func() {
 		g.Unscoped().Where("user_id = ?", userID).Delete(&model.Transaction{})
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.CategorizationRule{})
 		g.Unscoped().Delete(&model.Account{}, acct.ID)
 	})
 

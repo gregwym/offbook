@@ -1127,7 +1127,7 @@ func (r *transactionRepo) BulkEdit(ctx context.Context, userID int64, ids []int6
 					continue
 				}
 				if edit.ClearCategory {
-					change = rw.CategoryID != nil
+					change = rw.CategoryID != nil || rw.CategorizationMethod == nil || *rw.CategorizationMethod != "manual"
 				} else {
 					change = rw.CategoryID == nil || *rw.CategoryID != *edit.CategoryID ||
 						rw.CategorizationMethod == nil || *rw.CategorizationMethod != "manual"
@@ -1147,7 +1147,7 @@ func (r *transactionRepo) BulkEdit(ctx context.Context, userID int64, ids []int6
 		var args []any
 		switch {
 		case edit.ClearCategory:
-			set = "category_id = NULL, categorization_method = CASE WHEN source <> 'manual' THEN 'manual' END, categorization_rule_id = NULL"
+			set = "category_id = NULL, categorization_method = 'manual', categorization_rule_id = NULL"
 		case edit.CategoryID != nil:
 			set = "category_id = ?, categorization_method = 'manual', categorization_rule_id = NULL"
 			args = append(args, *edit.CategoryID)

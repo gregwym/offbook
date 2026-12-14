@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -168,6 +169,41 @@ func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, acc
 	//   existing.Notes, existing.IsTransfer, existing.TransferPairID,
 	//   existing.MerchantEditedAt remain on `merged`.
 	return merged, nil
+}
+
+// A hold may first qualify for a rule at its final amount. A later replay
+// of the same posting must not reapply a tag the owner removed.
+func (s *Service) mergeSynced(tx *gorm.DB, old model.Transaction, pt PlaidTransaction, ref accountRef, rules []categorization.CompiledRule, organizer service.Organizer) (model.Transaction, error) {
+	next, err := MergePlaidUpdate(old, pt, ref.ID, ref.AssetID, s.catMapper, rules)
+	if err != nil || !old.Pending || next.Pending {
+		return next, err
+	}
+	if (old.CategorizationMethod != nil && *old.CategorizationMethod == "manual") ||
+		(old.CategoryID != nil && old.CategorizationMethod == nil) {
+		return next, nil
+	}
+	var split bool
+	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM transaction_splits WHERE transaction_id = ? AND user_id = ?)", old.ID, old.UserID).Scan(&split).Error; err != nil {
+		return model.Transaction{}, err
+	}
+	if split || old.IsTransfer || old.TransferPairID != nil || old.RestoredAfterUserDeleteAt != nil ||
+		(old.DeletedBy != nil && *old.DeletedBy == model.DeletedByUser) {
+		next.CategoryID, next.CategorizationMethod, next.CategorizationRuleID = old.CategoryID, old.CategorizationMethod, old.CategorizationRuleID
+		return next, nil
+	}
+	before, _ := categorization.Match(rules, &old)
+	next.DescriptionClean = nil
+	next.FillDescriptionClean()
+	posted, matched := categorization.Match(rules, &next)
+	newRule := matched && posted.RuleID != before.RuleID
+	if newRule {
+		posted.Hide, posted.RenameMerchant = false, nil
+		posted.SetActions(&next)
+	}
+	if old.CategoryID == nil || (newRule && posted.SetsCategory()) {
+		organizer.FinishImport(&next)
+	}
+	return next, nil
 }
 
 // ReviveSoftDeleted prepares merged (built by MergePlaidUpdate from the

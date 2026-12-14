@@ -351,11 +351,7 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 	switch {
 	case in.ClearCategory:
 		t.CategoryID = nil
-		t.CategorizationMethod = nil
-		if t.Source != "manual" {
-			// An explicit clear must survive the next import or bulk pass.
-			t.CategorizationMethod = new("manual")
-		}
+		t.CategorizationMethod = new("manual")
 		t.CategorizationRuleID = nil
 	case in.CategoryID != nil:
 		if err := s.assertCategoryExists(ctx, userID, *in.CategoryID); err != nil {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -23,7 +24,8 @@ import (
 // Plaid often delivers pending→posted as remove(pending id) + add(posted id,
 // pending_transaction_id=pending id). The posted row must adopt the pending
 // row so notes, review state and splits survive, with no duplicate.
-func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
+func pendingPostingFixture(t *testing.T) (*gorm.DB, int64, *model.Account, *plaidsvc.Service) {
+	t.Helper()
 	g := openPlaidTestDB(t)
 	userID := seedPlaidTestUser(t, g)
 
@@ -39,6 +41,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	t.Cleanup(func() {
 		g.Unscoped().Where("user_id = ?", userID).Delete(&model.TransactionSplit{})
 		g.Unscoped().Where("user_id = ?", userID).Delete(&model.Transaction{})
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.CategorizationRule{})
 		g.Unscoped().Delete(&model.Account{}, acct.ID)
 	})
 
@@ -117,6 +120,48 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	}
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
 
+	return g, userID, acct, svc
+}
+
+func TestService_SyncTransactions_PostedAdoptsPendingFirstRule(t *testing.T) {
+	g, uid, _, svc := pendingPostingFixture(t)
+	var cat model.Category
+	if err := g.Where("slug = ?", "groceries").First(&cat).Error; err != nil {
+		t.Fatal(err)
+	}
+	rule := model.CategorizationRule{UserID: uid, Pattern: "Corner Cafe", MatchType: "contains", AmountMin: new(decimal.NewFromInt(45)), CategoryID: &cat.ID, AddTags: model.Tags{"cafe"}, IsActive: true}
+	if err := g.Create(&rule).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc.WithRuleRepo(repository.NewCategorizationRuleRepository(g))
+	var id int64
+	for i := range 3 {
+		if _, err := svc.SyncTransactions(t.Context(), uid, "item-adopt-1"); err != nil {
+			t.Fatal(err)
+		}
+		var rows []model.Transaction
+		if err := g.Where("user_id=? AND source='plaid'", uid).Find(&rows).Error; err != nil || len(rows) != 1 {
+			t.Fatalf("sync %d: %d rows, %v", i, len(rows), err)
+		}
+		row := rows[0]
+		if i == 0 {
+			if !row.Pending || row.CategoryID != nil || row.ReviewedAt != nil || len(row.Tags) != 0 {
+				t.Fatal("pending matched the rule too early")
+			}
+			id = row.ID
+			continue
+		}
+		if row.ID != id || row.Pending || !row.Amount.Equal(decimal.NewFromInt(-46)) ||
+			row.CategoryID == nil || *row.CategoryID != cat.ID ||
+			row.CategorizationRuleID == nil || *row.CategorizationRuleID != rule.ID ||
+			row.ReviewedAt == nil || len(row.Tags) != 1 || row.Tags[0] != "cafe" {
+			t.Fatalf("posted sync %d: id=%d amount=%s category=%v review=%v tags=%v", i, row.ID, row.Amount, row.CategoryID, row.ReviewedAt, row.Tags)
+		}
+	}
+}
+
+func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
+	g, userID, acct, svc := pendingPostingFixture(t)
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-adopt-1"); err != nil {
 		t.Fatalf("sync #1: %v", err)
 	}

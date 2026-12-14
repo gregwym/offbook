@@ -197,3 +197,39 @@ func TestOrganize_InboxGroupsBeforePagination(t *testing.T) {
 		t.Fatalf("inbox: %+v %d %v", rows, total, err)
 	}
 }
+
+func TestOrganize_ManualClear(t *testing.T) {
+	svc, uid, acct, cat, g := newRuleApplySvc(t)
+	ctx := t.Context()
+	repo := repository.NewTransactionRepository(g)
+	edit := service.NewTransactionService(repo, repository.NewAccountRepository(g), repository.NewCategoryRepository(g))
+	makeRow := func() int64 {
+		v, err := edit.Create(ctx, uid, service.CreateTransactionInput{AccountID: acct, Description: new("Market"), CategoryID: &cat, Amount: decimal.NewFromInt(-9), TransactionDate: time.Now()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return v.ID
+	}
+	makeRow()
+	single, bulk := makeRow(), makeRow()
+	if _, err := edit.Update(ctx, uid, single, service.UpdateTransactionInput{ClearCategory: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := edit.BulkEdit(ctx, uid, []int64{bulk}, service.BulkEditInput{ClearCategory: true}); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if _, err := svc.Apply(ctx, uid, "organize"); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []int64{single, bulk} {
+			v, err := repo.GetByID(ctx, uid, id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.CategoryID != nil || v.CategorizationMethod == nil || *v.CategorizationMethod != "manual" || v.CategorizationRuleID != nil {
+				t.Errorf("clear lost on row %d, category=%v method=%v", id, v.CategoryID, v.CategorizationMethod)
+			}
+		}
+	}
+}

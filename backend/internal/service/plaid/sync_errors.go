@@ -267,6 +267,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			return ErrSyncErrorReplay
 		}
 
+		organizer := service.ImportOrganizer(ctx, tx, userID, s.verdictThreshold)
 		// Resurrect-aware insert path, mirroring SyncTransactions.
 		soft, err := txRepo.FindSoftDeletedByPlaidTransactionIDs(ctx, userID, []string{pt.PlaidTransactionID})
 		if err != nil {
@@ -277,7 +278,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			if soft[0].AccountID != ref.ID {
 				return ErrSyncErrorReplay
 			}
-			merged, err := MergePlaidUpdate(soft[0], pt, ref.ID, ref.AssetID, s.catMapper, userRules)
+			merged, err := s.mergeSynced(tx, soft[0], pt, ref, userRules, organizer)
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
@@ -290,7 +291,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
-			service.ImportOrganizer(ctx, tx, userID, s.verdictThreshold).FinishImport(&mapped)
+			organizer.FinishImport(&mapped)
 			inserted, err := txRepo.CreateBatch(ctx, []model.Transaction{mapped})
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)

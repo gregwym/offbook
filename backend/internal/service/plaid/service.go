@@ -1096,7 +1096,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					Order("deleted_at IS NOT NULL, id DESC").
 					First(&pending).Error
 				if perr == nil {
-					merged, err := MergePlaidUpdate(pending, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
+					merged, err := s.mergeSynced(tx, pending, pt, ref, userRules, organizer)
 					if err != nil {
 						return err
 					}
@@ -1209,7 +1209,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					if existing.AccountID != ref.ID {
 						return errors.New("transaction belongs to another Plaid account")
 					}
-					merged, err := MergePlaidUpdate(existing, incoming, ref.ID, ref.AssetID, s.catMapper, userRules)
+					merged, err := s.mergeSynced(tx, existing, incoming, ref, userRules, organizer)
 					if err != nil {
 						return err
 					}
@@ -1285,7 +1285,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					pt.source.outcome("ignored", plaidsource.DuplicateAdded)
 					return nil
 				}
-				merged, err := MergePlaidUpdate(existing, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
+				merged, err := s.mergeSynced(tx, existing, pt, ref, userRules, organizer)
 				if err != nil {
 					return err
 				}
