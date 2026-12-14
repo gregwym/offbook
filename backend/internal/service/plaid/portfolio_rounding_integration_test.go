@@ -124,14 +124,15 @@ func TestBrokerageRoundedSales(t *testing.T) {
 					}
 					got := ""
 					for _, row := range rows {
-						if row.Kind == model.KindOpeningBalance {
+						switch row.Kind {
+						case model.KindOpeningBalance:
 							if row.CausedByObservationID == nil || row.Source != "system" || !row.TransactionDate.Equal(rows[0].TransactionDate) {
 								t.Fatalf("%s: opening lacks evidence", step)
 							}
 							got += "opening " + row.Amount.String() + " "
-						} else if row.Kind == model.KindTradeLeg {
+						case model.KindTradeLeg:
 							got += "trade " + row.Amount.String() + " "
-						} else {
+						default:
 							t.Fatalf("unexpected %s", row.Kind)
 						}
 					}
