@@ -104,6 +104,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	}
 	t.Cleanup(func() {
 		g.Unscoped().Where("user_id = ?", userID).Delete(&model.Transaction{})
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.CategorizationRule{})
 		g.Unscoped().Delete(&model.Account{}, acct.ID)
 	})
 
@@ -133,6 +134,13 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, mapper, g)
 
+	rules := repository.NewCategorizationRuleRepository(g)
+	svc.WithRuleRepo(rules)
+	rule := model.CategorizationRule{UserID: userID, Pattern: "Whole Foods", MatchType: "exact", AddTags: model.Tags{"work"}, IsActive: true}
+	if err := g.Create(&rule).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// First sync: row is created with the Plaid default category.
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-pfc"); err != nil {
 		t.Fatalf("sync #1: %v", err)
@@ -141,6 +149,9 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&afterFirst).Error; err != nil {
 		t.Fatalf("fetch after sync #1: %v", err)
 	}
+	if afterFirst.ReviewedAt == nil || len(afterFirst.Tags) != 1 || afterFirst.Tags[0] != "work" {
+		t.Error("mapped bank transaction missing tag or still in review")
+	}
 	if afterFirst.CategoryID == nil || *afterFirst.CategoryID != groceries.ID {
 		t.Errorf("first sync category = %v, want groceries (%d)", afterFirst.CategoryID, groceries.ID)
 	}
@@ -148,17 +159,43 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 		t.Errorf("categorization_method = %v, want plaid_default", afterFirst.CategorizationMethod)
 	}
 
+	// A new user rule should correct an already populated bank default across
+	// history, even after it has left the inbox. Resync preserves that result.
+	ctx := context.Background()
+	var shopping model.Category
+	if err := g.Where("slug = ?", "shopping").First(&shopping).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(&rule).Updates(map[string]any{"category_id": shopping.ID, "add_tags": model.Tags{"home"}}).Error; err != nil {
+		t.Fatal(err)
+	}
+	organize := service.NewCategorizationRuleService(rules, repository.NewCategoryRepository(g)).WithBulkApply(txRepo, g)
+	for _, want := range []int{1, 0} {
+		res, err := organize.Apply(ctx, userID, "organize")
+		if err != nil || res.Updated != want {
+			t.Fatalf("organization: %+v %v", res, err)
+		}
+	}
+	if _, err := svc.SyncTransactions(ctx, userID, "item-pfc"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := txRepo.GetByID(ctx, userID, afterFirst.ID)
+	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || len(got.Tags) != 1 || got.Tags[0] != "home" || len(got.AutoTags) != 1 || got.AutoTags[0] != "home" || got.ReviewedAt == nil {
+		t.Fatalf("organized after resync: %+v %v", got, err)
+	}
+
 	// User reclassifies — same write the UI would issue.
 	if err := g.Model(&model.Transaction{}).
 		Where("id = ?", afterFirst.ID).
 		Updates(map[string]any{
-			"category_id":           entertainment.ID,
-			"categorization_method": "manual",
+			"category_id":            entertainment.ID,
+			"categorization_rule_id": nil,
+			"categorization_method":  "manual",
 		}).Error; err != nil {
 		t.Fatalf("user reclassify: %v", err)
 	}
 
-	// Second sync: same Plaid PFC, but the same txn now arrives as `modified`.
+	// Next sync: same Plaid PFC, but the same txn now arrives as `modified`.
 	// MergePlaidUpdate must NOT overwrite the user's category.
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-pfc"); err != nil {
 		t.Fatalf("sync #2: %v", err)
@@ -174,6 +211,20 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if afterSecond.CategorizationMethod == nil || *afterSecond.CategorizationMethod != "manual" {
 		t.Errorf("after re-sync categorization_method = %v, want manual — should not revert to plaid_default",
 			afterSecond.CategorizationMethod)
+	}
+	txService := service.NewTransactionService(txRepo, acctRepo, repository.NewCategoryRepository(g))
+	if _, err := txService.Update(ctx, userID, afterFirst.ID, service.UpdateTransactionInput{ClearCategory: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.SyncTransactions(ctx, userID, "item-pfc"); err != nil {
+		t.Fatal(err)
+	}
+	if res, err := organize.Apply(ctx, userID, "organize"); err != nil || res.Updated != 0 {
+		t.Fatalf("cleared row changed: %+v %v", res, err)
+	}
+	cleared, err := txRepo.GetByID(ctx, userID, afterFirst.ID)
+	if err != nil || cleared.CategoryID != nil || len(cleared.Tags) != 1 {
+		t.Fatalf("manual clear after resync: %+v %v", cleared, err)
 	}
 }
 

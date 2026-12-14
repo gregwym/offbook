@@ -144,11 +144,11 @@ func (h *TransactionHandler) List(c *gin.Context) {
 		// Only the values the model already constrains are allowed —
 		// kept narrow to avoid a surprise filter against arbitrary strings.
 		switch v {
-		case "plaid_default", "rule", "manual":
+		case "plaid_default", "rule", "manual", "history", "ai":
 			f.CategorizationMethod = v
 		default:
 			c.JSON(http.StatusBadRequest, gin.H{
-				"error": "categorization_method must be one of plaid_default, rule, manual",
+				"error": "categorization_method must be one of plaid_default, rule, manual, history, ai",
 				"code":  "INVALID_REQUEST",
 			})
 			return

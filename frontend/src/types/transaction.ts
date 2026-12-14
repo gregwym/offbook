@@ -44,8 +44,8 @@ export type Transaction = {
   caused_by_observation_id?: number | null
   acknowledged_at?: string | null
   acknowledged_note?: string | null
-  // reviewed_at is explicit user review state (#424), independent of
-  // categorization: null/absent = unreviewed (in the review inbox).
+  // A flow stays in the inbox until the owner, a rule or an automatic
+  // decision sets reviewed_at.
   reviewed_at?: string | null
   // hidden_at (#465): the user excluded this flow row from spending, income,
   // budgets and merchant reports. Still in the list; balances are unaffected.

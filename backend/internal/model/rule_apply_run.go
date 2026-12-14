@@ -33,6 +33,7 @@ type RuleApplyChange struct {
 	PrevHiddenAt             *time.Time
 	PrevReviewedAt           *time.Time
 	PrevTags                 Tags      `gorm:"type:text[];not null;default:'{}'"`
+	PrevAutoTags             Tags      `gorm:"type:text[];not null;default:'{}'"`
 	AppliedUpdatedAt         time.Time `gorm:"not null"`
 }
 
@@ -51,5 +52,6 @@ func ChangeFromTransaction(t *Transaction) RuleApplyChange {
 		PrevHiddenAt:             t.HiddenAt,
 		PrevReviewedAt:           t.ReviewedAt,
 		PrevTags:                 tags,
+		PrevAutoTags:             append(Tags{}, t.AutoTags...),
 	}
 }

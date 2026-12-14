@@ -49,8 +49,12 @@ export function RowActionsMenu({ label, actions, compact }: { label: string; act
       if (menuRef.current?.contains(t) || triggerRef.current?.contains(t)) return
       close(false)
     }
-    // The menu is pinned to where the trigger was; drop it if the page moves.
-    const onMove = () => close(false)
+    // A queued scroll may arrive after opening. Only close if the anchor moved.
+    const anchor = triggerRef.current?.getBoundingClientRect()
+    const onMove = (event: Event) => {
+      const rect = triggerRef.current?.getBoundingClientRect()
+      if (event.type === 'resize' || rect?.top !== anchor?.top || rect?.right !== anchor?.right) close(false)
+    }
     document.addEventListener('pointerdown', onPointer)
     window.addEventListener('scroll', onMove, true)
     window.addEventListener('resize', onMove)

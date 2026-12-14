@@ -88,7 +88,7 @@ type applyRulesRequest struct {
 }
 
 // Apply runs the bulk re-categorize endpoint. Empty body defaults to
-// scope="all"; explicit scope ∈ {all, uncategorized, plaid_default}.
+// scope="all"; explicit scope ∈ {all, uncategorized, plaid_default, organize}.
 func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 	var req applyRulesRequest
 	if c.Request.ContentLength > 0 {

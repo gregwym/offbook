@@ -212,8 +212,8 @@ func TestTransactionService_Update_ClearCategoryWinsOverSet(t *testing.T) {
 	if updated.CategoryID != nil {
 		t.Errorf("CategoryID = %v, want nil (clear should win)", *updated.CategoryID)
 	}
-	if updated.CategorizationMethod != nil {
-		t.Errorf("CategorizationMethod = %v, want nil", *updated.CategorizationMethod)
+	if updated.CategorizationMethod == nil || *updated.CategorizationMethod != "manual" || updated.CategorizationRuleID != nil {
+		t.Error("clearing a category must record a manual decision without a rule")
 	}
 }
 

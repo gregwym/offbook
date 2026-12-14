@@ -73,7 +73,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	categoryRepo := repository.NewCategoryRepository(gormDB)
 	ruleRepo := repository.NewCategorizationRuleRepository(gormDB)
 	transactionSvc := service.NewTransactionService(transactionRepo, accountRepo, categoryRepo).
-		WithRuleRepo(ruleRepo).
+		WithRuleRepo(ruleRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).
 		WithJobRepo(repository.NewIngestionJobRepository(gormDB)).
 		WithStatementPositions(gormDB, repository.NewAssetRepository(gormDB))
 	transactionHandler := handler.NewTransactionHandler(transactionSvc)
@@ -91,7 +91,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	categorySvc := service.NewCategoryService(categoryRepo).WithDB(gormDB)
 	categoryHandler := handler.NewCategoryHandler(categorySvc)
 
-	ruleSvc := service.NewCategorizationRuleService(ruleRepo, categoryRepo).WithBulkApply(transactionRepo, gormDB).WithAccounts(accountRepo)
+	ruleSvc := service.NewCategorizationRuleService(ruleRepo, categoryRepo).WithBulkApply(transactionRepo, gormDB).WithAccounts(accountRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold)
 	ruleHandler := handler.NewCategorizationRuleHandler(ruleSvc)
 
 	// AI verdict cache (#366, ADR-0022 §6): read-only, populated by the
@@ -176,7 +176,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	// subject strings ("Plaid item sync error: <id>" vs "offbook job failed:
 	// <name>"), so independent throttle state is correct, not redundant.
 	notifier := notify.Build(cfg, log.Printf)
-	plaidSvc := newPlaidService(cfg, gormDB, plaidItemRepo, accountRepo, transactionRepo, plaidSyncErrRepo, assetRepo, positionRepo, piiSvc).WithRuleRepo(ruleRepo).WithNotifier(notifier)
+	plaidSvc := newPlaidService(cfg, gormDB, plaidItemRepo, accountRepo, transactionRepo, plaidSyncErrRepo, assetRepo, positionRepo, piiSvc).WithRuleRepo(ruleRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithNotifier(notifier)
 	plaidHandler := handler.NewPlaidHandler(plaidSvc, cfg.PlaidEnv)
 
 	// User settings: per-user AI provider config (Claude key, Ollama URL,

@@ -131,6 +131,9 @@ func buildImportTxn(userID int64, account *model.Account, source string, row ing
 	}
 	// No user-picked category on import — let rules categorize. Apply is a
 	// no-op when compiled is empty, leaving the row uncategorized.
+	if row.Cash == nil {
+		t.FillDescriptionClean()
+	}
 	categorization.Apply(&t, compiled)
 	return t
 }
@@ -492,6 +495,7 @@ func (s *TransactionService) createActivity(ctx context.Context, quote int64, t 
 }
 
 func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
+	organizer := ImportOrganizer(ctx, s.db, a.UserID, s.verdictThreshold)
 	touched := map[int64]bool{}
 	for i := range lines {
 		l := &lines[i]
@@ -502,6 +506,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 		switch l.result.Status {
 		case ImportNew:
 			t := &l.tx
+			if l.row.Cash == nil {
+				organizer.FinishImport(t)
+			}
 			entries, err := s.createActivity(ctx, a.PrimaryQuoteAssetID, t, l.row.Cash)
 			if err != nil {
 				return err

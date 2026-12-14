@@ -120,6 +120,8 @@ type SyncTransactionsResult struct {
 // at the handler layer. Holder names from /identity/get are routed through
 // piiSvc into pii_store — never written onto the accounts row directly.
 type Service struct {
+	verdictThreshold float64
+
 	client       Client
 	box          *crypto.SecretBox
 	itemRepo     repository.PlaidItemRepository
@@ -185,6 +187,11 @@ func NewService(
 		catMapper:    catMapper,
 		db:           db,
 	}
+}
+
+func (s *Service) WithVerdictThreshold(v float64) *Service {
+	s.verdictThreshold = v
+	return s
 }
 
 // WithRuleRepo wires the user-rule repository so SyncTransactions applies
@@ -1072,6 +1079,10 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			}
 		}
 
+		var organizer service.Organizer
+		if len(added)+len(modified) > 0 {
+			organizer = service.ImportOrganizer(ctx, tx, userID, s.verdictThreshold)
+		}
 		// A correction can be the first successful delivery of a posted ID.
 		// Look for its local hold before counting any insertion as history.
 		bookNew := func(pt PlaidTransaction, ref accountRef) error {
@@ -1085,7 +1096,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					Order("deleted_at IS NOT NULL, id DESC").
 					First(&pending).Error
 				if perr == nil {
-					merged, err := MergePlaidUpdate(pending, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
+					merged, err := s.mergeSynced(tx, pending, pt, ref, userRules, organizer)
 					if err != nil {
 						return err
 					}
@@ -1143,6 +1154,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				pt.source.outcome("pending_review", "possible_overlap")
 				return nil
 			}
+			organizer.FinishImport(&row)
 			n, err := txRepo.CreateBatch(ctx, []model.Transaction{row})
 			if err != nil {
 				return err
@@ -1197,7 +1209,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					if existing.AccountID != ref.ID {
 						return errors.New("transaction belongs to another Plaid account")
 					}
-					merged, err := MergePlaidUpdate(existing, incoming, ref.ID, ref.AssetID, s.catMapper, userRules)
+					merged, err := s.mergeSynced(tx, existing, incoming, ref, userRules, organizer)
 					if err != nil {
 						return err
 					}
@@ -1273,7 +1285,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					pt.source.outcome("ignored", plaidsource.DuplicateAdded)
 					return nil
 				}
-				merged, err := MergePlaidUpdate(existing, pt, ref.ID, ref.AssetID, s.catMapper, userRules)
+				merged, err := s.mergeSynced(tx, existing, pt, ref, userRules, organizer)
 				if err != nil {
 					return err
 				}

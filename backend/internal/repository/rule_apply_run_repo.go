@@ -97,6 +97,7 @@ func (r *ruleApplyRunRepo) Restore(ctx context.Context, userID, runID int64) (in
 			hidden_at              = c.prev_hidden_at,
 			reviewed_at            = c.prev_reviewed_at,
 			tags                   = c.prev_tags,
+			auto_tags              = c.prev_auto_tags,
 			updated_at             = NOW()
 		FROM rule_apply_changes c
 		WHERE c.run_id = ?

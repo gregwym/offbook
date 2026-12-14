@@ -20,10 +20,7 @@ export type TransactionListFilter = {
   group_trades?: boolean
   // Pass null for uncategorized-only (mapped to ?category_id=null on the wire).
   category_id?: number | null
-  // Restricts to rows with this categorization_method. Backed by the v6
-  // "Needs review" chip — passing 'plaid_default' shows rows the engine
-  // auto-assigned but the user hasn't confirmed.
-  categorization_method?: 'plaid_default' | 'rule' | 'manual'
+  categorization_method?: 'plaid_default' | 'rule' | 'manual' | 'history' | 'ai'
   // false = the review inbox (unreviewed flow rows); true = reviewed rows (#424).
   reviewed?: boolean
   from?: string  // YYYY-MM-DD

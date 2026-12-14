@@ -123,7 +123,7 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		if err != nil || res.Updated != 1 {
 			t.Fatalf("BulkEdit = %+v, %v", res, err)
 		}
-		if got := load(row.ID); got.CategoryID != nil || got.CategorizationMethod != nil {
+		if got := load(row.ID); got.CategoryID != nil || got.CategorizationMethod == nil || *got.CategorizationMethod != "manual" || got.CategorizationRuleID != nil {
 			t.Errorf("category not cleared: %+v", got)
 		}
 	})

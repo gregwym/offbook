@@ -117,6 +117,60 @@ describe('TransactionsPage review inbox (#424)', () => {
     resetStores()
   })
 
+  it('previews the entire personal book, applies once and offers undo without any rules', async () => {
+    const calls: unknown[] = []
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as { dry_run?: boolean }
+        calls.push(body)
+        return HttpResponse.json({ data: { scanned: 5, updated: 2, recategorized: 2, tagged: 1, skipped_manual: 1, dry_run: !!body.dry_run, run_id: body.dry_run ? undefined : 8 } })
+      }),
+      http.post(`${API}/categorization-rules/apply-runs/8/undo`, () => HttpResponse.json({ data: { rows_restored: 2 } })),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    await screen.findByText(/2 would change category, 1 with tag changes/)
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to all personal accounts' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo organization' }))
+    await screen.findByText(/2 transactions are back/)
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
+  })
+
+  it('reports tag changes without implying additions when a disabled rule only removes a tag', async () => {
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const { dry_run } = await request.json() as { dry_run?: boolean }
+      return HttpResponse.json({ data: { scanned: 1, updated: 1, tagged: 1, skipped_manual: 0, dry_run: !!dry_run } })
+    }))
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    await screen.findByText(/1 would have tag changes/)
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to all personal accounts' }))
+    await screen.findByText(/1 had tag changes/)
+  })
+
+  it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {
+    const same = { ...fx.transaction1, merchant_name: 'Tulip', categorization_method: null, reviewed_at: null }
+    const data = [{}, { merchant_name: null, description_clean: 'TULIP' }, { kind: 'trade_leg' },
+      { splits: [{ id: 8 }] }, { account_id: 4 }, { asset_id: 3 }, { amount: '5' }, { is_transfer: true },
+      { categorization_method: 'manual' }, { restored_after_user_delete_at: '2026-07-02' }]
+      .map((item, i) => ({ ...same, id: i + 1, ...item }))
+    const bodies: unknown[] = []
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data, total: data.length })),
+      http.post(`${API}/transactions/review`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ data: { updated: 2 } })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Needs review/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Tulip .*out · 2/ }))
+    const region = await screen.findByRole('region', { name: 'Bulk actions' })
+    fireEvent.click(within(region).getByRole('button', { name: 'Mark reviewed' }))
+    await waitFor(() => expect(bodies).toEqual([{ ids: [1, 2], reviewed: true }]))
+  })
+
   function installReviewApi() {
     const rows = [1, 2, 3, 4].map((id) => ({
       ...fx.transaction1,
@@ -494,6 +548,9 @@ describe('TransactionsPage row actions menu (#554)', () => {
     const menu = screen.getByRole('menu', { name: 'Actions for CORNER CAFE' })
     // Portalled out of the table so a dimmed (hidden) row can't cover it.
     expect(menu.closest('table')).toBeNull()
+    // A scroll queued while bringing the trigger into view can arrive after opening.
+    fireEvent.scroll(window)
+    expect(menu).toBeInTheDocument()
     const items = within(menu).getAllByRole('menuitem')
     expect(items.map((i) => i.getAttribute('aria-label'))).toEqual([
       'Edit details for CORNER CAFE',
@@ -509,6 +566,12 @@ describe('TransactionsPage row actions menu (#554)', () => {
     fireEvent.keyDown(menu, { key: 'Escape' })
     expect(screen.queryByRole('menu')).toBeNull()
     expect(more).toHaveFocus()
+
+    fireEvent.click(more)
+    const rect = more.getBoundingClientRect()
+    more.getBoundingClientRect = () => ({ ...rect, top: rect.top - 43 })
+    fireEvent.scroll(window)
+    expect(screen.queryByRole('menu')).toBeNull()
 
     // Edit details (#569) opens the merchant/notes dialog.
     fireEvent.click(more)

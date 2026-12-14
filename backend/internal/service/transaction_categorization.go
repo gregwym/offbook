@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -98,6 +99,10 @@ func RunCategorizationPass(
 		options = append(options, categorization.CategoryOption{ID: c.ID, Slug: c.Slug})
 	}
 
+	organizer, err := loadOrganizer(ctx, db, userID, 0)
+	if err != nil {
+		return res, err
+	}
 	const chunkSize = 500
 	afterID := int64(0)
 
@@ -118,7 +123,7 @@ func RunCategorizationPass(
 			afterID = row.ID
 
 			key := categorization.NormalizeMerchantKey(row.MerchantName, row.DescriptionClean)
-			if key == "" {
+			if key == "" || organizer.choices[choiceKey(row)].count > 0 {
 				continue
 			}
 
@@ -144,10 +149,11 @@ func RunCategorizationPass(
 
 		// Cache-hit writes cost no budget — apply them regardless of
 		// remaining budget.
-		if err := writeRows(ctx, db, toWrite); err != nil {
+		n, err := writeRows(ctx, db, toWrite)
+		if err != nil {
 			return res, err
 		}
-		res.Categorized += len(toWrite)
+		res.Categorized += n
 
 		// AI batches: consume the shared budget, one unit per Categorize call.
 		for start := 0; start < len(toQueue) && *remainingBudget > 0; start += cfg.BatchSize {
@@ -202,10 +208,11 @@ func RunCategorizationPass(
 					res.LowConfidence++
 				}
 			}
-			if err := writeRows(ctx, db, batchWrite); err != nil {
+			n, err := writeRows(ctx, db, batchWrite)
+			if err != nil {
 				return res, err
 			}
-			res.Categorized += len(batchWrite)
+			res.Categorized += n
 		}
 		if *remainingBudget <= 0 && len(toQueue) > 0 {
 			res.BudgetExhausted = true
@@ -234,20 +241,23 @@ func amountSign(t *model.Transaction) string {
 	return categorization.AmountSignCredit
 }
 
-// writeRows persists every row's current in-memory state in one DB
-// transaction — mirrors CategorizationRuleService.Apply's per-chunk
-// transaction wrapping.
-func writeRows(ctx context.Context, db *gorm.DB, rows []*model.Transaction) error {
+func writeRows(ctx context.Context, db *gorm.DB, rows []*model.Transaction) (int, error) {
 	if len(rows) == 0 {
-		return nil
+		return 0, nil
 	}
-	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txRepo := repository.NewTransactionRepository(tx)
+	n := 0
+	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		for _, row := range rows {
-			if err := txRepo.Update(ctx, row); err != nil {
+			row.ReviewedAt = new(time.Now().UTC())
+			ok, err := repository.SaveOrganization(ctx, tx, row, nil)
+			if err != nil {
 				return fmt.Errorf("update transaction %d: %w", row.ID, err)
+			}
+			if ok {
+				n++
 			}
 		}
 		return nil
 	})
+	return n, err
 }

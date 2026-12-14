@@ -99,9 +99,8 @@ type Transaction struct {
 	// rows; nil everywhere else.
 	AcknowledgedAt   *time.Time `json:"acknowledged_at,omitempty"`
 	AcknowledgedNote *string    `json:"acknowledged_note,omitempty"`
-	// ReviewedAt is explicit user review state (#424), independent of
-	// categorization. NULL = unreviewed (appears in the review inbox); set =
-	// a human confirmed it. Metadata only — never affects ledger/valuation.
+	// ReviewedAt takes a transaction out of the review inbox. Set by
+	// the owner, a rule or an automatic decision. Metadata only.
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 	// HiddenAt (#465) marks a flow row the user excluded from spending, income,
 	// budgets and merchant reports. The ledger/balances are unaffected.
@@ -115,9 +114,10 @@ type Transaction struct {
 	// adoption clears it on the same row, keeping the user's edits.
 	Pending bool `gorm:"not null;default:false" json:"pending"`
 	// Tags (#544) are user labels ("vacation", "reimbursable"). Metadata
-	// only — never affects ledger, spending or budgets. User-owned: sync
-	// never touches them.
+	// only — never affects ledger, spending or budgets.
 	Tags Tags `gorm:"type:text[];not null;default:'{}'" json:"tags"`
+	// AutoTags is the subset added by rules or merchant history.
+	AutoTags Tags `gorm:"type:text[];not null;default:'{}'" json:"-"`
 	// ImportJobID links a statement-imported row to the ingestion_jobs audit
 	// row that created it, so the import can be undone as a unit.
 	ImportJobID *int64 `json:"import_job_id,omitempty"`

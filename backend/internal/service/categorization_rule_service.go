@@ -26,7 +26,7 @@ var (
 	ErrInvalidPriority    = errors.New("priority must be >= 0")
 	ErrInvalidRuleOrder   = errors.New("rule order must list each of your rules exactly once")
 	ErrUnknownCategory    = errors.New("category does not exist")
-	ErrInvalidApplyScope  = errors.New("scope must be one of: all, uncategorized, plaid_default")
+	ErrInvalidApplyScope  = errors.New("scope must be one of: all, uncategorized, plaid_default, organize")
 	ErrRenameTooLong      = errors.New("rename_merchant must be at most 200 characters")
 	ErrUnknownRuleAccount = errors.New("account does not exist")
 	ErrInvalidAmountRange = errors.New("amount_min and amount_max must be >= 0 and amount_min <= amount_max")
@@ -131,6 +131,8 @@ func normRename(p *string) *string {
 // work without them; if Apply is called and they're nil, it returns
 // ErrInvalidApplyScope so the router can fail loudly during wiring.
 type CategorizationRuleService struct {
+	verdictThreshold float64
+
 	repo     repository.CategorizationRuleRepository
 	catRepo  repository.CategoryRepository
 	txRepo   repository.TransactionRepository
@@ -430,7 +432,7 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 		scope = repository.CategorizationScopeAll
 	}
 	switch scope {
-	case repository.CategorizationScopeAll,
+	case repository.CategorizationScopeAll, repository.CategorizationScopeOrganize,
 		repository.CategorizationScopeUncategorized,
 		repository.CategorizationScopePlaidDefault:
 	default:
@@ -449,6 +451,14 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 	}
 	rules := categorization.Compile(stored)
 
+	organize := scope == repository.CategorizationScopeOrganize
+	var organizer Organizer
+	if organize {
+		organizer, err = loadOrganizer(ctx, s.db, userID, s.verdictThreshold)
+		if err != nil {
+			return ApplyResult{}, err
+		}
+	}
 	result := ApplyResult{DryRun: dryRun}
 	const chunkSize = 1000
 	afterID := int64(0)
@@ -476,17 +486,22 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 
 				if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
 					result.SkippedManual++
-					continue
+					if !organize {
+						continue
+					}
 				}
-				if len(rules) == 0 {
+				if organize {
+					change, err := organizer.existing(ctx, tx, rules, row, &result)
+					if err != nil {
+						return err
+					}
+					if change != nil {
+						changes = append(changes, *change)
+					}
 					continue
 				}
 				d, ok := categorization.Match(rules, row)
-				if !ok {
-					continue
-				}
-				// No-op if the row already reflects this decision.
-				if d.SameAs(row) {
+				if !ok || d.SameAs(row) {
 					continue
 				}
 				result.count(d, row)
