@@ -377,6 +377,43 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
   })
 
+  it('selects only current destinations after redirecting one merchant in a shared proposal', async () => {
+    const calls: unknown[] = []
+    const base = { count: 3, direction: 'debit', from: 'Dining', from_id: 1, to: 'Coffee', parent: 'Dining',
+      amount: '-10', symbol: 'USD', create: true, reliable: true, review: true, changes_category: true,
+      reason: 'Regular visits', budget_from: 'Dining', budget_to: 'Dining' }
+    const groups = [{ ...base, key: 'oak', merchant: 'Oak' }, { ...base, key: 'elm', merchant: 'Elm' }]
+    const options = [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' },
+      { id: 2, name: 'Travel', can_parent: true, budget: 'Travel' }]
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean }
+      calls.push(body)
+      return HttpResponse.json({ data: { scanned: 6, updated: body.dry_run ? 0 : 3, dry_run: !!body.dry_run, groups, options } })
+    }))
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    await continueLocally()
+    press('Assign transactions')
+    fireEvent.click(screen.getByText('Dining / Coffee · 6 transactions'))
+    fireEvent.change(await screen.findByLabelText('Category for Oak'), { target: { value: '2' } })
+    expect(screen.getByText('3 transactions selected')).toBeVisible()
+    press('Clear selection')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select all for Dining / Coffee' }))
+    expect(screen.getByText('3 transactions selected')).toBeVisible()
+    fireEvent.click(screen.getByText('Travel · 3 transactions'))
+    press('Clear selection')
+    press('Select ready')
+    expect(await screen.findByRole('checkbox', { name: 'Select all for Travel' })).not.toBeChecked()
+    expect(screen.getByText('3 transactions selected')).toBeVisible()
+    press('Preview changes')
+    expect(screen.queryByText('Dining → Travel')).toBeNull()
+    press('Apply to 3 transactions')
+    await screen.findByText(/Updated 3 of 6/)
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }, {
+      scope: 'organize', selected: ['elm'], skip: [], choices: {}, creates: { elm: { name: 'Coffee', parent_id: 1 } },
+    }])
+  })
+
   it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {
     const same = { ...fx.transaction1, merchant_name: 'Tulip', categorization_method: null, reviewed_at: null }
     const data = [{}, { merchant_name: null, description_clean: 'TULIP' }, { kind: 'trade_leg' },

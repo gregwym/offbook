@@ -68,14 +68,14 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const options = result?.options ?? []
   const proposals = proposalsFor(groups, options, drafts)
   const problem = draftProblem(proposals, options)
-  // Keep a merchant in its original section while the user edits its destination.
   const rows = groups.map(g => assign(g, proposals, options))
-  const assigned = new Map(groups.map((g, i) => [g.key, choices[g.key] ? assign(g, proposals, options, choices[g.key]) : rows[i]]))
-  const ready = rows.filter(g => g.ready)
+  const assigned = groups.map((g, i) => choices[g.key] ? assign(g, proposals, options, choices[g.key]) : rows[i])
+  const byKey = new Map(assigned.map(g => [g.key, g]))
+  const ready = assigned.filter(g => g.ready)
   const declined = rows.filter(g => g.create && g.blocked)
   const ambiguous = rows.filter(g => !g.ready && !g.no_suggestion && !(g.create && g.blocked))
-  const decision = (g: Assignment) => decisions[g.key] ?? (includeReady && g.ready ? 'apply' : 'later')
-  const selected = [...assigned.values()].filter(g => !g.blocked && decision(g) === 'apply')
+  const decision = (g: Assignment) => decisions[g.key] ?? (includeReady && byKey.get(g.key)!.ready ? 'apply' : 'later')
+  const selected = assigned.filter(g => !g.blocked && decision(g) === 'apply')
   const skipped = rows.filter(g => decision(g) === 'skip')
   const skip = skipped.map(g => g.key)
   const count = total(selected)
@@ -191,7 +191,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   }
 
   function groupRow(original: Assignment) {
-    const g = assigned.get(original.key)!
+    const g = byKey.get(original.key)!
     const target = g.to
     const budget = g.budget_to
     const state = decision(g)
@@ -301,9 +301,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
           <div className="divide-y divide-gray-200 border-y border-gray-200">
             <GroupList title={<span className="text-amber-800">{groupCount(ambiguous.length)} to check</span>} groups={ambiguous}
               hint="Check to save as your choice. Skip hides a suggestion when you apply. Leave unchecked to decide later.">{groupRow}</GroupList>
-            {groupBy(ready, g => g.to).map(([target, matches]) =>
+            {groupBy(rows.filter(g => g.ready), g => byKey.get(g.key)!.to).map(([target, matches]) =>
               <GroupList key={target} title={target} groups={matches}
-                bulk={matches.length > 1 && <label className="flex min-h-11 items-center gap-2 font-medium">
+                bulk={<label className="flex min-h-11 items-center gap-2 font-medium">
                   <input type="checkbox" checked={matches.every(g => decision(g) === 'apply')} onChange={e => {
                     const updated = { ...decisions }
                     for (const g of matches) updated[g.key] = e.target.checked ? 'apply' : 'later'
