@@ -335,6 +335,7 @@ func applyInvestmentHistory(
 	}
 	resolvedAssets := make(map[investmentSecurityKey]int64, len(securities))
 	maps.Copy(resolvedAssets, holdings.assetBySecurity)
+	var transfer model.Category
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok || strings.EqualFold(row.Type, "cancel") {
@@ -442,6 +443,18 @@ func applyInvestmentHistory(
 				result.SecurityInserted++
 			} else {
 				result.CashInserted++
+			}
+			// Only a provider transfer is a transfer here. Staking rewards
+			// also use the single-security leg but remain income.
+			if strings.EqualFold(row.Type, "transfer") {
+				if transfer.ID == 0 {
+					if err := tx.WithContext(ctx).Where("is_system AND slug = ?", "transfer").First(&transfer).Error; err != nil {
+						return result, err
+					}
+				}
+				entry.CategoryID = &transfer.ID
+				entry.CategorizationMethod = new(CategorizationMethodPlaidDefault)
+				entry.ReviewedAt = new(time.Now().UTC())
 			}
 			if err := txRepo.Create(ctx, entry); err != nil {
 				return result, err

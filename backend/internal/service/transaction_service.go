@@ -81,8 +81,6 @@ type UpdateTransactionInput struct {
 // TransactionService owns business rules for transactions.
 // All read paths take the session user_id; cross-user reads are impossible.
 type TransactionService struct {
-	verdictThreshold float64
-
 	review       ImportReview
 	documentHash string
 	repo         repository.TransactionRepository

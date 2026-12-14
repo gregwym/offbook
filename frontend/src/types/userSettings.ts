@@ -36,4 +36,5 @@ export type UpdateUserSettingsInput = {
   clear_preferred_model?: boolean
   auto_price_refresh?: boolean
   auto_categorize?: boolean
+  confirm_categorization?: boolean
 }

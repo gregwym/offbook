@@ -7,23 +7,26 @@ import (
 
 // CategoryOption is one candidate category a Categorizer may choose from.
 type CategoryOption struct {
-	ID   int64
-	Slug string
+	ID     int64  `json:"-"`
+	Slug   string `json:"slug"`
+	Name   string `json:"name,omitempty"`
+	Parent string `json:"parent,omitempty"`
+	Count  int    `json:"count,omitempty"`
 }
 
-// Candidate is one transaction offered to a Categorizer batch call. Fields
-// are deliberately minimal (ADR-0022 §4): no account ID, no date, no raw
-// Description, no user identifier — just enough merchant text to guess a
-// category, plus the amount's sign (never the raw value).
+// Candidate is the wire projection of a group (ADR 0035). MerchantName
+// must come from the merchant field, never from the description.
 type Candidate struct {
 	// Ref is an opaque per-call index the categorizer must echo back in
 	// Verdict.Ref so the caller can rejoin verdicts to rows. It carries no
 	// meaning outside one Categorize call — it is NOT a transaction ID.
-	Ref              int
-	MerchantName     *string
-	DescriptionClean *string
+	Ref          int     `json:"ref"`
+	MerchantName *string `json:"merchant"`
+	Count        int     `json:"count"`
+	Current      string  `json:"current,omitempty"`
+	Bank         string  `json:"bank,omitempty"`
 	// AmountSign is "debit" (money out) or "credit" (money in).
-	AmountSign string
+	AmountSign string `json:"direction"`
 }
 
 const (
@@ -34,9 +37,12 @@ const (
 // Verdict is one categorization decision for a Candidate, matched back by
 // Ref. Confidence is the model's self-reported certainty, 0..1.
 type Verdict struct {
-	Ref          int
-	CategorySlug string
-	Confidence   float64
+	Ref          int     `json:"ref"`
+	CategorySlug string  `json:"category_slug"`
+	Confidence   float64 `json:"confidence"`
+	NewName      string  `json:"new_name,omitempty"`
+	Parent       string  `json:"parent,omitempty"`
+	Reason       string  `json:"reason,omitempty"`
 }
 
 // Categorizer is the AI transaction-categorization capability (ADR-0022),
@@ -55,11 +61,7 @@ type Categorizer interface {
 	Name() string
 }
 
-// NormalizeMerchantKey returns the cache key used for the AI verdict cache
-// (ai_categorization_verdicts.merchant_key) and the "promote to rule"
-// pattern seed: MerchantName if present, else DescriptionClean — uppercased
-// and trimmed. Empty when neither field carries text (nothing to key on, so
-// the row is skipped by the categorization pass).
+// NormalizeMerchantKey is a local grouping key only.
 func NormalizeMerchantKey(merchantName, descriptionClean *string) string {
 	for _, p := range []*string{merchantName, descriptionClean} {
 		if p == nil {

@@ -34,15 +34,16 @@ func (h *UserSettingsHandler) Get(c *gin.Context) {
 }
 
 type updateUserSettingsRequest struct {
-	PreferredProvider *string `json:"preferred_provider"`
-	APIEndpoint       *string `json:"api_endpoint"`
-	ClearAPIEndpoint  bool    `json:"clear_api_endpoint"`
-	APIToken          *string `json:"api_token"`
-	ClearAPIToken     bool    `json:"clear_api_token"`
-	PreferredModel    *string `json:"preferred_model"`
-	ClearModel        bool    `json:"clear_preferred_model"`
-	AutoPriceRefresh  *bool   `json:"auto_price_refresh"`
-	AutoCategorize    *bool   `json:"auto_categorize"`
+	PreferredProvider     *string `json:"preferred_provider"`
+	APIEndpoint           *string `json:"api_endpoint"`
+	ClearAPIEndpoint      bool    `json:"clear_api_endpoint"`
+	APIToken              *string `json:"api_token"`
+	ClearAPIToken         bool    `json:"clear_api_token"`
+	PreferredModel        *string `json:"preferred_model"`
+	ClearModel            bool    `json:"clear_preferred_model"`
+	AutoPriceRefresh      *bool   `json:"auto_price_refresh"`
+	ConfirmCategorization bool    `json:"confirm_categorization"`
+	AutoCategorize        *bool   `json:"auto_categorize"`
 }
 
 func (h *UserSettingsHandler) Update(c *gin.Context) {
@@ -52,18 +53,21 @@ func (h *UserSettingsHandler) Update(c *gin.Context) {
 		return
 	}
 	v, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), service.UpdateUserSettingsInput{
-		PreferredProvider: req.PreferredProvider,
-		APIEndpoint:       req.APIEndpoint,
-		ClearAPIEndpoint:  req.ClearAPIEndpoint,
-		APIToken:          req.APIToken,
-		ClearAPIToken:     req.ClearAPIToken,
-		PreferredModel:    req.PreferredModel,
-		ClearModel:        req.ClearModel,
-		AutoPriceRefresh:  req.AutoPriceRefresh,
-		AutoCategorize:    req.AutoCategorize,
+		PreferredProvider:     req.PreferredProvider,
+		APIEndpoint:           req.APIEndpoint,
+		ClearAPIEndpoint:      req.ClearAPIEndpoint,
+		APIToken:              req.APIToken,
+		ClearAPIToken:         req.ClearAPIToken,
+		PreferredModel:        req.PreferredModel,
+		ClearModel:            req.ClearModel,
+		AutoPriceRefresh:      req.AutoPriceRefresh,
+		AutoCategorize:        req.AutoCategorize,
+		ConfirmCategorization: req.ConfirmCategorization,
 	})
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrCategorizationSettings):
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		case errors.Is(err, service.ErrInvalidProvider):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_PROVIDER"})
 		default:

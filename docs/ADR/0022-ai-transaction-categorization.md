@@ -1,6 +1,8 @@
 # ADR 0022: AI Transaction Auto-Categorization
 
 ## Status
+[ADR 0035](0035-category-patterns.md) supersedes the provider, payload, consent, cache identity, eligibility and confidence policy. The daily job and configuration knobs remain.
+
 Accepted (M14 / #366). [ADR 0034](0034-transaction-organization.md) updates the order, timing of cache reads and review eligibility in sections 2, 3 and 5.
 
 ## Context

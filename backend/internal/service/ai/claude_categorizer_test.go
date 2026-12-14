@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
@@ -18,12 +19,15 @@ func strp(s string) *string { return &s }
 
 // TestClaudeCategorizer_Roundtrip drives a batch of candidates through the
 // categorizer against a fake Messages endpoint. Locks down: the payload sent
-// upstream carries only merchant/description/amount-sign fields (ADR-0022
+// upstream carries only merchant/amount-sign fields (ADR-0022
 // §4 PII minimization) plus the category slug list, and a hallucinated slug
 // absent from options is dropped rather than trusted.
 func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 	var gotBody []byte
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("unexpected bearer")
+		}
 		if got, want := r.Header.Get("x-api-key"), "sk-test"; got != want {
 			t.Errorf("x-api-key = %q, want %q", got, want)
 		}
@@ -38,7 +42,7 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cat, err := NewClaudeCategorizer(ClaudeConfig{APIKey: "sk-test", Endpoint: srv.URL})
+	cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "claude", Model: "demo", Token: "sk-test", Endpoint: srv.URL})
 	if err != nil {
 		t.Fatalf("NewClaudeCategorizer: %v", err)
 	}
@@ -47,9 +51,9 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 	defer cancel()
 
 	candidates := []categorization.Candidate{
-		{Ref: 0, MerchantName: strp("Whole Foods"), DescriptionClean: strp("WFM #123"), AmountSign: categorization.AmountSignDebit},
+		{Ref: 0, MerchantName: strp("Whole Foods"), AmountSign: categorization.AmountSignDebit},
 		{Ref: 1, MerchantName: strp("Mystery Co"), AmountSign: categorization.AmountSignDebit},
-		{Ref: 2, DescriptionClean: strp("Cafe Luna"), AmountSign: categorization.AmountSignDebit},
+		{Ref: 2, MerchantName: strp("Cafe Luna"), AmountSign: categorization.AmountSignDebit},
 	}
 	options := []categorization.CategoryOption{
 		{ID: 1, Slug: "groceries"},
@@ -73,8 +77,12 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 	}
 
 	// Payload minimization: no account/user identifiers should ever appear —
-	// the request body should only reference merchant/description text,
+	// the request body should only reference merchant text,
 	// amount-sign words, category slugs, and the JSON schema/prompt text.
+	var req claudeExtractRequest
+	if err := json.Unmarshal(gotBody, &req); err != nil || req.Model != "demo" {
+		t.Fatal("wrong Claude model", err)
+	}
 	bodyStr := string(gotBody)
 	for _, forbidden := range []string{"account_id", "user_id", "\"amount\":", "transaction_id"} {
 		if strings.Contains(bodyStr, forbidden) {
@@ -91,7 +99,7 @@ func TestClaudeCategorizer_Roundtrip(t *testing.T) {
 }
 
 func TestClaudeCategorizer_EmptyCandidates(t *testing.T) {
-	cat, err := NewClaudeCategorizer(ClaudeConfig{APIKey: "sk-test"})
+	cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "claude", Model: "demo", Token: "sk-test"})
 	if err != nil {
 		t.Fatalf("NewClaudeCategorizer: %v", err)
 	}
@@ -111,7 +119,7 @@ func TestClaudeCategorizer_Unauthorized(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cat, err := NewClaudeCategorizer(ClaudeConfig{APIKey: "bad-key", Endpoint: srv.URL})
+	cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "claude", Model: "demo", Token: "bad-key", Endpoint: srv.URL})
 	if err != nil {
 		t.Fatalf("NewClaudeCategorizer: %v", err)
 	}
@@ -123,5 +131,36 @@ func TestClaudeCategorizer_Unauthorized(t *testing.T) {
 	}
 	if !errors.Is(err, ErrUnauthorized) {
 		t.Errorf("err = %v, want wrapping ErrUnauthorized", err)
+	}
+}
+
+func TestPatternOpenAI(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "POST" || r.URL.Path != "/v1/chat/completions" || r.Header.Get("Authorization") != "Bearer fixture" || r.Header.Get("x-api-key") != "" {
+			t.Error("unexpected OpenAI request")
+		}
+		var req struct {
+			Model    string
+			Messages []openAIMessage
+		}
+		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Model != "selected" || len(req.Messages) != 2 {
+			t.Error("unexpected model or format", err)
+			return
+		}
+		want := `{"categories":[{"slug":"food","name":"Food","count":73}],"patterns":[{"ref":0,"merchant":"Cafe","count":24,"current":"food","bank":"FOOD_AND_DRINK_COFFEE","direction":"debit"}]}`
+		if req.Messages[1].Content != want {
+			t.Errorf("unexpected wire fields %s", req.Messages[1].Content)
+		}
+		msg := openAIMessage{Role: "assistant", Content: `{"verdicts":[{"category_slug":"food","confidence":1},{"ref":0,"category_slug":"food","confidence":0.89,"new_name":"Coffee","parent":"food"}]}`}
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"message": msg}}})
+	}))
+	defer srv.Close()
+	cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "openai", Model: "selected", Token: "fixture", Endpoint: srv.URL + "/v1/"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := cat.Categorize(t.Context(), []categorization.Candidate{{MerchantName: new("Cafe"), Count: 24, Current: "food", Bank: "FOOD_AND_DRINK_COFFEE", AmountSign: "debit"}}, []categorization.CategoryOption{{ID: 587, Slug: "food", Name: "Food", Count: 73}})
+	if err != nil || len(got) != 1 || got[0].NewName != "Coffee" || got[0].Confidence != .89 {
+		t.Fatal(got, err)
 	}
 }

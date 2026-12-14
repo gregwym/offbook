@@ -83,6 +83,7 @@ func (h *CategorizationRuleHandler) Reorder(c *gin.Context) {
 }
 
 type applyRulesRequest struct {
+	service.PatternRequest
 	Scope  string `json:"scope"`
 	DryRun bool   `json:"dry_run"`
 }
@@ -96,6 +97,20 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 			return
 		}
+	}
+	if req.Scope == "organize" {
+		result, err := h.svc.Organize(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.DryRun, req.PatternRequest)
+		if err != nil {
+			switch {
+			case errors.Is(err, service.ErrPatternChanged), errors.Is(err, service.ErrCategorizationSettings), errors.Is(err, service.ErrPatternProvider):
+				c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PATTERN_UNAVAILABLE"})
+			default:
+				h.writeServiceError(c, err)
+			}
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": result})
+		return
 	}
 	run := h.svc.Apply
 	if req.DryRun {

@@ -50,18 +50,28 @@ func (r *aiCategorizationVerdictRepo) Get(ctx context.Context, userID int64, mer
 func (r *aiCategorizationVerdictRepo) Upsert(ctx context.Context, v *model.AICategorizationVerdict) error {
 	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "user_id"}, {Name: "merchant_key"}},
-		DoUpdates: clause.AssignmentColumns([]string{"category_id", "confidence", "provider", "updated_at"}),
+		DoUpdates: clause.AssignmentColumns([]string{"pattern", "category_id", "confidence", "provider", "updated_at"}),
 	}).Create(v).Error
 }
 
 func (r *aiCategorizationVerdictRepo) ListByUser(ctx context.Context, userID int64) ([]model.AICategorizationVerdict, error) {
 	var out []model.AICategorizationVerdict
 	if err := r.db.WithContext(ctx).
-		Preload("Category").
+		Where("pattern IS NULL").Preload("Category").
 		Where("user_id = ?", userID).
 		Order("updated_at DESC").
 		Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func PatternVerdicts(ctx context.Context, db *gorm.DB, uid int64) (map[string]model.AICategorizationVerdict, error) {
+	var rows []model.AICategorizationVerdict
+	err := db.WithContext(ctx).Where("user_id=? AND pattern IS NOT NULL", uid).Find(&rows).Error
+	out := make(map[string]model.AICategorizationVerdict, len(rows))
+	for _, v := range rows {
+		out[v.MerchantKey] = v
+	}
+	return out, err
 }

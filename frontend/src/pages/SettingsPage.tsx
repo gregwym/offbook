@@ -44,7 +44,6 @@ export function SettingsPage() {
       <AISettingsSection />
       <MCPAccess />
       <PriceSettingsSection />
-      <CategorizationSettingsSection />
       <LinkedInstitutionsSection />
       <AboutSection />
     </div>
@@ -504,7 +503,7 @@ function AboutSection() {
 // Per-protocol presentation. Internal values stay claude|ollama|openai for
 // wire stability; the UI frames them as protocols.
 const PROTOCOL_LABELS: Record<AIProvider, string> = {
-  claude: 'Anthropic (Messages)',
+  claude: 'Claude · Anthropic (Messages)',
   ollama: 'Ollama (local)',
   openai: 'OpenAI (Chat Completions)',
 }
@@ -525,6 +524,7 @@ function AISettingsSection() {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [model, setModel] = useState('')
   const [tokenDraft, setTokenDraft] = useState('')
   const [endpointDraft, setEndpointDraft] = useState('')
   const [savedFlash, setSavedFlash] = useState(false)
@@ -533,6 +533,7 @@ function AISettingsSection() {
     return getUserSettings()
       .then((v) => {
         setSettings(v)
+        setModel(v.preferred_model ?? '')
         setEndpointDraft(v.api_endpoint ?? '')
         setError(null)
       })
@@ -551,6 +552,7 @@ function AISettingsSection() {
     try {
       const v = await updateUserSettings(patch)
       setSettings(v)
+      setModel(v.preferred_model ?? '')
       setTokenDraft('')
       setEndpointDraft(v.api_endpoint ?? '')
       setSavedFlash(true)
@@ -575,7 +577,7 @@ function AISettingsSection() {
       <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
         <div className="flex items-center gap-2">
           <Bot size={16} className="text-gray-500" />
-          <h2 className="text-base font-medium text-gray-900">AI Advisor</h2>
+          <h2 className="text-base font-medium text-gray-900">AI Advisor and categorization</h2>
         </div>
         {savedFlash && (
           <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
@@ -612,6 +614,7 @@ function AISettingsSection() {
           <p className="text-xs text-gray-500 mt-1">{PROTOCOL_HINTS[settings.preferred_provider]}</p>
         </div>
 
+        <p className="text-xs text-gray-600">Changing provider clears the saved address, model and token. Changing the address clears the token. Either change turns categorization off.</p>
         {/* Endpoint URL */}
         <div>
           <label className="block text-sm font-medium text-gray-800 mb-1">Endpoint URL</label>
@@ -687,9 +690,36 @@ function AISettingsSection() {
             {settings.preferred_provider === 'ollama'
               ? ' Not needed for local Ollama.'
               : settings.preferred_provider === 'openai'
-                ? ' Optional — some local proxies authenticate by other means.'
+                ? ' Required for categorization. Some chat proxies work without a token.'
                 : ''}
           </p>
+        </div>
+        <div className="space-y-3 border-t border-gray-200 pt-4 text-sm">
+          <h3 className="font-medium">AI Categorization</h3>
+          {settings.preferred_provider === 'ollama' ? <p>Choose Claude or OpenAI above for categorization.</p> : <>
+            <label className="block">Model
+              <input className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" list="model-ids"
+                value={model} onChange={e => setModel(e.target.value)} placeholder="Select or type a model ID"
+                disabled={saving || settings.auto_categorize} />
+            </label>
+            <datalist id="model-ids">
+              {(settings.preferred_provider === 'claude' ? ['claude-haiku-5-5', 'claude-sonnet-5-5'] : ['gpt-5-mini', 'gpt-5.4-mini']).map(id => <option key={id} value={id} />)}
+            </datalist>
+            <p className="text-xs text-gray-600">
+              {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
+              {' '}Only merchant names, direction, counts and categories go to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
+              API charges may apply. Daily analysis covers new transactions only. Request history separately in Organize transactions.
+            </p>
+            {!settings.api_token_set && <p>Save a token for this provider first.</p>}
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={settings.auto_categorize}
+                disabled={saving || (!settings.auto_categorize && (!model.trim() || !settings.api_token_set || !!tokenDraft || endpointDraft !== (settings.api_endpoint ?? '')))}
+                onChange={e => void save(e.target.checked
+                  ? { auto_categorize: true, preferred_model: model.trim(), confirm_categorization: true, preferred_provider: settings.preferred_provider, api_endpoint: settings.api_endpoint ?? '' }
+                  : { auto_categorize: false })} />
+              Categorize with AI automatically (daily){model.trim() && ' · ' + model.trim()}
+            </label>
+          </>}
         </div>
       </div>
     </section>
@@ -771,89 +801,6 @@ function PriceSettingsSection() {
               supported crypto you hold or held. Missing USDC prices use a local estimate of $1.
               Providers receive symbols and date ranges, never quantities or balances.
               Off by default. You can always refresh prices in Insights.
-            </span>
-          </span>
-        </label>
-      </div>
-    </section>
-  )
-}
-
-// CategorizationSettingsSection owns the daily AI transaction-categorization
-// opt-in (#366, ADR-0022 §8). Same stored-consent shape as
-// PriceSettingsSection — a different egress (AI provider, not price
-// providers), kept in its own section for the same reason.
-function CategorizationSettingsSection() {
-  const [settings, setSettings] = useState<UserSettingsView | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [savedFlash, setSavedFlash] = useState(false)
-
-  useEffect(() => {
-    getUserSettings()
-      .then((v) => setSettings(v))
-      .catch((e: unknown) => setError(errMsg(e)))
-  }, [])
-
-  const toggle = async (enabled: boolean) => {
-    setSaving(true)
-    setError(null)
-    try {
-      const v = await updateUserSettings({ auto_categorize: enabled })
-      setSettings(v)
-      setSavedFlash(true)
-      window.setTimeout(() => setSavedFlash(false), 1500)
-    } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (!settings) {
-    return (
-      <section className="rounded-lg border border-gray-200 bg-white px-5 py-6 text-sm text-gray-400">
-        {error ?? 'Loading categorization settings…'}
-      </section>
-    )
-  }
-
-  return (
-    <section className="rounded-lg border border-gray-200 bg-white">
-      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
-        <div className="flex items-center gap-2">
-          <Bot size={16} className="text-gray-500" />
-          <h2 className="text-base font-medium text-gray-900">AI Categorization</h2>
-        </div>
-        {savedFlash && (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
-            <Check size={14} /> Saved
-          </span>
-        )}
-      </div>
-
-      {error && (
-        <div className="mx-5 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="px-5 py-4">
-        <label className="flex cursor-pointer items-start gap-3 text-sm">
-          <input
-            type="checkbox"
-            className="mt-0.5"
-            checked={settings.auto_categorize}
-            onChange={(e) => void toggle(e.target.checked)}
-            disabled={saving}
-          />
-          <span>
-            <span className="font-medium text-gray-800">Categorize with AI automatically (daily)</span>
-            <span className="mt-0.5 block text-xs text-gray-500">
-              Off by default. When enabled, Offbook can reuse confident saved suggestions during
-              imports and when you organize past transactions. Once a day it can send the merchant
-              or cleaned description and payment direction for unresolved items to your AI provider.
-              Manual choices and rules take priority. Uncertain guesses stay in Needs review.
             </span>
           </span>
         </label>

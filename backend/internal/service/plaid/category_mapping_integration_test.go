@@ -39,13 +39,18 @@ func fakeServerPFC(t *testing.T, plaidAcctID, plaidTxnID string) (*httptest.Serv
 			// ("FOOD_AND_DRINK_GROCERIES", not "GROCERIES"). #181 fallout —
 			// 000005 seeded the un-prefixed legacy form, 000012 normalized.
 			"personal_finance_category": map[string]any{
-				"primary":  "FOOD_AND_DRINK",
-				"detailed": "FOOD_AND_DRINK_GROCERIES",
+				"confidence_level": "HIGH",
+				"primary":          "FOOD_AND_DRINK",
+				"detailed":         "FOOD_AND_DRINK_GROCERIES",
 			},
 		}
 		var added, modified []map[string]any
 		if calls == 1 {
-			added = []map[string]any{base}
+			added = []map[string]any{base, {
+				"transaction_id": plaidTxnID + "-salary", "account_id": plaidAcctID, "amount": -500, "iso_currency_code": "USD",
+				"name": "Pay", "date": "2026-05-11", "pending": false,
+				"personal_finance_category": map[string]any{"primary": "INCOME", "detailed": "INCOME_SALARY"},
+			}}
 		} else {
 			// Second call: same Plaid txn comes through as a `modified`
 			// (e.g., merchant_name cleaned up by Plaid). PFC unchanged.
@@ -144,6 +149,10 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	// First sync: row is created with the Plaid default category.
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-pfc"); err != nil {
 		t.Fatalf("sync #1: %v", err)
+	}
+	var salary model.Transaction
+	if err := g.Where("user_id=? AND plaid_transaction_id=?", userID, plaidTxnID+"-salary").First(&salary).Error; err != nil || salary.ReviewedAt != nil || salary.CategoryID == nil {
+		t.Fatalf("salary without confidence: %+v %v", salary, err)
 	}
 	var afterFirst model.Transaction
 	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&afterFirst).Error; err != nil {
@@ -327,6 +336,9 @@ func TestCategoryMapper_SandboxHoldouts_195(t *testing.T) {
 	}{
 		{"gifts and novelties", "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_GIFTS_AND_NOVELTIES", "shopping"},
 		{"credit card payment", "LOAN_PAYMENTS", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", "transfer"},
+		{"salary", "INCOME", "INCOME_SALARY", "income"},
+		{"electronics", "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_ELECTRONICS", "shopping"},
+		{"automotive", "GENERAL_SERVICES", "GENERAL_SERVICES_AUTOMOTIVE", "transportation"},
 		{"other loan payment", "LOAN_PAYMENTS", "LOAN_PAYMENTS_OTHER_PAYMENT", "transfer"},
 	}
 	for _, tc := range cases {

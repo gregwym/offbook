@@ -114,7 +114,7 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, m
 	// Rules first — a matching rule overrides the Plaid PFC default. A
 	// matched rule without a category (#553) keeps the PFC default.
 	if d, applied := categorization.Apply(&out, rules); !applied || !d.SetsCategory() {
-		if catID, ok := mapper.MapPlaidCategory(p.PFCPrimary, p.PFCDetailed); ok {
+		if catID, ok := mapper.MapPlaidCategory(p.PFCPrimary, p.PFCDetailed); ok && !(p.PFCPrimary == "INCOME" && out.Amount.IsNegative()) {
 			out.CategoryID = &catID
 			method := CategorizationMethodPlaidDefault
 			out.CategorizationMethod = &method
@@ -201,7 +201,7 @@ func (s *Service) mergeSynced(tx *gorm.DB, old model.Transaction, pt PlaidTransa
 		posted.SetActions(&next)
 	}
 	if old.CategoryID == nil || (newRule && posted.SetsCategory()) {
-		organizer.FinishImport(&next)
+		organizer.FinishBankImport(&next, pt.PFCPrimary, pt.PFCDetailed, pt.PFCConfidence)
 	}
 	return next, nil
 }
