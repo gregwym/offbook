@@ -203,6 +203,51 @@ func TestRunCategorizationPass_SkipsManualAndRuleRows(t *testing.T) {
 		t.Fatal(res, err)
 	}
 }
+func TestPatternHistory_KeepReviewedCategory(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	shopping := categorySlugID(t, db, "shopping")
+	row := mkTxn(t, db, uid, acct, merchant("Market"), withPlaidDefaultCategory(shopping), func(tx *model.Transaction) {
+		tx.ReviewedAt = new(time.Now().UTC().Truncate(time.Second))
+		tx.Tags = model.Tags{"personal"}
+	})
+	sourceFor(t, db, row, "bank", weakBank)
+	fake := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	preview, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || preview.PendingPatterns != 1 || len(preview.Groups) != 0 {
+		t.Fatal(preview, err)
+	}
+	analyze := service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey}
+	proposal, err := svc.Organize(ctx, uid, true, analyze)
+	if err != nil || len(proposal.Groups) != 1 || !proposal.Groups[0].Review || proposal.Groups[0].To != "Groceries" {
+		t.Fatal(proposal, err)
+	}
+	key := proposal.Groups[0].Key
+	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: shopping}})
+	if err != nil || result.Updated != 1 || result.Recategorized != 0 || result.MarkedReviewed != 0 || result.RunID == nil {
+		t.Fatalf("keep current category: %+v %v", result, err)
+	}
+	check := func(method string, want int) {
+		t.Helper()
+		got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, row.ID)
+		if err != nil || got.CategoryID == nil || *got.CategoryID != shopping || got.CategorizationMethod == nil || *got.CategorizationMethod != method ||
+			got.ReviewedAt == nil || !got.ReviewedAt.Equal(*row.ReviewedAt) || len(got.Tags) != 1 || got.Tags[0] != "personal" {
+			t.Fatalf("want %s with original review and tags: %+v %v", method, got, err)
+		}
+		again, err := svc.Organize(ctx, uid, true, analyze)
+		if err != nil || len(again.Groups) != want || fake.calls != 1 {
+			t.Fatalf("after %s: %+v calls=%d %v", method, again, fake.calls, err)
+		}
+	}
+	check("manual", 0)
+	undo, err := svc.UndoApply(ctx, uid, *result.RunID)
+	if err != nil || undo.RowsRestored == nil || *undo.RowsRestored != 1 {
+		t.Fatal(undo, err)
+	}
+	check("plaid_default", 1)
+}
+
 func TestPatternHistory_PreviewApplySkipUndo(t *testing.T) {
 	_, uid, acct, _, g := newRuleApplySvc(t)
 	ctx := t.Context()

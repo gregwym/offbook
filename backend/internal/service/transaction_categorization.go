@@ -325,7 +325,9 @@ func setCategory(t *model.Transaction, id int64, method string) {
 	t.CategoryID = &id
 	t.CategorizationMethod = &method
 	t.CategorizationRuleID = nil
-	t.ReviewedAt = new(time.Now().UTC())
+	if t.ReviewedAt == nil {
+		t.ReviewedAt = new(time.Now().UTC())
+	}
 }
 
 func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, res *ApplyResult) error {
@@ -485,7 +487,11 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 }
 
 func (r *patternRow) changed() bool {
-	return r.changedRule || value(r.before.CategoryID) != value(r.after.CategoryID) || !slices.Equal(r.before.Tags, r.after.Tags) || r.before.ReviewedAt == nil && r.after.ReviewedAt != nil
+	// Confirming the current category makes it an owner choice even when
+	// the bank default and the review timestamp stay the same.
+	confirmed := value(r.after.CategorizationMethod) == "manual" && value(r.before.CategorizationMethod) != "manual"
+	return confirmed || r.changedRule || value(r.before.CategoryID) != value(r.after.CategoryID) ||
+		!slices.Equal(r.before.Tags, r.after.Tags) || r.before.ReviewedAt == nil && r.after.ReviewedAt != nil
 }
 func (r *patternRow) count(res *ApplyResult) {
 	res.Updated++
