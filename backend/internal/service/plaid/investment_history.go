@@ -444,16 +444,18 @@ func applyInvestmentHistory(
 			} else {
 				result.CashInserted++
 			}
-			// Only a provider transfer is a transfer here. Staking rewards
-			// also use the single-security leg but remain income.
+			// The Transfer category excludes cash movements from spending.
+			// In-kind movements retain their reported value in cash flow.
 			if strings.EqualFold(row.Type, "transfer") {
-				if transfer.ID == 0 {
-					if err := tx.WithContext(ctx).Where("is_system AND slug = ?", "transfer").First(&transfer).Error; err != nil {
-						return result, err
+				if plan.Action == ActionSingleCash {
+					if transfer.ID == 0 {
+						if err := tx.WithContext(ctx).Where("is_system AND slug = ?", "transfer").First(&transfer).Error; err != nil {
+							return result, err
+						}
 					}
+					entry.CategoryID = &transfer.ID
+					entry.CategorizationMethod = new(CategorizationMethodPlaidDefault)
 				}
-				entry.CategoryID = &transfer.ID
-				entry.CategorizationMethod = new(CategorizationMethodPlaidDefault)
 				entry.ReviewedAt = new(time.Now().UTC())
 			}
 			if err := txRepo.Create(ctx, entry); err != nil {

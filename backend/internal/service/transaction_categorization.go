@@ -216,7 +216,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			ruled := value(next.CategorizationMethod) == "rule"
 			if !manual && !ruled && transfer {
 				next = *t
-				if m != 0 {
+				if src.SecurityMovement {
+					categorization.Decision{MarkReviewed: true}.SetActions(&next)
+				} else if m != 0 {
 					setCategory(&next, m, "plaid_default")
 				}
 			}
@@ -402,7 +404,9 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 	id := value(first.after.CategoryID)
 	g.BudgetFrom = b.budget(from)
 	g.Reason = "Rules and previous choices"
-	if b.cats[id].Slug == "transfer" {
+	if g.bank.SecurityMovement {
+		g.Reason = "Security movement · mark reviewed and keep the cash flow valuation"
+	} else if b.cats[id].Slug == "transfer" {
 		g.Reason = "Transfer · excluded from spending and income"
 	} else if g.fixed && value(first.after.CategorizationMethod) == "plaid_default" {
 		g.Reason = "Bank mapping"

@@ -107,6 +107,7 @@ func ActivityOriginals(ctx context.Context, db *gorm.DB, uid, aid int64) (map[in
 // linked source. Never expose the payload to the categorizer.
 type BankCategory struct {
 	Product, Primary, Detailed, Confidence, Kind, Subtype string
+	SecurityMovement                                      bool
 }
 
 func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (map[int64]BankCategory, error) {
@@ -114,13 +115,17 @@ func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (m
 		return nil, nil
 	}
 	type source struct {
-		TransactionID  int64
-		Product, Value string
+		TransactionID    int64
+		Product, Value   string
+		SecurityMovement bool
 	}
 	var rows []source
 	err := db.WithContext(ctx).Raw(`
- SELECT DISTINCT ON (s.transaction_id) s.transaction_id,s.product,p.value
+ SELECT DISTINCT ON (s.transaction_id) s.transaction_id,s.product,p.value,
+        s.product='investment' AND t.asset_id <> a.primary_quote_asset_id AS security_movement
  FROM plaid_source_rows s JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+ JOIN transactions t ON t.id=s.transaction_id AND t.user_id=s.user_id
+ JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id
  WHERE s.user_id=? AND s.transaction_id IN ? AND s.outcome='booked' AND s.event<>'removed'
  ORDER BY s.transaction_id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
 	if err != nil {
@@ -136,7 +141,10 @@ func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (m
 			Type, Subtype string
 		}
 		if json.Unmarshal([]byte(r.Value), &data) == nil {
-			out[r.TransactionID] = BankCategory{r.Product, data.PFC.Primary, data.PFC.Detailed, data.PFC.Level, data.Type, data.Subtype}
+			out[r.TransactionID] = BankCategory{
+				Product: r.Product, Primary: data.PFC.Primary, Detailed: data.PFC.Detailed,
+				Confidence: data.PFC.Level, Kind: data.Type, Subtype: data.Subtype, SecurityMovement: r.SecurityMovement,
+			}
 		}
 	}
 	return out, nil

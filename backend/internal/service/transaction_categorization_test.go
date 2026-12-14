@@ -400,6 +400,31 @@ func TestPatternPlaid_HistoryConfidenceAndConflict(t *testing.T) {
 	}
 }
 
+func TestPatternHistory_SecurityMovementKeepsValuation(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	asset, err := repository.NewAssetRepository(db).EnsureBySymbolKind(ctx, "UNITPATTERN", model.AssetKindCrypto, "Synthetic unit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := mkTxn(t, db, uid, acct, merchant("Units"), func(r *model.Transaction) { r.AssetID = asset.ID })
+	sourceFor(t, db, row, "investment", `{"type":"transfer","subtype":"transfer"}`)
+	fake := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 1 || p.PendingPatterns != 0 || p.Recategorized != 0 || p.MarkedReviewed != 1 || p.Groups[0].To != p.Groups[0].From {
+		t.Fatal(p, err)
+	}
+	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Groups[0].Key}})
+	if err != nil || result.Updated != 1 || result.Recategorized != 0 || fake.calls != 0 {
+		t.Fatal(result, err)
+	}
+	got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, row.ID)
+	if err != nil || got.ReviewedAt == nil || got.CategoryID != nil || got.AssetID != asset.ID || !got.Amount.Equal(row.Amount) {
+		t.Fatal(got, err)
+	}
+}
+
 func TestPatternSeparateUses(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
 	f := &fakeCategorizer{respond: groceryAnswer}
