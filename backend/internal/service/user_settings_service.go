@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	ErrCategorizationSettings = errors.New("Choose Claude or OpenAI, save its API token and confirm a model for categorization")
+	ErrCategorizationSettings = errors.New("choose Claude or OpenAI, save its API token and confirm a model for categorization")
 	ErrInvalidProvider        = errors.New("preferred_provider must be 'claude', 'ollama', or 'openai'")
 )
 
