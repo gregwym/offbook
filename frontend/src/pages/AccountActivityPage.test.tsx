@@ -116,6 +116,7 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
       { asset_id: 1, symbol: 'USD', kind: 'fiat', quantity: '-25', value: '-25', balance_unconfirmed: missingCash },
       { asset_id: 24, symbol: 'SYN', kind: 'crypto', quantity: '-2', value: '-8', balance_unconfirmed: true },
       { asset_id: 25, symbol: 'OTHER', kind: 'crypto', quantity: '4', value: null },
+      { asset_id: 26, symbol: 'SOLD', kind: 'equity', quantity: '-3', value: null, balance_unconfirmed: true },
     ],
   }
   server.use(http.get('/api/v1/accounts/:id', () => HttpResponse.json({ data })))
@@ -123,7 +124,8 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
   const linked = await screen.findByRole('link', { name: /SYN.*transactions/ })
   expect(linked).toHaveAttribute('href', '/accounts/1/holdings/24')
   expect(linked.closest('tr')).toHaveTextContent('Unverified')
-  expect(screen.getAllByText(/Unverified · no opening/)).toHaveLength(missingCash ? 2 : 1)
+  expect(screen.getAllByText(/Unverified · no opening/)).toHaveLength(missingCash ? 3 : 2)
+  expect(screen.getByText('SOLD').closest('tr')).toHaveTextContent('Quantity unverified')
   expect(screen.getByRole('link', { name: /USD.*transactions/ })).toHaveAttribute('href', '/accounts/1/holdings/1')
   expect(screen.getByText('Needs a price').closest('tr')).not.toHaveTextContent('Unverified')
 })

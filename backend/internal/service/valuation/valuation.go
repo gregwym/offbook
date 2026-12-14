@@ -139,18 +139,13 @@ func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time,
 	return pos.Quantity.Mul(leg1).Mul(leg2), nil
 }
 
-// SetValuation is the result of valuing a set of positions in a single quote
-// currency at a point in time. It deliberately separates the priced total from
-// the positions that could not be priced, so callers can render an
-// "incomplete" figure rather than a wrong-but-confident one (#282): an unpriced
-// position contributes nothing to Value and is instead surfaced in Unpriced.
-//
-// Complete() is true when every position priced. A zero Value with a non-empty
-// Unpriced is "we don't know", distinct from a genuine zero balance.
+// SetValuation separates the priced subtotal from missing quantity and
+// price evidence. Callers use Complete to distinguish a partial total
+// from a genuine zero balance (#282).
 type SetValuation struct {
 	// Value is the sum of every position that priced fresh, in the quote asset.
 	Value decimal.Decimal
-	// Unpriced lists the asset_ids whose price chain was stale/missing at asOf.
+	// Unpriced lists missing prices only for confirmed quantities.
 	Unpriced              []int64
 	HasUnconfirmedBalance bool
 }
@@ -183,13 +178,16 @@ func (s *Service) valuePositions(ctx context.Context, positions []model.Position
 	out := SetValuation{Value: decimal.Zero}
 	for i, p := range positions {
 		// Include the ledger value even when a broker omitted its report.
-		if p.BalanceUnconfirmed {
+		unconfirmed := p.BalanceUnconfirmed
+		if unconfirmed {
 			out.HasUnconfirmedBalance = true
 			p.BalanceUnconfirmed = false
 		}
 		v, err := s.Value(ctx, p, asOf, quoteAssetID)
 		if errors.Is(err, ErrStalePrice) {
-			out.Unpriced = append(out.Unpriced, p.AssetID)
+			if !unconfirmed {
+				out.Unpriced = append(out.Unpriced, p.AssetID)
+			}
 			continue
 		}
 		if err != nil {
@@ -277,9 +275,9 @@ func (s *Service) Series(
 // of the dashboard query so callers can render a number without crashing,
 // and a separate stale-price audit surface can warn the user.
 //
-// Stale positions are still reported in `staleAssets` so the caller can
-// render the warning. An empty `staleAssets` means every position priced
-// fresh. The caller is responsible for tenancy (passing the right userID).
+// The returned IDs identify confirmed positions that need prices.
+// Use ValuePositions for coverage including unconfirmed quantities.
+// The caller is responsible for tenancy (passing the right userID).
 func (s *Service) AccountBalance(ctx context.Context, userID, accountID int64, asOf time.Time) (decimal.Decimal, []int64, error) {
 	acct, err := s.accounts.GetByID(ctx, userID, accountID)
 	if err != nil {

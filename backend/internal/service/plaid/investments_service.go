@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"golang.org/x/text/currency"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/logging"
@@ -593,11 +594,26 @@ func completePortfolios(snapshot HoldingsResult, assets map[investmentSecurityKe
 		values[id] = values[id].Add(holding.InstitutionValue)
 	}
 	for id := range complete {
-		if !values[id].Equal(snapshot.PortfolioBalances[id].Current.Decimal) {
+		if !snapshot.PortfolioBalances[id].matchesHoldings(values[id]) {
 			delete(complete, id)
 		}
 	}
 	return complete
+}
+
+// Round the sum once. Never round away a difference in a more precise
+// report or infer an empty portfolio from a small nonzero balance.
+func (b ReportedBalances) matchesHoldings(sum decimal.Decimal) bool {
+	total := b.Current.Decimal
+	if sum.Equal(total) {
+		return true
+	}
+	unit, err := currency.ParseISO(b.currency)
+	if total.IsZero() || err != nil || unit == currency.XXX || unit == currency.XTS {
+		return false
+	}
+	scale, _ := currency.Accounting.Rounding(unit)
+	return sum.Round(int32(scale)).Equal(total)
 }
 
 // findLivePosition returns the position row for (user, account, asset), if any.

@@ -29,16 +29,11 @@ type AccountResponse struct {
 	// dropped the stored scalar, so this is the only balance the API serves
 	// (#291). Marshals as a decimal string.
 	Balance decimal.Decimal `json:"balance"`
-	// BalanceComplete is false when any position's price chain was stale or
-	// missing, i.e. Balance is a partial sum rather than the whole story —
-	// the #282 "no wrong-but-confident totals" contract.
+	// BalanceComplete requires confirmed quantities and fresh prices.
 	BalanceComplete bool `json:"balance_complete"`
 	// HoldingsPending distinguishes a missing first Plaid snapshot from an unpriced holding.
 	HoldingsPending bool `json:"holdings_pending,omitempty"`
-	// UnpricedAssets names the holdings behind BalanceComplete=false — each
-	// asset whose price chain was stale or missing, once — so the UI can say
-	// which holding needs a price instead of only "partial" (#530). Always a
-	// non-nil slice: [] when the balance is complete.
+	// UnpricedAssets names only confirmed holdings that need a price.
 	UnpricedAssets []UnpricedAsset `json:"unpriced_assets"`
 	// Positions are included on the detail response for investment and crypto accounts.
 	Positions      *[]AccountPosition `json:"positions,omitempty"`

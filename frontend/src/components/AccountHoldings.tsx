@@ -82,7 +82,9 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
                       <td className="break-all px-1 py-2 text-right text-xs tabular-nums text-gray-700 sm:text-sm">{position.quantity}</td>
                       <td className="px-3 py-2 text-right tabular-nums text-gray-900 sm:px-4">
                         {position.value === null
-                          ? <span className="text-xs text-amber-700">Needs a price</span>
+                          ? <span className="text-xs text-amber-700">
+                              {position.balance_unconfirmed ? 'Quantity unverified' : 'Needs a price'}
+                            </span>
                           : <AmountDisplay amount={position.value} currency={account.currency} className="!whitespace-normal" />}
                       </td>
                     </tr>

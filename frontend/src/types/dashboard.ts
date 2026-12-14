@@ -8,9 +8,7 @@ export type DashboardSummary = {
   net_worth: string
   // False for missing holdings, unconfirmed quantities or missing prices.
   net_worth_complete: boolean
-  // net_worth_unpriced names each asset the headline left out (#599): a
-  // fiat entry is a missing exchange rate into net_worth_currency, anything
-  // else a missing price. [] when complete.
+  // Only confirmed quantities can need a price or an exchange rate.
   net_worth_unpriced?: UnpricedAsset[]
   net_worth_currency?: string
   income: string

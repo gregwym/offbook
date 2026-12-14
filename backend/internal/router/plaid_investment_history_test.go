@@ -912,13 +912,18 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				t.Errorf("unverified %s = %t, want %t", p.Symbol, p.Unconfirmed, wantUnverified)
 			}
 		}
-		if holdings == 9 && (len(detail.Data.UnpricedAssets) != 1 || detail.Data.UnpricedAssets[0].Symbol != "SIMFORMERCOIN") || holdings != 9 && len(detail.Data.UnpricedAssets) != 0 {
-			t.Errorf("missing quotes: %+v", detail.Data.UnpricedAssets)
+		if holdings == 9 && !slices.ContainsFunc(*detail.Data.Positions, func(p service.AccountPosition) bool {
+			return p.Symbol == "SIMFORMERCOIN" && p.Unconfirmed && p.Value == nil
+		}) {
+			t.Error("an unverified sale should remain visible without a value")
+		}
+		if len(detail.Data.UnpricedAssets) != 0 {
+			t.Errorf("unexpected price prompts: %+v", detail.Data.UnpricedAssets)
 		}
 		var list struct{ Data []service.AccountResponse }
 		check(json.Unmarshal(request(http.MethodGet, "/accounts", "", 200).Body.Bytes(), &list))
 		idx := slices.IndexFunc(list.Data, func(account service.AccountResponse) bool { return account.ID == exchange.ID })
-		if idx < 0 || list.Data[idx].Balance.String() != total || list.Data[idx].BalanceComplete != complete {
+		if idx < 0 || list.Data[idx].Balance.String() != total || list.Data[idx].BalanceComplete != complete || len(list.Data[idx].UnpricedAssets) != 0 {
 			t.Errorf("account list did not report exchange balance %s complete=%t", total, complete)
 		}
 		var dashboard struct{ Data service.DashboardSummary }
@@ -926,6 +931,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		// Ledger includes the $315 brokerage, $100 withdrawal without a
 		// cash report, and $105 owed on the linked card.
 		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(110)).String()
+		if slices.ContainsFunc(dashboard.Data.NetWorthUnpriced, func(a service.UnpricedAsset) bool { return a.Symbol == "SIMFORMERCOIN" }) {
+			t.Error("net worth suggested pricing an unverified sale")
+		}
 		if dashboard.Data.NetWorth != wantNetWorth || dashboard.Data.NetWorthComplete {
 			t.Errorf("net worth=%s complete=%t, want %s complete=%t",
 				dashboard.Data.NetWorth, dashboard.Data.NetWorthComplete, wantNetWorth, false)

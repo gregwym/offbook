@@ -744,8 +744,14 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 		return HoldingsResult{}, fmt.Errorf("plaid: investments/holdings/get: %w", err)
 	}
 	holdings := resp.GetHoldings()
-	// As with investment transactions, the SDK collapses a null quantity to zero.
+	// Preserve null quantities and the exact reported total. The SDK uses
+	// floating point for the total, which can hide a sub-cent mismatch.
 	var amounts struct {
+		Accounts []struct {
+			Balances struct {
+				Current decimal.NullDecimal `json:"current"`
+			} `json:"balances"`
+		} `json:"accounts"`
 		Holdings []struct {
 			Quantity *decimal.Decimal `json:"quantity"`
 			Value    *decimal.Decimal `json:"institution_value"`
@@ -755,7 +761,7 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 	}
 	err = json.NewDecoder(httpResponse.Body).Decode(&amounts)
 	_ = httpResponse.Body.Close()
-	if err != nil || len(amounts.Holdings) != len(holdings) {
+	if err != nil || len(amounts.Holdings) != len(holdings) || len(amounts.Accounts) != len(resp.GetAccounts()) {
 		return HoldingsResult{}, errors.New("plaid: invalid investment holding amounts")
 	}
 	out := HoldingsResult{
@@ -799,14 +805,16 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 		out.Securities = append(out.Securities, convertPlaidSecurity(s))
 	}
 	out.PortfolioBalances = make(map[string]ReportedBalances)
-	for _, account := range resp.GetAccounts() {
+	for i, account := range resp.GetAccounts() {
 		kind := MapAccountType(string(account.GetType()), string(account.GetSubtype()))
 		if model.IsPortfolioAccountType(kind) {
 			id := account.GetAccountId()
 			if _, duplicate := out.PortfolioBalances[id]; duplicate {
 				return HoldingsResult{}, errors.New("plaid: duplicate investment account in holdings response")
 			}
-			out.PortfolioBalances[id] = readBalances(account.GetBalances())
+			balance := readBalances(account.GetBalances())
+			balance.Current = amounts.Accounts[i].Balances.Current
+			out.PortfolioBalances[id] = balance
 		}
 	}
 	return out, nil
