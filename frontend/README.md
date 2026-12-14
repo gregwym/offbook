@@ -1,5 +1,7 @@
 # React + TypeScript + Vite
 
+Offbook uses [one local SVG](public/favicon.svg) for the browser tab, navigation and sign-in page. Keep the product name in the surrounding text so the mark can stay decorative.
+
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
 
 Currently, two official plugins are available:
