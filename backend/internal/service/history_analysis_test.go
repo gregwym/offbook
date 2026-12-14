@@ -27,6 +27,7 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 		mkTxn(t, db, uid, acct, merchant(fmt.Sprintf("Shop %d", i)))
 	}
 	var calls atomic.Int32
+	var pending atomic.Value
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
 			Effort   string `json:"reasoning_effort"`
@@ -48,8 +49,9 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 			fmt.Fprint(w, `{"choices":[{"finish_reason":"length","message":{"content":""}}]}`)
 			return
 		}
-		if (n == 1 && len(user.Patterns) != 20) || (n > 1 && len(user.Patterns) != 2) {
+		if (n == 1 && len(user.Patterns) != 20) || (n > 1 && n < 5 && len(user.Patterns) != 2) {
 			t.Error("repeated groups")
+			return
 		}
 		if n == 1 {
 			if _, err := svc.Daily(r.Context(), uid, new(1)); err != service.ErrAnalysisBusy {
@@ -57,11 +59,19 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 			}
 		}
 		if n == 3 {
-			const mixed = `{"verdicts":[{"ref":0,"category_slug":"groceries","confidence":0.9},{"ref":1,"category_slug":"unknown-shop","confidence":0.8}]}`
-			fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, mixed)
+			fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"not json"}}]}`)
 			return
 		}
 		if n == 4 {
+			pending.Store(*user.Patterns[0].MerchantName)
+			const mixed = `{"verdicts":[{"ref":0,"category_slug":"unknown-shop","confidence":0.8},{"ref":1,"category_slug":"groceries","confidence":0.9}]}`
+			fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, mixed)
+			return
+		}
+		if n == 5 {
+			if len(user.Patterns) != 1 || *user.Patterns[0].MerchantName != pending.Load() {
+				t.Error("retry sent a saved group or lost the invalid group")
+			}
 			fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"verdicts\":[]}"}}]}`)
 			return
 		}
@@ -96,7 +106,7 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || w.Code != want || reply.Code != code {
 			t.Fatalf("HTTP %d (%d bytes), code=%s", w.Code, w.Body.Len(), reply.Code)
 		}
-		if want == 502 && reply.Pending != 2 {
+		if want == 502 && reply.Pending != 2-reply.Data.SavedPatterns {
 			t.Fatal("wrong progress", reply.Pending)
 		}
 		return reply.Data
@@ -126,11 +136,19 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 			t.Fatal("lost progress or cached incomplete batch", len(cache), err)
 		}
 	}
-	last := post(first.AnalysisKey, 200, "")
-	if last.PendingPatterns != 0 || last.SavedPatterns != 2 {
+	partial := post(first.AnalysisKey, 502, "ANALYSIS_INVALID")
+	fresh := post("", 200, "")
+	cache, err := repository.PatternVerdicts(t.Context(), db, uid)
+	if err != nil || len(cache) != 21 || partial.SavedPatterns != 1 || partial.PendingPatterns != 1 ||
+		!partial.DryRun || len(partial.Groups) == 0 || partial.AnalysisKey != fresh.AnalysisKey || fresh.PendingPatterns != 1 || calls.Load() != 4 {
+		t.Fatal("lost partial progress", len(cache), partial.SavedPatterns, fresh.PendingPatterns, err)
+	}
+	post(first.AnalysisKey, 409, "PATTERN_CHANGED")
+	last := post(partial.AnalysisKey, 200, "")
+	if last.PendingPatterns != 0 || last.SavedPatterns != 1 {
 		t.Fatal(last.PendingPatterns)
 	}
-	if got := post(last.AnalysisKey, 200, ""); got.Calls != 0 || calls.Load() != 4 {
+	if got := post(last.AnalysisKey, 200, ""); got.Calls != 0 || calls.Load() != 5 {
 		t.Fatal("replayed")
 	}
 	var changed int64

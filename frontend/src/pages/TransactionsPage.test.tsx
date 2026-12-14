@@ -167,6 +167,37 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toBe(3)
   })
 
+  it('pauses on mixed suggestions and resumes with the refreshed preview only on request', async () => {
+    const keys: string[] = []
+    const preview = { dry_run: true, scanned: 23, updated: 0, skipped_manual: 0, model: 'openai / demo' }
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { analyze?: boolean, dry_run?: boolean, analysis_key?: string }
+      expect(body.dry_run).toBe(true)
+      if (!body.analyze) return HttpResponse.json({ data: { ...preview, analysis_key: 'start', pending_patterns: 23 } })
+      keys.push(body.analysis_key!)
+      if (keys.length === 1) return HttpResponse.json({ data: { ...preview, analysis_key: 'next',
+        saved_patterns: 20, pending_patterns: 3, calls: 1 } })
+      if (keys.length === 2) return HttpResponse.json({ code: 'ANALYSIS_INVALID', error: 'private provider text',
+        pending_patterns: 1, data: { ...preview, analysis_key: 'partial', saved_patterns: 2, pending_patterns: 1, calls: 1 } },
+      { status: 502 })
+      return HttpResponse.json({ data: { ...preview, saved_patterns: 1, calls: 1 } })
+    }))
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    fireEvent.click(await screen.findByText(/Optional AI analysis/))
+    const analyze = () => fireEvent.click(screen.getByRole('button', { name: 'Analyze history with AI' }))
+    analyze()
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(/paused.*22 groups saved.*1 group remaining/i)
+    expect(alert).not.toHaveTextContent(/private|settings/i)
+    expect(screen.getByText(/1 group without a saved analysis/)).toBeVisible()
+    expect(keys).toEqual(['start', 'next'])
+    analyze()
+    await screen.findByText(/0 groups without a saved analysis/)
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(keys).toEqual(['start', 'next', 'partial'])
+  })
+
   it('analyzes history only on request and submits only the chosen proposal and skip', async () => {
     const calls: unknown[] = []
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {

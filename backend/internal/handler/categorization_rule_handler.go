@@ -110,7 +110,11 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 			case errors.Is(err, service.ErrAnalysisBusy):
 				c.JSON(http.StatusConflict, gin.H{"error": service.ErrAnalysisBusy.Error(), "code": "ANALYSIS_BUSY"})
 			case errors.As(err, &failure):
-				c.JSON(http.StatusBadGateway, gin.H{"error": "Provider analysis failed", "code": failure, "pending_patterns": result.PendingPatterns})
+				body := gin.H{"error": "Provider analysis failed", "code": failure, "pending_patterns": result.PendingPatterns}
+				if result.SavedPatterns > 0 {
+					body["data"] = result
+				}
+				c.JSON(http.StatusBadGateway, body)
 			case errors.Is(err, service.ErrAnalysisSave):
 				c.JSON(http.StatusInternalServerError, gin.H{"error": service.ErrAnalysisSave.Error(), "code": "ANALYSIS_SAVE", "saved_patterns": result.SavedPatterns, "pending_patterns": result.PendingPatterns})
 			case req.Analyze:

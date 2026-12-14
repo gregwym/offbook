@@ -52,7 +52,8 @@ type Verdict struct {
 type Categorizer interface {
 	// Categorize proposes a category for each candidate it can, choosing
 	// only from options. Implementations MUST NOT emit a CategorySlug
-	// absent from options — callers treat an unknown slug as no verdict.
+	// absent from options. A partial result with AnalysisInvalid contains
+	// only verified suggestions. Omitted refs then remain pending.
 	// A Candidate with no confident guess may be omitted from the result
 	// entirely; callers must not assume len(result) == len(candidates).
 	Categorize(ctx context.Context, candidates []Candidate, options []CategoryOption) ([]Verdict, error)
