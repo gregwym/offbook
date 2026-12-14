@@ -138,7 +138,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	note := "team lunch"
 	if err := g.Model(&model.Transaction{}).Where("id = ?", pending.ID).
 		Updates(map[string]any{
-			"notes": note, "reviewed_at": now, "hidden_at": now,
+			"tags": model.Tags{"team"}, "notes": note, "reviewed_at": now, "hidden_at": now,
 			"category_id": cat.ID, "categorization_method": "manual",
 		}).Error; err != nil {
 		t.Fatalf("edit pending: %v", err)
@@ -170,6 +170,9 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	}
 	if !got.Amount.Equal(decimal.NewFromInt(-46)) {
 		t.Errorf("amount = %s, want -46 (bank-posted)", got.Amount)
+	}
+	if len(got.Tags) != 1 || got.Tags[0] != "team" {
+		t.Errorf("tags after posting: %v", got.Tags)
 	}
 	if got.Notes == nil || *got.Notes != note {
 		t.Errorf("notes = %v, want preserved", got.Notes)

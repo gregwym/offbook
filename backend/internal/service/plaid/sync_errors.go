@@ -290,6 +290,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 			}
+			service.ImportOrganizer(ctx, tx, userID, s.verdictThreshold).FinishImport(&mapped)
 			inserted, err := txRepo.CreateBatch(ctx, []model.Transaction{mapped})
 			if err != nil {
 				return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)

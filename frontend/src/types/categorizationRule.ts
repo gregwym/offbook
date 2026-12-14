@@ -94,7 +94,7 @@ export type RuleApplyRun = {
   rows_kept?: number
 }
 
-export type ApplyScope = 'all' | 'uncategorized' | 'plaid_default'
+export type ApplyScope = 'organize' | 'all' | 'uncategorized' | 'plaid_default'
 
 // Mirrors service.DraftPreview — POST /categorization-rules/preview.
 export type DraftPreview = {

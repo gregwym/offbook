@@ -57,7 +57,7 @@ func (u *User) BeforeCreate(tx *gorm.DB) error {
 // detection and the list group "SQ *BLUE BTL 0412" with "… 0415". Every
 // insert path (manual, CSV, statement, Plaid) goes through here.
 func (t *Transaction) BeforeCreate(tx *gorm.DB) error {
-	fillDescriptionClean(t)
+	t.FillDescriptionClean()
 	if t.AssetID != 0 || t.AccountID == 0 {
 		return nil
 	}
@@ -69,10 +69,10 @@ func (t *Transaction) BeforeCreate(tx *gorm.DB) error {
 	return nil
 }
 
-// fillDescriptionClean sets DescriptionClean from Description when the
+// FillDescriptionClean sets DescriptionClean from Description when the
 // caller left it unset and the row has no merchant name. Trade legs and
 // reconciliation rows are not merchant spend and stay as they are.
-func fillDescriptionClean(t *Transaction) {
+func (t *Transaction) FillDescriptionClean() {
 	if t.DescriptionClean != nil || t.Description == nil || strings.TrimSpace(*t.Description) == "" {
 		return
 	}

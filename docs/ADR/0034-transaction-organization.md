@@ -1,0 +1,17 @@
+# ADR 0034 · Organizing new and existing transactions
+
+Accepted for [#815](https://github.com/gregwym/offbook/issues/815). Updates sections 2, 3 and 5 of [ADR 0022](0022-ai-transaction-categorization.md).
+
+## Context
+
+Bank and file imports left resolved transactions in the review inbox. The daily AI job cannot resolve the backlog for users who keep AI off. Replaying rules alone requires an existing rule and can also hide rows or rename merchants. Product reference: [Monarch transaction rules](https://help.monarch.com/hc/en-us/articles/360048393372-Transaction-Rules).
+
+## Decision
+
+Keep first-match rules. For new flows without a rule category, reuse a unanimous manual category (`history`) for the same owner, account, asset, payment direction and normalized merchant. Reuse tags shared by at least two such examples. This repetition requirement avoids copying a one-off label. Conflicting categories stop inference. Otherwise try a saved verdict above or at the configured confidence threshold when AI is enabled, then the incoming bank mapping. Successful decisions leave the inbox. File extraction checks are separate.
+
+Use the existing rule preview, apply log and undo for the explicit `organize` scope. Check populated categories too. Preserve manual decisions, splits, transfers, restored deletions, merchant names and visibility. Keep existing tags because the array cannot distinguish a personal tag from an automatic one. A previous bank default alone cannot validate itself. A new import or server start never triggers this historical pass.
+
+## Consequences
+
+Import and organization make no provider calls for categorization. The opt-in daily job keeps its budget and skips reviewed flows and conflicting manual histories. A concurrent edit wins over a stale verdict. Old category clears without recorded provenance cannot be distinguished from missing assignments. The inbox groups by merchant before pagination. A large group may span pages. See `TestOrganize_ImportAndRepeat`, `TestOrganize_ExistingCorrectRepeatUndo`, `TestOrganize_DailyVerdictCannotOverwriteEdits` and `TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync`.

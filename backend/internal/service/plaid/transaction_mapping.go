@@ -109,6 +109,7 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, m
 		Pending:            p.Pending,
 	}
 
+	out.FillDescriptionClean()
 	// Rules first — a matching rule overrides the Plaid PFC default. A
 	// matched rule without a category (#553) keeps the PFC default.
 	if d, applied := categorization.Apply(&out, rules); !applied || !d.SetsCategory() {
@@ -156,7 +157,7 @@ func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, acc
 	// the user's manual pick, a previously-fired rule, or a prior
 	// plaid_default that the user has implicitly accepted. Only fill from
 	// the rule engine / mapper when the row has no category yet.
-	if existing.CategoryID == nil && mapped.CategoryID != nil {
+	if existing.CategoryID == nil && existing.CategorizationMethod == nil && mapped.CategoryID != nil {
 		merged.CategoryID = mapped.CategoryID
 		merged.CategorizationMethod = mapped.CategorizationMethod
 		merged.CategorizationRuleID = mapped.CategorizationRuleID

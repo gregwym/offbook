@@ -237,7 +237,7 @@ func main() {
 			repository.NewPlaidSyncErrorRepository(gormDB),
 			plaidAssetRepo, plaidPositionRepo, plaidPiiSvc, plaidMapper, gormDB,
 		).WithRuleRepo(repository.NewCategorizationRuleRepository(gormDB)).
-			WithNotifier(notify.Build(cfg, log.Printf))
+			WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithNotifier(notify.Build(cfg, log.Printf))
 
 		plaidScheduler := plaidsvc.NewSyncScheduler(plaidSyncSvc, plaidItemRepo, plaidAccountRepo)
 		job := plaidSyncJob(plaidScheduler)

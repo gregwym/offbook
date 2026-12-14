@@ -21,9 +21,7 @@ type TransactionFilter struct {
 	CategoryID        *int64
 	UncategorizedOnly bool // matches rows with no assigned or default category
 	// CategorizationMethod, when non-empty, restricts to rows where
-	// categorization_method matches exactly. Used by the v6 "Needs review"
-	// filter chip to surface rows auto-assigned via plaid_default that the
-	// user hasn't confirmed or rule-overridden.
+	// categorization_method matches exactly. Inbox state is separate.
 	CategorizationMethod string
 	// Reviewed, when non-nil, restricts to reviewed (true) or unreviewed
 	// (false) rows (#424). Unreviewed is restricted to kind=flow: reconciling
@@ -299,6 +297,7 @@ type TransferCandidate struct {
 // ListForCategorizationScope and the bulk re-categorize endpoint.
 const (
 	CategorizationScopeAll           = "all"
+	CategorizationScopeOrganize      = "organize"
 	CategorizationScopeUncategorized = "uncategorized"
 	CategorizationScopePlaidDefault  = "plaid_default"
 	// CategorizationScopeAIEligible selects the set the AI batch pass (#366,
@@ -476,7 +475,10 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	}
 
 	var total int64
-	if f.GroupTrades && f.AssetID == nil && !f.Spending {
+	// The inbox contains flows only. Keep a merchant's ambiguous payments
+	// together before pagination so repeats can be handled as a group.
+	inbox := f.Reviewed != nil && !*f.Reviewed
+	if !inbox && f.GroupTrades && f.AssetID == nil && !f.Spending {
 		var err error
 		q, total, err = r.tradeActivityPage(ctx, q, limit, f.Offset)
 		if err != nil {
@@ -485,6 +487,9 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	} else {
 		if err := q.Count(&total).Error; err != nil {
 			return nil, 0, err
+		}
+		if inbox {
+			q = q.Order("UPPER(COALESCE(NULLIF(BTRIM(merchant_name), ''), BTRIM(description_clean))), account_id, asset_id, (amount < 0)")
 		}
 		q = q.Order("transaction_date DESC, id DESC").Limit(limit).Offset(f.Offset)
 	}
@@ -769,8 +774,10 @@ func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID
 		q = q.Where("category_id IS NULL")
 	case CategorizationScopePlaidDefault:
 		q = q.Where("categorization_method = ?", "plaid_default")
+	case CategorizationScopeOrganize:
+		q = ordinaryFlows(q).Where("source IN ?", []string{"plaid", "csv", "pdf", "photo", "manual"})
 	case CategorizationScopeAIEligible:
-		q = q.Where("(category_id IS NULL OR categorization_method = ?) AND kind = ?", "plaid_default", model.KindFlow)
+		q = ordinaryFlows(q).Where("reviewed_at IS NULL AND ((category_id IS NULL AND categorization_method IS NULL) OR categorization_method = ?)", "plaid_default")
 	case CategorizationScopeAll, "":
 		// no extra predicate
 	default:
@@ -1140,7 +1147,7 @@ func (r *transactionRepo) BulkEdit(ctx context.Context, userID int64, ids []int6
 		var args []any
 		switch {
 		case edit.ClearCategory:
-			set = "category_id = NULL, categorization_method = NULL, categorization_rule_id = NULL"
+			set = "category_id = NULL, categorization_method = CASE WHEN source <> 'manual' THEN 'manual' END, categorization_rule_id = NULL"
 		case edit.CategoryID != nil:
 			set = "category_id = ?, categorization_method = 'manual', categorization_rule_id = NULL"
 			args = append(args, *edit.CategoryID)

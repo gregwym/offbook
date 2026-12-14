@@ -117,6 +117,48 @@ describe('TransactionsPage review inbox (#424)', () => {
     resetStores()
   })
 
+  it('previews the entire personal book, applies once and offers undo without any rules', async () => {
+    const calls: unknown[] = []
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as { dry_run?: boolean }
+        calls.push(body)
+        return HttpResponse.json({ data: { scanned: 5, updated: 2, recategorized: 2, tagged: 1, skipped_manual: 1, dry_run: !!body.dry_run, run_id: body.dry_run ? undefined : 8 } })
+      }),
+      http.post(`${API}/categorization-rules/apply-runs/8/undo`, () => HttpResponse.json({ data: { rows_restored: 2 } })),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    await screen.findByText(/2 would change category/)
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to all personal accounts' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Undo organization' }))
+    await screen.findByText(/2 transactions are back/)
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
+  })
+
+  it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {
+    const same = { ...fx.transaction1, merchant_name: 'Tulip', categorization_method: null, reviewed_at: null }
+    const data = [{}, { merchant_name: null, description_clean: 'TULIP' }, { kind: 'trade_leg' },
+      { splits: [{ id: 8 }] }, { account_id: 4 }, { asset_id: 3 }, { amount: '5' }, { is_transfer: true },
+      { categorization_method: 'manual' }, { restored_after_user_delete_at: '2026-07-02' }]
+      .map((item, i) => ({ ...same, id: i + 1, ...item }))
+    const bodies: unknown[] = []
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data, total: data.length })),
+      http.post(`${API}/transactions/review`, async ({ request }) => {
+        bodies.push(await request.json())
+        return HttpResponse.json({ data: { updated: 2 } })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Needs review/ }))
+    fireEvent.click(await screen.findByRole('button', { name: /Tulip .*out · 2/ }))
+    const region = await screen.findByRole('region', { name: 'Bulk actions' })
+    fireEvent.click(within(region).getByRole('button', { name: 'Mark reviewed' }))
+    await waitFor(() => expect(bodies).toEqual([{ ids: [1, 2], reviewed: true }]))
+  })
+
   function installReviewApi() {
     const rows = [1, 2, 3, 4].map((id) => ({
       ...fx.transaction1,

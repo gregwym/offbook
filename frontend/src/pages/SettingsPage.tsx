@@ -850,11 +850,10 @@ function CategorizationSettingsSection() {
           <span>
             <span className="font-medium text-gray-800">Categorize with AI automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
-              Once a day, transactions your rules and Plaid couldn't place are sent to your configured
-              AI provider — merchant name and amount direction only, never account details or full
-              descriptions. AI never overrides a manual pick or a rule. Off by default; low-confidence
-              guesses are left for the "Needs review" filter on Transactions rather than committed
-              silently.
+              Off by default. When enabled, Offbook can reuse confident saved suggestions during
+              imports and when you organize past transactions. Once a day it can send the merchant
+              or cleaned description and payment direction for unresolved items to your AI provider.
+              Manual choices and rules take priority. Uncertain guesses stay in Needs review.
             </span>
           </span>
         </label>

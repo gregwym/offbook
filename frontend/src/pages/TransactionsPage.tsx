@@ -28,6 +28,8 @@ import type { Category } from '../types/category'
 import type { CreateRuleInput } from '../types/categorizationRule'
 import type { BulkEditAction, BulkEditPrior, CreateTransactionInput, TagCount, Transaction, TransactionSource } from '../types/transaction'
 import { TRANSACTION_SOURCES } from '../types/transaction'
+import { OrganizeTransactions } from '../components/OrganizeTransactions'
+import { reviewGroups } from '../lib/reviewGroups'
 import { ModalShell } from '../components/ModalShell'
 import { PartialBadge } from '../components/PartialBadge'
 import { LedgerBalance } from '../components/AccountBalance'
@@ -531,6 +533,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     () => transactions.filter((t) => t.kind === 'flow' || t.kind === undefined).map((t) => t.id),
     [transactions],
   )
+  const groups = needsReview ? reviewGroups(transactions) : []
   const selectedIDs = visibleIDs.filter((id) => selected.has(id))
   const allSelected = visibleIDs.length > 0 && selectedIDs.length === visibleIDs.length
   const selectedRows = transactions.filter((t) => selected.has(t.id) && visibleIDs.includes(t.id))
@@ -578,6 +581,14 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           </p>
         </div>
         {scope?.assetId === undefined && <div className="flex flex-wrap items-center gap-2">
+          {!scope && <OrganizeTransactions onChange={() => {
+            setSelected(new Set())
+            setBulkToast(null)
+            setReviewToast(null)
+            void fetch()
+            void refreshReviewCount()
+            refreshTags()
+          }} />}
           {scopedAccount?.plaid_item_id && (
             <button type="button" onClick={() => setShowSources(true)} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline">
               Plaid sources
@@ -806,6 +817,18 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </Field>
       </div>
 
+      {groups.length > 0 && (
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-gray-600">
+          Select a merchant on this page
+          {groups.map(({ merchant, row, ids }) => (
+            <button key={row.id} type="button" disabled={reviewBusy} className="min-h-9 rounded-md border px-2 text-indigo-700"
+              onClick={() => setSelected(new Set(ids))}>
+              {merchant} · {accountByID.get(row.account_id)?.name} · {row.amount.startsWith('-') ? 'out' : 'in'} · {ids.length}
+            </button>
+          ))}
+        </div>
+      )}
+
       {selectedIDs.length > 0 && (
         <div
           role="region"
@@ -930,7 +953,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                 <td colSpan={8} className="px-4 py-10 text-center">
                   <div className="text-base font-medium text-gray-900">You’re all caught up</div>
                   <div className="mt-1 text-sm text-gray-500">
-                    Nothing left to review. New transactions from your next sync or import will show up here.
+                    Nothing left to review. Only unresolved imports and transactions flagged for review appear here.
                   </div>
                   <button
                     type="button"

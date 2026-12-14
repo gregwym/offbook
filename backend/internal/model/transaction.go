@@ -99,9 +99,8 @@ type Transaction struct {
 	// rows; nil everywhere else.
 	AcknowledgedAt   *time.Time `json:"acknowledged_at,omitempty"`
 	AcknowledgedNote *string    `json:"acknowledged_note,omitempty"`
-	// ReviewedAt is explicit user review state (#424), independent of
-	// categorization. NULL = unreviewed (appears in the review inbox); set =
-	// a human confirmed it. Metadata only — never affects ledger/valuation.
+	// ReviewedAt takes a transaction out of the review inbox. Set by
+	// the owner, a rule or an automatic decision. Metadata only.
 	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 	// HiddenAt (#465) marks a flow row the user excluded from spending, income,
 	// budgets and merchant reports. The ledger/balances are unaffected.

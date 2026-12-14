@@ -80,6 +80,8 @@ type UpdateTransactionInput struct {
 // TransactionService owns business rules for transactions.
 // All read paths take the session user_id; cross-user reads are impossible.
 type TransactionService struct {
+	verdictThreshold float64
+
 	review       ImportReview
 	documentHash string
 	repo         repository.TransactionRepository
@@ -350,6 +352,11 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 	case in.ClearCategory:
 		t.CategoryID = nil
 		t.CategorizationMethod = nil
+		if t.Source != "manual" {
+			// An explicit clear must survive the next import or bulk pass.
+			t.CategorizationMethod = new("manual")
+		}
+		t.CategorizationRuleID = nil
 	case in.CategoryID != nil:
 		if err := s.assertCategoryExists(ctx, userID, *in.CategoryID); err != nil {
 			return nil, err
@@ -357,6 +364,7 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 		t.CategoryID = in.CategoryID
 		method := "manual"
 		t.CategorizationMethod = &method
+		t.CategorizationRuleID = nil
 	}
 
 	if in.Amount != nil {
@@ -616,7 +624,7 @@ func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior [
 	return n, nil
 }
 
-var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "plaid_default": true}
+var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "history": true, "plaid_default": true}
 
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {
 	return s.inTx(ctx, func(ts *TransactionService) error {
