@@ -5,6 +5,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"gorm.io/gorm"
@@ -100,4 +101,51 @@ func ActivityOriginals(ctx context.Context, db *gorm.DB, uid, aid int64) (map[in
 		values[v.EntityID] = v.Value
 	}
 	return values, err
+}
+
+// BankCategories projects only categorization evidence from the latest
+// linked source. Never expose the payload to the categorizer.
+type BankCategory struct {
+	Product, Primary, Detailed, Confidence, Kind, Subtype string
+	SecurityMovement                                      bool
+}
+
+func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (map[int64]BankCategory, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	type source struct {
+		TransactionID    int64
+		Product, Value   string
+		SecurityMovement bool
+	}
+	var rows []source
+	err := db.WithContext(ctx).Raw(`
+ SELECT DISTINCT ON (s.transaction_id) s.transaction_id,s.product,p.value,
+        s.product='investment' AND t.asset_id <> a.primary_quote_asset_id AS security_movement
+ FROM plaid_source_rows s JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+ JOIN transactions t ON t.id=s.transaction_id AND t.user_id=s.user_id
+ JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id
+ WHERE s.user_id=? AND s.transaction_id IN ? AND s.outcome='booked' AND s.event<>'removed'
+ ORDER BY s.transaction_id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	out := map[int64]BankCategory{}
+	for _, r := range rows {
+		var data struct {
+			PFC struct {
+				Primary, Detailed string
+				Level             string `json:"confidence_level"`
+			} `json:"personal_finance_category"`
+			Type, Subtype string
+		}
+		if json.Unmarshal([]byte(r.Value), &data) == nil {
+			out[r.TransactionID] = BankCategory{
+				Product: r.Product, Primary: data.PFC.Primary, Detailed: data.PFC.Detailed,
+				Confidence: data.PFC.Level, Kind: data.Type, Subtype: data.Subtype, SecurityMovement: r.SecurityMovement,
+			}
+		}
+	}
+	return out, nil
 }

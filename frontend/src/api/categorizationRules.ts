@@ -37,8 +37,14 @@ export async function reorderRules(ruleIds: number[]): Promise<CategorizationRul
 
 // Empty body defaults to scope='all' on the backend.
 // dryRun reports what would change without writing.
-export async function applyRules(scope?: ApplyScope, dryRun?: boolean): Promise<ApplyResult> {
-  const body = { ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
+export async function applyRules(scope?: ApplyScope, dryRun?: boolean, patterns?: {
+  analyze?: boolean
+  analysis_key?: string
+  selected?: string[]
+  skip?: string[]
+  choices?: Record<string, number>
+}): Promise<ApplyResult> {
+  const body = { ...patterns, ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
   const res = await apiClient.post<ApiItem<ApplyResult>>('/categorization-rules/apply', body)
   return res.data.data
 }

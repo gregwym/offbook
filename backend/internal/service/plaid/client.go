@@ -190,9 +190,10 @@ type PlaidTransaction struct {
 	// Personal finance category — Plaid's hierarchical taxonomy.
 	// Strings (not enums) so we never need a Go release to add a new PFC.
 	// May be "" when Plaid hasn't classified a transaction (rare).
-	PFCPrimary  string
-	PFCDetailed string
-	source      *sourceCapture
+	PFCConfidence string
+	PFCPrimary    string
+	PFCDetailed   string
+	source        *sourceCapture
 }
 
 // AccountsResult bundles the institution descriptor and the account list
@@ -916,6 +917,7 @@ func convertPlaidTransaction(t plaid.Transaction, raw json.RawMessage) PlaidTran
 		out.AuthorizedDate = &v
 	}
 	if pfc, ok := t.GetPersonalFinanceCategoryOk(); ok && pfc != nil {
+		out.PFCConfidence = pfc.GetConfidenceLevel()
 		out.PFCPrimary = pfc.GetPrimary()
 		out.PFCDetailed = pfc.GetDetailed()
 	}

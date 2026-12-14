@@ -439,7 +439,11 @@ func TestSyncItem_InvestmentConsent(t *testing.T) {
 					out["holdings"], out["securities"] = []any{}, []any{}
 				case "/investments/transactions/get":
 					trades.Add(1)
-					out["investment_transactions"], out["securities"], out["total_investment_transactions"] = []any{}, []any{}, 0
+					out["investment_transactions"], out["securities"], out["total_investment_transactions"] = []any{map[string]any{
+						"investment_transaction_id": "broker-transfer", "account_id": "broker", "amount": -20, "name": "Cash movement",
+						"date": time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly), "iso_currency_code": "USD",
+						"type": "transfer", "subtype": "transfer", "price": 0, "quantity": 0, "fees": 0,
+					}}, []any{}, 1
 				default:
 					t.Errorf("unexpected provider request: %s", r.URL.Path)
 				}
@@ -466,6 +470,13 @@ func TestSyncItem_InvestmentConsent(t *testing.T) {
 				t.Fatalf("scheduled sync: %+v", run)
 			}
 			check(2)
+			if tc.portfolio && tc.consent {
+				var rows []model.Transaction
+				err := g.Where("user_id=? AND plaid_transaction_id=? AND txn_in_transfer_category(category_id)", userID, "broker-transfer").Find(&rows).Error
+				if err != nil || len(rows) != 1 || rows[0].ReviewedAt == nil || rows[0].Amount.String() != "20" {
+					t.Fatalf("transfer after resync: %+v %v", rows, err)
+				}
+			}
 		})
 	}
 }

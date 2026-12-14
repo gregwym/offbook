@@ -2,10 +2,16 @@ package service
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
+	"strings"
 	"time"
+	"unicode/utf8"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -13,251 +19,654 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-// CategorizationPassConfig tunes one call to RunCategorizationPass. Zero
-// values are invalid (ConfidenceThreshold=0 would commit everything,
-// BatchSize=0 would never call the categorizer) — callers pass the
-// config-derived defaults (ADR-0022 §7).
-type CategorizationPassConfig struct {
-	// ConfidenceThreshold is the minimum verdict confidence that gets
-	// written to a row. Below it, the row is left exactly as it was — still
-	// visible to the existing "Needs review" flow.
-	ConfidenceThreshold float64
-	// BatchSize is how many candidates go into one Categorizer.Categorize
-	// call.
-	BatchSize int
+type CategorizerFactory func(*ResolvedProvider) (categorization.Categorizer, error)
+
+func (s *CategorizationRuleService) WithPatterns(settings *UserSettingsService, factory CategorizerFactory, batch int) *CategorizationRuleService {
+	s.settings = settings
+	s.factory = factory
+	s.batchSize = batch
+	return s
 }
 
-// CategorizationPassResult summarizes one user's pass, for job logging.
-type CategorizationPassResult struct {
-	Scanned         int
-	CacheHits       int
-	AICalls         int
-	Categorized     int
-	LowConfidence   int
-	BudgetExhausted bool
+var ErrPatternChanged = errors.New("patterns changed; preview again")
+var ErrPatternProvider = errors.New("analysis failed; check the selected model and token")
+
+type PatternRequest struct {
+	AnalysisKey string           `json:"analysis_key"`
+	Analyze     bool             `json:"analyze"`
+	Choices     map[string]int64 `json:"choices"`
+	Selected    []string         `json:"selected"`
+	Skip        []string         `json:"skip"`
 }
 
-// categorizationRow pairs a scanned transaction with its normalized merchant
-// key, so both travel together through the cache-lookup → queue → write
-// pipeline below without recomputing the key.
-type categorizationRow struct {
-	row *model.Transaction
-	key string
+type PatternGroup struct {
+	Key        string          `json:"key"`
+	Merchant   string          `json:"merchant"`
+	Direction  string          `json:"direction"`
+	Source     string          `json:"source"`
+	AccountID  int64           `json:"account_id"`
+	Sample     string          `json:"sample"`
+	Count      int             `json:"count"`
+	From       string          `json:"from"`
+	To         string          `json:"to"`
+	Parent     string          `json:"parent,omitempty"`
+	Create     bool            `json:"create,omitempty"`
+	Reason     string          `json:"reason"`
+	Evidence   string          `json:"evidence,omitempty"`
+	Review     bool            `json:"review"`
+	Amount     decimal.Decimal `json:"amount"`
+	Symbol     string          `json:"symbol"`
+	BudgetFrom string          `json:"budget_from"`
+	BudgetTo   string          `json:"budget_to"`
+}
+type patternRow struct {
+	before, after model.Transaction
+	changedRule   bool
+}
+type pattern struct {
+	PatternGroup
+	rows                   []patternRow
+	candidate              categorization.Candidate
+	cacheKey, skipKey      string
+	bank                   repository.BankCategory
+	mapped                 int64
+	fixed, mixed, eligible bool
+	parentID               *int64
+}
+type patternBook struct {
+	groups  []*pattern
+	cats    map[int64]model.Category
+	slugs   map[string]int64
+	options []categorization.CategoryOption
+	cache   map[string]model.AICategorizationVerdict
+	config  *model.UserSettings
+	budgets map[int64]bool
 }
 
-// RunCategorizationPass is the per-user AI transaction-categorization batch
-// pass (#366, ADR-0022). It scans CategorizationScopeAIEligible rows (never
-// manual/rule rows — see ADR-0022 §2), resolves each row's merchant key, and:
-//  1. On a cache hit at/above threshold: writes the row for free (no AI call).
-//  2. On a cache hit below threshold: leaves the row alone (no repeat call).
-//  3. On a cache miss: queues the row into an AI batch.
-//
-// Queued candidates are sent to categorizer in batches of cfg.BatchSize.
-// Each batch call decrements *remainingBudget by one; when the budget hits
-// zero, remaining candidates (in this user's scan and any users not yet
-// processed in the same job run) are left untouched — "stay uncategorized
-// until tomorrow" per ADR-0022 §7. remainingBudget is shared across a whole
-// job run (the caller passes the same pointer for every user); it must not
-// be nil.
-//
-// categorizer may be nil (no provider configured for this user, or the
-// protocol isn't supported yet — ADR-0022 §2): the pass still applies cache
-// hits, it just never queues an AI batch.
-func RunCategorizationPass(
-	ctx context.Context,
-	db *gorm.DB,
-	txRepo repository.TransactionRepository,
-	catRepo repository.CategoryRepository,
-	verdictRepo repository.AICategorizationVerdictRepository,
-	categorizer categorization.Categorizer,
-	userID int64,
-	cfg CategorizationPassConfig,
-	remainingBudget *int,
-) (CategorizationPassResult, error) {
-	var res CategorizationPassResult
-	if db == nil || txRepo == nil || catRepo == nil || verdictRepo == nil {
-		return res, errors.New("service: RunCategorizationPass requires non-nil db/txRepo/catRepo/verdictRepo")
+func digest(fields ...any) string {
+	data, _ := json.Marshal(fields)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+func value[T any](v *T) (zero T) {
+	if v != nil {
+		return *v
 	}
-	if remainingBudget == nil {
-		return res, errors.New("service: RunCategorizationPass requires a non-nil remainingBudget")
+	return zero
+}
+func (b *patternBook) budget(id int64) string {
+	if !b.budgets[id] {
+		id = value(b.cats[id].ParentID)
 	}
-	if cfg.ConfidenceThreshold <= 0 || cfg.BatchSize <= 0 {
-		return res, errors.New("service: RunCategorizationPass requires ConfidenceThreshold > 0 and BatchSize > 0")
+	if b.budgets[id] {
+		return b.cats[id].Name
 	}
+	return "No active budget"
+}
 
-	categories, err := catRepo.List(ctx, userID)
+func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, res *ApplyResult) (*patternBook, error) {
+	b := &patternBook{cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}}
+	settings, err := repository.NewUserSettingsRepository(s.db).Get(ctx, uid)
+	if err != nil && !errors.Is(err, repository.ErrNotFound) {
+		return nil, err
+	}
+	if settings != nil && settings.AutoCategorize && settings.CategorizeSince != nil && settings.PreferredModel != nil && len(settings.APITokenEnc) > 0 && (settings.PreferredProvider == "claude" || settings.PreferredProvider == "openai") {
+		b.config = settings
+		res.AnalysisKey = digest(settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince)
+		res.Model = settings.PreferredProvider + " / " + *settings.PreferredModel
+	} else if daily {
+		return b, nil
+	}
+	b.cache, err = repository.PatternVerdicts(ctx, s.db, uid)
 	if err != nil {
-		return res, fmt.Errorf("categorization pass: list categories: %w", err)
+		return nil, err
 	}
-	idBySlug := make(map[string]int64, len(categories))
-	options := make([]categorization.CategoryOption, 0, len(categories))
-	for _, c := range categories {
+	cats, err := s.catRepo.List(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	for _, c := range cats {
 		if c.IsReconciliationCategory() {
 			continue
 		}
-		idBySlug[c.Slug] = c.ID
-		options = append(options, categorization.CategoryOption{ID: c.ID, Slug: c.Slug})
+		b.cats[c.ID] = c
+		b.slugs[c.Slug] = c.ID
 	}
-
-	organizer, err := loadOrganizer(ctx, db, userID, 0)
+	budgets, err := repository.NewBudgetRepository(s.db).List(ctx, repository.UserOwner(uid))
 	if err != nil {
+		return nil, err
+	}
+	for _, v := range budgets {
+		if v.IsActive {
+			b.budgets[v.CategoryID] = true
+		}
+	}
+	mappings, err := repository.NewPlaidCategoryMapRepository(s.db).LoadAll(ctx)
+	if err != nil {
+		return nil, err
+	}
+	mapped := map[string]int64{}
+	for _, m := range mappings {
+		mapped[m.PlaidPrimary+"|"+m.PlaidDetailed] = m.CategoryID
+	}
+	stored, err := s.repo.List(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	rules := categorization.Compile(stored)
+	o, err := loadOrganizer(ctx, s.db, uid)
+	if err != nil {
+		return nil, err
+	}
+	counts := map[int64]int{}
+	purposes := map[merchantKey]map[string]bool{}
+	byKey := map[string]*pattern{}
+	symbols := map[int64]string{}
+	scope := repository.CategorizationScopeOrganize
+	if daily {
+		scope = repository.CategorizationScopeAIEligible
+	}
+	var after int64
+	for {
+		rows, err := s.txRepo.ListForCategorizationScope(ctx, uid, scope, after, 1000)
+		if err != nil {
+			return nil, err
+		}
+		if len(rows) == 0 {
+			break
+		}
+		after = rows[len(rows)-1].ID
+		var ids []int64
+		for i := range rows {
+			if rows[i].Source == "plaid" {
+				ids = append(ids, rows[i].ID)
+			}
+		}
+		bank, err := repository.BankCategories(ctx, s.db, uid, ids)
+		if err != nil {
+			return nil, err
+		}
+		for i := range rows {
+			t := &rows[i]
+			if daily && (t.CreatedAt.Before(*settings.CategorizeSince) || t.TransactionDate.Format("2006-01-02") < settings.CategorizeSince.UTC().Format("2006-01-02")) {
+				continue
+			}
+			res.Scanned++
+			src := bank[t.ID]
+			cat := value(t.CategoryID)
+			if b.cats[value(b.cats[cat].ParentID)].Slug == "transfer" {
+				continue
+			}
+			m := mapped[src.Primary+"|"+src.Detailed]
+			transfer := bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
+			if transfer {
+				m = b.slugs["transfer"]
+			}
+			if src.Product == "investment" && !transfer {
+				continue
+			}
+			if src.Primary == "INCOME" && t.Amount.IsNegative() {
+				m = 0
+			}
+			key := choiceKey(t, "")
+			manual := manualCategory(t)
+			if manual {
+				res.SkippedManual++
+			}
+			next, changedRule := o.local(rules, t, src.Detailed)
+			ruled := value(next.CategorizationMethod) == "rule"
+			if !manual && !ruled && transfer {
+				next = *t
+				if src.SecurityMovement {
+					categorization.Decision{MarkReviewed: true}.SetActions(&next)
+				} else if m != 0 {
+					setCategory(&next, m, "plaid_default")
+				}
+			}
+			if b.cats[value(next.CategoryID)].Slug == "transfer" && !transfer {
+				continue
+			}
+			if !transfer {
+				counts[cat]++
+			}
+			choice := o.choices[choiceKey(t, src.Detailed)]
+			corroborated := value(t.CategorizationMethod) == "ai" && t.ReviewedAt != nil && cat == m && m != 0 && src.Confidence == "MEDIUM"
+			fixed := manual || ruled || transfer || choice.count > 0 || corroborated
+			if !fixed && m != 0 && trusted(src.Confidence) {
+				setCategory(&next, m, "plaid_default")
+				fixed = true
+			}
+			if key.name != "" && !transfer {
+				if purposes[key] == nil {
+					purposes[key] = map[string]bool{}
+				}
+				if src.Detailed != "" {
+					purposes[key][src.Detailed] = true
+				}
+			}
+			if daily {
+				next.Tags, next.AutoTags = t.Tags, t.AutoTags
+			}
+			if daily && fixed {
+				continue
+			}
+			name := key.name
+			if name == "" {
+				name = fmt.Sprintf("Unidentified #%d", t.ID)
+			}
+			direction := categorization.AmountSignCredit
+			if key.debit {
+				direction = categorization.AmountSignDebit
+			}
+			purpose := digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
+				value(t.CategorizationMethod), value(next.CategoryID), value(next.CategorizationRuleID),
+				t.MerchantName != nil, t.ReviewedAt != nil, fixed, !slices.Equal(t.Tags, next.Tags))
+			g := byKey[purpose]
+			if g == nil {
+				if symbols[t.AssetID] == "" {
+					a, err := repository.NewAssetRepository(s.db).GetByID(ctx, t.AssetID)
+					if err != nil {
+						return nil, err
+					}
+					symbols[t.AssetID] = a.Symbol
+				}
+				g = &pattern{
+					PatternGroup: PatternGroup{
+						Merchant: name, Direction: direction, AccountID: t.AccountID, Source: t.Source,
+						Symbol: symbols[t.AssetID], From: b.cats[cat].Name,
+						Evidence: strings.TrimSpace(src.Detailed + " " + src.Confidence + " " + src.Kind + " " + src.Subtype),
+					},
+					mapped: m, bank: src, fixed: fixed, mixed: choice.count > 0 && choice.category == 0,
+				}
+				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
+				if m != 0 {
+					g.candidate.Bank = src.Detailed
+				}
+				// Never use the local description fallback on the wire. Unlinked
+				// Plaid rows lack the original evidence needed to exclude transfers.
+				knownBank := t.Source == "plaid" && src.Product == "bank" && src.Primary != "" && src.Primary != "LOAN_PAYMENTS"
+				g.eligible = !fixed && strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
+				g.cacheKey = purpose
+				byKey[purpose] = g
+				b.groups = append(b.groups, g)
+			}
+			g.rows = append(g.rows, patternRow{*t, next, changedRule})
+			g.Count++
+		}
+	}
+	for _, c := range cats {
+		if c.Slug == "transfer" || c.IsReconciliationCategory() || b.cats[value(c.ParentID)].Slug == "transfer" {
+			continue
+		}
+		b.options = append(b.options, categorization.CategoryOption{ID: c.ID, Slug: c.Slug, Name: c.Name, Parent: b.cats[value(c.ParentID)].Slug, Count: counts[c.ID]})
+	}
+	for _, g := range b.groups {
+		g.candidate.Count = g.Count
+		g.mixed = b.cats[g.mapped].Slug != "transfer" && (g.mixed || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
+		if b.config != nil {
+			g.cacheKey = digest(g.cacheKey, settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint))
+		}
+		var state []any
+		for i := range g.rows {
+			r := &g.rows[i]
+			state = append(state, r.before.ID, r.before.UpdatedAt, r.after.Tags, value(r.after.CategorizationRuleID))
+		}
+		g.skipKey = "skip:" + digest(g.cacheKey, state)
+		if _, skipped := b.cache[g.skipKey]; skipped {
+			g.eligible = false
+		}
+		if b.config != nil {
+			if _, ok := b.cache[g.cacheKey]; g.eligible && !ok {
+				res.PendingPatterns++
+			}
+		}
+	}
+	return b, nil
+}
+
+func setCategory(t *model.Transaction, id int64, method string) {
+	t.CategoryID = &id
+	t.CategorizationMethod = &method
+	t.CategorizationRuleID = nil
+	if t.ReviewedAt == nil {
+		t.ReviewedAt = new(time.Now().UTC())
+	}
+}
+
+func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, res *ApplyResult) error {
+	if b.config == nil || s.settings == nil || s.batchSize <= 0 {
+		return ErrCategorizationSettings
+	}
+	var todo []*pattern
+	for _, g := range b.groups {
+		if _, hit := b.cache[g.cacheKey]; !hit && g.eligible {
+			todo = append(todo, g)
+		}
+	}
+	repo := repository.NewAICategorizationVerdictRepository(s.db)
+	for batch := range slices.Chunk(todo, s.batchSize) {
+		if *budget <= 0 {
+			break
+		}
+		p, err := s.settings.Resolve(ctx, uid)
+		if err != nil {
+			return err
+		}
+		if p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) {
+			return ErrCategorizationSettings
+		}
+		cat, err := s.factory(p)
+		if err != nil {
+			return err
+		}
+		candidates := make([]categorization.Candidate, len(batch))
+		for i, g := range batch {
+			candidates[i] = g.candidate
+			candidates[i].Ref = i
+		}
+		*budget--
+		res.Calls++
+		verdicts, err := cat.Categorize(ctx, candidates, b.options)
+		if err != nil {
+			return ErrPatternProvider
+		}
+		approved := map[int]categorization.Verdict{}
+		for _, v := range verdicts {
+			if v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
+				continue
+			}
+			if _, dup := approved[v.Ref]; dup {
+				v = categorization.Verdict{}
+			}
+			approved[v.Ref] = v
+		}
+		for i, g := range batch {
+			v := approved[i]
+			data, err := json.Marshal(v)
+			if err != nil {
+				return err
+			}
+			saved := model.AICategorizationVerdict{UserID: uid, MerchantKey: g.cacheKey, Pattern: new(string(data)), CategoryID: b.slugs[v.CategorySlug], Confidence: v.Confidence, Provider: cat.Name()}
+			if err := repo.Upsert(ctx, &saved); err != nil {
+				return err
+			}
+			b.cache[g.cacheKey] = saved
+			res.PendingPatterns--
+		}
+	}
+	return nil
+}
+
+// Only corroborated patterns can leave the inbox without a decision.
+// A new category, disagreement or mixed history always needs confirmation.
+func (b *patternBook) propose(g *pattern, threshold float64) bool {
+	first := &g.rows[0]
+	from := value(first.before.CategoryID)
+	id := value(first.after.CategoryID)
+	g.BudgetFrom = b.budget(from)
+	g.Reason = "Rules and previous choices"
+	if g.bank.SecurityMovement {
+		g.Reason = "Security movement · mark reviewed and keep the cash flow valuation"
+	} else if b.cats[id].Slug == "transfer" {
+		g.Reason = "Transfer · excluded from spending and income"
+	} else if g.fixed && value(first.after.CategorizationMethod) == "plaid_default" {
+		g.Reason = "Bank mapping"
+		if from != 0 && id != from {
+			g.Review = true
+			g.Reason = "Bank mapping differs from the current category"
+		}
+	}
+	if !g.fixed || g.mixed && !manualCategory(&first.before) && value(first.after.CategorizationMethod) != "rule" {
+		g.Review = true
+		g.Reason = "No reliable match"
+		var v categorization.Verdict
+		if cached, ok := b.cache[g.cacheKey]; ok && g.eligible && cached.Pattern != nil && b.config != nil {
+			if json.Unmarshal([]byte(*cached.Pattern), &v) != nil {
+				return false
+			}
+			id = cached.CategoryID
+			if _, ok := b.cats[id]; !ok {
+				id = 0
+			}
+			if id != 0 {
+				g.Reason = fmt.Sprintf("AI %.0f%% · %s", v.Confidence*100, v.Reason)
+				g.Review = threshold <= 0 || v.Confidence < threshold || g.mapped != id || g.bank.Confidence != "MEDIUM" || g.mixed || from != 0 && from != id
+			}
+			name := strings.TrimSpace(v.NewName)
+			parent := b.slugs[v.Parent]
+			validParent := v.Parent == "" || parent != 0 && b.cats[parent].ParentID == nil && v.Parent != "transfer" && v.Parent != "income"
+			if validParent && g.Count > 1 && g.Direction == "debit" && name != "" && utf8.RuneCountInString(name) <= MaxCategoryName &&
+				!slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return strings.EqualFold(o.Name, name) }) {
+				g.Create = true
+				g.To = name
+				g.Review = true
+				if parent != 0 {
+					g.Parent = b.cats[parent].Name
+					g.parentID = &parent
+				}
+				g.BudgetTo = b.budget(parent)
+			}
+		}
+		if g.mixed {
+			g.Reason = "Mixed uses · " + g.Reason
+		}
+		if id == 0 && g.mapped == 0 && from != 0 {
+			id = from
+		}
+		if id == 0 && g.mapped != 0 {
+			id = g.mapped
+		}
+		if id != 0 && !g.Create {
+			for i := range g.rows {
+				setCategory(&g.rows[i].after, id, "ai")
+			}
+		}
+	}
+	if !g.Create && id == 0 && !slices.Equal(first.before.Tags, first.after.Tags) {
+		g.Review = false
+		g.Reason = "Update automatic tags only"
+	}
+	if !g.Create {
+		g.To = b.cats[id].Name
+		g.BudgetTo = b.budget(id)
+	}
+	g.Count = 0
+	g.Amount = decimal.Zero
+	included := g.rows[:0]
+	for i := range g.rows {
+		r := &g.rows[i]
+		if g.Create || r.changed() || g.Review && r.before.ReviewedAt == nil {
+			included = append(included, *r)
+
+			if g.Count == 0 {
+				g.Sample = r.before.TransactionDate.Format("2006-01-02") + " · " + r.before.Amount.String() + " " + g.Symbol
+			}
+			g.Count++
+			g.Amount = g.Amount.Add(r.before.Amount)
+		}
+	}
+	g.rows = included
+	g.Key = digest(g.skipKey, g.To, g.Parent, g.Review, g.BudgetFrom, g.BudgetTo)
+	_, dismissed := b.cache[g.skipKey]
+	return g.Count > 0 && !dismissed
+}
+
+func (r *patternRow) changed() bool {
+	// Confirming the current category makes it an owner choice even when
+	// the bank default and the review timestamp stay the same.
+	confirmed := value(r.after.CategorizationMethod) == "manual" && value(r.before.CategorizationMethod) != "manual"
+	return confirmed || r.changedRule || value(r.before.CategoryID) != value(r.after.CategoryID) ||
+		!slices.Equal(r.before.Tags, r.after.Tags) || r.before.ReviewedAt == nil && r.after.ReviewedAt != nil
+}
+func (r *patternRow) count(res *ApplyResult) {
+	res.Updated++
+	if value(r.before.CategoryID) != value(r.after.CategoryID) {
+		res.Recategorized++
+	}
+	if !slices.Equal(r.before.Tags, r.after.Tags) {
+		res.Tagged++
+	}
+	if r.before.ReviewedAt == nil && r.after.ReviewedAt != nil {
+		res.MarkedReviewed++
+	}
+}
+
+type PatternOption struct {
+	ID     int64  `json:"id"`
+	Name   string `json:"name"`
+	Budget string `json:"budget"`
+}
+
+func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget *int) (ApplyResult, error) {
+	return s.organize(ctx, uid, false, PatternRequest{Analyze: true}, budget)
+}
+
+func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, preview bool, req PatternRequest) (ApplyResult, error) {
+	if req.Analyze && !preview {
+		return ApplyResult{}, ErrPatternChanged
+	}
+	return s.organize(ctx, uid, preview, req, nil)
+}
+
+func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, preview bool, req PatternRequest, budget *int) (ApplyResult, error) {
+	daily := budget != nil
+	res := ApplyResult{DryRun: preview}
+	b, err := s.patterns(ctx, uid, daily, &res)
+	if err != nil || daily && b.config == nil {
 		return res, err
 	}
-	const chunkSize = 500
-	afterID := int64(0)
-
-	for {
-		batch, err := txRepo.ListForCategorizationScope(ctx, userID, repository.CategorizationScopeAIEligible, afterID, chunkSize)
-		if err != nil {
-			return res, fmt.Errorf("categorization pass: scan transactions: %w", err)
+	if req.Analyze {
+		if budget == nil {
+			if req.AnalysisKey == "" || req.AnalysisKey != res.AnalysisKey {
+				return res, ErrPatternChanged
+			}
+			budget = new(1)
 		}
-		if len(batch) == 0 {
-			break
-		}
-
-		var toWrite []*model.Transaction // resolved via cache hit, ready to write
-		var toQueue []categorizationRow  // cache miss, needs an AI verdict
-		for i := range batch {
-			row := &batch[i]
-			res.Scanned++
-			afterID = row.ID
-
-			key := categorization.NormalizeMerchantKey(row.MerchantName, row.DescriptionClean)
-			if key == "" || organizer.choices[choiceKey(row)].count > 0 {
-				continue
-			}
-
-			cached, err := verdictRepo.Get(ctx, userID, key)
-			if err == nil {
-				res.CacheHits++
-				if cached.Confidence >= cfg.ConfidenceThreshold {
-					applyVerdict(row, cached.CategoryID)
-					toWrite = append(toWrite, row)
-				} else {
-					res.LowConfidence++
-				}
-				continue
-			}
-			if !errors.Is(err, repository.ErrNotFound) {
-				return res, fmt.Errorf("categorization pass: verdict cache lookup: %w", err)
-			}
-			if categorizer == nil {
-				continue // no provider — leave uncategorized, nothing more to do
-			}
-			toQueue = append(toQueue, categorizationRow{row: row, key: key})
-		}
-
-		// Cache-hit writes cost no budget — apply them regardless of
-		// remaining budget.
-		n, err := writeRows(ctx, db, toWrite)
-		if err != nil {
+		if err := s.analyze(ctx, uid, b, budget, &res); err != nil {
 			return res, err
 		}
-		res.Categorized += n
-
-		// AI batches: consume the shared budget, one unit per Categorize call.
-		for start := 0; start < len(toQueue) && *remainingBudget > 0; start += cfg.BatchSize {
-			end := start + cfg.BatchSize
-			if end > len(toQueue) {
-				end = len(toQueue)
-			}
-			sub := toQueue[start:end]
-
-			candidates := make([]categorization.Candidate, len(sub))
-			for i, p := range sub {
-				candidates[i] = categorization.Candidate{
-					Ref:              i,
-					MerchantName:     p.row.MerchantName,
-					DescriptionClean: p.row.DescriptionClean,
-					AmountSign:       amountSign(p.row),
+	}
+	selected := map[string]bool{}
+	for _, k := range req.Selected {
+		selected[k] = true
+	}
+	skipped := map[string]bool{}
+	for _, k := range req.Skip {
+		skipped[k] = true
+	}
+	var apply []*pattern
+	var dismiss []string
+	for _, g := range b.groups {
+		if !b.propose(g, s.verdictThreshold) {
+			continue
+		}
+		if preview {
+			res.Groups = append(res.Groups, g.PatternGroup)
+			if !g.Review {
+				for i := range g.rows {
+					if g.rows[i].changed() {
+						g.rows[i].count(&res)
+					}
 				}
 			}
-			verdicts, callErr := categorizer.Categorize(ctx, candidates, options)
-			*remainingBudget--
-			res.AICalls++
-			if callErr != nil {
-				// A provider failure for one batch shouldn't abort the whole
-				// pass (other users, other batches) — the rows involved
-				// simply stay uncategorized and get retried tomorrow.
-				continue
+			continue
+		}
+		if skipped[g.Key] {
+			dismiss = append(dismiss, g.skipKey)
+			delete(skipped, g.Key)
+			continue
+		}
+		if selected[g.Key] {
+			delete(selected, g.Key)
+			if id := req.Choices[g.Key]; id != 0 {
+				if !g.Review || b.cats[id].ID == 0 || b.cats[id].Slug == "transfer" {
+					return res, ErrPatternChanged
+				}
+				g.Create = false
+				for i := range g.rows {
+					setCategory(&g.rows[i].after, id, "manual")
+				}
 			}
-
-			var batchWrite []*model.Transaction
-			for _, v := range verdicts {
-				if v.Ref < 0 || v.Ref >= len(sub) {
+			if g.Review && !g.Create && g.rows[0].after.CategoryID == nil {
+				return res, ErrPatternChanged
+			}
+		} else if req.Selected != nil || len(req.Skip) > 0 || g.Review {
+			continue
+		}
+		apply = append(apply, g)
+	}
+	if preview {
+		for _, o := range b.options {
+			res.Options = append(res.Options, PatternOption{o.ID, o.Name, b.budget(o.ID)})
+		}
+		return res, nil
+	}
+	if len(selected)+len(skipped) != 0 {
+		return res, ErrPatternChanged
+	}
+	if len(apply)+len(dismiss) == 0 {
+		return res, nil
+	}
+	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		repo := repository.NewRuleApplyRunRepository(tx)
+		var changes []model.RuleApplyChange
+		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
+		created := map[string]int64{}
+		for _, key := range dismiss {
+			if err := repository.NewAICategorizationVerdictRepository(tx).Upsert(ctx, &model.AICategorizationVerdict{UserID: uid, MerchantKey: key, Provider: "local", Pattern: new("{}")}); err != nil {
+				return err
+			}
+		}
+		for _, g := range apply {
+			var id int64
+			if g.Create {
+				key := digest(strings.ToLower(g.To), g.parentID)
+				id = created[key]
+				if id == 0 {
+					c, err := NewCategoryService(repository.NewCategoryRepository(tx)).Create(ctx, uid, CreateCategoryInput{Name: g.To, ParentID: g.parentID})
+					if err != nil {
+						return err
+					}
+					id = c.ID
+					created[key] = id
+					run.CreatedCategories = append(run.CreatedCategories, id)
+				}
+			}
+			for i := range g.rows {
+				r := &g.rows[i]
+				if g.Create {
+					setCategory(&r.after, id, "manual")
+				} else if g.Review {
+					setCategory(&r.after, *r.after.CategoryID, "manual")
+				}
+				if !r.changed() {
 					continue
 				}
-				p := sub[v.Ref]
-				catID, ok := idBySlug[v.CategorySlug]
+				ok, err := repository.SaveOrganization(ctx, tx, &r.after, r.before.ReviewedAt)
+				if err != nil {
+					return err
+				}
 				if !ok {
-					continue
+					if daily {
+						continue
+					}
+					return ErrPatternChanged
 				}
-				if err := verdictRepo.Upsert(ctx, &model.AICategorizationVerdict{
-					UserID:      userID,
-					MerchantKey: p.key,
-					CategoryID:  catID,
-					Confidence:  v.Confidence,
-					Provider:    categorizer.Name(),
-				}); err != nil {
-					return res, fmt.Errorf("categorization pass: upsert verdict cache: %w", err)
-				}
-				if v.Confidence >= cfg.ConfidenceThreshold {
-					applyVerdict(p.row, catID)
-					batchWrite = append(batchWrite, p.row)
-				} else {
-					res.LowConfidence++
+				r.count(&res)
+				if !daily {
+					change := model.ChangeFromTransaction(&r.before)
+					change.AppliedUpdatedAt = r.after.UpdatedAt
+					changes = append(changes, change)
 				}
 			}
-			n, err := writeRows(ctx, db, batchWrite)
-			if err != nil {
-				return res, err
-			}
-			res.Categorized += n
 		}
-		if *remainingBudget <= 0 && len(toQueue) > 0 {
-			res.BudgetExhausted = true
+		if len(changes) == 0 {
+			return nil
 		}
-
-		if len(batch) < chunkSize {
-			break
+		if err := repo.Create(ctx, run); err != nil {
+			return err
 		}
-	}
-	return res, nil
-}
-
-// applyVerdict mutates row in place to reflect a confident AI verdict
-// (cached or freshly returned) — categorization_method='ai', per ADR-0022.
-func applyVerdict(row *model.Transaction, categoryID int64) {
-	method := "ai"
-	row.CategoryID = &categoryID
-	row.CategorizationMethod = &method
-	row.CategorizationRuleID = nil
-}
-
-func amountSign(t *model.Transaction) string {
-	if t.Amount.IsNegative() {
-		return categorization.AmountSignDebit
-	}
-	return categorization.AmountSignCredit
-}
-
-func writeRows(ctx context.Context, db *gorm.DB, rows []*model.Transaction) (int, error) {
-	if len(rows) == 0 {
-		return 0, nil
-	}
-	n := 0
-	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		for _, row := range rows {
-			row.ReviewedAt = new(time.Now().UTC())
-			ok, err := repository.SaveOrganization(ctx, tx, row, nil)
-			if err != nil {
-				return fmt.Errorf("update transaction %d: %w", row.ID, err)
-			}
-			if ok {
-				n++
-			}
-		}
-		return nil
+		res.RunID = &run.ID
+		return repo.AddChanges(ctx, run.ID, changes)
 	})
-	return n, err
+	return res, err
 }

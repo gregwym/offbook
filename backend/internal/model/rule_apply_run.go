@@ -1,20 +1,26 @@
 package model
 
-import "time"
+import (
+	"time"
+
+	"github.com/lib/pq"
+)
 
 // RuleApplyRun is one committed "Apply rules to existing transactions" run
 // (#565). Its RuleApplyChange rows hold the prior state of every transaction
 // the run changed, so the run can be undone. Append-only audit: never
 // soft-deleted; UndoneAt marks a reverted run.
 type RuleApplyRun struct {
-	ID           int64      `gorm:"primaryKey" json:"id"`
-	UserID       int64      `gorm:"not null" json:"-"`
-	Scope        string     `gorm:"not null" json:"scope"`
-	RowsChanged  int        `gorm:"not null" json:"rows_changed"`
-	CreatedAt    time.Time  `json:"created_at"`
-	UndoneAt     *time.Time `json:"undone_at,omitempty"`
-	RowsRestored *int       `json:"rows_restored,omitempty"`
-	RowsKept     *int       `json:"rows_kept,omitempty"`
+	ID                 int64         `gorm:"primaryKey" json:"id"`
+	UserID             int64         `gorm:"not null" json:"-"`
+	Scope              string        `gorm:"not null" json:"scope"`
+	RetainedCategories int           `gorm:"-" json:"retained_categories,omitempty"`
+	CreatedCategories  pq.Int64Array `gorm:"type:bigint[];default:'{}'" json:"-"`
+	RowsChanged        int           `gorm:"not null" json:"rows_changed"`
+	CreatedAt          time.Time     `json:"created_at"`
+	UndoneAt           *time.Time    `json:"undone_at,omitempty"`
+	RowsRestored       *int          `json:"rows_restored,omitempty"`
+	RowsKept           *int          `json:"rows_kept,omitempty"`
 }
 
 func (RuleApplyRun) TableName() string { return "rule_apply_runs" }

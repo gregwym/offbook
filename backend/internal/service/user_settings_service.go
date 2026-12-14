@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -12,7 +13,8 @@ import (
 )
 
 var (
-	ErrInvalidProvider = errors.New("preferred_provider must be 'claude', 'ollama', or 'openai'")
+	ErrCategorizationSettings = errors.New("choose Claude or OpenAI, save its API token and confirm a model for categorization")
+	ErrInvalidProvider        = errors.New("preferred_provider must be 'claude', 'ollama', or 'openai'")
 )
 
 // UserSettingsView is the redacted shape returned over the API. The API
@@ -39,15 +41,16 @@ type UserSettingsView struct {
 // `api_token=""` is rejected (empty tokens are useless); sending
 // `clear_api_token=true` removes the stored ciphertext.
 type UpdateUserSettingsInput struct {
-	PreferredProvider *string
-	APIEndpoint       *string
-	ClearAPIEndpoint  bool
-	APIToken          *string
-	ClearAPIToken     bool
-	PreferredModel    *string
-	ClearModel        bool
-	AutoPriceRefresh  *bool
-	AutoCategorize    *bool
+	PreferredProvider     *string
+	APIEndpoint           *string
+	ClearAPIEndpoint      bool
+	APIToken              *string
+	ClearAPIToken         bool
+	PreferredModel        *string
+	ClearModel            bool
+	AutoPriceRefresh      *bool
+	ConfirmCategorization bool
+	AutoCategorize        *bool
 }
 
 // UserSettingsService owns user_settings CRUD + Claude-key encryption.
@@ -95,6 +98,19 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 		return nil, err
 	}
 
+	if in.PreferredProvider != nil && strings.TrimSpace(*in.PreferredProvider) != row.PreferredProvider {
+		row.APIEndpoint = nil
+		row.PreferredModel = nil
+		row.APITokenEnc = nil
+		row.CategorizeSince = nil
+	}
+	if in.ClearAPIEndpoint || (in.APIEndpoint != nil && (strings.TrimSpace(*in.APIEndpoint) != value(row.APIEndpoint))) {
+		row.APITokenEnc = nil
+		row.CategorizeSince = nil
+	}
+	if in.ClearAPIToken || in.APIToken != nil || in.ClearModel || (in.PreferredModel != nil && (row.PreferredModel == nil || strings.TrimSpace(*in.PreferredModel) != *row.PreferredModel)) {
+		row.CategorizeSince = nil
+	}
 	if in.ClearAPIToken {
 		row.APITokenEnc = nil
 	} else if in.APIToken != nil {
@@ -144,9 +160,19 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 	}
 
 	if in.AutoCategorize != nil {
-		row.AutoCategorize = *in.AutoCategorize
+		if !*in.AutoCategorize {
+			row.CategorizeSince = nil
+		} else {
+			if !in.ConfirmCategorization || in.PreferredModel == nil || row.PreferredModel == nil || len(row.APITokenEnc) == 0 || (row.PreferredProvider != "claude" && row.PreferredProvider != "openai") {
+				return nil, ErrCategorizationSettings
+			}
+			if row.CategorizeSince == nil {
+				row.CategorizeSince = new(time.Now().UTC())
+			}
+		}
 	}
 
+	row.AutoCategorize = row.CategorizeSince != nil
 	if err := s.repo.Upsert(ctx, row); err != nil {
 		return nil, fmt.Errorf("user_settings: upsert: %w", err)
 	}
@@ -161,6 +187,7 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 // "claude" — keeps the local single-tenant deploy working without anyone
 // visiting Settings.
 type ResolvedProvider struct {
+	Since    *time.Time
 	Provider string // "claude" | "ollama" | "openai"
 	Model    string // "" → provider default
 	Endpoint string // "" → provider default
@@ -174,6 +201,9 @@ func (s *UserSettingsService) Resolve(ctx context.Context, userID int64) (*Resol
 	}
 	out := &ResolvedProvider{
 		Provider: row.PreferredProvider,
+	}
+	if row.AutoCategorize {
+		out.Since = row.CategorizeSince
 	}
 	if row.PreferredModel != nil {
 		out.Model = *row.PreferredModel
@@ -214,6 +244,6 @@ func view(s *model.UserSettings) *UserSettingsView {
 		APITokenSet:       len(s.APITokenEnc) > 0,
 		PreferredModel:    s.PreferredModel,
 		AutoPriceRefresh:  s.AutoPriceRefresh,
-		AutoCategorize:    s.AutoCategorize,
+		AutoCategorize:    s.AutoCategorize && s.CategorizeSince != nil,
 	}
 }

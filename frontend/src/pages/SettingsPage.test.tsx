@@ -217,33 +217,27 @@ describe('SettingsPage smoke', () => {
     }
   })
 
-  // #366: the AI categorization opt-in persists via PATCH /me/settings, same
-  // shape as the existing price-refresh toggle.
-  it('toggles AI auto-categorization on', async () => {
+  it.each(['claude', 'openai'])('requires confirmation of a specific %s model', async provider => {
+    const initial = { preferred_provider: provider, api_token_set: true, auto_categorize: false }
+    let patch: unknown
     server.use(
-      http.patch(`${API}/me/settings`, () =>
-        HttpResponse.json({
-          data: {
-            user_id: 1,
-            preferred_provider: 'claude',
-            api_endpoint: null,
-            api_token_set: false,
-            preferred_model: null,
-            auto_price_refresh: false,
-            auto_categorize: true,
-          },
-        }),
-      ),
+      http.get(`${API}/me/settings`, () => HttpResponse.json({ data: initial })),
+      http.patch(`${API}/me/settings`, async ({ request }) => {
+        patch = await request.json()
+        return HttpResponse.json({ data: { ...initial, auto_categorize: true, preferred_model: 'fixture-model' } })
+      }),
     )
-
     renderPage(<SettingsPage />)
     await expectHealthySmoke()
-
     const toggle = await screen.findByRole('checkbox', { name: /categorize with ai automatically/i })
     expect(toggle).not.toBeChecked()
+    expect(toggle).toBeDisabled()
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'fixture-model' } })
+    expect(patch).toBeUndefined()
     fireEvent.click(toggle)
-
     await waitFor(() => expect(toggle).toBeChecked())
+    expect(patch).toEqual({ auto_categorize: true, preferred_model: 'fixture-model',
+      preferred_provider: provider, api_endpoint: '', confirm_categorization: true })
   })
 })
 

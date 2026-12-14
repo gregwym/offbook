@@ -131,6 +131,9 @@ func normRename(p *string) *string {
 // work without them; if Apply is called and they're nil, it returns
 // ErrInvalidApplyScope so the router can fail loudly during wiring.
 type CategorizationRuleService struct {
+	settings         *UserSettingsService
+	factory          CategorizerFactory
+	batchSize        int
 	verdictThreshold float64
 
 	repo     repository.CategorizationRuleRepository
@@ -370,9 +373,15 @@ func (s *CategorizationRuleService) Reorder(ctx context.Context, userID int64, i
 
 // ApplyResult summarizes a bulk-apply run.
 type ApplyResult struct {
-	Scanned       int `json:"scanned"`
-	Updated       int `json:"updated"`
-	SkippedManual int `json:"skipped_manual"`
+	Model           string          `json:"model,omitempty"`
+	AnalysisKey     string          `json:"analysis_key,omitempty"`
+	PendingPatterns int             `json:"pending_patterns,omitempty"`
+	Calls           int             `json:"calls,omitempty"`
+	Groups          []PatternGroup  `json:"groups,omitempty"`
+	Options         []PatternOption `json:"options,omitempty"`
+	Scanned         int             `json:"scanned"`
+	Updated         int             `json:"updated"`
+	SkippedManual   int             `json:"skipped_manual"`
 	// Per-action subsets of Updated (#552), so the UI can say what changed
 	// rather than calling every update a re-categorization. A row counts
 	// once per action it gets; a row whose only change is the rule
@@ -445,20 +454,15 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 		return ApplyResult{}, ErrInvalidApplyScope
 	}
 
+	if scope == repository.CategorizationScopeOrganize {
+		return s.Organize(ctx, userID, dryRun, PatternRequest{})
+	}
 	stored, err := s.repo.List(ctx, userID)
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("load rules: %w", err)
 	}
 	rules := categorization.Compile(stored)
 
-	organize := scope == repository.CategorizationScopeOrganize
-	var organizer Organizer
-	if organize {
-		organizer, err = loadOrganizer(ctx, s.db, userID, s.verdictThreshold)
-		if err != nil {
-			return ApplyResult{}, err
-		}
-	}
 	result := ApplyResult{DryRun: dryRun}
 	const chunkSize = 1000
 	afterID := int64(0)
@@ -486,18 +490,6 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 
 				if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
 					result.SkippedManual++
-					if !organize {
-						continue
-					}
-				}
-				if organize {
-					change, err := organizer.existing(ctx, tx, rules, row, &result)
-					if err != nil {
-						return err
-					}
-					if change != nil {
-						changes = append(changes, *change)
-					}
 					continue
 				}
 				d, ok := categorization.Match(rules, row)
@@ -591,6 +583,24 @@ func (s *CategorizationRuleService) UndoApply(ctx context.Context, userID, runID
 		restored, err := runRepo.Restore(ctx, userID, run.ID)
 		if err != nil {
 			return fmt.Errorf("restore transactions: %w", err)
+		}
+		categories := repository.NewCategoryRepository(tx)
+		for _, id := range run.CreatedCategories {
+			usage, e := categories.Usage(ctx, userID, id)
+			if e != nil {
+				return e
+			}
+			if usage == (repository.CategoryUsage{}) {
+				deleted := tx.Where("user_id=? AND id=? AND updated_at=created_at", userID, id).Delete(&model.Category{})
+				if deleted.Error != nil {
+					return deleted.Error
+				}
+				if deleted.RowsAffected == 0 {
+					run.RetainedCategories++
+				}
+			} else {
+				run.RetainedCategories++
+			}
 		}
 		if err := runRepo.MarkUndone(ctx, run, time.Now().UTC(), restored, run.RowsChanged-restored); err != nil {
 			return fmt.Errorf("mark run undone: %w", err)

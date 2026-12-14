@@ -2,6 +2,8 @@
 
 Accepted for [#815](https://github.com/gregwym/offbook/issues/815). Updates sections 2, 3 and 5 of [ADR 0022](0022-ai-transaction-categorization.md).
 
+[ADR 0035](0035-category-patterns.md) replaces merchant-only inference, automatic bank review and the historical preview flow. Rule, personal tag and undo semantics remain.
+
 ## Context
 
 Bank and file imports left resolved transactions in the review inbox. The daily AI job cannot resolve the backlog for users who keep AI off. Replaying rules alone requires an existing rule and can also hide rows or rename merchants. Product reference: [Monarch transaction rules](https://help.monarch.com/hc/en-us/articles/360048393372-Transaction-Rules).

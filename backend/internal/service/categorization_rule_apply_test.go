@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -949,7 +950,7 @@ func TestCategorizationRuleService_Apply_ActionCounts(t *testing.T) {
 				t.Errorf("run id = %v, want present=%v", got.RunID, wantRun)
 			}
 			got.RunID = nil
-			if got != tc.want {
+			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}
 		})

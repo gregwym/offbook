@@ -2,14 +2,23 @@ package service_test
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
@@ -45,257 +54,455 @@ func categorySlugID(t *testing.T, g *gorm.DB, slug string) int64 {
 	return c.ID
 }
 
-func seedCategorizationRepos(g *gorm.DB) (repository.TransactionRepository, repository.CategoryRepository, repository.AICategorizationVerdictRepository) {
-	return repository.NewTransactionRepository(g),
-		repository.NewCategoryRepository(g),
-		repository.NewAICategorizationVerdictRepository(g)
-}
-
-// seedAIEligibleTxn inserts an uncategorized manual transaction for userID
-// against acctID — the shape RunCategorizationPass's scope selects.
-func seedAIEligibleTxn(t *testing.T, g *gorm.DB, userID, acctID int64, merchant string, amt decimal.Decimal) *model.Transaction {
+func patternsForTest(t *testing.T, g *gorm.DB, uid int64, fake *fakeCategorizer) (*service.CategorizationRuleService, *service.UserSettingsService) {
 	t.Helper()
-	m := merchant
-	tx := &model.Transaction{
-		UserID: userID, AccountID: acctID,
-		MerchantName: &m, Amount: amt, Source: "manual",
+	box, err := crypto.NewSecretBox(make([]byte, 32))
+	if err != nil {
+		t.Fatal(err)
 	}
-	if err := g.Create(tx).Error; err != nil {
-		t.Fatalf("seed ai-eligible txn: %v", err)
+	settings := service.NewUserSettingsService(repository.NewUserSettingsRepository(g), box)
+	_, err = settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredProvider: new("openai"), APIToken: new("fixture"), PreferredModel: new("fixture-model"), AutoCategorize: new(true), ConfirmCategorization: true})
+	if err != nil {
+		t.Fatal(err)
 	}
-	t.Cleanup(func() { g.Unscoped().Delete(&model.Transaction{}, tx.ID) })
-	return tx
+	t.Cleanup(func() {
+		g.Where("user_id=?", uid).Delete(&model.AICategorizationVerdict{})
+		g.Where("user_id=?", uid).Delete(&model.UserSettings{})
+	})
+	svc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), repository.NewCategoryRepository(g)).WithBulkApply(repository.NewTransactionRepository(g), g).WithVerdictThreshold(.6).WithPatterns(settings, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 20)
+	return svc, settings
+}
+func merchant(name string) func(*model.Transaction) {
+	return func(t *model.Transaction) { t.MerchantName = &name; t.TransactionDate = time.Now().UTC() }
+}
+func sourceFor(t *testing.T, g *gorm.DB, row *model.Transaction, product, raw string) {
+	t.Helper()
+	id := fmt.Sprintf("item-pattern-%d", row.ID)
+	item := model.PlaidItem{UserID: row.UserID, PlaidItemID: id, AccessTokenEnc: []byte("fake"), Status: "active"}
+	if err := g.Create(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	s := plaidsource.Row{UserID: row.UserID, PlaidItemID: item.ID, TransactionID: &row.ID, Product: product, Event: "added", ProviderID: id, Outcome: "booked", FirstSeenAt: time.Now(), LastSeenAt: time.Now(), AccountID: &row.AccountID}
+	if product == "investment" {
+		s.Event = "investment"
+	}
+	if err := plaidsource.New(g).Save(t.Context(), s, raw, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Model(row).Update("source", "plaid").Error; err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		_ = repository.NewPIIRepository(g).DeleteAll(context.Background(), "plaid_source_row", s.ID)
+		g.Unscoped().Delete(&item)
+	})
 }
 
-func defaultPassConfig() service.CategorizationPassConfig {
-	return service.CategorizationPassConfig{ConfidenceThreshold: 0.6, BatchSize: 20}
-}
+const mediumBank = `{"personal_finance_category":{"primary":"FOOD_AND_DRINK","detailed":"FOOD_AND_DRINK_GROCERIES","confidence_level":"MEDIUM"}}`
+const weakBank = `{"personal_finance_category":{"primary":"FOOD_AND_DRINK","detailed":"FOOD_AND_DRINK_GROCERIES","confidence_level":"LOW"}}`
 
-// TestRunCategorizationPass_CacheHit_NoAICall: a pre-seeded confident cache
-// entry categorizes the row without ever calling the categorizer.
+func groceryAnswer(in []categorization.Candidate) []categorization.Verdict {
+	var vs []categorization.Verdict
+	for _, p := range in {
+		vs = append(vs, categorization.Verdict{Ref: p.Ref, Confidence: .91, CategorySlug: "groceries"})
+	}
+	return vs
+}
 func TestRunCategorizationPass_CacheHit_NoAICall(t *testing.T) {
-	g := openTestDB(t)
-	ctx := context.Background()
-	userID := seedTestUser(t, g)
-	acctID := seedAccount(t, g, userID)
-	txRepo, catRepo, verdictRepo := seedCategorizationRepos(g)
-	groceries := categorySlugID(t, g, "groceries")
-
-	txn := seedAIEligibleTxn(t, g, userID, acctID, "Whole Foods", decimal.NewFromInt(-42))
-
-	if err := verdictRepo.Upsert(ctx, &model.AICategorizationVerdict{
-		UserID: userID, MerchantKey: "WHOLE FOODS", CategoryID: groceries, Confidence: 0.9, Provider: "fake",
-	}); err != nil {
-		t.Fatalf("seed cache: %v", err)
-	}
-
-	fake := &fakeCategorizer{}
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	f := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, g, uid, f)
 	budget := 10
-	res, err := service.RunCategorizationPass(ctx, g, txRepo, catRepo, verdictRepo, fake, userID, defaultPassConfig(), &budget)
-	if err != nil {
-		t.Fatalf("RunCategorizationPass: %v", err)
-	}
-	if fake.calls != 0 {
-		t.Errorf("categorizer called %d times, want 0 (cache hit should be free)", fake.calls)
-	}
-	if res.CacheHits != 1 || res.Categorized != 1 {
-		t.Errorf("res = %+v, want CacheHits=1 Categorized=1", res)
-	}
-	if budget != 10 {
-		t.Errorf("budget = %d, want unchanged 10 (cache hits are free)", budget)
-	}
-
-	got, err := txRepo.GetByID(ctx, userID, txn.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if got.CategoryID == nil || *got.CategoryID != groceries {
-		t.Errorf("category_id = %v, want %d", got.CategoryID, groceries)
-	}
-	if got.CategorizationMethod == nil || *got.CategorizationMethod != "ai" {
-		t.Errorf("categorization_method = %v, want ai", got.CategorizationMethod)
+	for i := range 2 {
+		tx := mkTxn(t, g, uid, acct, merchant("Store"))
+		sourceFor(t, g, tx, "bank", mediumBank)
+		res, err := svc.Daily(t.Context(), uid, &budget)
+		if err != nil || res.Updated != 1 || res.Calls != 1-i || budget != 9 || f.calls != 1 {
+			t.Fatalf("pass %d: %+v %v", i, res, err)
+		}
+		got, err := repository.NewTransactionRepository(g).GetByID(t.Context(), uid, tx.ID)
+		if err != nil || got.CategoryID == nil || *got.CategoryID != categorySlugID(t, g, "groceries") || got.ReviewedAt == nil || *got.CategorizationMethod != "ai" {
+			t.Fatalf("decision %+v %v", got, err)
+		}
 	}
 }
-
-// TestRunCategorizationPass_CacheMiss_CallsAIAndPopulatesCache: a cache miss
-// queues into an AI batch; a confident verdict writes the row and populates
-// the cache for next time.
 func TestRunCategorizationPass_CacheMiss_CallsAIAndPopulatesCache(t *testing.T) {
-	g := openTestDB(t)
-	ctx := context.Background()
-	userID := seedTestUser(t, g)
-	acctID := seedAccount(t, g, userID)
-	txRepo, catRepo, verdictRepo := seedCategorizationRepos(g)
-
-	txn := seedAIEligibleTxn(t, g, userID, acctID, "Trader Joes", decimal.NewFromInt(-18))
-
-	fake := &fakeCategorizer{respond: func(candidates []categorization.Candidate) []categorization.Verdict {
-		out := make([]categorization.Verdict, len(candidates))
-		for i, c := range candidates {
-			out[i] = categorization.Verdict{Ref: c.Ref, CategorySlug: "groceries", Confidence: 0.85}
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	f := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		if len(in) != 2 || in[0].Count != 24 || in[1].Count != 1 || in[0].AmountSign == in[1].AmountSign {
+			t.Fatalf("patterns %+v", in)
 		}
-		return out
+		return groceryAnswer(in)
 	}}
-	budget := 10
-	res, err := service.RunCategorizationPass(ctx, g, txRepo, catRepo, verdictRepo, fake, userID, defaultPassConfig(), &budget)
-	if err != nil {
-		t.Fatalf("RunCategorizationPass: %v", err)
+	svc, _ := patternsForTest(t, g, uid, f)
+	for range 24 {
+		mkTxn(t, g, uid, acct, merchant("Market"))
 	}
-	if fake.calls != 1 {
-		t.Errorf("categorizer called %d times, want 1", fake.calls)
-	}
-	for _, option := range fake.options {
-		if option.Slug == model.ReconciliationCategorySlug {
-			t.Error("the built-in reconciliation category was offered for a normal transaction")
+	mkTxn(t, g, uid, acct, merchant("Market"), func(r *model.Transaction) { r.Amount = r.Amount.Abs() })
+	budget := 5
+	for range 2 {
+		res, err := svc.Daily(t.Context(), uid, &budget)
+		if err != nil || res.Updated != 0 || f.calls != 1 || budget != 4 {
+			t.Fatalf("model alone cannot commit %+v %v", res, err)
 		}
 	}
-	if res.AICalls != 1 || res.Categorized != 1 || res.CacheHits != 0 {
-		t.Errorf("res = %+v", res)
+	for _, o := range f.options {
+		if o.Slug == "transfer" || o.Slug == model.ReconciliationCategorySlug {
+			t.Fatal(o)
+		}
 	}
-	if budget != 9 {
-		t.Errorf("budget = %d, want 9 (one AI call consumed)", budget)
-	}
-
-	groceries := categorySlugID(t, g, "groceries")
-	got, err := txRepo.GetByID(ctx, userID, txn.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if got.CategoryID == nil || *got.CategoryID != groceries {
-		t.Errorf("category_id = %v, want %d", got.CategoryID, groceries)
-	}
-
-	cached, err := verdictRepo.Get(ctx, userID, "TRADER JOES")
-	if err != nil {
-		t.Fatalf("cache should be populated: %v", err)
-	}
-	if cached.CategoryID != groceries || cached.Confidence != 0.85 {
-		t.Errorf("cached verdict = %+v", cached)
+	cache, err := repository.PatternVerdicts(t.Context(), g, uid)
+	if err != nil || len(cache) != 2 {
+		t.Fatal(cache, err)
 	}
 }
-
-// TestRunCategorizationPass_LowConfidence_NotCommitted: a verdict below
-// threshold is cached (so it isn't re-queried) but never written to the row
-// — it stays exactly where "Needs review" already finds it.
 func TestRunCategorizationPass_LowConfidence_NotCommitted(t *testing.T) {
-	g := openTestDB(t)
-	ctx := context.Background()
-	userID := seedTestUser(t, g)
-	acctID := seedAccount(t, g, userID)
-	txRepo, catRepo, verdictRepo := seedCategorizationRepos(g)
-
-	txn := seedAIEligibleTxn(t, g, userID, acctID, "Mystery Merchant", decimal.NewFromInt(-5))
-
-	fake := &fakeCategorizer{respond: func(candidates []categorization.Candidate) []categorization.Verdict {
-		out := make([]categorization.Verdict, len(candidates))
-		for i, c := range candidates {
-			out[i] = categorization.Verdict{Ref: c.Ref, CategorySlug: "groceries", Confidence: 0.2}
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	f := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		vs := groceryAnswer(in)
+		vs[0].Confidence = .1
+		return vs[:1]
+	}}
+	svc, _ := patternsForTest(t, g, uid, f)
+	for _, name := range []string{"low", "abstain"} {
+		sourceFor(t, g, mkTxn(t, g, uid, acct, merchant(name)), "bank", weakBank)
+	}
+	budget := 3
+	for range 2 {
+		res, err := svc.Daily(t.Context(), uid, &budget)
+		if err != nil || res.Updated != 0 || f.calls != 1 {
+			t.Fatal(res, err)
 		}
-		return out
-	}}
-	budget := 10
-	res, err := service.RunCategorizationPass(ctx, g, txRepo, catRepo, verdictRepo, fake, userID, defaultPassConfig(), &budget)
-	if err != nil {
-		t.Fatalf("RunCategorizationPass: %v", err)
-	}
-	if res.LowConfidence != 1 || res.Categorized != 0 {
-		t.Errorf("res = %+v, want LowConfidence=1 Categorized=0", res)
-	}
-
-	got, err := txRepo.GetByID(ctx, userID, txn.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if got.CategoryID != nil {
-		t.Errorf("category_id = %v, want nil (low-confidence must not commit)", got.CategoryID)
-	}
-
-	// Cached anyway, so a second pass doesn't pay for another AI call.
-	fake2 := &fakeCategorizer{respond: func(candidates []categorization.Candidate) []categorization.Verdict {
-		t.Fatal("categorizer should not be called again — low-confidence verdict was cached")
-		return nil
-	}}
-	budget2 := 10
-	if _, err := service.RunCategorizationPass(ctx, g, txRepo, catRepo, verdictRepo, fake2, userID, defaultPassConfig(), &budget2); err != nil {
-		t.Fatalf("second pass: %v", err)
 	}
 }
-
-// TestRunCategorizationPass_BudgetExhausted: a zero starting budget queues
-// no AI calls and flags BudgetExhausted; the row is left untouched.
 func TestRunCategorizationPass_BudgetExhausted(t *testing.T) {
-	g := openTestDB(t)
-	ctx := context.Background()
-	userID := seedTestUser(t, g)
-	acctID := seedAccount(t, g, userID)
-	txRepo, catRepo, verdictRepo := seedCategorizationRepos(g)
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	f := &fakeCategorizer{}
+	svc, _ := patternsForTest(t, g, uid, f)
+	mkTxn(t, g, uid, acct, merchant("Store"))
+	res, err := svc.Daily(t.Context(), uid, new(0))
+	if err != nil || res.PendingPatterns != 1 || f.calls != 0 || res.Updated != 0 {
+		t.Fatal(res, err)
+	}
+}
+func TestRunCategorizationPass_SkipsManualAndRuleRows(t *testing.T) {
+	_, uid, acct, c, g := newRuleApplySvc(t)
+	mkTxn(t, g, uid, acct, merchant("Before"))
+	f := &fakeCategorizer{}
+	svc, _ := patternsForTest(t, g, uid, f)
+	mkTxn(t, g, uid, acct, merchant("Backfill"), func(r *model.Transaction) { r.TransactionDate = time.Now().AddDate(0, 0, -3) })
+	mkTxn(t, g, uid, acct, merchant("Manual"), withManualCategory(c))
+	mkTxn(t, g, uid, acct, merchant("Rule"), func(r *model.Transaction) { r.CategorizationMethod = new("rule"); r.CategoryID = &c })
+	mkTxn(t, g, uid, acct, withDescription("RAW TEXT"))
+	mkTxn(t, g, uid, acct, merchant("Transfer"), func(r *model.Transaction) { r.IsTransfer = true })
+	mkTxn(t, g, uid, acct, merchant("Card"), withPlaidDefaultCategory(categorySlugID(t, g, "transfer")))
+	sourceFor(t, g, mkTxn(t, g, uid, acct, merchant("Invest")), "investment", `{"type":"transfer"}`)
+	sourceFor(t, g, mkTxn(t, g, uid, acct, merchant("Bank")), "bank", `{"personal_finance_category":{"primary":"TRANSFER_OUT"}}`)
+	res, err := svc.Daily(t.Context(), uid, new(3))
+	if err != nil || res.Updated != 0 || f.calls != 0 {
+		t.Fatal(res, err)
+	}
+}
+func TestPatternHistory_KeepReviewedCategory(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	shopping := categorySlugID(t, db, "shopping")
+	row := mkTxn(t, db, uid, acct, merchant("Market"), withPlaidDefaultCategory(shopping), func(tx *model.Transaction) {
+		tx.ReviewedAt = new(time.Now().UTC().Truncate(time.Second))
+		tx.Tags = model.Tags{"personal"}
+	})
+	sourceFor(t, db, row, "bank", weakBank)
+	fake := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	preview, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || preview.PendingPatterns != 1 || len(preview.Groups) != 0 {
+		t.Fatal(preview, err)
+	}
+	analyze := service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey}
+	proposal, err := svc.Organize(ctx, uid, true, analyze)
+	if err != nil || len(proposal.Groups) != 1 || !proposal.Groups[0].Review || proposal.Groups[0].To != "Groceries" {
+		t.Fatal(proposal, err)
+	}
+	key := proposal.Groups[0].Key
+	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: shopping}})
+	if err != nil || result.Updated != 1 || result.Recategorized != 0 || result.MarkedReviewed != 0 || result.RunID == nil {
+		t.Fatalf("keep current category: %+v %v", result, err)
+	}
+	check := func(method string, want int) {
+		t.Helper()
+		got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, row.ID)
+		if err != nil || got.CategoryID == nil || *got.CategoryID != shopping || got.CategorizationMethod == nil || *got.CategorizationMethod != method ||
+			got.ReviewedAt == nil || !got.ReviewedAt.Equal(*row.ReviewedAt) || len(got.Tags) != 1 || got.Tags[0] != "personal" {
+			t.Fatalf("want %s with original review and tags: %+v %v", method, got, err)
+		}
+		again, err := svc.Organize(ctx, uid, true, analyze)
+		if err != nil || len(again.Groups) != want || fake.calls != 1 {
+			t.Fatalf("after %s: %+v calls=%d %v", method, again, fake.calls, err)
+		}
+	}
+	check("manual", 0)
+	undo, err := svc.UndoApply(ctx, uid, *result.RunID)
+	if err != nil || undo.RowsRestored == nil || *undo.RowsRestored != 1 {
+		t.Fatal(undo, err)
+	}
+	check("plaid_default", 1)
+}
 
-	txn := seedAIEligibleTxn(t, g, userID, acctID, "Budget Test Merchant", decimal.NewFromInt(-9))
-
-	fake := &fakeCategorizer{}
-	budget := 0
-	res, err := service.RunCategorizationPass(ctx, g, txRepo, catRepo, verdictRepo, fake, userID, defaultPassConfig(), &budget)
+func TestPatternHistory_PreviewApplySkipUndo(t *testing.T) {
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	ctx := t.Context()
+	food := categorySlugID(t, g, "food-and-dining")
+	budget := model.Budget{UserID: &uid, CategoryID: food, Period: "monthly", Amount: decimal.NewFromInt(200), IsActive: true}
+	if err := g.Create(&budget).Error; err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		mkTxn(t, g, uid, acct, merchant("Cafe"), withPlaidDefaultCategory(food), func(r *model.Transaction) {
+			r.ReviewedAt = new(time.Now())
+			r.Tags = model.Tags{"work"}
+			r.Amount = decimal.NewFromInt(-36)
+		})
+	}
+	mkTxn(t, g, uid, acct, merchant("Skip"))
+	f := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		if len(in) != 2 || in[0].Count != 3 || in[0].Current != "food-and-dining" {
+			t.Fatalf("%+v", in)
+		}
+		return []categorization.Verdict{{Ref: 0, CategorySlug: "food-and-dining", NewName: "Coffee", Parent: "food-and-dining", Confidence: .99, Reason: "Repeated cafe"}}
+	}}
+	svc, _ := patternsForTest(t, g, uid, f)
+	preview, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || f.calls != 0 || preview.PendingPatterns != 2 {
+		t.Fatal(preview, err)
+	}
+	analyzed, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
+	if err != nil || len(analyzed.Groups) != 2 || analyzed.RunID != nil || f.calls != 1 {
+		t.Fatal(analyzed, err)
+	}
+	p := analyzed.Groups[0]
+	if !p.Create || !p.Review || p.To != "Coffee" || p.BudgetFrom != "Food & Dining" || p.BudgetTo != p.BudgetFrom || p.Count != 3 || p.Amount.String() != "-108" {
+		t.Fatalf("%+v", p)
+	}
+	check := func(want int64) {
+		var n int64
+		if err := g.Model(&model.Category{}).Where("user_id=? AND name='Coffee' AND parent_id=?", uid, food).Count(&n).Error; err != nil || n != want {
+			t.Fatal("coffee", n, err)
+		}
+		var rows []model.Transaction
+		if err := g.Where("user_id=? AND merchant_name='Cafe'", uid).Find(&rows).Error; err != nil || len(rows) != 3 {
+			t.Fatal(err)
+		}
+		for _, r := range rows {
+			if r.CategoryID == nil || (*r.CategoryID == food) != (want == 0) || r.Amount.String() != "-36" || len(r.Tags) != 1 || r.Tags[0] != "work" {
+				t.Fatal(r)
+			}
+		}
+	}
+	check(0)
+	res, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Key}, Skip: []string{analyzed.Groups[1].Key}})
+	if err != nil || res.RunID == nil || res.Updated != 3 {
+		t.Fatal(res, err)
+	}
+	check(1)
+	again, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
+	if err != nil || len(again.Groups) != 0 || f.calls != 1 {
+		t.Fatal(again, err)
+	}
+	undo, err := svc.UndoApply(ctx, uid, *res.RunID)
+	if err != nil || *undo.RowsRestored != 3 {
+		t.Fatal(undo, err)
+	}
+	check(0)
+}
+func TestPatternConsentAndModelSwitch(t *testing.T) {
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	ctx := t.Context()
+	f := &fakeCategorizer{respond: groceryAnswer}
+	svc, settings := patternsForTest(t, g, uid, f)
+	mkTxn(t, g, uid, acct, merchant("Store"))
+	if err := g.Model(&model.UserSettings{}).Where("user_id=?", uid).Update("categorize_since", nil).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.Daily(ctx, uid, new(2)); err != nil || f.calls != 0 {
+		t.Fatal(err)
+	}
+	if _, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true}); err == nil || f.calls != 0 {
+		t.Fatal("legacy consent")
+	}
+	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{AutoCategorize: new(true)}); err == nil {
+		t.Fatal("legacy patch")
+	}
+	var lastKey string
+	for _, modelID := range []string{"a", "b"} {
+		if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{AutoCategorize: new(true), PreferredModel: &modelID, ConfirmCategorization: true}); err != nil {
+			t.Fatal(err)
+		}
+		preview, err := svc.Preview(ctx, uid, "organize")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if lastKey != "" {
+			if _, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: lastKey}); err != service.ErrPatternChanged {
+				t.Fatal("stale consent", err)
+			}
+		}
+		lastKey = preview.AnalysisKey
+		for i := range 2 {
+			r, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: lastKey})
+			if err != nil || r.Calls != 1-i {
+				t.Fatal(r, err)
+			}
+		}
+	}
+	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{PreferredProvider: new("claude")}); err != nil {
+		t.Fatal(err)
+	}
+	p, err := settings.Resolve(ctx, uid)
+	if err != nil || p.Token != "" || p.Endpoint != "" || p.Model != "" || p.Since != nil {
+		t.Fatal("provider settings leaked")
+	}
+}
+func TestPatternPlaid_HistoryConfidenceAndConflict(t *testing.T) {
+	_, uid, acct, _, g := newRuleApplySvc(t)
+	ctx := t.Context()
+	f := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, g, uid, f)
+	for _, v := range []struct{ merchant, primary, detailed, level string }{
+		{"Salary", "INCOME", "INCOME_SALARY", "VERY_HIGH"},
+		{"Missing", "FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", ""},
+		{"Mixed", "FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "LOW"},
+		{"Mixed", "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_ELECTRONICS", "LOW"},
+		{"Conflict", "GENERAL_SERVICES", "GENERAL_SERVICES_AUTOMOTIVE", "LOW"},
+	} {
+		r := mkTxn(t, g, uid, acct, merchant(v.merchant), func(r *model.Transaction) {
+			if v.merchant == "Salary" {
+				r.Amount = r.Amount.Abs()
+			}
+		})
+		sourceFor(t, g, r, "bank", fmt.Sprintf(`{"personal_finance_category":{"primary":%q,"detailed":%q,"confidence_level":%q}}`, v.primary, v.detailed, v.level))
+	}
+	sourceFor(t, g, mkTxn(t, g, uid, acct, merchant("Cash")), "investment", `{"type":"transfer"}`)
+	preview, err := svc.Preview(ctx, uid, "organize")
 	if err != nil {
-		t.Fatalf("RunCategorizationPass: %v", err)
+		t.Fatal(err)
 	}
-	if fake.calls != 0 {
-		t.Errorf("categorizer called %d times, want 0 (no budget)", fake.calls)
+	res, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
+	if err != nil || len(res.Groups) != 6 || res.Updated != 2 || res.Groups[0].To != "Income" || res.Groups[5].To != "Transfer" {
+		t.Fatalf("%+v %v", res, err)
 	}
-	if !res.BudgetExhausted {
-		t.Errorf("res.BudgetExhausted = false, want true")
+	for _, p := range res.Groups[1:5] {
+		if !p.Review {
+			t.Fatal(p)
+		}
 	}
-
-	got, err := txRepo.GetByID(ctx, userID, txn.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
-	}
-	if got.CategoryID != nil {
-		t.Errorf("category_id = %v, want nil (out of budget)", got.CategoryID)
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{"stale"}}); err != service.ErrPatternChanged {
+		t.Fatal(err)
 	}
 }
 
-// TestRunCategorizationPass_SkipsManualAndRuleRows: rows already at
-// categorization_method manual or rule are structurally outside the scope
-// — the pass must never touch them, enforcing "AI never overrules a human
-// or rule decision."
-func TestRunCategorizationPass_SkipsManualAndRuleRows(t *testing.T) {
-	g := openTestDB(t)
-	ctx := context.Background()
-	userID := seedTestUser(t, g)
-	acctID := seedAccount(t, g, userID)
-	txRepo, catRepo, verdictRepo := seedCategorizationRepos(g)
-	dining := categorySlugID(t, g, "food-and-dining")
-
-	manualMethod := "manual"
-	manualCat := dining
-	manual := &model.Transaction{
-		UserID: userID, AccountID: acctID, MerchantName: ptrStr("Manual Pick"),
-		Amount: decimal.NewFromInt(-10), Source: "manual",
-		CategoryID: &manualCat, CategorizationMethod: &manualMethod,
-	}
-	if err := g.Create(manual).Error; err != nil {
-		t.Fatalf("seed manual txn: %v", err)
-	}
-	t.Cleanup(func() { g.Unscoped().Delete(&model.Transaction{}, manual.ID) })
-
-	fake := &fakeCategorizer{respond: func(candidates []categorization.Candidate) []categorization.Verdict {
-		t.Fatal("categorizer should not be called — nothing eligible in scope")
-		return nil
-	}}
-	budget := 10
-	res, err := service.RunCategorizationPass(ctx, g, txRepo, catRepo, verdictRepo, fake, userID, defaultPassConfig(), &budget)
+func TestPatternHistory_SecurityMovementKeepsValuation(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	asset, err := repository.NewAssetRepository(db).EnsureBySymbolKind(ctx, "UNITPATTERN", model.AssetKindCrypto, "Synthetic unit")
 	if err != nil {
-		t.Fatalf("RunCategorizationPass: %v", err)
+		t.Fatal(err)
 	}
-	if res.Scanned != 0 {
-		t.Errorf("Scanned = %d, want 0 (manual row is structurally out of scope)", res.Scanned)
+	row := mkTxn(t, db, uid, acct, merchant("Units"), func(r *model.Transaction) { r.AssetID = asset.ID })
+	sourceFor(t, db, row, "investment", `{"type":"transfer","subtype":"transfer"}`)
+	fake := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 1 || p.PendingPatterns != 0 || p.Recategorized != 0 || p.MarkedReviewed != 1 || p.Groups[0].To != p.Groups[0].From {
+		t.Fatal(p, err)
 	}
+	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Groups[0].Key}})
+	if err != nil || result.Updated != 1 || result.Recategorized != 0 || fake.calls != 0 {
+		t.Fatal(result, err)
+	}
+	got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, row.ID)
+	if err != nil || got.ReviewedAt == nil || got.CategoryID != nil || got.AssetID != asset.ID || !got.Amount.Equal(row.Amount) {
+		t.Fatal(got, err)
+	}
+}
 
-	got, err := txRepo.GetByID(ctx, userID, manual.ID)
-	if err != nil {
-		t.Fatalf("reload: %v", err)
+func TestPatternSeparateUses(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	f := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, f)
+	example := mkTxn(t, db, uid, acct, merchant("Mixed"), withManualCategory(categorySlugID(t, db, "groceries")))
+	sourceFor(t, db, example, "bank", weakBank)
+	o := service.ImportOrganizer(t.Context(), db, uid)
+	row := model.Transaction{AccountID: acct, AssetID: example.AssetID, MerchantName: new("Mixed"), Amount: decimal.NewFromInt(-1), Source: "plaid", CategoryID: new(int64(7))}
+	o.FinishBankImport(&row, "GENERAL_MERCHANDISE", "GENERAL_MERCHANDISE_ELECTRONICS", "")
+	if *row.CategoryID != 7 || row.ReviewedAt != nil {
+		t.Fatal("inherited a different use")
 	}
-	if *got.CategorizationMethod != "manual" || *got.CategoryID != dining {
-		t.Errorf("manual row was mutated: category=%v method=%v", got.CategoryID, got.CategorizationMethod)
+	o.FinishBankImport(&row, "FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "")
+	if *row.CategoryID != *example.CategoryID || row.ReviewedAt == nil {
+		t.Fatal("lost matching history")
+	}
+	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Low")), "bank", weakBank)
+	res, err := svc.Daily(t.Context(), uid, new(1))
+	if err != nil || f.calls != 1 || res.Updated != 0 {
+		t.Fatal(res, err)
+	}
+}
+
+func TestPatternSkipBeforeAnalysis(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	f := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, f)
+	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Store")), "bank", mediumBank)
+	preview, err := svc.Preview(t.Context(), uid, "organize")
+	if err != nil || len(preview.Groups) != 1 {
+		t.Fatal(preview, err)
+	}
+	res, err := svc.Organize(t.Context(), uid, false, service.PatternRequest{Selected: []string{}, Skip: []string{preview.Groups[0].Key}})
+	if err != nil || res.Updated != 0 {
+		t.Fatal(res, err)
+	}
+	res, err = svc.Daily(t.Context(), uid, new(2))
+	if err != nil || res.PendingPatterns != 0 || f.calls != 0 || res.Updated != 0 {
+		t.Fatal(res, err)
+	}
+}
+
+func TestPatternConfiguredProvider(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	svc, settings := patternsForTest(t, db, uid, &fakeCategorizer{})
+	svc.WithPatterns(settings, ai.NewPatternCategorizer, 20)
+	for _, provider := range []string{"openai", "claude"} {
+		t.Run(provider, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				raw, _ := io.ReadAll(r.Body)
+				body := string(raw)
+				if strings.Contains(body, "Private") || strings.Contains(body, "Wire") || !strings.Contains(body, "Market") || !strings.Contains(body, provider+"-model") {
+					t.Error("wire content")
+				}
+				const answer = `{"verdicts":[{"ref":0,"category_slug":"groceries","confidence":0.95}]}`
+				if provider == "openai" {
+					if r.Header.Get("Authorization") != "Bearer openai-fixture" || r.Header.Get("x-api-key") != "" {
+						t.Error("OpenAI key routing")
+					}
+					fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, answer)
+				} else {
+					if r.Header.Get("x-api-key") != "claude-fixture" || r.Header.Get("Authorization") != "" {
+						t.Error("Claude key routing")
+					}
+					fmt.Fprintf(w, `{"content":[{"type":"text","text":%q}]}`, answer)
+				}
+			}))
+			defer server.Close()
+			_, err := settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredProvider: &provider, APIEndpoint: &server.URL, APIToken: new(provider + "-fixture"), PreferredModel: new(provider + "-model"), AutoCategorize: new(true), ConfirmCategorization: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Market"), withDescription("Private")), "bank", mediumBank)
+			sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Wire")), "bank", `{"personal_finance_category":{"primary":"TRANSFER_IN"}}`)
+			res, err := svc.Daily(t.Context(), uid, new(1))
+			if err != nil || res.Calls != 1 || res.Updated != 1 {
+				t.Fatal(res, err)
+			}
+		})
 	}
 }

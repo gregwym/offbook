@@ -137,6 +137,37 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
   })
 
+  it('analyzes history only on request and submits only the chosen proposal and skip', async () => {
+    const calls: unknown[] = []
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean, analyze?: boolean }
+      calls.push(body)
+      const group = { key: 'cafe', merchant: 'Cafe', count: 3, account_id: 1, source: 'plaid',
+        direction: 'debit', amount: '-108', symbol: 'USD', from: 'Dining', to: 'Coffee', create: true,
+        parent: 'Dining', review: true, budget_from: 'Dining', budget_to: 'Dining', sample: 'sample', reason: 'Recurring' }
+      return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: body.dry_run ? 0 : 3, dry_run: !!body.dry_run,
+        model: 'openai / demo', analysis_key: 'consent', pending_patterns: body.analyze ? 0 : 2, calls: body.analyze ? 1 : 0,
+        groups: body.analyze ? [group, { ...group, key: 'store', merchant: 'Store', create: false }] : [] } })
+    }))
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    const analyze = await screen.findByRole('button', { name: 'Analyze history with AI' })
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
+    fireEvent.click(analyze)
+    const cafe = await screen.findByRole('checkbox', { name: 'Cafe · 3 out' })
+    expect(cafe).not.toBeChecked()
+    expect(screen.getByText('Create Dining / Coffee')).toBeInTheDocument()
+    expect(screen.getAllByText(/Budget · Dining unchanged/)).toHaveLength(2)
+    fireEvent.click(cafe)
+    fireEvent.click(screen.getAllByRole('button', { name: 'Skip' })[1])
+    fireEvent.click(screen.getByRole('button', { name: 'Apply 1 · Skip 1' }))
+    await screen.findByText(/Updated 3 of 4/)
+    expect(calls.slice(1)).toEqual([
+      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'consent' },
+      { scope: 'organize', selected: ['cafe'], skip: ['store'], choices: {} },
+    ])
+  })
+
   it('reports tag changes without implying additions when a disabled rule only removes a tag', async () => {
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const { dry_run } = await request.json() as { dry_run?: boolean }

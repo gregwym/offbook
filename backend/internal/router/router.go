@@ -73,7 +73,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	categoryRepo := repository.NewCategoryRepository(gormDB)
 	ruleRepo := repository.NewCategorizationRuleRepository(gormDB)
 	transactionSvc := service.NewTransactionService(transactionRepo, accountRepo, categoryRepo).
-		WithRuleRepo(ruleRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).
+		WithRuleRepo(ruleRepo).
 		WithJobRepo(repository.NewIngestionJobRepository(gormDB)).
 		WithStatementPositions(gormDB, repository.NewAssetRepository(gormDB))
 	transactionHandler := handler.NewTransactionHandler(transactionSvc)
@@ -176,13 +176,14 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	// subject strings ("Plaid item sync error: <id>" vs "offbook job failed:
 	// <name>"), so independent throttle state is correct, not redundant.
 	notifier := notify.Build(cfg, log.Printf)
-	plaidSvc := newPlaidService(cfg, gormDB, plaidItemRepo, accountRepo, transactionRepo, plaidSyncErrRepo, assetRepo, positionRepo, piiSvc).WithRuleRepo(ruleRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithNotifier(notifier)
+	plaidSvc := newPlaidService(cfg, gormDB, plaidItemRepo, accountRepo, transactionRepo, plaidSyncErrRepo, assetRepo, positionRepo, piiSvc).WithRuleRepo(ruleRepo).WithNotifier(notifier)
 	plaidHandler := handler.NewPlaidHandler(plaidSvc, cfg.PlaidEnv)
 
 	// User settings: per-user AI provider config (Claude key, Ollama URL,
 	// preferred provider). The Claude key is encrypted with a SecretBox
 	// derived from SESSION_SECRET — no new operator secret.
 	userSettingsSvc := newUserSettingsService(cfg, gormDB)
+	ruleSvc.WithPatterns(userSettingsSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
 
 	// AI statement import (ADR-0019) reuses the same per-user provider/key the

@@ -17,7 +17,7 @@ import (
 func TestOrganize_ImportAndRepeat(t *testing.T) {
 	svc, uid, account, g := newImportSvc(t)
 	ctx := context.Background()
-	svc.WithRuleRepo(repository.NewCategorizationRuleRepository(g)).WithStatementPositions(g, repository.NewAssetRepository(g)).WithVerdictThreshold(.6)
+	svc.WithRuleRepo(repository.NewCategorizationRuleRepository(g)).WithStatementPositions(g, repository.NewAssetRepository(g))
 	groceries := categorySlugID(t, g, "groceries")
 	dining := categorySlugID(t, g, "food-and-dining")
 	for _, name := range []string{"Flower", "Tulip", "Market", "Market"} {
@@ -28,6 +28,7 @@ func TestOrganize_ImportAndRepeat(t *testing.T) {
 	if err := g.Create(&rule).Error; err != nil {
 		t.Fatal(err)
 	}
+	// Legacy merchant-only answers cannot distinguish a purchase from a refund.
 	for _, key := range []string{"MARKET", "COFFEE", "TULIP", "LOW"} {
 		confidence := .8
 		if key == "LOW" {
@@ -56,7 +57,7 @@ func TestOrganize_ImportAndRepeat(t *testing.T) {
 		category int64
 		tags     []string
 	}{
-		{"rule", groceries, []string{"home"}}, {"history", dining, []string{"family"}}, {"ai", groceries, nil}, {"", 0, nil}, {"", 0, nil},
+		{"rule", groceries, []string{"home"}}, {"history", dining, []string{"family"}}, {"", 0, nil}, {"", 0, nil}, {"", 0, nil},
 	} {
 		row := rows[i]
 		if want.category == 0 {
@@ -167,18 +168,23 @@ func TestOrganize_NoRuleAndOptOut(t *testing.T) {
 func TestOrganize_DailyVerdictCannotOverwriteEdits(t *testing.T) {
 	_, uid, acct, _, g := newRuleApplySvc(t)
 	ctx := context.Background()
-	txs, cats, verdicts := seedCategorizationRepos(g)
-	row := mkTxn(t, g, uid, acct, withDescription("Flower"))
+	txs := repository.NewTransactionRepository(g)
+	row := mkTxn(t, g, uid, acct, merchant("Flower"))
+	sourceFor(t, g, row, "bank", mediumBank)
 	food := categorySlugID(t, g, "groceries")
 	fake := &fakeCategorizer{respond: func(_ []categorization.Candidate) []categorization.Verdict {
 		if err := g.Model(row).Updates(map[string]any{"category_id": food, "categorization_method": "manual", "tags": model.Tags{"keep"}}).Error; err != nil {
 			t.Fatal(err)
 		}
-		return []categorization.Verdict{{Ref: 0, CategorySlug: "shopping", Confidence: .99}}
+		return []categorization.Verdict{{Ref: 0, CategorySlug: "groceries", Confidence: .99}}
 	}}
 	budget := 1
-	res, err := service.RunCategorizationPass(ctx, g, txs, cats, verdicts, fake, uid, defaultPassConfig(), &budget)
-	if err != nil || res.Categorized != 0 || budget != 0 {
+	svc, _ := patternsForTest(t, g, uid, fake)
+	if err := g.Model(row).Update("created_at", time.Now().UTC()).Error; err != nil {
+		t.Fatal(err)
+	}
+	res, err := svc.Daily(ctx, uid, &budget)
+	if err != nil || res.Updated != 0 || budget != 0 {
 		t.Fatalf("pass: %+v %v", res, err)
 	}
 	got, err := txs.GetByID(ctx, uid, row.ID)

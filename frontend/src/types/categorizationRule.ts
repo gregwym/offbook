@@ -64,7 +64,33 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
 }
 
 // Mirrors service.ApplyResult — three counts returned by POST /apply.
+export type PatternGroup = {
+  key: string
+  merchant: string
+  direction: string
+  source: string
+  account_id: number
+  sample: string
+  count: number
+  from: string
+  to: string
+  create?: boolean
+  parent?: string
+  reason: string
+  evidence?: string
+  review: boolean
+  amount: string
+  symbol: string
+  budget_from: string
+  budget_to: string
+}
 export type ApplyResult = {
+  model?: string
+  analysis_key?: string
+  pending_patterns?: number
+  calls?: number
+  groups?: PatternGroup[]
+  options?: { id: number, name: string, budget: string }[]
   scanned: number
   updated: number
   skipped_manual: number
@@ -92,6 +118,7 @@ export type RuleApplyRun = {
   undone_at?: string
   rows_restored?: number
   rows_kept?: number
+  retained_categories?: number
 }
 
 export type ApplyScope = 'organize' | 'all' | 'uncategorized' | 'plaid_default'

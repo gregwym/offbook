@@ -120,8 +120,6 @@ type SyncTransactionsResult struct {
 // at the handler layer. Holder names from /identity/get are routed through
 // piiSvc into pii_store — never written onto the accounts row directly.
 type Service struct {
-	verdictThreshold float64
-
 	client       Client
 	box          *crypto.SecretBox
 	itemRepo     repository.PlaidItemRepository
@@ -187,11 +185,6 @@ func NewService(
 		catMapper:    catMapper,
 		db:           db,
 	}
-}
-
-func (s *Service) WithVerdictThreshold(v float64) *Service {
-	s.verdictThreshold = v
-	return s
 }
 
 // WithRuleRepo wires the user-rule repository so SyncTransactions applies
@@ -1081,7 +1074,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 
 		var organizer service.Organizer
 		if len(added)+len(modified) > 0 {
-			organizer = service.ImportOrganizer(ctx, tx, userID, s.verdictThreshold)
+			organizer = service.ImportOrganizer(ctx, tx, userID)
 		}
 		// A correction can be the first successful delivery of a posted ID.
 		// Look for its local hold before counting any insertion as history.
@@ -1154,7 +1147,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				pt.source.outcome("pending_review", "possible_overlap")
 				return nil
 			}
-			organizer.FinishImport(&row)
+			organizer.FinishBankImport(&row, pt.PFCPrimary, pt.PFCDetailed, pt.PFCConfidence)
 			n, err := txRepo.CreateBatch(ctx, []model.Transaction{row})
 			if err != nil {
 				return err

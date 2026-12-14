@@ -495,7 +495,7 @@ func (s *TransactionService) createActivity(ctx context.Context, quote int64, t 
 }
 
 func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
-	organizer := ImportOrganizer(ctx, s.db, a.UserID, s.verdictThreshold)
+	organizer := ImportOrganizer(ctx, s.db, a.UserID)
 	touched := map[int64]bool{}
 	for i := range lines {
 		l := &lines[i]

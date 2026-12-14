@@ -65,9 +65,10 @@ export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
       : `Nothing to update in ${r.scanned} transactions`
     if (manual) body += `; ${manual}`
   } else {
-    const what =
-      changes ||
-      (r.dry_run ? 'they would only record a rule as their source' : 'they now record a rule as their source')
+    const sourceChange = scope === 'organize'
+      ? (r.dry_run ? 'only the category source would change' : 'category choices saved without changing the categories')
+      : (r.dry_run ? 'they would only record a rule as their source' : 'they now record a rule as their source')
+    const what = changes || sourceChange
     body = r.dry_run
       ? `Preview (${r.updated} of ${r.scanned} transactions): ${what}`
       : `Updated ${r.updated} of ${r.scanned} transactions: ${what}`

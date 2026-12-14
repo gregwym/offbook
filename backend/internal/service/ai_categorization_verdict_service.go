@@ -9,9 +9,8 @@ import (
 
 // AICategorizationVerdictService is intentionally thin — it exists only so
 // the handler never touches the repository directly (go-backend.md). The
-// cache is populated exclusively by RunCategorizationPass; this service is
-// read-only, the source for the frontend's "promote to rule" affordance
-// (ADR-0022 §6).
+// legacy merchant-only answers remain available for promotion to rules.
+// Pattern answers belong to Organize (ADR 0035).
 type AICategorizationVerdictService struct {
 	repo repository.AICategorizationVerdictRepository
 }

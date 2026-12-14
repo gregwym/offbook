@@ -20,7 +20,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/diskspace"
 	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/jobs"
@@ -153,8 +152,7 @@ func main() {
 	aiCategorizeSettingsSvc := service.NewUserSettingsService(aiCategorizeSettingsRepo, aiCategorizeBox)
 	aiCategorizeTxRepo := repository.NewTransactionRepository(gormDB)
 	aiCategorizeCatRepo := repository.NewCategoryRepository(gormDB)
-	aiCategorizeVerdictRepo := repository.NewAICategorizationVerdictRepository(gormDB)
-	categorizerResolver := &transactionCategorizerResolver{settings: aiCategorizeSettingsSvc, envKey: cfg.ClaudeAPIKey}
+	patterns := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(gormDB), aiCategorizeCatRepo).WithBulkApply(aiCategorizeTxRepo, gormDB).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithPatterns(aiCategorizeSettingsSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 
 	runner.Register(jobs.Job{
 		Name:         "ai-transaction-categorization",
@@ -169,26 +167,17 @@ func main() {
 				return "no opted-in users", nil
 			}
 			budget := cfg.AICategorizeDailyBudget
-			passCfg := service.CategorizationPassConfig{
-				ConfidenceThreshold: cfg.AICategorizeConfidenceThreshold,
-				BatchSize:           cfg.AICategorizeBatchSize,
-			}
 			var scanned, categorized, aiCalls, usersRun int
 			for _, uid := range userIDs {
-				categorizer, cErr := categorizerResolver.For(ctx, uid)
-				if cErr != nil {
-					log.Printf("[job] ai-transaction-categorization: resolve categorizer for user %d: %v", uid, cErr)
-					continue
-				}
-				res, pErr := service.RunCategorizationPass(ctx, gormDB, aiCategorizeTxRepo, aiCategorizeCatRepo, aiCategorizeVerdictRepo, categorizer, uid, passCfg, &budget)
+				res, pErr := patterns.Daily(ctx, uid, &budget)
+				aiCalls += res.Calls
 				if pErr != nil {
 					log.Printf("[job] ai-transaction-categorization: user %d: %v", uid, pErr)
 					continue
 				}
 				usersRun++
 				scanned += res.Scanned
-				categorized += res.Categorized
-				aiCalls += res.AICalls
+				categorized += res.Updated
 				if budget <= 0 {
 					break // instance-wide daily budget exhausted (ADR-0022 §7)
 				}
@@ -237,7 +226,7 @@ func main() {
 			repository.NewPlaidSyncErrorRepository(gormDB),
 			plaidAssetRepo, plaidPositionRepo, plaidPiiSvc, plaidMapper, gormDB,
 		).WithRuleRepo(repository.NewCategorizationRuleRepository(gormDB)).
-			WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithNotifier(notify.Build(cfg, log.Printf))
+			WithNotifier(notify.Build(cfg, log.Printf))
 
 		plaidScheduler := plaidsvc.NewSyncScheduler(plaidSyncSvc, plaidItemRepo, plaidAccountRepo)
 		job := plaidSyncJob(plaidScheduler)
@@ -303,43 +292,6 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Printf("server shutdown: %v", err)
-	}
-}
-
-// transactionCategorizerResolver maps a userID to the categorizer backed by
-// their configured AI provider (#366, ADR-0022 §2), mirroring router.go's
-// extractorResolver. Claude is implemented; Ollama/OpenAI-compatible
-// categorization is a fast-follow, so those users get (nil, nil) — the pass
-// still applies cache hits, it just never queues a new AI call for them.
-// Returns (nil, nil) whenever no usable key is configured (user or env).
-type transactionCategorizerResolver struct {
-	settings *service.UserSettingsService
-	envKey   string // CLAUDE_API_KEY fallback for single-tenant deploys
-}
-
-func (r *transactionCategorizerResolver) For(ctx context.Context, userID int64) (categorization.Categorizer, error) {
-	resolved, err := r.settings.Resolve(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	switch resolved.Provider {
-	case "ollama", "openai":
-		return nil, nil
-	case "claude":
-		fallthrough
-	default:
-		key := resolved.Token
-		if key == "" {
-			key = r.envKey
-		}
-		if key == "" {
-			return nil, nil
-		}
-		cat, err := ai.NewClaudeCategorizer(ai.ClaudeConfig{APIKey: key, Endpoint: resolved.Endpoint})
-		if err != nil {
-			return nil, nil
-		}
-		return cat, nil
 	}
 }
 

@@ -12,15 +12,15 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-// Merchant choices never cross accounts, currencies or money directions.
+// Merchant choices never cross accounts, currencies, purposes or money directions.
 type merchantKey struct {
 	account, asset int64
 	debit          bool
-	name           string
+	name, purpose  string
 }
 
-func choiceKey(t *model.Transaction) merchantKey {
-	return merchantKey{t.AccountID, t.AssetID, t.Amount.IsNegative(), categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean)}
+func choiceKey(t *model.Transaction, detail string) merchantKey {
+	return merchantKey{t.AccountID, t.AssetID, t.Amount.IsNegative(), categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean), detail}
 }
 
 type merchantChoice struct {
@@ -32,18 +32,27 @@ type merchantChoice struct {
 // Organizer is a read-only snapshot for one user's import or explicit run.
 type Organizer struct {
 	choices map[merchantKey]merchantChoice
-	cache   map[string]int64
 }
 
-func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, threshold float64) (Organizer, error) {
-	o := Organizer{choices: map[merchantKey]merchantChoice{}, cache: map[string]int64{}}
+func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64) (Organizer, error) {
+	o := Organizer{choices: map[merchantKey]merchantChoice{}}
 	rows, err := repository.ManualChoices(ctx, db, uid)
+	if err != nil {
+		return Organizer{}, err
+	}
+	var ids []int64
+	for _, t := range rows {
+		if t.Source == "plaid" {
+			ids = append(ids, t.ID)
+		}
+	}
+	bank, err := repository.BankCategories(ctx, db, uid, ids)
 	if err != nil {
 		return Organizer{}, err
 	}
 	for i := range rows {
 		t := &rows[i]
-		key := choiceKey(t)
+		key := choiceKey(t, bank[t.ID].Detailed)
 		if key.name == "" {
 			continue
 		}
@@ -63,27 +72,18 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, threshold float6
 		c.count++
 		o.choices[key] = c
 	}
-	if threshold > 0 {
-		entries, err := repository.EnabledVerdicts(ctx, db, uid, threshold)
-		if err != nil {
-			return Organizer{}, err
-		}
-		for _, v := range entries {
-			o.cache[v.MerchantKey] = v.CategoryID
-		}
-	}
 	return o, nil
 }
 
 // A failed optional lookup must not abort the enclosing import transaction.
-func ImportOrganizer(ctx context.Context, db *gorm.DB, uid int64, threshold float64) Organizer {
+func ImportOrganizer(ctx context.Context, db *gorm.DB, uid int64) Organizer {
 	if db == nil {
 		return Organizer{}
 	}
 	var o Organizer
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		o, err = loadOrganizer(ctx, tx, uid, threshold)
+		o, err = loadOrganizer(ctx, tx, uid)
 		return err
 	})
 	if err != nil {
@@ -95,11 +95,28 @@ func ImportOrganizer(ctx context.Context, db *gorm.DB, uid int64, threshold floa
 // FinishImport only runs on new cash flows after the winning rule and bank mapping.
 func (o Organizer) FinishImport(t *model.Transaction) {
 	ruled := t.CategorizationMethod != nil && *t.CategorizationMethod == categorization.MethodRule
-	o.finish(t, ruled, true)
+	o.finish(t, ruled, false, "")
 }
 
-func (o Organizer) finish(t *model.Transaction, ruled, fresh bool) {
-	key := choiceKey(t)
+func trusted(level string) bool { return level == "HIGH" || level == "VERY_HIGH" }
+
+func bankTransfer(primary, detail string) bool {
+	return strings.HasPrefix(primary, "TRANSFER_") || strings.HasPrefix(detail, "TRANSFER_") || detail == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || detail == "LOAN_PAYMENTS_OTHER_PAYMENT"
+}
+
+func (o Organizer) FinishBankImport(t *model.Transaction, primary, detail, confidence string) {
+	ruled := t.CategorizationMethod != nil && *t.CategorizationMethod == categorization.MethodRule
+	if !ruled && bankTransfer(primary, detail) {
+		if t.CategoryID != nil && trusted(confidence) {
+			categorization.Decision{MarkReviewed: true}.SetActions(t)
+		}
+		return
+	}
+	o.finish(t, ruled, trusted(confidence), detail)
+}
+
+func (o Organizer) finish(t *model.Transaction, ruled, fresh bool, detail string) {
+	key := choiceKey(t, detail)
 	c := o.choices[key]
 	d := categorization.Decision{MarkReviewed: ruled}
 	switch {
@@ -115,18 +132,10 @@ func (o Organizer) finish(t *model.Transaction, ruled, fresh bool) {
 		if c.count > 1 {
 			d.AddTags = c.tags
 		}
-	case o.cache[key.name] != 0:
-		applyVerdict(t, o.cache[key.name])
-		d.MarkReviewed = true
 	case fresh && t.CategoryID != nil:
 		d.MarkReviewed = true
 	}
 	d.SetActions(t)
-}
-
-func (s *TransactionService) WithVerdictThreshold(v float64) *TransactionService {
-	s.verdictThreshold = v
-	return s
 }
 
 func (s *CategorizationRuleService) WithVerdictThreshold(v float64) *CategorizationRuleService {
@@ -145,46 +154,24 @@ func personalTags(row *model.Transaction) model.Tags {
 
 // Existing rows may have a wrong automatic category. Only a fresh decision
 // can resolve them. A stored bank default alone is not new evidence.
-func (o Organizer) existing(ctx context.Context, tx *gorm.DB, rules []categorization.CompiledRule, row *model.Transaction, result *ApplyResult) (*model.RuleApplyChange, error) {
+func (o Organizer) local(rules []categorization.CompiledRule, row *model.Transaction, detail string) (model.Transaction, bool) {
 	next := *row
 	d, _ := categorization.Match(rules, row)
 	d.Hide, d.RenameMerchant = false, nil
 	// Start from the owner's labels, then reapply today's automatic ones.
 	next.Tags = personalTags(row)
 	next.AutoTags = model.Tags{}
-	manual := row.CategorizationMethod != nil && *row.CategorizationMethod == "manual"
+	manual := manualCategory(row)
 	if manual {
 		d.CategoryID, d.MarkReviewed = nil, false
 	}
 	d.SetActions(&next)
 	if !manual {
-		o.finish(&next, d.SetsCategory(), false)
+		o.finish(&next, d.SetsCategory(), false, detail)
 	}
-	category := next.CategoryID != nil && (row.CategoryID == nil || *row.CategoryID != *next.CategoryID)
-	tagged := !slices.Equal(next.Tags, row.Tags)
-	reviewed := next.ReviewedAt != nil && row.ReviewedAt == nil
-	if !category && !reviewed && !tagged && (d.CategoryID == nil || d.SameAs(row)) {
-		return nil, nil
-	}
-	var change *model.RuleApplyChange
-	if !result.DryRun {
-		before := model.ChangeFromTransaction(row)
-		ok, err := repository.SaveOrganization(ctx, tx, &next, row.ReviewedAt)
-		if err != nil || !ok {
-			return nil, err
-		}
-		before.AppliedUpdatedAt = next.UpdatedAt
-		change = &before
-	}
-	result.Updated++
-	if category {
-		result.Recategorized++
-	}
-	if tagged {
-		result.Tagged++
-	}
-	if reviewed {
-		result.MarkedReviewed++
-	}
-	return change, nil
+	return next, d.SetsCategory() && !d.SameAs(row)
+}
+
+func manualCategory(row *model.Transaction) bool {
+	return row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" || row.CategoryID != nil && row.CategorizationMethod == nil
 }

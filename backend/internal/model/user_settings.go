@@ -25,9 +25,10 @@ type UserSettings struct {
 	// batch pass sends uncategorized merchant strings to the user's configured
 	// AI provider without a per-import click, so it must be explicitly
 	// enabled. Default false, same shape as AutoPriceRefresh.
-	AutoCategorize bool      `gorm:"column:auto_categorize;not null;default:false" json:"auto_categorize"`
-	CreatedAt      time.Time `json:"created_at"`
-	UpdatedAt      time.Time `json:"updated_at"`
+	CategorizeSince *time.Time `json:"-"`
+	AutoCategorize  bool       `gorm:"column:auto_categorize;not null;default:false" json:"auto_categorize"`
+	CreatedAt       time.Time  `json:"created_at"`
+	UpdatedAt       time.Time  `json:"updated_at"`
 }
 
 func (UserSettings) TableName() string { return "user_settings" }

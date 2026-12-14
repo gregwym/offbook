@@ -581,7 +581,9 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           </p>
         </div>
         {scope?.assetId === undefined && <div className="flex flex-wrap items-center gap-2">
-          {!scope && <OrganizeTransactions onChange={() => {
+          {!scope && <OrganizeTransactions accountName={id => accountByID.get(id)?.name} onChange={() => {
+            useCategoriesStore.setState({ loaded: false })
+            void fetchCategories()
             setSelected(new Set())
             setBulkToast(null)
             setReviewToast(null)
