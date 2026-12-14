@@ -40,24 +40,29 @@ type PatternRequest struct {
 }
 
 type PatternGroup struct {
-	Key        string          `json:"key"`
-	Merchant   string          `json:"merchant"`
-	Direction  string          `json:"direction"`
-	Source     string          `json:"source"`
-	AccountID  int64           `json:"account_id"`
-	Sample     string          `json:"sample"`
-	Count      int             `json:"count"`
-	From       string          `json:"from"`
-	To         string          `json:"to"`
-	Parent     string          `json:"parent,omitempty"`
-	Create     bool            `json:"create,omitempty"`
-	Reason     string          `json:"reason"`
-	Evidence   string          `json:"evidence,omitempty"`
-	Review     bool            `json:"review"`
-	Amount     decimal.Decimal `json:"amount"`
-	Symbol     string          `json:"symbol"`
-	BudgetFrom string          `json:"budget_from"`
-	BudgetTo   string          `json:"budget_to"`
+	Key             string          `json:"key"`
+	Merchant        string          `json:"merchant"`
+	Direction       string          `json:"direction"`
+	Source          string          `json:"source"`
+	AccountID       int64           `json:"account_id"`
+	Sample          string          `json:"sample"`
+	Count           int             `json:"count"`
+	From            string          `json:"from"`
+	To              string          `json:"to"`
+	Parent          string          `json:"parent,omitempty"`
+	Create          bool            `json:"create,omitempty"`
+	Reason          string          `json:"reason"`
+	Evidence        string          `json:"evidence,omitempty"`
+	Review          bool            `json:"review"`
+	NoSuggestion    bool            `json:"no_suggestion,omitempty"`
+	FromID          int64           `json:"from_id"`
+	ChangesCategory bool            `json:"changes_category"`
+	ChangesTags     bool            `json:"changes_tags"`
+	MarksReviewed   bool            `json:"marks_reviewed"`
+	Amount          decimal.Decimal `json:"amount"`
+	Symbol          string          `json:"symbol"`
+	BudgetFrom      string          `json:"budget_from"`
+	BudgetTo        string          `json:"budget_to"`
 }
 type patternRow struct {
 	before, after model.Transaction
@@ -65,13 +70,13 @@ type patternRow struct {
 }
 type pattern struct {
 	PatternGroup
-	rows                   []patternRow
-	candidate              categorization.Candidate
-	cacheKey, skipKey      string
-	bank                   repository.BankCategory
-	mapped                 int64
-	fixed, mixed, eligible bool
-	parentID               *int64
+	rows                                       []patternRow
+	candidate                                  categorization.Candidate
+	cacheKey, skipKey                          string
+	bank                                       repository.BankCategory
+	mapped                                     int64
+	fixed, mixed, eligible, conflictingChoices bool
+	parentID                                   *int64
 }
 type patternBook struct {
 	groups  []*pattern
@@ -275,7 +280,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 						Symbol: symbols[t.AssetID], From: b.cats[cat].Name,
 						Evidence: strings.TrimSpace(src.Detailed + " " + src.Confidence + " " + src.Kind + " " + src.Subtype),
 					},
-					mapped: m, bank: src, fixed: fixed, mixed: choice.count > 0 && choice.category == 0,
+					mapped: m, bank: src, fixed: fixed, conflictingChoices: choice.count > 0 && choice.category == 0,
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {
@@ -301,7 +306,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	}
 	for _, g := range b.groups {
 		g.candidate.Count = g.Count
-		g.mixed = b.cats[g.mapped].Slug != "transfer" && (g.mixed || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
+		g.mixed = b.cats[g.mapped].Slug != "transfer" && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
 		if b.config != nil {
 			g.cacheKey = digest(g.cacheKey, settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint))
 		}
@@ -455,16 +460,32 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 		if id == 0 && g.mapped != 0 {
 			id = g.mapped
 		}
-		if id != 0 && !g.Create {
+		if id != 0 && !g.Create && (!g.Review || id != from) {
 			for i := range g.rows {
 				setCategory(&g.rows[i].after, id, "ai")
 			}
 		}
 	}
-	if !g.Create && id == 0 && !slices.Equal(first.before.Tags, first.after.Tags) {
+	g.FromID = from
+	g.ChangesCategory = g.Create || id != from
+	g.ChangesTags = !slices.Equal(first.before.Tags, first.after.Tags)
+	if !g.Create && id == 0 && g.ChangesTags && !g.conflictingChoices {
 		g.Review = false
 		g.Reason = "Update automatic tags only"
 	}
+	// Review gates writes. Only surface a decision when there is a change
+	// or competing evidence, not just another use of the same merchant.
+	if g.Review && !g.ChangesCategory {
+		switch {
+		case g.conflictingChoices:
+			g.Reason = "Your previous categories for this purchase type differ"
+		case g.mapped != 0 && g.mapped != from:
+			g.Reason = "The bank suggests " + b.cats[g.mapped].Name + " instead of " + g.From
+		default:
+			g.NoSuggestion = true
+		}
+	}
+	g.MarksReviewed = first.before.ReviewedAt == nil && (g.Review || first.after.ReviewedAt != nil)
 	if !g.Create {
 		g.To = b.cats[id].Name
 		g.BudgetTo = b.budget(id)
@@ -485,7 +506,7 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 		}
 	}
 	g.rows = included
-	g.Key = digest(g.skipKey, g.To, g.Parent, g.Review, g.BudgetFrom, g.BudgetTo)
+	g.Key = digest(g.skipKey, id, g.To, g.Parent, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo)
 	_, dismissed := b.cache[g.skipKey]
 	return g.Count > 0 && !dismissed
 }
@@ -577,6 +598,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		if selected[g.Key] {
 			delete(selected, g.Key)
+			if g.NoSuggestion && req.Choices[g.Key] == 0 {
+				return res, ErrPatternChanged
+			}
 			if id := req.Choices[g.Key]; id != 0 {
 				if !g.Review || b.cats[id].ID == 0 || b.cats[id].Slug == "transfer" {
 					return res, ErrPatternChanged

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -504,5 +505,85 @@ func TestPatternConfiguredProvider(t *testing.T) {
 				t.Fatal(res, err)
 			}
 		})
+	}
+}
+
+func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	groceries := categorySlugID(t, db, "groceries")
+	row := mkTxn(t, db, uid, acct, merchant("Market"), withPlaidDefaultCategory(groceries))
+	sourceFor(t, db, row, "bank", strings.Replace(mediumBank, "MEDIUM", "HIGH", 1))
+	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Market")), "bank",
+		`{"personal_finance_category":{"primary":"GENERAL_MERCHANDISE","detailed":"GENERAL_MERCHANDISE_ELECTRONICS","confidence_level":"HIGH"}}`)
+	blank := mkTxn(t, db, uid, acct, merchant("Unknown"))
+	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Ready")), "bank", strings.Replace(mediumBank, "MEDIUM", "HIGH", 1))
+	fake := &fakeCategorizer{}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 4 || p.Updated != 1 || p.PendingPatterns != 1 || fake.calls != 0 {
+		t.Fatal(p, err)
+	}
+	check := func(groups []service.PatternGroup) {
+		t.Helper()
+		keep, proposal, blank, ready := groups[0], groups[1], groups[2], groups[3]
+		if !keep.Review || !keep.NoSuggestion || keep.FromID != groceries || keep.ChangesCategory ||
+			!blank.Review || !blank.NoSuggestion || blank.FromID != 0 || blank.ChangesCategory ||
+			!proposal.Review || proposal.NoSuggestion || !proposal.ChangesCategory ||
+			ready.Review || !ready.MarksReviewed || !ready.ChangesCategory || ready.ChangesTags {
+			t.Fatalf("unexpected preview: %+v", groups)
+		}
+	}
+	check(p.Groups)
+	keep := p.Groups[0].Key
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{keep}}); err != service.ErrPatternChanged {
+		t.Fatalf("no manual pick supplied for unchanged mixed use: %v", err)
+	}
+	analysis := service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey}
+	for range 2 {
+		next, err := svc.Organize(ctx, uid, true, analysis)
+		if err != nil || len(next.Groups) != 4 || next.Updated != 1 || next.PendingPatterns != 0 || fake.calls != 1 {
+			t.Fatal(next, err)
+		}
+		check(next.Groups)
+	}
+	applied, err := svc.Organize(ctx, uid, false, service.PatternRequest{})
+	if err != nil || applied.Updated != 1 || applied.MarkedReviewed != 1 || applied.Recategorized != 1 {
+		t.Fatal(applied, err)
+	}
+	for _, original := range []*model.Transaction{row, blank} {
+		got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, original.ID)
+		if err != nil || got.ReviewedAt != nil || !reflect.DeepEqual(got.CategoryID, original.CategoryID) || !reflect.DeepEqual(got.CategorizationMethod, original.CategorizationMethod) {
+			t.Fatalf("changed deferred row: %+v %v", got, err)
+		}
+	}
+	p, err = svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 3 || p.Updated != 0 || p.Groups[0].Key != keep {
+		t.Fatal(p, err)
+	}
+	key := p.Groups[2].Key
+	picked, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: groceries}})
+	if err != nil || picked.Updated != 1 || picked.RunID == nil {
+		t.Fatal(picked, err)
+	}
+	undo, err := svc.UndoApply(ctx, uid, *picked.RunID)
+	if err != nil || undo.RowsRestored == nil || *undo.RowsRestored != 1 {
+		t.Fatal(undo, err)
+	}
+	got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, blank.ID)
+	if err != nil || got.CategoryID != nil || got.ReviewedAt != nil || got.CategorizationMethod != nil {
+		t.Fatal(got, err)
+	}
+}
+
+func TestPatternHistory_ConflictingChoicesStillVisible(t *testing.T) {
+	svc, uid, acct, _, db := newRuleApplySvc(t)
+	for _, slug := range []string{"shopping", "groceries"} {
+		mkTxn(t, db, uid, acct, merchant("Market"), withManualCategory(categorySlugID(t, db, slug)))
+	}
+	mkTxn(t, db, uid, acct, merchant("Market"))
+	p, err := svc.Preview(t.Context(), uid, "organize")
+	if err != nil || len(p.Groups) != 1 || !p.Groups[0].Review || p.Groups[0].NoSuggestion || p.Updated != 0 {
+		t.Fatal(p, err)
 	}
 }
