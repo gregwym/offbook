@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -29,7 +30,28 @@ func (s *CategorizationRuleService) WithPatterns(settings *UserSettingsService, 
 }
 
 var ErrPatternChanged = errors.New("patterns changed; preview again")
-var ErrPatternProvider = errors.New("analysis failed; check the selected model and token")
+var ErrAnalysisBusy = errors.New("analysis already running")
+var ErrAnalysisSave = errors.New("could not save analysis")
+
+// Only these fixed classifications cross the provider boundary.
+type AnalysisFailure string
+
+func (e AnalysisFailure) Error() string { return string(e) }
+
+const (
+	AnalysisDenied      AnalysisFailure = "ANALYSIS_DENIED"
+	AnalysisRejected    AnalysisFailure = "ANALYSIS_REJECTED"
+	AnalysisLimited     AnalysisFailure = "ANALYSIS_LIMITED"
+	AnalysisQuota       AnalysisFailure = "ANALYSIS_QUOTA"
+	AnalysisTimeout     AnalysisFailure = "ANALYSIS_TIMEOUT"
+	AnalysisTruncated   AnalysisFailure = "ANALYSIS_TRUNCATED"
+	AnalysisInvalid     AnalysisFailure = "ANALYSIS_INVALID"
+	AnalysisUnavailable AnalysisFailure = "ANALYSIS_UNAVAILABLE"
+)
+
+// The scheduler and the HTTP router have separate service instances.
+// Claim the user before reading the cache so overlapping calls cannot both miss.
+var activeAnalyses sync.Map
 
 type PatternRequest struct {
 	AnalysisKey string           `json:"analysis_key"`
@@ -372,7 +394,11 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		res.Calls++
 		verdicts, err := cat.Categorize(ctx, candidates, b.options)
 		if err != nil {
-			return ErrPatternProvider
+			var failure AnalysisFailure
+			if errors.As(err, &failure) {
+				return failure
+			}
+			return AnalysisUnavailable
 		}
 		approved := map[int]categorization.Verdict{}
 		for _, v := range verdicts {
@@ -380,7 +406,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 				continue
 			}
 			if _, dup := approved[v.Ref]; dup {
-				v = categorization.Verdict{}
+				return AnalysisInvalid
 			}
 			approved[v.Ref] = v
 		}
@@ -392,10 +418,11 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			}
 			saved := model.AICategorizationVerdict{UserID: uid, MerchantKey: g.cacheKey, Pattern: new(string(data)), CategoryID: b.slugs[v.CategorySlug], Confidence: v.Confidence, Provider: cat.Name()}
 			if err := repo.Upsert(ctx, &saved); err != nil {
-				return err
+				return ErrAnalysisSave
 			}
 			b.cache[g.cacheKey] = saved
 			res.PendingPatterns--
+			res.SavedPatterns++
 		}
 	}
 	return nil
@@ -549,6 +576,12 @@ func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, pre
 }
 
 func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, preview bool, req PatternRequest, budget *int) (ApplyResult, error) {
+	if req.Analyze {
+		if _, busy := activeAnalyses.LoadOrStore(uid, struct{}{}); busy {
+			return ApplyResult{}, ErrAnalysisBusy
+		}
+		defer activeAnalyses.Delete(uid)
+	}
 	daily := budget != nil
 	res := ApplyResult{DryRun: preview}
 	b, err := s.patterns(ctx, uid, daily, &res)

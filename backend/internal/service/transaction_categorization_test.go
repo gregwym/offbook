@@ -485,12 +485,12 @@ func TestPatternConfiguredProvider(t *testing.T) {
 					if r.Header.Get("Authorization") != "Bearer openai-fixture" || r.Header.Get("x-api-key") != "" {
 						t.Error("OpenAI key routing")
 					}
-					fmt.Fprintf(w, `{"choices":[{"message":{"content":%q}}]}`, answer)
+					fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, answer)
 				} else {
 					if r.Header.Get("x-api-key") != "claude-fixture" || r.Header.Get("Authorization") != "" {
 						t.Error("Claude key routing")
 					}
-					fmt.Fprintf(w, `{"content":[{"type":"text","text":%q}]}`, answer)
+					fmt.Fprintf(w, `{"stop_reason":"end_turn","content":[{"type":"text","text":%q}]}`, answer)
 				}
 			}))
 			defer server.Close()
