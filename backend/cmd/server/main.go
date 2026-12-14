@@ -198,7 +198,7 @@ func main() {
 		},
 	})
 
-	// plaid-transaction-sync (#363, docs/ADR/0021): daily jittered polling
+	// plaid-transaction-sync (#363, docs/ADR/0021): hourly polling
 	// pass over every active plaid_item, since a Tailscale-private host
 	// can't receive Plaid webhooks (ADR-0016). Builds its own plaid.Service
 	// instance — the same construction router.go's newPlaidService and
@@ -240,21 +240,9 @@ func main() {
 			WithNotifier(notify.Build(cfg, log.Printf))
 
 		plaidScheduler := plaidsvc.NewSyncScheduler(plaidSyncSvc, plaidItemRepo, plaidAccountRepo)
-		runner.Register(jobs.Job{
-			Name:         "plaid-transaction-sync",
-			Interval:     24 * time.Hour,
-			InitialDelay: 3 * time.Minute,
-			Run: func(ctx context.Context) (outcome string, err error) {
-				defer func() {
-					if recover() != nil {
-						err = errors.New("plaid sync scheduler: panic")
-					}
-				}()
-				res := plaidScheduler.RunOnce(ctx)
-				return fmt.Sprintf("synced %d, skipped %d, failed %d (accounts failed %d, holdings failed %d)",
-					res.Synced, res.Skipped, res.Failed, res.AccountsFailed, res.HoldingsFailed), nil
-			},
-		})
+		job := plaidSyncJob(plaidScheduler)
+		runner.Register(job)
+		log.Printf("[job] %s: registered interval=%s initial_delay=%s", job.Name, job.Interval, job.InitialDelay)
 	}
 
 	// description-clean-backfill (#588): rows imported before the insert hook
@@ -352,5 +340,24 @@ func (r *transactionCategorizerResolver) For(ctx context.Context, userID int64) 
 			return nil, nil
 		}
 		return cat, nil
+	}
+}
+
+func plaidSyncJob(plaidScheduler *plaidsvc.SyncScheduler) jobs.Job {
+	return jobs.Job{
+		Name:         "plaid-transaction-sync",
+		Interval:     time.Hour,
+		FixedRate:    true,
+		InitialDelay: 3 * time.Minute,
+		Run: func(ctx context.Context) (outcome string, err error) {
+			defer func() {
+				if recover() != nil {
+					err = errors.New("plaid sync scheduler: panic")
+				}
+			}()
+			res := plaidScheduler.RunOnce(ctx)
+			return fmt.Sprintf("synced %d, skipped %d, failed %d (accounts failed %d, holdings failed %d)",
+				res.Synced, res.Skipped, res.Failed, res.AccountsFailed, res.HoldingsFailed), nil
+		},
 	}
 }

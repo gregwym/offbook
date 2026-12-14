@@ -3,7 +3,6 @@ package plaid
 import (
 	"context"
 	"log"
-	"math/rand"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/logging"
@@ -16,17 +15,13 @@ type SyncScheduler struct {
 	svc      *Service
 	itemRepo repository.PlaidItemRepository
 	acctRepo repository.AccountRepository
-	// jitter randomizes each run's start within this window so a
-	// self-hosted instance doesn't call Plaid at the exact same wall-clock
-	// moment every day.
-	jitter time.Duration
 	// pause between items keeps a multi-item instance inside Plaid's
 	// per-key rate limits — same rationale as prices.Scheduler.pause.
 	pause time.Duration
 	logf  func(format string, args ...any)
 }
 
-// NewSyncScheduler wires a daily-pass scheduler over every active plaid_item
+// NewSyncScheduler wires a scheduler over every active plaid_item
 // (across every user) that itemRepo reports via ListAllActive. acctRepo is
 // used only to decide whether an item's holdings are worth syncing (#369) —
 // it never crosses user_id.
@@ -35,16 +30,9 @@ func NewSyncScheduler(svc *Service, itemRepo repository.PlaidItemRepository, acc
 		svc:      svc,
 		itemRepo: itemRepo,
 		acctRepo: acctRepo,
-		jitter:   30 * time.Minute,
 		pause:    5 * time.Second,
 		logf:     log.Printf,
 	}
-}
-
-// WithJitter overrides the pre-run randomized delay (tests).
-func (s *SyncScheduler) WithJitter(d time.Duration) *SyncScheduler {
-	s.jitter = d
-	return s
 }
 
 // WithPause overrides the between-items pause (tests).
@@ -62,7 +50,7 @@ type SyncScheduleResult struct {
 	HoldingsFailed int
 }
 
-// RunOnce sleeps a random jitter, then drains every active plaid_item across
+// RunOnce processes every active plaid_item across
 // every user. Per-item isolation: one item's failure (network blip, revoked
 // consent) is logged and counted, never aborting the pass for the rest —
 // same rationale as prices.Scheduler.RunOnce. Temporary failures are retried
@@ -71,12 +59,8 @@ type SyncScheduleResult struct {
 func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 	ctx = logging.WithPrivateLogs(ctx)
 	var res SyncScheduleResult
-	if s.jitter > 0 {
-		select {
-		case <-ctx.Done():
-			return res
-		case <-time.After(time.Duration(rand.Int63n(int64(s.jitter)))):
-		}
+	if ctx.Err() != nil {
+		return res
 	}
 
 	items, err := s.itemRepo.ListAllActive(ctx)

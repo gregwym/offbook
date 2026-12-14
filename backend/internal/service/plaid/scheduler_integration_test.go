@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -131,6 +132,56 @@ func keyedTxnsSyncServer(t *testing.T, errorCodes map[string][]string) (*httptes
 	return srv, calls
 }
 
+func TestSyncScheduler_NotReadyThenReplay(t *testing.T) {
+	db := openPlaidTestDB(t)
+	userID := seedPlaidTestUser(t, db)
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/accounts/get":
+			fmt.Fprint(w, `{"accounts":[{"account_id":"bank","name":"Bank","type":"depository","subtype":"checking",
+				"balances":{"current":90,"iso_currency_code":"USD"}}],"item":{"item_id":"hourly","products":["transactions"]}}`)
+		case "/transactions/sync":
+			var req struct{ Cursor string }
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				t.Error(err)
+			}
+			n := calls.Add(1)
+			if n == 1 {
+				fmt.Fprint(w, `{"transactions_update_status":"NOT_READY","added":[],"modified":[],"removed":[],"next_cursor":"","has_more":false}`)
+				return
+			}
+			if n == 3 && req.Cursor != "ready" {
+				t.Errorf("replay cursor = %q, want ready", req.Cursor)
+			}
+			fmt.Fprint(w, `{"transactions_update_status":"HISTORICAL_UPDATE_COMPLETE",
+				"added":[{"account_id":"bank","transaction_id":"debit","amount":10,"iso_currency_code":"USD",
+				"name":"Test","date":"2026-06-01","pending":false}],"modified":[],"removed":[],"next_cursor":"ready","has_more":false}`)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	svc := newOpeningService(t, db, userID, "hourly", server.URL)
+	scheduler := plaidsvc.NewSyncScheduler(svc, repository.NewPlaidItemRepository(db), repository.NewAccountRepository(db))
+	for i, want := range []int{0, 1, 1} {
+		res := scheduler.RunOnce(t.Context())
+		if res.Synced != 1 || res.Failed != 0 || int(calls.Load()) != i+1 {
+			t.Fatalf("pass %d: %+v, calls %d", i+1, res, calls.Load())
+		}
+		var flows []model.Transaction
+		if err := db.Where("user_id = ? AND kind = ?", userID, model.KindFlow).Find(&flows).Error; err != nil {
+			t.Fatal(err)
+		}
+		if len(flows) != want || (want == 1 && (flows[0].PlaidTransactionID == nil || *flows[0].PlaidTransactionID != "debit" || flows[0].Amount.String() != "-10")) {
+			t.Fatalf("pass %d: got %+v, want %d debits", i+1, flows, want)
+		}
+	}
+}
+
 func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 	g := openPlaidTestDB(t)
 	userA := seedPlaidTestUser(t, g)
@@ -172,7 +223,7 @@ func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 	}
 
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
-	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithJitter(0).WithPause(0)
+	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
 	if res.Synced != 2 || res.Skipped != 0 || res.Failed != 0 {
@@ -253,7 +304,7 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndReauthItems(t *testing.T) {
 	}
 
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
-	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithJitter(0).WithPause(0)
+	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
 	if res.Synced != 1 || res.Skipped != 2 || res.Failed != 0 {
@@ -322,7 +373,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	t.Cleanup(receiver.Close)
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
 		WithNotifier(notify.WebhookNotifier{URL: receiver.URL})
-	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithJitter(0).WithPause(0)
+	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
 	if res.Synced != 1 || res.Failed != 1 || res.Skipped != 0 {
@@ -381,11 +432,11 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	}
 }
 
-func TestSyncScheduler_RunOnce_JitterRespectsContextCancellation(t *testing.T) {
+func TestSyncScheduler_RunOnce_RespectsContextCancellation(t *testing.T) {
 	g := openPlaidTestDB(t)
 	itemRepo := repository.NewPlaidItemRepository(g)
 	svc := plaidsvc.NewService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
-	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, nil).WithJitter(time.Hour)
+	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
@@ -455,7 +506,7 @@ func (f *schedulerFakeClient) ResetSandboxItemLogin(context.Context, string) err
 }
 
 // TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts covers #369's
-// acceptance criterion that the daily scheduler extends to holdings for
+// acceptance criterion that the hourly scheduler extends to holdings for
 // investment accounts: a local "investment" account for an item should get
 // its /investments/holdings/get snapshot reconciled into positions, same
 // pass as the transactions sync.
@@ -528,7 +579,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	}
 
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
-	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithJitter(0).WithPause(0)
+	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
 	if res.Synced != 1 || res.Failed != 0 || res.HoldingsFailed != 0 {

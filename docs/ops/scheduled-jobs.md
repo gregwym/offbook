@@ -13,10 +13,10 @@ must survive an app crash.
 | `household-purge` | daily | Seals in-grace member rows whose grace window elapsed and removes their `account_shares` (privacy promise, ADR-0007). Idempotent. |
 | `price-refresh` | daily | Refreshes prices/FX for users who opted in via Settings (ADR-0014 §3). |
 | `ingestion-jobs-purge` | daily | Reclaims abandoned AI-import staging payloads: an `ingestion_jobs` row left at `status='extracted'` past the retention window (7 days) has its staged `extraction` JSONB nulled and moves to a terminal `failed` state. The audit row survives (append-only). |
-| `plaid-transaction-sync` | daily, jittered 0–30min | Polls `/accounts/get`, `/transactions/sync`, and (for items with a local investment account) `/investments/holdings/get` for every active `plaid_item` across every user — a Tailscale-private host can't receive Plaid webhooks ([ADR-0021](../ADR/0021-plaid-polling-sync.md), extended by #369's balance/holdings addendum). Per-item isolated; skips items already mid-sync or in `error` status (needs #364's re-auth flow first). An accounts/holdings fetch failure is logged and counted separately — it never blocks that item's transactions sync, which owns the item's `last_sync_status`. No-op when Plaid isn't configured on this instance. |
+| `plaid-transaction-sync` | hourly, starting 3 minutes after boot | Checks active connections for accounts, bank transactions, holdings and investment transactions under the [existing product rules](plaid-production.md#connecting-an-institution). Skips busy connections and those awaiting reauthorization. Retries temporary failures on the next pass. See [ADR 0033](../ADR/0033-hourly-plaid-sync.md). |
 | `disk-space-check` | every 6h | Alerts when free disk space on `DISK_CHECK_PATH` (default `/`) drops below `LOW_DISK_THRESHOLD_PCT` (default 10%). |
 
-Each runs ~1 to 3 minutes after boot, then on its interval, and stops on clean shutdown.
+When Plaid is configured, look for `[job] plaid-transaction-sync: registered interval=1h0m0s initial_delay=3m0s` at startup. This confirms the schedule. The outcome below is logged separately after each run.
 
 ## How to see when a job last ran
 

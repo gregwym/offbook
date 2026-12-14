@@ -287,7 +287,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				pii := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, accounts, assets, positions))
 				svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g),
 					repository.NewPlaidSyncErrorRepository(g), assets, positions, pii, nil, g).WithNotifier(notify.Build(cfg, log.Printf))
-				plaidsvc.NewSyncScheduler(svc, items, accounts).WithJitter(0).WithPause(0).RunOnce(t.Context())
+				plaidsvc.NewSyncScheduler(svc, items, accounts).WithPause(0).RunOnce(t.Context())
 			} else {
 				request(http.MethodPost, "/plaid/items/"+itemID+"/sync?q="+private+"_query", "", tc.wantHTTP)
 			}

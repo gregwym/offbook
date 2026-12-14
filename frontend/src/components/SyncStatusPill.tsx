@@ -7,7 +7,7 @@ import { TimeAgo } from './TimeAgo'
 
 // Once a Plaid-linked account's last known-good sync is older than this, we
 // flag it stale even if last_sync_status still reads "ok"/"ok_with_errors" —
-// the daily scheduler (#363) should have refreshed it well before now, so
+// the hourly scheduler (#905) should have refreshed it well before now, so
 // silence this long means the schedule isn't reaching this item (crashed
 // scheduler, host down, etc.), not that Plaid itself is failing (#365).
 const STALE_AFTER_MS = 3 * 24 * 60 * 60 * 1000
