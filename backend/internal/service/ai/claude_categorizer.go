@@ -50,7 +50,7 @@ func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categori
 
 func (c *PatternCategorizer) Name() string { return c.provider }
 
-// Categorize sends a single batch and drops unknown category slugs.
+// Categorize rejects a malformed batch before it can be cached as abstentions.
 func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []categorization.Candidate, options []categorization.CategoryOption) ([]categorization.Verdict, error) {
 	if len(candidates) == 0 {
 		return nil, nil
@@ -156,27 +156,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		}
 		text = reply.text()
 	}
-	parsed, err := parseCategorizeJSON(text)
-	if err != nil {
-		return nil, service.AnalysisInvalid
-	}
-
-	out := make([]categorization.Verdict, 0, len(parsed.Verdicts))
-	for _, v := range parsed.Verdicts {
-		if _, ok := validSlugs[v.CategorySlug]; !ok {
-			// Hallucinated or malformed slug — never trust the model's word
-			// for admissibility, same posture as row re-validation elsewhere
-			// in this package.
-			continue
-		}
-		if v.Ref >= 0 && v.Ref < len(candidates) && v.Confidence >= 0 && v.Confidence <= 1 {
-			out = append(out, v)
-		}
-	}
-	if len(out) == 0 && len(parsed.Verdicts) > 0 {
-		return nil, service.AnalysisInvalid
-	}
-	return out, nil
+	return parseCategorizeJSON(text, len(candidates), validSlugs)
 }
 
 func categorizationTransportError(err error) error {
@@ -198,7 +178,7 @@ func buildCategorizeUserPrompt(candidates []categorization.Candidate, options []
 // parseCategorizeJSON tolerates a leading/trailing markdown fence or stray
 // prose by extracting the outermost {...} object before unmarshaling — same
 // tolerant approach as parseExtractionJSON.
-func parseCategorizeJSON(text string) (*categorizeVerdicts, error) {
+func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]categorization.Verdict, error) {
 	s := strings.TrimSpace(text)
 	s = strings.TrimPrefix(s, "```json")
 	s = strings.TrimPrefix(s, "```")
@@ -212,28 +192,22 @@ func parseCategorizeJSON(text string) (*categorizeVerdicts, error) {
 	var wire struct {
 		Verdicts []struct {
 			categorization.Verdict
-			Ref *int `json:"ref"`
+			Ref        *int     `json:"ref"`
+			Confidence *float64 `json:"confidence"`
 		} `json:"verdicts"`
 	}
-	if err := json.Unmarshal([]byte(s), &wire); err != nil {
-		return nil, fmt.Errorf("ai: categorizer returned non-JSON: %w", err)
-	}
-	if wire.Verdicts == nil {
-		return nil, fmt.Errorf("missing verdicts")
-	}
-	var out categorizeVerdicts
-	for _, item := range wire.Verdicts {
-		if item.Ref != nil {
-			item.Verdict.Ref = *item.Ref
-			out.Verdicts = append(out.Verdicts, item.Verdict)
-		}
-	}
-	if len(out.Verdicts) == 0 && len(wire.Verdicts) > 0 {
+	if json.Unmarshal([]byte(s), &wire) != nil || wire.Verdicts == nil {
 		return nil, service.AnalysisInvalid
 	}
-	return &out, nil
-}
-
-type categorizeVerdicts struct {
-	Verdicts []categorization.Verdict `json:"verdicts"`
+	out := make([]categorization.Verdict, 0, len(wire.Verdicts))
+	for _, item := range wire.Verdicts {
+		_, known := slugs[item.CategorySlug]
+		if !known || item.Ref == nil || *item.Ref < 0 || *item.Ref >= count || item.Confidence == nil || *item.Confidence < 0 || *item.Confidence > 1 {
+			return nil, service.AnalysisInvalid
+		}
+		item.Verdict.Ref = *item.Ref
+		item.Verdict.Confidence = *item.Confidence
+		out = append(out, item.Verdict)
+	}
+	return out, nil
 }

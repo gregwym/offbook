@@ -102,6 +102,7 @@ type pattern struct {
 }
 type patternBook struct {
 	groups  []*pattern
+	pending []*pattern
 	cats    map[int64]model.Category
 	slugs   map[string]int64
 	options []categorization.CategoryOption
@@ -138,7 +139,6 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	}
 	if settings != nil && settings.AutoCategorize && settings.CategorizeSince != nil && settings.PreferredModel != nil && len(settings.APITokenEnc) > 0 && (settings.PreferredProvider == "claude" || settings.PreferredProvider == "openai") {
 		b.config = settings
-		res.AnalysisKey = digest(settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince)
 		res.Model = settings.PreferredProvider + " / " + *settings.PreferredModel
 	} else if daily {
 		return b, nil
@@ -341,13 +341,26 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		if _, skipped := b.cache[g.skipKey]; skipped {
 			g.eligible = false
 		}
-		if b.config != nil {
-			if _, ok := b.cache[g.cacheKey]; g.eligible && !ok {
-				res.PendingPatterns++
-			}
+		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !hit {
+			b.pending = append(b.pending, g)
 		}
 	}
+	res.PendingPatterns = len(b.pending)
+	if b.config != nil && !daily {
+		res.AnalysisKey = b.analysisKey()
+	}
 	return b, nil
+}
+
+// Bind each preview to the exact remaining work, including the category
+// context sent with the candidates. A completed batch advances this key.
+func (b *patternBook) analysisKey() string {
+	settings := b.config
+	scope := make([]string, len(b.pending))
+	for i, g := range b.pending {
+		scope[i] = digest(g.cacheKey, g.candidate)
+	}
+	return digest(settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.options, scope)
 }
 
 func setCategory(t *model.Transaction, id int64, method string) {
@@ -363,14 +376,8 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 	if b.config == nil || s.settings == nil || s.batchSize <= 0 {
 		return ErrCategorizationSettings
 	}
-	var todo []*pattern
-	for _, g := range b.groups {
-		if _, hit := b.cache[g.cacheKey]; !hit && g.eligible {
-			todo = append(todo, g)
-		}
-	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
-	for batch := range slices.Chunk(todo, s.batchSize) {
+	for batch := range slices.Chunk(b.pending, s.batchSize) {
 		if *budget <= 0 {
 			break
 		}
@@ -403,7 +410,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		approved := map[int]categorization.Verdict{}
 		for _, v := range verdicts {
 			if v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
-				continue
+				return AnalysisInvalid
 			}
 			if _, dup := approved[v.Ref]; dup {
 				return AnalysisInvalid
@@ -423,6 +430,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			b.cache[g.cacheKey] = saved
 			res.PendingPatterns--
 			res.SavedPatterns++
+			b.pending = b.pending[1:]
 		}
 	}
 	return nil
@@ -597,6 +605,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		if err := s.analyze(ctx, uid, b, budget, &res); err != nil {
 			return res, err
+		}
+		if !daily {
+			res.AnalysisKey = b.analysisKey()
 		}
 	}
 	selected := map[string]bool{}

@@ -140,13 +140,14 @@ describe('TransactionsPage review inbox (#424)', () => {
   it('stops on truncated history, shows saved progress and resumes only on request', async () => {
     let calls = 0
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as { analyze?: boolean, dry_run?: boolean }
+      const body = await request.json() as { analyze?: boolean, dry_run?: boolean, analysis_key?: string }
+      if (body.analyze) expect(body.analysis_key).toBe(calls ? 'remaining' : 'consent')
       expect(body.dry_run).toBe(true)
       if (body.analyze && ++calls === 2) {
         return HttpResponse.json({ code: 'ANALYSIS_TRUNCATED', error: 'private provider text' }, { status: 502 })
       }
       return HttpResponse.json({ data: { dry_run: true, scanned: 21, updated: 0, skipped_manual: 0,
-        model: 'openai / gpt-6-luna', analysis_key: 'consent', calls: body.analyze ? 1 : 0,
+        model: 'openai / gpt-6-luna', analysis_key: calls ? 'remaining' : 'consent', calls: body.analyze ? 1 : 0,
         saved_patterns: calls === 1 ? 20 : calls === 3 ? 1 : 0,
         pending_patterns: calls === 0 ? 21 : calls === 3 ? 0 : 1 } })
     }))

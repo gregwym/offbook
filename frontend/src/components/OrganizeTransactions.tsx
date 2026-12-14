@@ -105,12 +105,13 @@ export function OrganizeTransactions({ onChange, accountName }: {
   }
 
   async function analyze(preview: ApplyResult) {
+    let key = preview.analysis_key
     let saved = 0
     let remaining = preview.pending_patterns ?? 0
     try {
       while (remaining > 0) {
         setMessage('Analyzing history · ' + progress(saved, remaining))
-        const next = await applyRules('organize', true, { analyze: true, analysis_key: preview.analysis_key })
+        const next = await applyRules('organize', true, { analyze: true, analysis_key: key })
         const pending = next.pending_patterns ?? 0
         if (!next.dry_run || pending >= remaining || (!next.calls && pending)) {
           setResult(undefined)
@@ -120,6 +121,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         }
         saved += next.saved_patterns ?? 0
         remaining = pending
+        key = next.analysis_key
         showResult(next)
       }
       setMessage(progress(saved, remaining) + '. Preview refreshed. Check the suggestions before applying.')
