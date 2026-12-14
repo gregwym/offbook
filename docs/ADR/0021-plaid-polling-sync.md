@@ -1,7 +1,7 @@
 # ADR 0021: Scheduled Plaid Transaction Sync via Polling, Not Webhooks
 
 ## Status
-Accepted (M14 / #363)
+Accepted (M14 / #363). [ADR 0033](0033-hourly-plaid-sync.md) supersedes only the daily interval and per-run jitter. The original decision follows.
 
 See [ADR-0023](0023-confirm-reconciliation-differences.md) for the current treatment of reported balances. Polling still fetches reports and transactions. A transaction-only refresh updates ledger quantities without inventing an observation.
 

@@ -168,7 +168,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	accountsFail.Store(true)
 	before := holdingsCalls.Load()
 	beforeInvestments := investmentCalls.Load()
-	run := plaidsvc.NewSyncScheduler(svc, items, accounts).WithJitter(0).WithPause(0).RunOnce(ctx)
+	run := plaidsvc.NewSyncScheduler(svc, items, accounts).WithPause(0).RunOnce(ctx)
 	if run.AccountsFailed != 1 || run.Failed != 1 || bankCalls.Load() != 0 || holdingsCalls.Load() != before ||
 		investmentCalls.Load() != beforeInvestments {
 		t.Fatalf("product calls after failed discovery: bank=%d holdings=%d investments=%d, result=%+v",
@@ -462,7 +462,7 @@ func TestSyncItem_InvestmentConsent(t *testing.T) {
 			}
 			check(1)
 			scheduler := plaidsvc.NewSyncScheduler(svc, repository.NewPlaidItemRepository(g), repository.NewAccountRepository(g))
-			if run := scheduler.WithJitter(0).WithPause(0).RunOnce(t.Context()); run.Failed != 0 || run.Synced < 1 {
+			if run := scheduler.WithPause(0).RunOnce(t.Context()); run.Failed != 0 || run.Synced < 1 {
 				t.Fatalf("scheduled sync: %+v", run)
 			}
 			check(2)

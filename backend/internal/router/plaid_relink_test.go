@@ -1029,7 +1029,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	positions := repository.NewPositionRepository(g)
 	pii := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, accounts, assets, positions))
 	sync := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, pii, nil, g)
-	scheduler := plaidsvc.NewSyncScheduler(sync, items, accounts).WithJitter(0).WithPause(0)
+	scheduler := plaidsvc.NewSyncScheduler(sync, items, accounts).WithPause(0)
 	for range 2 {
 		if result := scheduler.RunOnce(context.Background()); result.Failed != 0 || result.Synced < 1 {
 			t.Fatalf("scheduled relink retry failed: %+v", result)

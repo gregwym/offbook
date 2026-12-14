@@ -1,7 +1,7 @@
 // Coverage for #365: the pill must render all six last_sync_status values
 // (the type only used to declare four; ok_with_errors/reauth_required were
 // silently falling through to a blank pill) and flag a Plaid-linked account
-// as stale when it's gone quiet well past the daily scheduler's cadence.
+// as stale when it's gone quiet well past the hourly scheduler's cadence.
 import { fireEvent, render, screen } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { describe, expect, it } from 'vitest'

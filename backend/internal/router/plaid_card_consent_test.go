@@ -344,7 +344,7 @@ func testPlaidCardConsentOnExistingConnection(t *testing.T, scenario cardHistory
 	pii := service.NewPIIService(repository.NewPIIRepository(db), service.NewAccountService(db, accounts, assets, positions))
 	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(db),
 		repository.NewPlaidSyncErrorRepository(db), assets, positions, pii, nil, db)
-	scheduler := plaidsvc.NewSyncScheduler(svc, items, accounts).WithJitter(0).WithPause(0)
+	scheduler := plaidsvc.NewSyncScheduler(svc, items, accounts).WithPause(0)
 	readItem := func() *model.PlaidItem {
 		t.Helper()
 		item, err := items.GetByPlaidItemID(t.Context(), users[0].ID, itemID)

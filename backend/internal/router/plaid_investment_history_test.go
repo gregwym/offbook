@@ -497,7 +497,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		repository.NewPlaidSyncErrorRepository(db), repository.NewAssetRepository(db), repository.NewPositionRepository(db),
 		service.NewPIIService(nil, nil), nil, db)
 	setPhase("full")
-	run := plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
+	run := plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithPause(0).RunOnce(context.Background())
 	if run.Synced != 1 || run.Failed != 0 {
 		t.Fatalf("scheduled retry: %+v", run)
 	}
@@ -1127,13 +1127,13 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	positions("115", "10")
 	setPhase("brokerage only")
 	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
-	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
+	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithPause(0).RunOnce(context.Background())
 	if run.Synced != 1 || run.Failed != 0 || len(requests()) == 0 {
 		t.Fatalf("scheduled sync did not reuse the existing grant: %+v", run)
 	}
 	positions("115", "10")
 	setPhase("no grant")
-	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithJitter(0).WithPause(0).RunOnce(context.Background())
+	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithPause(0).RunOnce(context.Background())
 	if run.Skipped != 1 || run.Failed != 0 || len(requests()) != 0 {
 		t.Fatalf("sync without a grant did not skip: %+v", run)
 	}

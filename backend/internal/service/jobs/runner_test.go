@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 )
 
@@ -199,4 +200,25 @@ func TestRunner_Start_initialDelayAndCancel(t *testing.T) {
 	if ran {
 		t.Fatal("job ran before its InitialDelay elapsed")
 	}
+}
+
+func TestRunner_DefaultIntervalAfterFirstRun(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		var calls []time.Duration
+		r := NewRunner(t.Logf, nil)
+		r.Register(Job{Name: "ordinary", Interval: time.Hour, Run: func(context.Context) (string, error) {
+			calls = append(calls, time.Since(start))
+			time.Sleep(time.Minute)
+			return "", nil
+		}})
+		r.Start(ctx)
+		time.Sleep(63 * time.Minute)
+		synctest.Wait()
+		if len(calls) != 2 || calls[1] != 61*time.Minute {
+			t.Fatalf("starts = %v, want 0 and 61m", calls)
+		}
+	})
 }

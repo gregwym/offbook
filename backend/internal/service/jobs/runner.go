@@ -34,6 +34,9 @@ type Job struct {
 	Name string
 	// Interval between runs. Must be > 0 for a repeating job.
 	Interval time.Duration
+	// FixedRate anchors the ticker to the start of the first run. By default
+	// the interval starts when the first run finishes.
+	FixedRate bool
 	// InitialDelay before the first run, so boot work (migrations, first
 	// requests) isn't competing with the job. Zero runs almost immediately.
 	InitialDelay time.Duration
@@ -80,12 +83,17 @@ func (r *Runner) loop(ctx context.Context, j Job) {
 		case <-time.After(j.InitialDelay):
 		}
 	}
-	r.runOnce(ctx, j)
-
-	if j.Interval <= 0 {
-		return // defensively: a repeating job needs a positive interval
+	var ticker *time.Ticker
+	if j.FixedRate && j.Interval > 0 {
+		ticker = time.NewTicker(j.Interval)
 	}
-	ticker := time.NewTicker(j.Interval)
+	r.runOnce(ctx, j)
+	if j.Interval <= 0 {
+		return
+	}
+	if ticker == nil {
+		ticker = time.NewTicker(j.Interval)
+	}
 	defer ticker.Stop()
 	for {
 		select {
