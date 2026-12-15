@@ -22,6 +22,7 @@ import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
 import { createTransactionsStore, useTransactionsStore } from '../store/transactionsStore'
 import { useDebounce } from '../hooks/useDebounce'
+import { formatApplyResult } from '../lib/ruleChanges'
 import { accountTypeLabel, type Account } from '../types/account'
 import type { Asset } from '../types/asset'
 import type { Category } from '../types/category'
@@ -955,7 +956,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                 <td colSpan={8} className="px-4 py-10 text-center">
                   <div className="text-base font-medium text-gray-900">You’re all caught up</div>
                   <div className="mt-1 text-sm text-gray-500">
-                    Nothing left to review. Only unresolved imports and transactions flagged for review appear here.
+                    Nothing left to review.
                   </div>
                   <button
                     type="button"
@@ -1263,8 +1264,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   try {
                     const result = await applyRules()
                     setCreatedRuleToast(
-                      `Re-applied: scanned ${result.scanned}, updated ${result.updated}` +
-                        (result.skipped_manual > 0 ? `, skipped ${result.skipped_manual} manual.` : '.'),
+                      formatApplyResult(result),
                     )
                     // Refresh the transactions list so the new categorization shows up.
                     await fetch()

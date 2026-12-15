@@ -29,7 +29,7 @@ export function ActivityEvidence({ accountId, unit, changed }: { accountId: numb
     <div className="max-h-96 divide-y overflow-auto">
       {rows?.map((e) => <div key={e.id} className="space-y-1 py-3 wrap-anywhere">
         <p className="font-medium">{e.transaction_id ? `Entry #${e.transaction_id}` : e.decision} · {e.source} · {e.posted.slice(0, 10)} · {e.amount} {unit(e.asset_id)}</p>
-        {e.decision === 'conflict' && <p className="text-amber-900">Conflicting source details. The original entry has not changed.</p>}
+        {e.decision === 'conflict' && <p className="text-amber-900">Conflicting source details.</p>}
         {e.original.cash && <p>Cash {e.original.cash}</p>}
         <p>{e.original.activity?.toLowerCase() !== e.original.description?.toLowerCase() && e.original.activity} {e.original.description}</p>
         <details className="text-xs text-slate-600">

@@ -44,10 +44,9 @@ test.describe('categorization rules journey', () => {
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QARULE MART')
     await dialog.getByLabel('Category').selectOption({ label: groceries.name })
     // Live impact: 2 would change category, the manual pick is protected.
-    await expect(dialog).toContainText('Applies to 2 of')
+    await expect(dialog).toContainText('Applies to 2 existing transactions')
     await expect(dialog).toContainText('2 would change category')
     await expect(dialog).toContainText('1 manual pick stays as it is')
-    await expect(dialog).toContainText('Nothing changes until you save')
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('QARULE MART', { exact: true }).first()).toBeVisible()
     await expectInViewport(page, page.getByRole('button', { name: 'Edit' }).first())
@@ -55,8 +54,7 @@ test.describe('categorization rules journey', () => {
 
     // Dry run reports without changing anything.
     await page.getByRole('button', { name: 'Preview changes' }).click()
-    await expect(page.getByText(/Preview \(2 of \d+ transactions\): 2 would change category; 1 manual pick stays as it is/)).toBeVisible()
-    await expect(page.getByText(/Nothing has been changed/)).toBeVisible()
+    await expect(page.getByText(/^2 transactions: 2 would change category; 1 manual pick stays as it is/)).toBeVisible()
     let rows = await get(cookie, `/transactions?search=QARULE&limit=50`)
     expect(rows.data.filter((t: { category_id: number | null }) => t.category_id === groceries.id)).toHaveLength(0)
 
@@ -134,8 +132,8 @@ test.describe('rule renames the merchant', () => {
     await edit.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(page.getByText('Renames to Amazon.com')).toBeVisible()
     await page.getByRole('button', { name: 'Preview changes' }).click()
-    const banner = page.getByText(/Preview \(2 of \d+ transactions\)/)
-    await expect(banner).toContainText('2 would be renamed. Nothing has been changed.')
+    const banner = page.getByText(/^2 transactions: /)
+    await expect(banner).toContainText('2 would be renamed.')
     await expect(banner).not.toContainText(/re-categorized|category/)
     await testInfo.attach(`${testInfo.project.name}-rename-only-preview`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
@@ -509,7 +507,7 @@ test.describe('rule keeps the category', () => {
     const tags = dialog.getByLabel('Also add tags (optional)')
     await tags.fill('reimbursable')
     await expect(dialog).not.toContainText('This rule would change nothing.')
-    await expect(dialog).toContainText('Applies to 2 of')
+    await expect(dialog).toContainText('Applies to 2 existing transactions')
     await expect(dialog).toContainText('2 would be tagged. Tags: reimbursable. Categories stay as they are.')
     await expect(dialog).not.toContainText('would change category')
     await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeInViewport()

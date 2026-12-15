@@ -111,7 +111,6 @@ export function AccountsPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Accounts</h1>
-          <p className="mt-1 text-sm text-gray-500">Balances, sync status and imports for each of your accounts.</p>
         </div>
         {/* New accounts originate from /accounts/add per v6 §03 — keep the
             inline edit modal for changing existing accounts, but route fresh
@@ -207,7 +206,7 @@ export function AccountsPage() {
               <tr><td colSpan={columns} className="px-4 py-8 text-center">
                 <div className="text-gray-700">No accounts yet.</div>
                 <div className="mt-1 text-sm text-gray-500">
-                  Connect a bank or add one manually — transactions and balances appear here once an account exists.
+                  Connect a bank or add one manually.
                 </div>
                 <Link
                   to="/accounts/add"

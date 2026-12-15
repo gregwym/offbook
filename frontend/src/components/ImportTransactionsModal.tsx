@@ -321,9 +321,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
           />
           <p className="mt-1 text-xs text-gray-500">
-            CSV is parsed locally. PDF or photo statements are read by your configured AI provider. Money out should
-            show as negative; if purchases come in positive, you can flip the signs before importing. Re-importing
-            the same file won't create duplicates.
+            If purchases come in positive, you can flip the signs before importing.
           </p>
         </Field>
 
@@ -333,7 +331,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             <p className="font-medium">This file will be sent to your AI provider</p>
             <p className="mt-0.5 text-indigo-800">
               Clicking <span className="font-medium">Extract with AI</span> uploads “{file.name}” to the provider you
-              configured in Settings so it can read the transactions. Nothing is saved until you review and import.
+              configured in Settings so it can read the transactions.
             </p>
           </div>
         )}
@@ -826,7 +824,7 @@ function ImportHistoryList({
     return <p className="text-xs text-gray-500">Loading import history…</p>
   }
   if (failed) {
-    return <p className="text-xs text-red-600">Couldn’t load import history. Imports still work.</p>
+    return <p className="text-xs text-red-600">Couldn’t load import history.</p>
   }
   if (entries.length === 0) {
     return <p className="text-xs text-gray-500">No imports into this account yet.</p>

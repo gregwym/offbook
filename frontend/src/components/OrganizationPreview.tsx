@@ -45,7 +45,6 @@ export function CategoryEditor({ proposal, options, onChange }: {
         <option value="">Choose a category…</option>
         {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select></label>}
-    {draft.mode === 'decline' && <p>These transactions stay unchanged unless you choose another category.</p>}
   </fieldset>
 }
 

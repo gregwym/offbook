@@ -42,7 +42,6 @@ test.describe('edit details journey', () => {
     await expect(dlg).toBeVisible()
     await expect(dlg).toContainText('Bank description')
     await expect(dlg).toContainText(label)
-    await expect(dlg).toContainText('Amount, date and balance don’t change.')
     await expect(dlg).toBeInViewport()
     await dlg.getByLabel('Merchant').fill('Blue Bottle Coffee')
     await dlg.getByLabel('Notes').fill('Coffee with Sam — expense it')

@@ -89,12 +89,12 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Preview changes' }))
     // A rename-and-tag rule reads as such, not as "re-categorized" (#552).
-    expect(await screen.findByText(/Preview \(7 of 40 transactions\): 7 would be renamed, 3 tagged; 2 manual picks stay as they are\. Nothing has been changed\./)).toBeTruthy()
+    expect(await screen.findByText(/^7 transactions: 7 would be renamed, 3 tagged; 2 manual picks stay as they are\./)).toBeTruthy()
     expect(screen.queryByText(/re-categorized|change category/)).toBeNull()
     expect(bodies).toEqual([{ dry_run: true }])
 
     fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
-    await waitFor(() => expect(screen.getByText('Updated 7 of 40 transactions: 7 renamed, 3 tagged; 2 manual picks stayed as they were.')).toBeTruthy())
+    await waitFor(() => expect(screen.getByText('Updated 7 transactions: 7 renamed, 3 tagged; 2 manual picks stayed as they were.')).toBeTruthy())
     expect(bodies[1]).toEqual({})
     expect(screen.queryByRole('button', { name: 'Apply now' })).toBeNull()
   })
@@ -170,7 +170,7 @@ describe('RulesPage smoke', () => {
     const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
     fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
 
-    expect(await screen.findByText(/Applies to 3 of 40 existing transactions: 2 would change category\. 1 manual pick stays as it is\./)).toBeTruthy()
+    expect(await screen.findByText(/Applies to 3 existing transactions: 2 would change category\. 1 manual pick stays as it is\./)).toBeTruthy()
     expect(screen.getByText('WHOLEFDS #1')).toBeTruthy()
     expect(bodies).toHaveLength(1)
     expect(bodies[0]).toMatchObject({ pattern: 'WHOLEFDS', match_type: 'contains' })
@@ -569,7 +569,7 @@ describe('RulesPage smoke', () => {
     expect(await screen.findByText(/lower amount must not be more/)).toBeTruthy()
     fireEvent.change(screen.getByLabelText('Lowest amount'), { target: { value: '10' } })
 
-    expect(await screen.findByText(/Applies to 1 of 10/)).toBeTruthy()
+    expect(await screen.findByText(/Applies to 1 existing transaction/)).toBeTruthy()
     expect(previews.at(-1)).toMatchObject({ pattern: 'AMZN', account_id: fx.account1.id, amount_min: '10', amount_max: '20' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))

@@ -207,7 +207,7 @@ export function RulesPage() {
       {canUndo && (
         <div className="mt-4 flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 sm:flex-row sm:items-center sm:justify-between">
           <span>
-            {describeApplyRun(lastRun)} Undo puts those transactions back as they were; anything you changed since stays.
+            {describeApplyRun(lastRun)}
           </span>
           <button
             type="button"
@@ -226,9 +226,6 @@ export function RulesPage() {
           <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
             <Sparkles size={16} className="text-indigo-500" />
             <h2 className="text-sm font-medium text-gray-900">AI category suggestions</h2>
-            <span className="text-xs text-gray-400">
-              Merchants the AI categorizer has seen — turn a repeat guess into a rule.
-            </span>
           </div>
           <ul className="divide-y divide-gray-100">
             {visibleVerdicts.map((v) => (

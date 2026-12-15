@@ -53,7 +53,7 @@ export function GoalHistory({ goalName, currentAmount, load }: Props) {
 
   const rows = goalHistoryRows(state.items, currentAmount)
   if (rows.length === 0) {
-    return <p className="mt-2 text-xs text-gray-500">No contributions yet. Each one you log will appear here with the date.</p>
+    return <p className="mt-2 text-xs text-gray-500">No contributions yet.</p>
   }
   return (
     <ol aria-label={`Contribution history for ${goalName}`} className="mt-2 divide-y divide-gray-100 border-t border-gray-100 text-sm">
