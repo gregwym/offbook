@@ -108,6 +108,8 @@ func TestPatternDiscovery_CachedSingletons(t *testing.T) {
 	_, uid, account, _, db := newRuleApplySvc(t)
 	ctx := t.Context()
 	food := categorySlugID(t, db, "food-and-dining")
+	seedSummaryCategory(t, db, "Hotel Bakery", &food)
+	seedSummaryCategory(t, db, "Bakery Equipment", &food)
 	for _, name := range []string{"Oak", "Elm", "Pine", "Fir"} {
 		mkTxn(t, db, uid, account, merchant(name), withPlaidDefaultCategory(food))
 	}
@@ -232,5 +234,57 @@ func TestPatternDiscovery_AgreementAndDaily(t *testing.T) {
 	}
 	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Groups[0].Key}}); err != service.ErrPatternChanged {
 		t.Fatal("accepted an outdated proposal", err)
+	}
+}
+
+func TestPatternDiscovery_SameBranch(t *testing.T) {
+	_, uid, account, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	travel := categorySlugID(t, db, "travel")
+	child, err := service.NewCategoryService(repository.NewCategoryRepository(db)).Create(ctx, uid, service.CreateCategoryInput{Name: "Ground Transport", ParentID: &travel})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Unscoped().Delete(child) })
+	for _, name := range []string{"North", "South", "East", "East", "West", "West"} {
+		mkTxn(t, db, uid, account, merchant(name), withPlaidDefaultCategory(child.ID))
+	}
+	fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		var out []categorization.Verdict
+		for _, c := range in {
+			v := categorization.Verdict{Ref: c.Ref, CategorySlug: child.Slug, Confidence: .95, Parent: "travel", NewName: "Rail Tickets"}
+			switch *c.MerchantName {
+			case "East":
+				v.NewName = "Coach Tickets"
+			case "West":
+				v.NewName, v.Parent = "Supplies", "shopping"
+			}
+			out = append(out, v)
+		}
+		return out
+	}}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || p.PendingPatterns != 4 {
+		t.Fatal(p, err)
+	}
+	if _, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey}); err != nil {
+		t.Fatal(err)
+	}
+	p, err = svc.Preview(ctx, uid, "organize")
+	if err != nil || fake.calls != 1 || p.PendingPatterns != 0 {
+		t.Fatal(p, err)
+	}
+	var proposals []string
+	for _, g := range p.Groups {
+		if g.Create {
+			if !g.Review || g.Parent != "Travel" {
+				t.Fatal(g)
+			}
+			proposals = append(proposals, g.Merchant+"/"+g.To)
+		}
+	}
+	if !reflect.DeepEqual(proposals, []string{"NORTH/Rail Tickets", "SOUTH/Rail Tickets", "EAST/Coach Tickets"}) {
+		t.Fatal("expected suggestions only within the supported branch", proposals)
 	}
 }

@@ -65,7 +65,8 @@ func (b *patternBook) missingCategory(g *pattern, threshold float64) (string, in
 		}
 		return g.bankDetail, id
 	}
-	if v.Parent != "" && (!b.canParent(parent) || parent != id) {
+	// The closest existing category can be a sibling of the proposed child.
+	if v.Parent != "" && (!b.canParent(parent) || parent != id && parent != value(b.cats[id].ParentID)) {
 		return "", 0
 	}
 	return name, parent
@@ -112,8 +113,7 @@ func (b *patternBook) discoverCategories(threshold float64) {
 
 func (b *patternBook) hasPurpose(key string) bool {
 	for _, c := range b.cats {
-		name := slugify(c.Name)
-		if c.Slug == key || name == key || strings.HasPrefix(name, key+"-") || strings.HasSuffix(name, "-"+key) {
+		if c.Slug == key || slugify(c.Name) == key {
 			return true
 		}
 	}
