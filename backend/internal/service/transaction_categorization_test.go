@@ -398,11 +398,13 @@ func TestPatternPlaid_HistoryConfidenceAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
-	if err != nil || len(res.Groups) != 6 || res.Updated != 2 || res.Groups[0].To != "Income" || res.Groups[5].To != "Transfer" {
+	if err != nil || len(res.Groups) != 6 || res.Updated != 4 || res.Groups[0].To != "Income" || res.Groups[5].To != "Transfer" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	for _, p := range res.Groups[1:5] {
-		if !p.Review {
+	// #932: a confident verdict that agrees with a weak or missing bank level
+	// starts selected for an uncategorized flow. A competing bank category does not.
+	for i, p := range res.Groups[1:5] {
+		if p.Review != (i >= 2) {
 			t.Fatal(p)
 		}
 	}

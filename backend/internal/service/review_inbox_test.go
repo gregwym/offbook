@@ -183,7 +183,7 @@ func TestPatternReviewAcrossPages(t *testing.T) {
 	add("Elm", lodging)
 	ctx := t.Context()
 	p, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(p.Groups) != 3 || p.Groups[0].Count != 2 || p.Groups[0].Reliable || !p.Groups[0].Create || p.Groups[0].Purpose != "Lodging" || !p.Groups[0].CanKeep {
+	if err != nil || len(p.Groups) != 3 || p.Groups[0].Count != 2 || !p.Groups[0].Reliable || !p.Groups[0].Create || p.Groups[0].Purpose != "Lodging" || !p.Groups[0].CanKeep {
 		t.Fatal(err, p.Groups)
 	}
 	key := p.Groups[0].Key

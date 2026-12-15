@@ -282,7 +282,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				counts[cat]++
 			}
 			choice := o.choices[choiceKey(t, src.Detailed)]
-			corroborated := value(t.CategorizationMethod) == "ai" && t.ReviewedAt != nil && cat == m && m != 0 && src.Confidence == "MEDIUM"
+			// An applied verdict without competing bank evidence is settled.
+			// Analyzing its new state again would repeat a paid request.
+			corroborated := value(t.CategorizationMethod) == "ai" && t.ReviewedAt != nil && cat != 0 && (m == 0 || cat == m)
 			fixed := manual || ruled || transfer || choice.count > 0 || corroborated
 			if !fixed && m != 0 && trusted(src.Confidence) {
 				setCategory(&next, m, "plaid_default")
@@ -485,9 +487,11 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 	return nil
 }
 
-// Only corroborated patterns can leave the inbox without a decision.
-// A new category, disagreement or mixed history always needs confirmation.
-func (b *patternBook) propose(g *pattern, threshold float64) bool {
+// Daily runs apply a verdict only with corroborating bank evidence. The
+// organizer can also preselect a confident verdict for an uncategorized flow,
+// because the owner applies the preview. Overriding a category always needs
+// a decision. A verdict below the threshold is no suggestion at all.
+func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	first := &g.rows[0]
 	from := value(first.before.CategoryID)
 	id := value(first.after.CategoryID)
@@ -523,12 +527,14 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 		g.Reason = "No reliable match"
 		if v := g.verdict; v != nil {
 			id = b.cache[g.cacheKey].CategoryID
-			if _, ok := b.cats[id]; !ok {
+			if _, ok := b.cats[id]; !ok || threshold <= 0 || v.Confidence < threshold {
 				id = 0
 			}
 			if id != 0 {
 				g.Reason = fmt.Sprintf("AI %.0f%% · %s", v.Confidence*100, v.Reason)
-				g.Review = threshold <= 0 || v.Confidence < threshold || g.mapped != id || g.bank.Confidence != "MEDIUM" || g.mixed || from != 0 && from != id
+				corroborated := g.mapped == id && g.bank.Confidence == "MEDIUM" && !g.mixed
+				conflict := g.mapped != 0 && g.mapped != id || from != 0 && from != id
+				g.Review = conflict || !corroborated && (daily || from != 0)
 			}
 		}
 		if g.mixed {

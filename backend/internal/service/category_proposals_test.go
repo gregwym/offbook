@@ -67,8 +67,9 @@ func TestPatternDiscovery_BankHistory(t *testing.T) {
 			}
 			keys = append(keys, g.Key)
 		case "BOTH":
-			if g.Reliable {
-				t.Fatal("mixed purpose selected", g)
+			// #932: the bank purpose separates lodging from the merchant's flights.
+			if !g.Reliable {
+				t.Fatal("bank purpose in a mixed merchant not selected", g)
 			}
 		default:
 			t.Fatal("protected row", g)
