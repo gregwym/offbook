@@ -85,7 +85,6 @@ test.describe('tags journey', () => {
     }
     await openTags('QATAG Hotel Roma')
     let dlg = page.getByRole('dialog', { name: 'Tags for QATAG Hotel Roma' })
-    await expect(dlg).toContainText('They don’t change spending, budgets or balances.')
     await expect(dlg).toContainText('No tags yet.')
     await dlg.getByLabel('New tag').fill('Rome trip')
     await dlg.getByRole('button', { name: 'Add', exact: true }).click()

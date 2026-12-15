@@ -36,23 +36,23 @@ describe('formatApplyResult (#552)', () => {
     [
       'rename-only preview never says re-categorized',
       { ...base, updated: 2, renamed: 2, dry_run: true },
-      'Preview (2 of 40 transactions): 2 would be renamed. Nothing has been changed.',
+      '2 transactions: 2 would be renamed.',
     ],
     [
       'mixed apply with a manual pick',
       { ...base, updated: 3, skipped_manual: 1, recategorized: 3, renamed: 2, hidden: 1, tagged: 2 },
-      'Updated 3 of 40 transactions: 3 changed category, 2 renamed, 1 hidden, 2 tagged; 1 manual pick stayed as it was.',
+      'Updated 3 transactions: 3 changed category, 2 renamed, 1 hidden, 2 tagged; 1 manual pick stayed as it was.',
     ],
     [
       'nothing to change',
       { ...base, skipped_manual: 2, dry_run: true },
-      'Preview: none of 40 transactions would change; 2 manual picks stay as they are. Nothing has been changed.',
+      'No transactions would change; 2 manual picks stay as they are.',
     ],
-    ['apply with nothing to do', { ...base }, 'Nothing to update in 40 transactions.'],
+    ['apply with nothing to do', { ...base }, 'Nothing to update.'],
     [
       'provenance-only change',
       { ...base, updated: 1 },
-      'Updated 1 of 40 transactions: they now record a rule as their source.',
+      'Updated 1 transaction: they now record a rule as their source.',
     ],
   ])('%s', (_, result, want) => {
     expect(formatApplyResult(result)).toBe(want)
@@ -60,7 +60,7 @@ describe('formatApplyResult (#552)', () => {
 
   it('acknowledges keeping the current category without claiming a rule matched', () => {
     expect(formatApplyResult({ ...base, updated: 1 }, 'organize')).toBe(
-      'Updated 1 of 40 transactions: category choices saved without changing the categories.',
+      'Updated 1 transaction: category choices saved without changing the categories.',
     )
   })
 })

@@ -361,7 +361,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             Also hide matching transactions
           </label>
           <p className="mt-1 text-xs text-gray-500">
-            Hidden transactions stay in the list and account balance but leave spending, budgets and Top merchants. You can unhide any one later; the rule won&rsquo;t hide it again on the next sync.
+            Hidden transactions stay in the list and account balance but leave spending, budgets and Top merchants.
           </p>
         </div>
         <div>
@@ -370,7 +370,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             Also mark matching transactions reviewed
           </label>
           <p className="mt-1 text-xs text-gray-500">
-            For merchants you trust, like rent or payroll: matches skip Needs review. You can send any one back to review later; the rule won&rsquo;t mark it again on the next sync.
+            For merchants you trust, like rent or payroll: matches skip Needs review.
           </p>
         </div>
         <div>
@@ -401,7 +401,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             </div>
           )}
           <p id="rule-add-tags-help" className="mt-1 text-xs text-gray-500">
-            Separate tags with commas. Matches gain these tags; tags they already have stay as they are. You can remove a tag from any one later; the rule won&rsquo;t add it back on the next sync.
+            Separate tags with commas.
           </p>
         </div>
         <label className="flex items-center gap-2 text-sm text-gray-700">
@@ -423,7 +423,6 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
                   ))}
                 </ul>
               )}
-              <p className="mt-1 text-gray-500">Nothing changes until you save, then apply rules.</p>
             </>
           ) : current ? (
             'Couldn\u2019t check the impact right now \u2014 you can still save.'
@@ -463,7 +462,7 @@ function describeDraftImpact(d: DraftPreview, draft: { rename: string; tags: str
     },
     'would',
   )
-  let out = `Applies to ${d.matched} of ${d.scanned} existing transactions`
+  let out = `Applies to ${d.matched} existing transaction${d.matched === 1 ? '' : 's'}`
   if (changes) out += `: ${changes}.`
   else if (d.would_change > 0) out += '; they would only record this rule as their source.'
   else out += '; they already look like this.'

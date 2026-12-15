@@ -38,7 +38,6 @@ export function SettingsPage() {
     <div className="space-y-8">
       <div>
         <h1 className="text-2xl font-semibold text-gray-900">Settings</h1>
-        <p className="mt-1 text-sm text-gray-500">Categories, AI provider, linked institutions, and preferences.</p>
       </div>
       <CategoriesSection />
       <AISettingsSection />
@@ -163,7 +162,7 @@ function CategoriesSection() {
           {loadError && <p className="mt-2 text-sm text-red-700">Couldn't load categories: {loadError}</p>}
           {loaded && mine.length === 0 && (
             <p className="mt-2 text-sm text-gray-500">
-              You haven't added any yet. The {builtIn.length} built-in categories below are always available.
+              You haven't added any yet.
             </p>
           )}
           {mine.length > 0 && (
@@ -491,10 +490,6 @@ function AboutSection() {
           <span className="shrink-0 text-gray-500">Build version</span>
           <span className="font-mono wrap-anywhere text-gray-900">{version ?? '…'}</span>
         </div>
-        <p className="mt-1 text-xs text-gray-500">
-          Short git SHA of the running server build. Compare against{' '}
-          <span className="font-mono">main</span> to confirm the deploy is current.
-        </p>
       </div>
     </section>
   )
@@ -686,12 +681,11 @@ function AISettingsSection() {
             )}
           </div>
           <p className="text-xs text-gray-500 mt-1">
-            Stored encrypted at rest, never displayed again after you save it — only a "set" indicator.
             {settings.preferred_provider === 'ollama'
-              ? ' Not needed for local Ollama.'
+              ? 'Not needed for local Ollama.'
               : settings.preferred_provider === 'openai'
-                ? ' Required for categorization. Some chat proxies work without a token.'
-                : ''}
+                ? 'Required for categorization. Some chat proxies work without a token.'
+                : 'Saved encrypted and not shown again.'}
           </p>
         </div>
         <div className="space-y-3 border-t border-gray-200 pt-4 text-sm">
@@ -707,8 +701,8 @@ function AISettingsSection() {
             </datalist>
             <p className="text-xs text-gray-600">
               {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
-              {' '}Only merchant names, direction, counts and categories go to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
-              API charges may apply. Daily analysis covers new transactions. Organize transactions covers older history.
+              {' '}Sends merchant names, direction, counts and categories to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
+              {' '}API charges may apply.
             </p>
             {!settings.api_token_set && <p>Save a token for this provider first.</p>}
             <label className="flex items-center gap-2">
@@ -796,11 +790,8 @@ function PriceSettingsSection() {
           <span>
             <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
-              Fetch current prices daily, including crypto via CoinGecko and exchange rates via the ECB.
-              For USD books, fill missing daily prices in the three-year chart from Coinbase for
-              supported crypto you hold or held. Missing USDC prices use a local estimate of $1.
-              Providers receive symbols and date ranges, never quantities or balances.
-              Off by default. You can always refresh prices in Insights.
+              Sends only symbols and dates to Stooq (stocks and funds), CoinGecko
+              and Coinbase (crypto), Frankfurter (ECB exchange rates) and, when the server has a key, Alpha Vantage.
             </span>
           </span>
         </label>

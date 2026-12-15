@@ -110,7 +110,6 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
               className="mt-1 block w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
             />
           </div>
-          <p className="text-xs text-gray-500">Amount, date and balance don’t change.</p>
           {error && <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
         </div>
         <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-5 py-3">

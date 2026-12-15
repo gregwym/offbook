@@ -89,11 +89,6 @@ export function InsightsPage() {
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Insights</h1>
-          <p className="mt-1 text-sm text-gray-500">
-            {active === SCOPE_HOUSEHOLD
-              ? 'Household aggregates over shared accounts. PII never leaves each member’s book.'
-              : 'Net worth · allocation · spending · budgets · goals — at a glance.'}
-          </p>
         </div>
         {(showSetPrice || needsHistory) && (
           <div className="flex shrink-0 flex-wrap items-start gap-2">
@@ -243,8 +238,7 @@ function FreshSignupEmpty() {
       <Wallet size={32} className="mx-auto text-gray-300 mb-3" />
       <h2 className="text-lg font-medium text-gray-900">Add your first account</h2>
       <p className="mt-1 text-sm text-gray-500">
-        Connect a bank or add one manually. Your net worth, allocation, and
-        spending will populate as soon as transactions arrive.
+        Connect a bank or add one manually.
       </p>
       <Link
         to="/accounts/add"
@@ -320,7 +314,7 @@ function NetWorthBand({
             {trendLoading && <span className="text-[11px] text-gray-400">Loading…</span>}
             {trendError && (
               <span role="alert" className="text-[11px] text-red-600">
-                Couldn’t load that range — still showing the previous one.
+                Couldn’t load that range.
               </span>
             )}
             {/* A range can't change a single month-end (#629); keep it once
@@ -347,7 +341,7 @@ function NetWorthBand({
           </div>
           {trend.length === 0 ? (
             <div className="flex h-full items-center justify-center py-6 text-sm text-gray-400">
-              No trend data yet — net worth will appear here as snapshots accumulate.
+              No trend data yet.
             </div>
           ) : trend.length === 1 ? (
             // One known month-end is not a line (#618): the server omits the

@@ -99,7 +99,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
               </p>
             ) : (
               <p>
-                Report saved. Your ledger hasn’t changed. Review any difference in Reconciliation.
+                Report saved. Review any difference in Reconciliation.
               </p>
             )}
             <Link
@@ -123,7 +123,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
         <>
           <div className="space-y-3 px-5 py-4">
             <p className="text-xs text-gray-500">
-              {liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'} The first report can set an opening balance. Later reports never change your ledger automatically.
+              {liability ? 'Enter what your statement says you owe.' : 'Enter the balance your bank shows.'} The first report can set an opening balance.
             </p>
             {error && (
               <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

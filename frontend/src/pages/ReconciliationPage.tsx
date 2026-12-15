@@ -155,7 +155,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           <section key={cp.observation_id} className="mb-4 space-y-3 rounded-lg border border-amber-200 bg-white p-4 text-sm wrap-anywhere">
             <h2 className="font-semibold text-amber-900">{unit} difference · {cp.difference} {unit}</h2>
             <p>{reportedSubject(cp.source)} {cp.observed_quantity} {unit} on {cp.as_of.slice(0, 10)}. Your ledger on that date shows {cp.ledger} {unit}.</p>
-            <p>Check for missing, pending or duplicate transactions first. If the numbers match later, this notice clears automatically.</p>
+            <p>Check for missing, pending or duplicate transactions first.</p>
             <details>
               <summary className="cursor-pointer py-2 font-medium text-indigo-700">Related transactions ({entries.length})</summary>
               <ul className="max-h-72 divide-y overflow-auto">
@@ -193,7 +193,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
       {!loading && report && report.checkpoints.length === 0 && (
         <p className="mt-6 rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500">
-          No balances reported yet. A missing report does not mean zero.
+          No balances reported yet.
         </p>
       )}
 

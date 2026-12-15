@@ -41,7 +41,6 @@ export function SigninPage() {
         <OffbookMark size={32} />
         Sign in to Offbook
       </h1>
-      <p className="mt-1 text-sm text-gray-500">Your data stays on this instance.</p>
 
       <form onSubmit={submit} className="mt-6 space-y-4">
         <label className="block">

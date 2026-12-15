@@ -42,8 +42,8 @@ export function describeManualPicks(n: number, tense: Tense): string {
 }
 
 // Says what a bulk preview/apply changes per action (#552), e.g.
-// "Preview (3 of 40 transactions): 3 would change category, 2 renamed; 1
-// manual pick stays as it is. Nothing has been changed."
+// "3 transactions: 3 would change category, 2 renamed; 1 manual pick stays
+// as it is."
 export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
   const tense = r.dry_run ? 'would' : 'did'
   const changes = describeRuleChanges(
@@ -61,8 +61,8 @@ export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
   let body: string
   if (r.updated === 0) {
     body = r.dry_run
-      ? `Preview: none of ${r.scanned} transactions would change`
-      : `Nothing to update in ${r.scanned} transactions`
+      ? 'No transactions would change'
+      : 'Nothing to update'
     if (manual) body += `; ${manual}`
   } else {
     const sourceChange = scope === 'organize'
@@ -70,11 +70,11 @@ export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
       : (r.dry_run ? 'they would only record a rule as their source' : 'they now record a rule as their source')
     const what = changes || sourceChange
     body = r.dry_run
-      ? `Preview (${r.updated} of ${r.scanned} transactions): ${what}`
-      : `Updated ${r.updated} of ${r.scanned} transactions: ${what}`
+      ? `${plural(r.updated, 'transaction', 'transactions')}: ${what}`
+      : `Updated ${plural(r.updated, 'transaction', 'transactions')}: ${what}`
     if (manual) body += `; ${manual}`
   }
-  return r.dry_run ? `${body}. Nothing has been changed.` : `${body}.`
+  return `${body}.`
 }
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
