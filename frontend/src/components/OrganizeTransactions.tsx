@@ -5,7 +5,7 @@ import { formatApplyResult, formatUndoResult } from '../lib/ruleChanges'
 import type { ApplyResult } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { AmountDisplay } from './AmountDisplay'
-import { CategoryEditor, Impact, Selection } from './OrganizationPreview'
+import { CategoryEditor, Impact, ReviewScope, Selection } from './OrganizationPreview'
 import {
   applySelection, assign, destination, draftProblem, field, groupBy, number,
   proposalsFor, total, transactions, type Assignment, type CategoryDraft, type Proposal,
@@ -51,7 +51,8 @@ function GroupList({ title, groups, hint, bulk, children }: {
   </details>
 }
 
-export function OrganizeTransactions({ onChange, accountName }: {
+export function OrganizeTransactions({ onChange, accountName, onTransfers }: {
+  onTransfers?: () => void
   onChange: () => void
   accountName: (id: number) => string | undefined
 }) {
@@ -195,7 +196,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
     const target = g.to
     const budget = g.budget_to
     const state = decision(g)
-    const label = g.merchant + ' · ' + number(g.count) + (g.direction === 'debit' ? ' out' : ' in')
+    const label = [g.merchant, g.purpose].filter(Boolean).join(' · ') + ' · ' + number(g.count) + (g.direction === 'debit' ? ' out' : ' in')
+    const keepLabel = 'Keep ' + g.from + ' · review only'
     const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
     return <div key={g.key} className="space-y-2 py-3">
       <div className="flex items-center justify-between gap-2">
@@ -207,23 +209,24 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {!g.no_suggestion && <button type="button" disabled={busy} className="min-h-10 shrink-0 px-2 text-indigo-700"
           onClick={() => setDecisions({ ...decisions, [g.key]: state === 'skip' ? 'later' : 'skip' })}>{state === 'skip' ? 'Unskip' : 'Skip'}</button>}
       </div>
-      {g.review && !original.ready && !g.no_suggestion && <p className="text-xs text-amber-800">{g.reason}</p>}
+      {g.review && !original.ready && (g.can_keep || !g.no_suggestion) && <p className="text-xs text-amber-800">{g.reason}</p>}
       {g.review && <select aria-label={'Category for ' + g.merchant} disabled={busy}
         className={field} value={choices[g.key] ?? ''}
         onChange={e => {
           setChoices({ ...choices, [g.key]: e.target.value })
           setDecisions({ ...decisions, [g.key]: 'later' })
         }}>
-        <option value="">{original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : '') + original.to}</option>
+        <option value="">{original.reviewOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : '') + original.to}</option>
         {proposals.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key)).map(p =>
           <option key={p.key} value={p.key}>Create {destination(p.draft, options)}</option>)}
-        {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+        {g.can_keep && !original.reviewOnly && <option value={g.from_id}>{keepLabel}</option>}
+        {options.filter(o => !g.can_keep || o.id !== g.from_id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
       </select>}
       <p>{target === g.from ? g.from + ' unchanged' : g.from + ' → ' + target}</p>
       <details className="text-xs">
         <summary className="cursor-pointer py-2 text-indigo-700">Details, report and budget</summary>
         <p>{accountName(g.account_id)} · {g.source === 'plaid' ? 'Plaid' : g.source} · Sample {g.sample}</p>
-        {(!g.review || g.no_suggestion) && <p>{g.reason}</p>}
+        {(!g.review || (g.no_suggestion && !g.can_keep)) && <p>{g.reason}</p>}
         {evidence && <p>Bank details · {evidence}</p>}
         <p>Report · {target === g.from ? g.from + ' unchanged' : g.from + ' → ' + target} · <AmountDisplay amount={g.amount} currency={g.symbol} /></p>
         <p>Budget · {budget === g.budget_from ? budget + ' unchanged' : g.budget_from + ' → ' + budget}</p>
@@ -269,6 +272,12 @@ export function OrganizeTransactions({ onChange, accountName }: {
             <p>{transactions(total(rows.filter(g => !g.review)))} ready · {number(proposals.length)} {proposals.length === 1 ? 'new category' : 'new categories'} proposed</p>
             <p>Continue with these results without sending anything.</p>
           </div>
+          {result.inbox && <ReviewScope inbox={result.inbox} onTransfers={!busy && onTransfers ? () => {
+            setResult(undefined)
+            setError('')
+            setMessage('')
+            onTransfers()
+          } : undefined} />}
           <section className="space-y-3 rounded-xl border border-gray-200 p-4">
             <h4 className="font-semibold">Optional AI analysis</h4>
             {result.model ? <>
@@ -292,7 +301,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </>}
         {result?.dry_run && step === 3 && <>
           <h3 className="text-xl font-semibold text-gray-900">Assign transactions</h3>
-          <Selection groups={selected} />
+          <Selection groups={selected} inbox={result.inbox} />
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span>{transactions(total(ready))} ready</span>
             {hasSelection && <button type="button" className="min-h-11 text-indigo-700" onClick={() => toggleReady(false)}>Clear selection</button>}
@@ -300,7 +309,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
           </div>
           <div className="divide-y divide-gray-200 border-y border-gray-200">
             <GroupList title={<span className="text-amber-800">{groupCount(ambiguous.length)} to check</span>} groups={ambiguous}
-              hint="Check to save as your choice. Skip hides a suggestion when you apply. Leave unchecked to decide later.">{groupRow}</GroupList>
+              hint="Check one group at a time. Keep only marks it reviewed. Changing the category saves your choice. Skip hides the suggestion.">{groupRow}</GroupList>
             {groupBy(rows.filter(g => g.ready), g => byKey.get(g.key)!.to).map(([target, matches]) =>
               <GroupList key={target} title={target} groups={matches}
                 bulk={<label className="flex min-h-11 items-center gap-2 font-medium">
@@ -313,12 +322,12 @@ export function OrganizeTransactions({ onChange, accountName }: {
                 hint="Uncheck to leave a group alone. Skip hides the suggestion when you apply.">{groupRow}</GroupList>)}
             <GroupList title="Declined" groups={declined} hint="Leave unchanged or choose another category.">{groupRow}</GroupList>
             <GroupList title="Uncategorized" groups={rows.filter(g => g.no_suggestion && !g.from_id)} hint="No reliable suggestion. Choose a category and check the group to save your choice.">{groupRow}</GroupList>
-            <GroupList title="Keep current category" groups={rows.filter(g => g.no_suggestion && g.from_id)} hint="To save a personal choice, pick a category and check the group.">{groupRow}</GroupList>
+            <GroupList title="Keep current category" groups={rows.filter(g => g.no_suggestion && g.from_id)} hint="Check a group to mark it reviewed without teaching a category. Choose a different category to save a personal choice.">{groupRow}</GroupList>
           </div>
         </>}
         {result?.dry_run && step === 4 && <>
           <h3 className="text-xl font-semibold text-gray-900">Preview changes</h3>
-          {groups.length ? <Impact groups={selected} /> : <p>{message}</p>}
+          {groups.length ? <Impact groups={selected} inbox={result.inbox} /> : <p>{message}</p>}
           {!!skip.length && <p>Hide suggestions for {transactions(total(skipped))}. Skipping does not change transactions.</p>}
           <p>Apply locally without an AI call. You can undo the latest transaction changes.</p>
         </>}

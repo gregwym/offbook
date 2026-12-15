@@ -67,6 +67,8 @@ type PatternRequest struct {
 }
 
 type PatternGroup struct {
+	CanKeep         bool            `json:"can_keep,omitempty"`
+	Purpose         string          `json:"purpose,omitempty"`
 	Key             string          `json:"key"`
 	Merchant        string          `json:"merchant"`
 	Direction       string          `json:"direction"`
@@ -97,6 +99,7 @@ type patternRow struct {
 	changedRule   bool
 }
 type pattern struct {
+	skipKeys []string
 	PatternGroup
 	rows                                       []patternRow
 	candidate                                  categorization.Candidate
@@ -109,14 +112,15 @@ type pattern struct {
 	parentID                                   *int64
 }
 type patternBook struct {
-	groups  []*pattern
-	pending []*pattern
-	cats    map[int64]model.Category
-	slugs   map[string]int64
-	options []categorization.CategoryOption
-	cache   map[string]model.AICategorizationVerdict
-	config  *model.UserSettings
-	budgets map[int64]bool
+	investments map[int64]bool
+	groups      []*pattern
+	pending     []*pattern
+	cats        map[int64]model.Category
+	slugs       map[string]int64
+	options     []categorization.CategoryOption
+	cache       map[string]model.AICategorizationVerdict
+	config      *model.UserSettings
+	budgets     map[int64]bool
 }
 
 func digest(fields ...any) string {
@@ -196,6 +200,14 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	if err != nil {
 		return nil, err
 	}
+	var settled map[int64]bool
+	if !daily {
+		settled, err = repository.ReviewedInOrganization(ctx, s.db, uid)
+		if err != nil {
+			return nil, err
+		}
+	}
+	b.investments = map[int64]bool{}
 	counts := map[int64]int{}
 	purposes := map[merchantKey]map[string]bool{}
 	byKey := map[string]*pattern{}
@@ -241,6 +253,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				m = b.slugs["transfer"]
 			}
 			if src.Product == "investment" && !transfer {
+				b.investments[t.ID] = true
 				continue
 			}
 			if src.Primary == "INCOME" && t.Amount.IsNegative() {
@@ -284,6 +297,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			}
 			if daily {
 				next.Tags, next.AutoTags = t.Tags, t.AutoTags
+			}
+			if settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags) {
+				continue
 			}
 			if daily && fixed {
 				continue
@@ -667,12 +683,10 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	if !daily {
 		b.discoverCategories(s.verdictThreshold)
 	}
+	b.decisions(s.verdictThreshold, daily)
 	var apply []*pattern
 	var dismiss []string
 	for _, g := range b.groups {
-		if !b.propose(g, s.verdictThreshold) {
-			continue
-		}
 		if preview {
 			res.Groups = append(res.Groups, g.PatternGroup)
 			if !g.Review {
@@ -686,6 +700,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		if skipped[g.Key] {
 			dismiss = append(dismiss, g.skipKey)
+			dismiss = append(dismiss, g.skipKeys...)
 			delete(skipped, g.Key)
 			continue
 		}
@@ -704,8 +719,18 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					return res, ErrPatternChanged
 				}
 				g.Create = false
-				for i := range g.rows {
-					setCategory(&g.rows[i].after, id, "manual")
+				if g.CanKeep && id == g.FromID {
+					// Confirm the review, not a new merchant preference.
+					g.Review = false
+					for i := range g.rows {
+						r := &g.rows[i]
+						r.after, r.changedRule = r.before, false
+						r.after.ReviewedAt = new(time.Now().UTC())
+					}
+				} else {
+					for i := range g.rows {
+						setCategory(&g.rows[i].after, id, "manual")
+					}
 				}
 			}
 			if g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
@@ -717,6 +742,11 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		apply = append(apply, g)
 	}
 	if preview {
+		inbox, scopeErr := s.reviewInbox(ctx, uid, b)
+		if scopeErr != nil {
+			return res, scopeErr
+		}
+		res.Inbox = inbox
 		for _, o := range b.options {
 			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID)})
 		}

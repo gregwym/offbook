@@ -248,6 +248,60 @@ describe('TransactionsPage review inbox (#424)', () => {
     ])
   })
 
+  it('keeps one bank purpose as review only and routes possible pairs to transfer review', async () => {
+    const calls: unknown[] = []
+    const group = { key: 'food', merchant: 'Harbor', count: 3, purpose: 'Groceries', direction: 'debit',
+      from: 'Food', from_id: 1, to: 'Snacks', parent: 'Food', can_keep: true, create: true, review: true,
+      marks_reviewed: true, changes_category: true, changes_tags: true, reason: 'Mixed uses', amount: '-12', symbol: 'USD' }
+    const inbox = { total: 8, uncategorized: 2, here: 4, possible_transfers: 1, unpaired: 2, pending: 1 }
+    server.use(
+      http.get(API + '/transfers/candidates', () => HttpResponse.json({ total: 1,
+        data: [{ transaction_a: fx.transaction1, transaction_b: { ...fx.transaction1, id: 2, amount: '50' } }] })),
+      http.post(API + '/categorization-rules/apply', async ({ request }) => {
+        const body = await request.json() as { dry_run?: boolean }
+        calls.push(body)
+        return HttpResponse.json({ data: { scanned: 4, updated: body.dry_run ? 0 : 3, dry_run: !!body.dry_run,
+          inbox, groups: [group, { ...group, key: 'other', count: 1, purpose: 'Electronics', create: false,
+            no_suggestion: true, to: 'Food', changes_category: false }],
+          options: [{ id: 1, name: 'Food', can_parent: true }, { id: 2, name: 'Travel' }] } })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByText('Needs review · 8')).toBeVisible()
+    expect(screen.getByText('6 categorized · 2 uncategorized')).toBeVisible()
+    press('Review possible transfers')
+    expect(await screen.findByRole('button', { name: /confirm match/i })).toBeVisible()
+    expect(screen.queryByText('Review your history')).toBeNull()
+    press('Close')
+    press('Organize transactions')
+    await continueLocally()
+    press('Assign transactions')
+    expect(screen.getByText('0 transactions selected')).toBeVisible()
+    fireEvent.click(screen.getByText('Keep current category · 1 transaction'))
+    const other = await screen.findByRole('checkbox', { name: 'Harbor · Electronics · 1 out' })
+    expect(other).not.toBeChecked()
+    fireEvent.click(screen.getByText('1 group to check'))
+    const box = await screen.findByRole('checkbox', { name: 'Harbor · Groceries · 3 out' })
+    const dropdown = screen.getAllByLabelText('Category for Harbor')[0]
+    fireEvent.change(dropdown, { target: { value: '2' } })
+    fireEvent.click(box)
+    expect(screen.getByText('Category changes · 3')).toBeVisible()
+    expect(screen.getByText('Saved as your category choices · 3')).toBeVisible()
+    fireEvent.change(dropdown, { target: { value: '1' } })
+    expect(box).not.toBeChecked()
+    fireEvent.click(box)
+    expect(other).not.toBeChecked()
+    press('Preview changes')
+    expect(screen.getByText('Marked reviewed only · 3')).toBeVisible()
+    expect(screen.getByText('Still needs review after applying · 5')).toBeVisible()
+    expect(screen.getByText('No category totals move.')).toBeVisible()
+    expect(screen.queryByText(/Automatic tag changes|Saved as your category choices/)).toBeNull()
+    press('Apply to 3 transactions')
+    await waitFor(() => expect(calls).toHaveLength(3))
+    expect(calls[2]).toEqual({ scope: 'organize', selected: ['food'], skip: [], choices: { food: 1 } })
+  })
+
   it('keeps mixed uses and missing categories optional and counts the current selection in transactions', async () => {
     const calls: unknown[] = []
     const group = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD',
