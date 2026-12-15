@@ -17,6 +17,14 @@ import * as fx from '../test/fixtures'
 
 const API = '/api/v1'
 
+// Ready with every depth band (#814) settled.
+function settled(result: { current: ReturnType<typeof useScopedInsights> }) {
+  return waitFor(() => {
+    expect(result.current.state).toBe('ready')
+    if (result.current.state === 'ready') expect(result.current.data.pending.size).toBe(0)
+  })
+}
+
 describe('useScopedInsights (personal scope)', () => {
   beforeEach(() => {
     resetStores()
@@ -64,7 +72,7 @@ describe('useScopedInsights (personal scope)', () => {
       http.get(`${API}/dashboard/category-trend`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })),
     )
     const { result } = renderHook(() => useScopedInsights())
-    await waitFor(() => expect(result.current.state).toBe('ready'))
+    await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
     expect(result.current.data.category_trend).toEqual([])
@@ -76,7 +84,7 @@ describe('useScopedInsights (personal scope)', () => {
   it('drops the recurring band instead of failing the whole page when recurring errors (#368)', async () => {
     server.use(http.get(`${API}/dashboard/recurring`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
     const { result } = renderHook(() => useScopedInsights())
-    await waitFor(() => expect(result.current.state).toBe('ready'))
+    await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
     expect(result.current.data.recurring).toEqual([])
@@ -86,7 +94,7 @@ describe('useScopedInsights (personal scope)', () => {
 
   it('returns the full computed shape on full success', async () => {
     const { result } = renderHook(() => useScopedInsights())
-    await waitFor(() => expect(result.current.state).toBe('ready'))
+    await settled(result)
     if (result.current.state !== 'ready') throw new Error('unreachable')
     const { data } = result.current
     expect(data.scope).toBe('personal')
@@ -142,6 +150,30 @@ describe('useScopedInsights (personal scope)', () => {
     expect(data.top_merchants).toEqual(fx.topMerchants)
     expect(data.cash_flow).toEqual(fx.cashFlow)
     expect(data.recurring).toEqual(fx.recurring)
+  })
+
+  it('shows the page before the slow recurring read returns (#814)', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get(`${API}/dashboard/recurring`, async () => {
+        await gate
+        return HttpResponse.json({ data: fx.recurring, total: fx.recurring.length })
+      }),
+    )
+    const { result } = renderHook(() => useScopedInsights())
+    await waitFor(() => {
+      expect(result.current.state).toBe('ready')
+      if (result.current.state === 'ready') expect([...result.current.data.pending]).toEqual(['recurring'])
+    })
+    if (result.current.state !== 'ready') throw new Error('unreachable')
+    expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
+    expect(result.current.data.cash_flow).toEqual(fx.cashFlow)
+    expect(result.current.data.recurring).toEqual([])
+    release()
+    await settled(result)
+    if (result.current.state !== 'ready') throw new Error('unreachable')
+    expect(result.current.data.recurring).toEqual(fx.recurring)
   })
 
   afterEach(() => {

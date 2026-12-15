@@ -55,11 +55,26 @@ const merchantLabelSQL = `COALESCE(NULLIF(m.merchant_name, ''), NULLIF(m.descrip
 
 // spendLineCond is the spending-lens predicate over spend_lines aliased s
 // (joined to its transaction as m) — the same rows SpendByCategory,
-// TopMerchants and budget spend sum (#571).
+// TopMerchants and budget spend sum (#571). It repeats the account and date
+// bounds that filtered() applies to the outer rows: spend_lines works out
+// is_transfer for every line it reads, so leaving the bounds outside made a
+// one-month drill-down pay for the whole history (#795).
 func spendLineCond(userID int64, f TransactionFilter) (string, []any) {
 	cond := `s.user_id = ? AND s.deleted_at IS NULL AND s.is_transfer = FALSE
 		AND s.kind = 'flow' AND (s.amount < 0 OR s.is_refund)`
 	args := []any{userID}
+	if f.AccountID != nil {
+		cond += " AND s.account_id = ?"
+		args = append(args, *f.AccountID)
+	}
+	if f.From != nil {
+		cond += " AND s.transaction_date >= ?"
+		args = append(args, *f.From)
+	}
+	if f.To != nil {
+		cond += " AND s.transaction_date <= ?"
+		args = append(args, *f.To)
+	}
 	switch {
 	case f.UncategorizedOnly:
 		cond += " AND s.category_id IS NULL"

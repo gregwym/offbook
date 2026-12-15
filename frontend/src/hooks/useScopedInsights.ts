@@ -184,10 +184,10 @@ export type InsightsData = {
   budgets: InsightsBudgetRow[]
   goals: InsightsGoalRow[]
   accounts: InsightsAccountRow[]
-  // Spending depth (#367) — fetched via their own Promise.allSettled fan-out
-  // (see loadPersonal/loadHousehold) so a failure on any one degrades just
-  // that section instead of blanking the page. Empty array = either no
-  // data or the fetch failed; the band renders its own empty state either way.
+  // Spending depth (#367) — each fetched on its own so a failure degrades
+  // just that section instead of blanking the page (empty array = no data or
+  // the fetch failed), and arriving after the page is shown (#814): a key in
+  // `pending` is still on its way.
   category_trend: InsightsCategoryTrendRow[]
   top_merchants: InsightsMerchantRow[]
   cash_flow: InsightsCashFlowMonth[]
@@ -198,6 +198,23 @@ export type InsightsData = {
   // "live / in-grace" hint without re-fetching.
   live_member_count?: number
   in_grace_count?: number
+  pending: ReadonlySet<DepthKey>
+}
+
+// The bands that render after the rest of the page (#814). They are the
+// slowest reads (whole-history recurring detection, month-by-month series),
+// so the page no longer waits for them.
+export type DepthKey = 'by_category' | 'category_trend' | 'top_merchants' | 'cash_flow' | 'recurring'
+
+type DepthRequests = { [K in DepthKey]?: Promise<InsightsData[K]> }
+
+// A load starts every request at once; `core` resolves with the page minus
+// the depth bands, which settle one by one.
+type Load = { core: Promise<InsightsData>; depth: DepthRequests }
+
+// A failed depth read shows as that band's empty state (#266 pattern).
+function band<T>(request: Promise<T[]>): Promise<T[]> {
+  return request.catch(() => [])
 }
 
 type Result =
@@ -280,14 +297,29 @@ export function useScopedInsights(): Result & { reload: () => void } & TrendCont
     let cancelled = false
 
     const run = async () => {
+      const { core, depth } =
+        active === SCOPE_HOUSEHOLD && householdId != null
+          ? loadHousehold(monthsRef.current)
+          : loadPersonal(monthsRef.current)
+      let data: InsightsData
       try {
-        const data =
-          active === SCOPE_HOUSEHOLD && householdId != null
-            ? await loadHousehold(monthsRef.current)
-            : await loadPersonal(monthsRef.current)
-        if (!cancelled) setResult({ state: 'ready', data })
+        data = await core
       } catch (err) {
         if (!cancelled) setResult({ state: 'error', error: errMsg(err) })
+        return
+      }
+      if (cancelled) return
+      setResult({ state: 'ready', data })
+      for (const key of Object.keys(depth) as DepthKey[]) {
+        void depth[key]!.then((value) => {
+          if (cancelled) return
+          setResult((r) => {
+            if (r.state !== 'ready') return r
+            const pending = new Set(r.data.pending)
+            pending.delete(key)
+            return { state: 'ready', data: { ...r.data, [key]: value, pending } }
+          })
+        })
       }
     }
     void run()
@@ -299,115 +331,132 @@ export function useScopedInsights(): Result & { reload: () => void } & TrendCont
   return { ...result, reload, trendMonths, trendLoading, trendError, setTrendMonths }
 }
 
-async function loadPersonal(trendMonths = 12): Promise<InsightsData> {
-  const [summary, trend, allocation, budgets, goals, accountsResp, categories] =
-    await Promise.all([
+function loadPersonal(trendMonths = 12): Load {
+  // Everything starts now; nothing waits on an unrelated request (#814).
+  const depth: DepthRequests = {
+    // Positive spend per category (income excluded, negative = net refund);
+    // summary.by_category is the signed ledger sum and is not a spending series.
+    by_category: band(getSpendByCategory()),
+    category_trend: band(getCategoryTrend(6)),
+    top_merchants: band(getTopMerchants(10)),
+    cash_flow: band(getCashFlow(6)),
+    recurring: band(getRecurring()),
+  }
+  const accountsRequest = listAccounts({})
+  // Linked accounts are labelled by their institution's name; only asked
+  // for when some account is linked. A failure falls back to "Linked bank".
+  const plaidNamesRequest = accountsRequest
+    .then((resp) => (resp.items.some((a) => a.plaid_item_id) ? listItems() : { items: [], total: 0 }))
+    .then(
+      (resp) => {
+        const names = new Map<string, string>()
+        for (const it of resp.items) if (it.institution_name) names.set(it.plaid_item_id, it.institution_name)
+        return names
+      },
+      () => new Map<string, string>(),
+    )
+  // Per-budget spend — fan out, drop silently on row failures so one
+  // missing spend doesn't blank the band.
+  const budgetsRequest = listBudgets().then(async (budgets) => {
+    const active = budgets.filter((b) => b.is_active)
+    const spend = await Promise.allSettled(active.map((b) => getBudgetSpend(b.id)))
+    return active.map((b, i) => ({ budget: b, spend: spend[i] }))
+  })
+
+  const core = (async (): Promise<InsightsData> => {
+    const [summary, trend, allocation, budgets, goals, accountsResp, categories, plaidNames] = await Promise.all([
       getDashboardSummary('current_month'),
       getNetWorth(trendMonths),
       getAllocation(),
-      listBudgets(),
+      budgetsRequest,
       listGoals(),
-      listAccounts({}),
+      accountsRequest,
       listCategories(),
+      plaidNamesRequest,
     ])
 
-  // Per-budget spend — fan out, drop silently on row failures so one
-  // missing spend doesn't blank the band.
-  const activeBudgets = budgets.filter((b) => b.is_active)
-  const spendResults = await Promise.allSettled(
-    activeBudgets.map((b) => getBudgetSpend(b.id)),
-  )
+    const categoryName = new Map<number, string>()
+    for (const c of categories) categoryName.set(c.id, c.name)
 
-  // Spending-depth bands (#367) — own Promise.allSettled so a failure on
-  // any one degrades just that band, not the whole page (#266 pattern).
-  const [trendResult, merchantsResult, cashFlowResult, recurringResult, spendResult, itemsResult] = await Promise.allSettled([
-    getCategoryTrend(6),
-    getTopMerchants(10),
-    getCashFlow(6),
-    getRecurring(),
-    // Positive spend per category (income excluded, negative = net refund);
-    // summary.by_category is the signed ledger sum and is not a spending series.
-    getSpendByCategory(),
-    // Linked accounts are labelled by their institution's name; only asked
-    // for when some account is linked. A failure falls back to "Linked bank".
-    accountsResp.items.some((a) => a.plaid_item_id) ? listItems() : Promise.resolve({ items: [], total: 0 }),
-  ])
-  const plaidNames = new Map<string, string>()
-  if (itemsResult.status === 'fulfilled') {
-    for (const it of itemsResult.value.items) if (it.institution_name) plaidNames.set(it.plaid_item_id, it.institution_name)
-  }
+    const budgetRows: InsightsBudgetRow[] = []
+    for (const { budget: b, spend: r } of budgets) {
+      if (r.status !== 'fulfilled') continue
+      budgetRows.push({
+        id: b.id,
+        category_id: b.category_id,
+        category_name: categoryName.get(b.category_id) ?? '—',
+        period: b.period,
+        limit: r.value.limit,
+        spending_complete: r.value.spending_complete,
+        currency: r.value.currency,
+        carryover: r.value.carryover,
+        available: r.value.available,
+        spent: r.value.spent,
+        pct: r.value.pct,
+        period_start: r.value.period_start,
+        period_end: r.value.period_end,
+      })
+    }
 
-  const categoryName = new Map<number, string>()
-  for (const c of categories) categoryName.set(c.id, c.name)
-
-  const budgetRows: InsightsBudgetRow[] = []
-  activeBudgets.forEach((b, i) => {
-    const r = spendResults[i]
-    if (r.status !== 'fulfilled') return
-    budgetRows.push({
-      id: b.id,
-      category_id: b.category_id,
-      category_name: categoryName.get(b.category_id) ?? '—',
-      period: b.period,
-      limit: r.value.limit,
-      spending_complete: r.value.spending_complete,
-      currency: r.value.currency,
-      carryover: r.value.carryover,
-      available: r.value.available,
-      spent: r.value.spent,
-      pct: r.value.pct,
-      period_start: r.value.period_start,
-      period_end: r.value.period_end,
-    })
-  })
-
-  return {
-    scope: 'personal',
-    period: { from: summary.period.from, to: summary.period.to },
-    net_worth: summary.net_worth,
-    net_worth_complete: summary.net_worth_complete,
-    net_worth_unpriced: summary.net_worth_unpriced,
-    net_worth_currency: summary.net_worth_currency,
-    income: summary.income,
-    spending: summary.spending,
-    by_category: spendResult.status === 'fulfilled' ? spendResult.value : [],
-    net_worth_trend: trend.map((p) => ({
-      date: p.date.slice(0, 10),
-      value: p.total,
-      complete: p.complete,
-      by_kind: p.by_kind,
-    })),
-    allocation: allocation.map((a) => ({ kind: a.kind, value: a.value, complete: a.complete })),
-    budgets: budgetRows,
-    goals: goals.map((g) => ({
-      id: g.id,
-      name: g.name,
-      target: g.target_amount,
-      current: g.current_amount,
-      progress_pct: g.progress_pct,
-      target_date: g.target_date ?? null,
-    })),
-    accounts: accountsResp.items.map((a) => ({
-      id: a.id,
-      name: a.name,
-      account_type: a.account_type,
-      currency: a.currency,
-      balance: a.balance,
-      balance_complete: a.balance_complete,
-      institution: institutionLabel(a, plaidNames),
-      last_synced_at: a.last_synced_at,
-      needs_attention: a.needs_attention,
-    })),
-    category_trend: trendResult.status === 'fulfilled' ? trendResult.value : [],
-    top_merchants: merchantsResult.status === 'fulfilled' ? merchantsResult.value : [],
-    cash_flow: cashFlowResult.status === 'fulfilled' ? cashFlowResult.value : [],
-    recurring: recurringResult.status === 'fulfilled' ? recurringResult.value : [],
-  }
+    return {
+      scope: 'personal',
+      period: { from: summary.period.from, to: summary.period.to },
+      net_worth: summary.net_worth,
+      net_worth_complete: summary.net_worth_complete,
+      net_worth_unpriced: summary.net_worth_unpriced,
+      net_worth_currency: summary.net_worth_currency,
+      income: summary.income,
+      spending: summary.spending,
+      by_category: [],
+      net_worth_trend: trend.map((p) => ({
+        date: p.date.slice(0, 10),
+        value: p.total,
+        complete: p.complete,
+        by_kind: p.by_kind,
+      })),
+      allocation: allocation.map((a) => ({ kind: a.kind, value: a.value, complete: a.complete })),
+      budgets: budgetRows,
+      goals: goals.map((g) => ({
+        id: g.id,
+        name: g.name,
+        target: g.target_amount,
+        current: g.current_amount,
+        progress_pct: g.progress_pct,
+        target_date: g.target_date ?? null,
+      })),
+      accounts: accountsResp.items.map((a) => ({
+        id: a.id,
+        name: a.name,
+        account_type: a.account_type,
+        currency: a.currency,
+        balance: a.balance,
+        balance_complete: a.balance_complete,
+        institution: institutionLabel(a, plaidNames),
+        last_synced_at: a.last_synced_at,
+        needs_attention: a.needs_attention,
+      })),
+      category_trend: [],
+      top_merchants: [],
+      cash_flow: [],
+      recurring: [],
+      pending: new Set(Object.keys(depth) as DepthKey[]),
+    }
+  })()
+  return { core, depth }
 }
 
-async function loadHousehold(trendMonths = 12): Promise<InsightsData> {
-  const [dashboard, trend, allocation, accounts, budgetPace, goalProgress] =
-    await Promise.all([
+function loadHousehold(trendMonths = 12): Load {
+  const depth: DepthRequests = {
+    // Positive spend per category, income excluded — the personal predicate
+    // (#619); dashboard.by_category is the signed ledger sum.
+    by_category: band(getHouseholdSpendByCategory()),
+    category_trend: band(getHouseholdCategoryTrend(6)),
+    top_merchants: band(getHouseholdTopMerchants(10)),
+    cash_flow: band(getHouseholdCashFlow(6)),
+  }
+
+  const core = (async (): Promise<InsightsData> => {
+    const [dashboard, trend, allocation, accounts, budgetPace, goalProgress] = await Promise.all([
       getHouseholdDashboard('current_month'),
       getHouseholdNetWorthTrend(trendMonths),
       getHouseholdAllocation(),
@@ -416,85 +465,77 @@ async function loadHousehold(trendMonths = 12): Promise<InsightsData> {
       getGoalProgress(),
     ])
 
-  // Spending-depth bands (#367) — own Promise.allSettled so a failure on
-  // any one degrades just that band, not the whole page (#266 pattern).
-  const [trendResult, merchantsResult, cashFlowResult, spendResult] = await Promise.allSettled([
-    getHouseholdCategoryTrend(6),
-    getHouseholdTopMerchants(10),
-    getHouseholdCashFlow(6),
-    // Positive spend per category, income excluded — the personal predicate
-    // (#619); dashboard.by_category is the signed ledger sum.
-    getHouseholdSpendByCategory(),
-  ])
+    // BudgetPace names each category server-side (#615); "Category #N"
+    // only if the category is gone.
+    const budgetRows: InsightsBudgetRow[] = budgetPace.map((p) => ({
+      id: p.budget_id,
+      category_id: p.category_id,
+      category_name: p.category_name || `Category #${p.category_id}`,
+      period: p.period,
+      limit: p.budget,
+      spending_complete: p.spending_complete,
+      currency: p.currency,
+      carryover: p.carryover,
+      available: p.available,
+      spent: p.spent,
+      pct: Number.parseFloat(p.pace) || 0,
+    }))
 
-  // BudgetPace names each category server-side (#615); "Category #N"
-  // only if the category is gone.
-  const budgetRows: InsightsBudgetRow[] = budgetPace.map((p) => ({
-    id: p.budget_id,
-    category_id: p.category_id,
-    category_name: p.category_name || `Category #${p.category_id}`,
-    period: p.period,
-    limit: p.budget,
-    spending_complete: p.spending_complete,
-    currency: p.currency,
-    carryover: p.carryover,
-    available: p.available,
-    spent: p.spent,
-    pct: Number.parseFloat(p.pace) || 0,
-  }))
-
-  return {
-    scope: 'household',
-    period: { from: dashboard.period.from, to: dashboard.period.to },
-    net_worth: dashboard.net_worth,
-    net_worth_currency: dashboard.net_worth_currency,
-    net_worth_complete: dashboard.net_worth_complete,
-    net_worth_unpriced: dashboard.net_worth_unpriced,
-    income: dashboard.income,
-    spending: dashboard.spending,
-    by_category: spendResult.status === 'fulfilled' ? spendResult.value : [],
-    net_worth_trend: trend.map((p) => ({
-      date: p.date.slice(0, 10),
-      value: p.value,
-      complete: p.complete,
-      by_kind: p.by_kind,
-    })),
-    allocation: allocation.map((a) => ({ kind: a.kind, value: a.value, complete: a.complete })),
-    budgets: budgetRows,
-    goals: goalProgress.map((g) => ({
-      id: g.goal_id,
-      name: g.name,
-      target: g.target_amount,
-      current: g.current_amount,
-      progress_pct: Number.parseFloat(g.progress) || 0,
-      target_date: g.target_date ?? null,
-    })),
-    accounts: accounts.map((a) => ({
-      id: a.account_id,
-      name: a.name,
-      account_type: a.account_type,
-      currency: a.currency,
-      balance: a.balance,
-      balance_complete: a.complete,
-      balance_checked_on: a.balance_checked_on,
-      // Household-shared accounts can be either Plaid-linked or manual,
-      // but the aggregator doesn't surface that distinction (would leak
-      // a per-owner plaid_item indicator), so no institution is shown.
-      institution: null,
-      last_synced_at: null,
-      owner_user_id: a.owner_user_id,
-      visibility: a.visibility,
-    })),
-    category_trend: trendResult.status === 'fulfilled' ? trendResult.value : [],
-    top_merchants: merchantsResult.status === 'fulfilled' ? merchantsResult.value : [],
-    cash_flow: cashFlowResult.status === 'fulfilled' ? cashFlowResult.value : [],
-    // Recurring detection is personal-scope only for #368 — household needs
-    // its own aggregator design (privacy rules for cross-member cadence
-    // data aren't defined yet).
-    recurring: [],
-    live_member_count: dashboard.live_member_count,
-    in_grace_count: dashboard.in_grace_count,
-  }
+    return {
+      scope: 'household',
+      period: { from: dashboard.period.from, to: dashboard.period.to },
+      net_worth: dashboard.net_worth,
+      net_worth_currency: dashboard.net_worth_currency,
+      net_worth_complete: dashboard.net_worth_complete,
+      net_worth_unpriced: dashboard.net_worth_unpriced,
+      income: dashboard.income,
+      spending: dashboard.spending,
+      by_category: [],
+      net_worth_trend: trend.map((p) => ({
+        date: p.date.slice(0, 10),
+        value: p.value,
+        complete: p.complete,
+        by_kind: p.by_kind,
+      })),
+      allocation: allocation.map((a) => ({ kind: a.kind, value: a.value, complete: a.complete })),
+      budgets: budgetRows,
+      goals: goalProgress.map((g) => ({
+        id: g.goal_id,
+        name: g.name,
+        target: g.target_amount,
+        current: g.current_amount,
+        progress_pct: Number.parseFloat(g.progress) || 0,
+        target_date: g.target_date ?? null,
+      })),
+      accounts: accounts.map((a) => ({
+        id: a.account_id,
+        name: a.name,
+        account_type: a.account_type,
+        currency: a.currency,
+        balance: a.balance,
+        balance_complete: a.complete,
+        balance_checked_on: a.balance_checked_on,
+        // Household-shared accounts can be either Plaid-linked or manual,
+        // but the aggregator doesn't surface that distinction (would leak
+        // a per-owner plaid_item indicator), so no institution is shown.
+        institution: null,
+        last_synced_at: null,
+        owner_user_id: a.owner_user_id,
+        visibility: a.visibility,
+      })),
+      category_trend: [],
+      top_merchants: [],
+      cash_flow: [],
+      // Recurring detection is personal-scope only for #368 — household needs
+      // its own aggregator design (privacy rules for cross-member cadence
+      // data aren't defined yet).
+      recurring: [],
+      live_member_count: dashboard.live_member_count,
+      in_grace_count: dashboard.in_grace_count,
+      pending: new Set(Object.keys(depth) as DepthKey[]),
+    }
+  })()
+  return { core, depth }
 }
 
 function errMsg(err: unknown): string {

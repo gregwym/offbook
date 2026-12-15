@@ -63,6 +63,25 @@ describe('InsightsPage smoke', () => {
     renderPage(<InsightsPage />)
     await expectHealthySmoke()
   })
+
+  it('shows the page while recurring charges are still loading, then fills them in (#814)', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    server.use(
+      http.get('*/dashboard/recurring', async () => {
+        await gate
+        return HttpResponse.json({ data: fx.recurring, total: fx.recurring.length })
+      }),
+    )
+    renderPage(<InsightsPage />)
+    const heading = await screen.findByRole('heading', { name: 'Recurring charges' })
+    const recurring = heading.closest('div')!.parentElement!
+    expect(within(recurring).getByRole('status')).toHaveTextContent('Loading…')
+    expect(recurring).not.toHaveTextContent('No recurring charges detected yet.')
+    release()
+    expect(await within(recurring).findByText('Netflix')).toBeInTheDocument()
+    expect(within(recurring).queryByRole('status')).not.toBeInTheDocument()
+  })
 })
 
 // #617: the net-worth card is about balance — cash flow lives only in the

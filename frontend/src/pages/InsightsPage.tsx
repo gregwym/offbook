@@ -49,7 +49,7 @@ import { accountTypeLabel } from '../types/account'
 import { assetKindLabel } from '../types/asset'
 import { PartialBadge } from '../components/PartialBadge'
 import { SetPriceModal } from '../components/SetPriceModal'
-import { DEFAULT_TREND_MONTHS, TREND_RANGES, useScopedInsights, type InsightsData } from '../hooks/useScopedInsights'
+import { DEFAULT_TREND_MONTHS, TREND_RANGES, useScopedInsights, type DepthKey, type InsightsData } from '../hooks/useScopedInsights'
 import { useScopeStore } from '../store/scopeStore'
 import { SCOPE_HOUSEHOLD } from '../types/scope'
 
@@ -617,6 +617,9 @@ function SpendingBand({ data }: { data: InsightsData }) {
   const hasTotals = totals != null && (totals.complete === false || num(totals.inflow) !== 0 || num(totals.outflow) !== 0)
   const busy = month != null && past.state === 'loading'
   const failed = month != null && past.state === 'error'
+  // The current month's bands arrive after the page shows (#814).
+  const arriving = (key: DepthKey) => month == null && data.pending.has(key)
+  const emptyText = (key: DepthKey) => (busy || arriving(key) ? 'Loading…' : failed ? 'Not loaded.' : undefined)
   const when = month ? `in ${monthLabel(month)}` : 'in this period yet'
   const max = rows.reduce((acc, r) => Math.max(acc, num(r.amount)), 0)
   return (
@@ -628,9 +631,9 @@ function SpendingBand({ data }: { data: InsightsData }) {
         </h2>
       </div>
       <MonthStepper month={month} onChange={setMonth} label="Spending month" className="mt-3" />
-      {busy ? (
+      {busy || arriving('by_category') ? (
         <div className="mt-3 py-6 text-center text-sm text-gray-400" role="status">
-          Loading {monthLabel(month)}…
+          Loading {monthLabel(month ?? currentMonth())}…
         </div>
       ) : failed ? (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-800" role="alert">
@@ -698,24 +701,24 @@ function SpendingBand({ data }: { data: InsightsData }) {
           currency={data.net_worth_currency}
           months={month ? (past.state === 'ready' ? past.cashFlowSeries : []) : data.cash_flow}
           selected={month ?? currentMonth()}
-          empty={busy ? 'Loading…' : failed ? 'Not loaded.' : undefined}
+          empty={emptyText('cash_flow')}
         />
         <CategoryTrendList
           currency={data.net_worth_currency}
           items={trend}
           title={`${monthLabel(month ?? currentMonth())} vs. average`}
-          empty={busy ? 'Loading…' : failed ? 'Not loaded.' : undefined}
+          empty={emptyText('category_trend')}
         />
         <TopMerchantsList
           currency={data.net_worth_currency}
           rows={merchants}
           title={month ? `Top merchants · ${monthLabel(month)}` : 'Top merchants'}
-          empty={busy ? 'Loading…' : failed ? 'Not loaded.' : month ? `No merchant spend in ${monthLabel(month)}.` : 'No merchant spend yet.'}
+          empty={emptyText('top_merchants') ?? (month ? `No merchant spend in ${monthLabel(month)}.` : 'No merchant spend yet.')}
           hrefFor={drill ? (merchant) => spendingHref({ start: period.from, end: period.to, merchant }) : undefined}
         />
       </div>
 
-      {data.scope === 'personal' && <RecurringList items={data.recurring} />}
+      {data.scope === 'personal' && <RecurringList items={data.recurring} loading={data.pending.has('recurring')} />}
     </section>
   )
 }
@@ -784,7 +787,7 @@ function MonthTotals({
 // carry the monthly total; ones that stopped arriving (#653) are listed
 // apart, without a cost, so a cancelled subscription neither inflates the
 // total nor vanishes without a trace.
-function RecurringList({ items }: { items: InsightsData['recurring'] }) {
+function RecurringList({ items, loading }: { items: InsightsData['recurring']; loading: boolean }) {
   const active = items.filter((r) => r.status !== 'lapsed')
   const lapsed = items.filter((r) => r.status === 'lapsed')
   const total = active.reduce((sum, r) => addDecimal(sum, r.monthly_equivalent), '0')
@@ -801,7 +804,11 @@ function RecurringList({ items }: { items: InsightsData['recurring'] }) {
           </p>
         )}
       </div>
-      {items.length === 0 ? (
+      {loading ? (
+        <div className="mt-2 py-4 text-center text-xs text-gray-400" role="status">
+          Loading…
+        </div>
+      ) : items.length === 0 ? (
         <div className="mt-2 py-4 text-center text-xs text-gray-400">
           No recurring charges detected yet.
         </div>

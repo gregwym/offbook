@@ -351,6 +351,7 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 
 	from, to := d("2026-05-01"), d("2026-05-31")
 	ptr := func(v int64) *int64 { return &v }
+	ptr2 := func(v time.Time) *time.Time { return &v }
 	tests := []struct {
 		name  string
 		f     repository.TransactionFilter
@@ -376,6 +377,13 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 		{"whole period",
 			repository.TransactionFilter{Spending: true, From: &from, To: &to},
 			[]int64{ids[0], ids[1], ids[2], ids[3], split}, "180"},
+		// The account-and-day link from account history (#795).
+		{"one account on one day",
+			repository.TransactionFilter{Spending: true, AccountID: ptr(accA), From: ptr2(d("2026-05-11")), To: ptr2(d("2026-05-11"))},
+			[]int64{split}, "60"},
+		{"one account, no dates",
+			repository.TransactionFilter{Spending: true, AccountID: ptr(accA)},
+			[]int64{ids[0], ids[1], ids[4], split}, "201"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
