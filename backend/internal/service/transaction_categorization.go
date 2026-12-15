@@ -525,30 +525,39 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	} else if !g.fixed || g.mixed && !manualCategory(&first.before) && value(first.after.CategorizationMethod) != "rule" {
 		g.Review = true
 		g.Reason = "No reliable match"
+		method := "plaid_default"
 		if v := g.verdict; v != nil {
 			id = b.cache[g.cacheKey].CategoryID
 			if _, ok := b.cats[id]; !ok || threshold <= 0 || v.Confidence < threshold {
 				id = 0
 			}
 			if id != 0 {
+				method = "ai"
 				g.Reason = fmt.Sprintf("AI %.0f%% · %s", v.Confidence*100, v.Reason)
 				corroborated := g.mapped == id && g.bank.Confidence == "MEDIUM" && !g.mixed
-				conflict := g.mapped != 0 && g.mapped != id || from != 0 && from != id
+				conflict := g.mapped != 0 && g.mapped != id || from != 0 && from != id || g.conflictingChoices
 				g.Review = conflict || !corroborated && (daily || from != 0)
 			}
-		}
-		if g.mixed {
-			g.Reason = "Mixed uses · " + g.Reason
 		}
 		if id == 0 && g.mapped == 0 && from != 0 {
 			id = from
 		}
-		if id == 0 && g.mapped != 0 {
+		// For an uncategorized flow, only a trusted bank mapping is a
+		// suggestion. It starts selected in the organizer, like a confident
+		// verdict. A weak one changes no category, so it is no suggestion.
+		if id == 0 && g.mapped != 0 && (from != 0 || trusted(g.bank.Confidence)) {
 			id = g.mapped
+		}
+		if method != "ai" && id == g.mapped && trusted(g.bank.Confidence) {
+			g.Reason = "Bank mapping"
+			g.Review = daily || from != 0 || g.conflictingChoices
+		}
+		if g.mixed {
+			g.Reason = "Mixed uses · " + g.Reason
 		}
 		if id != 0 && (!g.Review || id != from) {
 			for i := range g.rows {
-				setCategory(&g.rows[i].after, id, "ai")
+				setCategory(&g.rows[i].after, id, method)
 			}
 		}
 	}
@@ -565,7 +574,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		switch {
 		case g.conflictingChoices:
 			g.Reason = "Your previous categories for this purchase type differ"
-		case g.mapped != 0 && g.mapped != from:
+		case from != 0 && g.mapped != 0 && g.mapped != from:
 			g.Reason = "The bank suggests " + b.cats[g.mapped].Name + " instead of " + g.From
 		default:
 			g.NoSuggestion = true
