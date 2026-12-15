@@ -138,7 +138,7 @@ export function RulesPage() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Rules</h1>
           <p className="mt-1 text-sm text-gray-500">
-            Rules categorize, rename, hide, mark reviewed and tag transactions on import. Rules run top to bottom; the first match wins. Manual picks always win.
+            Rules run top to bottom; the first match wins. Manual picks always win.
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

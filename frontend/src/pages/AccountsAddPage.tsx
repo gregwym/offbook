@@ -375,8 +375,7 @@ function ManualAccountForm({
       )}
       <h2 className="text-base font-medium text-gray-900">Add an account manually</h2>
       <p className="mt-1 text-sm text-gray-500">
-        Account holder name and full account number live separately in your private PII store — set
-        them later from the Accounts page.
+        You can add the holder name and full account number later from Accounts.
       </p>
 
       <div className="mt-4 space-y-3">

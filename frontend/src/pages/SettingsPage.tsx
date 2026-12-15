@@ -789,11 +789,8 @@ function PriceSettingsSection() {
           <span>
             <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
-              Fetch current prices daily, including crypto via CoinGecko and exchange rates via the ECB.
-              For USD books, fill missing daily prices in the three-year chart from Coinbase for
-              supported crypto you hold or held. Missing USDC prices use a local estimate of $1.
-              Providers receive symbols and date ranges, never quantities or balances.
-              Off by default. You can always refresh prices in Insights.
+              Prices come from CoinGecko and Coinbase, exchange rates from the ECB. They receive
+              symbols and dates only.
             </span>
           </span>
         </label>

@@ -113,11 +113,6 @@ export function BudgetsPage() {
           <h1 className="text-2xl font-semibold text-gray-900">
             {isHousehold ? 'Shared budgets' : 'Budgets'}
           </h1>
-          <p className="mt-1 text-sm text-gray-500">
-            {isHousehold
-              ? 'Household-wide spending envelopes. Pace shown for the current month.'
-              : 'Per-category spend limits per period. Spending in this period is computed from your transactions.'}
-          </p>
         </div>
         {canMutate && (
           <button
