@@ -102,7 +102,7 @@ type patternRow struct {
 type pattern struct {
 	evidenceOnly bool
 	// The owner dismissed this snapshot earlier. It stays visible but never
-	// starts selected.
+	// starts selected and is never sent for analysis.
 	skipped bool
 	PatternGroup
 	rows                                       []patternRow
@@ -397,7 +397,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		}
 		g.skipKey = "skip:" + digest(g.cacheKey, state)
 		_, g.skipped = b.cache[g.skipKey]
-		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && (!daily || !g.skipped) {
+		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && !g.skipped {
 			b.pending = append(b.pending, g)
 		}
 	}

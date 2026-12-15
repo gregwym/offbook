@@ -478,11 +478,10 @@ func TestPatternEarlierSkipStaysVisible(t *testing.T) {
 	if err != nil || len(preview.Groups) != 1 || !preview.Groups[0].Review {
 		t.Fatal("dismissed group hidden or preselected", preview, err)
 	}
-	analyzed, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
-	if err != nil || len(analyzed.Groups) != 1 || !analyzed.Groups[0].Review || analyzed.Groups[0].To != "Groceries" {
-		t.Fatal("analysis should still suggest without preselecting", analyzed, err)
+	if preview.PendingPatterns != 0 || f.calls != 0 {
+		t.Fatal("a dismissed group must not be sent for analysis", preview.PendingPatterns, f.calls)
 	}
-	key := analyzed.Groups[0].Key
+	key := preview.Groups[0].Key
 	applied, err := svc.Organize(t.Context(), uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: categorySlugID(t, db, "groceries")}})
 	if err != nil || applied.MarkedReviewed != 1 {
 		t.Fatal(applied, err)
