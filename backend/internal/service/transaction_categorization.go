@@ -99,7 +99,8 @@ type patternRow struct {
 	changedRule   bool
 }
 type pattern struct {
-	skipKeys []string
+	skipKeys     []string
+	evidenceOnly bool
 	PatternGroup
 	rows                                       []patternRow
 	candidate                                  categorization.Candidate
@@ -298,9 +299,6 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			if daily {
 				next.Tags, next.AutoTags = t.Tags, t.AutoTags
 			}
-			if settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags) {
-				continue
-			}
 			if daily && fixed {
 				continue
 			}
@@ -312,10 +310,17 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			if key.debit {
 				direction = categorization.AmountSignDebit
 			}
+			// Keeping the category settles this decision, not the bank evidence.
+			// Reuse its pre-review verdict, but keep it out of any new request.
+			evidenceOnly := settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
 			purpose := digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
 				value(t.CategorizationMethod), value(next.CategoryID), value(next.CategorizationRuleID),
-				t.MerchantName != nil, t.ReviewedAt != nil, fixed, !slices.Equal(t.Tags, next.Tags))
-			g := byKey[purpose]
+				t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
+			groupKey := purpose
+			if evidenceOnly {
+				groupKey = "settled:" + purpose
+			}
+			g := byKey[groupKey]
 			if g == nil {
 				if symbols[t.AssetID] == "" {
 					a, err := repository.NewAssetRepository(s.db).GetByID(ctx, t.AssetID)
@@ -345,7 +350,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				}
 				g.eligible = !fixed && strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
 				g.cacheKey = purpose
-				byKey[purpose] = g
+				g.evidenceOnly = evidenceOnly
+				byKey[groupKey] = g
 				b.groups = append(b.groups, g)
 			}
 			g.rows = append(g.rows, patternRow{*t, next, changedRule})
@@ -373,7 +379,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		if _, skipped := b.cache[g.skipKey]; skipped {
 			g.eligible = false
 		}
-		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !hit {
+		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit {
 			b.pending = append(b.pending, g)
 		}
 	}

@@ -101,7 +101,7 @@ func (b *patternBook) decisions(threshold float64, daily bool) {
 	byPurpose := map[string]*pattern{}
 	decisions := b.groups[:0]
 	for _, g := range b.groups {
-		if !b.propose(g, threshold) {
+		if g.evidenceOnly || !b.propose(g, threshold) {
 			continue
 		}
 		if daily {

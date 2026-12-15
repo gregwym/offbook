@@ -195,3 +195,51 @@ func TestPatternReviewAcrossPages(t *testing.T) {
 		t.Fatal(err, next)
 	}
 }
+
+func TestPatternReviewKeepsEvidenceForOtherMerchants(t *testing.T) {
+	svc, uid, account, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	travel := categorySlugID(t, db, "travel")
+	for i, name := range []string{"Elm", "Birch", "Oak", "Oak", "Oak"} {
+		raw := `{"personal_finance_category":{"primary":"TRAVEL","detailed":"TRAVEL_LODGING","confidence_level":"HIGH"}}`
+		switch i {
+		case 3:
+			raw = strings.Replace(raw, "HIGH", "VERY_HIGH", 1)
+		case 4:
+			raw = strings.Replace(raw, "LODGING", "FLIGHTS", 1)
+		}
+		row := mkTxn(t, db, uid, account, merchant(name), withPlaidDefaultCategory(travel))
+		sourceFor(t, db, row, "bank", raw)
+	}
+	check := func(want int) string {
+		t.Helper()
+		p, err := svc.Preview(ctx, uid, "organize")
+		if err != nil || p.Inbox.Total != want+1 || len(p.Groups) != want {
+			t.Fatal(err, p)
+		}
+		var elm string
+		n := 0
+		for _, g := range p.Groups {
+			if g.Create && g.To == "Lodging" && g.Parent == "Travel" {
+				n += g.Count
+				if g.Merchant == "ELM" {
+					elm = g.Key
+				}
+			}
+		}
+		if n != want || (elm != "") != (want == 4) {
+			t.Fatalf("expected %d purchases under Travel / Lodging, got %d", want, n)
+		}
+		return elm
+	}
+	key := check(4)
+	r, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: travel}})
+	if err != nil || r.MarkedReviewed != 1 || r.Recategorized != 0 {
+		t.Fatal(err, r)
+	}
+	check(3)
+	if _, err := svc.UndoApply(ctx, uid, *r.RunID); err != nil {
+		t.Fatal(err)
+	}
+	check(4)
+}
