@@ -237,7 +237,7 @@ func TestPatternReviewAcrossPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(next.Groups) != 3 || next.Inbox.Total != 5 || !next.Groups[0].Review {
+	if err != nil || len(next.Groups) != 3 || next.Inbox.Total != 5 || !next.Groups[0].Review || next.Groups[0].Reliable {
 		t.Fatal(err, next)
 	}
 }

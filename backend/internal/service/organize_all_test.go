@@ -71,10 +71,11 @@ func TestOrganizeConfirmsCurrentCategory(t *testing.T) {
 	if err != nil || p.PendingPatterns != 3 {
 		t.Fatal(p, err)
 	}
-	// Without an answer, a medium bank purpose does not confirm the category.
+	// Before analysis a medium bank purpose already confirms the category; a
+	// low one does not.
 	for _, g := range p.Groups {
-		if !g.Review {
-			t.Fatalf("confirmed without support: %+v", g)
+		if g.Review != (g.Merchant == "AGREE") {
+			t.Fatalf("support before analysis: %+v", g)
 		}
 	}
 	p, err = svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey})
@@ -144,5 +145,47 @@ func TestOrganizeOwnerPicksTransfer(t *testing.T) {
 	}
 	if next, err := svc.Preview(ctx, uid, "organize"); err != nil || len(next.Groups) != 0 {
 		t.Fatal("reviewed Transfer row reopened", next, err)
+	}
+}
+
+// #939: an investment deposit the bank filed as Income stays the owner's
+// decision. Transfer would drop it from income.
+func TestOrganizeKeepsCategoryAgainstTransfer(t *testing.T) {
+	svc, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	income := categorySlugID(t, db, "income")
+	r := mkTxn(t, db, uid, acct, withDescription("Deposit"), withPlaidDefaultCategory(income), func(r *model.Transaction) { r.Amount = decimal.NewFromInt(500) })
+	sourceFor(t, db, r, "investment", `{"type":"cash","subtype":"deposit"}`)
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 1 {
+		t.Fatal(p, err)
+	}
+	if g := p.Groups[0]; !g.Review || !g.ChangesCategory || g.To != "Transfer" || g.FromID != income {
+		t.Fatalf("%+v", g)
+	}
+	res, err := svc.Organize(ctx, uid, false, service.PatternRequest{})
+	if err != nil || res.Recategorized != 0 {
+		t.Fatal(res, err)
+	}
+}
+
+// #939: groups merged by bank purpose count every row still awaiting review.
+func TestOrganizeMergedGroupCountsUnreviewed(t *testing.T) {
+	svc, uid, acct, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	for _, level := range []string{"HIGH", "VERY_HIGH"} {
+		sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Inn")), "bank",
+			`{"personal_finance_category":{"primary":"TRAVEL","detailed":"TRAVEL_LODGING","confidence_level":"`+level+`"}}`)
+	}
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 1 {
+		t.Fatal(p, err)
+	}
+	if g := p.Groups[0]; g.Count != 2 || g.Unreviewed != 2 {
+		t.Fatalf("%+v", g)
+	}
+	res, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Groups[0].Key}})
+	if err != nil || res.MarkedReviewed != 2 {
+		t.Fatal(res, err)
 	}
 }

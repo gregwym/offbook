@@ -517,6 +517,12 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.Reason = "Security movement · mark reviewed and keep the cash flow valuation"
 	} else if b.transfer(id) {
 		g.Reason = "Transfer · excluded from spending and income"
+		// Moving another category to Transfer drops it from reports, so
+		// the owner decides.
+		if !daily && from != 0 && id != from && !b.transfer(from) {
+			g.Review = true
+			g.Reason = "The bank marks this as a transfer"
+		}
 	} else if g.fixed && value(first.after.CategorizationMethod) == "plaid_default" {
 		g.Reason = "Bank mapping"
 		if from != 0 && id != from {
@@ -642,10 +648,9 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	return g.Count > 0
 }
 
-// A confident saved analysis or a trusted bank purpose can confirm the
-// current category. A medium bank purpose only counts against it: imports do
-// not trust it either. Any disagreement, or conflicting owner choices, leaves
-// the decision to the owner.
+// A confident saved analysis or a bank purpose of medium confidence or more
+// can confirm the current category. Any disagreement, or conflicting owner
+// choices, leaves the decision to the owner.
 func (b *patternBook) supports(g *pattern, from int64, threshold float64) bool {
 	var model int64
 	if g.verdict != nil && threshold > 0 && g.verdict.Confidence >= threshold {
@@ -658,7 +663,7 @@ func (b *patternBook) supports(g *pattern, from int64, threshold float64) bool {
 	if g.conflictingChoices || model != 0 && model != from || bank != 0 && bank != from {
 		return false
 	}
-	return model == from || bank == from && trusted(g.bank.Confidence)
+	return model == from || bank == from
 }
 
 func (b *patternBook) transfer(id int64) bool {

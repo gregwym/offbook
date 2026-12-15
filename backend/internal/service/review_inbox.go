@@ -66,6 +66,7 @@ func (b *patternBook) decisions(threshold float64, daily bool) {
 			if prior := byPurpose[key]; prior != nil {
 				prior.rows = append(prior.rows, g.rows...)
 				prior.Count += g.Count
+				prior.Unreviewed += g.Unreviewed
 				prior.Amount = prior.Amount.Add(g.Amount)
 				prior.Key = digest(prior.Key, g.Key)
 				prior.skipped = prior.skipped || g.skipped

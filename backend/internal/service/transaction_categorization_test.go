@@ -533,9 +533,9 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
 	ctx := t.Context()
 	groceries := categorySlugID(t, db, "groceries")
-	// A medium bank purpose does not confirm the current category (#939).
+	// A low bank purpose does not confirm the current category (#939).
 	row := mkTxn(t, db, uid, acct, merchant("Market"), withPlaidDefaultCategory(groceries))
-	sourceFor(t, db, row, "bank", mediumBank)
+	sourceFor(t, db, row, "bank", weakBank)
 	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Market")), "bank",
 		`{"personal_finance_category":{"primary":"GENERAL_MERCHANDISE","detailed":"GENERAL_MERCHANDISE_ELECTRONICS","confidence_level":"HIGH"}}`)
 	blank := mkTxn(t, db, uid, acct, merchant("Unknown"))

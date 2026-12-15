@@ -201,7 +201,7 @@ func TestPatternDiscovery_AgreementAndDaily(t *testing.T) {
 				t.Fatal(g)
 			}
 			eligible = append(eligible, g.Merchant)
-		} else if !g.Review || g.Reliable {
+		} else if g.Reliable || !g.Review && (g.ChangesCategory || g.Reason != "Matches the current category") {
 			t.Fatal("unconfirmed group auto-selected", g)
 		}
 	}
