@@ -254,7 +254,7 @@ func TestPatternHistory_KeepReviewedCategory(t *testing.T) {
 	check("plaid_default", 1)
 }
 
-func TestPatternHistory_PreviewApplySkipUndo(t *testing.T) {
+func TestPatternHistory_PreviewApplyUndo(t *testing.T) {
 	_, uid, acct, _, g := newRuleApplySvc(t)
 	ctx := t.Context()
 	food := categorySlugID(t, g, "food-and-dining")
@@ -305,7 +305,7 @@ func TestPatternHistory_PreviewApplySkipUndo(t *testing.T) {
 		}
 	}
 	check(0)
-	res, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Key}, Skip: []string{analyzed.Groups[1].Key}})
+	res, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{p.Key}})
 	if err != nil || res.RunID == nil || res.Updated != 3 {
 		t.Fatal(res, err)
 	}
@@ -314,8 +314,9 @@ func TestPatternHistory_PreviewApplySkipUndo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The unselected group stays in the organizer until the owner decides it (#939).
 	again, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: current.AnalysisKey})
-	if err != nil || len(again.Groups) != 0 || f.calls != 1 {
+	if err != nil || len(again.Groups) != 1 || again.Groups[0].Merchant != "SKIP" || !again.Groups[0].Review || f.calls != 1 {
 		t.Fatal(again, err)
 	}
 	undo, err := svc.UndoApply(ctx, uid, *res.RunID)
@@ -461,22 +462,30 @@ func TestPatternSeparateUses(t *testing.T) {
 	}
 }
 
-func TestPatternSkipBeforeAnalysis(t *testing.T) {
+func TestPatternEarlierSkipStaysVisible(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
 	f := &fakeCategorizer{respond: groceryAnswer}
 	svc, _ := patternsForTest(t, db, uid, f)
 	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Store")), "bank", mediumBank)
-	preview, err := svc.Preview(t.Context(), uid, "organize")
-	if err != nil || len(preview.Groups) != 1 {
-		t.Fatal(preview, err)
+	if err := svc.DismissAllForTest(t.Context(), uid); err != nil {
+		t.Fatal(err)
 	}
-	res, err := svc.Organize(t.Context(), uid, false, service.PatternRequest{Selected: []string{}, Skip: []string{preview.Groups[0].Key}})
-	if err != nil || res.Updated != 0 {
-		t.Fatal(res, err)
-	}
-	res, err = svc.Daily(t.Context(), uid, new(2))
+	res, err := svc.Daily(t.Context(), uid, new(2))
 	if err != nil || res.PendingPatterns != 0 || f.calls != 0 || res.Updated != 0 {
-		t.Fatal(res, err)
+		t.Fatal("daily pass touched a dismissed group", res, err)
+	}
+	preview, err := svc.Preview(t.Context(), uid, "organize")
+	if err != nil || len(preview.Groups) != 1 || !preview.Groups[0].Review {
+		t.Fatal("dismissed group hidden or preselected", preview, err)
+	}
+	analyzed, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
+	if err != nil || len(analyzed.Groups) != 1 || !analyzed.Groups[0].Review || analyzed.Groups[0].To != "Groceries" {
+		t.Fatal("analysis should still suggest without preselecting", analyzed, err)
+	}
+	key := analyzed.Groups[0].Key
+	applied, err := svc.Organize(t.Context(), uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: categorySlugID(t, db, "groceries")}})
+	if err != nil || applied.MarkedReviewed != 1 {
+		t.Fatal(applied, err)
 	}
 }
 
@@ -524,8 +533,9 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
 	ctx := t.Context()
 	groceries := categorySlugID(t, db, "groceries")
+	// A medium bank purpose does not confirm the current category (#939).
 	row := mkTxn(t, db, uid, acct, merchant("Market"), withPlaidDefaultCategory(groceries))
-	sourceFor(t, db, row, "bank", strings.Replace(mediumBank, "MEDIUM", "HIGH", 1))
+	sourceFor(t, db, row, "bank", mediumBank)
 	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Market")), "bank",
 		`{"personal_finance_category":{"primary":"GENERAL_MERCHANDISE","detailed":"GENERAL_MERCHANDISE_ELECTRONICS","confidence_level":"HIGH"}}`)
 	blank := mkTxn(t, db, uid, acct, merchant("Unknown"))
@@ -533,7 +543,7 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 	fake := &fakeCategorizer{}
 	svc, _ := patternsForTest(t, db, uid, fake)
 	p, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(p.Groups) != 4 || p.Updated != 2 || p.PendingPatterns != 1 || fake.calls != 0 {
+	if err != nil || len(p.Groups) != 4 || p.Updated != 2 || p.PendingPatterns != 2 || fake.calls != 0 {
 		t.Fatal(p, err)
 	}
 	// #932: the trusted bank purpose of an uncategorized flow starts selected
@@ -598,7 +608,8 @@ func TestPatternHistory_ConflictingChoicesStillVisible(t *testing.T) {
 	}
 	mkTxn(t, db, uid, acct, merchant("Market"))
 	p, err := svc.Preview(t.Context(), uid, "organize")
-	if err != nil || len(p.Groups) != 1 || !p.Groups[0].Review || p.Groups[0].NoSuggestion || p.Updated != 0 {
+	// The two owner choices only settle their own review.
+	if err != nil || len(p.Groups) != 3 || p.Groups[0].Review || p.Groups[1].Review || !p.Groups[2].Review || p.Groups[2].NoSuggestion || p.Updated != 2 {
 		t.Fatal(p, err)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 func TestPatternReviewSamePurpose(t *testing.T) {
@@ -17,7 +18,14 @@ func TestPatternReviewSamePurpose(t *testing.T) {
 	ctx := t.Context()
 	food := categorySlugID(t, db, "groceries")
 	other := categorySlugID(t, db, "shopping")
-	fake := &fakeCategorizer{respond: groceryAnswer}
+	// The model disagrees with the current category, so it stays a decision.
+	fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		var out []categorization.Verdict
+		for _, c := range in {
+			out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: "shopping", Confidence: .91})
+		}
+		return out
+	}}
 	svc, _ := patternsForTest(t, db, uid, fake)
 	add := func(detail string, cat int64, refund bool) *model.Transaction {
 		row := mkTxn(t, db, uid, account, merchant("Harbor"), withPlaidDefaultCategory(cat), func(r *model.Transaction) {
@@ -30,8 +38,9 @@ func TestPatternReviewSamePurpose(t *testing.T) {
 		return row
 	}
 	high := strings.Replace(mediumBank, "MEDIUM", "HIGH", 1)
-	a := add(high, food, false)
-	add(strings.Replace(high, "HIGH", "VERY_HIGH", 1), food, false)
+	// A trusted bank purpose would confirm the current category by itself.
+	a := add(mediumBank, food, false)
+	add(mediumBank, food, false)
 	add(mediumBank, food, false)
 	add(weakBank, food, false)
 	add(high, food, true)
@@ -149,16 +158,52 @@ func TestPatternReviewInbox(t *testing.T) {
 	inv := mkTxn(t, db, uid, a)
 	sourceFor(t, db, inv, "investment", `{"type":"cash","subtype":"dividend"}`)
 	mkTxn(t, db, uid, a, merchant("Uncertain"))
+	pairs, err := match.ProposeMatches(ctx, uid)
+	if err != nil || len(pairs) != 1 {
+		t.Fatal("fixture pair", pairs, err)
+	}
 	p, err := svc.Preview(ctx, uid, "organize")
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, count, err := tx.List(ctx, uid, repository.TransactionFilter{Reviewed: new(false), Limit: 1})
-	// Confirm files the -60/+60 pair under Transfer, so it is paired but no
-	// longer uncategorized (#814).
-	want := service.ReviewInbox{Total: 9, Uncategorized: 3, Here: 1, PossibleTransfers: 1, Unpaired: 1, Paired: 2, Pending: 1, Investments: 1, Other: 2}
-	if err != nil || count != int64(want.Total) || p.Inbox == nil || *p.Inbox != want {
+	if err != nil || p.Inbox == nil || count != int64(p.Inbox.Total) || count != 9 {
 		t.Fatalf("inbox=%+v, list=%d, err=%v", p.Inbox, count, err)
+	}
+	// Every Needs review row is in the organizer except pending and split rows.
+	// Rows already filed under Transfer, and the owner's own category, keep
+	// their category and start selected.
+	var ready []string
+	decide, settles := 0, 0
+	for _, g := range p.Groups {
+		if g.Review {
+			decide += g.Count
+			continue
+		}
+		settles += g.Unreviewed
+		if g.To != "Transfer" && g.To != "Groceries" || g.ChangesCategory {
+			t.Fatalf("unexpected ready group %+v", g)
+		}
+		ready = append(ready, g.Key)
+	}
+	if len(ready) != 5 || decide != 2 || settles != 5 {
+		t.Fatalf("ready=%d decide=%d groups=%+v", len(ready), decide, p.Groups)
+	}
+	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: ready})
+	if err != nil || result.MarkedReviewed != 5 || result.Recategorized != 0 {
+		t.Fatal(result, err)
+	}
+	rows, _, err := tx.List(ctx, uid, repository.TransactionFilter{Reviewed: new(false)})
+	if err != nil || len(rows) != 4 {
+		t.Fatal("left for review", len(rows), err)
+	}
+	for _, r := range rows {
+		if r.CategoryID != nil && *r.CategoryID == transfer {
+			t.Fatal("transfer row left unreviewed", r)
+		}
+	}
+	if after, err := match.ProposeMatches(ctx, uid); err != nil || len(after) != 1 || after[0].A.ID != pairs[0].A.ID || after[0].B.ID != pairs[0].B.ID {
+		t.Fatal("possible transfers changed", after, err)
 	}
 }
 
@@ -188,12 +233,11 @@ func TestPatternReviewAcrossPages(t *testing.T) {
 	if err != nil || len(p.Groups) != 3 || p.Groups[0].Count != 2 || !p.Groups[0].Reliable || !p.Groups[0].Create || p.Groups[0].Purpose != "Lodging" || !p.Groups[0].CanKeep {
 		t.Fatal(err, p.Groups)
 	}
-	key := p.Groups[0].Key
-	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Skip: []string{key}}); err != nil {
+	if err := svc.DismissAllForTest(ctx, uid); err != nil {
 		t.Fatal(err)
 	}
 	next, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(next.Groups) != 2 || next.Inbox.Total != 5 || next.Inbox.Other != 2 {
+	if err != nil || len(next.Groups) != 3 || next.Inbox.Total != 5 || !next.Groups[0].Review {
 		t.Fatal(err, next)
 	}
 }

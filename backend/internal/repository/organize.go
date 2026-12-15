@@ -9,13 +9,23 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
+func flows(q *gorm.DB) *gorm.DB {
+	return q.Where("transactions.kind = ? AND transactions.restored_after_user_delete_at IS NULL", model.KindFlow).
+		Where("NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id)").
+		Where("NOT transactions.pending AND transactions.hidden_at IS NULL")
+}
+
 func ordinaryFlows(q *gorm.DB) *gorm.DB {
 	// Same transfer rule as reports (#814): only the Transfer category and
 	// hidden take a flow out. Confirm files both legs under Transfer, so the
 	// pair link and is_transfer need no check of their own.
-	return q.Where("transactions.kind = ? AND transactions.restored_after_user_delete_at IS NULL", model.KindFlow).
-		Where("NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id)").
-		Where("NOT transactions.pending AND transactions.hidden_at IS NULL AND NOT txn_in_transfer_category(transactions.category_id)")
+	return flows(q).Where("NOT txn_in_transfer_category(transactions.category_id)")
+}
+
+// The organizer also reviews unreviewed Transfer rows (#939). It keeps their
+// category, so the daily pass and learned choices still leave them out.
+func organizableFlows(q *gorm.DB) *gorm.DB {
+	return flows(q).Where("(NOT txn_in_transfer_category(transactions.category_id) OR transactions.reviewed_at IS NULL)")
 }
 
 func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
@@ -31,7 +41,7 @@ func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transac
 // SaveOrganization only changes metadata. An intervening edit, split or
 // explicit review wins even when it lands while a batch is running.
 func SaveOrganization(ctx context.Context, db *gorm.DB, t *model.Transaction, priorReview *time.Time) (bool, error) {
-	result := ordinaryFlows(db.WithContext(ctx).Model(t)).
+	result := organizableFlows(db.WithContext(ctx).Model(t)).
 		Where("user_id=? AND updated_at=? AND reviewed_at IS NOT DISTINCT FROM ?", t.UserID, t.UpdatedAt, priorReview).
 		Select("category_id", "categorization_method", "categorization_rule_id", "tags", "auto_tags", "reviewed_at", "updated_at").
 		Updates(t)

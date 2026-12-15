@@ -118,9 +118,9 @@ describe('TransactionsPage review inbox (#424)', () => {
   })
 
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
-  const continueLocally = async () => fireEvent.click(await screen.findByRole('button', { name: 'Continue' }))
+  const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
 
-  it('previews the entire personal book, applies once and offers undo without any rules', async () => {
+  it('applies rule-only changes once and offers undo', async () => {
     const calls: unknown[] = []
     server.use(
       http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
@@ -131,253 +131,144 @@ describe('TransactionsPage review inbox (#424)', () => {
       http.post(`${API}/categorization-rules/apply-runs/8/undo`, () => HttpResponse.json({ data: { rows_restored: 2 } })),
     )
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await screen.findByText(/2 would change category, 1 with tag changes/)
-    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
-    await continueLocally()
-    press('Apply to all personal accounts')
-    fireEvent.click(await screen.findByRole('button', { name: 'Undo organization' }))
+    await open()
+    await screen.findByText('2 would change category, 1 with tag changes')
+    expect(screen.queryByText(/scanned|Nothing has been changed/)).toBeNull()
+    press('Apply')
+    await screen.findByText('2 changed category, 1 with tag changes.')
+    press('Undo')
     await screen.findByText(/2 transactions are back/)
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
   })
 
-  it('stops on truncated history, shows saved progress and resumes only on request', async () => {
-    let calls = 0
+  it('analyzes unanalyzed groups on open and resumes after a provider stop on Try again', async () => {
+    const bodies: { analyze?: boolean, analysis_key?: string }[] = []
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const body = await request.json() as { analyze?: boolean, dry_run?: boolean, analysis_key?: string }
-      if (body.analyze) expect(body.analysis_key).toBe(calls ? 'remaining' : 'consent')
       expect(body.dry_run).toBe(true)
-      if (body.analyze && ++calls === 2) {
-        return HttpResponse.json({ code: 'ANALYSIS_TRUNCATED', error: 'private provider text' }, { status: 502 })
+      bodies.push(body)
+      const base = { dry_run: true, scanned: 21, updated: 0, skipped_manual: 0, model: 'openai / demo' }
+      switch (bodies.length) {
+        case 1: return HttpResponse.json({ data: { ...base, analysis_key: 'k0', pending_patterns: 21 } })
+        case 2: return HttpResponse.json({ data: { ...base, analysis_key: 'k1', saved_patterns: 20, pending_patterns: 1, calls: 1 } })
+        case 3: return HttpResponse.json({ code: 'ANALYSIS_TRUNCATED', error: 'private provider text', pending_patterns: 1 }, { status: 502 })
+        case 4: return HttpResponse.json({ data: { ...base, analysis_key: 'k2', pending_patterns: 1 } })
+        default: return HttpResponse.json({ data: { ...base, saved_patterns: 1, pending_patterns: 0, calls: 1 } })
       }
-      return HttpResponse.json({ data: { dry_run: true, scanned: 21, updated: 0, skipped_manual: 0,
-        model: 'openai / gpt-6-luna', analysis_key: calls ? 'remaining' : 'consent', calls: body.analyze ? 1 : 0,
-        saved_patterns: calls === 1 ? 20 : calls === 3 ? 1 : 0,
-        pending_patterns: calls === 0 ? 21 : calls === 3 ? 0 : 1 } })
     }))
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await screen.findByText(/Optional AI analysis/)
-    const analyze = () => fireEvent.click(screen.getByRole('button', { name: 'Analyze history with AI' }))
-    analyze()
+    await open()
     const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/output limit/i)
-    expect(alert).toHaveTextContent(/20 groups saved.*1 group remaining/i)
-    expect(alert).not.toHaveTextContent(/private|token/i)
-    expect(calls).toBe(2)
-    analyze()
-    await screen.findByText(/0 groups without a saved analysis/)
+    expect(alert).toHaveTextContent('The model hit its output limit. Try another model in Settings. 1 group not analyzed.')
+    expect(alert).not.toHaveTextContent(/private/)
+    expect(bodies.map(b => b.analysis_key)).toEqual([undefined, 'k0', 'k1'])
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Nothing to organize.')
     expect(screen.queryByRole('alert')).toBeNull()
-    expect(calls).toBe(3)
+    expect(bodies.map(b => b.analysis_key)).toEqual([undefined, 'k0', 'k1', undefined, 'k2'])
   })
 
-  it('pauses on mixed suggestions and resumes with the refreshed preview only on request', async () => {
-    const keys: string[] = []
+  it('keeps saved suggestions when the model returns unusable ones', async () => {
     const preview = { dry_run: true, scanned: 23, updated: 0, skipped_manual: 0, model: 'openai / demo' }
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as { analyze?: boolean, dry_run?: boolean, analysis_key?: string }
-      expect(body.dry_run).toBe(true)
-      if (!body.analyze) return HttpResponse.json({ data: { ...preview, analysis_key: 'start', pending_patterns: 23 } })
-      keys.push(body.analysis_key!)
-      if (keys.length === 1) return HttpResponse.json({ data: { ...preview, analysis_key: 'next',
-        saved_patterns: 20, pending_patterns: 3, calls: 1 } })
-      if (keys.length === 2) return HttpResponse.json({ code: 'ANALYSIS_INVALID', error: 'private provider text',
-        pending_patterns: 1, data: { ...preview, analysis_key: 'partial', saved_patterns: 2, pending_patterns: 1, calls: 1,
-          groups: [{ key: 'saved', merchant: 'Shop', to: 'Shopping', count: 2, review: false, changes_category: true }] } },
-      { status: 502 })
-      return HttpResponse.json({ data: { ...preview, saved_patterns: 1, calls: 1 } })
+      const body = await request.json() as { analyze?: boolean }
+      if (!body.analyze) return HttpResponse.json({ data: { ...preview, analysis_key: 'start', pending_patterns: 3 } })
+      return HttpResponse.json({ code: 'ANALYSIS_INVALID', error: 'private provider text', pending_patterns: 1,
+        data: { ...preview, analysis_key: 'partial', saved_patterns: 2, pending_patterns: 1, calls: 1,
+          groups: [{ key: 'saved', merchant: 'Shop', from: 'Dining', to: 'Shopping', count: 2, unreviewed: 2,
+            review: false, changes_category: true, marks_reviewed: true }] } }, { status: 502 })
     }))
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await screen.findByText(/Optional AI analysis/)
-    const analyze = () => fireEvent.click(screen.getByRole('button', { name: 'Analyze history with AI' }))
-    analyze()
-    const alert = await screen.findByRole('alert')
-    expect(alert).toHaveTextContent(/paused.*22 groups saved.*1 group remaining/i)
-    expect(alert).not.toHaveTextContent(/private|settings/i)
-    expect(screen.getByText(/1 group without a saved analysis/)).toBeVisible()
-    await continueLocally()
-    expect(screen.getByText('2 transactions selected')).toBeVisible()
-    press('Back')
-    expect(screen.getByRole('alert')).toHaveTextContent(/22 groups saved/)
-    expect(keys).toEqual(['start', 'next'])
-    analyze()
-    await screen.findByText(/0 groups without a saved analysis/)
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(keys).toEqual(['start', 'next', 'partial'])
+    await open()
+    expect(await screen.findByRole('alert')).toHaveTextContent('The model returned unusable suggestions. 1 group not analyzed.')
+    expect(screen.getByText('Ready · 2 transactions')).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('Dining → Shopping')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Apply to 2 transactions' })).toBeEnabled()
   })
 
-  it('analyzes history only on request and submits only the chosen proposal and skip', async () => {
+  it('confirms a proposed category, then applies only the groups chosen', async () => {
     const calls: unknown[] = []
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const body = await request.json() as { dry_run?: boolean, analyze?: boolean }
       calls.push(body)
-      const group = { key: 'cafe', merchant: 'Cafe', count: 3, account_id: 1, source: 'plaid',
+      const group = { key: 'cafe', merchant: 'Cafe', count: 3, unreviewed: 3, account_id: 1, source: 'plaid',
         direction: 'debit', amount: '-108', symbol: 'USD', from: 'Dining', to: 'Coffee', create: true,
         parent: 'Dining', review: true, changes_category: true, budget_from: 'Dining', budget_to: 'Dining', sample: 'sample', reason: 'Recurring' }
-      return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: body.dry_run ? 0 : 3, dry_run: !!body.dry_run,
+      return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: 3, recategorized: body.dry_run ? 0 : 3, dry_run: !!body.dry_run,
         model: 'openai / demo', analysis_key: 'consent', pending_patterns: body.analyze ? 0 : 2, calls: body.analyze ? 1 : 0,
         options: [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' }],
-        groups: body.analyze ? [group, { ...group, key: 'store', merchant: 'Store', count: 1, create: false }] : [] } })
+        groups: body.analyze ? [group, { ...group, key: 'store', merchant: 'Store', count: 1, unreviewed: 1, create: false }] : [] } })
     }))
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await screen.findByText(/Optional AI analysis/)
-    expect(screen.getByText(/API charges may apply/)).toBeVisible()
-    const analyze = await screen.findByRole('button', { name: 'Analyze history with AI' })
-    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
-    fireEvent.click(analyze)
-    await screen.findByText(/Preview refreshed/)
-    await continueLocally()
-    press('Assign transactions')
-    fireEvent.click(await screen.findByText('2 groups to check'))
-    const cafe = await screen.findByRole('checkbox', { name: 'Cafe · 3 out' })
+    await open()
+    expect(await screen.findByText('Confirm new categories')).toBeVisible()
+    expect(screen.queryByText(/API charges|without sending|Optional AI/)).toBeNull()
+    press('Continue')
+    expect(screen.getByText('Needs your choice · 4 transactions')).toBeVisible()
+    const cafe = screen.getByRole('checkbox', { name: 'Cafe · 3 out' })
     expect(cafe).not.toBeChecked()
     expect(screen.getByLabelText('Category for Cafe')).toHaveDisplayValue('Create Dining / Coffee')
-    for (const detail of screen.getAllByText('Details, report and budget')) fireEvent.click(detail)
-    expect(screen.getAllByText(/Budget · Dining unchanged/)).toHaveLength(2)
+    expect(screen.getByRole('button', { name: 'Nothing selected' })).toBeDisabled()
     fireEvent.click(cafe)
-    fireEvent.click(screen.getAllByRole('button', { name: 'Skip' })[1])
-    expect(screen.getByText('Also skip 1 transaction')).toBeVisible()
-    press('Preview changes')
+    press('Continue')
+    expect(screen.getByText('Dining → Dining / Coffee')).toBeVisible()
+    expect(screen.getByText('New category · Dining / Coffee')).toBeVisible()
     press('Apply to 3 transactions')
-    await screen.findByText(/Updated 3 of 4/)
+    await screen.findByText('3 changed category.')
     expect(calls.slice(1)).toEqual([
       { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'consent' },
-      { scope: 'organize', selected: ['cafe'], skip: ['store'], choices: {}, creates: { cafe: { name: 'Coffee', parent_id: 1 } } },
+      { scope: 'organize', selected: ['cafe'], choices: {}, creates: { cafe: { name: 'Coffee', parent_id: 1 } } },
     ])
   })
 
-  it('keeps one bank purpose as review only and routes possible pairs to transfer review', async () => {
-    const calls: unknown[] = []
-    const group = { key: 'food', merchant: 'Harbor', count: 3, purpose: 'Groceries', direction: 'debit',
-      from: 'Food', from_id: 1, to: 'Snacks', parent: 'Food', can_keep: true, create: true, review: true,
-      marks_reviewed: true, changes_category: true, changes_tags: true, reason: 'Mixed uses', amount: '-12', symbol: 'USD' }
-    const inbox = { total: 8, uncategorized: 2, here: 4, possible_transfers: 1, unpaired: 2, pending: 1 }
-    server.use(
-      http.get(API + '/transfers/candidates', () => HttpResponse.json({ total: 1,
-        data: [{ transaction_a: fx.transaction1, transaction_b: { ...fx.transaction1, id: 2, amount: '50' } }] })),
-      http.post(API + '/categorization-rules/apply', async ({ request }) => {
-        const body = await request.json() as { dry_run?: boolean }
-        calls.push(body)
-        return HttpResponse.json({ data: { scanned: 4, updated: body.dry_run ? 0 : 3, dry_run: !!body.dry_run,
-          inbox, groups: [group, { ...group, key: 'other', count: 1, purpose: 'Electronics', create: false,
-            no_suggestion: true, to: 'Food', changes_category: false }],
-          options: [{ id: 1, name: 'Food', can_parent: true }, { id: 2, name: 'Travel' }] } })
-      }),
-    )
-    renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    expect(await screen.findByText('Needs review · 8')).toBeVisible()
-    expect(screen.getByText('6 categorized · 2 uncategorized')).toBeVisible()
-    press('Review possible transfers')
-    expect(await screen.findByRole('button', { name: /confirm match/i })).toBeVisible()
-    expect(screen.queryByText('Review your history')).toBeNull()
-    press('Close')
-    press('Organize transactions')
-    await continueLocally()
-    press('Assign transactions')
-    expect(screen.getByText('0 transactions selected')).toBeVisible()
-    fireEvent.click(screen.getByText('Keep current category · 1 transaction'))
-    const other = await screen.findByRole('checkbox', { name: 'Harbor · Electronics · 1 out' })
-    expect(other).not.toBeChecked()
-    fireEvent.click(screen.getByText('1 group to check'))
-    const box = await screen.findByRole('checkbox', { name: 'Harbor · Groceries · 3 out' })
-    const dropdown = screen.getAllByLabelText('Category for Harbor')[0]
-    fireEvent.change(dropdown, { target: { value: '2' } })
-    fireEvent.click(box)
-    expect(screen.getByText('Category changes · 3')).toBeVisible()
-    expect(screen.getByText('Saved as your category choices · 3')).toBeVisible()
-    fireEvent.change(dropdown, { target: { value: '1' } })
-    expect(box).not.toBeChecked()
-    fireEvent.click(box)
-    expect(other).not.toBeChecked()
-    press('Preview changes')
-    expect(screen.getByText('Marked reviewed only · 3')).toBeVisible()
-    expect(screen.getByText('Still needs review after applying · 5')).toBeVisible()
-    expect(screen.getByText('No category totals move.')).toBeVisible()
-    expect(screen.queryByText(/Automatic tag changes|Saved as your category choices/)).toBeNull()
-    press('Apply to 3 transactions')
-    await waitFor(() => expect(calls).toHaveLength(3))
-    expect(calls[2]).toEqual({ scope: 'organize', selected: ['food'], skip: [], choices: { food: 1 } })
-  })
-
-  it('keeps mixed uses and missing categories optional and counts the current selection in transactions', async () => {
+  it('lists every group that needs a choice and selects one when its category is picked', async () => {
     const calls: unknown[] = []
     const group = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD',
       from: 'Dining', from_id: 1, to: 'Dining', budget_from: 'Dining', budget_to: 'Dining', marks_reviewed: true,
-      changes_category: false, review: false, reason: 'Bank mapping', sample: 'sample' }
+      changes_category: false, review: true, reason: 'Bank mapping', sample: 'sample' }
     const groups = [
-      { ...group, key: 'ready', merchant: 'Bakery', count: 4 },
-      { ...group, key: 'tags', merchant: 'Bar', count: 2, changes_tags: true },
-      { ...group, key: 'change', merchant: 'Cafe', count: 3, to: 'Coffee', changes_category: true },
-      { ...group, key: 'hold', merchant: 'Market', count: 7, review: true, no_suggestion: true,
-        evidence: 'FOOD_AND_DRINK_GROCERIES HIGH', reason: 'Mixed uses · No reliable match' },
-      { ...group, key: 'blank', merchant: 'Kiosk', count: 2, review: true, no_suggestion: true,
+      { ...group, key: 'transfer', merchant: 'Zelle', count: 4, unreviewed: 4, from: 'Transfer', to: 'Transfer', from_id: 9,
+        review: false, reason: 'Filed as Transfer' },
+      { ...group, key: 'hold', merchant: 'Market', count: 2, unreviewed: 2, can_keep: true, no_suggestion: true,
+        evidence: 'FOOD_AND_DRINK_GROCERIES MEDIUM' },
+      { ...group, key: 'blank', merchant: 'Kiosk', count: 1, unreviewed: 1, no_suggestion: true,
         from_id: 0, from: 'Uncategorized', to: 'Uncategorized' },
-      { ...group, key: 'conflict', merchant: 'Corner', count: 1, review: true, reason: 'Previous choices differ' },
+      { ...group, key: 'conflict', merchant: 'Corner', count: 1, unreviewed: 1, can_keep: true,
+        reason: 'Your previous categories for this purchase type differ' },
     ]
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as { dry_run?: boolean, analyze?: boolean }
+      const body = await request.json() as { dry_run?: boolean }
       calls.push(body)
-      return HttpResponse.json({ data: { scanned: 19, updated: body.dry_run ? 9 : 2, dry_run: !!body.dry_run,
-        groups: body.dry_run ? groups : [], options: [{ id: 1, name: 'Dining', budget: 'Dining' }],
-        model: 'demo', analysis_key: 'key', pending_patterns: body.analyze ? 0 : 1, calls: body.analyze ? 1 : 0 } })
+      return HttpResponse.json({ data: { scanned: 19, updated: 7, marked_reviewed: 7, recategorized: 1, dry_run: !!body.dry_run,
+        inbox: { total: 9 }, pending_patterns: 2, groups, options: [{ id: 1, name: 'Dining', budget: 'Dining' }] } })
     }))
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await continueLocally()
-    await screen.findByText('9 transactions selected')
-    expect(screen.getByText('Category changes · 3')).toBeVisible()
-    expect(screen.getByText('Marked reviewed only · 4')).toBeVisible()
-    expect(screen.getByText('Automatic tag changes · 2')).toBeVisible()
-    expect(screen.queryByText(/Market ·/)).toBeNull()
-    fireEvent.click(screen.getByText('1 group to check'))
-    expect(await screen.findByText('Previous choices differ')).toBeVisible()
-    fireEvent.click(screen.getByText('Clear selection'))
-    expect(screen.getByRole('button', { name: 'Nothing selected' })).toBeDisabled()
-    fireEvent.click(screen.getByText('Select ready'))
-    expect(screen.getByText('9 transactions selected')).toBeVisible()
-    fireEvent.click(screen.getByText('Clear selection'))
-    press('Back')
-    fireEvent.click(screen.getByText('Analyze history with AI'))
-    await screen.findByText(/Preview refreshed/)
-    await continueLocally()
-    expect(screen.getByText('0 transactions selected')).toBeVisible()
-    fireEvent.click(screen.getByText('Keep current category · 7 transactions'))
-    await screen.findByLabelText('Category for Market')
-    expect(screen.queryByText(/FOOD_AND_DRINK/)).toBeNull()
-    expect(screen.queryByRole('checkbox', { name: /Market/ })).toBeNull()
-    fireEvent.click(screen.getByText('Uncategorized · 2 transactions'))
-    fireEvent.change(await screen.findByLabelText('Category for Kiosk'), { target: { value: '1' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: 'Kiosk · 2 out' }))
-    expect(screen.getByText('Category changes · 2')).toBeVisible()
-    press('Preview changes')
-    press('Apply to 2 transactions')
-    await screen.findByText(/Updated 2 of 19/)
-    expect(calls).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'key' },
-      { scope: 'organize', selected: ['blank'], skip: [], choices: { blank: 1 } },
-    ])
-  })
-
-  it('reports tag changes without implying additions when a disabled rule only removes a tag', async () => {
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const { dry_run } = await request.json() as { dry_run?: boolean }
-      return HttpResponse.json({ data: { scanned: 1, updated: 1, tagged: 1, skipped_manual: 0, dry_run: !!dry_run } })
-    }))
-    renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await screen.findByText(/1 would have tag changes/)
-    await continueLocally()
-    press('Apply to all personal accounts')
-    await screen.findByText(/1 had tag changes/)
+    await open()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(calls).toHaveLength(1)
+    expect(screen.getByText('Needs your choice · 4 transactions')).toBeVisible()
+    expect(screen.getByText('Ready · 4 transactions')).toBeVisible()
+    expect(screen.getByText('Your previous categories for this purchase type differ')).toBeVisible()
+    expect(screen.queryByRole('checkbox', { name: /Corner/ })).toBeNull()
+    const market = screen.getByRole('checkbox', { name: 'Market · 2 out' })
+    expect(market).not.toBeChecked()
+    expect(screen.getByLabelText('Category for Market')).toHaveDisplayValue('Keep Dining')
+    fireEvent.click(market)
+    fireEvent.change(screen.getByLabelText('Category for Kiosk'), { target: { value: '1' } })
+    expect(screen.getByRole('checkbox', { name: 'Kiosk · 1 out' })).toBeChecked()
+    press('Continue')
+    expect(screen.getByText('Uncategorized → Dining')).toBeVisible()
+    expect(screen.getByText('6 transactions keep their category')).toBeVisible()
+    expect(screen.getByText('2 transactions still need review')).toBeVisible()
+    press('Apply to 7 transactions')
+    await screen.findByText('1 changed category, 7 marked reviewed. 2 transactions still need review.')
+    expect(calls[1]).toEqual({ scope: 'organize', selected: ['transfer', 'hold', 'blank'], choices: { hold: 1, blank: 1 } })
   })
 
   it('confirms a shared category once, revises linked groups on Back and cancels without writes', async () => {
     const calls: unknown[] = []
-    const base = { merchant: 'Oak', count: 3, direction: 'debit', from: 'Dining', from_id: 1,
+    const base = { merchant: 'Oak', count: 3, unreviewed: 3, direction: 'debit', from: 'Dining', from_id: 1,
       to: 'Coffee', amount: '-2.15', symbol: 'USD', create: true, reliable: true, review: true, changes_category: true,
       reason: 'Regular visits', budget_from: 'Dining', budget_to: 'Dining', parent: 'Dining' }
     const groups = [
@@ -392,48 +283,47 @@ describe('TransactionsPage review inbox (#424)', () => {
       return HttpResponse.json({ data: { scanned: 9, updated: 0, dry_run: !!body.dry_run, groups, options } })
     }))
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await continueLocally()
-    expect(screen.getByText('Oak · Elm · Fir')).toBeVisible()
+    await open()
+    expect(await screen.findByText('Oak · Elm · Fir')).toBeVisible()
     expect(screen.getByText('-3.25 USD')).toBeVisible()
     expect(screen.getByText('-2.15 EUR')).toBeVisible()
     const input = screen.getByLabelText('Category name')
     fireEvent.change(input, { target: { value: 'Dining' } })
-    expect(screen.getByRole('button', { name: 'Assign transactions' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
     fireEvent.change(input, { target: { value: 'Stops' } })
     fireEvent.change(screen.getByLabelText('Parent category'), { target: { value: '2' } })
-    press('Assign transactions')
+    press('Continue')
     fireEvent.click(screen.getByText('Travel / Stops · 9 transactions'))
     const all = await screen.findByRole('checkbox', { name: 'Select all for Travel / Stops' })
     fireEvent.click(all)
-    expect(screen.getByText('0 transactions selected')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Nothing selected' })).toBeDisabled()
     fireEvent.click(all)
-    press('Preview changes')
-    expect(screen.getByText('New categories · 1')).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('New category · Travel / Stops')).toBeVisible()
     expect(screen.getByText('Dining → Travel / Stops')).toBeVisible()
     expect(screen.getByText('Budget · Dining → Travel')).toBeVisible()
     press('Back')
     press('Back')
     press('Use existing')
     fireEvent.change(screen.getByLabelText('Existing category'), { target: { value: '2' } })
-    press('Assign transactions')
-    press('Preview changes')
-    expect(screen.getByText('New categories · 0')).toBeVisible()
+    press('Continue')
+    press('Continue')
+    expect(screen.queryByText(/^New category ·/)).toBeNull()
     expect(screen.getByText('Dining → Travel')).toBeVisible()
     press('Back')
     press('Back')
     press('Decline')
-    press('Assign transactions')
-    expect(screen.getByText('Declined · 9 transactions')).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('Needs your choice · 9 transactions')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Nothing selected' })).toBeDisabled()
     press('Close')
-    expect(screen.queryByText('Assign transactions')).toBeNull()
+    expect(screen.queryByText('Review transactions')).toBeNull()
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
   })
 
-  it('selects only current destinations after redirecting one merchant in a shared proposal', async () => {
+  it('applies only the redirected merchant when the rest of a shared proposal is unchecked', async () => {
     const calls: unknown[] = []
-    const base = { count: 3, direction: 'debit', from: 'Dining', from_id: 1, to: 'Coffee', parent: 'Dining',
+    const base = { count: 3, unreviewed: 3, direction: 'debit', from: 'Dining', from_id: 1, to: 'Coffee', parent: 'Dining',
       amount: '-10', symbol: 'USD', create: true, reliable: true, review: true, changes_category: true,
       reason: 'Regular visits', budget_from: 'Dining', budget_to: 'Dining' }
     const groups = [{ ...base, key: 'oak', merchant: 'Oak' }, { ...base, key: 'elm', merchant: 'Elm' }]
@@ -442,30 +332,22 @@ describe('TransactionsPage review inbox (#424)', () => {
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const body = await request.json() as { dry_run?: boolean }
       calls.push(body)
-      return HttpResponse.json({ data: { scanned: 6, updated: body.dry_run ? 0 : 3, dry_run: !!body.dry_run, groups, options } })
+      return HttpResponse.json({ data: { scanned: 6, updated: 3, dry_run: !!body.dry_run, groups, options } })
     }))
     renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-    await continueLocally()
-    press('Assign transactions')
+    await open()
+    await screen.findByText('Confirm new categories')
+    press('Continue')
     fireEvent.click(screen.getByText('Dining / Coffee · 6 transactions'))
     fireEvent.change(await screen.findByLabelText('Category for Oak'), { target: { value: '2' } })
-    expect(screen.getByText('3 transactions selected')).toBeVisible()
-    press('Clear selection')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all for Dining / Coffee' }))
-    expect(screen.getByText('3 transactions selected')).toBeVisible()
-    fireEvent.click(screen.getByText('Travel · 3 transactions'))
-    press('Clear selection')
-    press('Select ready')
-    expect(await screen.findByRole('checkbox', { name: 'Select all for Travel' })).not.toBeChecked()
-    expect(screen.getByText('3 transactions selected')).toBeVisible()
-    press('Preview changes')
-    expect(screen.queryByText('Dining → Travel')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
+    press('Continue')
+    expect(screen.getByText('Dining → Travel')).toBeVisible()
+    expect(screen.queryByText(/^New category ·/)).toBeNull()
     press('Apply to 3 transactions')
-    await screen.findByText(/Updated 3 of 6/)
-    expect(calls).toEqual([{ scope: 'organize', dry_run: true }, {
-      scope: 'organize', selected: ['elm'], skip: [], choices: {}, creates: { elm: { name: 'Coffee', parent_id: 1 } },
-    }])
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toEqual({ scope: 'organize', selected: ['oak'], choices: { oak: 2 } })
   })
 
   it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {

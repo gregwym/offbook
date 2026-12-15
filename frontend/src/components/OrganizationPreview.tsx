@@ -1,6 +1,6 @@
-import type { PatternGroup, PatternOption, ReviewInbox } from '../types/categorizationRule'
+import type { PatternGroup, PatternOption } from '../types/categorizationRule'
 import { addDecimal } from '../lib/decimal'
-import { field, number, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
+import { field, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
 import { AmountDisplay } from './AmountDisplay'
 
 function Totals({ groups }: { groups: PatternGroup[] }) {
@@ -49,70 +49,24 @@ export function CategoryEditor({ proposal, options, onChange }: {
   </fieldset>
 }
 
-export function ReviewScope({ inbox, onTransfers }: { inbox: ReviewInbox, onTransfers?: () => void }) {
-  const parts = [
-    ['Review here', inbox.here],
-    ['In possible transfer pairs', inbox.possible_transfers],
-    ['Transfer category without a match', inbox.unpaired],
-    ['Already paired', inbox.paired],
-    ['Pending', inbox.pending],
-    ['Investment activity', inbox.investments],
-    ['Other, including manual, split or skipped', inbox.other],
-  ] as const
-  return <section className="space-y-2 rounded-xl border border-gray-200 p-4">
-    <h4 className="font-semibold">Needs review · {number(inbox.total)}</h4>
-    <p>{number(inbox.total - inbox.uncategorized)} categorized · {number(inbox.uncategorized)} uncategorized</p>
-    <dl className="border-t border-gray-200 pt-2">
-      {parts.filter(([, count]) => count > 0).map(([label, count]) =>
-        <div key={label} className="flex justify-between gap-3 py-0.5">
-          <dt>{label}</dt><dd className="font-medium tabular-nums">{number(count)}</dd>
-        </div>)}
-    </dl>
-    <p className="text-xs text-gray-600">Each transaction counts once, across all dates and accounts. Suggestions can also cover reviewed history.</p>
-    {inbox.unpaired > 0 && <p className="text-xs">Check unmatched transfers in Needs review with the Transfer category. That filter also includes possible pairs.</p>}
-    {inbox.possible_transfers > 0 && onTransfers && <button type="button" className="min-h-11 font-medium text-indigo-700"
-      onClick={onTransfers}>Review possible transfers</button>}
-  </section>
-}
-
-type SelectionProps = { groups: Assignment[], inbox?: ReviewInbox }
-
-export function Selection({ groups, inbox }: SelectionProps) {
-  const changed = total(groups.filter(g => g.changes_category))
-  const reviewed = total(groups.filter(g => !g.changes_category && (!g.review || g.reviewOnly) && !g.changes_tags && g.marks_reviewed))
-  const tags = total(groups.filter(g => g.changes_tags))
-  const manual = total(groups.filter(g => g.review && !g.reviewOnly))
-  const sourceOnly = total(groups.filter(g => !g.review && !g.changes_category && !g.changes_tags && !g.marks_reviewed))
-  return <div role="status" className="space-y-1 rounded-xl bg-indigo-50 p-4 text-indigo-950">
-    <p className="text-base font-semibold">{transactions(total(groups))} selected</p>
-    <p>Category changes · {number(changed)}</p>
-    <p>Marked reviewed only · {number(reviewed)}</p>
-    {inbox && <p>Still needs review after applying · {number(inbox.total - total(groups.filter(g => g.marks_reviewed)))}</p>}
-    {tags > 0 && <p>Automatic tag changes · {number(tags)}</p>}
-    {sourceOnly > 0 && <p>Category source only · {number(sourceOnly)}</p>}
-    {manual > 0 && <p>Saved as your category choices · {number(manual)}</p>}
-  </div>
-}
-
-export function Impact({ groups, inbox }: SelectionProps) {
+export function Impact({ groups, left }: { groups: Assignment[], left?: number }) {
   const categories = [...new Set(groups.filter(g => g.creation).map(g => g.to))]
   const moves = groupBy(groups.filter(g => g.changes_category),
     g => JSON.stringify([g.from, g.to, g.budget_from, g.budget_to]))
+  const kept = total(groups.filter(g => !g.changes_category))
+  const tags = total(groups.filter(g => g.changes_tags))
   return <>
-    <Selection groups={groups} inbox={inbox} />
-    {groupBy(groups.filter(g => g.reviewOnly), g => g.from).map(([category, kept]) =>
-      <p key={category}>Keep {category} · {transactions(total(kept))} reviewed without changing category or tags</p>)}
-    <h3 className="font-semibold">New categories · {categories.length}</h3>
-    {categories.map(name => <p key={name}>{name}</p>)}
-    <h3 className="font-semibold">Report and budget impact</h3>
-    <p className="text-gray-600">{moves.length ? 'Totals cover all selected dates, by currency.' : 'No category totals move.'}</p>
     {moves.map(([key, rows]) => {
       const g = rows[0]
-      return <div key={key} className="space-y-1 border-t border-gray-200 pt-3">
-        <p>{g.from} → {g.to}</p>
+      return <div key={key} className="space-y-1 border-b border-gray-200 pb-3">
+        <p className="font-medium">{g.from} → {g.to}</p>
         <Totals groups={rows} />
-        <p className="text-gray-600">Budget · {g.budget_from === g.budget_to ? g.budget_from + ' unchanged' : g.budget_from + ' → ' + g.budget_to}</p>
+        {g.budget_from !== g.budget_to && <p className="text-gray-600">Budget · {g.budget_from} → {g.budget_to}</p>}
       </div>
     })}
+    {kept > 0 && <p>{transactions(kept)} keep {kept === 1 ? 'its' : 'their'} category</p>}
+    {categories.length > 0 && <p>New {categories.length === 1 ? 'category' : 'categories'} · {categories.join(', ')}</p>}
+    {tags > 0 && <p>Tags change on {transactions(tags)}</p>}
+    {left !== undefined && <p>{left ? transactions(left) + (left === 1 ? ' still needs' : ' still need') + ' review' : 'Nothing left to review'}</p>}
   </>
 }

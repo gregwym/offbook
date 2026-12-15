@@ -84,14 +84,14 @@ export function assign(g: PatternGroup, proposals: Proposal[], options: PatternO
   return { ...g, ready, blocked: g.review && !g.changes_category }
 }
 
-export function applySelection(selected: Assignment[], skip: string[]) {
+export function applySelection(selected: Assignment[]) {
   const choices: Record<string, number> = {}
   const creates: Record<string, PatternCategory> = {}
   for (const g of selected) {
     if (g.existing) choices[g.key] = g.existing
     if (g.creation) creates[g.key] = g.creation
   }
-  return { selected: selected.map(g => g.key), skip, choices, ...(Object.keys(creates).length ? { creates } : {}) }
+  return { selected: selected.map(g => g.key), choices, ...(Object.keys(creates).length ? { creates } : {}) }
 }
 
 export const number = (n: number) => n.toLocaleString('en-US')
