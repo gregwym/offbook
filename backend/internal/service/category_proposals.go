@@ -102,7 +102,9 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		for _, g := range prop.groups {
 			g.Create = true
 			g.To = prop.name
-			g.Reliable = !g.mixed
+			// A bank purpose separates this group from the merchant's other
+			// uses. Without one, only an uncategorized flow starts selected.
+			g.Reliable = !g.mixed || g.bankDetail != "" || g.rows[0].before.CategoryID == nil
 			if prop.parent != 0 {
 				g.Parent = b.cats[prop.parent].Name
 				g.parentID = &prop.parent

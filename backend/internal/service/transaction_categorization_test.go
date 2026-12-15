@@ -398,11 +398,13 @@ func TestPatternPlaid_HistoryConfidenceAndConflict(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
-	if err != nil || len(res.Groups) != 6 || res.Updated != 2 || res.Groups[0].To != "Income" || res.Groups[5].To != "Transfer" {
+	if err != nil || len(res.Groups) != 6 || res.Updated != 4 || res.Groups[0].To != "Income" || res.Groups[5].To != "Transfer" {
 		t.Fatalf("%+v %v", res, err)
 	}
-	for _, p := range res.Groups[1:5] {
-		if !p.Review {
+	// #932: a confident verdict that agrees with a weak or missing bank level
+	// starts selected for an uncategorized flow. A competing bank category does not.
+	for i, p := range res.Groups[1:5] {
+		if p.Review != (i >= 2) {
 			t.Fatal(p)
 		}
 	}
@@ -531,15 +533,17 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 	fake := &fakeCategorizer{}
 	svc, _ := patternsForTest(t, db, uid, fake)
 	p, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(p.Groups) != 4 || p.Updated != 1 || p.PendingPatterns != 1 || fake.calls != 0 {
+	if err != nil || len(p.Groups) != 4 || p.Updated != 2 || p.PendingPatterns != 1 || fake.calls != 0 {
 		t.Fatal(p, err)
 	}
+	// #932: the trusted bank purpose of an uncategorized flow starts selected
+	// even though the merchant has another use.
 	check := func(groups []service.PatternGroup) {
 		t.Helper()
 		keep, proposal, blank, ready := groups[0], groups[1], groups[2], groups[3]
 		if !keep.Review || !keep.NoSuggestion || keep.FromID != groceries || keep.ChangesCategory ||
 			!blank.Review || !blank.NoSuggestion || blank.FromID != 0 || blank.ChangesCategory ||
-			!proposal.Review || proposal.NoSuggestion || !proposal.ChangesCategory ||
+			proposal.Review || proposal.NoSuggestion || !proposal.ChangesCategory ||
 			ready.Review || !ready.MarksReviewed || !ready.ChangesCategory || ready.ChangesTags {
 			t.Fatalf("unexpected preview: %+v", groups)
 		}
@@ -552,14 +556,14 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 	analysis := service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey}
 	for range 2 {
 		next, err := svc.Organize(ctx, uid, true, analysis)
-		if err != nil || len(next.Groups) != 4 || next.Updated != 1 || next.PendingPatterns != 0 || fake.calls != 1 {
+		if err != nil || len(next.Groups) != 4 || next.Updated != 2 || next.PendingPatterns != 0 || fake.calls != 1 {
 			t.Fatal(next, err)
 		}
 		analysis.AnalysisKey = next.AnalysisKey
 		check(next.Groups)
 	}
 	applied, err := svc.Organize(ctx, uid, false, service.PatternRequest{})
-	if err != nil || applied.Updated != 1 || applied.MarkedReviewed != 1 || applied.Recategorized != 1 {
+	if err != nil || applied.Updated != 2 || applied.MarkedReviewed != 2 || applied.Recategorized != 2 {
 		t.Fatal(applied, err)
 	}
 	for _, original := range []*model.Transaction{row, blank} {
@@ -569,10 +573,10 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 		}
 	}
 	p, err = svc.Preview(ctx, uid, "organize")
-	if err != nil || len(p.Groups) != 3 || p.Updated != 0 || p.Groups[0].Key != keep {
+	if err != nil || len(p.Groups) != 2 || p.Updated != 0 || p.Groups[0].Key != keep {
 		t.Fatal(p, err)
 	}
-	key := p.Groups[2].Key
+	key := p.Groups[1].Key
 	picked, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: groceries}})
 	if err != nil || picked.Updated != 1 || picked.RunID == nil {
 		t.Fatal(picked, err)
