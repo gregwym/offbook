@@ -75,6 +75,8 @@ export type PatternGroup = {
   account_id: number
   sample: string
   count: number
+  // Rows still awaiting review that applying the group settles.
+  unreviewed: number
   from: string
   to: string
   create?: boolean
@@ -93,17 +95,8 @@ export type PatternGroup = {
   budget_from: string
   budget_to: string
 }
-export type ReviewInbox = {
-  total: number
-  uncategorized: number
-  here: number
-  possible_transfers: number
-  unpaired: number
-  paired: number
-  pending: number
-  investments: number
-  other: number
-}
+// Rows awaiting review across the personal book (#939).
+export type ReviewInbox = { total: number }
 export type ApplyResult = {
   inbox?: ReviewInbox
   model?: string

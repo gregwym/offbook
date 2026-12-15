@@ -93,15 +93,8 @@ func TestPatternDiscovery_BankHistory(t *testing.T) {
 	if err != nil || undo.RowsRestored == nil || *undo.RowsRestored != 2 {
 		t.Fatal(undo, err)
 	}
-	reopened := preview()
-	if len(reopened) != 3 {
+	if reopened := preview(); len(reopened) != 3 {
 		t.Fatal(reopened)
-	}
-	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Skip: []string{reopened[0].Key, reopened[1].Key}}); err != nil {
-		t.Fatal(err)
-	}
-	if got := preview(); len(got) != 0 {
-		t.Fatal("dismissed evidence counted", got)
 	}
 }
 
@@ -208,7 +201,7 @@ func TestPatternDiscovery_AgreementAndDaily(t *testing.T) {
 				t.Fatal(g)
 			}
 			eligible = append(eligible, g.Merchant)
-		} else if !g.Review || g.Reliable {
+		} else if g.Reliable || !g.Review && (g.ChangesCategory || g.Reason != "Matches the current category") {
 			t.Fatal("unconfirmed group auto-selected", g)
 		}
 	}

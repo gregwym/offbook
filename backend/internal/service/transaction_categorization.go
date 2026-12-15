@@ -63,19 +63,20 @@ type PatternRequest struct {
 	Analyze     bool                       `json:"analyze"`
 	Choices     map[string]int64           `json:"choices"`
 	Selected    []string                   `json:"selected"`
-	Skip        []string                   `json:"skip"`
 }
 
 type PatternGroup struct {
-	CanKeep         bool            `json:"can_keep,omitempty"`
-	Purpose         string          `json:"purpose,omitempty"`
-	Key             string          `json:"key"`
-	Merchant        string          `json:"merchant"`
-	Direction       string          `json:"direction"`
-	Source          string          `json:"source"`
-	AccountID       int64           `json:"account_id"`
-	Sample          string          `json:"sample"`
-	Count           int             `json:"count"`
+	CanKeep   bool   `json:"can_keep,omitempty"`
+	Purpose   string `json:"purpose,omitempty"`
+	Key       string `json:"key"`
+	Merchant  string `json:"merchant"`
+	Direction string `json:"direction"`
+	Source    string `json:"source"`
+	AccountID int64  `json:"account_id"`
+	Sample    string `json:"sample"`
+	Count     int    `json:"count"`
+	// Rows still awaiting review, which applying the group settles.
+	Unreviewed      int             `json:"unreviewed"`
 	From            string          `json:"from"`
 	To              string          `json:"to"`
 	Parent          string          `json:"parent,omitempty"`
@@ -99,8 +100,10 @@ type patternRow struct {
 	changedRule   bool
 }
 type pattern struct {
-	skipKeys     []string
 	evidenceOnly bool
+	// The owner dismissed this snapshot earlier. It stays visible but never
+	// starts selected and is never sent for analysis.
+	skipped bool
 	PatternGroup
 	rows                                       []patternRow
 	candidate                                  categorization.Candidate
@@ -113,15 +116,16 @@ type pattern struct {
 	parentID                                   *int64
 }
 type patternBook struct {
-	investments map[int64]bool
-	groups      []*pattern
-	pending     []*pattern
-	cats        map[int64]model.Category
-	slugs       map[string]int64
-	options     []categorization.CategoryOption
-	cache       map[string]model.AICategorizationVerdict
-	config      *model.UserSettings
-	budgets     map[int64]bool
+	groups  []*pattern
+	pending []*pattern
+	cats    map[int64]model.Category
+	slugs   map[string]int64
+	options []categorization.CategoryOption
+	// The owner can also choose Transfer. The model cannot.
+	picks   []categorization.CategoryOption
+	cache   map[string]model.AICategorizationVerdict
+	config  *model.UserSettings
+	budgets map[int64]bool
 }
 
 func digest(fields ...any) string {
@@ -208,7 +212,6 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			return nil, err
 		}
 	}
-	b.investments = map[int64]bool{}
 	counts := map[int64]int{}
 	purposes := map[merchantKey]map[string]bool{}
 	byKey := map[string]*pattern{}
@@ -245,17 +248,22 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			res.Scanned++
 			src := bank[t.ID]
 			cat := value(t.CategoryID)
-			if b.cats[value(b.cats[cat].ParentID)].Slug == "transfer" {
-				continue
-			}
+			// The scope returns Transfer rows only while unreviewed. Their
+			// category already keeps them out of reports, so reviewing them
+			// keeps it, whatever matched the amount (ADR 0036).
+			filed := b.transfer(cat)
 			m := mapped[src.Primary+"|"+src.Detailed]
-			transfer := bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
-			if transfer {
-				m = b.slugs["transfer"]
+			if src.Product == "investment" {
+				if daily {
+					continue
+				}
+				m = b.slugs[investmentCategory(src.Subtype, t.Amount.IsNegative())]
 			}
-			if src.Product == "investment" && !transfer {
-				b.investments[t.ID] = true
-				continue
+			transfer := filed || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
+			if filed {
+				m = cat
+			} else if transfer {
+				m = b.slugs["transfer"]
 			}
 			if src.Primary == "INCOME" && t.Amount.IsNegative() {
 				m = 0
@@ -267,7 +275,12 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			}
 			next, changedRule := o.local(rules, t, src.Detailed)
 			ruled := value(next.CategorizationMethod) == "rule"
-			if !manual && !ruled && transfer {
+			if filed || manual && !daily {
+				// The owner's own category, or a Transfer row, only needs
+				// the review settled.
+				next, changedRule = *t, false
+				categorization.Decision{MarkReviewed: true}.SetActions(&next)
+			} else if !manual && !ruled && transfer {
 				next = *t
 				if src.SecurityMovement {
 					categorization.Decision{MarkReviewed: true}.SetActions(&next)
@@ -286,7 +299,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			// Analyzing its new state again would repeat a paid request.
 			corroborated := value(t.CategorizationMethod) == "ai" && t.ReviewedAt != nil && cat != 0 && (m == 0 || cat == m)
 			fixed := manual || ruled || transfer || choice.count > 0 || corroborated
-			if !fixed && m != 0 && trusted(src.Confidence) {
+			// An investment cash type is the institution's own statement.
+			if !fixed && m != 0 && (trusted(src.Confidence) || src.Product == "investment") {
 				setCategory(&next, m, "plaid_default")
 				fixed = true
 			}
@@ -361,14 +375,18 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		}
 	}
 	for _, c := range cats {
-		if c.Slug == "transfer" || c.IsReconciliationCategory() || b.cats[value(c.ParentID)].Slug == "transfer" {
+		if c.IsReconciliationCategory() {
 			continue
 		}
-		b.options = append(b.options, categorization.CategoryOption{ID: c.ID, Slug: c.Slug, Name: c.Name, Parent: b.cats[value(c.ParentID)].Slug, Count: counts[c.ID]})
+		option := categorization.CategoryOption{ID: c.ID, Slug: c.Slug, Name: c.Name, Parent: b.cats[value(c.ParentID)].Slug, Count: counts[c.ID]}
+		b.picks = append(b.picks, option)
+		if !b.transfer(c.ID) {
+			b.options = append(b.options, option)
+		}
 	}
 	for _, g := range b.groups {
 		g.candidate.Count = g.Count
-		g.mixed = b.cats[g.mapped].Slug != "transfer" && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
+		g.mixed = !b.transfer(g.mapped) && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
 		if b.config != nil {
 			g.cacheKey = digest(g.cacheKey, settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint))
 		}
@@ -378,10 +396,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			state = append(state, r.before.ID, r.before.UpdatedAt, r.after.Tags, value(r.after.CategorizationRuleID))
 		}
 		g.skipKey = "skip:" + digest(g.cacheKey, state)
-		if _, skipped := b.cache[g.skipKey]; skipped {
-			g.eligible = false
-		}
-		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit {
+		_, g.skipped = b.cache[g.skipKey]
+		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && !g.skipped {
 			b.pending = append(b.pending, g)
 		}
 	}
@@ -499,8 +515,14 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	g.Reason = "Rules and previous choices"
 	if g.bank.SecurityMovement {
 		g.Reason = "Security movement · mark reviewed and keep the cash flow valuation"
-	} else if b.cats[id].Slug == "transfer" {
+	} else if b.transfer(id) {
 		g.Reason = "Transfer · excluded from spending and income"
+		// Moving another category to Transfer drops it from reports, so
+		// the owner decides.
+		if !daily && from != 0 && id != from && !b.transfer(from) {
+			g.Review = true
+			g.Reason = "The bank marks this as a transfer"
+		}
 	} else if g.fixed && value(first.after.CategorizationMethod) == "plaid_default" {
 		g.Reason = "Bank mapping"
 		if from != 0 && id != from {
@@ -568,6 +590,24 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.Review = false
 		g.Reason = "Update automatic tags only"
 	}
+	// In the organizer, support for the current category without competing
+	// evidence only settles the review. Category provenance stays.
+	if !daily && g.Review && !g.Create && !g.ChangesCategory && from != 0 && b.supports(g, from, threshold) {
+		g.Review = false
+		g.Reason = "Matches the current category"
+		for i := range g.rows {
+			r := &g.rows[i]
+			if !r.changedRule {
+				r.after.CategorizationMethod, r.after.CategorizationRuleID = r.before.CategorizationMethod, r.before.CategorizationRuleID
+			}
+			if r.after.ReviewedAt == nil {
+				r.after.ReviewedAt = new(time.Now().UTC())
+			}
+		}
+	}
+	if g.skipped && !g.Review && (g.ChangesCategory || first.after.ReviewedAt != nil && first.before.ReviewedAt == nil) {
+		g.Review = true
+	}
 	// Review gates writes. Only surface a decision when there is a change
 	// or competing evidence, not just another use of the same merchant.
 	if g.Review && !g.ChangesCategory {
@@ -585,7 +625,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.To = b.cats[id].Name
 		g.BudgetTo = b.budget(id)
 	}
-	g.Count = 0
+	g.Count, g.Unreviewed = 0, 0
 	g.Amount = decimal.Zero
 	included := g.rows[:0]
 	for i := range g.rows {
@@ -597,12 +637,53 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 				g.Sample = r.before.TransactionDate.Format("2006-01-02") + " · " + r.before.Amount.String() + " " + g.Symbol
 			}
 			g.Count++
+			if r.before.ReviewedAt == nil {
+				g.Unreviewed++
+			}
 			g.Amount = g.Amount.Add(r.before.Amount)
 		}
 	}
 	g.rows = included
 	g.Key = digest(g.skipKey, id, g.To, g.Parent, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo)
 	return g.Count > 0
+}
+
+// A confident saved analysis or a bank purpose of medium confidence or more
+// can confirm the current category. Any disagreement, or conflicting owner
+// choices, leaves the decision to the owner.
+func (b *patternBook) supports(g *pattern, from int64, threshold float64) bool {
+	var model int64
+	if g.verdict != nil && threshold > 0 && g.verdict.Confidence >= threshold {
+		model = b.cache[g.cacheKey].CategoryID
+	}
+	bank := int64(0)
+	if g.bank.Confidence == "MEDIUM" || trusted(g.bank.Confidence) {
+		bank = g.mapped
+	}
+	if g.conflictingChoices || model != 0 && model != from || bank != 0 && bank != from {
+		return false
+	}
+	return model == from || bank == from
+}
+
+func (b *patternBook) transfer(id int64) bool {
+	return id != 0 && (b.cats[id].Slug == "transfer" || b.cats[value(b.cats[id].ParentID)].Slug == "transfer")
+}
+
+// Plaid investment cash types. Money moving in or out of the account is a
+// transfer. Income only counts when it arrives.
+func investmentCategory(subtype string, debit bool) string {
+	switch strings.ToLower(subtype) {
+	case "deposit", "withdrawal", "contribution":
+		return "transfer"
+	case "dividend", "qualified dividend", "non-qualified dividend", "interest", "long-term capital gain", "short-term capital gain", "unqualified gain":
+		if !debit {
+			return "income"
+		}
+	case "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
+		return "fees-and-charges"
+	}
+	return ""
 }
 
 func (r *patternRow) changed() bool {
@@ -683,12 +764,8 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	for _, k := range req.Selected {
 		selected[k] = true
 	}
-	skipped := map[string]bool{}
-	for _, k := range req.Skip {
-		skipped[k] = true
-	}
 	b.groups = slices.DeleteFunc(b.groups, func(g *pattern) bool {
-		if _, skipped := b.cache[g.skipKey]; skipped {
+		if daily && g.skipped {
 			return true
 		}
 		cached := b.cache[g.cacheKey]
@@ -706,7 +783,6 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	}
 	b.decisions(s.verdictThreshold, daily)
 	var apply []*pattern
-	var dismiss []string
 	for _, g := range b.groups {
 		if preview {
 			res.Groups = append(res.Groups, g.PatternGroup)
@@ -717,12 +793,6 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					}
 				}
 			}
-			continue
-		}
-		if skipped[g.Key] {
-			dismiss = append(dismiss, g.skipKey)
-			dismiss = append(dismiss, g.skipKeys...)
-			delete(skipped, g.Key)
 			continue
 		}
 		if selected[g.Key] {
@@ -736,7 +806,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				g.To = strings.Join(strings.Fields(draft.Name), " ")
 				g.parentID = draft.ParentID
 			} else if id != 0 {
-				if !g.Review || !slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return o.ID == id }) {
+				if !g.Review || !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
 					return res, ErrPatternChanged
 				}
 				g.Create = false
@@ -757,26 +827,26 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			if g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
 				return res, ErrPatternChanged
 			}
-		} else if req.Selected != nil || len(req.Skip) > 0 || g.Review {
+		} else if req.Selected != nil || g.Review {
 			continue
 		}
 		apply = append(apply, g)
 	}
 	if preview {
-		inbox, scopeErr := s.reviewInbox(ctx, uid, b)
+		inbox, scopeErr := s.reviewInbox(ctx, uid)
 		if scopeErr != nil {
 			return res, scopeErr
 		}
 		res.Inbox = inbox
-		for _, o := range b.options {
+		for _, o := range b.picks {
 			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID)})
 		}
 		return res, err
 	}
-	if len(selected)+len(skipped) != 0 {
+	if len(selected) != 0 {
 		return res, ErrPatternChanged
 	}
-	if len(apply)+len(dismiss) == 0 {
+	if len(apply) == 0 {
 		return res, nil
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -784,11 +854,6 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		var changes []model.RuleApplyChange
 		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
 		created := map[string]int64{}
-		for _, key := range dismiss {
-			if err := repository.NewAICategorizationVerdictRepository(tx).Upsert(ctx, &model.AICategorizationVerdict{UserID: uid, MerchantKey: key, Provider: "local", Pattern: new("{}")}); err != nil {
-				return err
-			}
-		}
 		for _, g := range apply {
 			var id int64
 			if g.Create {

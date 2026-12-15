@@ -108,11 +108,12 @@ func TestOrganize_ExistingCorrectRepeatUndo(t *testing.T) {
 		t.Fatal(err)
 	}
 	preview, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || preview.Recategorized != 2 || preview.Tagged != 1 || preview.MarkedReviewed != 1 || preview.RunID != nil || *read(wrong).CategoryID != other {
+	// The owner's own category only has its review settled (#939).
+	if err != nil || preview.Recategorized != 2 || preview.Tagged != 1 || preview.MarkedReviewed != 2 || preview.RunID != nil || *read(wrong).CategoryID != other {
 		t.Fatalf("preview %+v %v", preview, err)
 	}
 	res, err := svc.Apply(ctx, uid, "organize")
-	if err != nil || res.Updated != 2 || res.RunID == nil {
+	if err != nil || res.Updated != 3 || res.RunID == nil {
 		t.Fatalf("commit %+v %v", res, err)
 	}
 	retry, err := svc.Apply(ctx, uid, "organize")
@@ -128,7 +129,7 @@ func TestOrganize_ExistingCorrectRepeatUndo(t *testing.T) {
 	if v := read(split); *v.CategoryID != other || v.ReviewedAt != nil || len(v.Splits) != 2 {
 		t.Fatalf("split: %+v", v)
 	}
-	if *read(manual).CategorizationMethod != "manual" || *read(foreignRow).CategoryID != other {
+	if v := read(manual); *v.CategorizationMethod != "manual" || *v.CategoryID != food || v.ReviewedAt == nil || *read(foreignRow).CategoryID != other {
 		t.Fatal("manual or foreign changed")
 	}
 	after, err := txs.FoldQuantity(ctx, uid, acct, wrong.AssetID)
@@ -160,7 +161,7 @@ func TestOrganize_NoRuleAndOptOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	res, err := svc.Apply(ctx, uid, "organize")
-	if err != nil || res.Updated != 1 || res.Recategorized != 1 {
+	if err != nil || res.Updated != 2 || res.Recategorized != 1 || res.MarkedReviewed != 2 {
 		t.Fatalf("no rules: %+v %v", res, err)
 	}
 }

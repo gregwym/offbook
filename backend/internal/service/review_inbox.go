@@ -9,65 +9,17 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-// The organizer can also suggest changes to already reviewed history. Count
-// only the intersection with Needs review, once per transaction, not per pair.
+// The preview shows how many unreviewed transactions remain after applying.
 type ReviewInbox struct {
-	Total             int `json:"total"`
-	Uncategorized     int `json:"uncategorized"`
-	Here              int `json:"here"`
-	PossibleTransfers int `json:"possible_transfers"`
-	Unpaired          int `json:"unpaired"`
-	Paired            int `json:"paired"`
-	Pending           int `json:"pending"`
-	Investments       int `json:"investments"`
-	Other             int `json:"other"`
+	Total int `json:"total"`
 }
 
-func (s *CategorizationRuleService) reviewInbox(ctx context.Context, uid int64, b *patternBook) (*ReviewInbox, error) {
+func (s *CategorizationRuleService) reviewInbox(ctx context.Context, uid int64) (*ReviewInbox, error) {
 	rows, err := repository.ReviewRows(ctx, s.db, uid)
 	if err != nil {
 		return nil, err
 	}
-	candidates, err := NewTransferMatchingService(s.txRepo).ProposeMatches(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	matches := map[int64]bool{}
-	for _, pair := range candidates {
-		matches[pair.A.ID], matches[pair.B.ID] = true, true
-	}
-	here := map[int64]bool{}
-	for _, g := range b.groups {
-		if g.MarksReviewed {
-			for i := range g.rows {
-				here[g.rows[i].before.ID] = true
-			}
-		}
-	}
-	inbox := ReviewInbox{Total: len(rows)}
-	for i := range rows {
-		t := &rows[i]
-		if t.CategoryID == nil {
-			inbox.Uncategorized++
-		}
-		switch {
-		case matches[t.ID]:
-			inbox.PossibleTransfers++
-		case t.IsTransfer || t.TransferPairID != nil:
-			inbox.Paired++
-		case t.Pending:
-			inbox.Pending++
-		case b.cats[value(t.CategoryID)].Slug == "transfer":
-			inbox.Unpaired++
-		case b.investments[t.ID]:
-			inbox.Investments++
-		case here[t.ID]:
-			inbox.Here++
-		default:
-			inbox.Other++
-		}
-	}
-	return &inbox, nil
+	return &ReviewInbox{Total: len(rows)}, nil
 }
 
 // An unrelated use of the merchant still requires opt-in. Only collapse
@@ -114,9 +66,10 @@ func (b *patternBook) decisions(threshold float64, daily bool) {
 			if prior := byPurpose[key]; prior != nil {
 				prior.rows = append(prior.rows, g.rows...)
 				prior.Count += g.Count
+				prior.Unreviewed += g.Unreviewed
 				prior.Amount = prior.Amount.Add(g.Amount)
 				prior.Key = digest(prior.Key, g.Key)
-				prior.skipKeys = append(prior.skipKeys, g.skipKey)
+				prior.skipped = prior.skipped || g.skipped
 				if !slices.Contains(strings.Split(prior.Evidence, " · "), g.Evidence) {
 					prior.Evidence += " · " + g.Evidence
 				}

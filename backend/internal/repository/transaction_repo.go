@@ -790,7 +790,7 @@ func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID
 	case CategorizationScopePlaidDefault:
 		q = q.Where("categorization_method = ?", "plaid_default")
 	case CategorizationScopeOrganize:
-		q = ordinaryFlows(q).Where("source IN ?", []string{"plaid", "csv", "pdf", "photo", "manual"})
+		q = organizableFlows(q).Where("source IN ?", []string{"plaid", "csv", "pdf", "photo", "manual"})
 	case CategorizationScopeAIEligible:
 		q = ordinaryFlows(q).Where("reviewed_at IS NULL AND ((category_id IS NULL AND categorization_method IS NULL) OR categorization_method = ?)", "plaid_default")
 	case CategorizationScopeAll, "":

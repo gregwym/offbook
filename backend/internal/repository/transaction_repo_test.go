@@ -492,9 +492,12 @@ func TestTransactionRepository_CategorizationScope_TransferRule(t *testing.T) {
 	}
 	inChild := seed(accA, -47, func(tx *model.Transaction) { tx.CategoryID = &child.ID })
 	inTransfer := seed(accA, -30, func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID })
+	reviewedTransfer := seed(accA, -35, func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID; tx.ReviewedAt = &hiddenAt })
 	hidden := seed(accA, -40, func(tx *model.Transaction) { tx.HiddenAt = &hiddenAt })
 
-	for _, scope := range []string{repository.CategorizationScopeOrganize, repository.CategorizationScopeAIEligible} {
+	// The organizer also settles unreviewed Transfer rows (#939). Analysis
+	// never sees the Transfer category.
+	for scope, unreviewedTransfer := range map[string]bool{repository.CategorizationScopeOrganize: true, repository.CategorizationScopeAIEligible: false} {
 		rows, err := repo.ListForCategorizationScope(ctx, userID, scope, 0, 0)
 		if err != nil {
 			t.Fatalf("%s: %v", scope, err)
@@ -508,9 +511,14 @@ func TestTransactionRepository_CategorizationScope_TransferRule(t *testing.T) {
 				t.Errorf("%s: row %d outside the Transfer category should be included", scope, id)
 			}
 		}
-		for _, id := range []int64{inChild, inTransfer, hidden} {
+		for _, id := range []int64{inChild, inTransfer} {
+			if got[id] != unreviewedTransfer {
+				t.Errorf("%s: unreviewed Transfer row %d included=%v", scope, id, got[id])
+			}
+		}
+		for _, id := range []int64{reviewedTransfer, hidden} {
 			if got[id] {
-				t.Errorf("%s: row %d (Transfer category or hidden) should be left out", scope, id)
+				t.Errorf("%s: row %d (reviewed Transfer or hidden) should be left out", scope, id)
 			}
 		}
 	}

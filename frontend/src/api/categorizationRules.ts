@@ -42,7 +42,6 @@ export async function applyRules(scope?: ApplyScope, dryRun?: boolean, patterns?
   analyze?: boolean
   analysis_key?: string
   selected?: string[]
-  skip?: string[]
   choices?: Record<string, number>
   creates?: Record<string, PatternCategory>
 }): Promise<ApplyResult> {

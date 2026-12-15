@@ -708,7 +708,7 @@ function AISettingsSection() {
             <p className="text-xs text-gray-600">
               {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
               {' '}Only merchant names, direction, counts and categories go to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
-              API charges may apply. Daily analysis covers new transactions only. Request history separately in Organize transactions.
+              API charges may apply. Daily analysis covers new transactions. Organize transactions covers older history.
             </p>
             {!settings.api_token_set && <p>Save a token for this provider first.</p>}
             <label className="flex items-center gap-2">

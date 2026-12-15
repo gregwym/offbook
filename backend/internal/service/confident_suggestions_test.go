@@ -78,8 +78,15 @@ func TestPatternConfidentSuggestions(t *testing.T) {
 		return groups
 	}
 	groups := preview()
-	if len(groups) != 7 {
-		t.Fatalf("manual and transfer rows must stay out: %+v", groups)
+	if len(groups) != 9 {
+		t.Fatalf("every row awaiting review needs a group: %+v", groups)
+	}
+	// The owner's own category and a Transfer row only need the review
+	// settled, so they start selected without a model call (#939).
+	for _, name := range []string{"MANUAL", "TRANSFER"} {
+		if g := groups[name]; g.Review || g.ChangesCategory || !g.MarksReviewed || g.Count != 1 {
+			t.Fatalf("%s should keep its category and start selected: %+v", name, g)
+		}
 	}
 	if g := groups["WEAK"]; !g.Review || !g.NoSuggestion || g.ChangesCategory {
 		t.Fatalf("weak bank and weak verdict should be no suggestion: %+v", g)
@@ -131,7 +138,7 @@ func TestPatternConfidentSuggestions(t *testing.T) {
 	}
 	// Reopening neither asks again nor offers the applied rows for a new analysis.
 	groups = preview()
-	if _, ok := groups["CLOUD"]; ok || len(groups) != 5 {
+	if _, ok := groups["CLOUD"]; ok || len(groups) != 7 {
 		t.Fatalf("applied suggestion reopened: %+v", groups)
 	}
 	// A new purchase from the same merchant reuses the saved verdict. The
