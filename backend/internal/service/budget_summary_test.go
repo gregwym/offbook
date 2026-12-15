@@ -48,8 +48,12 @@ func TestBudgetService_MonthSummary_AddsUpToInsightsSpending(t *testing.T) {
 		g.Unscoped().Delete(&model.Account{}, acc.ID)
 	})
 	may := time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC)
+	transferCat := categorySlugID(t, g, "transfer")
 	seed := func(cat *int64, amount string, on time.Time, transfer bool) *model.Transaction {
 		t.Helper()
+		if transfer {
+			cat = &transferCat
+		}
 		tx := &model.Transaction{
 			UserID: userID, AccountID: acc.ID, CategoryID: cat, Amount: decimal.RequireFromString(amount),
 			TransactionDate: on, Source: "manual", IsTransfer: transfer,

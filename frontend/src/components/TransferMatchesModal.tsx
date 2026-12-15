@@ -40,10 +40,10 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
     try {
       if (action === 'matched') {
         await confirmTransferMatch(c.transaction_a.id, c.transaction_b.id)
-        setStatus('Matched as a transfer. It stays out of income and spending.')
+        setStatus('Matched as a transfer and filed under Transfer, so it is left out of income and spending.')
       } else {
         await dismissTransferMatch(c.transaction_a.id, c.transaction_b.id)
-        setStatus('Marked as not a transfer. Both transactions now count in income and spending.')
+        setStatus('Marked as not a transfer. Both transactions keep counting in income and spending.')
       }
       setDecided((prev) => new Map(prev).set(key, action))
       onConfirmed()
@@ -66,8 +66,8 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
       </div>
       <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
         <p className="mb-3 text-sm text-gray-500">
-          These look like money moving between your own accounts, so they're left out of income and spending for
-          now. Confirm the match if it's a transfer, or choose “Not a transfer” to count both normally.
+          These look like money moving between your own accounts. They count in income and spending until you
+          confirm the match, which files both under Transfer. Choose “Not a transfer” to stop suggesting the pair.
         </p>
         {error && (
           <div role="alert" className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">

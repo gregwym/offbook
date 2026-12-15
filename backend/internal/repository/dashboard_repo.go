@@ -162,9 +162,10 @@ func NewDashboardRepository(db *gorm.DB) DashboardRepository {
 // Summarize aggregates over [from, to) for the given user. Net worth +
 // account count are NOT period-scoped (current state of the books);
 // income/spending/transaction count + by-category ARE period-scoped.
-// Income/spending and by-category both exclude is_transfer=true rows — a
-// confirmed transfer between the user's own accounts (#371) is not income
-// or spending — same convention as SpendByCategory/CashFlowByMonth below.
+// Income/spending and by-category both exclude spend_lines' is_transfer
+// lines (the Transfer category or hidden, #814) — money moving between the
+// user's own accounts is not income or spending — same convention as
+// SpendByCategory/CashFlowByMonth below.
 func (r *dashboardRepo) Summarize(ctx context.Context, userID int64, from, to time.Time) (*DashboardSummaryAggregates, error) {
 	out := &DashboardSummaryAggregates{}
 
@@ -321,7 +322,8 @@ func (r *dashboardRepo) TopMerchants(ctx context.Context, userID int64, from, to
 	return reportTopMerchants(db, personalSpendLines(db, userID), from, to, limit)
 }
 
-// RecurringCandidates: flow, non-transfer outflow rows across all history,
+// RecurringCandidates: flow outflow rows outside the Transfers category
+// across all history (the same transfer rule as spend_lines),
 // same merchant resolution as TopMerchants, ordered by merchant then date
 // so the service can walk each merchant's chronological history in one pass.
 func (r *dashboardRepo) RecurringCandidates(ctx context.Context, userID int64) ([]RecurringTxnRow, error) {
@@ -339,8 +341,6 @@ func (r *dashboardRepo) RecurringCandidates(ctx context.Context, userID int64) (
 		FROM transactions t
 		WHERE t.deleted_at IS NULL
 		  AND t.user_id = ?
-		  AND t.is_transfer = FALSE
-		  AND NOT txn_is_proposed_transfer(t)
 		  AND NOT txn_in_transfer_category(t.category_id)
 		  AND t.hidden_at IS NULL
 		  AND t.kind = 'flow'

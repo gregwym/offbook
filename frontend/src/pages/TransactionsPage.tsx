@@ -708,7 +708,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             <ArrowRightLeft size={16} className="mt-0.5 shrink-0" />
             <span>
               {transferCandidates.length} possible transfer{transferCandidates.length === 1 ? '' : 's'} found between
-              your own accounts. {transferCandidates.length === 1 ? "It isn't" : "They aren't"} counted in income or
+              your own accounts. {transferCandidates.length === 1 ? 'It counts' : 'They count'} in income and
               spending until you{' '}
               <button
                 type="button"
@@ -716,8 +716,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                 className="underline hover:text-indigo-700"
               >
                 review {transferCandidates.length === 1 ? 'it' : 'them'}
-              </button>
-              .
+              </button>{' '}
+              and confirm the match.
             </span>
           </div>
         </div>
@@ -1465,7 +1465,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
               <button
                 type="button"
                 onClick={() => {
-                  if (window.confirm('Unlink this transfer? Both sides will go back to counting as ordinary transactions.')) {
+                  if (window.confirm('Unlink this transfer? Both sides stay in the Transfer category until you change it.')) {
                     void onUnlinkTransfer()
                   }
                 }}
@@ -1912,8 +1912,9 @@ function Field({ label, className = 'block', children }: { label: string; classN
   )
 }
 
-// excludedAsTransfer: a paired transfer leg, or an unsplit Transfer-category
-// row (#461), is already left out of spending, income and budgets.
+// excludedAsTransfer: a paired transfer leg (filed under Transfer when it was
+// confirmed, #814), or an unsplit Transfer-category row (#461), is already
+// left out of spending, income and budgets.
 function excludedAsTransfer(tx: Transaction, category: Category | undefined): boolean {
   return tx.is_transfer || ((tx.splits?.length ?? 0) === 0 && category?.slug === 'transfer')
 }

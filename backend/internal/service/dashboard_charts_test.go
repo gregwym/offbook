@@ -73,8 +73,14 @@ func insertNetWorthPrice(t *testing.T, g *gorm.DB, assetID, quoteAssetID int64, 
 	t.Cleanup(func() { g.Unscoped().Delete(&model.Price{}, p.ID) })
 }
 
+// seedChartTxn seeds a flow row. isTransfer seeds a confirmed transfer: the
+// flag plus the Transfer category, the only signal reports exclude (#814).
 func seedChartTxn(t *testing.T, g *gorm.DB, userID, accountID int64, categoryID *int64, date time.Time, amt decimal.Decimal, isTransfer bool) {
 	t.Helper()
+	if isTransfer {
+		transfer := categorySlugID(t, g, "transfer")
+		categoryID = &transfer
+	}
 	tx := &model.Transaction{
 		UserID: userID, AccountID: accountID, CategoryID: categoryID,
 		Amount:          amt,
@@ -136,10 +142,10 @@ func TestDashboard_SpendByCategory_OutflowsOnlyAndTransfersExcluded(t *testing.T
 // TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending is
 // the #371 regression: a user moving money between two of their own
 // accounts must not see it as income on one side and spending on the
-// other. Before Confirm, both the headline income/spending totals (which,
-// pre-#371, were missing the is_transfer predicate SpendByCategory already
-// had) and the SpendByCategory chart show the pair; after Confirm they must
-// both drop to zero/empty.
+// other. Reports only leave out the Transfer category (#814), so an
+// unconfirmed pair still counts in the headline totals and the
+// SpendByCategory chart; Confirm files both sides under Transfer and they
+// drop to zero/empty.
 func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *testing.T) {
 	svc, userID, accountA, g := newDashboardSvc(t)
 	ctx := context.Background()
@@ -171,16 +177,15 @@ func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *t
 	if err != nil {
 		t.Fatalf("Summarize (before confirm): %v", err)
 	}
-	// #447: an unconfirmed proposed pair is already excluded.
-	if before.Income != "0" || before.Spending != "0" {
-		t.Fatalf("before confirm: income=%s spending=%s, want 0/0 (proposed transfer excluded)", before.Income, before.Spending)
+	if before.Income != "400" || before.Spending != "400" {
+		t.Fatalf("before confirm: income=%s spending=%s, want 400/400 (unconfirmed pair counts)", before.Income, before.Spending)
 	}
 	spendBefore, err := svc.SpendByCategory(ctx, userID, time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("SpendByCategory (before confirm): %v", err)
 	}
-	if len(spendBefore) != 0 {
-		t.Fatalf("SpendByCategory (before confirm) = %+v, want empty (proposed transfer excluded)", spendBefore)
+	if len(spendBefore) != 1 || spendBefore[0].Amount != "400" {
+		t.Fatalf("SpendByCategory (before confirm) = %+v, want one 400 row (unconfirmed pair counts)", spendBefore)
 	}
 
 	transferSvc := service.NewTransferMatchingService(repository.NewTransactionRepository(g))
@@ -795,13 +800,18 @@ func TestDashboard_Summarize_ByCategoryExcludesNonFlowKinds(t *testing.T) {
 
 // seedMerchantTxn seeds a transaction with the merchant/description fields
 // TopMerchants groups by, plus an explicit kind (empty string → DB default
-// 'flow') — for CategoryTrend/TopMerchants coverage.
+// 'flow') — for CategoryTrend/TopMerchants coverage. isTransfer seeds a
+// confirmed transfer, filed under the Transfer category like seedChartTxn.
 func seedMerchantTxn(
 	t *testing.T, g *gorm.DB, userID, accountID int64, kind string,
 	merchant, descClean, desc *string, categoryID *int64,
 	date time.Time, amt decimal.Decimal, isTransfer bool,
 ) {
 	t.Helper()
+	if isTransfer {
+		transfer := categorySlugID(t, g, "transfer")
+		categoryID = &transfer
+	}
 	tx := &model.Transaction{
 		UserID: userID, AccountID: accountID, CategoryID: categoryID,
 		Kind:             kind,

@@ -322,13 +322,30 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 	}
 	desc := func(s string) *string { return &s }
 	hiddenAt := time.Now()
+	// Reports leave out the Transfer category and its subcategories, and
+	// nothing else (#814).
+	var transferCat model.Category
+	if err := g.Where("user_id IS NULL AND is_system AND slug = ?", "transfer").Take(&transferCat).Error; err != nil {
+		t.Fatalf("load Transfer: %v", err)
+	}
+	transferChild := &model.Category{UserID: &userID, Name: "To brokerage", Slug: "fixture-tb-" + time.Now().Format("150405.000000"), ParentID: &transferCat.ID}
+	if err := g.Create(transferChild).Error; err != nil {
+		t.Fatalf("seed Transfer subcategory: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Category{}, transferChild.ID) })
 	extra := []model.Transaction{
 		// Split $60: $45 X + $15 Y — must appear under both categories.
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catY, Amount: decimal.NewFromInt(-60),
 			Description: desc("Target run"), MerchantName: desc("Target"), TransactionDate: d("2026-05-11"), Source: "manual"},
-		// Transfer, hidden and an uncategorized inflow never count as spend.
-		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-500),
+		// Split $80: $30 X + $50 Transfer — only the X line counts.
+		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-80),
+			Description: desc("Card payoff and supplies"), TransactionDate: d("2026-05-13"), Source: "manual"},
+		// Transfer, a Transfer subcategory, hidden and an uncategorized inflow
+		// never count as spend.
+		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &transferCat.ID, Amount: decimal.NewFromInt(-500),
 			Description: desc("To savings"), TransactionDate: d("2026-05-13"), Source: "manual", IsTransfer: true},
+		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &transferChild.ID, Amount: decimal.NewFromInt(-300),
+			Description: desc("To brokerage"), TransactionDate: d("2026-05-13"), Source: "manual"},
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-70),
 			Description: desc("Hidden reimbursable"), MerchantName: desc("Whole Foods"), TransactionDate: d("2026-05-14"), Source: "manual", HiddenAt: &hiddenAt},
 		{UserID: userID, AccountID: accA, AssetID: usdID, Amount: decimal.NewFromInt(900),
@@ -348,6 +365,13 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ReplaceSplits: %v", err)
 	}
+	partTransfer := extra[1].ID
+	if err := repo.ReplaceSplits(ctx, userID, partTransfer, []model.TransactionSplit{
+		{CategoryID: &catX, Amount: decimal.NewFromInt(-30)},
+		{CategoryID: &transferCat.ID, Amount: decimal.NewFromInt(-50)},
+	}); err != nil {
+		t.Fatalf("ReplaceSplits: %v", err)
+	}
 
 	from, to := d("2026-05-01"), d("2026-05-31")
 	ptr := func(v int64) *int64 { return &v }
@@ -358,16 +382,16 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 		want  []int64
 		total string
 	}{
-		// X: -100 Whole Foods, +25 Whole Foods refund, $45 split line.
-		{"category X nets refunds and includes split line",
+		// X: -100 Whole Foods, +25 Whole Foods refund, $45 and $30 split lines.
+		{"category X nets refunds and includes split lines",
 			repository.TransactionFilter{Spending: true, CategoryID: ptr(catX), From: &from, To: &to},
-			[]int64{ids[0], ids[3], split}, "120"},
+			[]int64{ids[0], ids[3], split, partTransfer}, "150"},
 		{"category Y includes the split's Y line",
 			repository.TransactionFilter{Spending: true, CategoryID: ptr(catY), From: &from, To: &to},
 			[]int64{ids[1], split}, "55"},
 		{"category X with subcategory Y lists the split once (#596)",
 			repository.TransactionFilter{Spending: true, CategoryID: ptr(catX), SubcategoryIDs: []int64{catY}, From: &from, To: &to},
-			[]int64{ids[0], ids[1], ids[3], split}, "175"},
+			[]int64{ids[0], ids[1], ids[3], split, partTransfer}, "205"},
 		{"uncategorized excludes the paycheck inflow",
 			repository.TransactionFilter{Spending: true, UncategorizedOnly: true, From: &from, To: &to},
 			[]int64{ids[2]}, "5"},
@@ -376,14 +400,14 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 			[]int64{ids[0], ids[3]}, "75"},
 		{"whole period",
 			repository.TransactionFilter{Spending: true, From: &from, To: &to},
-			[]int64{ids[0], ids[1], ids[2], ids[3], split}, "180"},
+			[]int64{ids[0], ids[1], ids[2], ids[3], split, partTransfer}, "210"},
 		// The account-and-day link from account history (#795).
 		{"one account on one day",
 			repository.TransactionFilter{Spending: true, AccountID: ptr(accA), From: ptr2(d("2026-05-11")), To: ptr2(d("2026-05-11"))},
 			[]int64{split}, "60"},
 		{"one account, no dates",
 			repository.TransactionFilter{Spending: true, AccountID: ptr(accA)},
-			[]int64{ids[0], ids[1], ids[4], split}, "201"},
+			[]int64{ids[0], ids[1], ids[4], split, partTransfer}, "231"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
