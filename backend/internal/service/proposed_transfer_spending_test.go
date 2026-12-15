@@ -13,13 +13,14 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
-// TestSpending_ProposedTransferPairExcluded is the #447 regression: two
+// TestSpending_TransferByCategoryOnly covers #447 and #814: two
 // opposite-amount rows in different accounts within the match window are a
-// *proposed* transfer (#371). Until the user decides, they must not inflate
-// income, spending, category or top-merchant figures; unlinking nothing and
-// the rows staying unconfirmed keeps them out, while a lone row (no partner)
+// *possible* transfer (#371), but reports only exclude the Transfers
+// category. An unconfirmed pair counts by its amounts, so an unrelated
+// paycheck and purchase of the same size are never dropped. Confirming the
+// pair files both rows under Transfers, which takes them out, and a lone row
 // still counts.
-func TestSpending_ProposedTransferPairExcluded(t *testing.T) {
+func TestSpending_TransferByCategoryOnly(t *testing.T) {
 	dash, userID, checkingID, g := newDashboardSvc(t)
 	ctx := context.Background()
 
@@ -69,21 +70,35 @@ func TestSpending_ProposedTransferPairExcluded(t *testing.T) {
 		}
 		for _, m := range merchants {
 			if m.Merchant == "Transfer to Savings" && wantSpend == "1582.15" {
-				t.Errorf("proposed transfer leaked into top merchants: %+v", m)
+				t.Errorf("confirmed transfer leaked into top merchants: %+v", m)
 			}
 		}
 	}
 
-	t.Run("proposed pair excluded", func(t *testing.T) { check(t, "3000.00", "1582.15") })
+	t.Run("possible pair counts until confirmed", func(t *testing.T) { check(t, "3500.00", "2082.15") })
 
-	t.Run("confirmed pair stays excluded", func(t *testing.T) {
+	t.Run("confirming files both rows under Transfers", func(t *testing.T) {
 		svc := service.NewTransferMatchingService(repository.NewTransactionRepository(g))
 		props, err := svc.ProposeMatches(ctx, userID)
 		if err != nil || len(props) != 1 {
 			t.Fatalf("proposals = %d, err %v; want 1", len(props), err)
 		}
-		if _, _, err := svc.Confirm(ctx, userID, props[0].A.ID, props[0].B.ID); err != nil {
+		a, b, err := svc.Confirm(ctx, userID, props[0].A.ID, props[0].B.ID)
+		if err != nil {
 			t.Fatal(err)
+		}
+		var transfer model.Category
+		if err := g.Where("user_id IS NULL AND is_system AND slug = 'transfer'").Take(&transfer).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range []int64{a.ID, b.ID} {
+			var got model.Transaction
+			if err := g.First(&got, id).Error; err != nil {
+				t.Fatal(err)
+			}
+			if got.CategoryID == nil || *got.CategoryID != transfer.ID || got.CategorizationMethod == nil || *got.CategorizationMethod != "manual" || !got.IsTransfer || got.TransferPairID == nil {
+				t.Errorf("row %d after confirm: category %v method %v is_transfer %v pair %v", id, got.CategoryID, got.CategorizationMethod, got.IsTransfer, got.TransferPairID)
+			}
 		}
 		check(t, "3000.00", "1582.15")
 	})
@@ -100,12 +115,12 @@ func TestSpending_ProposedTransferPairExcluded(t *testing.T) {
 	})
 }
 
-// TestSpending_DismissedProposedTransferCounts is the #510 regression: a
+// TestSpending_DismissedProposedTransferCounts covers #510 and #814: a
 // coincidental opposite-amount pair (a card purchase and an unrelated
-// deposit) is proposed as a transfer and so left out of income, spending and
-// budget actuals. Once the user says "not a transfer", both rows count again
-// by their exact amounts, the pair is never re-proposed (including after a
-// resync rewrites a row), and another user can't dismiss it.
+// deposit) is proposed as a transfer but already counts in income, spending
+// and budget actuals because neither row is in Transfers. "Not a transfer"
+// only stops the proposal, including after a resync rewrites a row, and
+// another user can't dismiss it.
 func TestSpending_DismissedProposedTransferCounts(t *testing.T) {
 	dash, userID, checkingID, g := newDashboardSvc(t)
 	ctx := context.Background()
@@ -184,8 +199,8 @@ func TestSpending_DismissedProposedTransferCounts(t *testing.T) {
 		}
 	}
 
-	t.Run("proposed pair excluded before deciding", func(t *testing.T) {
-		check(t, "3000.00", "0", "0", 1)
+	t.Run("proposed pair counts before deciding", func(t *testing.T) {
+		check(t, "3050.00", "50.00", "50.00", 1)
 	})
 
 	t.Run("another user cannot dismiss", func(t *testing.T) {
@@ -196,10 +211,10 @@ func TestSpending_DismissedProposedTransferCounts(t *testing.T) {
 		if err := xfers.Dismiss(ctx, userID, cafe.ID, 1<<60); !errors.Is(err, service.ErrTransactionNotFound) {
 			t.Fatalf("missing-id dismiss err = %v, want ErrTransactionNotFound", err)
 		}
-		check(t, "3000.00", "0", "0", 1)
+		check(t, "3050.00", "50.00", "50.00", 1)
 	})
 
-	t.Run("dismissed pair counts by exact amounts", func(t *testing.T) {
+	t.Run("dismissed pair is no longer proposed", func(t *testing.T) {
 		// Reversed argument order on purpose: the pair is unordered.
 		if err := xfers.Dismiss(ctx, userID, venmo.ID, cafe.ID); err != nil {
 			t.Fatal(err)

@@ -40,7 +40,7 @@ describe('TransactionsPage smoke', () => {
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
 
-    expect(await screen.findByText(/counted in income or spending until you/i)).toBeInTheDocument()
+    expect(await screen.findByText(/it counts in income and spending until you/i)).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /review it/i }))
 
     expect(await screen.findByRole('button', { name: /confirm match/i })).toBeInTheDocument()
@@ -101,7 +101,7 @@ describe('TransactionsPage smoke', () => {
     await waitFor(() => {
       expect(dismissedBody).toEqual({ transaction_id_a: fx.transaction1.id, transaction_id_b: leg2.id })
     })
-    expect(await screen.findByText(/both transactions now count in income and spending/i)).toBeInTheDocument()
+    expect(await screen.findByText(/both transactions keep counting in income and spending/i)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /done/i }))

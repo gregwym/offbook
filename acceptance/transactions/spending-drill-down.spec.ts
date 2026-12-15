@@ -43,8 +43,8 @@ test.describe('spending drill-down', () => {
     })
     const hidden = await tx(a, '-40.00', 'Drill Reimbursed lunch', 5, cat('groceries'), 'Drill Grocer')
     await call(cookie, 'POST', '/transactions/bulk-edit', { ids: [hidden], hidden: true })
-    await tx(a, '-500.00', 'Drill Move out', 6)
-    await tx(b, '500.00', 'Drill Move in', 6)
+    await tx(a, '-500.00', 'Drill Move out', 6, cat('transfer'))
+    await tx(b, '500.00', 'Drill Move in', 6, cat('transfer'))
     await call(cookie, 'POST', '/budgets', { category_id: cat('groceries'), period: 'monthly', amount: '200.00' })
 
     // Groceries = 100 - 30 refund + 50 split share = 120.00.

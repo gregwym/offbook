@@ -857,11 +857,11 @@ func TestAggregator_TopMerchants_PrivacyAndGrouping(t *testing.T) {
 	}
 }
 
-// TestAggregator_TopMerchants_NetsRefundsAndSkipsProposedTransfers (#532):
+// TestAggregator_TopMerchants_NetsRefundsAndSkipsTransfers (#532):
 // household top merchants agree with spend_lines — a refund nets against its
-// merchant, a fully refunded merchant drops off, and an unconfirmed transfer
-// pair between two shared accounts never counts as merchant spend.
-func TestAggregator_TopMerchants_NetsRefundsAndSkipsProposedTransfers(t *testing.T) {
+// merchant, a fully refunded merchant drops off, and a card payment filed
+// under Transfer never counts as merchant spend (#814).
+func TestAggregator_TopMerchants_NetsRefundsAndSkipsTransfers(t *testing.T) {
 	agg, g := newAggregator(t)
 	ctx := context.Background()
 	ownerID := seedUser(t, g, "merch-refund-owner")
@@ -897,10 +897,13 @@ func TestAggregator_TopMerchants_NetsRefundsAndSkipsProposedTransfers(t *testing
 	seed(card.ID, "OUTDOORCO", "20.00", &cat.ID) // partial refund
 	seed(card.ID, "RETURNSHOP", "-30.00", &cat.ID)
 	seed(card.ID, "RETURNSHOP", "30.00", &cat.ID) // fully refunded
-	// Card payment the user hasn't confirmed: opposite amounts across two
-	// accounts on the same day → proposed transfer, excluded from spending.
-	seed(checking.ID, "CARD PAYMENT", "-777.00", nil)
-	seed(card.ID, "CARD PAYMENT", "777.00", nil)
+	// Card payment filed under Transfer, excluded from spending.
+	var transfer model.Category
+	if err := g.Where("user_id IS NULL AND is_system AND slug = ?", "transfer").Take(&transfer).Error; err != nil {
+		t.Fatalf("load Transfer: %v", err)
+	}
+	seed(checking.ID, "CARD PAYMENT", "-777.00", &transfer.ID)
+	seed(card.ID, "CARD PAYMENT", "777.00", &transfer.ID)
 
 	items, err := agg.TopMerchants(ctx, hh.ID, time.Time{}, time.Time{}, 10)
 	if err != nil {

@@ -154,7 +154,9 @@ func TestPatternReviewInbox(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, count, err := tx.List(ctx, uid, repository.TransactionFilter{Reviewed: new(false), Limit: 1})
-	want := service.ReviewInbox{Total: 9, Uncategorized: 5, Here: 1, PossibleTransfers: 1, Unpaired: 1, Paired: 2, Pending: 1, Investments: 1, Other: 2}
+	// Confirm files the -60/+60 pair under Transfer, so it is paired but no
+	// longer uncategorized (#814).
+	want := service.ReviewInbox{Total: 9, Uncategorized: 3, Here: 1, PossibleTransfers: 1, Unpaired: 1, Paired: 2, Pending: 1, Investments: 1, Other: 2}
 	if err != nil || count != int64(want.Total) || p.Inbox == nil || *p.Inbox != want {
 		t.Fatalf("inbox=%+v, list=%d, err=%v", p.Inbox, count, err)
 	}

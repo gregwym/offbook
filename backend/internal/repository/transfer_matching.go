@@ -42,7 +42,7 @@ func (r *transactionRepo) ListTransferCandidates(ctx context.Context, userID int
 	}
 
 	// Pairs the user already said are "not a transfer" (#510) are never
-	// proposed again. Mirrors the NOT EXISTS in txn_is_proposed_transfer.
+	// proposed again.
 	var dismissals []model.TransferMatchDismissal
 	if err := r.db.WithContext(ctx).
 		Where("user_id = ?", userID).
@@ -138,17 +138,29 @@ func (r *transactionRepo) LinkTransferPair(ctx context.Context, userID, idA, idB
 		if err := model.ValidateTransferPair(&a, &b); err != nil {
 			return err
 		}
-		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", a.ID, userID).
-			Updates(map[string]any{"is_transfer": true, "transfer_pair_id": b.ID}).Error; err != nil {
+		// Reports treat the Transfers category as the only transfer signal
+		// (#814), so confirming a pair files both rows there as a manual pick.
+		var transfer model.Category
+		if err := tx.Model(&model.Category{}).Select("id").
+			Where("user_id IS NULL AND is_system AND slug = ? AND deleted_at IS NULL", "transfer").
+			Take(&transfer).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", b.ID, userID).
-			Updates(map[string]any{"is_transfer": true, "transfer_pair_id": a.ID}).Error; err != nil {
+		method := "manual"
+		link := func(t *model.Transaction, partner int64) error {
+			if err := tx.Model(&model.Transaction{}).Where("id = ? AND user_id = ?", t.ID, userID).
+				Updates(map[string]any{"is_transfer": true, "transfer_pair_id": partner,
+					"category_id": transfer.ID, "categorization_method": method, "categorization_rule_id": nil}).Error; err != nil {
+				return err
+			}
+			t.IsTransfer, t.TransferPairID = true, &partner
+			t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = &transfer.ID, &method, nil
+			return nil
+		}
+		if err := link(&a, b.ID); err != nil {
 			return err
 		}
-		a.IsTransfer, b.IsTransfer = true, true
-		a.TransferPairID, b.TransferPairID = &b.ID, &a.ID
-		return nil
+		return link(&b, a.ID)
 	})
 	if err != nil {
 		return nil, nil, err

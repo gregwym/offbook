@@ -4,13 +4,13 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Wrong transfer guess journey (#510, Monarch TX-04): a coincidental
 // opposite-amount pair (a card purchase and an unrelated deposit) is proposed
-// as a transfer and left out of spending and the budget. The user says
-// "Not a transfer" and both Insights spending and the budget actual rise by
-// exactly that amount and stay that way after a reload. Throwaway user; runs
-// under desktop and mobile projects.
+// as a transfer. Reports only leave out the Transfer category (#814), so the
+// purchase already counts in spending and the budget. The user says "Not a
+// transfer": the suggestion goes away for good and the numbers stay the same
+// after a reload. Throwaway user; runs under desktop and mobile projects.
 
 test.describe('reject a wrong transfer match', () => {
-  test('not a transfer counts both rows again', async ({ page }, testInfo) => {
+  test('not a transfer stops the suggestion and keeps the numbers', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `xfer-dismiss-${testInfo.project.name}` })
     const cookie = await apiSignin(user.email, user.password)
@@ -32,15 +32,15 @@ test.describe('reject a wrong transfer match', () => {
 
     await signIn(page, user.email, user.password)
 
-    // Before deciding: the 50.00 pair is a proposed transfer, so only the
-    // 100.00 bistro spend counts.
-    await expectSpending(page, '100.00')
-    await expectBudget(page, dining.name, '100.00 USD remaining')
+    // Before deciding: the proposed pair still counts, so both dining
+    // purchases do.
+    await expectSpending(page, '150.00')
+    await expectBudget(page, dining.name, '50.00 USD remaining')
 
     await page.goto('/transactions')
     const banner = page.getByText(/1 possible transfer found between your own accounts/i)
     await expect(banner).toBeVisible()
-    await expect(banner).toContainText("It isn't counted in income or spending until you")
+    await expect(banner).toContainText('It counts in income and spending until you')
     await expectNoOverflow(page)
     await snap(page, testInfo, 'banner')
 
@@ -57,13 +57,13 @@ test.describe('reject a wrong transfer match', () => {
     await snap(page, testInfo, 'modal')
 
     await notTransfer.click()
-    await expect(dialog.getByText('Both transactions now count in income and spending.')).toBeVisible()
+    await expect(dialog.getByText('Both transactions keep counting in income and spending.')).toBeVisible()
     await expect(dialog.getByRole('button', { name: /^Confirm match/ })).toHaveCount(0)
     await snap(page, testInfo, 'dismissed')
     await dialog.getByRole('button', { name: 'Done' }).click()
     await expect(banner).toHaveCount(0)
 
-    // After: spending and the dining budget both rise by exactly 50.00.
+    // After: spending and the dining budget are unchanged.
     await expectSpending(page, '150.00')
     await expectBudget(page, dining.name, '50.00 USD remaining')
     await snap(page, testInfo, 'budget-after')

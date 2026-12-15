@@ -11,11 +11,12 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/household"
 )
 
-// TestAggregator_DismissedTransferProposal_Counts — a coincidental
-// opposite-amount pair across two shared accounts is a proposed transfer and
-// stays out of household spending and income; once the owner says "not a
-// transfer" (#510) both rows count in the household aggregate too.
-func TestAggregator_DismissedTransferProposal_Counts(t *testing.T) {
+// TestAggregator_TransferPairCountsUntilConfirmed — household reports only
+// leave out the Transfer category (#814). An opposite-amount pair across two
+// shared accounts counts as spending and income while it is only proposed or
+// after the owner dismisses it (#510); confirming a pair files both rows
+// under Transfer and they drop out.
+func TestAggregator_TransferPairCountsUntilConfirmed(t *testing.T) {
 	agg, g := newAggregator(t)
 	ctx := context.Background()
 
@@ -47,6 +48,8 @@ func TestAggregator_DismissedTransferProposal_Counts(t *testing.T) {
 	}
 	purchase := seed(card, "-50", &cat.ID)
 	deposit := seed(checking, "50", nil)
+	paymentOut := seed(checking, "-80", nil)
+	paymentIn := seed(card, "80", nil)
 
 	totals := func() (string, string) {
 		d, err := agg.Dashboard(ctx, hh.ID, household.PeriodCurrentMonth)
@@ -55,13 +58,20 @@ func TestAggregator_DismissedTransferProposal_Counts(t *testing.T) {
 		}
 		return d.Spending, d.Income
 	}
-	if s, i := totals(); s != "0" || i != "0" {
-		t.Fatalf("proposed: Spending=%q Income=%q, want 0 and 0", s, i)
+	if s, i := totals(); s != "130" || i != "130" {
+		t.Fatalf("proposed: Spending=%q Income=%q, want 130 and 130", s, i)
 	}
-	if err := repository.NewTransactionRepository(g).DismissTransferPair(ctx, ownerID, purchase.ID, deposit.ID); err != nil {
+	repo := repository.NewTransactionRepository(g)
+	if err := repo.DismissTransferPair(ctx, ownerID, purchase.ID, deposit.ID); err != nil {
 		t.Fatalf("dismiss: %v", err)
 	}
+	if s, i := totals(); s != "130" || i != "130" {
+		t.Errorf("dismissed: Spending=%q Income=%q, want 130 and 130", s, i)
+	}
+	if _, _, err := repo.LinkTransferPair(ctx, ownerID, paymentOut.ID, paymentIn.ID); err != nil {
+		t.Fatalf("confirm: %v", err)
+	}
 	if s, i := totals(); s != "50" || i != "50" {
-		t.Errorf("dismissed: Spending=%q Income=%q, want 50 and 50", s, i)
+		t.Errorf("confirmed: Spending=%q Income=%q, want 50 and 50", s, i)
 	}
 }

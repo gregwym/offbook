@@ -10,9 +10,12 @@ import (
 )
 
 func ordinaryFlows(q *gorm.DB) *gorm.DB {
-	return q.Where("transactions.kind = ? AND NOT transactions.is_transfer AND transactions.transfer_pair_id IS NULL AND transactions.restored_after_user_delete_at IS NULL", model.KindFlow).
+	// Same transfer rule as reports (#814): only the Transfer category and
+	// hidden take a flow out. Confirm files both legs under Transfer, so the
+	// pair link and is_transfer need no check of their own.
+	return q.Where("transactions.kind = ? AND transactions.restored_after_user_delete_at IS NULL", model.KindFlow).
 		Where("NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id)").
-		Where("NOT transactions.pending AND transactions.hidden_at IS NULL AND NOT txn_is_proposed_transfer(transactions) AND NOT txn_in_transfer_category(transactions.category_id)")
+		Where("NOT transactions.pending AND transactions.hidden_at IS NULL AND NOT txn_in_transfer_category(transactions.category_id)")
 }
 
 func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {

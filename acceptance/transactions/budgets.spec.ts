@@ -3,7 +3,7 @@ import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 journey: monthly budget created through the UI reflects
-// real category spending (refunds net, unconfirmed transfers excluded),
+// real category spending (refunds net, Transfer-category moves excluded),
 // flags an overspent envelope, and survives reload. Throwaway user; runs
 // under both desktop and mobile projects.
 
@@ -35,8 +35,8 @@ test.describe('budgets journey', () => {
     await tx(a, '-150.00', 'QA Grocer', 1, groceries.id)
     await tx(a, '30.00', 'QA Grocer refund', 1, groceries.id)
     await tx(a, '-60.00', 'QA Gas station', 1, gas.id)
-    await tx(a, '-500.00', 'QA Move out', 1)
-    await tx(b, '500.00', 'QA Move in', 1)
+    await tx(a, '-500.00', 'QA Move out', 1, cat('transfer').id)
+    await tx(b, '500.00', 'QA Move in', 1, cat('transfer').id)
 
     await signIn(page, user.email, user.password)
     await page.goto('/budgets')

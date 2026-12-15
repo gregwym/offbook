@@ -225,8 +225,9 @@ func TestBudgetService_Spend_PeriodBoundary(t *testing.T) {
 	}
 }
 
-// TestBudgetService_Spend_TransfersExcluded: is_transfer=true rows are NOT
-// counted toward spend (internal moves shouldn't pop a budget).
+// TestBudgetService_Spend_TransfersExcluded: a confirmed transfer is filed
+// under Transfer, so it never counts toward a budget (internal moves
+// shouldn't pop a budget).
 func TestBudgetService_Spend_TransfersExcluded(t *testing.T) {
 	svc, userID, categoryID, g := newBudgetSvc(t)
 	ctx := context.Background()
@@ -243,8 +244,9 @@ func TestBudgetService_Spend_TransfersExcluded(t *testing.T) {
 		g.Unscoped().Delete(&model.Account{}, acc.ID)
 	})
 	cat := categoryID
+	transferCat := categorySlugID(t, g, "transfer")
 	if err := g.Create(&model.Transaction{
-		UserID: userID, AccountID: acc.ID, CategoryID: &cat,
+		UserID: userID, AccountID: acc.ID, CategoryID: &transferCat,
 		Amount:          decimal.NewFromInt(-200),
 		TransactionDate: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC),
 		Source:          "manual",

@@ -322,13 +322,30 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 	}
 	desc := func(s string) *string { return &s }
 	hiddenAt := time.Now()
+	// Reports leave out the Transfer category and its subcategories, and
+	// nothing else (#814).
+	var transferCat model.Category
+	if err := g.Where("user_id IS NULL AND is_system AND slug = ?", "transfer").Take(&transferCat).Error; err != nil {
+		t.Fatalf("load Transfer: %v", err)
+	}
+	transferChild := &model.Category{UserID: &userID, Name: "To brokerage", Slug: "fixture-tb-" + time.Now().Format("150405.000000"), ParentID: &transferCat.ID}
+	if err := g.Create(transferChild).Error; err != nil {
+		t.Fatalf("seed Transfer subcategory: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Category{}, transferChild.ID) })
 	extra := []model.Transaction{
 		// Split $60: $45 X + $15 Y — must appear under both categories.
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catY, Amount: decimal.NewFromInt(-60),
 			Description: desc("Target run"), MerchantName: desc("Target"), TransactionDate: d("2026-05-11"), Source: "manual"},
-		// Transfer, hidden and an uncategorized inflow never count as spend.
-		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-500),
+		// Split $80: $30 X + $50 Transfer — only the X line counts.
+		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-80),
+			Description: desc("Card payoff and supplies"), TransactionDate: d("2026-05-13"), Source: "manual"},
+		// Transfer, a Transfer subcategory, hidden and an uncategorized inflow
+		// never count as spend.
+		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &transferCat.ID, Amount: decimal.NewFromInt(-500),
 			Description: desc("To savings"), TransactionDate: d("2026-05-13"), Source: "manual", IsTransfer: true},
+		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &transferChild.ID, Amount: decimal.NewFromInt(-300),
+			Description: desc("To brokerage"), TransactionDate: d("2026-05-13"), Source: "manual"},
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-70),
 			Description: desc("Hidden reimbursable"), MerchantName: desc("Whole Foods"), TransactionDate: d("2026-05-14"), Source: "manual", HiddenAt: &hiddenAt},
 		{UserID: userID, AccountID: accA, AssetID: usdID, Amount: decimal.NewFromInt(900),
@@ -348,6 +365,13 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("ReplaceSplits: %v", err)
 	}
+	partTransfer := extra[1].ID
+	if err := repo.ReplaceSplits(ctx, userID, partTransfer, []model.TransactionSplit{
+		{CategoryID: &catX, Amount: decimal.NewFromInt(-30)},
+		{CategoryID: &transferCat.ID, Amount: decimal.NewFromInt(-50)},
+	}); err != nil {
+		t.Fatalf("ReplaceSplits: %v", err)
+	}
 
 	from, to := d("2026-05-01"), d("2026-05-31")
 	ptr := func(v int64) *int64 { return &v }
@@ -358,16 +382,16 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 		want  []int64
 		total string
 	}{
-		// X: -100 Whole Foods, +25 Whole Foods refund, $45 split line.
-		{"category X nets refunds and includes split line",
+		// X: -100 Whole Foods, +25 Whole Foods refund, $45 and $30 split lines.
+		{"category X nets refunds and includes split lines",
 			repository.TransactionFilter{Spending: true, CategoryID: ptr(catX), From: &from, To: &to},
-			[]int64{ids[0], ids[3], split}, "120"},
+			[]int64{ids[0], ids[3], split, partTransfer}, "150"},
 		{"category Y includes the split's Y line",
 			repository.TransactionFilter{Spending: true, CategoryID: ptr(catY), From: &from, To: &to},
 			[]int64{ids[1], split}, "55"},
 		{"category X with subcategory Y lists the split once (#596)",
 			repository.TransactionFilter{Spending: true, CategoryID: ptr(catX), SubcategoryIDs: []int64{catY}, From: &from, To: &to},
-			[]int64{ids[0], ids[1], ids[3], split}, "175"},
+			[]int64{ids[0], ids[1], ids[3], split, partTransfer}, "205"},
 		{"uncategorized excludes the paycheck inflow",
 			repository.TransactionFilter{Spending: true, UncategorizedOnly: true, From: &from, To: &to},
 			[]int64{ids[2]}, "5"},
@@ -376,14 +400,14 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 			[]int64{ids[0], ids[3]}, "75"},
 		{"whole period",
 			repository.TransactionFilter{Spending: true, From: &from, To: &to},
-			[]int64{ids[0], ids[1], ids[2], ids[3], split}, "180"},
+			[]int64{ids[0], ids[1], ids[2], ids[3], split, partTransfer}, "210"},
 		// The account-and-day link from account history (#795).
 		{"one account on one day",
 			repository.TransactionFilter{Spending: true, AccountID: ptr(accA), From: ptr2(d("2026-05-11")), To: ptr2(d("2026-05-11"))},
 			[]int64{split}, "60"},
 		{"one account, no dates",
 			repository.TransactionFilter{Spending: true, AccountID: ptr(accA)},
-			[]int64{ids[0], ids[1], ids[4], split}, "201"},
+			[]int64{ids[0], ids[1], ids[4], split, partTransfer}, "231"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -425,4 +449,69 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 			t.Fatalf("other user SpendTotal = %s (err %v)", spent, err)
 		}
 	})
+}
+
+// The organizer and the AI pass use the reports' transfer rule (#814): only
+// the Transfer category (with subcategories) and hidden take a flow out.
+func TestTransactionRepository_CategorizationScope_TransferRule(t *testing.T) {
+	g := openTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewTransactionRepository(g)
+	userID, accA, accB, _, _, _ := seedTxFixture(t, g)
+	usdID := lookupUSDAssetID(t, g)
+
+	var transferCat model.Category
+	if err := g.Where("user_id IS NULL AND is_system AND slug = ?", "transfer").Take(&transferCat).Error; err != nil {
+		t.Fatalf("load Transfer: %v", err)
+	}
+	child := &model.Category{UserID: &userID, Name: "To brokerage", Slug: "fixture-scope-" + time.Now().Format("150405.000000"), ParentID: &transferCat.ID}
+	if err := g.Create(child).Error; err != nil {
+		t.Fatalf("seed Transfer subcategory: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Category{}, child.ID) })
+
+	day, _ := time.Parse("2006-01-02", "2026-06-01")
+	hiddenAt := time.Now()
+	seed := func(acc int64, amount int64, mutate func(*model.Transaction)) int64 {
+		tx := model.Transaction{UserID: userID, AccountID: acc, AssetID: usdID, Amount: decimal.NewFromInt(amount), TransactionDate: day, Source: "manual"}
+		mutate(&tx)
+		if err := g.WithContext(ctx).Create(&tx).Error; err != nil {
+			t.Fatalf("seed: %v", err)
+		}
+		t.Cleanup(func() { g.Unscoped().Delete(&model.Transaction{}, tx.ID) })
+		return tx.ID
+	}
+	flagOnly := seed(accA, -10, func(tx *model.Transaction) { tx.IsTransfer = true })
+	legA := seed(accA, -20, func(*model.Transaction) {})
+	legB := seed(accB, 20, func(*model.Transaction) {})
+	if err := g.Model(&model.Transaction{}).Where("id = ?", legA).Update("transfer_pair_id", legB).Error; err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	if err := g.Model(&model.Transaction{}).Where("id = ?", legB).Update("transfer_pair_id", legA).Error; err != nil {
+		t.Fatalf("link: %v", err)
+	}
+	inChild := seed(accA, -47, func(tx *model.Transaction) { tx.CategoryID = &child.ID })
+	inTransfer := seed(accA, -30, func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID })
+	hidden := seed(accA, -40, func(tx *model.Transaction) { tx.HiddenAt = &hiddenAt })
+
+	for _, scope := range []string{repository.CategorizationScopeOrganize, repository.CategorizationScopeAIEligible} {
+		rows, err := repo.ListForCategorizationScope(ctx, userID, scope, 0, 0)
+		if err != nil {
+			t.Fatalf("%s: %v", scope, err)
+		}
+		got := map[int64]bool{}
+		for _, r := range rows {
+			got[r.ID] = true
+		}
+		for _, id := range []int64{flagOnly, legA, legB} {
+			if !got[id] {
+				t.Errorf("%s: row %d outside the Transfer category should be included", scope, id)
+			}
+		}
+		for _, id := range []int64{inChild, inTransfer, hidden} {
+			if got[id] {
+				t.Errorf("%s: row %d (Transfer category or hidden) should be left out", scope, id)
+			}
+		}
+	}
 }

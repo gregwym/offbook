@@ -4,7 +4,8 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Browser regression for the Insights spending band (#456): ordinary spend
 // must render as a positive amount with a bar, refunds net against their
-// category, and an unconfirmed transfer pair must not count as spending.
+// category, and a move between own accounts filed under Transfer must not
+// count as spending (#814: the category is the only transfer signal).
 // Top merchants (#532) must agree: the refund nets against its merchant and
 // the transfer legs never appear. Throwaway user; runs under both desktop and mobile projects.
 
@@ -35,8 +36,8 @@ test.describe('insights spending band', () => {
     await tx(a, '-100.00', 'QA Grocer', 2, cat('groceries'), 'QA Grocer')
     await tx(a, '30.00', 'QA Grocer refund', 3, cat('groceries'), 'QA Grocer')
     await tx(a, '-60.00', 'QA Gas station', 4, cat('gas'))
-    await tx(a, '-500.00', 'QA Move out', 5)
-    await tx(b, '500.00', 'QA Move in', 5)
+    await tx(a, '-500.00', 'QA Move out', 5, cat('transfer'))
+    await tx(b, '500.00', 'QA Move in', 5, cat('transfer'))
 
     await signIn(page, user.email, user.password)
     await page.goto('/insights')
@@ -53,7 +54,7 @@ test.describe('insights spending band', () => {
     const bar = groceries.locator('div.bg-indigo-400')
     const w = await bar.evaluate((el) => (el as HTMLElement).getBoundingClientRect().width)
     expect(w, 'groceries bar has width').toBeGreaterThan(0)
-    // The unconfirmed 500 transfer pair is not spending.
+    // The 500 move filed under Transfer is not spending.
     await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending130.00')
     await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).not.toContainText('Spending630.00')
 
