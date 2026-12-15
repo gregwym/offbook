@@ -702,6 +702,7 @@ function AISettingsSection() {
             <p className="text-xs text-gray-600">
               {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
               {' '}Sends merchant names, direction, counts and categories to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
+              {' '}API charges may apply.
             </p>
             {!settings.api_token_set && <p>Save a token for this provider first.</p>}
             <label className="flex items-center gap-2">
@@ -789,8 +790,8 @@ function PriceSettingsSection() {
           <span>
             <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
-              Prices come from CoinGecko and Coinbase, exchange rates from the ECB. They receive
-              symbols and dates only.
+              Sends only symbols and dates to Stooq (stocks and funds), CoinGecko
+              and Coinbase (crypto), Frankfurter (ECB exchange rates) and, when the server has a key, Alpha Vantage.
             </span>
           </span>
         </label>
