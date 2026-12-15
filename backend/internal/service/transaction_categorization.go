@@ -10,7 +10,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -104,6 +103,8 @@ type pattern struct {
 	cacheKey, skipKey                          string
 	bank                                       repository.BankCategory
 	mapped                                     int64
+	bankDetail                                 string
+	verdict                                    *categorization.Verdict
 	fixed, mixed, eligible, conflictingChoices bool
 	parentID                                   *int64
 }
@@ -179,8 +180,12 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		return nil, err
 	}
 	mapped := map[string]int64{}
+	details := map[int64]int{}
 	for _, m := range mappings {
 		mapped[m.PlaidPrimary+"|"+m.PlaidDetailed] = m.CategoryID
+		if !strings.HasPrefix(m.PlaidDetailed, m.PlaidPrimary+"_OTHER_") {
+			details[m.CategoryID]++
+		}
 	}
 	stored, err := s.repo.List(ctx, uid)
 	if err != nil {
@@ -318,6 +323,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				// Never use the local description fallback on the wire. Unlinked
 				// Plaid rows lack the original evidence needed to exclude transfers.
 				knownBank := t.Source == "plaid" && src.Product == "bank" && src.Primary != "" && src.Primary != "LOAN_PAYMENTS"
+				owned := manual || ruled || choice.count > 0 || value(t.CategorizationMethod) == "history"
+				if !daily && knownBank && !owned && !transfer && (cat == 0 || cat == m) && details[m] > 1 && b.canParent(m) {
+					g.bankDetail = bankPurpose(src)
+				}
 				g.eligible = !fixed && strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
 				g.cacheKey = purpose
 				byKey[purpose] = g
@@ -473,37 +482,31 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 			g.Reason = "Bank mapping differs from the current category"
 		}
 	}
-	if !g.fixed || g.mixed && !manualCategory(&first.before) && value(first.after.CategorizationMethod) != "rule" {
+	if g.Create {
+		g.Review = true
+		g.BudgetTo = b.budget(value(g.parentID))
+		if g.bankDetail != "" {
+			g.Reason = "Bank records show repeated spending on " + g.To + " under " + g.Parent + "."
+			if g.bank.Confidence == "MEDIUM" {
+				g.Reason += " AI agrees on the parent category."
+			}
+		} else {
+			g.Reason = fmt.Sprintf("AI %.0f%% · %s", g.verdict.Confidence*100, g.verdict.Reason)
+		}
+		if g.mixed {
+			g.Reason = "Mixed uses · " + g.Reason
+		}
+	} else if !g.fixed || g.mixed && !manualCategory(&first.before) && value(first.after.CategorizationMethod) != "rule" {
 		g.Review = true
 		g.Reason = "No reliable match"
-		var v categorization.Verdict
-		if cached, ok := b.cache[g.cacheKey]; ok && g.eligible && cached.Pattern != nil && b.config != nil {
-			if json.Unmarshal([]byte(*cached.Pattern), &v) != nil {
-				return false
-			}
-			id = cached.CategoryID
+		if v := g.verdict; v != nil {
+			id = b.cache[g.cacheKey].CategoryID
 			if _, ok := b.cats[id]; !ok {
 				id = 0
 			}
 			if id != 0 {
 				g.Reason = fmt.Sprintf("AI %.0f%% · %s", v.Confidence*100, v.Reason)
 				g.Review = threshold <= 0 || v.Confidence < threshold || g.mapped != id || g.bank.Confidence != "MEDIUM" || g.mixed || from != 0 && from != id
-			}
-			name := strings.TrimSpace(v.NewName)
-			parent := b.slugs[v.Parent]
-			validParent := v.Parent == "" || b.canParent(parent)
-			if validParent && g.Count > 1 && g.Direction == "debit" && name != "" && utf8.RuneCountInString(name) <= MaxCategoryName &&
-				!slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return strings.EqualFold(o.Name, name) }) {
-				g.Create = true
-				g.Reliable = threshold > 0 && v.Confidence >= threshold && !g.mixed &&
-					(g.mapped == 0 || g.mapped == id) && (from == 0 || from == id)
-				g.To = name
-				g.Review = true
-				if parent != 0 {
-					g.Parent = b.cats[parent].Name
-					g.parentID = &parent
-				}
-				g.BudgetTo = b.budget(parent)
 			}
 		}
 		if g.mixed {
@@ -515,7 +518,7 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 		if id == 0 && g.mapped != 0 {
 			id = g.mapped
 		}
-		if id != 0 && !g.Create && (!g.Review || id != from) {
+		if id != 0 && (!g.Review || id != from) {
 			for i := range g.rows {
 				setCategory(&g.rows[i].after, id, "ai")
 			}
@@ -561,9 +564,8 @@ func (b *patternBook) propose(g *pattern, threshold float64) bool {
 		}
 	}
 	g.rows = included
-	g.Key = digest(g.skipKey, id, g.To, g.Parent, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo)
-	_, dismissed := b.cache[g.skipKey]
-	return g.Count > 0 && !dismissed
+	g.Key = digest(g.skipKey, id, g.To, g.Parent, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo)
+	return g.Count > 0
 }
 
 func (r *patternRow) changed() bool {
@@ -647,6 +649,23 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	skipped := map[string]bool{}
 	for _, k := range req.Skip {
 		skipped[k] = true
+	}
+	b.groups = slices.DeleteFunc(b.groups, func(g *pattern) bool {
+		if _, skipped := b.cache[g.skipKey]; skipped {
+			return true
+		}
+		cached := b.cache[g.cacheKey]
+		if !g.eligible || b.config == nil || cached.Pattern == nil {
+			return false
+		}
+		g.verdict = new(categorization.Verdict)
+		if json.Unmarshal([]byte(*cached.Pattern), g.verdict) != nil {
+			return true
+		}
+		return daily && b.needsCategoryReview(g)
+	})
+	if !daily {
+		b.discoverCategories(s.verdictThreshold)
 	}
 	var apply []*pattern
 	var dismiss []string
