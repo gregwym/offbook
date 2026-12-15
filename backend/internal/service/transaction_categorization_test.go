@@ -195,7 +195,7 @@ func TestRunCategorizationPass_SkipsManualAndRuleRows(t *testing.T) {
 	mkTxn(t, g, uid, acct, merchant("Manual"), withManualCategory(c))
 	mkTxn(t, g, uid, acct, merchant("Rule"), func(r *model.Transaction) { r.CategorizationMethod = new("rule"); r.CategoryID = &c })
 	mkTxn(t, g, uid, acct, withDescription("RAW TEXT"))
-	mkTxn(t, g, uid, acct, merchant("Transfer"), func(r *model.Transaction) { r.IsTransfer = true })
+	mkTxn(t, g, uid, acct, merchant("Transfer"), withManualCategory(categorySlugID(t, g, "transfer")))
 	mkTxn(t, g, uid, acct, merchant("Card"), withPlaidDefaultCategory(categorySlugID(t, g, "transfer")))
 	sourceFor(t, g, mkTxn(t, g, uid, acct, merchant("Invest")), "investment", `{"type":"transfer"}`)
 	sourceFor(t, g, mkTxn(t, g, uid, acct, merchant("Bank")), "bank", `{"personal_finance_category":{"primary":"TRANSFER_OUT"}}`)

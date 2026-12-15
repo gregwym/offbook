@@ -39,7 +39,7 @@ func TestPatternDiscovery_BankHistory(t *testing.T) {
 	add("Generic", "OTHER_TRAVEL")
 	add("Personal", "LODGING", withManualCategory(travel))
 	add("Refund", "LODGING", func(r *model.Transaction) { r.Amount = decimal.NewFromInt(4) })
-	add("Transfer", "LODGING", func(r *model.Transaction) { r.IsTransfer = true })
+	add("Transfer", "LODGING", func(r *model.Transaction) { r.CategoryID = new(categorySlugID(t, db, "transfer")) })
 	split := add("Split", "LODGING")
 	if err := repository.NewTransactionRepository(db).ReplaceSplits(ctx, uid, split.ID, []model.TransactionSplit{{CategoryID: &travel, Amount: decimal.NewFromInt(-4)}, {CategoryID: &travel, Amount: decimal.NewFromInt(-6)}}); err != nil {
 		t.Fatal(err)
