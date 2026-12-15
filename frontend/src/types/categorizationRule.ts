@@ -66,6 +66,8 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
 export type PatternCategory = { name: string, parent_id?: number }
 export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean }
 export type PatternGroup = {
+  can_keep?: boolean
+  purpose?: string
   key: string
   merchant: string
   direction: string
@@ -91,7 +93,19 @@ export type PatternGroup = {
   budget_from: string
   budget_to: string
 }
+export type ReviewInbox = {
+  total: number
+  uncategorized: number
+  here: number
+  possible_transfers: number
+  unpaired: number
+  paired: number
+  pending: number
+  investments: number
+  other: number
+}
 export type ApplyResult = {
+  inbox?: ReviewInbox
   model?: string
   analysis_key?: string
   pending_patterns?: number

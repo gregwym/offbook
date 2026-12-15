@@ -11,6 +11,7 @@ export type Assignment = PatternGroup & {
   existing?: number
   creation?: PatternCategory
   blocked?: boolean
+  reviewOnly?: boolean
   ready: boolean
 }
 
@@ -67,8 +68,14 @@ export function assign(g: PatternGroup, proposals: Proposal[], options: PatternO
     return { ...g, ready, to: destination(draft, options), changes_category: true,
       creation: { name: clean(draft.name), parent_id: draft.parent }, budget_to: parent?.budget ?? 'No active budget' }
   }
-  const existing = options.find(o => o.id === (override ? Number(override) : draft?.existing))
-  if (existing && (!draft || draft.mode === 'existing')) {
+  const target = override ? Number(override) : draft?.mode === 'existing' ? draft.existing : undefined
+  const keepByDefault = !override && !draft && g.no_suggestion
+  if (g.can_keep && (keepByDefault || target === g.from_id)) {
+    return { ...g, ready: false, reviewOnly: true, existing: g.from_id, to: g.from, changes_category: false,
+      changes_tags: false, budget_to: g.budget_from }
+  }
+  const existing = options.find(o => o.id === target)
+  if (existing) {
     return { ...g, ready, existing: existing.id, to: existing.name, changes_category: existing.id !== g.from_id, budget_to: existing.budget }
   }
   if (g.create || override) {

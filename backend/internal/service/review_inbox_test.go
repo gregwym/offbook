@@ -1,0 +1,245 @@
+package service_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+)
+
+func TestPatternReviewSamePurpose(t *testing.T) {
+	_, uid, account, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	food := categorySlugID(t, db, "groceries")
+	other := categorySlugID(t, db, "shopping")
+	fake := &fakeCategorizer{respond: groceryAnswer}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	add := func(detail string, cat int64, refund bool) *model.Transaction {
+		row := mkTxn(t, db, uid, account, merchant("Harbor"), withPlaidDefaultCategory(cat), func(r *model.Transaction) {
+			r.Tags = model.Tags{"trip"}
+			if refund {
+				r.Amount = r.Amount.Abs()
+			}
+		})
+		sourceFor(t, db, row, "bank", detail)
+		return row
+	}
+	high := strings.Replace(mediumBank, "MEDIUM", "HIGH", 1)
+	a := add(high, food, false)
+	add(strings.Replace(high, "HIGH", "VERY_HIGH", 1), food, false)
+	add(mediumBank, food, false)
+	add(weakBank, food, false)
+	add(high, food, true)
+	add(`{"personal_finance_category":{"primary":"GENERAL_MERCHANDISE","detailed":"GENERAL_MERCHANDISE_ELECTRONICS","confidence_level":"HIGH"}}`, other, false)
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || p.PendingPatterns != 2 {
+		t.Fatal(err, p)
+	}
+	p, err = svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey})
+	if err != nil || len(p.Groups) != 4 || p.Groups[0].Count != 3 || !p.Groups[0].Review || p.Groups[0].Reliable || !p.Groups[0].Amount.Equal(decimal.NewFromInt(-30)) {
+		t.Fatalf("want one opt-in decision for three compatible purchases, got %+v %v", p.Groups, err)
+	}
+	key := p.Groups[0].Key
+	apply := func(target int64) service.ApplyResult {
+		result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: target}})
+		if err != nil || result.Updated != 3 || result.MarkedReviewed != 3 || result.RunID == nil {
+			t.Fatal(result, err)
+		}
+		return result
+	}
+	kept := apply(food)
+	txs := repository.NewTransactionRepository(db)
+	row, err := txs.GetByID(ctx, uid, a.ID)
+	if err != nil || row.ReviewedAt == nil || *row.CategorizationMethod != "plaid_default" || *row.CategoryID != food || len(row.Tags) != 1 || kept.Recategorized != 0 {
+		t.Fatal(row, err)
+	}
+	after, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(after.Groups) != 3 || after.PendingPatterns != 0 || fake.calls != 1 {
+		t.Fatal(after, err)
+	}
+	fresh := func() model.Transaction {
+		r := model.Transaction{AccountID: account, AssetID: row.AssetID, Amount: row.Amount, MerchantName: row.MerchantName, Source: "plaid", CategoryID: &food, CategorizationMethod: new("plaid_default")}
+		service.ImportOrganizer(ctx, db, uid).FinishBankImport(&r, "FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "LOW")
+		return r
+	}
+	if next := fresh(); next.ReviewedAt != nil || *next.CategoryID != food {
+		t.Fatal("review taught a manual choice", next)
+	}
+	undo, err := svc.UndoApply(ctx, uid, *kept.RunID)
+	if err != nil || *undo.RowsRestored != 3 {
+		t.Fatal(undo, err)
+	}
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: food}}); err != service.ErrPatternChanged {
+		t.Fatal("stale", err)
+	}
+	p, err = svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 4 || p.Groups[0].Count != 3 {
+		t.Fatal(p, err)
+	}
+	key = p.Groups[0].Key
+	changed := apply(other)
+	if next := fresh(); next.ReviewedAt == nil || *next.CategoryID != other || *next.CategorizationMethod != "history" || changed.Recategorized != 3 {
+		t.Fatal("new import missed explicit correction", next)
+	}
+	if reopened, err := svc.Preview(ctx, uid, "organize"); err != nil || reopened.Inbox.Total != 3 {
+		t.Fatal("manual correction reopened", err, reopened)
+	}
+	if undo, err := svc.UndoApply(ctx, uid, *changed.RunID); err != nil || *undo.RowsRestored != 3 {
+		t.Fatal(undo, err)
+	}
+}
+
+func TestPatternReviewKeepProposal(t *testing.T) {
+	svc, uid, account, _, db := newRuleApplySvc(t)
+	travel := categorySlugID(t, db, "travel")
+	for range 2 {
+		row := mkTxn(t, db, uid, account, merchant("Oak"), withPlaidDefaultCategory(travel))
+		sourceFor(t, db, row, "bank", `{"personal_finance_category":{"primary":"TRAVEL","detailed":"TRAVEL_LODGING","confidence_level":"HIGH"}}`)
+	}
+	ctx := t.Context()
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 1 || !p.Groups[0].Create {
+		t.Fatal(err, p)
+	}
+	k := p.Groups[0].Key
+	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{k}, Choices: map[string]int64{k: travel}})
+	if err != nil || result.MarkedReviewed != 2 || result.Recategorized != 0 {
+		t.Fatal(err, result)
+	}
+	if next, err := svc.Preview(ctx, uid, "organize"); err != nil || len(next.Groups) != 0 {
+		t.Fatal("reopened", err, next)
+	}
+	if _, err := svc.UndoApply(ctx, uid, *result.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if next, err := svc.Preview(ctx, uid, "organize"); err != nil || len(next.Groups) != 1 || !next.Groups[0].Create {
+		t.Fatal("undo", err, next)
+	}
+}
+
+func TestPatternReviewInbox(t *testing.T) {
+	match, uid, a, b, db := newTransferFixture(t)
+	tx := repository.NewTransactionRepository(db)
+	svc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(db),
+		repository.NewCategoryRepository(db)).WithBulkApply(tx, db).WithAccounts(repository.NewAccountRepository(db))
+	ctx := t.Context()
+	transfer, food := categorySlugID(t, db, "transfer"), categorySlugID(t, db, "groceries")
+	amount := func(n int64) func(*model.Transaction) {
+		return func(r *model.Transaction) { r.Amount = decimal.NewFromInt(n) }
+	}
+	mkTxn(t, db, uid, a, amount(-40), withPlaidDefaultCategory(transfer))
+	mkTxn(t, db, uid, b, amount(40), func(r *model.Transaction) { r.ReviewedAt = new(time.Now()) })
+	mkTxn(t, db, uid, a, amount(-50), withPlaidDefaultCategory(transfer))
+	left := mkTxn(t, db, uid, a, amount(-60))
+	right := mkTxn(t, db, uid, b, amount(60))
+	if _, _, err := match.Confirm(ctx, uid, left.ID, right.ID); err != nil {
+		t.Fatal(err)
+	}
+	mkTxn(t, db, uid, a, func(r *model.Transaction) { r.Pending = true })
+	mkTxn(t, db, uid, a, withManualCategory(food))
+	split := mkTxn(t, db, uid, a, withPlaidDefaultCategory(food))
+	if err := tx.ReplaceSplits(ctx, uid, split.ID, []model.TransactionSplit{{CategoryID: &food, Amount: decimal.NewFromInt(-4)}, {Amount: decimal.NewFromInt(-6)}}); err != nil {
+		t.Fatal(err)
+	}
+	inv := mkTxn(t, db, uid, a)
+	sourceFor(t, db, inv, "investment", `{"type":"cash","subtype":"dividend"}`)
+	mkTxn(t, db, uid, a, merchant("Uncertain"))
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, count, err := tx.List(ctx, uid, repository.TransactionFilter{Reviewed: new(false), Limit: 1})
+	want := service.ReviewInbox{Total: 9, Uncategorized: 5, Here: 1, PossibleTransfers: 1, Unpaired: 1, Paired: 2, Pending: 1, Investments: 1, Other: 2}
+	if err != nil || count != int64(want.Total) || p.Inbox == nil || *p.Inbox != want {
+		t.Fatalf("inbox=%+v, list=%d, err=%v", p.Inbox, count, err)
+	}
+}
+
+func TestPatternReviewAcrossPages(t *testing.T) {
+	svc, uid, account, _, db := newRuleApplySvc(t)
+	travel := categorySlugID(t, db, "travel")
+	lodging := `{"personal_finance_category":{"primary":"TRAVEL","detailed":"TRAVEL_LODGING","confidence_level":"HIGH"}}`
+	add := func(name, detail string) {
+		r := mkTxn(t, db, uid, account, merchant(name), withPlaidDefaultCategory(travel))
+		sourceFor(t, db, r, "bank", detail)
+	}
+	add("Oak", lodging)
+	fill := make([]model.Transaction, 1000)
+	for i := range fill {
+		fill[i] = model.Transaction{UserID: uid, AccountID: account, Source: "manual", Amount: decimal.NewFromInt(-3), TransactionDate: time.Now(), ReviewedAt: new(time.Now())}
+		withManualCategory(travel)(&fill[i])
+	}
+	if err := db.CreateInBatches(fill, 100).Error; err != nil {
+		t.Fatal(err)
+	}
+	add("Oak", strings.Replace(lodging, "HIGH", "VERY_HIGH", 1))
+	add("Oak", strings.Replace(lodging, "LODGING", "FLIGHTS", 1))
+	add("Elm", lodging)
+	add("Elm", lodging)
+	ctx := t.Context()
+	p, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(p.Groups) != 3 || p.Groups[0].Count != 2 || p.Groups[0].Reliable || !p.Groups[0].Create || p.Groups[0].Purpose != "Lodging" || !p.Groups[0].CanKeep {
+		t.Fatal(err, p.Groups)
+	}
+	key := p.Groups[0].Key
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Skip: []string{key}}); err != nil {
+		t.Fatal(err)
+	}
+	next, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(next.Groups) != 2 || next.Inbox.Total != 5 || next.Inbox.Other != 2 {
+		t.Fatal(err, next)
+	}
+}
+
+func TestPatternReviewKeepsEvidenceForOtherMerchants(t *testing.T) {
+	svc, uid, account, _, db := newRuleApplySvc(t)
+	ctx := t.Context()
+	travel := categorySlugID(t, db, "travel")
+	for i, name := range []string{"Elm", "Birch", "Oak", "Oak", "Oak"} {
+		raw := `{"personal_finance_category":{"primary":"TRAVEL","detailed":"TRAVEL_LODGING","confidence_level":"HIGH"}}`
+		switch i {
+		case 3:
+			raw = strings.Replace(raw, "HIGH", "VERY_HIGH", 1)
+		case 4:
+			raw = strings.Replace(raw, "LODGING", "FLIGHTS", 1)
+		}
+		row := mkTxn(t, db, uid, account, merchant(name), withPlaidDefaultCategory(travel))
+		sourceFor(t, db, row, "bank", raw)
+	}
+	check := func(want int) string {
+		t.Helper()
+		p, err := svc.Preview(ctx, uid, "organize")
+		if err != nil || p.Inbox.Total != want+1 || len(p.Groups) != want {
+			t.Fatal(err, p)
+		}
+		var elm string
+		n := 0
+		for _, g := range p.Groups {
+			if g.Create && g.To == "Lodging" && g.Parent == "Travel" {
+				n += g.Count
+				if g.Merchant == "ELM" {
+					elm = g.Key
+				}
+			}
+		}
+		if n != want || (elm != "") != (want == 4) {
+			t.Fatalf("expected %d purchases under Travel / Lodging, got %d", want, n)
+		}
+		return elm
+	}
+	key := check(4)
+	r, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: travel}})
+	if err != nil || r.MarkedReviewed != 1 || r.Recategorized != 0 {
+		t.Fatal(err, r)
+	}
+	check(3)
+	if _, err := svc.UndoApply(ctx, uid, *r.RunID); err != nil {
+		t.Fatal(err)
+	}
+	check(4)
+}

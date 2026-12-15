@@ -373,6 +373,7 @@ func (s *CategorizationRuleService) Reorder(ctx context.Context, userID int64, i
 
 // ApplyResult summarizes a bulk-apply run.
 type ApplyResult struct {
+	Inbox           *ReviewInbox    `json:"inbox,omitempty"`
 	Model           string          `json:"model,omitempty"`
 	AnalysisKey     string          `json:"analysis_key,omitempty"`
 	SavedPatterns   int             `json:"saved_patterns,omitempty"`

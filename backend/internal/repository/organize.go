@@ -34,3 +34,31 @@ func SaveOrganization(ctx context.Context, db *gorm.DB, t *model.Transaction, pr
 		Updates(t)
 	return result.RowsAffected == 1, result.Error
 }
+
+// ReviewRows uses the same unfiltered inbox as the personal Transactions page.
+// Only identifiers and review scope are needed, not descriptions or amounts.
+func ReviewRows(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
+	var rows []model.Transaction
+	repo := transactionRepo{db: db}
+	err := repo.filtered(ctx, uid, TransactionFilter{Reviewed: new(false)}).
+		Select("id,category_id,is_transfer,transfer_pair_id,pending").Find(&rows).Error
+	return rows, err
+}
+
+// An unchanged, reviewed category in an applied organization is settled for
+// this row only. Undo or an intervening edit invalidates the snapshot.
+func ReviewedInOrganization(ctx context.Context, db *gorm.DB, uid int64) (map[int64]bool, error) {
+	var ids []int64
+	err := db.WithContext(ctx).Model(&model.Transaction{}).
+		Joins("JOIN rule_apply_changes c ON c.transaction_id=transactions.id AND c.applied_updated_at=transactions.updated_at").
+		Joins("JOIN rule_apply_runs r ON r.id=c.run_id AND r.user_id=transactions.user_id").
+		Where("transactions.user_id=? AND r.scope=? AND r.undone_at IS NULL", uid, CategorizationScopeOrganize).
+		Where("c.prev_reviewed_at IS NULL AND transactions.reviewed_at IS NOT NULL AND c.prev_category_id=transactions.category_id").
+		Where("c.prev_categorization_method IS NOT DISTINCT FROM transactions.categorization_method").
+		Pluck("transactions.id", &ids).Error
+	out := map[int64]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}

@@ -581,7 +581,10 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           </p>
         </div>
         {scope?.assetId === undefined && <div className="flex flex-wrap items-center gap-2">
-          {!scope && <OrganizeTransactions accountName={id => accountByID.get(id)?.name} onChange={() => {
+          {!scope && <OrganizeTransactions onTransfers={() => {
+            refreshTransferCandidates()
+            setReviewingTransfers(true)
+          }} accountName={id => accountByID.get(id)?.name} onChange={() => {
             useCategoriesStore.setState({ loaded: false })
             void fetchCategories()
             setSelected(new Set())
@@ -1086,6 +1089,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onClose={() => setReviewingTransfers(false)}
           onConfirmed={() => {
             refreshTransferCandidates()
+            void refreshReviewCount()
             void fetch()
           }}
         />
