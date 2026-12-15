@@ -141,7 +141,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize' }])
   })
 
-  it('analyzes unanalyzed groups on open and resumes after a provider stop on Try again', async () => {
+  it('sends new merchants only after Analyze and resumes after a provider stop on Try again', async () => {
     const bodies: { analyze?: boolean, analysis_key?: string }[] = []
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const body = await request.json() as { analyze?: boolean, dry_run?: boolean, analysis_key?: string }
@@ -158,11 +158,18 @@ describe('TransactionsPage review inbox (#424)', () => {
     }))
     renderPage(<TransactionsPage />)
     await open()
+    expect(await screen.findByText('Analyze new merchants')).toBeVisible()
+    expect(screen.getByText('Get category suggestions from openai / demo for 21 groups of new merchants.')).toBeVisible()
+    expect(bodies).toHaveLength(1)
+    press('Analyze')
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The model hit its output limit. Try another model in Settings. 1 group not analyzed.')
     expect(alert).not.toHaveTextContent(/private/)
     expect(bodies.map(b => b.analysis_key)).toEqual([undefined, 'k0', 'k1'])
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Get category suggestions from openai / demo for 1 group of new merchants.')
+    expect(bodies).toHaveLength(4)
+    press('Analyze')
     await screen.findByText('Nothing to organize.')
     expect(screen.queryByRole('alert')).toBeNull()
     expect(bodies.map(b => b.analysis_key)).toEqual([undefined, 'k0', 'k1', undefined, 'k2'])
@@ -180,6 +187,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     }))
     renderPage(<TransactionsPage />)
     await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyze' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The model returned unusable suggestions. 1 group not analyzed.')
     expect(screen.getByText('Ready · 2 transactions')).toBeVisible()
     press('Continue')
@@ -202,6 +210,9 @@ describe('TransactionsPage review inbox (#424)', () => {
     }))
     renderPage(<TransactionsPage />)
     await open()
+    expect(await screen.findByText('Analyze new merchants')).toBeVisible()
+    expect(calls).toHaveLength(1)
+    press('Analyze')
     expect(await screen.findByText('Confirm new categories')).toBeVisible()
     expect(screen.queryByText(/API charges|without sending|Optional AI/)).toBeNull()
     press('Continue')

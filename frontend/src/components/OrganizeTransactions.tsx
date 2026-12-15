@@ -11,8 +11,9 @@ import {
   proposalsFor, total, transactions, type Assignment, type CategoryDraft, type Proposal,
 } from '../lib/organization'
 
-// Steps after the automatic analysis: new categories (only when the analysis
-// proposes some), then one review list, then apply.
+// Steps after the analysis: new categories (only when the analysis proposes
+// some), then one review list, then apply. Merchants without a saved analysis
+// go to the model only when the owner presses Analyze.
 const steps = ['New categories', 'Review', 'Apply']
 const titles = ['Confirm new categories', 'Review transactions', 'Apply changes']
 const groupCount = (n: number) => number(n) + (n === 1 ? ' group' : ' groups')
@@ -142,6 +143,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setResult(next)
   }
 
+  async function start(preview: ApplyResult) {
+    setBusy(true)
+    setError('')
+    try {
+      await analyze(preview)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function close() {
     setMessage('')
     setError('')
@@ -168,7 +179,6 @@ export function OrganizeTransactions({ onChange, accountName }: {
         setDrafts({})
         setChoices({})
         setPicks({})
-        if (next.model && next.pending_patterns) await analyze(next)
         return
       }
       const next = await applyRules('organize', false, groups.length ? applySelection(selected) : undefined)
@@ -227,7 +237,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const nextLabel = current === 2 && !count ? 'Nothing selected' : current === 3 ? applyLabel : 'Continue'
   const shown = steps.map((title, n) => [title, n + 1] as const).filter(([, n]) => n >= first)
   const preview = result?.dry_run && !progress ? result : undefined
-  const work = !!preview && (groups.length > 0 || preview.updated > 0)
+  const ask = preview?.model && preview.pending_patterns && !error ? preview : undefined
+  const work = !!preview && !ask && (groups.length > 0 || preview.updated > 0)
 
   return <>
     <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
@@ -261,7 +272,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
           {message && <p role="status">{message}</p>}
           {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         </>}
-        {preview && !work && <p role="status">Nothing to organize.</p>}
+        {ask && <>
+          <h3 className="text-xl font-semibold text-gray-900">Analyze new merchants</h3>
+          <p>Get category suggestions from {ask.model} for {groupCount(ask.pending_patterns!)} of new merchants.</p>
+        </>}
+        {preview && !ask && !work && <p role="status">Nothing to organize.</p>}
         {work && <h3 className="text-xl font-semibold text-gray-900">{titles[current - 1]}</h3>}
         {work && current === 1 && proposals.map(p =>
           <CategoryEditor key={p.key} proposal={p} options={options} onChange={draft => changeDraft(p, draft)} />)}
@@ -287,6 +302,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </>}
         {work && current === 3 && (groups.length ? <Impact groups={selected} left={left} /> : <p>{changes(preview)}</p>)}
       </div>
+      {ask && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">
+        <button type="button" disabled={busy} onClick={() => void start(ask)}
+          className="ml-auto block min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">Analyze</button>
+      </footer>}
       {work && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">
         {current === 1 && problem && <p role="alert" className="mb-2 text-red-700">{problem}</p>}
         <div className="flex items-center justify-between gap-2">
