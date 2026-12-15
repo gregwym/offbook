@@ -139,7 +139,7 @@ test.describe('rule renames the merchant', () => {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
     await page.getByRole('button', { name: 'Apply now' }).click()
-    await expect(page.getByText(/Updated 2 of \d+ transactions: 2 renamed\./)).toBeVisible()
+    await expect(page.getByText(/Updated 2 transactions: 2 renamed\./)).toBeVisible()
 
     await page.goto('/transactions')
     await expect(page.locator('tr', { hasText: 'AMZN MKTP US*2K4' })).toContainText('Amazon')
@@ -359,7 +359,7 @@ test.describe('rule run order', () => {
     })
 
     await page.getByRole('button', { name: 'Preview changes' }).click()
-    await expect(page.getByText(/Preview \(1 of \d+ transactions\): 1 would change category\./)).toBeVisible()
+    await expect(page.getByText(/^1 transaction: 1 would change category\./)).toBeVisible()
     await page.getByRole('button', { name: 'Apply now' }).click()
     await expect.poll(categoryOf).toBe(subs.id)
 
@@ -519,7 +519,7 @@ test.describe('rule keeps the category', () => {
     await expect(row.getByText('Category unchanged')).toBeVisible()
 
     await page.getByRole('button', { name: 'Preview changes' }).click()
-    await expect(page.getByText(/Preview \(2 of \d+ transactions\): 2 would be tagged\./)).toBeVisible()
+    await expect(page.getByText(/^2 transactions: 2 would be tagged\./)).toBeVisible()
     await page.getByRole('button', { name: 'Apply now' }).click()
     await expect.poll(async () => (await get(cookie, '/transactions?tag=reimbursable&limit=50')).total).toBe(2)
     await expectNoOverflow(page)
@@ -588,7 +588,7 @@ test.describe('rule conditions', () => {
     await high.fill('20')
     await expect(dialog.getByRole('alert')).toContainText('lower amount must not be more')
     await low.fill('')
-    await expect(dialog).toContainText('Applies to 1 of')
+    await expect(dialog).toContainText('Applies to 1 existing transaction')
     await expect(dialog.getByRole('listitem')).toHaveText(['QACOND AMZN Mktp US 1'])
     await expect(dialog.getByRole('button', { name: 'Create', exact: true })).toBeInViewport()
     await testInfo.attach(`${testInfo.project.name}-conditions-draft`, {
@@ -604,7 +604,7 @@ test.describe('rule conditions', () => {
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QACOND AMZN')
     await dialog.getByLabel('Category').selectOption({ label: shopping.name })
     await dialog.getByLabel('Lowest amount').fill('$500')
-    await expect(dialog).toContainText('Applies to 1 of')
+    await expect(dialog).toContainText('Applies to 1 existing transaction')
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByText('Amount 500.00 USD or more')).toBeVisible()
     await expectNoOverflow(page)
@@ -613,7 +613,7 @@ test.describe('rule conditions', () => {
     })
 
     await page.getByRole('button', { name: 'Preview changes' }).click()
-    await expect(page.getByText(/Preview \(2 of \d+ transactions\): 2 would change category\./)).toBeVisible()
+    await expect(page.getByText(/^2 transactions: 2 would change category\./)).toBeVisible()
     await page.getByRole('button', { name: 'Apply now' }).click()
     await expect.poll(() => categoryOf(small.id)).toBe(subs.id)
     expect(await categoryOf(big.id)).toBe(shopping.id)
@@ -676,7 +676,7 @@ test.describe('undo a rules re-apply', () => {
     await expect(page.getByRole('button', { name: 'Undo re-apply' })).toHaveCount(0)
 
     await page.getByRole('button', { name: 'Re-apply to all transactions' }).click()
-    await expect(page.getByText(/Updated 3 of \d+ transactions: 3 changed category, 3 hidden\./)).toBeVisible()
+    await expect(page.getByText(/Updated 3 transactions: 3 changed category, 3 hidden\./)).toBeVisible()
     await expect(page.getByText('Last re-apply changed 3 transactions.', { exact: false })).toBeVisible()
     await expectInViewport(page, page.getByRole('button', { name: 'Undo re-apply' }))
     await expectNoOverflow(page)
