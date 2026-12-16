@@ -585,7 +585,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		if id == 0 && g.mapped != 0 && (from != 0 || trusted(g.bank.Confidence)) {
 			id = g.mapped
 		}
-		if method != "ai" && id == g.mapped && trusted(g.bank.Confidence) {
+		if method != "ai" && id != 0 && id == g.mapped && trusted(g.bank.Confidence) {
 			g.Reason = "Bank mapping"
 			g.Review = daily || from != 0 || g.conflictingChoices
 		}

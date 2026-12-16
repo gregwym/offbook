@@ -727,3 +727,40 @@ func TestPatternWizardSharedCategoryApplyUndo(t *testing.T) {
 	}
 	check(false)
 }
+
+// A confident bank purpose that no category maps to is not a bank mapping.
+// The group still needs a choice, before and after Skip or an abstention,
+// so every row counted in Needs review has a place in the organizer.
+func TestOrganizeUnmappedBankPurposeNeedsChoice(t *testing.T) {
+	const unmapped = `{"personal_finance_category":{"primary":"GENERAL_MERCHANDISE","detailed":"GENERAL_MERCHANDISE_CONVENIENCE_STORES","confidence_level":"HIGH"}}`
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	f := &fakeCategorizer{}
+	svc, _ := patternsForTest(t, db, uid, f)
+	for range 2 {
+		sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Corner Shop")), "bank", unmapped)
+	}
+	check := func(stage string) service.ApplyResult {
+		t.Helper()
+		p, err := svc.Preview(t.Context(), uid, "organize")
+		if err != nil || len(p.Groups) != 1 || p.Inbox == nil || p.Inbox.Total != 2 || p.Groups[0].Unreviewed != p.Inbox.Total {
+			t.Fatalf("%s: every unreviewed row needs a place in the organizer: %+v %v", stage, p, err)
+		}
+		if g := p.Groups[0]; !g.Review || g.ChangesCategory || !g.NoSuggestion {
+			t.Fatalf("%s: an unmapped bank purpose is no suggestion: %+v", stage, g)
+		}
+		return p
+	}
+	p := check("new")
+	if p.PendingPatterns != 1 {
+		t.Fatal("the group should be analyzed", p.PendingPatterns)
+	}
+	// The model abstains; the saved analysis leaves the choice open.
+	if _, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey}); err != nil || f.calls != 1 {
+		t.Fatal(err, f.calls)
+	}
+	check("abstained")
+	if err := svc.DismissAllForTest(t.Context(), uid); err != nil {
+		t.Fatal(err)
+	}
+	check("skipped before #939")
+}
