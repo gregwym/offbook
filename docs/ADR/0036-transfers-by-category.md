@@ -10,7 +10,7 @@ Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the
 
 * Reports, budgets, household aggregates and recurring detection leave out a line only when it is in the system Transfer category or one of its subcategories, or when its transaction is hidden. Each split line follows its own category. `is_transfer` and amount matching no longer affect reports.
 * `txn_in_transfer_category` includes children of Transfer. `txn_is_proposed_transfer` is dropped.
-* **Possible transfers** still proposes opposite-amount pairs. A proposed pair counts in income and spending until the owner confirms it. Confirming links the pair and files both rows under Transfer as a manual pick. **Not a transfer** only stops the suggestion. Unlinking clears the link and keeps the category, because the previous category is not recorded.
+* **Possible transfers** still proposes opposite-amount pairs. A proposed pair counts in income and spending only while at least one of its rows still counts in reports (not already in Transfer or a child category, not hidden or split entirely under Transfer); the banner and chip count only those pairs, and the review modal lists them first with a **Still counts** label. Confirming links the pair and files both rows under Transfer as a manual pick. **Not a transfer** only stops the suggestion. Unlinking clears the link and keeps the category, because the previous category is not recorded.
 * The daily AI categorization pass leaves a flow out only when it is in Transfer or one of its subcategories, or hidden. The organizer also lists unreviewed Transfer rows so they can be marked reviewed without a category change, and never sends them to a model (#939). Marking them reviewed leaves **Possible transfers** unchanged. A row that only shares an amount, or carries an old `is_transfer` flag or pair link without the category, gets a category decision like any other row, and the AI pass may send it to the configured provider.
 
 ## Consequences
@@ -21,4 +21,4 @@ Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the
 
 ## Evidence
 
-See `TestSpending_TransferByCategoryOnly`, `TestSpending_DismissedProposedTransferCounts`, `TestTransactionRepository_List_SpendingLens`, `TestTransactionRepository_CategorizationScope_TransferRule`, `TestAggregator_TransferPairCountsUntilConfirmed`, `TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending` and `acceptance/transactions/transfer-dismiss.spec.ts`.
+See `TestSpending_TransferByCategoryOnly`, `TestSpending_DismissedProposedTransferCounts`, `TestListTransferCandidates_CountsInReportsMatchesSpendLines`, `TestTransactionRepository_List_SpendingLens`, `TestTransactionRepository_CategorizationScope_TransferRule`, `TestAggregator_TransferPairCountsUntilConfirmed`, `TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending` and `acceptance/transactions/transfer-dismiss.spec.ts`.

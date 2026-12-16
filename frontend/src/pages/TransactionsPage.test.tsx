@@ -31,7 +31,7 @@ describe('TransactionsPage smoke', () => {
     server.use(
       http.get(`${API}/transfers/candidates`, () =>
         HttpResponse.json({
-          data: [{ transaction_a: fx.transaction1, transaction_b: leg2 }],
+          data: [{ transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: true }],
           total: 1,
         }),
       ),
@@ -40,7 +40,11 @@ describe('TransactionsPage smoke', () => {
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
 
-    expect(await screen.findByText(/it counts in income and spending until you/i)).toBeInTheDocument()
+    expect(
+      await screen.findByText(
+        /1 possible transfer between your own accounts is not filed under Transfer, so it still counts in income and spending/i,
+      ),
+    ).toBeInTheDocument()
     fireEvent.click(await screen.findByRole('button', { name: /review it/i }))
 
     expect(await screen.findByRole('button', { name: /confirm match/i })).toBeInTheDocument()
@@ -50,7 +54,11 @@ describe('TransactionsPage smoke', () => {
       http.post(`${API}/transfers/confirm`, async ({ request }) => {
         confirmedBody = await request.json()
         return HttpResponse.json({
-          data: { transaction_a: { ...fx.transaction1, is_transfer: true }, transaction_b: { ...leg2, is_transfer: true } },
+          data: {
+            transaction_a: { ...fx.transaction1, is_transfer: true },
+            transaction_b: { ...leg2, is_transfer: true },
+            counts_in_reports: false,
+          },
         })
       }),
     )
@@ -74,7 +82,7 @@ describe('TransactionsPage smoke', () => {
     server.use(
       http.get(`${API}/transfers/candidates`, () =>
         HttpResponse.json({
-          data: proposed ? [{ transaction_a: fx.transaction1, transaction_b: leg2 }] : [],
+          data: proposed ? [{ transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: true }] : [],
           total: proposed ? 1 : 0,
         }),
       ),
@@ -101,13 +109,67 @@ describe('TransactionsPage smoke', () => {
     await waitFor(() => {
       expect(dismissedBody).toEqual({ transaction_id_a: fx.transaction1.id, transaction_id_b: leg2.id })
     })
-    expect(await screen.findByText(/both transactions keep counting in income and spending/i)).toBeInTheDocument()
+    expect(await screen.findByText(/both transactions keep their categories/i)).toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: /done/i }))
     await waitFor(() => {
-      expect(screen.queryByText(/possible transfer found/i)).not.toBeInTheDocument()
+      expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: /possible transfers/i })).not.toBeInTheDocument()
     })
+  })
+
+  it('counts only candidates that still affect reports in the banner and chip', async () => {
+    const leg2 = { ...fx.transaction1, id: 2, amount: '50.000000000000000000' }
+    const leg3 = { ...fx.transaction1, id: 3, amount: '25.000000000000000000' }
+    const leg4 = { ...fx.transaction1, id: 4, amount: '10.000000000000000000' }
+    server.use(
+      http.get(`${API}/transfers/candidates`, () =>
+        HttpResponse.json({
+          data: [
+            { transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: true },
+            { transaction_a: fx.transaction1, transaction_b: leg3, counts_in_reports: true },
+            { transaction_a: fx.transaction1, transaction_b: leg4, counts_in_reports: false },
+          ],
+          total: 3,
+        }),
+      ),
+    )
+
+    renderPage(<TransactionsPage />)
+    await expectHealthySmoke()
+
+    expect(
+      await screen.findByText(
+        /2 possible transfers between your own accounts are not filed under Transfer, so they still count in income and spending/i,
+      ),
+    ).toBeInTheDocument()
+    const chip = screen.getByRole('button', { name: /possible transfers/i })
+    expect(chip).toHaveTextContent('Possible transfers· 2')
+  })
+
+  it('shows no banner when all candidates have counts_in_reports=false but keeps the chip and modal', async () => {
+    const leg2 = { ...fx.transaction1, id: 2, amount: '50.000000000000000000' }
+    server.use(
+      http.get(`${API}/transfers/candidates`, () =>
+        HttpResponse.json({
+          data: [{ transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: false }],
+          total: 1,
+        }),
+      ),
+    )
+
+    renderPage(<TransactionsPage />)
+    await expectHealthySmoke()
+
+    const chip = await screen.findByRole('button', { name: /possible transfers/i })
+    expect(chip).toHaveTextContent(/^Possible transfers$/)
+    expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument()
+
+    fireEvent.click(chip)
+    expect(await screen.findByRole('dialog', { name: 'Possible transfers' })).toBeInTheDocument()
+    expect(screen.getByText(/pairs already filed under Transfer are left out of income and spending/i)).toBeInTheDocument()
+    expect(screen.queryByText('Still counts')).not.toBeInTheDocument()
   })
 })
 

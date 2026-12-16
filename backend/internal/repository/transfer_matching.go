@@ -106,6 +106,32 @@ func (r *transactionRepo) ListTransferCandidates(ctx context.Context, userID int
 	sort.SliceStable(out, func(x, y int) bool {
 		return out[x].A.TransactionDate.After(out[y].A.TransactionDate)
 	})
+	if len(out) > 0 {
+		// Reports exclude lines by category/hidden only (#814), and
+		// spend_lines.is_transfer is the single source of truth for that.
+		// A pair counts in reports unless every line on both sides is
+		// excluded, so look up which candidate ids have no counting line.
+		ids := make([]int64, 0, len(out)*2)
+		for _, c := range out {
+			ids = append(ids, c.A.ID, c.B.ID)
+		}
+		var excluded []int64
+		if err := r.db.WithContext(ctx).
+			Table("spend_lines").
+			Where("user_id = ? AND id IN ?", userID, ids).
+			Group("id").
+			Having("bool_and(is_transfer)").
+			Pluck("id", &excluded).Error; err != nil {
+			return nil, err
+		}
+		excludedSet := make(map[int64]bool, len(excluded))
+		for _, id := range excluded {
+			excludedSet[id] = true
+		}
+		for k := range out {
+			out[k].CountsInReports = !excludedSet[out[k].A.ID] || !excludedSet[out[k].B.ID]
+		}
+	}
 	return out, nil
 }
 

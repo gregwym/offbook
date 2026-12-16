@@ -30,8 +30,9 @@ func (h *TransferHandler) Register(g *gin.RouterGroup) {
 
 // transferCandidateWire is the wire shape for one proposed pair.
 type transferCandidateWire struct {
-	TransactionA any `json:"transaction_a"`
-	TransactionB any `json:"transaction_b"`
+	TransactionA    any  `json:"transaction_a"`
+	TransactionB    any  `json:"transaction_b"`
+	CountsInReports bool `json:"counts_in_reports"`
 }
 
 // Candidates returns the current set of proposed transfer-match pairs for
@@ -44,7 +45,11 @@ func (h *TransferHandler) Candidates(c *gin.Context) {
 	}
 	wire := make([]transferCandidateWire, 0, len(candidates))
 	for _, cand := range candidates {
-		wire = append(wire, transferCandidateWire{TransactionA: cand.A, TransactionB: cand.B})
+		wire = append(wire, transferCandidateWire{
+			TransactionA:    cand.A,
+			TransactionB:    cand.B,
+			CountsInReports: cand.CountsInReports,
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": wire, "total": int64(len(wire))})
 }

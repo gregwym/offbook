@@ -7,6 +7,7 @@ import type { Transaction } from '../types/transaction'
 export type TransferCandidate = {
   transaction_a: Transaction
   transaction_b: Transaction
+  counts_in_reports: boolean
 }
 
 export async function listTransferCandidates(): Promise<{ items: TransferCandidate[]; total: number }> {

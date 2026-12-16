@@ -285,6 +285,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // the modal.
   const [transferCandidates, setTransferCandidates] = useState<TransferCandidate[]>([])
   const [reviewingTransfers, setReviewingTransfers] = useState(false)
+  const countingTransferCandidates = transferCandidates.filter((c) => c.counts_in_reports)
   // bannerDismissed mirrors localStorage by key. We let it lag behind a
   // sync-driven key change for one frame, but the showBanner logic also
   // checks against the live key, so the user never sees a stale banner.
@@ -700,22 +701,23 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </div>
       )}
 
-      {transferCandidates.length > 0 && (
+      {countingTransferCandidates.length > 0 && (
         <div className="mt-4 flex items-start justify-between gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
           <div className="flex items-start gap-2">
             <ArrowRightLeft size={16} className="mt-0.5 shrink-0" />
             <span>
-              {transferCandidates.length} possible transfer{transferCandidates.length === 1 ? '' : 's'} found between
-              your own accounts. {transferCandidates.length === 1 ? 'It counts' : 'They count'} in income and
-              spending until you{' '}
+              {countingTransferCandidates.length} possible transfer{countingTransferCandidates.length === 1 ? '' : 's'}{' '}
+              between your own accounts {countingTransferCandidates.length === 1 ? 'is' : 'are'} not filed under
+              Transfer, so {countingTransferCandidates.length === 1 ? 'it' : 'they'} still count
+              {countingTransferCandidates.length === 1 ? 's' : ''} in income and spending.{' '}
               <button
                 type="button"
                 onClick={() => setReviewingTransfers(true)}
                 className="underline hover:text-indigo-700"
               >
-                review {transferCandidates.length === 1 ? 'it' : 'them'}
+                Review {countingTransferCandidates.length === 1 ? 'it' : 'them'}
               </button>{' '}
-              and confirm the match.
+              to confirm the match or mark {countingTransferCandidates.length === 1 ? 'it' : 'them'} as not a transfer.
             </span>
           </div>
         </div>
@@ -747,7 +749,9 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           >
             <ArrowRightLeft size={12} />
             Possible transfers
-            <span className="text-gray-500">· {transferCandidates.length}</span>
+            {countingTransferCandidates.length > 0 && (
+              <span className="text-gray-500">· {countingTransferCandidates.length}</span>
+            )}
           </button>
         )}
         <button
