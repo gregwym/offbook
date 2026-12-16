@@ -461,18 +461,38 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 }
 
 // Every rejected attempt is logged so the server log shows why Plaid refused
-// Link and which countries and products that attempt asked for. Plaid's
-// error_message stays out of the page but is useful to the operator.
+// Link and which countries and products that attempt asked for. Only checked
+// diagnostics go in: Plaid's free text and unchecked fields can carry account
+// names or tokens, so they stay out of the log as they stay out of the page.
 func logLinkTokenFailure(req *plaid.LinkTokenCreateRequest, err error) plaid.PlaidError {
 	details, parseErr := plaid.ToPlaidError(err)
-	if parseErr != nil {
-		log.Printf("plaid link token: rejected countries=%v update=%t error=%q", req.CountryCodes, req.GetAccessToken() != "", err.Error())
-		return details
+	errorType, code, requestID, reason := "unstructured", "-", "-", "Plaid returned no structured error"
+	if parseErr == nil {
+		if details.ErrorType.IsValid() {
+			errorType = string(details.ErrorType)
+		}
+		if c := details.GetErrorCode(); linkErrorCodePattern.MatchString(c) {
+			code = c
+		}
+		if id := details.GetRequestId(); linkRequestIDPattern.MatchString(id) {
+			requestID = id
+		}
+		reason = linkRejectionReasons[code]
+		if reason == "" {
+			reason = "see Plaid's error reference or the Dashboard log for this request ID"
+		}
 	}
-	log.Printf("plaid link token: rejected countries=%v update=%t products=%v optional=%v consented=%v error_type=%s error_code=%s request_id=%s error_message=%q",
+	log.Printf("plaid link token: rejected countries=%v update=%t products=%v optional=%v consented=%v error_type=%s error_code=%s request_id=%s reason=%q",
 		req.CountryCodes, req.GetAccessToken() != "", req.Products, req.OptionalProducts, req.AdditionalConsentedProducts,
-		details.GetErrorType(), details.GetErrorCode(), details.GetRequestId(), details.GetErrorMessage())
+		errorType, code, requestID, reason)
 	return details
+}
+
+// Fixed explanations for the rejections Link setup has hit, from
+// https://plaid.com/docs/errors/invalid-input/.
+var linkRejectionReasons = map[string]string{
+	invalidProductCode:           "a requested product is not enabled for every listed country",
+	"INVALID_LINK_CUSTOMIZATION": "the Plaid Dashboard Link customization does not fit this request (countries, language or Data Transparency use case)",
 }
 
 func isInvalidInputError(details plaid.PlaidError) bool {

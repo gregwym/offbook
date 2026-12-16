@@ -153,12 +153,18 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			if got := strings.Count(logs.String(), "plaid link token: rejected"); got != rejected {
 				t.Errorf("logged %d rejected attempts, want %d:\n%s", got, rejected, logs.String())
 			}
+			// Plaid's free text and unchecked fields never reach the log.
+			for _, private := range []string{"private-account-name", "access-sandbox-fake-token", "private.example", "private-action"} {
+				if strings.Contains(logs.String(), private) {
+					t.Errorf("log contains %q:\n%s", private, logs.String())
+				}
+			}
 			if first := tc.responses[0]; strings.Contains(first, "InitialRequest") {
 				var details struct {
 					Code string `json:"error_code"`
 				}
 				_ = json.Unmarshal([]byte(first), &details)
-				for _, want := range []string{"countries=[US CA]", "error_code=" + details.Code, "request_id=InitialRequest", `error_message="private-account-name"`} {
+				for _, want := range []string{"countries=[US CA]", "error_code=" + details.Code, "request_id=InitialRequest", "reason="} {
 					if !strings.Contains(logs.String(), want) {
 						t.Errorf("rejected attempt log lacks %q:\n%s", want, logs.String())
 					}
