@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -421,7 +422,7 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 		if err == nil {
 			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: notice}, nil
 		}
-		details, _ := plaid.ToPlaidError(err)
+		details := logLinkTokenFailure(req, err)
 		// Production only offers countries enabled for the Plaid account, and every
 		// requested product must be enabled in each listed country. Ask for the US
 		// alone with the same products: if that works, only Canada was missing
@@ -433,7 +434,7 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 			if err == nil {
 				return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: strings.TrimSpace(canadaUnavailableNotice + " " + notice)}, nil
 			}
-			details, _ = plaid.ToPlaidError(err)
+			details = logLinkTokenFailure(req, err)
 		}
 		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.Products, plaid.PRODUCTS_TRANSACTIONS) {
 			return LinkToken{}, safeLinkTokenError(details)
@@ -457,6 +458,21 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 			return LinkToken{}, safePlaidDiagnostic("Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.", details)
 		}
 	}
+}
+
+// Every rejected attempt is logged so the server log shows why Plaid refused
+// Link and which countries and products that attempt asked for. Plaid's
+// error_message stays out of the page but is useful to the operator.
+func logLinkTokenFailure(req *plaid.LinkTokenCreateRequest, err error) plaid.PlaidError {
+	details, parseErr := plaid.ToPlaidError(err)
+	if parseErr != nil {
+		log.Printf("plaid link token: rejected countries=%v update=%t error=%q", req.CountryCodes, req.GetAccessToken() != "", err.Error())
+		return details
+	}
+	log.Printf("plaid link token: rejected countries=%v update=%t products=%v optional=%v consented=%v error_type=%s error_code=%s request_id=%s error_message=%q",
+		req.CountryCodes, req.GetAccessToken() != "", req.Products, req.OptionalProducts, req.AdditionalConsentedProducts,
+		details.GetErrorType(), details.GetErrorCode(), details.GetRequestId(), details.GetErrorMessage())
+	return details
 }
 
 func isInvalidInputError(details plaid.PlaidError) bool {
