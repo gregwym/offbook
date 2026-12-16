@@ -24,6 +24,25 @@ func (b *patternBook) suggestOnly(g *pattern) bool {
 	return b.since != nil && g.fixed && g.verdict != nil && g.bankDetail == ""
 }
 
+// effectiveEffort is the depth shown in the estimate and bound into the
+// analysis key. Unsupported models keep their prior request, which behaves
+// as none.
+func (b *patternBook) effectiveEffort() string {
+	if b.config != nil && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
+		return b.config.ReasoningEffort
+	}
+	return categorization.EffortNone
+}
+
+// sentEffort is the depth Resolve hands to the provider factory: empty for
+// a model outside the capability table so its request stays unchanged.
+func (b *patternBook) sentEffort() string {
+	if b.config != nil && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
+		return b.config.ReasoningEffort
+	}
+	return ""
+}
+
 // estimate sizes the remaining requests exactly as analyze sends them.
 func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 	out := &AnalysisEstimate{Patterns: len(b.pending), Effort: categorization.EffortNone}
@@ -31,9 +50,7 @@ func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 		return out
 	}
 	provider, model := b.config.PreferredProvider, value(b.config.PreferredModel)
-	if categorization.SupportsEffort(provider, model, b.config.ReasoningEffort) {
-		out.Effort = b.config.ReasoningEffort
-	}
+	out.Effort = b.effectiveEffort()
 	out.Calls = (len(b.pending) + batch - 1) / batch
 	options, _ := json.Marshal(b.options)
 	chars := 0

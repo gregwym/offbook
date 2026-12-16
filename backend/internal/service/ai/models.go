@@ -81,7 +81,10 @@ func getModels(ctx context.Context, client *http.Client, target string, auth fun
 		return fmt.Errorf("ai: model list request: %w", err)
 	}
 	auth(req)
-	res, err := client.Do(req)
+	// Never forward the saved token to a redirect destination.
+	httpClient := *client
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := httpClient.Do(req)
 	if err != nil {
 		return fmt.Errorf("ai: model list: %w", err)
 	}

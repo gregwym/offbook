@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync/atomic"
 	"testing"
 )
 
@@ -68,6 +69,25 @@ func TestClaudeModelsFollowsPagesBesideMessagesURL(t *testing.T) {
 	}
 	if !slices.Equal(afters, []string{"", "claude-sonnet-5-5"}) {
 		t.Fatalf("after_id sequence = %v", afters)
+	}
+}
+
+func TestModelsDoesNotFollowRedirectWithSavedKey(t *testing.T) {
+	var leaked atomic.Bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/target" {
+			leaked.Store(r.Header.Get("Authorization") != "")
+			_, _ = w.Write([]byte(`{"data":[{"id":"elsewhere"}]}`))
+			return
+		}
+		http.Redirect(w, r, "/target", http.StatusFound)
+	}))
+	defer srv.Close()
+	if _, err := NewOpenAIProvider(OpenAIConfig{APIKey: "sk-test", BaseURL: srv.URL}).Models(t.Context()); err == nil || err.Error() != "ai: model list: HTTP 302" {
+		t.Fatalf("err = %v", err)
+	}
+	if leaked.Load() {
+		t.Fatal("token forwarded to redirect target")
 	}
 }
 

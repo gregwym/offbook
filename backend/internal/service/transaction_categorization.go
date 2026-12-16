@@ -451,7 +451,7 @@ func (b *patternBook) analysisKey() string {
 	for i, g := range b.pending {
 		scope[i] = digest(g.cacheKey, g.candidate)
 	}
-	fields := []any{settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.options, scope}
+	fields := []any{settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.effectiveEffort(), b.options, scope}
 	if b.since != nil {
 		fields = append(fields, "reanalyze", b.since.UTC())
 	}
@@ -480,7 +480,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		if err != nil {
 			return err
 		}
-		if p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) {
+		if p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) || p.Effort != b.sentEffort() {
 			return ErrCategorizationSettings
 		}
 		cat, err := s.factory(p)
@@ -572,11 +572,17 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	if g.Create {
 		g.Review = true
 		g.BudgetTo = b.budget(value(g.parentID))
+		ownerSuggestion := b.since != nil && g.fixed && g.verdict != nil && from != 0 && id == from && !g.bank.SecurityMovement && !b.transfer(from)
 		if g.bankDetail != "" {
 			g.Reason = "Bank records show repeated spending on " + g.To + " under " + g.Parent + "."
 			if g.bank.Confidence == "MEDIUM" {
 				g.Reason += " AI agrees on the parent category."
 			}
+		} else if ownerSuggestion {
+			// A new category proposed for the owner's own category is still
+			// only a suggestion, never preselected.
+			g.Reliable = false
+			g.Reason = fmt.Sprintf("AI suggests %s instead of %s · %.0f%% · %s", g.To, g.From, g.verdict.Confidence*100, g.verdict.Reason)
 		} else {
 			g.Reason = fmt.Sprintf("AI %.0f%% · %s", g.verdict.Confidence*100, g.verdict.Reason)
 		}
@@ -786,7 +792,10 @@ func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, pre
 		if req.Analyze || !preview {
 			return ApplyResult{}, ErrPatternChanged
 		}
-		req.Since = new(time.Now().UTC().Truncate(time.Second))
+		// Postgres timestamptz keeps microseconds; matching that precision
+		// makes a verdict saved before this instant stale even within one
+		// second.
+		req.Since = new(time.Now().UTC().Truncate(time.Microsecond))
 	} else if req.Since.IsZero() || req.Since.After(time.Now()) {
 		return ApplyResult{}, ErrPatternChanged
 	}
