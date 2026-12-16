@@ -100,7 +100,7 @@ func (s *Service) ReadDebugSource(ctx context.Context, userID int64, in DebugSou
 	}
 	switch in.View {
 	case "bank_transactions":
-		if !supportsBankTransactions(account.AccountType) || item.Cursor == nil || *item.Cursor == "" {
+		if !supportsBankTransactions(account.AccountType) {
 			return out, ErrDebugSourceProduct
 		}
 	case "investment_transactions":

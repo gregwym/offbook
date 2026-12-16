@@ -57,6 +57,22 @@ route). Implemented in #502:
   storage cleared), expired token (locally, or Plaid's `INVALID_LINK_TOKEN`),
   and exchange or sync failures show a way back. Cancellation during
   reauthorization keeps the existing item and offers a return to Settings.
+  Settings offers a consent prompt from what the last sync stored, without
+  calling Plaid. A stored transactions cursor means Plaid already accepted
+  transactions for the Item. With no cursor, the prompt appears only after a
+  completed sync (`ok` or `ok_with_errors`): that sync runs
+  `/transactions/sync` for linked bank accounts unless Plaid reported known
+  grants without transactions. Before the first sync, during one, or after a
+  failed one, consent is unknown and no consent sentence is shown. A login
+  failure (`reauth_required`) without a cursor offers only the ordinary
+  reconnect.
+  The investments flag is refreshed from Plaid's grants on each sync. An
+  authorized connection whose first transaction batch is still loading (an
+  empty stored cursor) says it is waiting for the bank's first transactions
+  rather than asking for consent again. Known limitation: if Plaid does not
+  offer transactions on the Item at all, the prompt can still appear and
+  update-mode Link requests nothing. New links require transactions, so only
+  an Item made through the investment-only retry can reach that state.
 
 Constraints this implies:
 

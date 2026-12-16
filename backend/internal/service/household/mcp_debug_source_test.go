@@ -56,6 +56,7 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 	bank, bankItem := makeConnection(user, "reading-card", "credit_card", "private-cursor")
 	portfolio, portfolioItem := makeConnection(user, "reading-investment", "investment", "")
 	unbilled, _ := makeConnection(user, "unbilled-card", "credit_card", "private-cursor")
+	pending, _ := makeConnection(user, "pending-card", "credit_card", "")
 	foreign, _ := makeConnection(other, "foreign-card", "credit_card", "private-cursor")
 	unverified, _ := makeConnection(user, "unverified-investment", "investment", "")
 
@@ -91,6 +92,8 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 			allowed, accountID = "transactions", "reading-card-account"
 		case "unbilled-card-item":
 			allowed, accountID = "auth", "unbilled-card-account"
+		case "pending-card-item":
+			allowed, accountID = "transactions", "pending-card-account"
 		}
 		var request struct {
 			Start   string `json:"start_date"`
@@ -106,7 +109,11 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
-		item := fmt.Sprintf(`"item":{"item_id":%q,"webhook":null,"error":null,"available_products":[],"billed_products":[%q],"consent_expiration_time":null,"update_type":"background"}`, itemID, allowed)
+		consented := ""
+		if itemID == "pending-card-item" {
+			consented = fmt.Sprintf(`,"consented_products":[%q]`, allowed)
+		}
+		item := fmt.Sprintf(`"item":{"item_id":%q,"webhook":null,"error":null,"available_products":[],"billed_products":[%q]%s,"consent_expiration_time":null,"update_type":"background"}`, itemID, allowed, consented)
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/item/get" {
 			_, _ = fmt.Fprintf(w, `{%s,"status":{"transactions":{"last_successful_update":"2026-12-01T05:06:07Z"}},"request_id":"sample-request"}`, item)
@@ -130,7 +137,7 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 			if !request.Options.Original {
 				t.Error("missing original description request")
 			}
-			rows = `"total_transactions":1,"transactions":[{"account_id":"reading-card-account","transaction_id":"sample-card-transaction","original_description":"private-bank-memo","name":"Test","amount":-7.1250000000000001,"iso_currency_code":"USD","unofficial_currency_code":null,"date":"2026-12-01","location":{},"payment_meta":{},"pending":false,"pending_transaction_id":null,"account_owner":null,"authorized_date":null,"authorized_datetime":null,"datetime":null,"payment_channel":"online","transaction_code":null,"offbook_transaction_ids":[987654321]}]`
+			rows = fmt.Sprintf(`"total_transactions":1,"transactions":[{"account_id":%q,"transaction_id":"sample-card-transaction","original_description":"private-bank-memo","name":"Test","amount":-7.1250000000000001,"iso_currency_code":"USD","unofficial_currency_code":null,"date":"2026-12-01","location":{},"payment_meta":{},"pending":false,"pending_transaction_id":null,"account_owner":null,"authorized_date":null,"authorized_datetime":null,"datetime":null,"payment_channel":"online","transaction_code":null,"offbook_transaction_ids":[987654321]}]`, accountID)
 		default:
 			t.Error("unexpected Plaid endpoint: " + r.URL.Path)
 			http.NotFound(w, r)
@@ -200,10 +207,12 @@ func TestMCPDebugPlaidSource_OwnedExistingProductsOnly(t *testing.T) {
 	currentItem.Store(bankItem.PlaidItemID)
 	read("bank_transactions", bank.ID, map[string]any{"transaction_id": bankID}, false, `"amount":"-7.1250000000000001"`, `"liabilities_billed":false`, `"liabilities_consented":null`,
 		fmt.Sprintf(`"offbook_transaction_ids":[%d]`, txn.ID), `"plaid_last_successful_update":"2026-12-01T05:06:07Z"`)
+	currentItem.Store("pending-card-item")
+	read("bank_transactions", pending.ID, map[string]any{"from": "2026-12-01", "to": "2026-12-01"}, false, `"amount":"-7.1250000000000001"`)
 	currentItem.Store("unbilled-card-item")
 	read("bank_transactions", unbilled.ID, map[string]any{"from": "2026-12-01", "to": "2026-12-01"}, true)
-	if productRequests.Load() != 4 {
-		t.Fatalf("wanted four allowed product reads, got %d", productRequests.Load())
+	if productRequests.Load() != 5 {
+		t.Fatalf("wanted five allowed product reads, got %d", productRequests.Load())
 	}
 	var stored model.PlaidItem
 	if err := db.First(&stored, bankItem.ID).Error; err != nil || stored.Cursor == nil || *stored.Cursor != "private-cursor" {

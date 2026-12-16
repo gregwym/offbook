@@ -8,10 +8,15 @@ import { SettingsPage } from './SettingsPage'
 
 import { loadPendingLink } from '../lib/plaidOAuth'
 
-const plaid = vi.hoisted((): { open: ReturnType<typeof vi.fn>; onSuccess?: () => void } => ({ open: vi.fn() }))
+const plaid = vi.hoisted((): {
+  open: ReturnType<typeof vi.fn>
+  onSuccess?: () => void
+  onExit?: (error: unknown) => void
+} => ({ open: vi.fn() }))
 vi.mock('react-plaid-link', () => ({
-  usePlaidLink: (options: { token: string | null; onSuccess: () => void }) => {
+  usePlaidLink: (options: { token: string | null; onSuccess: () => void; onExit?: (error: unknown) => void }) => {
     plaid.onSuccess = options.onSuccess
+    plaid.onExit = options.onExit
     return { open: plaid.open, ready: !!options.token }
   },
 }))
@@ -180,6 +185,56 @@ describe('SettingsPage smoke', () => {
     expect(loadPendingLink()).toMatchObject({ mode: 'update', itemId: 'card-item' })
     act(() => plaid.onSuccess?.())
     await waitFor(() => expect(calls).toEqual([{ plaid_item_id: 'card-item' }, '']))
+  })
+
+  it('says when an authorized connection is waiting for its first transactions', async () => {
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({
+        data: [{
+          id: 1, user_id: 1, plaid_item_id: 'pending-bank', institution_name: 'Pending Bank',
+          status: 'active', last_sync_status: 'ok', last_synced_at: '2026-12-15T00:00:00Z',
+          transactions_pending: true,
+        }],
+        total: 1,
+      })),
+    )
+    renderPage(<SettingsPage />)
+    expect(await screen.findByText(/Waiting for the bank's first transactions/)).toBeVisible()
+    expect(screen.queryByText(/Reauthorize to share/)).not.toBeInTheDocument()
+  })
+
+  it('shows a Link exit error under the connection that was being reauthorized', async () => {
+    const connection = { user_id: 1, status: 'active', last_sync_status: 'reauth_required' }
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({
+        data: [{ ...connection, id: 1, plaid_item_id: 'exit-bank', institution_name: 'Exit Bank' }],
+        total: 1,
+      })),
+      http.post(`${API}/plaid/link/token`, () => HttpResponse.json({ data: {
+        link_token: 'link-exit-test',
+        expiration: new Date(Date.now() + 60_000).toISOString(),
+      } })),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Exit Bank' }))
+    await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
+    act(() => plaid.onExit?.({ error_code: 'INSTITUTION_DOWN', display_message: 'Bank offline' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Reauthorization didn’t finish: Bank offline')
+  })
+
+  it('does not offer a consent prompt when reauthorize_for is empty', async () => {
+    server.use(
+      http.get(`${API}/plaid/items`, () => HttpResponse.json({
+        data: [{
+          id: 1, user_id: 1, plaid_item_id: 'consented-bank', institution_name: 'Consented Bank',
+          status: 'active', last_sync_status: 'ok', reauthorize_for: [],
+        }],
+        total: 1,
+      })),
+    )
+    renderPage(<SettingsPage />)
+    expect(await screen.findByRole('button', { name: 'Reauthorize Consented Bank' })).toBeInTheDocument()
+    expect(screen.queryByText(/Reauthorize to share/)).not.toBeInTheDocument()
   })
 
   it('undoes a pending replacement and resumes the original connection from Settings', async () => {

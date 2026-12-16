@@ -306,6 +306,12 @@ type TransactionRepository interface {
 type TransferCandidate struct {
 	A model.Transaction
 	B model.Transaction
+	// CountsInReports is true when at least one of the two transactions has
+	// a spend_lines line with is_transfer = false (#953). Pairs whose every
+	// line is already excluded (Transfers category/subcategory, all split
+	// lines under Transfers, or hidden) are false so the UI can avoid
+	// claiming they still affect income and spending.
+	CountsInReports bool
 }
 
 // CategorizationScopes enumerates the valid `scope` values for

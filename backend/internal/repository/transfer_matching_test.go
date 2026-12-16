@@ -72,6 +72,122 @@ func TestListTransferCandidates_MatchesOppositeAmountsAcrossAccounts(t *testing.
 	if !got[out.ID] || !got[in.ID] {
 		t.Fatalf("candidate pair = (%d, %d), want (%d, %d)", candidates[0].A.ID, candidates[0].B.ID, out.ID, in.ID)
 	}
+	if !candidates[0].CountsInReports {
+		t.Fatalf("uncategorized pair should count in reports")
+	}
+}
+
+// TestListTransferCandidates_CountsInReportsMatchesSpendLines covers #953:
+// since #814 reports exclude lines only via Transfers category/subcategory or
+// hidden, so a proposed pair counts only when at least one side has a
+// spend_lines line that is included.
+func TestListTransferCandidates_CountsInReportsMatchesSpendLines(t *testing.T) {
+	g := openTestDB(t)
+	ctx := context.Background()
+	repo := repository.NewTransactionRepository(g)
+	userID, accA, accB := seedTransferFixtureAccounts(t, g)
+	usdID := lookupUSDAssetID(t, g)
+
+	var transferCat model.Category
+	if err := g.Where("user_id IS NULL AND is_system AND slug = ?", "transfer").Take(&transferCat).Error; err != nil {
+		t.Fatalf("system transfer category: %v", err)
+	}
+	transferChild := &model.Category{
+		UserID:   &userID,
+		Name:     "To brokerage",
+		Slug:     "fixture-transfer-child-" + time.Now().Format("150405.000000"),
+		ParentID: &transferCat.ID,
+	}
+	if err := g.Create(transferChild).Error; err != nil {
+		t.Fatalf("seed Transfer child category: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Category{}, transferChild.ID) })
+
+	day := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	hiddenAt := time.Date(2026, 6, 2, 0, 0, 0, 0, time.UTC)
+	seed := func(accountID int64, amount string, configure func(*model.Transaction)) *model.Transaction {
+		t.Helper()
+		tx := &model.Transaction{
+			UserID: userID, AccountID: accountID, AssetID: usdID, Kind: model.KindFlow,
+			Amount: decimal.RequireFromString(amount), TransactionDate: day, Source: "manual",
+		}
+		if configure != nil {
+			configure(tx)
+		}
+		if err := g.Create(tx).Error; err != nil {
+			t.Fatalf("seed flow txn %s: %v", amount, err)
+		}
+		t.Cleanup(func() {
+			g.Unscoped().Where("transaction_id = ?", tx.ID).Delete(&model.TransactionSplit{})
+			g.Unscoped().Delete(&model.Transaction{}, tx.ID)
+		})
+		return tx
+	}
+
+	// (a) both sides in Transfers -> every line excluded.
+	aOut := seed(accA, "-101", func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID })
+	aIn := seed(accB, "101", func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID })
+
+	// (b) one side in a child category of Transfers, the other uncategorized ->
+	// the uncategorized side still counts.
+	bOut := seed(accA, "-202", func(tx *model.Transaction) { tx.CategoryID = &transferChild.ID })
+	bIn := seed(accB, "202", nil)
+
+	// (c) one side split with all split lines under Transfers, the other in
+	// Transfers -> every line excluded, including the parent row that
+	// spend_lines replaces with its splits.
+	cOut := seed(accA, "-303", nil)
+	cIn := seed(accB, "303", func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID })
+	if err := repo.ReplaceSplits(ctx, userID, cOut.ID, []model.TransactionSplit{
+		{CategoryID: &transferCat.ID, Amount: decimal.RequireFromString("-150")},
+		{CategoryID: &transferChild.ID, Amount: decimal.RequireFromString("-153")},
+	}); err != nil {
+		t.Fatalf("ReplaceSplits: %v", err)
+	}
+
+	// (d) one side hidden, the other in Transfers -> every line excluded.
+	dOut := seed(accA, "-404", func(tx *model.Transaction) { tx.HiddenAt = &hiddenAt })
+	dIn := seed(accB, "404", func(tx *model.Transaction) { tx.CategoryID = &transferCat.ID })
+
+	// (e) both sides in a Transfers child category -> every line excluded.
+	eOut := seed(accA, "-505", func(tx *model.Transaction) { tx.CategoryID = &transferChild.ID })
+	eIn := seed(accB, "505", func(tx *model.Transaction) { tx.CategoryID = &transferChild.ID })
+
+	candidates, err := repo.ListTransferCandidates(ctx, userID, 3)
+	if err != nil {
+		t.Fatalf("ListTransferCandidates: %v", err)
+	}
+	if len(candidates) != 5 {
+		t.Fatalf("got %d candidates, want 5", len(candidates))
+	}
+
+	find := func(idA, idB int64) *repository.TransferCandidate {
+		t.Helper()
+		for i := range candidates {
+			c := &candidates[i]
+			if (c.A.ID == idA && c.B.ID == idB) || (c.A.ID == idB && c.B.ID == idA) {
+				return c
+			}
+		}
+		t.Fatalf("candidate (%d, %d) not found in %+v", idA, idB, candidates)
+		return nil
+	}
+	for _, tc := range []struct {
+		name       string
+		idA, idB   int64
+		wantCounts bool
+	}{
+		{"both in Transfers", aOut.ID, aIn.ID, false},
+		{"child category + uncategorized", bOut.ID, bIn.ID, true},
+		{"all split lines under Transfers + Transfers", cOut.ID, cIn.ID, false},
+		{"hidden + Transfers", dOut.ID, dIn.ID, false},
+		{"both in Transfers child category", eOut.ID, eIn.ID, false},
+	} {
+		cand := find(tc.idA, tc.idB)
+		if cand.CountsInReports != tc.wantCounts {
+			t.Errorf("%s: CountsInReports = %v, want %v", tc.name, cand.CountsInReports, tc.wantCounts)
+		}
+	}
 }
 
 func TestListTransferCandidates_ExcludesSameAccountDifferentAssetAndOutsideWindow(t *testing.T) {

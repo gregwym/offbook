@@ -30,6 +30,13 @@ func (h *TransferHandler) Register(g *gin.RouterGroup) {
 
 // transferCandidateWire is the wire shape for one proposed pair.
 type transferCandidateWire struct {
+	TransactionA    any  `json:"transaction_a"`
+	TransactionB    any  `json:"transaction_b"`
+	CountsInReports bool `json:"counts_in_reports"`
+}
+
+// transferPairWire is the wire shape for a confirmed pair.
+type transferPairWire struct {
 	TransactionA any `json:"transaction_a"`
 	TransactionB any `json:"transaction_b"`
 }
@@ -44,7 +51,11 @@ func (h *TransferHandler) Candidates(c *gin.Context) {
 	}
 	wire := make([]transferCandidateWire, 0, len(candidates))
 	for _, cand := range candidates {
-		wire = append(wire, transferCandidateWire{TransactionA: cand.A, TransactionB: cand.B})
+		wire = append(wire, transferCandidateWire{
+			TransactionA:    cand.A,
+			TransactionB:    cand.B,
+			CountsInReports: cand.CountsInReports,
+		})
 	}
 	c.JSON(http.StatusOK, gin.H{"data": wire, "total": int64(len(wire))})
 }
@@ -75,7 +86,10 @@ func (h *TransferHandler) Confirm(c *gin.Context) {
 		h.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": transferCandidateWire{TransactionA: a, TransactionB: b}})
+	// A confirmed pair is no longer a candidate, so the response carries only
+	// the two linked rows; whether they still count depends on any split
+	// lines, which confirming leaves alone.
+	c.JSON(http.StatusOK, gin.H{"data": transferPairWire{TransactionA: a, TransactionB: b}})
 }
 
 // Dismiss marks a proposed pair as "not a transfer" (#510) so it stops being
