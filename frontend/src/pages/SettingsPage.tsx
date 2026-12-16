@@ -711,7 +711,7 @@ function AISettingsSection() {
                 onChange={e => void save(e.target.checked
                   ? { auto_categorize: true, preferred_model: model.trim(), confirm_categorization: true, preferred_provider: settings.preferred_provider, api_endpoint: settings.api_endpoint ?? '' }
                   : { auto_categorize: false })} />
-              Categorize with AI automatically (daily){model.trim() && ' · ' + model.trim()}
+              Categorize with AI automatically (daily and when organizing){model.trim() && ' · ' + model.trim()}
             </label>
           </>}
         </div>
