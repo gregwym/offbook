@@ -20,6 +20,7 @@ export const handlers = [
   http.get(`${API}/me/mcp-unified-key`, () => item({ active: false })),
   http.get(`${API}/me/settings`, () => item(fx.userSettings)),
   http.patch(`${API}/me/settings`, () => item(fx.userSettings)),
+  http.get(`${API}/me/settings/models`, () => HttpResponse.json({ error: 'unavailable', code: 'MODELS_UNAVAILABLE' }, { status: 502 })),
   http.get(`${API}/health`, () => item({ status: 'ok', version: 'test-sha' })),
 
   // Categories / accounts / assets

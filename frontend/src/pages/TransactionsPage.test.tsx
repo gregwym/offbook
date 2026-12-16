@@ -209,6 +209,10 @@ describe('TransactionsPage review inbox (#424)', () => {
 
   const press = (name: string) => fireEvent.click(screen.getByRole('button', { name }))
   const open = async () => fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+  const pick = async (label: string, option: string) => {
+    fireEvent.click(await screen.findByRole('button', { name: label }))
+    fireEvent.click(screen.getByRole('option', { name: option }))
+  }
 
   it('applies rule-only changes once and offers undo', async () => {
     const calls: unknown[] = []
@@ -315,7 +319,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.getByText('Needs your choice · 4 transactions')).toBeVisible()
     const cafe = screen.getByRole('checkbox', { name: 'Cafe · 3 out' })
     expect(cafe).not.toBeChecked()
-    expect(screen.getByLabelText('Category for Cafe')).toHaveDisplayValue('Create Dining / Coffee')
+    expect(screen.getByRole('button', { name: 'Category for Cafe' })).toHaveTextContent('Create Dining / Coffee')
     expect(screen.getByRole('button', { name: 'Nothing selected' })).toBeDisabled()
     fireEvent.click(cafe)
     press('Continue')
@@ -360,9 +364,9 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.queryByRole('checkbox', { name: /Corner/ })).toBeNull()
     const market = screen.getByRole('checkbox', { name: 'Market · 2 out' })
     expect(market).not.toBeChecked()
-    expect(screen.getByLabelText('Category for Market')).toHaveDisplayValue('Keep Dining')
+    expect(screen.getByRole('button', { name: 'Category for Market' })).toHaveTextContent('Keep Dining')
     fireEvent.click(market)
-    fireEvent.change(screen.getByLabelText('Category for Kiosk'), { target: { value: '1' } })
+    await pick('Category for Kiosk', 'Dining')
     expect(screen.getByRole('checkbox', { name: 'Kiosk · 1 out' })).toBeChecked()
     press('Continue')
     expect(screen.getByText('Uncategorized → Dining')).toBeVisible()
@@ -412,7 +416,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     press('Back')
     press('Back')
     press('Use existing')
-    fireEvent.change(screen.getByLabelText('Existing category'), { target: { value: '2' } })
+    await pick('Existing category', 'Travel')
     press('Continue')
     press('Continue')
     expect(screen.queryByText(/^New category ·/)).toBeNull()
@@ -446,7 +450,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     await screen.findByText('Confirm new categories')
     press('Continue')
     fireEvent.click(screen.getByText('Dining / Coffee · 6 transactions'))
-    fireEvent.change(await screen.findByLabelText('Category for Oak'), { target: { value: '2' } })
+    await pick('Category for Oak', 'Travel')
     fireEvent.click(screen.getByRole('checkbox', { name: 'Select all for Dining / Coffee' }))
     expect(screen.getByRole('button', { name: 'Continue' })).toBeEnabled()
     press('Continue')
@@ -455,6 +459,66 @@ describe('TransactionsPage review inbox (#424)', () => {
     press('Apply to 3 transactions')
     await waitFor(() => expect(calls).toHaveLength(2))
     expect(calls[1]).toEqual({ scope: 'organize', selected: ['oak'], choices: { oak: 2 } })
+  })
+
+  it('nests and searches categories, and creates a category added in a row only on Apply (#954)', async () => {
+    const calls: unknown[] = []
+    const group = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD', count: 1, unreviewed: 1,
+      from: 'Uncategorized', from_id: 0, to: 'Uncategorized', budget_from: 'No active budget', budget_to: 'No active budget',
+      changes_category: false, review: true, no_suggestion: true, reason: 'No match', sample: 'sample' }
+    const groups = [{ ...group, key: 'kiosk', merchant: 'Kiosk' }, { ...group, key: 'stand', merchant: 'Stand' }]
+    const options = [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' },
+      { id: 3, name: 'Coffee', parent_id: 1, budget: 'Dining' }, { id: 2, name: 'Travel', can_parent: true, budget: 'Travel' }]
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean }
+      calls.push(body)
+      return HttpResponse.json({ data: { scanned: 2, updated: body.dry_run ? 0 : 1, recategorized: body.dry_run ? 0 : 1,
+        dry_run: !!body.dry_run, groups, options } })
+    }))
+    const stage = async (name: string) => {
+      fireEvent.click(await screen.findByRole('button', { name: 'Category for Kiosk' }))
+      fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: name } })
+      fireEvent.click(screen.getByRole('option', { name: '+ New category' }))
+      expect(screen.getByLabelText('Name')).toHaveValue(name)
+    }
+    renderPage(<TransactionsPage />)
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Category for Kiosk' }))
+    const listed = () => within(screen.getByRole('listbox', { name: 'Category for Kiosk' })).getAllByRole('option').map(o => o.textContent)
+    expect(listed()).toEqual(['Choose a category…', 'Dining', 'Coffee', 'Travel', '+ New category'])
+    fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: 'cof' } })
+    expect(listed()).toEqual(['Dining / Coffee', '+ New category'])
+    fireEvent.click(screen.getByRole('option', { name: 'Dining / Coffee' }))
+    expect(screen.getByRole('button', { name: 'Category for Kiosk' })).toHaveTextContent('Dining / Coffee')
+
+    await stage('Pets')
+    press('Add')
+    expect(screen.getByRole('button', { name: 'Category for Kiosk' })).toHaveTextContent('Create Pets')
+    press('Close')
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
+
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Category for Kiosk' }))
+    expect(listed()).not.toContain('Create Pets')
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Kiosk' }))
+    await stage('dining')
+    press('Add')
+    expect(screen.getByRole('alert')).toHaveTextContent('dining is already in use. Rename it or choose an existing category.')
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Pets' } })
+    fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: '2' } })
+    press('Add')
+    expect(screen.queryByRole('dialog', { name: 'New category' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Category for Kiosk' })).toHaveTextContent('Create Travel / Pets')
+    expect(screen.getByRole('checkbox', { name: 'Kiosk · 1 out' })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Stand' }))
+    expect(screen.getByRole('option', { name: 'Create Travel / Pets' })).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('New category · Travel / Pets')).toBeVisible()
+    expect(screen.getByText('Uncategorized → Travel / Pets')).toBeVisible()
+    press('Apply to 1 transaction')
+    await waitFor(() => expect(calls).toHaveLength(3))
+    expect(calls[1]).toEqual({ scope: 'organize', dry_run: true })
+    expect(calls[2]).toEqual({ scope: 'organize', selected: ['kiosk'], choices: {}, creates: { kiosk: { name: 'Pets', parent_id: 2 } } })
   })
 
   it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {

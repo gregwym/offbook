@@ -13,22 +13,30 @@ export function NewCategoryOption() {
   return <option value={NEW_CATEGORY}>+ New category…</option>
 }
 
+// Staging keeps the category in the caller until it applies its changes
+// (#954): `submit` returns an error to show, or null once it took the name.
+export type StageCategory = {
+  parents: { id: number, name: string }[]
+  submit: (name: string, parentID?: number) => string | null
+}
+
 type Props = {
-  onCreated: (c: Category) => void
   onCancel: () => void
   // The picker that opened the dialog; focus goes back to it on close.
   // Defaults to whatever had focus when the dialog mounted.
   returnFocusTo?: HTMLElement | null
-}
+  initialName?: string
+} & ({ onCreated: (c: Category) => void, stage?: never } | { stage: StageCategory, onCreated?: never })
 
 // NewCategoryDialog creates one of the user's own categories from wherever
 // they are picking one (#581) — a transaction row, the bulk bar, a rule or a
 // budget — so they don't have to know it lives in Settings. The store adds
 // it to every picker at once; the caller selects it in the control that
 // opened the dialog. Focus returns to that control when the dialog closes.
-export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo }: Props) {
+// With `stage`, nothing is saved here; the caller creates it later.
+export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialName = '', stage }: Props) {
   const { categories, create } = useCategoriesStore()
-  const [name, setName] = useState('')
+  const [name, setName] = useState(initialName)
   const [parentID, setParentID] = useState('')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -36,7 +44,7 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo }: Props)
     returnFocusTo ?? (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null),
   )
   // Only top-level categories can be a group; the taxonomy is two levels.
-  const groups = categories.filter((c) => c.parent_id == null)
+  const groups = stage?.parents ?? categories.filter((c) => c.parent_id == null)
 
   useEffect(() => {
     const el = opener.current
@@ -58,11 +66,15 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo }: Props)
       setError('Enter a name for the category.')
       return
     }
+    if (stage) {
+      setError(stage.submit(trimmed, parentID ? Number(parentID) : undefined))
+      return
+    }
     setSaving(true)
     setError(null)
     try {
       const c = await create({ name: trimmed, parent_id: parentID ? Number(parentID) : null })
-      onCreated(c)
+      onCreated?.(c)
     } catch (err) {
       setError(categoryErr(err, trimmed))
       setSaving(false)
@@ -74,7 +86,7 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo }: Props)
       <form className="contents" onSubmit={(e) => void submit(e)}>
         <div className="border-b border-gray-200 px-5 py-3">
           <div id="new-category-title" className="text-lg font-semibold text-gray-900">New category</div>
-          <div className="text-sm text-gray-600">It shows up everywhere you pick a category.</div>
+          <div className="text-sm text-gray-600">{stage ? 'It is created when you apply these changes.' : 'It shows up everywhere you pick a category.'}</div>
         </div>
         <div className="space-y-4 px-5 py-4">
           <div>
@@ -116,7 +128,7 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo }: Props)
             disabled={saving}
             className="min-h-10 rounded bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
           >
-            {saving ? 'Creating…' : 'Create'}
+            {stage ? 'Add' : saving ? 'Creating…' : 'Create'}
           </button>
         </div>
       </form>

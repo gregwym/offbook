@@ -20,7 +20,7 @@ import {
 } from '../api/plaid'
 import { getHealth } from '../api/health'
 import { useHashAnchor } from '../hooks/useHashAnchor'
-import { getUserSettings, updateUserSettings } from '../api/userSettings'
+import { getUserSettings, listModels, updateUserSettings } from '../api/userSettings'
 import { getCategoryUsage } from '../api/categories'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { categoryErr } from '../lib/categoryErr'
@@ -553,6 +553,18 @@ function AISettingsSection() {
   const [tokenDraft, setTokenDraft] = useState('')
   const [endpointDraft, setEndpointDraft] = useState('')
   const [savedFlash, setSavedFlash] = useState(false)
+  // The saved provider's own model list; undefined while loading, null when
+  // it cannot be read (the field stays free text either way).
+  const [models, setModels] = useState<string[] | null>()
+  const listable = !!settings && (settings.preferred_provider === 'openai' || (settings.preferred_provider === 'claude' && settings.api_token_set))
+  const source = settings && [settings.preferred_provider, settings.api_endpoint ?? '', settings.api_token_set].join('|')
+
+  useEffect(() => {
+    if (!listable) return
+    let live = true
+    listModels().then(ids => { if (live) setModels(ids) }, () => { if (live) setModels(null) })
+    return () => { live = false; setModels(undefined) }
+  }, [listable, source])
 
   const refresh = useCallback(() => {
     return getUserSettings()
@@ -727,8 +739,13 @@ function AISettingsSection() {
                 disabled={saving || settings.auto_categorize} />
             </label>
             <datalist id="model-ids">
-              {(settings.preferred_provider === 'claude' ? ['claude-haiku-5-5', 'claude-sonnet-5-5'] : ['gpt-5-mini', 'gpt-5.4-mini']).map(id => <option key={id} value={id} />)}
+              {(models ?? []).map(id => <option key={id} value={id} />)}
             </datalist>
+            {listable && <p className="text-xs text-gray-600">
+              {models === undefined ? 'Loading models from the provider…'
+                : models === null || !models.length ? "Couldn't load the provider's model list. Type a model ID."
+                  : models.length + ' models available from the provider. Pick one or type an ID.'}
+            </p>}
             <p className="text-xs text-gray-600">
               {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
               {' '}Sends merchant names, direction, counts and categories to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.

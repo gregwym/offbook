@@ -17,6 +17,8 @@ var (
 	ErrCategorizationSettings = errors.New("choose Claude or OpenAI, save its API token and confirm a model for categorization")
 	ErrInvalidProvider        = errors.New("preferred_provider must be 'claude', 'ollama', or 'openai'")
 	ErrReasoningEffort        = errors.New("this model does not support that thinking depth")
+	// ErrModelList means the saved provider has no model list to ask.
+	ErrModelList = errors.New("no model list for this provider")
 )
 
 // UserSettingsView is the redacted shape returned over the API. The API

@@ -766,6 +766,8 @@ type PatternOption struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
 	Budget    string `json:"budget"`
+	// ParentID lets the picker nest subcategories under their parent.
+	ParentID *int64 `json:"parent_id,omitempty"`
 }
 
 func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget *int) (ApplyResult, error) {
@@ -907,7 +909,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		res.Inbox = inbox
 		for _, o := range b.picks {
-			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID)})
+			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID), ParentID: b.cats[o.ID].ParentID})
 		}
 		return res, err
 	}

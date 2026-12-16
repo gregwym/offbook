@@ -6,9 +6,11 @@ import type { AnalysisEstimate, ApplyResult } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryEditor, Impact } from './OrganizationPreview'
+import { CategoryPicker } from './CategoryPicker'
+import { NewCategoryDialog } from './NewCategoryDialog'
 import {
-  applySelection, assign, destination, draftProblem, field, groupBy, number,
-  proposalsFor, total, transactions, type Assignment, type CategoryDraft, type Proposal,
+  applySelection, assign, clean, destination, draftProblem, groupBy, number,
+  ownProposal, proposalsFor, total, transactions, type Assignment, type CategoryDraft, type Proposal,
 } from '../lib/organization'
 
 // Opening the organizer sends merchants without a saved analysis to the
@@ -101,6 +103,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const [step, setStep] = useState(0)
   const [drafts, setDrafts] = useState<Record<string, CategoryDraft>>({})
   const [choices, setChoices] = useState<Record<string, string>>({})
+  // Categories added from a row's picker, and the row adding one now.
+  const [own, setOwn] = useState<Proposal[]>([])
+  const [adding, setAdding] = useState<{ key: string, name: string }>()
   // The re-analysis offered for confirmation, then the pass in progress.
   const [offer, setOffer] = useState<ApplyResult>()
   const [since, setSince] = useState<string>()
@@ -108,9 +113,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const groups = result?.groups ?? []
   const options = result?.options ?? []
   const proposals = proposalsFor(groups, options, drafts)
-  const problem = draftProblem(proposals, options)
-  const rows = groups.map(g => assign(g, proposals, options))
-  const assigned = groups.map((g, i) => choices[g.key] ? assign(g, proposals, options, choices[g.key]) : rows[i])
+  const staged = [...proposals, ...own]
+  const problem = draftProblem(staged, options)
+  const rows = groups.map(g => assign(g, staged, options))
+  const assigned = groups.map((g, i) => choices[g.key] ? assign(g, staged, options, choices[g.key]) : rows[i])
   const byKey = new Map(assigned.map(g => [g.key, g]))
   const picked = (g: Assignment) => picks[g.key] ?? byKey.get(g.key)!.ready
   const selected = assigned.filter(g => !g.blocked && picked(g))
@@ -189,6 +195,29 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setDrafts({})
     setChoices({})
     setPicks({})
+    setOwn([])
+  }
+
+  function choose(key: string, value: string) {
+    setChoices(c => ({ ...c, [key]: value }))
+    setPicks(p => ({ ...p, [key]: true }))
+  }
+
+  // Validates like a proposed category: an existing name is refused and the
+  // name of one already waiting to be created selects that one.
+  function stageCategory(key: string, name: string, parent?: number) {
+    const same = staged.find(p => p.draft.mode === 'create' && clean(p.draft.name).toLowerCase() === clean(name).toLowerCase())
+    if (same && same.draft.parent === parent) {
+      choose(key, same.key)
+    } else {
+      const added = ownProposal(name, parent)
+      const problem = draftProblem([...staged, added], options)
+      if (problem) return problem
+      setOwn([...own, added])
+      choose(key, added.key)
+    }
+    setAdding(undefined)
+    return null
   }
 
   async function run(action: 'preview' | 'apply' | 'undo' | 'offer' | 'reanalyze') {
@@ -253,18 +282,17 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {label}
       </label>
       {g.review && !original.ready && (g.can_keep || !g.no_suggestion) && <p className="text-xs text-amber-800">{g.reason}</p>}
-      {g.review && <select aria-label={'Category for ' + g.merchant} disabled={busy}
-        className={field} value={choices[g.key] ?? ''}
-        onChange={e => {
-          setChoices({ ...choices, [g.key]: e.target.value })
-          setPicks({ ...picks, [g.key]: true })
-        }}>
-        <option value="">{original.reviewOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : '') + original.to}</option>
-        {proposals.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key)).map(p =>
-          <option key={p.key} value={p.key}>Create {destination(p.draft, options)}</option>)}
-        {g.can_keep && !original.reviewOnly && <option value={g.from_id}>{keepLabel}</option>}
-        {options.filter(o => !g.can_keep || o.id !== g.from_id).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-      </select>}
+      {g.review && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
+        placeholder="Choose a category…"
+        extras={[
+          { value: '', label: original.reviewOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : '') + original.to },
+          ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
+            .map(p => ({ value: p.key, label: 'Create ' + destination(p.draft, options) })),
+          ...g.can_keep && !original.reviewOnly ? [{ value: String(g.from_id), label: keepLabel }] : [],
+        ]}
+        categories={options.filter(o => !g.can_keep || o.id !== g.from_id)}
+        onChange={value => choose(g.key, value)}
+        onNew={name => setAdding({ key: g.key, name })} />}
       {!g.blocked && <p>{g.to === g.from ? g.from + ' unchanged' : g.from + ' → ' + g.to}</p>}
       <details className="text-xs">
         <summary className="cursor-pointer py-2 text-indigo-700">Details</summary>
@@ -364,5 +392,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </div>
       </footer>}
     </ModalShell>}
+    {adding && <NewCategoryDialog initialName={adding.name} onCancel={() => setAdding(undefined)}
+      stage={{ parents: options.filter(o => o.can_parent), submit: (name, parent) => stageCategory(adding.key, name, parent) }} />}
   </>
 }

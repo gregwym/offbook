@@ -64,7 +64,7 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
 }
 
 export type PatternCategory = { name: string, parent_id?: number }
-export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean }
+export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean, parent_id?: number }
 export type PatternGroup = {
   can_keep?: boolean
   purpose?: string

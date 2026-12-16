@@ -1,8 +1,10 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
@@ -12,7 +14,20 @@ import (
 
 // UserSettingsHandler exposes the per-user AI settings surface.
 type UserSettingsHandler struct {
-	svc *service.UserSettingsService
+	svc    *service.UserSettingsService
+	models ModelLister
+}
+
+// ModelLister asks the saved provider which models the saved token can use
+// (#954). The token stays on the server.
+type ModelLister interface {
+	Models(ctx context.Context, userID int64) ([]string, error)
+}
+
+// WithModels enables GET /me/settings/models.
+func (h *UserSettingsHandler) WithModels(m ModelLister) *UserSettingsHandler {
+	h.models = m
+	return h
 }
 
 func NewUserSettingsHandler(s *service.UserSettingsService) *UserSettingsHandler {
@@ -22,6 +37,25 @@ func NewUserSettingsHandler(s *service.UserSettingsService) *UserSettingsHandler
 func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
 	g.GET("/me/settings", h.Get)
 	g.PATCH("/me/settings", h.Update)
+	g.GET("/me/settings/models", h.Models)
+}
+
+// Models lists the provider's models for the picker. Any failure (no
+// token, a proxy without the list endpoint, a timeout) is one code; the
+// page then keeps the free-text field.
+func (h *UserSettingsHandler) Models(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	var ids []string
+	err := service.ErrModelList
+	if h.models != nil {
+		ids, err = h.models.Models(ctx, auth.MustUserID(ctx))
+	}
+	if err != nil {
+		c.JSON(http.StatusBadGateway, gin.H{"error": "could not load the model list from the provider", "code": "MODELS_UNAVAILABLE"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{"models": ids}})
 }
 
 func (h *UserSettingsHandler) Get(c *gin.Context) {
