@@ -101,12 +101,14 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 				// evidence of missing consent: it runs /transactions/sync for
 				// linked bank accounts unless Plaid reported known grants
 				// without transactions. Before the first sync, during one, or
-				// after a failed one, consent is unknown.
+				// after a failed one, consent is unknown. A login failure is
+				// such a failure: it gets the ordinary reconnect, not a
+				// product prompt.
 				if it.Cursor != nil {
 					return true
 				}
 				switch it.LastSyncStatus {
-				case "ok", "ok_with_errors", "reauth_required":
+				case "ok", "ok_with_errors":
 					return false
 				}
 				return true

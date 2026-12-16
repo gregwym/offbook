@@ -33,6 +33,7 @@ type consentFakeClient struct {
 	products    plaidsvc.ItemProducts
 	productsErr error
 	syncPages   []plaidsvc.SyncTransactionsPage
+	syncErr     error
 	syncCalls   int
 	requests    int
 	additional  []plaidsvc.LinkProduct
@@ -92,6 +93,9 @@ func (f *consentFakeClient) SyncTransactions(context.Context, string, string, in
 	f.requests++
 	call := f.syncCalls
 	f.syncCalls++
+	if f.syncErr != nil {
+		return plaidsvc.SyncTransactionsPage{}, f.syncErr
+	}
 	if call < len(f.syncPages) {
 		return f.syncPages[call], nil
 	}
@@ -438,6 +442,109 @@ func TestListItemsWithSyncErrors_UnknownConsent(t *testing.T) {
 			assertNoReauthorizePrompt(t, summaries)
 		})
 	}
+}
+
+// syntheticBrokerage is the investment account an investment-only Item reports.
+func syntheticBrokerage(plaidItemID string) plaidsvc.DiscoveredAccount {
+	return plaidsvc.DiscoveredAccount{
+		PlaidAccountID: plaidItemID + "-brokerage-" + time.Now().Format("150405.000000000"),
+		Name:           "Synthetic Brokerage",
+		Type:           "investment",
+		Subtype:        "brokerage",
+		Currency:       "USD",
+	}
+}
+
+// TestListItemsWithSyncErrors_LoginRequiredFirstSync: transactions are
+// already granted, but the first /transactions/sync fails with
+// ITEM_LOGIN_REQUIRED, so no cursor is stored. The row offers the ordinary
+// reconnect, not a transactions consent prompt, and Link adds no product.
+func TestListItemsWithSyncErrors_LoginRequiredFirstSync(t *testing.T) {
+	g := openPlaidTestDB(t)
+	const plaidItemID = "item-consent-login-required"
+	userID, _ := seedConsentItem(t, g, plaidItemID)
+	client := &consentFakeClient{
+		accounts: syntheticChecking(plaidItemID),
+		products: plaidsvc.ItemProducts{
+			Products:  []plaidsvc.LinkProduct{plaidsvc.LinkTransactions},
+			Consented: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions},
+		},
+		syncErr: plaid.MakeGenericOpenAPIError(nil, "synthetic login failure", plaid.PlaidError{
+			ErrorType:    plaid.PLAIDERRORTYPE_ITEM_ERROR,
+			ErrorCode:    "ITEM_LOGIN_REQUIRED",
+			ErrorMessage: "synthetic login details changed",
+		}),
+	}
+	svc := newConsentService(t, g, client)
+	ctx := context.Background()
+
+	if err := svc.SyncItem(ctx, userID, plaidItemID); err == nil {
+		t.Fatal("first sync with ITEM_LOGIN_REQUIRED reported success")
+	}
+	if got := client.transactionsSyncCalls(); got == 0 {
+		t.Fatal("granted transactions skipped /transactions/sync")
+	}
+	summaries, err := svc.ListItemsWithSyncErrors(ctx, userID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].LastSyncStatus != "reauth_required" {
+		t.Fatalf("summary = %+v, want status reauth_required", summaries)
+	}
+	assertNoReauthorizePrompt(t, summaries)
+
+	if _, err := svc.CreateUpdateLinkToken(ctx, userID, plaidItemID); err != nil {
+		t.Fatalf("ordinary reconnect link token: %v", err)
+	}
+	if got := client.requestedAdditional(); len(got) != 0 {
+		t.Fatalf("additional_consented_products = %v, want none for a login reconnect", got)
+	}
+}
+
+// TestListItemsWithSyncErrors_TransactionsNotOffered: an investment-only Item
+// also reports a cash account, but Plaid does not offer transactions on it.
+// Link has nothing to add, so the row must not ask for transactions consent.
+func TestListItemsWithSyncErrors_TransactionsNotOffered(t *testing.T) {
+	g := openPlaidTestDB(t)
+	const plaidItemID = "item-consent-not-offered"
+	userID, _ := seedConsentItem(t, g, plaidItemID)
+	brokerage := syntheticBrokerage(plaidItemID)
+	client := &consentFakeClient{
+		accounts: append(syntheticChecking(plaidItemID), brokerage),
+		products: plaidsvc.ItemProducts{
+			Products:  []plaidsvc.LinkProduct{plaidsvc.LinkInvestments},
+			Available: []plaidsvc.LinkProduct{},
+			Consented: []plaidsvc.LinkProduct{plaidsvc.LinkInvestments},
+		},
+		holdings: plaidsvc.HoldingsResult{
+			Holdings:   []plaidsvc.PlaidHolding{{PlaidAccountID: brokerage.PlaidAccountID, PlaidSecurityID: "cash", Quantity: decimal.NewFromInt(10)}},
+			Securities: []plaidsvc.PlaidSecurity{{PlaidSecurityID: "cash", TickerSymbol: "USD", Type: "cash", IsoCurrencyCode: "USD"}},
+		},
+	}
+	svc := newConsentService(t, g, client)
+	ctx := context.Background()
+
+	if err := svc.SyncItem(ctx, userID, plaidItemID); err != nil {
+		t.Fatalf("holdings sync: %v", err)
+	}
+	if _, err := svc.CreateUpdateLinkToken(ctx, userID, plaidItemID); err != nil {
+		t.Fatalf("update link token: %v", err)
+	}
+	if got := client.requestedAdditional(); len(got) != 0 {
+		t.Fatalf("additional_consented_products = %v, want none when Plaid does not offer transactions", got)
+	}
+	// The Settings list cannot tell "not offered" from "offered but not
+	// granted" from stored state yet; that needs the stored product grants
+	// awaiting approval in #904.
+	t.Skip("#904: list prompt for products Plaid does not offer awaits the stored product grants")
+	summaries, err := svc.ListItemsWithSyncErrors(ctx, userID)
+	if err != nil {
+		t.Fatalf("list: %v", err)
+	}
+	if len(summaries) != 1 || summaries[0].LastSyncStatus != "ok" {
+		t.Fatalf("summary = %+v, want status ok", summaries)
+	}
+	assertNoReauthorizePrompt(t, summaries)
 }
 
 // TestListItemsWithSyncErrors_CursorRules is case C: the stored cursor and

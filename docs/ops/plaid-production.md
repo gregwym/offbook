@@ -60,10 +60,12 @@ route). Implemented in #502:
   Settings offers a consent prompt from what the last sync stored, without
   calling Plaid. A stored transactions cursor means Plaid already accepted
   transactions for the Item. With no cursor, the prompt appears only after a
-  completed sync (`ok`, `ok_with_errors`, or `reauth_required`): that sync
-  runs `/transactions/sync` for linked bank accounts unless Plaid reported
-  known grants without transactions. Before the first sync, during one, or
-  after a failed one, consent is unknown and no consent sentence is shown.
+  completed sync (`ok` or `ok_with_errors`): that sync runs
+  `/transactions/sync` for linked bank accounts unless Plaid reported known
+  grants without transactions. Before the first sync, during one, or after a
+  failed one, consent is unknown and no consent sentence is shown. A login
+  failure (`reauth_required`) without a cursor offers only the ordinary
+  reconnect.
   The investments flag is refreshed from Plaid's grants on each sync. An
   authorized connection whose first transaction batch is still loading (an
   empty stored cursor) says it is waiting for the bank's first transactions
