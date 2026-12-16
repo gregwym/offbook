@@ -413,20 +413,27 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 	}
 
 	call := c.api.PlaidApi.LinkTokenCreate(ctx)
-	var countryNotice, notice string
+	countries := req.CountryCodes
+	var notice string
 	for {
+		req.SetCountryCodes(countries)
 		resp, _, err := call.LinkTokenCreateRequest(*req).Execute()
 		if err == nil {
-			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: strings.TrimSpace(countryNotice + " " + notice)}, nil
+			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: notice}, nil
 		}
 		details, _ := plaid.ToPlaidError(err)
 		// Production only offers countries enabled for the Plaid account, and every
-		// requested product must be enabled in each listed country. When Canada is
-		// rejected, keep US connections working with their full product set.
-		if slices.Contains(req.CountryCodes, plaid.COUNTRYCODE_CA) && isInvalidInputError(details) {
+		// requested product must be enabled in each listed country. Ask for the US
+		// alone with the same products: if that works, only Canada was missing
+		// something; if not, the problem is shared and the product steps below apply
+		// to both countries.
+		if len(countries) > 1 && isInvalidInputError(details) {
 			req.SetCountryCodes([]plaid.CountryCode{plaid.COUNTRYCODE_US})
-			countryNotice = "Canadian banks aren’t available on this Plaid account yet."
-			continue
+			resp, _, err = call.LinkTokenCreateRequest(*req).Execute()
+			if err == nil {
+				return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: strings.TrimSpace(canadaUnavailableNotice + " " + notice)}, nil
+			}
+			details, _ = plaid.ToPlaidError(err)
 		}
 		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.Products, plaid.PRODUCTS_TRANSACTIONS) {
 			return LinkToken{}, safeLinkTokenError(details)
@@ -461,6 +468,7 @@ func isInvalidInputError(details plaid.PlaidError) bool {
 }
 
 const (
+	canadaUnavailableNotice        = "Canadian banks aren’t available on this Plaid account yet."
 	invalidProductCode             = "INVALID_PRODUCT"
 	plaidMaxTransactionHistoryDays = 730
 )

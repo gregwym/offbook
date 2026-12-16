@@ -54,7 +54,7 @@ describe('AccountsAddPage smoke', () => {
     server.use(
       http.post(API + '/plaid/link/token', async ({ request }) => {
         requests.push(await request.json())
-        return HttpResponse.json({ data: { link_token: 'link-' + requests.length, expiration: '2099-12-01T00:00:00Z' } })
+        return HttpResponse.json({ data: { link_token: 'link-' + requests.length, expiration: '2099-12-01T00:00:00Z', notice: 'Canadian banks aren’t available on this Plaid account yet.' } })
       }),
       http.post(API + '/accounts', writes),
       http.post(API + '/plaid/link/exchange', writes),
@@ -64,6 +64,8 @@ describe('AccountsAddPage smoke', () => {
     connect()
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(await screen.findByLabelText('Account name')).toBeVisible()
+    // Link opens at once, so the scope notice must survive closing it.
+    expect(screen.getByRole('status')).toHaveTextContent('Canadian banks aren’t available on this Plaid account yet.')
     expect(requests).toEqual([{ product: 'transactions' }])
     expect(link.opened).toEqual(['link-1'])
     expect(loadPendingLink()).toBeNull()

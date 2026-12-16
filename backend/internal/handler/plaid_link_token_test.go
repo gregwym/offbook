@@ -44,18 +44,20 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			product:   "investments",
 			responses: []string{success},
 		},
-		// The first attempt asks for US and Canada. A rejected attempt retries US
-		// alone with every product before dropping any optional consent.
+		// Each product step asks for US and Canada first. When that is rejected,
+		// the same request for the US alone tells a Canada-only gap (the US
+		// request succeeds) from a shared product gap (the next step keeps both).
 		{name: "default with both consents and optional name", product: "transactions", responses: []string{success}},
-		{name: "US only with both consents", product: "transactions", responses: []string{invalid, success}},
-		{name: "without optional identity", product: "transactions", responses: []string{invalid, invalid, success}},
-		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
-		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
-		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, success}},
+		{name: "Canada rejected, US keeps both consents", product: "transactions", responses: []string{invalid, success}},
+		{name: "without optional identity in both countries", product: "transactions", responses: []string{invalid, invalid, success}},
+		{name: "US without identity, Canada rejected", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
+		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
+		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, success}},
+		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, success}},
 		{
 			name:      "bank still rejected with Transactions only",
 			product:   "transactions",
-			responses: []string{invalid, invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
+			responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
 			wantError: "Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.\nPlaid error: INVALID_PRODUCT\nPlaid request ID: FinalRequest",
 		},
 		{
@@ -146,8 +148,12 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.wantError == "" {
-				if (len(requests) > 1) != strings.HasPrefix(got.Data.Notice, "Canadian banks aren’t available on this Plaid account yet.") {
+				if (len(requests) > 1) != (got.Data.Notice != "") {
 					t.Errorf("unexpected scope notice: %q", got.Data.Notice)
+				}
+				usOnly := len(requests)%2 == 0
+				if usOnly != strings.HasPrefix(got.Data.Notice, "Canadian banks aren’t available on this Plaid account yet.") {
+					t.Errorf("Canada notice = %q, want it only when the US-only request succeeded", got.Data.Notice)
 				}
 				if res.Code != http.StatusOK || got.Data.LinkToken != token {
 					t.Errorf("status = %d, response = %s, want 200 with Link token", res.Code, res.Body)
@@ -159,11 +165,11 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Errorf("got %d Plaid requests, want %d", len(requests), len(tc.responses))
 			}
 			for i, body := range requests {
-				countries := []any{"US"}
-				if i == 0 {
-					countries = []any{"US", "CA"}
+				countries := []any{"US", "CA"}
+				if i%2 == 1 {
+					countries = []any{"US"}
 				}
-				step := max(i-1, 0) // product fallback step once Canada is dropped
+				step := i / 2 // product fallback step; each step tries US+CA, then US alone
 				want := map[string]any{
 					"client_name":   "Offbook",
 					"language":      "en",
