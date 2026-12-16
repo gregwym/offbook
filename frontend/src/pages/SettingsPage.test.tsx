@@ -388,3 +388,41 @@ describe('SettingsPage categories', () => {
     })
   })
 })
+
+// #954: thinking depth sits next to the model and only offers depths the
+// saved model accepts.
+describe('SettingsPage thinking depth', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const ai = { user_id: 1, preferred_provider: 'openai', api_endpoint: null, api_token_set: true, auto_price_refresh: false, auto_categorize: true }
+
+  it('saves the chosen depth for a model that supports it', async () => {
+    const patches: unknown[] = []
+    server.use(
+      http.get(`${API}/me/settings`, () => HttpResponse.json({ data: { ...ai, preferred_model: 'gpt-6-luna', reasoning_effort: 'none', reasoning_efforts: ['none', 'low', 'medium', 'high'] } })),
+      http.patch(`${API}/me/settings`, async ({ request }) => {
+        patches.push(await request.json())
+        return HttpResponse.json({ data: { ...ai, preferred_model: 'gpt-6-luna', reasoning_effort: 'high', reasoning_efforts: ['none', 'low', 'medium', 'high'] } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    const depth = await screen.findByLabelText('Thinking depth')
+    expect(depth).toHaveDisplayValue('None')
+    expect(depth).toBeEnabled()
+    expect(screen.getByText(/Deeper thinking can pick categories more carefully/)).toBeVisible()
+    fireEvent.change(depth, { target: { value: 'high' } })
+    await waitFor(() => expect(depth).toHaveDisplayValue('High'))
+    expect(patches).toEqual([{ reasoning_effort: 'high' }])
+  })
+
+  it('explains why the depth is fixed for an unknown model', async () => {
+    server.use(http.get(`${API}/me/settings`, () => HttpResponse.json({ data: { ...ai, preferred_model: 'custom-model', reasoning_effort: 'none', reasoning_efforts: [] } })))
+    renderPage(<SettingsPage />)
+    const depth = await screen.findByLabelText('Thinking depth')
+    expect(depth).toBeDisabled()
+    expect(depth).toHaveDisplayValue('Model default')
+    expect(screen.getByText("This model uses its own default; thinking depth can't be set for it.")).toBeVisible()
+  })
+})

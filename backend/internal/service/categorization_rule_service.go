@@ -399,6 +399,9 @@ type ApplyResult struct {
 	// RunID identifies the committed run so it can be undone (#565). Nil on
 	// a dry run and when nothing changed.
 	RunID *int64 `json:"run_id,omitempty"`
+	// ReanalyzeSince and Estimate describe a re-analysis (#954).
+	ReanalyzeSince *time.Time        `json:"reanalyze_since,omitempty"`
+	Estimate       *AnalysisEstimate `json:"estimate,omitempty"`
 }
 
 // count adds the actions d takes on t to the per-action counters. Call it

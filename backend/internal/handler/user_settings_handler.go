@@ -44,6 +44,7 @@ type updateUserSettingsRequest struct {
 	AutoPriceRefresh      *bool   `json:"auto_price_refresh"`
 	ConfirmCategorization bool    `json:"confirm_categorization"`
 	AutoCategorize        *bool   `json:"auto_categorize"`
+	ReasoningEffort       *string `json:"reasoning_effort"`
 }
 
 func (h *UserSettingsHandler) Update(c *gin.Context) {
@@ -63,10 +64,11 @@ func (h *UserSettingsHandler) Update(c *gin.Context) {
 		AutoPriceRefresh:      req.AutoPriceRefresh,
 		AutoCategorize:        req.AutoCategorize,
 		ConfirmCategorization: req.ConfirmCategorization,
+		ReasoningEffort:       req.ReasoningEffort,
 	})
 	if err != nil {
 		switch {
-		case errors.Is(err, service.ErrCategorizationSettings):
+		case errors.Is(err, service.ErrCategorizationSettings), errors.Is(err, service.ErrReasoningEffort):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		case errors.Is(err, service.ErrInvalidProvider):
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_PROVIDER"})

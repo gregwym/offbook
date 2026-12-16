@@ -2,7 +2,7 @@ import { isAxiosError } from 'axios'
 import { useState, type ReactNode } from 'react'
 import { applyRules, undoApplyRun } from '../api/categorizationRules'
 import { describeRuleChanges, formatUndoResult } from '../lib/ruleChanges'
-import type { ApplyResult } from '../types/categorizationRule'
+import type { AnalysisEstimate, ApplyResult } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryEditor, Impact } from './OrganizationPreview'
@@ -43,6 +43,34 @@ const changes = (r: ApplyResult) => describeRuleChanges({
 const stillToReview = (n: number) =>
   n ? transactions(n) + (n === 1 ? ' still needs' : ' still need') + ' review' : 'Nothing left to review'
 
+const tokens = (n: number) => n < 1000 ? number(n) : number(Math.round(n / 1000)) + 'k'
+const dollars = (usd?: number) => usd === undefined ? 'price unknown for this model' : usd < 0.01 ? 'under $0.01' : 'about $' + usd.toFixed(2)
+const depths: Record<string, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' }
+
+// Re-analysis asks again about every merchant (#954). The owner sees the
+// size and a labeled cost estimate before anything is sent.
+function ReanalyzePanel({ model, estimate, busy, onStart, onCancel }: {
+  model: string
+  estimate: AnalysisEstimate
+  busy: boolean
+  onStart: () => void
+  onCancel: () => void
+}) {
+  return <section aria-label="Re-analyze all merchants" className="space-y-3">
+    <h3 className="text-xl font-semibold text-gray-900">Re-analyze all merchants</h3>
+    <p>Asks {model} again about every merchant, including ones you categorized yourself, using your current categories. Your own categories only change if you pick a suggestion.</p>
+    {estimate.patterns ? <p className="rounded-xl bg-gray-50 p-4">
+      Estimate: {number(estimate.patterns)} merchants · {number(estimate.calls)} AI {estimate.calls === 1 ? 'call' : 'calls'} · about {tokens(estimate.input_tokens + estimate.output_tokens)} tokens · {dollars(estimate.usd)} (estimate)
+      <span className="block text-xs text-gray-600">Thinking depth: {depths[estimate.effort] ?? estimate.effort}. Change it in Settings.</span>
+    </p> : <p>No merchants to analyze.</p>}
+    <div className="flex items-center justify-end gap-2">
+      <button type="button" disabled={busy} className="min-h-11 px-2 text-indigo-700" onClick={onCancel}>Cancel</button>
+      <button type="button" disabled={busy || !estimate.patterns} onClick={onStart}
+        className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">Start</button>
+    </div>
+  </section>
+}
+
 function GroupList({ title, groups, bulk, children }: {
   title: ReactNode
   groups: Assignment[]
@@ -73,6 +101,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const [step, setStep] = useState(0)
   const [drafts, setDrafts] = useState<Record<string, CategoryDraft>>({})
   const [choices, setChoices] = useState<Record<string, string>>({})
+  // The re-analysis offered for confirmation, then the pass in progress.
+  const [offer, setOffer] = useState<ApplyResult>()
+  const [since, setSince] = useState<string>()
+  const scan = since ? { reanalyze: true, since } : {}
   const groups = result?.groups ?? []
   const options = result?.options ?? []
   const proposals = proposalsFor(groups, options, drafts)
@@ -103,14 +135,14 @@ export function OrganizeTransactions({ onChange, accountName }: {
 
   // Runs every analysis the preview still needs, one batch at a time, and
   // refreshes the list after each saved batch.
-  async function analyze(preview: ApplyResult) {
+  async function analyze(preview: ApplyResult, pass: { reanalyze?: boolean, since?: string } = scan) {
     let key = preview.analysis_key
     let remaining = preview.pending_patterns ?? 0
     const all = remaining
     try {
       while (remaining > 0) {
         setProgress([all - remaining, all])
-        const next = await applyRules('organize', true, { analyze: true, analysis_key: key })
+        const next = await applyRules('organize', true, { ...pass, analyze: true, analysis_key: key })
         const pending = next.pending_patterns ?? 0
         if (!next.dry_run || pending >= remaining || (!next.calls && pending)) {
           setResult(undefined)
@@ -147,9 +179,19 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setMessage('')
     setError('')
     setResult(undefined)
+    setOffer(undefined)
+    setSince(undefined)
   }
 
-  async function run(action: 'preview' | 'apply' | 'undo') {
+  function reset(next: ApplyResult) {
+    showResult(next)
+    setStep(0)
+    setDrafts({})
+    setChoices({})
+    setPicks({})
+  }
+
+  async function run(action: 'preview' | 'apply' | 'undo' | 'offer' | 'reanalyze') {
     setBusy(true)
     setError('')
     setMessage('')
@@ -162,21 +204,35 @@ export function OrganizeTransactions({ onChange, accountName }: {
         onChange()
         return
       }
+      if (action === 'offer') {
+        setOffer(await applyRules('organize', true, { reanalyze: true }))
+        return
+      }
+      if (action === 'reanalyze') {
+        if (!offer?.reanalyze_since) return
+        const pass = { reanalyze: true, since: offer.reanalyze_since }
+        setSince(pass.since)
+        setOffer(undefined)
+        reset(offer)
+        if (offer.model && offer.pending_patterns) await analyze(offer, pass)
+        return
+      }
       if (action === 'preview') {
-        const next = await applyRules('organize', true)
-        showResult(next)
-        setStep(0)
-        setDrafts({})
-        setChoices({})
-        setPicks({})
+        const next = await applyRules('organize', true, since ? scan : undefined)
+        reset(next)
         if (next.model && next.pending_patterns) await analyze(next)
         return
       }
-      const next = await applyRules('organize', false, groups.length ? applySelection(selected) : undefined)
+      const next = await applyRules('organize', false, groups.length ? { ...applySelection(selected), ...scan } : since ? scan : undefined)
       setResult(next)
       setMessage((changes(next) || 'Nothing changed') + '.' + (left === undefined ? '' : ' ' + stillToReview(left) + '.'))
       onChange()
-    } catch {
+    } catch (err) {
+      if (action === 'offer') {
+        const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code ?? '' : ''
+        setError(analysisErrors.get(code) ?? 'Could not prepare the re-analysis.')
+        return
+      }
       setError(action === 'undo' ? 'Could not undo. Check the latest run in Rules.' : 'Could not finish organizing.')
       setResult(undefined)
       if (action !== 'preview') onChange()
@@ -227,8 +283,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const applyLabel = groups.length ? 'Apply to ' + transactions(count) : 'Apply'
   const nextLabel = current === 2 && !count ? 'Nothing selected' : current === 3 ? applyLabel : 'Continue'
   const shown = steps.map((title, n) => [title, n + 1] as const).filter(([, n]) => n >= first)
-  const preview = result?.dry_run && !progress ? result : undefined
+  const preview = result?.dry_run && !progress && !offer ? result : undefined
   const work = !!preview && (groups.length > 0 || preview.updated > 0)
+  // Offered on the first screen, once per pass, when a model is set up.
+  const canReanalyze = !!preview?.model && !since && (!work || current === first)
 
   return <>
     <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
@@ -262,6 +320,12 @@ export function OrganizeTransactions({ onChange, accountName }: {
           {message && <p role="status">{message}</p>}
           {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         </>}
+        {offer?.estimate && !progress && <ReanalyzePanel model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
+          onStart={() => void run('reanalyze')} onCancel={() => setOffer(undefined)} />}
+        {canReanalyze && <p className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2">
+          <span className="text-gray-600">Changed models or categories?</span>
+          <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void run('offer')}>Re-analyze all merchants</button>
+        </p>}
         {preview && !work && <p role="status">Nothing to organize.</p>}
         {work && <h3 className="text-xl font-semibold text-gray-900">{titles[current - 1]}</h3>}
         {work && current === 1 && proposals.map(p =>

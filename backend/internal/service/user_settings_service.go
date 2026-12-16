@@ -10,11 +10,13 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 var (
 	ErrCategorizationSettings = errors.New("choose Claude or OpenAI, save its API token and confirm a model for categorization")
 	ErrInvalidProvider        = errors.New("preferred_provider must be 'claude', 'ollama', or 'openai'")
+	ErrReasoningEffort        = errors.New("this model does not support that thinking depth")
 )
 
 // UserSettingsView is the redacted shape returned over the API. The API
@@ -34,6 +36,11 @@ type UserSettingsView struct {
 	// AutoCategorize is the persistent opt-in for the daily AI transaction
 	// categorization batch pass (#366, ADR-0022 §8). Default false.
 	AutoCategorize bool `json:"auto_categorize"`
+	// ReasoningEffort is the saved thinking depth; ReasoningEfforts lists
+	// the depths the saved provider and model accept (empty: the model
+	// keeps its own default and the setting is not sent) (#954).
+	ReasoningEffort  string   `json:"reasoning_effort"`
+	ReasoningEfforts []string `json:"reasoning_efforts"`
 }
 
 // UpdateUserSettingsInput is a sparse patch — only set fields apply. The
@@ -51,6 +58,7 @@ type UpdateUserSettingsInput struct {
 	AutoPriceRefresh      *bool
 	ConfirmCategorization bool
 	AutoCategorize        *bool
+	ReasoningEffort       *string
 }
 
 // UserSettingsService owns user_settings CRUD + Claude-key encryption.
@@ -83,7 +91,7 @@ func (s *UserSettingsService) Get(ctx context.Context, userID int64) (*UserSetti
 func (s *UserSettingsService) Peek(ctx context.Context, userID int64) (*UserSettingsView, error) {
 	row, err := s.repo.Get(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {
-		row, err = &model.UserSettings{UserID: userID, PreferredProvider: "claude"}, nil
+		row, err = &model.UserSettings{UserID: userID, PreferredProvider: "claude", ReasoningEffort: categorization.EffortNone}, nil
 	}
 	if err != nil {
 		return nil, err
@@ -159,6 +167,20 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 		row.AutoPriceRefresh = *in.AutoPriceRefresh
 	}
 
+	// A depth the provider and model do not accept falls back to the
+	// request every model got before the setting existed. Changing only
+	// the depth keeps the categorization confirmation.
+	if !categorization.SupportsEffort(row.PreferredProvider, value(row.PreferredModel), row.ReasoningEffort) {
+		row.ReasoningEffort = categorization.EffortNone
+	}
+	if in.ReasoningEffort != nil {
+		e := strings.TrimSpace(*in.ReasoningEffort)
+		if !categorization.SupportsEffort(row.PreferredProvider, value(row.PreferredModel), e) {
+			return nil, ErrReasoningEffort
+		}
+		row.ReasoningEffort = e
+	}
+
 	if in.AutoCategorize != nil {
 		if !*in.AutoCategorize {
 			row.CategorizeSince = nil
@@ -192,6 +214,9 @@ type ResolvedProvider struct {
 	Model    string // "" → provider default
 	Endpoint string // "" → provider default
 	Token    string // "" → env fallback (claude) or omitted bearer (openai)
+	// Effort is the thinking depth to send, or "" when the model is not
+	// known to accept one (#954).
+	Effort string
 }
 
 func (s *UserSettingsService) Resolve(ctx context.Context, userID int64) (*ResolvedProvider, error) {
@@ -211,6 +236,9 @@ func (s *UserSettingsService) Resolve(ctx context.Context, userID int64) (*Resol
 	if row.APIEndpoint != nil {
 		out.Endpoint = *row.APIEndpoint
 	}
+	if categorization.SupportsEffort(out.Provider, out.Model, row.ReasoningEffort) {
+		out.Effort = row.ReasoningEffort
+	}
 	if len(row.APITokenEnc) > 0 {
 		plain, err := s.box.Decrypt(row.APITokenEnc)
 		if err != nil {
@@ -229,7 +257,7 @@ func (s *UserSettingsService) fetchOrDefault(ctx context.Context, userID int64) 
 	if !errors.Is(err, repository.ErrNotFound) {
 		return nil, fmt.Errorf("user_settings: get: %w", err)
 	}
-	row = &model.UserSettings{UserID: userID, PreferredProvider: "claude"}
+	row = &model.UserSettings{UserID: userID, PreferredProvider: "claude", ReasoningEffort: categorization.EffortNone}
 	if err := s.repo.Upsert(ctx, row); err != nil {
 		return nil, fmt.Errorf("user_settings: create: %w", err)
 	}
@@ -245,5 +273,7 @@ func view(s *model.UserSettings) *UserSettingsView {
 		PreferredModel:    s.PreferredModel,
 		AutoPriceRefresh:  s.AutoPriceRefresh,
 		AutoCategorize:    s.AutoCategorize && s.CategorizeSince != nil,
+		ReasoningEffort:   s.ReasoningEffort,
+		ReasoningEfforts:  categorization.ReasoningEfforts(s.PreferredProvider, value(s.PreferredModel)),
 	}
 }

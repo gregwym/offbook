@@ -27,8 +27,12 @@ type UserSettings struct {
 	// enabled. Default false, same shape as AutoPriceRefresh.
 	CategorizeSince *time.Time `json:"-"`
 	AutoCategorize  bool       `gorm:"column:auto_categorize;not null;default:false" json:"auto_categorize"`
-	CreatedAt       time.Time  `json:"created_at"`
-	UpdatedAt       time.Time  `json:"updated_at"`
+	// ReasoningEffort is the thinking depth for AI categorization (#954):
+	// none | low | medium | high. A model outside the capability table in
+	// package categorization ignores it.
+	ReasoningEffort string    `gorm:"column:reasoning_effort;not null;default:none" json:"reasoning_effort"`
+	CreatedAt       time.Time `json:"created_at"`
+	UpdatedAt       time.Time `json:"updated_at"`
 }
 
 func (UserSettings) TableName() string { return "user_settings" }
