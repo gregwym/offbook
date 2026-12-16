@@ -285,7 +285,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
       {g.review && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
         placeholder="Choose a category…"
         extras={[
-          { value: '', label: original.reviewOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : '') + original.to },
+          { value: '', label: original.reviewOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : 'Suggested · ') + original.to },
           ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
             .map(p => ({ value: p.key, label: 'Create ' + destination(p.draft, options) })),
           ...g.can_keep && !original.reviewOnly ? [{ value: String(g.from_id), label: keepLabel }] : [],
