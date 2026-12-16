@@ -102,7 +102,7 @@ type patternRow struct {
 type pattern struct {
 	evidenceOnly bool
 	// The owner dismissed this snapshot earlier. It stays visible but never
-	// starts selected and is never sent for analysis.
+	// starts selected.
 	skipped bool
 	PatternGroup
 	rows                                       []patternRow
@@ -113,7 +113,9 @@ type pattern struct {
 	bankDetail                                 string
 	verdict                                    *categorization.Verdict
 	fixed, mixed, eligible, conflictingChoices bool
-	parentID                                   *int64
+	// Only a trusted bank mapping settled this group, and it could be analyzed.
+	bankOnly bool
+	parentID *int64
 }
 type patternBook struct {
 	groups  []*pattern
@@ -300,9 +302,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			corroborated := value(t.CategorizationMethod) == "ai" && t.ReviewedAt != nil && cat != 0 && (m == 0 || cat == m)
 			fixed := manual || ruled || transfer || choice.count > 0 || corroborated
 			// An investment cash type is the institution's own statement.
+			bankOnly := false
 			if !fixed && m != 0 && (trusted(src.Confidence) || src.Product == "investment") {
 				setCategory(&next, m, "plaid_default")
-				fixed = true
+				fixed, bankOnly = true, true
 			}
 			if key.name != "" && !transfer {
 				if purposes[key] == nil {
@@ -364,7 +367,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				if !daily && knownBank && !owned && !transfer && (cat == 0 || cat == m) && details[m] > 1 && b.canParent(m) {
 					g.bankDetail = bankPurpose(src)
 				}
-				g.eligible = !fixed && strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
+				analyzable := strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
+				g.eligible = !fixed && analyzable
+				g.bankOnly = bankOnly && analyzable
 				g.cacheKey = purpose
 				g.evidenceOnly = evidenceOnly
 				byKey[groupKey] = g
@@ -397,7 +402,17 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		}
 		g.skipKey = "skip:" + digest(g.cacheKey, state)
 		_, g.skipped = b.cache[g.skipKey]
-		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && !g.skipped {
+		// The owner dismissed this bank mapping before. In the organizer it
+		// becomes an open question again, so Analyze can weigh in.
+		if !daily && g.skipped && g.bankOnly {
+			g.fixed, g.eligible = false, true
+			for i := range g.rows {
+				r := &g.rows[i]
+				r.after.CategoryID, r.after.CategorizationMethod = r.before.CategoryID, r.before.CategorizationMethod
+				r.after.CategorizationRuleID, r.after.ReviewedAt = r.before.CategorizationRuleID, r.before.ReviewedAt
+			}
+		}
+		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && (!daily || !g.skipped) {
 			b.pending = append(b.pending, g)
 		}
 	}
