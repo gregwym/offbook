@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { usePlaidLink } from 'react-plaid-link'
+import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import { AlertTriangle, Bot, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
@@ -813,7 +813,7 @@ function LinkedInstitutionsSection() {
   const [reconnectToken, setReconnectToken] = useState<string | null>(null)
   // Keyed by item: a failed attempt clears reconnectItemID, so the message
   // must remember which row it belongs to or it never renders (#641).
-  const [reconnectError, setReconnectError] = useState<{ itemID: string; message: string } | null>(null)
+  const [reconnectError, setReconnectError] = useState<{ itemID: string; message: string; afterLink?: boolean } | null>(null)
 
   const refresh = useCallback(() => {
     return listItems()
@@ -896,11 +896,19 @@ function LinkedInstitutionsSection() {
       .finally(() => setSyncing(null))
   }, [reconnectItemID, refresh])
 
-  const onReconnectExit = useCallback(() => {
+  const onReconnectExit = useCallback((exitError: PlaidLinkError | null) => {
+    const itemID = reconnectItemID
     clearPendingLink()
     setReconnectItemID(null)
     setReconnectToken(null)
-  }, [])
+    if (exitError && itemID) {
+      setReconnectError({
+        itemID,
+        message: exitError.display_message || exitError.error_message || 'Plaid closed before reauthorization finished.',
+        afterLink: true,
+      })
+    }
+  }, [reconnectItemID])
 
   const { open: openReconnectLink, ready: reconnectLinkReady } = usePlaidLink({
     token: reconnectToken,
@@ -1076,7 +1084,8 @@ function LinkedInstitutionsSection() {
               </div>
               {reconnectError?.itemID === it.plaid_item_id && (
                 <div role="alert" className="mx-5 mb-3 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-800">
-                  Couldn’t start reauthorization: {reconnectError.message}
+                  {reconnectError.afterLink ? 'Reauthorization didn’t finish: ' : 'Couldn’t start reauthorization: '}
+                  {reconnectError.message}
                 </div>
               )}
             </div>
@@ -1249,14 +1258,17 @@ function SyncErrorsModal({ item, onClose }: { item: PlaidItem; onClose: () => vo
 
 function statusSummary(it: PlaidItem): ReactNode {
   const status = it.last_sync_status
+  const pending = it.transactions_pending ? ' · Waiting for the bank\'s first transactions' : ''
   switch (status) {
     case 'ok':
-      return it.last_synced_at ? <>Synced <TimeAgo when={it.last_synced_at} /></> : 'Synced'
+      return it.last_synced_at
+        ? <>Synced <TimeAgo when={it.last_synced_at} />{pending}</>
+        : `Synced${pending}`
     case 'ok_with_errors':
       if (it.holdings_notice) return <span className="text-amber-800">{it.holdings_notice}</span>
       return it.last_synced_at
-        ? <>Synced <TimeAgo when={it.last_synced_at} /> (with errors)</>
-        : 'Synced (with errors)'
+        ? <>Synced <TimeAgo when={it.last_synced_at} /> (with errors){pending}</>
+        : `Synced (with errors)${pending}`
     case 'syncing':
       return 'Syncing…'
     case 'error':

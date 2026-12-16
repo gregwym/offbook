@@ -57,6 +57,13 @@ route). Implemented in #502:
   storage cleared), expired token (locally, or Plaid's `INVALID_LINK_TOKEN`),
   and exchange or sync failures show a way back. Cancellation during
   reauthorization keeps the existing item and offers a return to Settings.
+  Settings shows a consent prompt only for a linked product that Plaid
+  reports as available on the Item and not already granted. If the live
+  permission check fails or is unknown for an active Item, it leaves the
+  prompt off instead of guessing. An authorized connection whose first
+  transaction batch is still loading (`NOT_READY` with no cursor) says it is
+  waiting for the bank's first transactions rather than asking for consent
+  again.
 
 Constraints this implies:
 

@@ -206,6 +206,14 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			res["item_id"], res["access_token"] = itemID, "fixture-access"
 		case "/item/get":
 			// The mixed Item already has both grants, including an existing bank cursor.
+			switch phase {
+			case "available only":
+				item["products"] = []string{"transactions"}
+				item["available_products"] = []string{"investments"}
+				item["consented_products"] = []string{"transactions"}
+			case "not consented":
+				item["consented_products"] = []string{"transactions"}
+			}
 		case "/link/token/create":
 			var req struct {
 				Products   []string `json:"products"`
@@ -1114,11 +1122,12 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		}
 	}
 	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
-	setPhase("full")
+	setPhase("available only")
 	const missingInvestmentScope = `"reauthorize_for":["investments"]`
 	if got := request(http.MethodGet, "/plaid/items", "", 200).Body.String(); !strings.Contains(got, missingInvestmentScope) {
 		t.Fatal("the mixed item with a bank cursor did not offer reauthorization for investments")
 	}
+	setPhase("full")
 	post("/plaid/link/token", fmt.Sprintf(`{"plaid_item_id":%q}`, itemID), 200)
 	post(path+"/sync", "", 204)
 	if len(requests()) == 0 {

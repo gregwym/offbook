@@ -161,6 +161,8 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 					out["item_id"], out["access_token"] = itemID, private+"_access"
 				case "/accounts/get":
 					out["accounts"], out["item"] = []any{card}, item
+				case "/item/get":
+					out["item"] = item
 				case "/investments/holdings/get":
 					out["accounts"], out["item"] = []any{card}, item
 					out["holdings"], out["securities"] = []any{}, []any{}

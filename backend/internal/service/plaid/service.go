@@ -290,12 +290,7 @@ func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaid
 		if err != nil {
 			return LinkToken{}, err
 		}
-		for _, product := range products {
-			supported := slices.Contains(access.Available, product) || slices.Contains(access.Products, product)
-			if supported && !access.granted(product) {
-				additional = append(additional, product)
-			}
-		}
+		additional = linkConsentProducts(products, access)
 	}
 	return s.client.CreateUpdateLinkToken(ctx, userID, token, additional)
 }

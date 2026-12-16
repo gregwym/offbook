@@ -79,6 +79,8 @@ func TestLinkedInstitutions_ShowSyncedName(t *testing.T) {
 						item["institution_name"] = tc.nameFromAccounts
 					}
 					response["accounts"], response["item"] = []any{account}, item
+				case "/item/get":
+					response["item"] = map[string]any{"item_id": itemID, "products": []string{"transactions"}}
 				case "/institutions/get_by_id":
 					directoryCalls.Add(1)
 					var request struct {
