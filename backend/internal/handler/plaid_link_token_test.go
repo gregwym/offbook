@@ -1,9 +1,12 @@
 package handler_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"reflect"
 	"strings"
 	"testing"
@@ -49,6 +52,7 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 		// request succeeds) from a shared product gap (the next step keeps both).
 		{name: "default with both consents and optional name", product: "transactions", responses: []string{success}},
 		{name: "Canada rejected, US keeps both consents", product: "transactions", responses: []string{invalid, success}},
+		{name: "Canada rejected by Link customization, US keeps both consents", product: "transactions", responses: []string{strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_LINK_CUSTOMIZATION", 1), success}},
 		{name: "without optional identity in both countries", product: "transactions", responses: []string{invalid, invalid, success}},
 		{name: "US without identity, Canada rejected", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
 		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
@@ -133,8 +137,39 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			handler.NewPlaidHandler(svc, "sandbox").Register(router.Group("/api/v1"))
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/link/token", strings.NewReader(`{"product":"`+tc.product+`"}`))
 			res := httptest.NewRecorder()
+			var logs bytes.Buffer
+			log.SetOutput(&logs)
 			router.ServeHTTP(res, req.WithContext(auth.WithUser(req.Context(), 1)))
+			log.SetOutput(os.Stderr)
 			upstream.Close()
+
+			// Each rejected attempt leaves Plaid's reason in the server log.
+			rejected := 0
+			for _, response := range tc.responses[:len(requests)] {
+				if response != success {
+					rejected++
+				}
+			}
+			if got := strings.Count(logs.String(), "plaid link token: rejected"); got != rejected {
+				t.Errorf("logged %d rejected attempts, want %d:\n%s", got, rejected, logs.String())
+			}
+			// Plaid's free text and unchecked fields never reach the log.
+			for _, private := range []string{"private-account-name", "access-sandbox-fake-token", "private.example", "private-action"} {
+				if strings.Contains(logs.String(), private) {
+					t.Errorf("log contains %q:\n%s", private, logs.String())
+				}
+			}
+			if first := tc.responses[0]; strings.Contains(first, "InitialRequest") {
+				var details struct {
+					Code string `json:"error_code"`
+				}
+				_ = json.Unmarshal([]byte(first), &details)
+				for _, want := range []string{"countries=[US CA]", "error_code=" + details.Code, "request_id=InitialRequest", "reason="} {
+					if !strings.Contains(logs.String(), want) {
+						t.Errorf("rejected attempt log lacks %q:\n%s", want, logs.String())
+					}
+				}
+			}
 
 			var got struct {
 				Data struct {

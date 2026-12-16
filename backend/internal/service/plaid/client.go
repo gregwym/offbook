@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"regexp"
 	"slices"
 	"strings"
@@ -421,7 +422,7 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 		if err == nil {
 			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: notice}, nil
 		}
-		details, _ := plaid.ToPlaidError(err)
+		details := logLinkTokenFailure(req, err)
 		// Production only offers countries enabled for the Plaid account, and every
 		// requested product must be enabled in each listed country. Ask for the US
 		// alone with the same products: if that works, only Canada was missing
@@ -433,7 +434,7 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 			if err == nil {
 				return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: strings.TrimSpace(canadaUnavailableNotice + " " + notice)}, nil
 			}
-			details, _ = plaid.ToPlaidError(err)
+			details = logLinkTokenFailure(req, err)
 		}
 		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.Products, plaid.PRODUCTS_TRANSACTIONS) {
 			return LinkToken{}, safeLinkTokenError(details)
@@ -457,6 +458,41 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 			return LinkToken{}, safePlaidDiagnostic("Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.", details)
 		}
 	}
+}
+
+// Every rejected attempt is logged so the server log shows why Plaid refused
+// Link and which countries and products that attempt asked for. Only checked
+// diagnostics go in: Plaid's free text and unchecked fields can carry account
+// names or tokens, so they stay out of the log as they stay out of the page.
+func logLinkTokenFailure(req *plaid.LinkTokenCreateRequest, err error) plaid.PlaidError {
+	details, parseErr := plaid.ToPlaidError(err)
+	errorType, code, requestID, reason := "unstructured", "-", "-", "Plaid returned no structured error"
+	if parseErr == nil {
+		if details.ErrorType.IsValid() {
+			errorType = string(details.ErrorType)
+		}
+		if c := details.GetErrorCode(); linkErrorCodePattern.MatchString(c) {
+			code = c
+		}
+		if id := details.GetRequestId(); linkRequestIDPattern.MatchString(id) {
+			requestID = id
+		}
+		reason = linkRejectionReasons[code]
+		if reason == "" {
+			reason = "see Plaid's error reference or the Dashboard log for this request ID"
+		}
+	}
+	log.Printf("plaid link token: rejected countries=%v update=%t products=%v optional=%v consented=%v error_type=%s error_code=%s request_id=%s reason=%q",
+		req.CountryCodes, req.GetAccessToken() != "", req.Products, req.OptionalProducts, req.AdditionalConsentedProducts,
+		errorType, code, requestID, reason)
+	return details
+}
+
+// Fixed explanations for the rejections Link setup has hit, from
+// https://plaid.com/docs/errors/invalid-input/.
+var linkRejectionReasons = map[string]string{
+	invalidProductCode:           "a requested product is not enabled for every listed country",
+	"INVALID_LINK_CUSTOMIZATION": "the Plaid Dashboard Link customization does not fit this request (countries, language or Data Transparency use case)",
 }
 
 func isInvalidInputError(details plaid.PlaidError) bool {
