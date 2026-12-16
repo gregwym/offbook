@@ -19,6 +19,7 @@ export type PlaidItem = {
   replaces_item_id?: string
   replacement_pending?: boolean
   reauthorize_for?: Array<'transactions' | 'investments'>
+  transactions_pending?: boolean
   created_at: string
   updated_at: string
 }

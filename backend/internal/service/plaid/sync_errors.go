@@ -42,6 +42,10 @@ type PlaidItemSummary struct {
 	NeedsRelinkReview    bool          `json:"needs_relink_review,omitempty"`
 	ReplacesItemID       string        `json:"replaces_item_id,omitempty"`
 	ReplacementPending   bool          `json:"replacement_pending,omitempty"`
+	// TransactionsPending reports what the last transactions sync learned:
+	// Plaid accepted the Item for transactions but stored an empty cursor
+	// because the first batch is not ready yet.
+	TransactionsPending bool `json:"transactions_pending,omitempty"`
 }
 
 // ListItemsWithSyncErrors returns every linked item for the user along
@@ -87,9 +91,27 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 		if err != nil {
 			return nil, err
 		}
+		transactionsPending := slices.Contains(canRequest, LinkTransactions) &&
+			it.Cursor != nil && *it.Cursor == ""
 		canRequest = slices.DeleteFunc(canRequest, func(product LinkProduct) bool {
 			if product == LinkTransactions {
-				return it.Cursor != nil && *it.Cursor != ""
+				// A stored cursor, even empty, means Plaid already accepted
+				// /transactions/sync for this Item; empty only means the first
+				// batch is not ready yet. Without one, only a completed sync is
+				// evidence of missing consent: it runs /transactions/sync for
+				// linked bank accounts unless Plaid reported known grants
+				// without transactions. Before the first sync, during one, or
+				// after a failed one, consent is unknown. A login failure is
+				// such a failure: it gets the ordinary reconnect, not a
+				// product prompt.
+				if it.Cursor != nil {
+					return true
+				}
+				switch it.LastSyncStatus {
+				case "ok", "ok_with_errors":
+					return false
+				}
+				return true
 			}
 			return it.InvestmentTransactionsEnabled
 		})
@@ -105,6 +127,7 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			NeedsRelinkReview:    it.LastSyncError != nil && strings.Contains(*it.LastSyncError, ErrRelinkReview.Error()),
 			ReplacesItemID:       replacesItemID,
 			ReplacementPending:   replacementPending,
+			TransactionsPending:  transactionsPending,
 		})
 	}
 	return out, nil
