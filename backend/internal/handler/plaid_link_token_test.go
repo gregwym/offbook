@@ -44,33 +44,36 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			product:   "investments",
 			responses: []string{success},
 		},
+		// The first attempt asks for US and Canada. A rejected attempt retries US
+		// alone with every product before dropping any optional consent.
 		{name: "default with both consents and optional name", product: "transactions", responses: []string{success}},
-		{name: "without optional identity", product: "transactions", responses: []string{invalid, success}},
-		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, success}},
-		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
-		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
+		{name: "US only with both consents", product: "transactions", responses: []string{invalid, success}},
+		{name: "without optional identity", product: "transactions", responses: []string{invalid, invalid, success}},
+		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
+		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
+		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, success}},
 		{
 			name:      "bank still rejected with Transactions only",
 			product:   "transactions",
-			responses: []string{invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
+			responses: []string{invalid, invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
 			wantError: "Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.\nPlaid error: INVALID_PRODUCT\nPlaid request ID: FinalRequest",
 		},
 		{
 			name:      "bank gets a different structured error",
 			product:   "transactions",
-			responses: []string{strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_API_KEYS", 1)},
+			responses: []string{invalid, strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_API_KEYS", 1)},
 			wantError: generic + "\nPlaid error: INVALID_API_KEYS\nPlaid request ID: InitialRequest",
 		},
 		{
 			name:      "brokerage gets INVALID_PRODUCT",
 			product:   "investments",
-			responses: []string{invalid},
+			responses: []string{invalid, invalid},
 			wantError: generic + "\nPlaid error: INVALID_PRODUCT\nPlaid request ID: InitialRequest",
 		},
 		{
 			name:    "unsafe code and request ID",
 			product: "transactions",
-			responses: []string{`{
+			responses: []string{invalid, `{
 				"error_type":"INVALID_INPUT",
 				"error_code":"https://private.example/redirect",
 				"request_id":"access-sandbox-fake-token",
@@ -143,7 +146,7 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.wantError == "" {
-				if (len(requests) > 1) != (got.Data.Notice != "") {
+				if (len(requests) > 1) != strings.HasPrefix(got.Data.Notice, "Canadian banks aren’t available on this Plaid account yet.") {
 					t.Errorf("unexpected scope notice: %q", got.Data.Notice)
 				}
 				if res.Code != http.StatusOK || got.Data.LinkToken != token {
@@ -156,20 +159,25 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Errorf("got %d Plaid requests, want %d", len(requests), len(tc.responses))
 			}
 			for i, body := range requests {
+				countries := []any{"US"}
+				if i == 0 {
+					countries = []any{"US", "CA"}
+				}
+				step := max(i-1, 0) // product fallback step once Canada is dropped
 				want := map[string]any{
 					"client_name":   "Offbook",
 					"language":      "en",
-					"country_codes": []any{"US"},
+					"country_codes": countries,
 					"user":          map[string]any{"client_user_id": "user-1"},
 					"redirect_uri":  redirectURI,
 					"products":      []any{tc.product},
 				}
-				if i == 0 && tc.product == "transactions" {
+				if step == 0 && tc.product == "transactions" {
 					want["optional_products"] = []any{"identity"}
 				}
 				if tc.product == "transactions" {
 					want["transactions"] = map[string]any{"days_requested": float64(730)}
-					switch i {
+					switch step {
 					case 0, 1:
 						want["additional_consented_products"] = []any{"investments", "liabilities"}
 					case 2:

@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
@@ -334,7 +335,7 @@ type Config struct {
 	RedirectURI string
 }
 
-// NewSDKClient builds an SDKClient for the US and English.
+// NewSDKClient builds an SDKClient for US and Canadian institutions, in English.
 func NewSDKClient(cfg Config) (*SDKClient, error) {
 	if cfg.ClientID == "" {
 		return nil, fmt.Errorf("plaid: ClientID is required")
@@ -349,7 +350,7 @@ func NewSDKClient(cfg Config) (*SDKClient, error) {
 
 	return &SDKClient{
 		api:         plaid.NewAPIClient(apiCfg),
-		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US},
+		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US, plaid.COUNTRYCODE_CA},
 		clientName:  "Offbook",
 		language:    "en",
 		redirectURI: cfg.RedirectURI,
@@ -412,13 +413,21 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 	}
 
 	call := c.api.PlaidApi.LinkTokenCreate(ctx)
-	var notice string
+	var countryNotice, notice string
 	for {
 		resp, _, err := call.LinkTokenCreateRequest(*req).Execute()
 		if err == nil {
-			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: notice}, nil
+			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: strings.TrimSpace(countryNotice + " " + notice)}, nil
 		}
 		details, _ := plaid.ToPlaidError(err)
+		// Production only offers countries enabled for the Plaid account, and every
+		// requested product must be enabled in each listed country. When Canada is
+		// rejected, keep US connections working with their full product set.
+		if slices.Contains(req.CountryCodes, plaid.COUNTRYCODE_CA) && isInvalidInputError(details) {
+			req.SetCountryCodes([]plaid.CountryCode{plaid.COUNTRYCODE_US})
+			countryNotice = "Canadian banks aren’t available on this Plaid account yet."
+			continue
+		}
 		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.Products, plaid.PRODUCTS_TRANSACTIONS) {
 			return LinkToken{}, safeLinkTokenError(details)
 		}
@@ -441,6 +450,14 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 			return LinkToken{}, safePlaidDiagnostic("Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.", details)
 		}
 	}
+}
+
+func isInvalidInputError(details plaid.PlaidError) bool {
+	switch details.GetErrorType() {
+	case plaid.PLAIDERRORTYPE_INVALID_INPUT, plaid.PLAIDERRORTYPE_INVALID_REQUEST:
+		return true
+	}
+	return false
 }
 
 const (
