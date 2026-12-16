@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 	"strings"
-	"sync"
 	"time"
 
 	"gorm.io/gorm"
@@ -43,8 +42,9 @@ type PlaidItemSummary struct {
 	NeedsRelinkReview    bool          `json:"needs_relink_review,omitempty"`
 	ReplacesItemID       string        `json:"replaces_item_id,omitempty"`
 	ReplacementPending   bool          `json:"replacement_pending,omitempty"`
-	// TransactionsPending means Plaid has already granted transactions but
-	// has not delivered the first batch yet (NOT_READY with no cursor).
+	// TransactionsPending reports what the last transactions sync learned:
+	// Plaid accepted the Item for transactions but stored an empty cursor
+	// because the first batch is not ready yet.
 	TransactionsPending bool `json:"transactions_pending,omitempty"`
 }
 
@@ -74,15 +74,7 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			return nil, fmt.Errorf("plaid: count sync errors: %w", err)
 		}
 	}
-	linked := make([][]LinkProduct, len(items))
-	for i, it := range items {
-		linked[i], err = s.linkedAccountProducts(ctx, it)
-		if err != nil {
-			return nil, err
-		}
-	}
-	live := s.liveItemProducts(ctx, items, linked)
-	for i, it := range items {
+	for _, it := range items {
 		var replacesItemID string
 		var replacementPending bool
 		if s.db != nil {
@@ -95,14 +87,21 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 				replacesItemID = undo.originalPlaidItemID
 			}
 		}
-		var canRequest []LinkProduct
-		if live[i].known {
-			canRequest = linkConsentProducts(linked[i], live[i].access)
+		canRequest, err := s.linkedAccountProducts(ctx, it)
+		if err != nil {
+			return nil, err
 		}
-		transactionsPending := live[i].known &&
-			slices.Contains(linked[i], LinkTransactions) &&
-			live[i].access.granted(LinkTransactions) &&
-			(it.Cursor == nil || *it.Cursor == "")
+		transactionsPending := slices.Contains(canRequest, LinkTransactions) &&
+			it.Cursor != nil && *it.Cursor == ""
+		canRequest = slices.DeleteFunc(canRequest, func(product LinkProduct) bool {
+			if product == LinkTransactions {
+				// A stored cursor, even empty, means Plaid already accepted
+				// /transactions/sync for this Item; empty only means the first
+				// batch is not ready yet.
+				return it.Cursor != nil
+			}
+			return it.InvestmentTransactionsEnabled
+		})
 		notice, holdingsOnly := service.HoldingsNotice(&it, nil)
 		if holdingsOnly {
 			it.LastSyncError = nil
@@ -119,61 +118,6 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 		})
 	}
 	return out, nil
-}
-
-type liveItemProducts struct {
-	known  bool
-	access ItemProducts
-}
-
-// liveItemProducts reads Plaid's current product grants for every active item
-// with linked local accounts. Reads run concurrently; any item whose token or
-// provider read fails keeps permission unknown (no prompt) without failing
-// the whole list.
-func (s *Service) liveItemProducts(ctx context.Context, items []model.PlaidItem, linked [][]LinkProduct) []liveItemProducts {
-	states := make([]liveItemProducts, len(items))
-	if s == nil || s.client == nil || s.box == nil {
-		return states
-	}
-	var wg sync.WaitGroup
-	for i := range items {
-		if items[i].Status != "active" || len(linked[i]) == 0 {
-			continue
-		}
-		wg.Add(1)
-		go func(i int) {
-			defer wg.Done()
-			tokenBytes, err := s.box.Decrypt(items[i].AccessTokenEnc)
-			if err != nil {
-				return
-			}
-			defer zeroBytes(tokenBytes)
-			access, err := s.client.FetchItemProducts(ctx, string(tokenBytes))
-			if err != nil || access.unknown() {
-				return
-			}
-			states[i] = liveItemProducts{known: true, access: access}
-		}(i)
-	}
-	wg.Wait()
-	return states
-}
-
-// linkConsentProducts returns the linked products that Plaid supports on the
-// Item and the user has not granted yet — exactly what an update-mode Link
-// session should request. An unknown permission set yields no request.
-func linkConsentProducts(linked []LinkProduct, access ItemProducts) []LinkProduct {
-	if len(linked) == 0 || access.unknown() {
-		return nil
-	}
-	var out []LinkProduct
-	for _, product := range linked {
-		supported := slices.Contains(access.Available, product) || slices.Contains(access.Products, product)
-		if supported && !access.granted(product) {
-			out = append(out, product)
-		}
-	}
-	return out
 }
 
 // The last discovered accounts are the local hint. Link verifies which
