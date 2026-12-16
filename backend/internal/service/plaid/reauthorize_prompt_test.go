@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
@@ -27,6 +28,8 @@ import (
 // the prompt tests can drive the cursor states Plaid reports.
 type consentFakeClient struct {
 	mu          sync.Mutex
+	accounts    []plaidsvc.DiscoveredAccount
+	holdings    plaidsvc.HoldingsResult
 	products    plaidsvc.ItemProducts
 	productsErr error
 	syncPages   []plaidsvc.SyncTransactionsPage
@@ -56,7 +59,31 @@ func (f *consentFakeClient) FetchInstitutionName(context.Context, string) (strin
 }
 
 func (f *consentFakeClient) FetchAccounts(context.Context, string) (plaidsvc.AccountsResult, error) {
-	return plaidsvc.AccountsResult{}, errors.New("not used in test")
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.requests++
+	if f.accounts == nil {
+		return plaidsvc.AccountsResult{}, errors.New("not used in test")
+	}
+	return plaidsvc.AccountsResult{Accounts: f.accounts, ItemProducts: f.products}, nil
+}
+
+func (f *consentFakeClient) transactionsSyncCalls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.syncCalls
+}
+
+// syntheticChecking is the bank account a full SyncItem discovers.
+func syntheticChecking(plaidItemID string) []plaidsvc.DiscoveredAccount {
+	return []plaidsvc.DiscoveredAccount{{
+		PlaidAccountID: plaidItemID + "-checking-" + time.Now().Format("150405.000000000"),
+		Name:           "Synthetic Checking",
+		Type:           "depository",
+		Subtype:        "checking",
+		Currency:       "USD",
+		Balances:       plaidsvc.ReportedBalances{Current: decimal.NewNullDecimal(decimal.NewFromInt(100))},
+	}}
 }
 
 func (f *consentFakeClient) SyncTransactions(context.Context, string, string, int) (plaidsvc.SyncTransactionsPage, error) {
@@ -79,7 +106,9 @@ func (f *consentFakeClient) FetchInvestmentTransactions(context.Context, string,
 }
 
 func (f *consentFakeClient) FetchHoldings(context.Context, string) (plaidsvc.HoldingsResult, error) {
-	return plaidsvc.HoldingsResult{}, nil
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.holdings, nil
 }
 
 func (f *consentFakeClient) FetchItemProducts(context.Context, string) (plaidsvc.ItemProducts, error) {
@@ -283,28 +312,53 @@ func TestListItemsWithSyncErrors_TransactionsPending(t *testing.T) {
 	}
 }
 
-// TestListItemsWithSyncErrors_MissingConsent is case B: no stored cursor
-// means Plaid never served transactions, so the prompt is correct until a
-// sync stores one.
+// TestListItemsWithSyncErrors_MissingConsent is case B: a completed sync that
+// skipped transactions because Plaid reported known grants without them is
+// the evidence for the prompt, and Link requests exactly that product. New
+// links require transactions, so the realistic shape is an investment-only
+// Item that also reports a cash account.
 func TestListItemsWithSyncErrors_MissingConsent(t *testing.T) {
 	g := openPlaidTestDB(t)
 	const plaidItemID = "item-consent-missing"
-	userID, _ := seedConsentItem(t, g, plaidItemID, "checking")
+	userID, _ := seedConsentItem(t, g, plaidItemID)
 
-	client := &consentFakeClient{products: plaidsvc.ItemProducts{
-		Products:  []plaidsvc.LinkProduct{plaidsvc.LinkInvestments},
-		Available: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions},
-	}}
+	accounts := syntheticChecking(plaidItemID)
+	brokerageID := plaidItemID + "-brokerage-" + time.Now().Format("150405.000000000")
+	accounts = append(accounts, plaidsvc.DiscoveredAccount{
+		PlaidAccountID: brokerageID,
+		Name:           "Synthetic Brokerage",
+		Type:           "investment",
+		Subtype:        "brokerage",
+		Currency:       "USD",
+	})
+	client := &consentFakeClient{
+		accounts: accounts,
+		products: plaidsvc.ItemProducts{
+			Products:  []plaidsvc.LinkProduct{plaidsvc.LinkInvestments},
+			Available: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions},
+			Consented: []plaidsvc.LinkProduct{plaidsvc.LinkInvestments},
+		},
+		holdings: plaidsvc.HoldingsResult{
+			Holdings:   []plaidsvc.PlaidHolding{{PlaidAccountID: brokerageID, PlaidSecurityID: "cash", Quantity: decimal.NewFromInt(10)}},
+			Securities: []plaidsvc.PlaidSecurity{{PlaidSecurityID: "cash", TickerSymbol: "USD", Type: "cash", IsoCurrencyCode: "USD"}},
+		},
+	}
 	svc := newConsentService(t, g, client)
 	ctx := context.Background()
 
+	if err := svc.SyncItem(ctx, userID, plaidItemID); err != nil {
+		t.Fatalf("sync before consent: %v", err)
+	}
+	if got := client.transactionsSyncCalls(); got != 0 {
+		t.Fatalf("sync without the transactions grant called /transactions/sync %d times", got)
+	}
 	summaries, err := svc.ListItemsWithSyncErrors(ctx, userID)
 	if err != nil {
 		t.Fatalf("list before consent: %v", err)
 	}
-	if len(summaries) != 1 || len(summaries[0].ReauthorizeFor) != 1 ||
+	if len(summaries) != 1 || summaries[0].LastSyncStatus != "ok" || len(summaries[0].ReauthorizeFor) != 1 ||
 		summaries[0].ReauthorizeFor[0] != plaidsvc.LinkTransactions || summaries[0].TransactionsPending {
-		t.Fatalf("before consent: %+v, want reauthorize_for [transactions] only", summaries)
+		t.Fatalf("before consent: %+v, want status ok and reauthorize_for [transactions] only", summaries)
 	}
 
 	if _, err := svc.CreateUpdateLinkToken(ctx, userID, plaidItemID); err != nil {
@@ -314,10 +368,10 @@ func TestListItemsWithSyncErrors_MissingConsent(t *testing.T) {
 		t.Fatalf("additional_consented_products = %v, want [transactions]", got)
 	}
 
-	// Plaid now grants transactions and a sync stores a cursor.
+	// Plaid now grants transactions and the next sync stores a cursor.
 	client.setProducts(plaidsvc.ItemProducts{
-		Products:  []plaidsvc.LinkProduct{plaidsvc.LinkTransactions},
-		Consented: []plaidsvc.LinkProduct{plaidsvc.LinkTransactions},
+		Products:  []plaidsvc.LinkProduct{plaidsvc.LinkInvestments, plaidsvc.LinkTransactions},
+		Consented: []plaidsvc.LinkProduct{plaidsvc.LinkInvestments, plaidsvc.LinkTransactions},
 	})
 	client.mu.Lock()
 	client.syncPages = []plaidsvc.SyncTransactionsPage{{
@@ -325,7 +379,7 @@ func TestListItemsWithSyncErrors_MissingConsent(t *testing.T) {
 		UpdateStatus: plaid.TRANSACTIONSUPDATESTATUS_HISTORICAL_UPDATE_COMPLETE,
 	}}
 	client.mu.Unlock()
-	if _, err := svc.SyncTransactions(ctx, userID, plaidItemID); err != nil {
+	if err := svc.SyncItem(ctx, userID, plaidItemID); err != nil {
 		t.Fatalf("sync after consent: %v", err)
 	}
 	summaries, err = svc.ListItemsWithSyncErrors(ctx, userID)
@@ -333,6 +387,57 @@ func TestListItemsWithSyncErrors_MissingConsent(t *testing.T) {
 		t.Fatalf("list after consent: %v", err)
 	}
 	assertNoReauthorizePrompt(t, summaries)
+}
+
+// TestListItemsWithSyncErrors_UnknownConsent covers the cases where the
+// stored state says nothing about consent: Plaid reports no product lists,
+// the Item has not synced yet, or its last sync failed.
+func TestListItemsWithSyncErrors_UnknownConsent(t *testing.T) {
+	t.Run("unknown grants still run the transactions sync", func(t *testing.T) {
+		g := openPlaidTestDB(t)
+		const plaidItemID = "item-consent-unknown"
+		userID, _ := seedConsentItem(t, g, plaidItemID)
+		client := &consentFakeClient{
+			accounts: syntheticChecking(plaidItemID),
+			syncPages: []plaidsvc.SyncTransactionsPage{{
+				NextCursor:   "",
+				UpdateStatus: plaid.TRANSACTIONSUPDATESTATUS_NOT_READY,
+			}},
+		}
+		svc := newConsentService(t, g, client)
+		if err := svc.SyncItem(context.Background(), userID, plaidItemID); err != nil {
+			t.Fatalf("sync: %v", err)
+		}
+		if got := client.transactionsSyncCalls(); got == 0 {
+			t.Fatal("unknown grants skipped /transactions/sync")
+		}
+		summaries, err := svc.ListItemsWithSyncErrors(context.Background(), userID)
+		if err != nil {
+			t.Fatalf("list: %v", err)
+		}
+		assertNoReauthorizePrompt(t, summaries)
+		if !summaries[0].TransactionsPending {
+			t.Fatal("transactions_pending = false after NOT_READY with unknown grants")
+		}
+	})
+
+	for _, status := range []string{"never", "syncing", "error"} {
+		t.Run("no cursor and status "+status, func(t *testing.T) {
+			g := openPlaidTestDB(t)
+			plaidItemID := "item-consent-" + status
+			userID, item := seedConsentItem(t, g, plaidItemID, "checking")
+			if err := g.Model(&model.PlaidItem{}).Where("id = ?", item.ID).
+				Update("last_sync_status", status).Error; err != nil {
+				t.Fatalf("set status: %v", err)
+			}
+			svc := newConsentService(t, g, &consentFakeClient{})
+			summaries, err := svc.ListItemsWithSyncErrors(context.Background(), userID)
+			if err != nil {
+				t.Fatalf("list: %v", err)
+			}
+			assertNoReauthorizePrompt(t, summaries)
+		})
+	}
 }
 
 // TestListItemsWithSyncErrors_CursorRules is case C: the stored cursor and

@@ -97,8 +97,19 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 			if product == LinkTransactions {
 				// A stored cursor, even empty, means Plaid already accepted
 				// /transactions/sync for this Item; empty only means the first
-				// batch is not ready yet.
-				return it.Cursor != nil
+				// batch is not ready yet. Without one, only a completed sync is
+				// evidence of missing consent: it runs /transactions/sync for
+				// linked bank accounts unless Plaid reported known grants
+				// without transactions. Before the first sync, during one, or
+				// after a failed one, consent is unknown.
+				if it.Cursor != nil {
+					return true
+				}
+				switch it.LastSyncStatus {
+				case "ok", "ok_with_errors", "reauth_required":
+					return false
+				}
+				return true
 			}
 			return it.InvestmentTransactionsEnabled
 		})
