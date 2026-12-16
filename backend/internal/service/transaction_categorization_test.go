@@ -464,9 +464,21 @@ func TestPatternSeparateUses(t *testing.T) {
 
 func TestPatternEarlierSkipStaysVisible(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
-	f := &fakeCategorizer{respond: groceryAnswer}
+	sent := map[string]bool{}
+	f := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		for _, c := range in {
+			if c.MerchantName != nil {
+				sent[*c.MerchantName] = true
+			}
+		}
+		return groceryAnswer(in)
+	}}
 	svc, _ := patternsForTest(t, db, uid, f)
+	// A medium bank purpose leaves the group open; a trusted one settled it
+	// until the owner dismissed that mapping.
 	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Store")), "bank", mediumBank)
+	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Market")), "bank", strings.Replace(mediumBank, "MEDIUM", "HIGH", 1))
+	sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Corner")), "bank", strings.Replace(mediumBank, "MEDIUM", "VERY_HIGH", 1))
 	if err := svc.DismissAllForTest(t.Context(), uid); err != nil {
 		t.Fatal(err)
 	}
@@ -475,23 +487,37 @@ func TestPatternEarlierSkipStaysVisible(t *testing.T) {
 		t.Fatal("daily pass touched a dismissed group", res, err)
 	}
 	preview, err := svc.Preview(t.Context(), uid, "organize")
-	if err != nil || len(preview.Groups) != 1 || !preview.Groups[0].Review {
-		t.Fatal("dismissed group hidden or preselected", preview, err)
+	if err != nil || len(preview.Groups) != 3 {
+		t.Fatal("dismissed groups hidden", preview, err)
 	}
-	if preview.PendingPatterns != 1 {
-		t.Fatal("Analyze should include a dismissed group without a saved analysis", preview.PendingPatterns)
+	for _, g := range preview.Groups {
+		if !g.Review {
+			t.Fatal("dismissed group preselected", g)
+		}
+	}
+	if preview.PendingPatterns != 3 {
+		t.Fatal("Analyze should include every dismissed group without a saved analysis", preview.PendingPatterns)
 	}
 	analyzed, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
-	if err != nil || len(analyzed.Groups) != 1 || !analyzed.Groups[0].Review || analyzed.Groups[0].To != "Groceries" {
-		t.Fatal("analysis should still suggest without preselecting", analyzed, err)
+	if err != nil || len(analyzed.Groups) != 3 || analyzed.PendingPatterns != 0 {
+		t.Fatal(analyzed, err)
 	}
-	if f.calls == 0 {
-		t.Fatal("Analyze did not send the dismissed group")
+	if !sent["Store"] || !sent["Market"] || !sent["Corner"] {
+		t.Fatal("Analyze did not send every dismissed group", sent)
+	}
+	for _, g := range analyzed.Groups {
+		if !g.Review || g.To != "Groceries" || !strings.HasPrefix(g.Reason, "AI ") {
+			t.Fatal("analysis should suggest without preselecting", g)
+		}
 	}
 	key := analyzed.Groups[0].Key
 	applied, err := svc.Organize(t.Context(), uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: categorySlugID(t, db, "groceries")}})
 	if err != nil || applied.MarkedReviewed != 1 {
 		t.Fatal(applied, err)
+	}
+	res, err = svc.Daily(t.Context(), uid, new(2))
+	if err != nil || res.Updated != 0 {
+		t.Fatal("daily pass touched a dismissed group after analysis", res, err)
 	}
 }
 
