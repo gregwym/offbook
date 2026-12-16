@@ -35,6 +35,12 @@ type transferCandidateWire struct {
 	CountsInReports bool `json:"counts_in_reports"`
 }
 
+// transferPairWire is the wire shape for a confirmed pair.
+type transferPairWire struct {
+	TransactionA any `json:"transaction_a"`
+	TransactionB any `json:"transaction_b"`
+}
+
 // Candidates returns the current set of proposed transfer-match pairs for
 // the signed-in user. Pure read — nothing is linked until Confirm is called.
 func (h *TransferHandler) Candidates(c *gin.Context) {
@@ -80,7 +86,10 @@ func (h *TransferHandler) Confirm(c *gin.Context) {
 		h.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": transferCandidateWire{TransactionA: a, TransactionB: b}})
+	// A confirmed pair is no longer a candidate, so the response carries only
+	// the two linked rows; whether they still count depends on any split
+	// lines, which confirming leaves alone.
+	c.JSON(http.StatusOK, gin.H{"data": transferPairWire{TransactionA: a, TransactionB: b}})
 }
 
 // Dismiss marks a proposed pair as "not a transfer" (#510) so it stops being

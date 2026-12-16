@@ -291,10 +291,13 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // checks against the live key, so the user never sees a stale banner.
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
 
+  // Edits can fire several reads back to back; only the latest one lands.
+  const transferCandidatesSeq = useRef(0)
   const refreshTransferCandidates = useCallback(() => {
     if (scopedAccount) return
+    const seq = ++transferCandidatesSeq.current
     void listTransferCandidates()
-      .then((r) => setTransferCandidates(r.items))
+      .then((r) => { if (seq === transferCandidatesSeq.current) setTransferCandidates(r.items) })
       .catch(() => { /* swallow — the banner/modal just won't surface */ })
   }, [scopedAccount])
 
@@ -437,6 +440,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     setReviewBusy(true)
     try {
       const res = await bulkEdit(ids, action)
+      refreshTransferCandidates()
       setSelected(new Set())
       setReviewToast(null)
       const skipped = res.skipped_split > 0
@@ -460,6 +464,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     setReviewBusy(true)
     try {
       const res = await undoBulkEdit(undo)
+      refreshTransferCandidates()
       const kept = res.kept > 0
         ? ` ${res.kept} you changed since ${res.kept === 1 ? 'was' : 'were'} kept as ${res.kept === 1 ? 'it is' : 'they are'}.`
         : ''
@@ -470,6 +475,13 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       setReviewBusy(false)
       settleAction(startedWith)
     }
+  }
+
+  // A pair's "still counts" flag follows each side's category, splits and
+  // hidden state (#953), so every edit that can change those re-reads the
+  // candidates.
+  const setCategoryAndRecount = (id: number, categoryID: number | null) => {
+    void setCategory(id, categoryID).then(refreshTransferCandidates, () => { /* store.error renders the failure */ })
   }
 
   const plural = (n: number) => `${n} transaction${n === 1 ? '' : 's'}`
@@ -1022,6 +1034,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                     categoryByID={categoryByID}
                     onCategoryChange={(legID, catID) => {
                       void setCategory(legID, catID).then(() => {
+                        refreshTransferCandidates()
                         if (t.trade_partner) void fetch()
                       }).catch(() => { /* store.error renders the failure */ })
                     }}
@@ -1046,11 +1059,11 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   selected={selected.has(t.id)}
                   onSelect={() => toggleSelected(t.id)}
                   onToggleReviewed={() => void reviewRows([t.id], t.reviewed_at == null)}
-                  onCategoryChange={(catID) => { void setCategory(t.id, catID) }}
-                  onNewCategory={(from) => setNewCategory({ apply: (c) => { void setCategory(t.id, c.id) }, from })}
+                  onCategoryChange={(catID) => { setCategoryAndRecount(t.id, catID) }}
+                  onNewCategory={(from) => setNewCategory({ apply: (c) => { setCategoryAndRecount(t.id, c.id) }, from })}
                   onCreateRule={() => openRuleFromTxn(t)}
                   onSplit={() => setSplitting(t)}
-                  onToggleHidden={() => { update(t.id, { hidden: t.hidden_at == null }).catch(() => {}) }}
+                  onToggleHidden={() => { update(t.id, { hidden: t.hidden_at == null }).then(refreshTransferCandidates, () => {}) }}
                   onEditTags={() => setTagging(t)}
                   onEditDetails={() => setEditing(t)}
                   onTagClick={(name) => setTag(name)}
@@ -1125,7 +1138,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           currency={assetByID.get(splitting.asset_id)?.symbol ?? accountByID.get(splitting.account_id)?.currency ?? 'USD'}
           categories={categories}
           onClose={() => setSplitting(null)}
-          onSaved={() => { void fetch() }}
+          onSaved={() => { void fetch(); refreshTransferCandidates() }}
         />
       )}
 
@@ -1150,7 +1163,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             void fetch()
             void refreshReviewCount()
           }}
-          onHide={async () => { await update(deleting.id, { hidden: true }) }}
+          onHide={async () => { await update(deleting.id, { hidden: true }); refreshTransferCandidates() }}
         />
       )}
 
@@ -1168,7 +1181,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           tx={editing}
           currency={assetByID.get(editing.asset_id)?.symbol ?? accountByID.get(editing.account_id)?.currency ?? 'USD'}
           onClose={() => setEditing(null)}
-          onSaved={() => { void fetch() }}
+          onSaved={() => { void fetch(); refreshTransferCandidates() }}
         />
       )}
 

@@ -38,17 +38,19 @@ test.describe('reject a wrong transfer match', () => {
     await expectBudget(page, dining.name, '50.00 USD remaining')
 
     await page.goto('/transactions')
-    const banner = page.getByText(/1 possible transfer found between your own accounts/i)
+    // Neither side is filed under Transfer, so the pair still counts (#953).
+    const banner = page.getByText(/1 possible transfer between your own accounts is not filed under Transfer/i)
     await expect(banner).toBeVisible()
-    await expect(banner).toContainText('It counts in income and spending until you')
+    await expect(banner).toContainText('so it still counts in income and spending')
     await expectNoOverflow(page)
     await snap(page, testInfo, 'banner')
 
-    await page.getByRole('button', { name: 'review it' }).click()
+    await page.getByRole('button', { name: 'Review it' }).click()
     const dialog = page.getByRole('dialog', { name: 'Possible transfers' })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('QA Card')
     await expect(dialog).toContainText('QA Checking')
+    await expect(dialog.getByText('Still counts')).toBeVisible()
     const notTransfer = dialog.getByRole('button', { name: /^Not a transfer/ })
     const confirm = dialog.getByRole('button', { name: /^Confirm match/ })
     await expect(notTransfer).toBeVisible()
@@ -57,7 +59,7 @@ test.describe('reject a wrong transfer match', () => {
     await snap(page, testInfo, 'modal')
 
     await notTransfer.click()
-    await expect(dialog.getByText('Both transactions keep counting in income and spending.')).toBeVisible()
+    await expect(dialog.getByText('Marked as not a transfer. Both transactions keep their categories.')).toBeVisible()
     await expect(dialog.getByRole('button', { name: /^Confirm match/ })).toHaveCount(0)
     await snap(page, testInfo, 'dismissed')
     await dialog.getByRole('button', { name: 'Done' }).click()

@@ -171,6 +171,34 @@ describe('TransactionsPage smoke', () => {
     expect(screen.getByText(/pairs already filed under Transfer are left out of income and spending/i)).toBeInTheDocument()
     expect(screen.queryByText('Still counts')).not.toBeInTheDocument()
   })
+
+  // #953: filing the last counting side under Transfer from the list clears
+  // the banner without a reload; the chip stays without a number.
+  it('re-reads candidates after a row category change', async () => {
+    const row = { ...bankRow, id: 61, description: 'XFER OUT', category_id: null }
+    const leg2 = { ...bankRow, id: 62, amount: '50.000000000000000000' }
+    let filed = false
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
+      http.get(`${API}/transfers/candidates`, () =>
+        HttpResponse.json({ data: [{ transaction_a: row, transaction_b: leg2, counts_in_reports: !filed }], total: 1 }),
+      ),
+      http.patch(`${API}/transactions/61`, () => {
+        filed = true
+        return HttpResponse.json({ data: { ...row, category_id: fx.categoryIncome.id } })
+      }),
+    )
+
+    renderPage(<TransactionsPage />)
+    expect(await screen.findByText(/1 possible transfer between your own accounts is not filed under Transfer/i)).toBeInTheDocument()
+
+    fireEvent.change(screen.getAllByRole('combobox', { name: 'Category for XFER OUT' })[0], {
+      target: { value: String(fx.categoryIncome.id) },
+    })
+
+    await waitFor(() => expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: /possible transfers/i })).toHaveTextContent(/^Possible transfers$/)
+  })
 })
 
 // #424: the daily review journey against a stateful fake of the review API.

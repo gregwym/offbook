@@ -65,7 +65,7 @@ describe('TransferMatchesModal (#953)', () => {
 
     expect(
       screen.getByText(
-        'These look like money moving between your own accounts. Pairs already filed under Transfer are left out of income and spending. Pairs marked “Still counts” are not, so they count in totals until you confirm the match, which files both under Transfer. Choose “Not a transfer” to stop suggesting a pair; both keep their categories.',
+        'These look like money moving between your own accounts. Pairs already filed under Transfer are left out of income and spending. Pairs marked “Still counts” are not, so they count in totals. Confirm the match to file both under Transfer; split lines keep their own categories. Choose “Not a transfer” to stop suggesting a pair; both keep their categories.',
       ),
     ).toBeInTheDocument()
 

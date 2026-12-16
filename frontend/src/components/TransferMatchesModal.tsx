@@ -47,7 +47,7 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
     try {
       if (action === 'matched') {
         await confirmTransferMatch(c.transaction_a.id, c.transaction_b.id)
-        setStatus('Matched as a transfer and filed under Transfer, so it is left out of income and spending.')
+        setStatus('Matched as a transfer and filed under Transfer.')
       } else {
         await dismissTransferMatch(c.transaction_a.id, c.transaction_b.id)
         setStatus('Marked as not a transfer. Both transactions keep their categories.')
@@ -74,9 +74,9 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
       <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
         <p className="mb-3 text-sm text-gray-500">
           These look like money moving between your own accounts. Pairs already filed under Transfer are left out
-          of income and spending. Pairs marked “Still counts” are not, so they count in totals until you confirm
-          the match, which files both under Transfer. Choose “Not a transfer” to stop suggesting a pair; both keep
-          their categories.
+          of income and spending. Pairs marked “Still counts” are not, so they count in totals. Confirm the match to
+          file both under Transfer; split lines keep their own categories. Choose “Not a transfer” to stop
+          suggesting a pair; both keep their categories.
         </p>
         {error && (
           <div role="alert" className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
