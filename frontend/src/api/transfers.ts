@@ -7,6 +7,13 @@ import type { Transaction } from '../types/transaction'
 export type TransferCandidate = {
   transaction_a: Transaction
   transaction_b: Transaction
+  counts_in_reports: boolean
+}
+
+// TransferPair is a confirmed pair as returned by /transfers/confirm.
+export type TransferPair = {
+  transaction_a: Transaction
+  transaction_b: Transaction
 }
 
 export async function listTransferCandidates(): Promise<{ items: TransferCandidate[]; total: number }> {
@@ -17,8 +24,8 @@ export async function listTransferCandidates(): Promise<{ items: TransferCandida
 export async function confirmTransferMatch(
   transactionIDA: number,
   transactionIDB: number,
-): Promise<TransferCandidate> {
-  const res = await apiClient.post<ApiItem<TransferCandidate>>('/transfers/confirm', {
+): Promise<TransferPair> {
+  const res = await apiClient.post<ApiItem<TransferPair>>('/transfers/confirm', {
     transaction_id_a: transactionIDA,
     transaction_id_b: transactionIDB,
   })

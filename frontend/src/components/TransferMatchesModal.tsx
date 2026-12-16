@@ -31,6 +31,13 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
   const [status, setStatus] = useState<string | null>(null)
 
   const keyOf = (c: TransferCandidate) => `${c.transaction_a.id}-${c.transaction_b.id}`
+  const orderedCandidates = candidates
+    .map((candidate, index) => ({ candidate, index }))
+    .sort(
+      (a, b) =>
+        Number(b.candidate.counts_in_reports) - Number(a.candidate.counts_in_reports) || a.index - b.index,
+    )
+    .map(({ candidate }) => candidate)
 
   const decide = async (c: TransferCandidate, action: Decision) => {
     const key = keyOf(c)
@@ -40,10 +47,10 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
     try {
       if (action === 'matched') {
         await confirmTransferMatch(c.transaction_a.id, c.transaction_b.id)
-        setStatus('Matched as a transfer and filed under Transfer, so it is left out of income and spending.')
+        setStatus('Matched as a transfer and filed under Transfer.')
       } else {
         await dismissTransferMatch(c.transaction_a.id, c.transaction_b.id)
-        setStatus('Marked as not a transfer. Both transactions keep counting in income and spending.')
+        setStatus('Marked as not a transfer. Both transactions keep their categories.')
       }
       setDecided((prev) => new Map(prev).set(key, action))
       onConfirmed()
@@ -66,8 +73,10 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
       </div>
       <div className="max-h-[70vh] overflow-y-auto px-5 py-4">
         <p className="mb-3 text-sm text-gray-500">
-          These look like money moving between your own accounts. They count in income and spending until you
-          confirm the match, which files both under Transfer. Choose “Not a transfer” to stop suggesting the pair.
+          These look like money moving between your own accounts. Pairs already filed under Transfer are left out
+          of income and spending. Pairs marked “Still counts” are not, so they count in totals. Confirm the match to
+          file both under Transfer; split lines keep their own categories. Choose “Not a transfer” to stop
+          suggesting a pair; both keep their categories.
         </p>
         {error && (
           <div role="alert" className="mb-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
@@ -81,7 +90,7 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
           <div className="py-6 text-center text-sm text-gray-400">No possible transfers left to review.</div>
         )}
         <ul className="divide-y divide-gray-100">
-          {candidates.map((c) => {
+          {orderedCandidates.map((c) => {
             const key = keyOf(c)
             const outcome = decided.get(key)
             const rowBusy = busy?.key === key
@@ -97,6 +106,9 @@ export function TransferMatchesModal({ candidates, accountByID, assetByID, onClo
                 <div className="min-w-0 flex-1 text-sm">
                   <div className="flex flex-wrap items-center gap-x-2">
                     <span className="font-medium text-gray-900">{nameA}</span>
+                    {c.counts_in_reports && (
+                      <span className="rounded bg-amber-50 px-1.5 text-xs text-amber-800">Still counts</span>
+                    )}
                     <AmountDisplay amount={c.transaction_a.amount} currency={currencyA} signed />
                     <span className="text-gray-400">
                       <DateDisplay value={c.transaction_a.transaction_date} />
