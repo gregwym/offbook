@@ -73,6 +73,7 @@ GET /api/v1/me/mcp-key
 GET /api/v1/me/mcp-unified-key
 GET /api/v1/me/scope
 GET /api/v1/me/settings
+GET /api/v1/me/settings/models
 GET /api/v1/plaid/items
 GET /api/v1/plaid/items/:item_id/errors
 GET /api/v1/plaid/items/:item_id/relink

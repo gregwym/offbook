@@ -63,6 +63,12 @@ type PatternRequest struct {
 	Analyze     bool                       `json:"analyze"`
 	Choices     map[string]int64           `json:"choices"`
 	Selected    []string                   `json:"selected"`
+	// Reanalyze asks the model again about every analyzable merchant,
+	// including categories the owner set (#954). Since is the start of that
+	// pass: verdicts saved before it are stale. The server sets it on the
+	// first preview; the client sends it back on every later call.
+	Reanalyze bool       `json:"reanalyze"`
+	Since     *time.Time `json:"since"`
 }
 
 type PatternGroup struct {
@@ -128,6 +134,8 @@ type patternBook struct {
 	cache   map[string]model.AICategorizationVerdict
 	config  *model.UserSettings
 	budgets map[int64]bool
+	// since is set during a re-analysis (#954).
+	since *time.Time
 }
 
 func digest(fields ...any) string {
@@ -150,8 +158,8 @@ func (b *patternBook) budget(id int64) string {
 	return "No active budget"
 }
 
-func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, res *ApplyResult) (*patternBook, error) {
-	b := &patternBook{cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}}
+func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, since *time.Time, res *ApplyResult) (*patternBook, error) {
+	b := &patternBook{cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since}
 	settings, err := repository.NewUserSettingsRepository(s.db).Get(ctx, uid)
 	if err != nil && !errors.Is(err, repository.ErrNotFound) {
 		return nil, err
@@ -165,6 +173,13 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	b.cache, err = repository.PatternVerdicts(ctx, s.db, uid)
 	if err != nil {
 		return nil, err
+	}
+	if since != nil {
+		for k, v := range b.cache {
+			if !strings.HasPrefix(k, "skip:") && v.UpdatedAt.Before(*since) {
+				delete(b.cache, k)
+			}
+		}
 	}
 	cats, err := s.catRepo.List(ctx, uid)
 	if err != nil {
@@ -331,7 +346,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			}
 			// Keeping the category settles this decision, not the bank evidence.
 			// Reuse its pre-review verdict, but keep it out of any new request.
-			evidenceOnly := settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
+			// A re-analysis reopens settled decisions as suggestions.
+			evidenceOnly := since == nil && settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
 			purpose := digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
 				value(t.CategorizationMethod), value(next.CategoryID), value(next.CategorizationRuleID),
 				t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
@@ -369,6 +385,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				}
 				analyzable := strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
 				g.eligible = !fixed && analyzable
+				if since != nil {
+					// Transfers and security movements are never categorized.
+					g.eligible = analyzable && !transfer && !src.SecurityMovement
+				}
 				g.bankOnly = bankOnly && analyzable
 				g.cacheKey = purpose
 				g.evidenceOnly = evidenceOnly
@@ -431,7 +451,11 @@ func (b *patternBook) analysisKey() string {
 	for i, g := range b.pending {
 		scope[i] = digest(g.cacheKey, g.candidate)
 	}
-	return digest(settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.options, scope)
+	fields := []any{settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.effectiveEffort(), b.options, scope}
+	if b.since != nil {
+		fields = append(fields, "reanalyze", b.since.UTC())
+	}
+	return digest(fields...)
 }
 
 func setCategory(t *model.Transaction, id int64, method string) {
@@ -456,7 +480,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		if err != nil {
 			return err
 		}
-		if p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) {
+		if p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) || p.Effort != b.sentEffort() {
 			return ErrCategorizationSettings
 		}
 		cat, err := s.factory(p)
@@ -548,16 +572,33 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	if g.Create {
 		g.Review = true
 		g.BudgetTo = b.budget(value(g.parentID))
+		ownerSuggestion := b.since != nil && g.fixed && g.verdict != nil && from != 0 && id == from && !g.bank.SecurityMovement && !b.transfer(from)
 		if g.bankDetail != "" {
 			g.Reason = "Bank records show repeated spending on " + g.To + " under " + g.Parent + "."
 			if g.bank.Confidence == "MEDIUM" {
 				g.Reason += " AI agrees on the parent category."
 			}
+		} else if ownerSuggestion {
+			// A new category proposed for the owner's own category is still
+			// only a suggestion, never preselected.
+			g.Reliable = false
+			g.Reason = fmt.Sprintf("AI suggests %s instead of %s · %.0f%% · %s", g.To, g.From, g.verdict.Confidence*100, g.verdict.Reason)
 		} else {
 			g.Reason = fmt.Sprintf("AI %.0f%% · %s", g.verdict.Confidence*100, g.verdict.Reason)
 		}
 		if g.mixed {
 			g.Reason = "Mixed uses · " + g.Reason
+		}
+	} else if b.since != nil && g.fixed && g.verdict != nil && from != 0 && id == from && !g.bank.SecurityMovement && !b.transfer(from) {
+		// Re-analysis: a settled category only gets a suggestion, which the
+		// owner has to pick (#954).
+		if ai := b.cache[g.cacheKey].CategoryID; b.cats[ai].ID != 0 && ai != from && !b.transfer(ai) && threshold > 0 && g.verdict.Confidence >= threshold {
+			id = ai
+			g.Review = true
+			g.Reason = fmt.Sprintf("AI suggests %s instead of %s · %.0f%% · %s", b.cats[ai].Name, g.From, g.verdict.Confidence*100, g.verdict.Reason)
+			for i := range g.rows {
+				setCategory(&g.rows[i].after, id, "ai")
+			}
 		}
 	} else if !g.fixed || g.mixed && !manualCategory(&first.before) && value(first.after.CategorizationMethod) != "rule" {
 		g.Review = true
@@ -731,6 +772,8 @@ type PatternOption struct {
 	ID        int64  `json:"id"`
 	Name      string `json:"name"`
 	Budget    string `json:"budget"`
+	// ParentID lets the picker nest subcategories under their parent.
+	ParentID *int64 `json:"parent_id,omitempty"`
 }
 
 func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget *int) (ApplyResult, error) {
@@ -739,6 +782,21 @@ func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget
 
 func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, preview bool, req PatternRequest) (ApplyResult, error) {
 	if req.Analyze && !preview {
+		return ApplyResult{}, ErrPatternChanged
+	}
+	if !req.Reanalyze {
+		req.Since = nil
+	} else if req.Since == nil {
+		// Only the first preview starts a pass. Analyzing or applying
+		// without its start would silently restart it.
+		if req.Analyze || !preview {
+			return ApplyResult{}, ErrPatternChanged
+		}
+		// Postgres timestamptz keeps microseconds; matching that precision
+		// makes a verdict saved before this instant stale even within one
+		// second.
+		req.Since = new(time.Now().UTC().Truncate(time.Microsecond))
+	} else if req.Since.IsZero() || req.Since.After(time.Now()) {
 		return ApplyResult{}, ErrPatternChanged
 	}
 	return s.organize(ctx, uid, preview, req, nil)
@@ -752,10 +810,16 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		defer activeAnalyses.Delete(uid)
 	}
 	daily := budget != nil
-	res := ApplyResult{DryRun: preview}
-	b, err := s.patterns(ctx, uid, daily, &res)
+	if daily {
+		req.Since = nil
+	}
+	res := ApplyResult{DryRun: preview, ReanalyzeSince: req.Since}
+	b, err := s.patterns(ctx, uid, daily, req.Since, &res)
 	if err != nil || daily && b.config == nil {
 		return res, err
+	}
+	if b.since != nil && b.config != nil {
+		res.Estimate = b.estimate(s.batchSize)
 	}
 	if req.Analyze {
 		if budget == nil {
@@ -854,7 +918,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		res.Inbox = inbox
 		for _, o := range b.picks {
-			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID)})
+			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID), ParentID: b.cats[o.ID].ParentID})
 		}
 		return res, err
 	}

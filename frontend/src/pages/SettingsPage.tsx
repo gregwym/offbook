@@ -20,13 +20,13 @@ import {
 } from '../api/plaid'
 import { getHealth } from '../api/health'
 import { useHashAnchor } from '../hooks/useHashAnchor'
-import { getUserSettings, updateUserSettings } from '../api/userSettings'
+import { getUserSettings, listModels, updateUserSettings } from '../api/userSettings'
 import { getCategoryUsage } from '../api/categories'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { categoryErr } from '../lib/categoryErr'
 import type { Category, CategoryUsage } from '../types/category'
 import type { PlaidItem, PlaidSyncError } from '../types/plaid'
-import type { AIProvider, UpdateUserSettingsInput, UserSettingsView } from '../types/userSettings'
+import type { AIProvider, ReasoningEffort, UpdateUserSettingsInput, UserSettingsView } from '../types/userSettings'
 
 export function SettingsPage() {
   // "Manage categories" links land on #categories (#581); the reconnect
@@ -514,6 +514,36 @@ const PROTOCOL_HINTS: Record<AIProvider, string> = {
     'Any OpenAI-compatible chat-completions endpoint — OpenAI itself, or a local proxy fronting another subscription.',
 }
 
+const depthLabels: Record<ReasoningEffort, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' }
+
+// Thinking depth for categorization (#954). Only models whose parameter
+// was checked against the provider's documentation offer a choice.
+function ThinkingDepth({ settings, model, saving, onSave }: {
+  settings: UserSettingsView
+  model: string
+  saving: boolean
+  onSave: (effort: ReasoningEffort) => void
+}) {
+  const saved = (settings.preferred_model ?? '') === model.trim() && !!model.trim()
+  const efforts = saved ? settings.reasoning_efforts ?? [] : []
+  const hint = !saved
+    ? 'Save the model first.'
+    : !efforts.length
+      ? "This model uses its own default; thinking depth can't be set for it."
+      : 'Deeper thinking can pick categories more carefully but takes longer and costs more. Used for daily categorization and re-analysis.'
+  return <div>
+    <label className="block">Thinking depth
+      <select className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 disabled:bg-gray-50 disabled:text-gray-500"
+        value={efforts.length ? settings.reasoning_effort : ''} disabled={saving || !efforts.length}
+        onChange={e => onSave(e.target.value as ReasoningEffort)}>
+        {!efforts.length && <option value="">Model default</option>}
+        {efforts.map(e => <option key={e} value={e}>{depthLabels[e]}</option>)}
+      </select>
+    </label>
+    <p className="mt-1 text-xs text-gray-600">{hint}</p>
+  </div>
+}
+
 function AISettingsSection() {
   const [settings, setSettings] = useState<UserSettingsView | null>(null)
   const [loading, setLoading] = useState(true)
@@ -523,6 +553,18 @@ function AISettingsSection() {
   const [tokenDraft, setTokenDraft] = useState('')
   const [endpointDraft, setEndpointDraft] = useState('')
   const [savedFlash, setSavedFlash] = useState(false)
+  // The saved provider's own model list; undefined while loading, null when
+  // it cannot be read (the field stays free text either way).
+  const [models, setModels] = useState<string[] | null>()
+  const listable = !!settings && (settings.preferred_provider === 'openai' || (settings.preferred_provider === 'claude' && settings.api_token_set))
+  const source = settings && [settings.preferred_provider, settings.api_endpoint ?? '', settings.api_token_set].join('|')
+
+  useEffect(() => {
+    if (!listable) return
+    let live = true
+    listModels().then(ids => { if (live) setModels(ids) }, () => { if (live) setModels(null) })
+    return () => { live = false; setModels(undefined) }
+  }, [listable, source])
 
   const refresh = useCallback(() => {
     return getUserSettings()
@@ -697,13 +739,19 @@ function AISettingsSection() {
                 disabled={saving || settings.auto_categorize} />
             </label>
             <datalist id="model-ids">
-              {(settings.preferred_provider === 'claude' ? ['claude-haiku-5-5', 'claude-sonnet-5-5'] : ['gpt-5-mini', 'gpt-5.4-mini']).map(id => <option key={id} value={id} />)}
+              {(models ?? []).map(id => <option key={id} value={id} />)}
             </datalist>
+            {listable && <p className="text-xs text-gray-600">
+              {models === undefined ? 'Loading models from the provider…'
+                : models === null || !models.length ? "Couldn't load the provider's model list. Type a model ID."
+                  : models.length + ' models available from the provider. Pick one or type an ID.'}
+            </p>}
             <p className="text-xs text-gray-600">
               {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
               {' '}Sends merchant names, direction, counts and categories to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
               {' '}API charges may apply.
             </p>
+            <ThinkingDepth settings={settings} model={model} saving={saving} onSave={effort => void save({ reasoning_effort: effort })} />
             {!settings.api_token_set && <p>Save a token for this provider first.</p>}
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={settings.auto_categorize}

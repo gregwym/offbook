@@ -11,7 +11,7 @@ import (
 // tests can check how existing dismissals behave now that Skip is gone.
 func (s *CategorizationRuleService) DismissAllForTest(ctx context.Context, uid int64) error {
 	var res ApplyResult
-	b, err := s.patterns(ctx, uid, false, &res)
+	b, err := s.patterns(ctx, uid, false, nil, &res)
 	if err != nil {
 		return err
 	}

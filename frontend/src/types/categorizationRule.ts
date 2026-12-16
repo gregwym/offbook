@@ -64,7 +64,7 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
 }
 
 export type PatternCategory = { name: string, parent_id?: number }
-export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean }
+export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean, parent_id?: number }
 export type PatternGroup = {
   can_keep?: boolean
   purpose?: string
@@ -121,6 +121,20 @@ export type ApplyResult = {
   // Id of the committed run, for undo (#565). Absent on a dry run and when
   // nothing changed.
   run_id?: number
+  // Start of a re-analysis (#954). Send it back with every later call.
+  reanalyze_since?: string
+  estimate?: AnalysisEstimate
+}
+
+// Labeled guess shown before a re-analysis. usd is absent when the model
+// has no known price.
+export type AnalysisEstimate = {
+  patterns: number
+  calls: number
+  input_tokens: number
+  output_tokens: number
+  effort: string
+  usd?: number
 }
 
 // Mirrors model.RuleApplyRun — a committed apply run that can be undone

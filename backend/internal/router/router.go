@@ -184,7 +184,7 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 	// derived from SESSION_SECRET — no new operator secret.
 	userSettingsSvc := newUserSettingsService(cfg, gormDB)
 	ruleSvc.WithPatterns(userSettingsSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
-	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
+	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc).WithModels(modelLister{userSettingsSvc})
 
 	// AI statement import (ADR-0019) reuses the same per-user provider/key the
 	// chat advisor resolves — extraction is just a different capability.
@@ -411,6 +411,29 @@ func (r *aiProviderResolver) For(ctx context.Context, userID int64) (ai.Provider
 		}
 		return p, nil
 	}
+}
+
+// modelLister asks the saved provider for its models with the saved
+// endpoint and token (#954). Ollama and a Claude setup without a token have
+// no list; the Settings page keeps the free-text field.
+type modelLister struct{ settings *service.UserSettingsService }
+
+func (m modelLister) Models(ctx context.Context, userID int64) ([]string, error) {
+	resolved, err := m.settings.Resolve(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	switch resolved.Provider {
+	case "openai":
+		return ai.NewOpenAIProvider(ai.OpenAIConfig{APIKey: resolved.Token, BaseURL: resolved.Endpoint}).Models(ctx)
+	case "claude":
+		p, err := ai.NewClaudeProvider(ai.ClaudeConfig{APIKey: resolved.Token, Endpoint: resolved.Endpoint})
+		if err != nil {
+			return nil, service.ErrModelList
+		}
+		return p.Models(ctx)
+	}
+	return nil, service.ErrModelList
 }
 
 // extractorResolver maps a userID to the document extractor backed by their

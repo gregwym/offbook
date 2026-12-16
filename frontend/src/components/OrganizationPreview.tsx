@@ -2,6 +2,7 @@ import type { PatternGroup, PatternOption } from '../types/categorizationRule'
 import { addDecimal } from '../lib/decimal'
 import { field, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
 import { AmountDisplay } from './AmountDisplay'
+import { CategoryPicker } from './CategoryPicker'
 
 function Totals({ groups }: { groups: PatternGroup[] }) {
   return <div className="flex flex-wrap gap-x-3 font-medium tabular-nums">
@@ -40,11 +41,9 @@ export function CategoryEditor({ proposal, options, onChange }: {
           {options.filter(o => o.can_parent).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
         </select></label>
     </>}
-    {draft.mode === 'existing' && <label className="block space-y-1"><span>Existing category</span>
-      <select className={field} value={draft.existing ?? ''} onChange={e => onChange({ ...draft, existing: Number(e.target.value) || undefined })}>
-        <option value="">Choose a category…</option>
-        {options.map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
-      </select></label>}
+    {draft.mode === 'existing' && <div className="space-y-1"><span>Existing category</span>
+      <CategoryPicker label="Existing category" value={String(draft.existing ?? '')} placeholder="Choose a category…"
+        categories={options} onChange={v => onChange({ ...draft, existing: Number(v) || undefined })} /></div>}
   </fieldset>
 }
 

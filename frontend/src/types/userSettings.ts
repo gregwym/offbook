@@ -24,7 +24,14 @@ export type UserSettingsView = {
   // When true, uncategorized merchant strings go to the AI provider once a
   // day without a click — same stored-consent shape as auto_price_refresh.
   auto_categorize: boolean
+  // Thinking depth for categorization (#954). reasoning_efforts lists the
+  // depths the saved model accepts; empty means the model keeps its own
+  // default and the setting cannot be changed.
+  reasoning_effort: ReasoningEffort
+  reasoning_efforts: ReasoningEffort[]
 }
+
+export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 
 export type UpdateUserSettingsInput = {
   preferred_provider?: AIProvider
@@ -37,4 +44,5 @@ export type UpdateUserSettingsInput = {
   auto_price_refresh?: boolean
   auto_categorize?: boolean
   confirm_categorization?: boolean
+  reasoning_effort?: ReasoningEffort
 }

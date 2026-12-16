@@ -286,6 +286,8 @@ export const userSettings: UserSettingsView = {
   api_endpoint: null,
   api_token_set: false,
   preferred_model: null,
+  reasoning_effort: 'none',
+  reasoning_efforts: [],
   auto_price_refresh: false,
   auto_categorize: false,
 }

@@ -42,7 +42,7 @@ func (b *patternBook) missingCategory(g *pattern, threshold float64) (string, in
 	if g.Direction != categorization.AmountSignDebit {
 		return "", 0
 	}
-	if g.fixed {
+	if g.fixed && !b.suggestOnly(g) {
 		if g.bankDetail != "" && (trusted(g.bank.Confidence) || g.bank.Confidence == "MEDIUM") {
 			return g.bankDetail, g.mapped
 		}
@@ -105,7 +105,7 @@ func (b *patternBook) discoverCategories(threshold float64) {
 			// A bank purpose separates this group from the merchant's other
 			// uses. Without one, only an uncategorized flow starts selected.
 			// A group the owner skipped before never starts selected.
-			g.Reliable = !g.skipped && (!g.mixed || g.bankDetail != "" || g.rows[0].before.CategoryID == nil)
+			g.Reliable = !g.skipped && !b.suggestOnly(g) && (!g.mixed || g.bankDetail != "" || g.rows[0].before.CategoryID == nil)
 			if prop.parent != 0 {
 				g.Parent = b.cats[prop.parent].Name
 				g.parentID = &prop.parent
