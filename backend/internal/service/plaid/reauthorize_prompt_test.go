@@ -501,10 +501,10 @@ func TestListItemsWithSyncErrors_LoginRequiredFirstSync(t *testing.T) {
 	}
 }
 
-// TestListItemsWithSyncErrors_TransactionsNotOffered: an investment-only Item
-// also reports a cash account, but Plaid does not offer transactions on it.
-// Link has nothing to add, so the row must not ask for transactions consent.
-func TestListItemsWithSyncErrors_TransactionsNotOffered(t *testing.T) {
+// TestCreateUpdateLinkToken_TransactionsNotOffered: an investment-only Item
+// also reports a cash account, but Plaid does not offer transactions on it,
+// so the update Link token asks for no additional product.
+func TestCreateUpdateLinkToken_TransactionsNotOffered(t *testing.T) {
 	g := openPlaidTestDB(t)
 	const plaidItemID = "item-consent-not-offered"
 	userID, _ := seedConsentItem(t, g, plaidItemID)
@@ -533,18 +533,6 @@ func TestListItemsWithSyncErrors_TransactionsNotOffered(t *testing.T) {
 	if got := client.requestedAdditional(); len(got) != 0 {
 		t.Fatalf("additional_consented_products = %v, want none when Plaid does not offer transactions", got)
 	}
-	// The Settings list cannot tell "not offered" from "offered but not
-	// granted" from stored state yet; that needs the stored product grants
-	// awaiting approval in #904.
-	t.Skip("#904: list prompt for products Plaid does not offer awaits the stored product grants")
-	summaries, err := svc.ListItemsWithSyncErrors(ctx, userID)
-	if err != nil {
-		t.Fatalf("list: %v", err)
-	}
-	if len(summaries) != 1 || summaries[0].LastSyncStatus != "ok" {
-		t.Fatalf("summary = %+v, want status ok", summaries)
-	}
-	assertNoReauthorizePrompt(t, summaries)
 }
 
 // TestListItemsWithSyncErrors_CursorRules is case C: the stored cursor and
