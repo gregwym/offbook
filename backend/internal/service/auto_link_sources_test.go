@@ -302,6 +302,31 @@ func TestAutoLinkSources(t *testing.T) {
 				t.Fatalf("deferred evidence = %d, want 1", deferred)
 			}
 		})
+
+		t.Run("later line takes an earlier automatic match", func(t *testing.T) {
+			svc, uid, aid, g := seedPlaid(t)
+			ext := mustExtract(t, autoLinkFile)
+			preview := importAutoLinkFile(t, svc, uid, aid, "statement.csv", "swap-synthetic", ext, false, service.ImportReview{})
+			first, second := preview.Rows[0], preview.Rows[1]
+			if first.Match == 0 || second.Match == 0 || first.Match == second.Match {
+				t.Fatalf("initial matches %d and %d", first.Match, second.Match)
+			}
+			review := service.ImportReview{Matches: map[int]int64{second.Line: first.Match}}
+			revised := importAutoLinkFile(t, svc, uid, aid, "statement.csv", "swap-synthetic", ext, false, review)
+			if revised.Rows[1].Match != first.Match || revised.Rows[0].Match != second.Match {
+				t.Fatalf("swapped matches %d and %d, want %d and %d", revised.Rows[0].Match, revised.Rows[1].Match, second.Match, first.Match)
+			}
+			if revised.NewCount != 0 || revised.DuplicateCount != 3 {
+				t.Fatalf("swap preview new=%d duplicate=%d, want 0/3", revised.NewCount, revised.DuplicateCount)
+			}
+			review.Version = revised.Version
+			if committed := importAutoLinkFile(t, svc, uid, aid, "statement.csv", "swap-synthetic", ext, true, review); committed.InsertedCount != 0 {
+				t.Fatalf("swap commit inserted %d rows, want 0", committed.InsertedCount)
+			}
+			if got := autoLinkFlows(t, g, aid); got != 3 {
+				t.Fatalf("flows after swap = %d, want 3", got)
+			}
+		})
 	})
 
 	t.Run("plaid modified keeps auto-link", func(t *testing.T) {

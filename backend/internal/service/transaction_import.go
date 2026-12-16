@@ -262,6 +262,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		return nil, err
 	}
 	used := map[int64]bool{}
+	// An owner's choice keeps its entry even when an earlier line would
+	// otherwise claim it automatically.
+	chosen := map[int64]bool{}
+	for _, id := range opt.Matches {
+		chosen[id] = id > 0
+	}
 	assets := []int64{}
 	for i := range lines {
 		l := &lines[i]
@@ -338,7 +344,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if !explicit && row.Cash == nil {
 			var available []Candidate
 			for _, c := range rr.Candidates {
-				if c.Pending || used[c.ID] || !sameTrade(b, b.row(c.ID), nil) {
+				if c.Pending || used[c.ID] || chosen[c.ID] || !sameTrade(b, b.row(c.ID), nil) {
 					continue
 				}
 				available = append(available, c)
