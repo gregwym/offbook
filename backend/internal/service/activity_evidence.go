@@ -4,9 +4,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
@@ -88,6 +91,54 @@ func (e ActivityEvidence) candidates(rows []model.Transaction) []Candidate {
 		out = append(out, Candidate{r.ID, r.Source, r.Description, r.Pending})
 	}
 	return out
+}
+
+func descriptionTokens(description string) map[string]struct{} {
+	out := map[string]struct{}{}
+	var token []rune
+	flush := func() {
+		if len(token) >= 3 {
+			out[string(token)] = struct{}{}
+		}
+		token = token[:0]
+	}
+	for _, r := range strings.ToLower(description) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			token = append(token, r)
+		} else {
+			flush()
+		}
+	}
+	flush()
+	return out
+}
+
+// pickCandidate chooses the closest description among already eligible
+// occurrences, falling back to the oldest row when descriptions do not share
+// a token.
+func pickCandidate(description string, candidates []Candidate) int64 {
+	incoming := descriptionTokens(description)
+	var best int64
+	bestScore := -1
+	for _, c := range candidates {
+		if c.Pending {
+			continue
+		}
+		candidate := ""
+		if c.Description != nil {
+			candidate = *c.Description
+		}
+		score := 0
+		for token := range descriptionTokens(candidate) {
+			if _, ok := incoming[token]; ok {
+				score++
+			}
+		}
+		if score > bestScore || (score == bestScore && (best == 0 || c.ID < best)) {
+			best, bestScore = c.ID, score
+		}
+	}
+	return best
 }
 
 func (e *ActivityEvidence) save(ctx context.Context, db *gorm.DB, row ingestion.ParsedRow) error {
@@ -268,6 +319,15 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transac
 		}
 		e.Decision = "conflict"
 		e.TransactionID = prior.TransactionID
+		if !row.Pending && cash == nil && prior.TransactionID != nil {
+			var linked model.Transaction
+			err := q.Where("user_id=? AND account_id=? AND id=?", uid, aid, *prior.TransactionID).First(&linked).Error
+			if err == nil && e.compatible(linked) {
+				e.Decision = "linked"
+			} else if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+				return false, err
+			}
+		}
 	} else if len(b.Links) > 0 {
 		// Compare the exact reference, including the cash leg, before
 		// considering similar postings. A native replay needs no new link.
@@ -286,11 +346,30 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transac
 		}
 	} else {
 		var candidates []model.Transaction
-		if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?)", uid, aid, row.AssetID, e.Amount, e.Posted, e.Posted).Find(&candidates).Error; err != nil {
+		claimed := q.Model(&ActivityEvidence{}).Select("transaction_id").
+			Where("user_id=? AND account_id=? AND source='plaid' AND withdrawn_at IS NULL AND transaction_id IS NOT NULL", uid, aid)
+		if err := q.Where("user_id=? AND account_id=? AND asset_id=? AND source<>'plaid' AND amount=? AND (transaction_date=? OR posted_date=?) AND plaid_transaction_id IS NULL AND id NOT IN (?)", uid, aid, row.AssetID, e.Amount, e.Posted, e.Posted, claimed).Find(&candidates).Error; err != nil {
 			return false, err
 		}
-		if len(e.candidates(candidates)) == 0 {
-			return false, nil
+		if row.Pending || cash != nil {
+			if len(e.candidates(candidates)) == 0 {
+				return false, nil
+			}
+		} else {
+			var available []Candidate
+			for i := range candidates {
+				c := &candidates[i]
+				if c.Pending || !e.compatible(*c) || !sameTrade(b, c, nil) {
+					continue
+				}
+				available = append(available, Candidate{ID: c.ID, Source: c.Source, Description: c.Description, Pending: c.Pending})
+			}
+			id := pickCandidate(input.Description, available)
+			if id == 0 {
+				return false, nil
+			}
+			e.TransactionID, e.Decision = &id, "linked"
+			return true, e.save(ctx, tx, input)
 		}
 	}
 	if row.Pending {

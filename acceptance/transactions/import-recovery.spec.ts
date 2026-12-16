@@ -55,10 +55,9 @@ test.describe('import recovery', () => {
     await chooseStatement(page, 'september-fixed.csv', fixed)
     await page.getByRole('button', { name: 'Preview' }).click()
     await expect(page.getByText('1 new', { exact: true })).toBeVisible()
-    // A changed document needs owner direction, even for unique candidates.
-    await expect(page.getByRole('combobox', { name: /Handle line/ })).toHaveCount(19)
-    await page.getByRole('button', { name: 'Preview 19 one-to-one matches' }).click()
     await expect(page.getByText('19 duplicate', { exact: true })).toBeVisible()
+    // The existing rows link automatically; the owner can still override each one.
+    await expect(page.getByRole('combobox', { name: /Handle line/ })).toHaveCount(19)
     await expect(page.getByText(/can’t be read/)).toHaveCount(0)
     // The repaired row leads the preview, ahead of the duplicates.
     await expect(page.getByRole('dialog').locator('tbody tr').first()).toContainText('Recov Broken Date')

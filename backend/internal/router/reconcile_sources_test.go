@@ -198,21 +198,18 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	check(err)
 	ex.Source = "pdf"
 	pdf := upload(bank, "statement.pdf", "%PDF fixture", false, ex)
-	if pdf.NewCount != 0 || len(pdf.Rows[0].Candidates) != 1 {
+	if pdf.NewCount != 0 || pdf.DuplicateCount != 3 || len(pdf.Rows[0].Candidates) != 1 {
 		t.Fatalf("overlap %+v", pdf)
 	}
-	choices := map[int]int64{}
 	for _, r := range pdf.Rows {
-		choices[r.Line] = r.Candidates[0].ID
+		if r.Status != service.ImportDuplicate || r.Match == 0 || len(r.Candidates) != 1 {
+			t.Fatalf("overlap row was not linked automatically: %+v", r)
+		}
 	}
-	js, err := json.Marshal(map[string]any{"matches": choices, "preview": true})
-	check(err)
 	url := fmt.Sprintf("/transactions/import/jobs/%d/commit", *pdf.JobID)
 	var checked service.ImportResult
-	do("POST", url, string(js), 200, &checked)
-	js, err = json.Marshal(map[string]any{"matches": choices, "version": checked.Version})
-	check(err)
-	do("POST", url, string(js), 200, nil)
+	do("POST", url, `{"preview":true}`, 200, &checked)
+	do("POST", url, fmt.Sprintf(`{"version":%q}`, checked.Version), 200, nil)
 	undo(bank, *first.JobID)
 	opening("2026-02-01", "640", "950")
 	undo(bank, *pdf.JobID)
@@ -272,13 +269,16 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	card := newAccount("credit_card", "0")
 	do("POST", "/transactions", fmt.Sprintf("{\"account_id\":%d,\"transaction_date\":\"2025-03-05\",\"amount\":\"-17.99\",\"description\":\"Bakery\",\"notes\":\"keep\"}", card.ID), 201, nil)
 	photo := upload(card, "card.jpg", "synthetic photo", false, &ingestion.Extraction{Source: "photo", Rows: []ingestion.ParsedRow{ingestion.NewRow(1, "2025-03-05", "-17.99", "Bakery", 1)}})
-	if photo.NewCount != 0 || len(photo.Rows[0].Candidates) != 1 {
+	if photo.NewCount != 0 || len(photo.Rows[0].Candidates) != 1 || photo.Rows[0].Status != service.ImportDuplicate {
 		t.Fatal(photo)
 	}
 	photoID := photo.Rows[0].Candidates[0].ID
+	if photo.Rows[0].Match != photoID {
+		t.Fatalf("photo overlap was not linked automatically: %+v", photo.Rows[0])
+	}
 	url = fmt.Sprintf("/transactions/import/jobs/%d/commit", *photo.JobID)
-	do("POST", url, fmt.Sprintf(`{"matches":{"1":%d},"preview":true}`, photoID), 200, &checked)
-	do("POST", url, fmt.Sprintf(`{"matches":{"1":%d},"version":%q}`, photoID, checked.Version), 200, nil)
+	do("POST", url, `{"preview":true}`, 200, &checked)
+	do("POST", url, fmt.Sprintf(`{"version":%q}`, checked.Version), 200, nil)
 	undo(card, *photo.JobID)
 	var kept model.Transaction
 	check(db.First(&kept, photoID).Error)
@@ -325,17 +325,16 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	do("GET", path(linked)+"/transactions/evidence", "", 200, &evidence)
 	used := map[int64]bool{}
 	for _, e := range evidence {
-		if e.Source != "plaid" || e.TransactionID != nil {
+		if e.Source != "plaid" {
 			continue
 		}
-		for _, c := range e.Candidates {
-			if used[c.ID] {
-				continue
-			}
-			used[c.ID] = true
-			do("POST", path(linked)+"/transactions/evidence", fmt.Sprintf("{\"id\":%d,\"match\":%d,\"version\":%q}", e.ID, c.ID, e.Version), 200, nil)
-			break
+		if e.TransactionID == nil || e.Decision != "linked" {
+			t.Fatalf("provider overlap was not linked automatically: %+v", e)
 		}
+		if used[*e.TransactionID] {
+			t.Fatalf("two provider rows claimed ledger entry %d", *e.TransactionID)
+		}
+		used[*e.TransactionID] = true
 	}
 	if len(used) != 3 {
 		t.Fatalf("wanted three separate links, got %v", used)
@@ -412,13 +411,15 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		t.Fatal("replaying the same provider ID after matching a file produced a conflict")
 	}
 	alt := upload(linked, "both.pdf", "%PDF second fixture", false, &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{ingestion.NewRow(1, "2025-03-12", "-12", "Original", 1), ingestion.NewRow(2, "2026-10-01", "-6", "Missing", 1)}})
-	if alt.NewCount != 0 || len(alt.Rows[0].Candidates) != 1 || len(alt.Rows[1].Candidates) != 1 {
+	if alt.NewCount != 0 || len(alt.Rows[0].Candidates) != 1 || len(alt.Rows[1].Candidates) != 1 || alt.Rows[0].Status != service.ImportDuplicate || alt.Rows[1].Status != service.ImportDuplicate {
 		t.Fatal(alt)
 	}
+	if alt.Rows[0].Match != alt.Rows[0].Candidates[0].ID || alt.Rows[1].Match != alt.Rows[1].Candidates[0].ID {
+		t.Fatalf("PDF overlaps were not linked automatically: %+v", alt.Rows)
+	}
 	url = fmt.Sprintf("/transactions/import/jobs/%d/commit", *alt.JobID)
-	body := fmt.Sprintf(`"matches":{"1":%d,"2":%d}`, alt.Rows[0].Candidates[0].ID, alt.Rows[1].Candidates[0].ID)
-	do("POST", url, "{"+body+`,"preview":true}`, 200, &checked)
-	do("POST", url, fmt.Sprintf(`{%s,"version":%q}`, body, checked.Version), 200, nil)
+	do("POST", url, `{"preview":true}`, 200, &checked)
+	do("POST", url, fmt.Sprintf(`{"version":%q}`, checked.Version), 200, nil)
 	undo(linked, *matched.JobID)
 	var keptWithSource model.Transaction
 	check(db.First(&keptWithSource, alt.Rows[1].Candidates[0].ID).Error)

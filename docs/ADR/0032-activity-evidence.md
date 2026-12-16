@@ -18,6 +18,12 @@ Store changes, original coverage and reversals in the import receipt. Recheck th
 
 A historical symbol can be attributed to a current holding within one account. Count its units only in the comparison. Keep the historical asset and original events intact. Use the current holding once in current valuation. Do not turn missing quantities into zero or staking rewards into cash.
 
+## Amendment (#717)
+
+Within one account, a cross-source cash flow occurrence links automatically to a ledger row with the same signed amount, the same day on either `transaction_date` or `posted_date`, and no cash leg. Rows already claimed by the incoming source are excluded: a Plaid arrival cannot claim a row with a `plaid_transaction_id` or active `plaid` evidence pointing to it, and another line of the same file cannot claim a row another line already matched. Candidates are ranked by shared lowercase alphanumeric description tokens of at least three characters, then by lowest id. One-to-one claims let the ledger count per day and signed amount equal the maximum across sources, preserving separate same-day purchases. Pending Plaid rows keep their pending hold, trades with a cash leg keep their existing behavior, and explicit owner choices (a candidate, a separate occurrence or leaving the row for review) override the automatic link. A candidate the owner chose for one line is never claimed automatically by another line.
+
+[Actual Budget's `reconcileTransactions`](https://github.com/actualbudget/actual) is prior art for linking imported transactions without a per-row prompt. Its ±7-day window is rejected here: monthly statement boundaries can move a payment across months, and repeated daily amounts make a multi-day window ambiguous. Requiring the same day limits automatic links to occurrences the sources agree on.
+
 ## Scope of earlier decisions
 
 This decision supersedes only the indicated parts of these records.
@@ -31,6 +37,6 @@ This decision supersedes only the indicated parts of these records.
 
 ## Verification and recovery
 
-`TestReconcileSources_HTTP` exercises upload, staged commit, provider replay, correction and withdrawal with synthetic data. `TestPlaidSecurityTransfers_ReplayFromRetainedSources` covers account-specific matches. See the [product contract](../product/PRODUCT-CONTRACT.md).
+`TestReconcileSources_HTTP` exercises upload, staged commit, provider replay, correction and withdrawal with synthetic data. `TestAutoLinkSources` covers automatic cross-source links in both arrival orders, format overlap and explicit overrides. `TestPlaidSecurityTransfers_ReplayFromRetainedSources` covers account-specific matches. See the [product contract](../product/PRODUCT-CONTRACT.md).
 
 Migration 67 is additive and leaves earlier data in place. Retain the new tables and receipts on rollback. After new evidence is saved, an older image's import undo cannot see shared support. Suspend affected writes until the compatible version is restored. The down migration discards the evidence and is for disposable databases only.

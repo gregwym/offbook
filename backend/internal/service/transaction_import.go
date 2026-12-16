@@ -262,6 +262,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		return nil, err
 	}
 	used := map[int64]bool{}
+	// An owner's choice keeps its entry even when an earlier line would
+	// otherwise claim it automatically.
+	chosen := map[int64]bool{}
+	for _, id := range opt.Matches {
+		chosen[id] = id > 0
+	}
 	assets := []int64{}
 	for i := range lines {
 		l := &lines[i]
@@ -310,7 +316,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			continue
 		}
 		rr.Candidates = e.candidates(b.Rows)
-		choice := opt.Matches[row.Line]
+		choice, explicit := opt.Matches[row.Line]
 		if id, known := b.reference(uid, aid, row.Reference); known || refs[row.Reference] > 1 {
 			match := slices.ContainsFunc(rr.Candidates, func(c Candidate) bool { return c.ID == id && !c.Pending })
 			if !match || used[id] || refs[row.Reference] > 1 || !sameTrade(b, b.row(id), row.Cash) {
@@ -335,11 +341,27 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			e.TransactionID = &rr.Match
 			continue
 		}
+		if !explicit && row.Cash == nil {
+			var available []Candidate
+			for _, c := range rr.Candidates {
+				if c.Pending || used[c.ID] || chosen[c.ID] || !sameTrade(b, b.row(c.ID), nil) {
+					continue
+				}
+				available = append(available, c)
+			}
+			if id := pickCandidate(row.Description, available); id != 0 {
+				rr.Status, rr.Match = ImportDuplicate, id
+				e.TransactionID = &rr.Match
+				used[id] = true
+				continue
+			}
+		}
 		opening, anchor, protected := b.opening(l.asset)
 		rr.Early = opening != nil && beforeDay(row.Date, anchor)
 		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)
 		rr.Early = rr.Early || sameDay
-		if (protected && opening == nil) || (choice == 0 && (len(rr.Candidates) > 0 || sameDay && !slices.Contains(opt.Excluded, row.Line))) {
+		reviewCandidates := choice == 0 && (explicit || row.Cash != nil)
+		if (protected && opening == nil) || (reviewCandidates && len(rr.Candidates) > 0) || (choice == 0 && sameDay && !slices.Contains(opt.Excluded, row.Line)) {
 			rr.Status = ImportReviewRow
 			rr.Error = "Check the matching entry or cutoff"
 			continue

@@ -31,7 +31,7 @@ Choose the institution once in Plaid. Closing Link during a new connection offer
 
 ## Reconciling accounts
 
-- Open Reconcile to compare the dated ledger, pending activity, reports and statement closes. A difference may remain. Use Import statement for CSV, PDF and photos. Match a candidate, keep a separate occurrence or leave evidence for review. Check the [rules for matching and undo](../ADR/0032-activity-evidence.md).
+- Open Reconcile to compare the dated ledger, pending activity, reports and statement closes. A difference may remain. Use Import statement for CSV, PDF and photos. A same-day same-amount cash overlap from another source links automatically one-to-one; the owner can still match a candidate, keep a separate occurrence or leave evidence for review. Check the [rules for matching and undo](../ADR/0032-activity-evidence.md).
 - Review the proposed start date, amount, each affected adjustment, statement and current balance before saving changes together. Unverified intervals remain visible. Undo from import history after checking which entries retain support. See `TestReconcileSources_HTTP`.
 - A CSV can label an Activity as opening, closing, valuation, position, buy, sell, transfer or reward. Supply Date and Description, signed Amount for cash, Asset and signed Quantity for units, and the opposite signed cash Amount for a trade. Use the account currency. A reward posts only its units. A statement total does not post a transaction.
 - In Holdings, choose Change match on a historical symbol to compare its activity with a reported holding. Restore Automatic to remove the choice. The original entries remain available and historical units do not inflate the current snapshot.
