@@ -14,6 +14,7 @@ import (
 	"fmt"
 	"regexp"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/plaid/plaid-go/v40/plaid"
@@ -334,7 +335,7 @@ type Config struct {
 	RedirectURI string
 }
 
-// NewSDKClient builds an SDKClient for the US and English.
+// NewSDKClient builds an SDKClient for US and Canadian institutions, in English.
 func NewSDKClient(cfg Config) (*SDKClient, error) {
 	if cfg.ClientID == "" {
 		return nil, fmt.Errorf("plaid: ClientID is required")
@@ -349,7 +350,7 @@ func NewSDKClient(cfg Config) (*SDKClient, error) {
 
 	return &SDKClient{
 		api:         plaid.NewAPIClient(apiCfg),
-		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US},
+		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US, plaid.COUNTRYCODE_CA},
 		clientName:  "Offbook",
 		language:    "en",
 		redirectURI: cfg.RedirectURI,
@@ -412,13 +413,28 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 	}
 
 	call := c.api.PlaidApi.LinkTokenCreate(ctx)
+	countries := req.CountryCodes
 	var notice string
 	for {
+		req.SetCountryCodes(countries)
 		resp, _, err := call.LinkTokenCreateRequest(*req).Execute()
 		if err == nil {
 			return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: notice}, nil
 		}
 		details, _ := plaid.ToPlaidError(err)
+		// Production only offers countries enabled for the Plaid account, and every
+		// requested product must be enabled in each listed country. Ask for the US
+		// alone with the same products: if that works, only Canada was missing
+		// something; if not, the problem is shared and the product steps below apply
+		// to both countries.
+		if len(countries) > 1 && isInvalidInputError(details) {
+			req.SetCountryCodes([]plaid.CountryCode{plaid.COUNTRYCODE_US})
+			resp, _, err = call.LinkTokenCreateRequest(*req).Execute()
+			if err == nil {
+				return LinkToken{Token: resp.GetLinkToken(), Expiration: resp.GetExpiration(), Notice: strings.TrimSpace(canadaUnavailableNotice + " " + notice)}, nil
+			}
+			details, _ = plaid.ToPlaidError(err)
+		}
 		if details.GetErrorCode() != invalidProductCode || !slices.Contains(req.Products, plaid.PRODUCTS_TRANSACTIONS) {
 			return LinkToken{}, safeLinkTokenError(details)
 		}
@@ -443,7 +459,16 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 	}
 }
 
+func isInvalidInputError(details plaid.PlaidError) bool {
+	switch details.GetErrorType() {
+	case plaid.PLAIDERRORTYPE_INVALID_INPUT, plaid.PLAIDERRORTYPE_INVALID_REQUEST:
+		return true
+	}
+	return false
+}
+
 const (
+	canadaUnavailableNotice        = "Canadian banks aren’t available on this Plaid account yet."
 	invalidProductCode             = "INVALID_PRODUCT"
 	plaidMaxTransactionHistoryDays = 730
 )

@@ -163,7 +163,7 @@ export function AccountsAddPage() {
       )}
 
       {linkToken && <NewLink token={linkToken} onSuccess={runExchangeAndSync} onExit={onExit} />}
-      {notice && mode === 'picker' && <p role="status" className="mt-3 text-sm text-amber-800">{notice}</p>}
+      {notice && <p role="status" className="mt-3 text-sm text-amber-800">{notice}</p>}
 
       {mode !== 'picker' && (
         <ManualAccountForm

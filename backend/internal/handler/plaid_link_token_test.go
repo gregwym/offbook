@@ -44,33 +44,38 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			product:   "investments",
 			responses: []string{success},
 		},
+		// Each product step asks for US and Canada first. When that is rejected,
+		// the same request for the US alone tells a Canada-only gap (the US
+		// request succeeds) from a shared product gap (the next step keeps both).
 		{name: "default with both consents and optional name", product: "transactions", responses: []string{success}},
-		{name: "without optional identity", product: "transactions", responses: []string{invalid, success}},
-		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, success}},
-		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
-		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
+		{name: "Canada rejected, US keeps both consents", product: "transactions", responses: []string{invalid, success}},
+		{name: "without optional identity in both countries", product: "transactions", responses: []string{invalid, invalid, success}},
+		{name: "US without identity, Canada rejected", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
+		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
+		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, success}},
+		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, success}},
 		{
 			name:      "bank still rejected with Transactions only",
 			product:   "transactions",
-			responses: []string{invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
+			responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, strings.Replace(invalid, "InitialRequest", "FinalRequest", 1)},
 			wantError: "Plaid rejected the connection request with only bank transactions. Share this message with your Offbook administrator.\nPlaid error: INVALID_PRODUCT\nPlaid request ID: FinalRequest",
 		},
 		{
 			name:      "bank gets a different structured error",
 			product:   "transactions",
-			responses: []string{strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_API_KEYS", 1)},
+			responses: []string{invalid, strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_API_KEYS", 1)},
 			wantError: generic + "\nPlaid error: INVALID_API_KEYS\nPlaid request ID: InitialRequest",
 		},
 		{
 			name:      "brokerage gets INVALID_PRODUCT",
 			product:   "investments",
-			responses: []string{invalid},
+			responses: []string{invalid, invalid},
 			wantError: generic + "\nPlaid error: INVALID_PRODUCT\nPlaid request ID: InitialRequest",
 		},
 		{
 			name:    "unsafe code and request ID",
 			product: "transactions",
-			responses: []string{`{
+			responses: []string{invalid, `{
 				"error_type":"INVALID_INPUT",
 				"error_code":"https://private.example/redirect",
 				"request_id":"access-sandbox-fake-token",
@@ -146,6 +151,10 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				if (len(requests) > 1) != (got.Data.Notice != "") {
 					t.Errorf("unexpected scope notice: %q", got.Data.Notice)
 				}
+				usOnly := len(requests)%2 == 0
+				if usOnly != strings.HasPrefix(got.Data.Notice, "Canadian banks aren’t available on this Plaid account yet.") {
+					t.Errorf("Canada notice = %q, want it only when the US-only request succeeded", got.Data.Notice)
+				}
 				if res.Code != http.StatusOK || got.Data.LinkToken != token {
 					t.Errorf("status = %d, response = %s, want 200 with Link token", res.Code, res.Body)
 				}
@@ -156,20 +165,25 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Errorf("got %d Plaid requests, want %d", len(requests), len(tc.responses))
 			}
 			for i, body := range requests {
+				countries := []any{"US", "CA"}
+				if i%2 == 1 {
+					countries = []any{"US"}
+				}
+				step := i / 2 // product fallback step; each step tries US+CA, then US alone
 				want := map[string]any{
 					"client_name":   "Offbook",
 					"language":      "en",
-					"country_codes": []any{"US"},
+					"country_codes": countries,
 					"user":          map[string]any{"client_user_id": "user-1"},
 					"redirect_uri":  redirectURI,
 					"products":      []any{tc.product},
 				}
-				if i == 0 && tc.product == "transactions" {
+				if step == 0 && tc.product == "transactions" {
 					want["optional_products"] = []any{"identity"}
 				}
 				if tc.product == "transactions" {
 					want["transactions"] = map[string]any{"days_requested": float64(730)}
-					switch i {
+					switch step {
 					case 0, 1:
 						want["additional_consented_products"] = []any{"investments", "liabilities"}
 					case 2:
