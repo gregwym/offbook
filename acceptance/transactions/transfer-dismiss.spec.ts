@@ -50,7 +50,7 @@ test.describe('reject a wrong transfer match', () => {
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('QA Card')
     await expect(dialog).toContainText('QA Checking')
-    await expect(dialog.getByText('Still counts')).toBeVisible()
+    await expect(dialog.getByText('Still counts', { exact: true })).toBeVisible()
     const notTransfer = dialog.getByRole('button', { name: /^Not a transfer/ })
     const confirm = dialog.getByRole('button', { name: /^Confirm match/ })
     await expect(notTransfer).toBeVisible()
