@@ -1,6 +1,21 @@
 export type AIProtocol = 'openai' | 'claude' | 'ollama'
-export type ReasoningEffort = 'none' | 'low' | 'medium' | 'high'
 export type AIUseCaseKey = 'categorization' | 'statement_extraction' | 'personal_qa' | 'household_qa'
+
+export type EffortCapabilityStatus = 'supported' | 'unsupported' | 'unknown'
+
+export type EffortCapability = {
+  status: EffortCapabilityStatus
+  options: string[]
+}
+
+export type ModelCapability = {
+  effort: EffortCapability
+}
+
+export type AIConnectionModelCatalog = {
+  models: string[]
+  capabilities?: Record<string, ModelCapability>
+}
 
 export type GlobalAIConnection = {
   id: number
@@ -20,8 +35,8 @@ export type GlobalAIUseCase = {
   protocol?: AIProtocol
   host?: string
   model: string
-  effort: ReasoningEffort | null
-  efforts?: ReasoningEffort[]
+  effort: string | null
+  efforts?: string[]
   revision: number
   active_since?: string
 }

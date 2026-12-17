@@ -115,6 +115,13 @@ type AdoptLegacyInput struct {
 	PreviewVersion string
 }
 
+// ModelCatalogReader reads model IDs and per-model effort metadata from an
+// existing administrator-managed connection using its stored protocol,
+// endpoint and decrypted credential. It is injected by the router.
+type ModelCatalogReader interface {
+	ReadModelCatalog(ctx context.Context, protocol, endpoint, token string) (categorization.ModelCatalog, error)
+}
+
 type GlobalAISettingsService struct {
 	repo   repository.GlobalAISettingsRepository
 	legacy repository.UserSettingsRepository
@@ -126,6 +133,7 @@ type GlobalAISettingsService struct {
 	sampleKit            *ClassificationSampleKit
 	samplePrice          func(provider, model string) (categorization.Price, bool)
 	sampleBudgetMicroUSD int64
+	catalogReader        ModelCatalogReader
 }
 
 func NewGlobalAISettingsService(repo repository.GlobalAISettingsRepository, legacy repository.UserSettingsRepository, users repository.UserRepository, box *crypto.SecretBox) *GlobalAISettingsService {
@@ -134,6 +142,11 @@ func NewGlobalAISettingsService(repo repository.GlobalAISettingsRepository, lega
 
 func (s *GlobalAISettingsService) WithDB(db *gorm.DB) *GlobalAISettingsService {
 	s.db = db
+	return s
+}
+
+func (s *GlobalAISettingsService) WithModelCatalogReader(r ModelCatalogReader) *GlobalAISettingsService {
+	s.catalogReader = r
 	return s
 }
 
@@ -238,7 +251,6 @@ func useCaseView(key string, cfg *model.AIUseCaseConfig, conn *model.AIConnectio
 	v.Host = hostOf(conn.Endpoint)
 	v.Model = cfg.Model
 	v.Effort = cfg.Effort
-	v.Efforts = categorization.ReasoningEfforts(conn.Protocol, cfg.Model)
 	return v
 }
 
@@ -405,8 +417,6 @@ func (s *GlobalAISettingsService) Get(ctx context.Context, userID int64) (*Globa
 		}
 		v := useCaseView(key, &row, &conn)
 		if v.Enabled {
-			// Effort choices are editor metadata, not a read-only summary.
-			v.Efforts = nil
 			out.UseCases = append(out.UseCases, v)
 		}
 	}
@@ -596,10 +606,21 @@ func (s *GlobalAISettingsService) SaveUseCase(ctx context.Context, userID int64,
 			trimmed := strings.TrimSpace(*effort)
 			if trimmed == "" {
 				effort = nil
+			} else if len([]rune(trimmed)) > 80 {
+				return nil, ErrReasoningEffort
 			} else {
 				effort = &trimmed
-				if !categorization.SupportsEffort(conn.Protocol, modelID, trimmed) {
-					return nil, ErrReasoningEffort
+				unchanged := existing != nil && existing.ConnectionID != nil &&
+					*existing.ConnectionID == conn.ID && existing.Model == modelID &&
+					existing.Effort != nil && *existing.Effort == trimmed
+				if !unchanged {
+					cap, cerr := s.useCaseEffortCapability(ctx, conn, modelID)
+					if cerr != nil {
+						return nil, cerr
+					}
+					if !cap.Supports(trimmed) {
+						return nil, ErrReasoningEffort
+					}
 				}
 			}
 		}
@@ -655,6 +676,51 @@ func (s *GlobalAISettingsService) ConnectionForModelList(ctx context.Context, us
 		return "", "", "", ErrAIModelListUnavailable
 	}
 	return c.Protocol, c.Endpoint, token, nil
+}
+
+// ModelCatalog authorizes an administrator, decrypts the stored credential for
+// this one connection and returns exact model IDs plus server-owned effort
+// capabilities. Handlers never see the credential or provider response body.
+func (s *GlobalAISettingsService) ModelCatalog(ctx context.Context, userID, connectionID int64) (*categorization.ModelCatalog, error) {
+	protocol, endpoint, token, err := s.ConnectionForModelList(ctx, userID, connectionID)
+	if err != nil {
+		return nil, err
+	}
+	if s.catalogReader == nil {
+		return nil, ErrAIModelListUnavailable
+	}
+	catalog, err := s.catalogReader.ReadModelCatalog(ctx, protocol, endpoint, token)
+	if err != nil {
+		return nil, ErrAIModelListUnavailable
+	}
+	normalized := categorization.NormalizeModelCatalog(catalog)
+	return &normalized, nil
+}
+
+// useCaseEffortCapability validates a newly saved explicit effort. OpenAI's
+// official endpoint uses the documented Chat Completions table directly; a
+// compatible proxy or Claude/Ollama connection is checked against the exact
+// IDs returned by that existing connection's metadata endpoint.
+func (s *GlobalAISettingsService) useCaseEffortCapability(ctx context.Context, conn *model.AIConnection, modelID string) (categorization.EffortCapability, error) {
+	if conn.Protocol == "openai" && (officialOpenAIEndpoint(conn.Endpoint) || s.catalogReader == nil) {
+		return categorization.OpenAIEffortCapability(modelID), nil
+	}
+	if s.catalogReader == nil {
+		return categorization.UnknownEffortCapability(), nil
+	}
+	token, err := decryptConnectionToken(s.box, conn)
+	if err != nil {
+		return categorization.UnknownEffortCapability(), ErrAIModelListUnavailable
+	}
+	catalog, err := s.catalogReader.ReadModelCatalog(ctx, conn.Protocol, conn.Endpoint, token)
+	if err != nil {
+		return categorization.UnknownEffortCapability(), ErrAIModelListUnavailable
+	}
+	normalized := categorization.NormalizeModelCatalog(catalog)
+	if !normalized.HasModel(modelID) {
+		return categorization.UnknownEffortCapability(), nil
+	}
+	return normalized.Capability(modelID), nil
 }
 
 func decryptConnectionToken(box *crypto.SecretBox, c *model.AIConnection) (string, error) {
@@ -715,7 +781,10 @@ func (s *GlobalAISettingsService) resolveFromSnapshot(snap *globalAISnapshot, ke
 		Host: hostOf(conn.Endpoint), Since: cfg.ActiveSince, Revision: cfg.Revision,
 		ActiveSince: cfg.ActiveSince,
 	}
-	if cfg.Effort != nil && categorization.SupportsEffort(conn.Protocol, cfg.Model, *cfg.Effort) {
+	if cfg.Effort != nil && *cfg.Effort != "" {
+		// The stored value was validated when it was saved. Runtime never
+		// re-reads capability metadata or filters it through a stale list, so
+		// a provider outage or process restart cannot drop a saved choice.
 		out.Effort = *cfg.Effort
 	}
 	return out, cfg, conn, nil
@@ -980,7 +1049,7 @@ func (s *GlobalAISettingsService) previewFromLegacy(row *model.UserSettings, use
 		p.Model = modelID
 		catEnabled := row.AutoCategorize && row.CategorizeSince != nil
 		var catEffort *string
-		if row.ReasoningEffort != "" && categorization.SupportsEffort(protocol, modelID, row.ReasoningEffort) {
+		if row.ReasoningEffort != "" && legacySupportsReasoningEffort(protocol, modelID, row.ReasoningEffort) {
 			e := row.ReasoningEffort
 			catEffort = &e
 		}

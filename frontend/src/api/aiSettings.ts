@@ -1,11 +1,11 @@
 import { apiClient, type ApiItem } from './client'
 import type {
   AIClassificationSamplePreview,
+  AIConnectionModelCatalog,
   AIProtocol,
   AIUseCaseKey,
   GlobalAIConnection,
   GlobalAISettings,
-  ReasoningEffort,
 } from '../types/aiSettings'
 
 function errorBody(err: unknown): { code?: string; error?: string } {
@@ -71,10 +71,14 @@ export async function deleteAIConnection(id: number): Promise<void> {
   }
 }
 
-export async function listAIConnectionModels(id: number): Promise<string[]> {
+export async function listAIConnectionModels(id: number): Promise<AIConnectionModelCatalog> {
   try {
-    const res = await apiClient.get<ApiItem<{ models: string[] }>>(`/ai/connections/${id}/models`)
-    return res.data.data.models
+    const res = await apiClient.get<ApiItem<AIConnectionModelCatalog>>(`/ai/connections/${id}/models`)
+    const data = res.data.data
+    return {
+      models: Array.isArray(data?.models) ? data.models : [],
+      capabilities: data?.capabilities ?? {},
+    }
   } catch (err) {
     return wrap(err)
   }
@@ -85,7 +89,7 @@ export async function saveAIUseCase(
   input: {
     connection_id: number | null
     model: string
-    effort: ReasoningEffort | null
+    effort: string | null
     revision: number
     config_version: string
     confirm?: boolean

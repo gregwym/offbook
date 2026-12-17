@@ -24,11 +24,17 @@ func TestCategorizeThinkingDepthRequest(t *testing.T) {
 	}{
 		{"luna none", "openai", "gpt-6-luna", "none", map[string]any{"reasoning_effort": "none"}, nil, 2048},
 		{"luna high", "openai", "gpt-6-luna", "high", map[string]any{"reasoning_effort": "high"}, nil, 16384},
-		{"unknown openai", "openai", "selected", "high", nil, []string{"reasoning_effort"}, 2048},
+		{"luna xhigh", "openai", "gpt-6-luna", "xhigh", map[string]any{"reasoning_effort": "xhigh"}, nil, 32768},
+		{"sol max", "openai", "gpt-6.2-sol", "max", map[string]any{"reasoning_effort": "max"}, nil, 65536},
 		{"luna without depth", "openai", "gpt-6-luna", "", nil, []string{"reasoning_effort"}, 2048},
 		{"haiku none", "claude", "claude-haiku-5-5", "none", map[string]any{"thinking": map[string]any{"type": "disabled"}, "output_config": map[string]any{"effort": "low"}}, nil, 2048},
 		{"haiku medium", "claude", "claude-haiku-5-5", "medium", map[string]any{"thinking": map[string]any{"type": "adaptive"}, "output_config": map[string]any{"effort": "medium"}}, nil, 8192},
-		{"unknown claude", "claude", "claude-sonnet-5-5", "none", nil, []string{"thinking", "output_config"}, 2048},
+		{"haiku max", "claude", "claude-haiku-5-5", "max", map[string]any{"thinking": map[string]any{"type": "adaptive"}, "output_config": map[string]any{"effort": "max"}}, nil, 65536},
+		{"haiku without depth", "claude", "claude-haiku-5-5", "", nil, []string{"thinking", "output_config"}, 2048},
+		{"ollama named level", "ollama", "gpt-oss", "high", map[string]any{"think": "high"}, nil, 16384},
+		{"ollama boolean on", "ollama", "qwen3", "bool:true", map[string]any{"think": true}, nil, 65536},
+		{"ollama boolean off", "ollama", "qwen3", "bool:false", map[string]any{"think": false}, nil, 2048},
+		{"ollama without depth", "ollama", "qwen3", "", nil, []string{"think"}, 2048},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var body map[string]any
@@ -38,11 +44,17 @@ func TestCategorizeThinkingDepthRequest(t *testing.T) {
 					t.Error(err)
 				}
 				verdicts := `{"verdicts":[]}`
-				if tc.provider == "claude" {
+				switch tc.provider {
+				case "claude":
 					writeExtractText(t, w, verdicts)
-					return
+				case "ollama":
+					_ = json.NewEncoder(w).Encode(map[string]any{
+						"message": ollamaMessage{Role: "assistant", Content: verdicts},
+						"done":    true, "done_reason": "stop",
+					})
+				default:
+					_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": openAIMessage{Role: "assistant", Content: verdicts}}}})
 				}
-				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": openAIMessage{Role: "assistant", Content: verdicts}}}})
 			}))
 			defer srv.Close()
 			cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: tc.provider, Model: tc.model, Effort: tc.effort, Token: "fixture", Endpoint: srv.URL})
@@ -63,6 +75,13 @@ func TestCategorizeThinkingDepthRequest(t *testing.T) {
 				if _, ok := body[k]; ok {
 					t.Errorf("unexpected %s = %v", k, body[k])
 				}
+			}
+			if tc.provider == "ollama" {
+				options, _ := body["options"].(map[string]any)
+				if options == nil || options["num_predict"] != tc.maxTokens {
+					t.Errorf("options = %v, want num_predict %v", body["options"], tc.maxTokens)
+				}
+				return
 			}
 			key := "max_tokens"
 			if tc.provider == "openai" {

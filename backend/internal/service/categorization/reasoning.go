@@ -1,59 +1,42 @@
 package categorization
 
-import "slices"
-
-// Thinking depths the owner can choose for categorization (#954).
+// Thinking depths the owner can choose (#954, extended for #970). OpenAI,
+// Claude and Ollama named levels use their protocol strings; Ollama boolean
+// choices use OllamaThinkFalse / OllamaThinkTrue so storage is unambiguous.
 const (
-	EffortNone   = "none"
-	EffortLow    = "low"
-	EffortMedium = "medium"
-	EffortHigh   = "high"
+	EffortNone    = "none"
+	EffortMinimal = "minimal"
+	EffortLow     = "low"
+	EffortMedium  = "medium"
+	EffortHigh    = "high"
+	EffortXHigh   = "xhigh"
+	EffortMax     = "max"
 )
-
-var allEfforts = []string{EffortNone, EffortLow, EffortMedium, EffortHigh}
-
-// reasoningModels lists the models whose thinking parameters were checked
-// against the provider documentation (OpenAI Chat Completions
-// `reasoning_effort` and model pages; Anthropic `thinking` and
-// `output_config.effort`). Any other model keeps the request it got before
-// the setting existed, because an unknown parameter or value can be a 400.
-var reasoningModels = map[string]map[string][]string{
-	"openai": {
-		"gpt-6-luna":    allEfforts,
-		"gpt-5.6-sol":   allEfforts,
-		"gpt-5.6-terra": allEfforts,
-		"gpt-5.6-luna":  allEfforts,
-	},
-	"claude": {
-		// Thinking can be disabled at effort high or below.
-		"claude-haiku-5-5": allEfforts,
-	},
-}
-
-// ReasoningEfforts returns the depths a provider and model accept, empty
-// when the model is not known to take a thinking parameter.
-func ReasoningEfforts(provider, model string) []string {
-	return append([]string{}, reasoningModels[provider][model]...)
-}
-
-// SupportsEffort reports whether the model accepts this depth.
-func SupportsEffort(provider, model, effort string) bool {
-	return slices.Contains(reasoningModels[provider][model], effort)
-}
 
 // MaxTokens is the completion cap for a depth. Both providers count
 // thinking tokens against it, so deeper thinking needs more room for the
-// same JSON answer.
+// same JSON answer. Known older levels keep their previous caps; newer and
+// future API-published levels get a conservative, non-zero cap.
 func MaxTokens(effort string) int {
 	switch effort {
+	case EffortNone, EffortMinimal, OllamaThinkFalse:
+		return 2048
 	case EffortLow:
 		return 4096
 	case EffortMedium:
 		return 8192
 	case EffortHigh:
 		return 16384
+	case EffortXHigh:
+		return 32768
+	case EffortMax:
+		return 65536
+	default:
+		// An explicit level not yet listed by this binary (for example a
+		// future protocol level returned by model metadata) must not be
+		// silently treated as no effort.
+		return 65536
 	}
-	return 2048
 }
 
 // The numbers below only feed the cost estimate shown before a
@@ -61,7 +44,14 @@ func MaxTokens(effort string) int {
 // measurement. Prices are USD per million tokens from the provider's
 // pricing page (OpenAI, 2026-12-15); a model without a price shows tokens
 // only.
-var reasoningAllowance = map[string]int{EffortLow: 1000, EffortMedium: 3000, EffortHigh: 8000}
+var reasoningAllowance = map[string]int{
+	EffortMinimal: 500,
+	EffortLow:     1000,
+	EffortMedium:  3000,
+	EffortHigh:    8000,
+	EffortXHigh:   16000,
+	EffortMax:     24000,
+}
 
 // EstimatedPromptTokens covers the fixed instructions sent with every
 // categorization call.
@@ -77,7 +67,17 @@ var prices = map[string]map[string]Price{
 }
 
 // ReasoningAllowance is the assumed thinking tokens per call at a depth.
-func ReasoningAllowance(effort string) int { return reasoningAllowance[effort] }
+// Explicit off/default is zero; a future or unnamed explicit level gets the
+// conservative maximum allowance rather than being counted as zero.
+func ReasoningAllowance(effort string) int {
+	if effort == "" || effort == EffortNone || effort == OllamaThinkFalse {
+		return 0
+	}
+	if allowance, ok := reasoningAllowance[effort]; ok {
+		return allowance
+	}
+	return reasoningAllowance[EffortMax]
+}
 
 // ModelPrice returns the list price for a model, if known.
 func ModelPrice(provider, model string) (Price, bool) {

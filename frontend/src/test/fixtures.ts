@@ -293,7 +293,7 @@ export const globalAISettings = {
   ],
   use_cases: [
     { key: 'categorization' as const, enabled: false, model: '', effort: null, revision: 0 },
-    { key: 'statement_extraction' as const, enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai' as const, host: 'api.openai.com', model: 'gpt-6-luna', effort: null, efforts: ['none', 'low', 'medium', 'high'], revision: 1 },
+    { key: 'statement_extraction' as const, enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai' as const, host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1 },
     { key: 'personal_qa' as const, enabled: false, model: '', effort: null, revision: 0 },
     { key: 'household_qa' as const, enabled: false, model: '', effort: null, revision: 0 },
   ],

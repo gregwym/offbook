@@ -102,7 +102,7 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 		body.ReasoningEffort = req.Effort
 	}
 	if req.MaxTokens > 0 {
-		body.MaxTokens = req.MaxTokens
+		body.MaxCompletionTokens = req.MaxTokens
 	}
 
 	raw, err := json.Marshal(body)
@@ -239,12 +239,12 @@ func (p *OpenAIProvider) readStream(ctx context.Context, body io.ReadCloser, out
 
 // openAIRequest mirrors POST /chat/completions body (streaming subset).
 type openAIRequest struct {
-	Model           string               `json:"model"`
-	Messages        []openAIMessage      `json:"messages"`
-	Stream          bool                 `json:"stream"`
-	MaxTokens       int                  `json:"max_tokens,omitempty"`
-	StreamOptions   *openAIStreamOptions `json:"stream_options,omitempty"`
-	ReasoningEffort *string              `json:"reasoning_effort,omitempty"`
+	Model               string               `json:"model"`
+	Messages            []openAIMessage      `json:"messages"`
+	Stream              bool                 `json:"stream"`
+	MaxCompletionTokens int                  `json:"max_completion_tokens,omitempty"`
+	StreamOptions       *openAIStreamOptions `json:"stream_options,omitempty"`
+	ReasoningEffort     *string              `json:"reasoning_effort,omitempty"`
 }
 
 type openAIMessage struct {

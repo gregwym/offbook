@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -20,6 +21,36 @@ var (
 	// ErrModelList means the saved provider has no model list to ask.
 	ErrModelList = errors.New("no model list for this provider")
 )
+
+// Legacy personal AI settings keep their pre-#960 behavior. The old
+// user_settings table stays readable and writable through its existing API,
+// but it is never a runtime fallback for global use cases. The compatibility
+// table is deliberately limited to the five models and four levels that old
+// releases validated; new global capability metadata does not silently widen
+// old personal settings.
+var allLegacyEfforts = []string{
+	categorization.EffortNone, categorization.EffortLow, categorization.EffortMedium, categorization.EffortHigh,
+}
+
+var legacyReasoningModels = map[string]map[string][]string{
+	"openai": {
+		"gpt-6-luna":    allLegacyEfforts,
+		"gpt-5.6-sol":   allLegacyEfforts,
+		"gpt-5.6-terra": allLegacyEfforts,
+		"gpt-5.6-luna":  allLegacyEfforts,
+	},
+	"claude": {
+		"claude-haiku-5-5": allLegacyEfforts,
+	},
+}
+
+func legacyReasoningEfforts(provider, model string) []string {
+	return append([]string{}, legacyReasoningModels[provider][model]...)
+}
+
+func legacySupportsReasoningEffort(provider, model, effort string) bool {
+	return slices.Contains(legacyReasoningModels[provider][model], effort)
+}
 
 // UserSettingsView is the redacted shape returned over the API. The API
 // token is NEVER returned to the client — only a boolean flag — because
@@ -174,12 +205,12 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 	// A depth the provider and model do not accept falls back to the
 	// request every model got before the setting existed. Changing only
 	// the depth keeps the categorization confirmation.
-	if !categorization.SupportsEffort(row.PreferredProvider, value(row.PreferredModel), row.ReasoningEffort) {
+	if !legacySupportsReasoningEffort(row.PreferredProvider, value(row.PreferredModel), row.ReasoningEffort) {
 		row.ReasoningEffort = categorization.EffortNone
 	}
 	if in.ReasoningEffort != nil {
 		e := strings.TrimSpace(*in.ReasoningEffort)
-		if !categorization.SupportsEffort(row.PreferredProvider, value(row.PreferredModel), e) {
+		if !legacySupportsReasoningEffort(row.PreferredProvider, value(row.PreferredModel), e) {
 			return nil, ErrReasoningEffort
 		}
 		row.ReasoningEffort = e
@@ -247,7 +278,7 @@ func (s *UserSettingsService) Resolve(ctx context.Context, userID int64) (*Resol
 	if row.APIEndpoint != nil {
 		out.Endpoint = *row.APIEndpoint
 	}
-	if categorization.SupportsEffort(out.Provider, out.Model, row.ReasoningEffort) {
+	if legacySupportsReasoningEffort(out.Provider, out.Model, row.ReasoningEffort) {
 		out.Effort = row.ReasoningEffort
 	}
 	if len(row.APITokenEnc) > 0 {
@@ -285,6 +316,6 @@ func view(s *model.UserSettings) *UserSettingsView {
 		AutoPriceRefresh:  s.AutoPriceRefresh,
 		AutoCategorize:    s.AutoCategorize && s.CategorizeSince != nil,
 		ReasoningEffort:   s.ReasoningEffort,
-		ReasoningEfforts:  categorization.ReasoningEfforts(s.PreferredProvider, value(s.PreferredModel)),
+		ReasoningEfforts:  legacyReasoningEfforts(s.PreferredProvider, value(s.PreferredModel)),
 	}
 }

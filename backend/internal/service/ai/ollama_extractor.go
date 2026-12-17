@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"strings"
 
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -19,18 +20,19 @@ import (
 type OllamaExtractor struct {
 	baseURL string
 	model   string
+	effort  string
 	http    *http.Client
 }
 
-func NewOllamaExtractor(baseURL, model string) *OllamaExtractor {
+func NewOllamaExtractor(baseURL, model, effort string) *OllamaExtractor {
 	base := strings.TrimRight(baseURL, "/")
 	if base == "" {
 		base = DefaultOllamaBaseURL
 	}
 	return &OllamaExtractor{
-		baseURL: base, model: model,
+		baseURL: base, model: model, effort: effort,
 		http: &http.Client{
-			Timeout:       categorizeTimeout(""),
+			Timeout:       categorizeTimeout(effort),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		},
 	}
@@ -58,6 +60,7 @@ type ollamaExtractRequest struct {
 	Messages []ollamaExtractMessage `json:"messages"`
 	Stream   bool                   `json:"stream"`
 	Format   map[string]any         `json:"format"`
+	Think    *ollamaThinkValue      `json:"think,omitempty"`
 	Options  map[string]any         `json:"options,omitempty"`
 }
 
@@ -168,6 +171,10 @@ func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	default:
 		return nil, ingestion.ErrUnsupportedMediaType
 	}
+	options := map[string]any{"temperature": 0}
+	if e.effort != "" {
+		options["num_predict"] = categorization.MaxTokens(e.effort)
+	}
 	reqBody := ollamaExtractRequest{
 		Model: e.model,
 		Messages: []ollamaExtractMessage{
@@ -176,7 +183,8 @@ func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		},
 		Stream:  false,
 		Format:  ollamaExtractSchema(),
-		Options: map[string]any{"temperature": 0},
+		Think:   newOllamaThinkValue(e.effort),
+		Options: options,
 	}
 	raw, err := json.Marshal(reqBody)
 	if err != nil {
