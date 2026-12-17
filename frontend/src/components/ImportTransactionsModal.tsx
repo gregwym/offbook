@@ -1220,7 +1220,7 @@ function PreviewSummary({
                         <CategoryPicker
                           label={`Category for ${row.description || 'card credit'} (line ${row.line})`}
                           value={String(rowCategories[row.card_credit.row_key] ?? row.card_credit.category_id ?? '')}
-                          placeholder={row.card_credit.needs_category ? 'Choose a category…' : (row.card_credit.category_name ?? 'Uncategorized (counted as income)')}
+                          placeholder={row.card_credit.needs_category ? 'Choose a category…' : (row.card_credit.category_name ?? 'Uncategorized')}
                           categories={categories}
                           disabled={disabled}
                           onChange={(value) => onCardCategoryChange(row.card_credit!.row_key, value)}
