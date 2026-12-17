@@ -941,7 +941,7 @@ func (o Organizer) exactChoiceBefore(g *pattern) bool {
 	}
 	earliest := &g.rows[0].before
 	for i := range g.rows[1:] {
-		t := &g.rows[i].before
+		t := &g.rows[i+1].before
 		day, min := t.TransactionDate.Format("2006-01-02"), earliest.TransactionDate.Format("2006-01-02")
 		if day < min || day == min && t.ID < earliest.ID {
 			earliest = t

@@ -478,6 +478,38 @@ func TestOrganizeMerchantPurposeBoundaries(t *testing.T) {
 		mpCheckCache(t, f, cacheBefore, "later history")
 	})
 
+	t.Run("multi-target earliest date with larger id", func(t *testing.T) {
+		f := newMPFixture(t)
+		f.manual(t, "Order Market", "2026-04-02", f.groceries, mpDepartmentBank)
+		// Both targets share one group. The first inserted row is later (May 5)
+		// than the second (May 1), so the earliest target has the larger id.
+		laterTarget := f.target(t, "Order Market", 5, -17, mpOnlineBank, withPlaidDefaultCategory(f.shopping))
+		earlierTarget := f.target(t, "Order Market", 1, -17, mpOnlineBank, withPlaidDefaultCategory(f.shopping))
+		laterHistory := f.manual(t, "Order Market", "2026-05-03", f.child, mpOnlineBank)
+		laterBefore := repeatReload(t, f.db, f.uid, laterTarget.ID)
+		earlierBefore := repeatReload(t, f.db, f.uid, earlierTarget.ID)
+		historyBefore := repeatReload(t, f.db, f.uid, laterHistory.ID)
+		cacheBefore := repeatCacheRows(t, f.db, f.uid)
+		p, err := f.svc.Preview(ctx, f.uid, "organize")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := mpGroup(t, p, "Order Market")
+		if g.Count != 2 || g.Review != true || g.FromID != f.shopping || !strings.Contains(strings.ToLower(g.Reason), "mixed uses") {
+			t.Fatalf("history later than the earliest target must not preselect the group: %+v", g)
+		}
+		if mpNeedsTick(p.Groups) != 1 {
+			t.Fatalf("multi-target group should need one manual tick: %+v", p.Groups)
+		}
+		if res, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{}); err != nil || res.Updated != 0 || res.RunID != nil {
+			t.Fatalf("default apply used history later than the earliest target: %+v %v", res, err)
+		}
+		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, laterTarget.ID), laterBefore, "multi-target later row")
+		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, earlierTarget.ID), earlierBefore, "multi-target earliest row")
+		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, laterHistory.ID), historyBefore, "multi-target history row")
+		mpCheckCache(t, f, cacheBefore, "multi-target later history")
+	})
+
 	t.Run("same day history uses id order", func(t *testing.T) {
 		t.Run("earlier id proves", func(t *testing.T) {
 			f := newMPFixture(t)
