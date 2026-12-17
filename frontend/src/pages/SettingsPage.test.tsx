@@ -423,6 +423,244 @@ describe('SettingsPage categories', () => {
   })
 })
 
+// #971: Settings → Categories groups the unified built-in and custom list
+// under collapsible top-level rows, with temporary search expansion.
+describe('SettingsPage grouped category list', () => {
+  const stamp = '2026-07-01T00:00:00Z'
+  const mk = (id: number, name: string, parent_id: number | null, user_id: number | null) => ({
+    id, user_id, parent_id, name, slug: `${name.toLowerCase()}-${id}`,
+    is_system: user_id == null, created_at: stamp, updated_at: stamp,
+  })
+  const grouped = [
+    mk(1, 'Food', null, null),
+    mk(11, 'Restaurants', 1, null),
+    mk(12, 'Coffee', 1, 1),
+    mk(2, 'Transport', null, null),
+    mk(21, 'Trains', 2, null),
+    mk(22, 'Coffee', 2, 1),
+    mk(23, 'Ferry', 2, 1),
+    mk(3, 'Bills', null, null),
+    mk(4, 'Hobbies', null, 1),
+    mk(41, 'Coffee', 4, 1),
+    mk(42, 'Books', 4, 1),
+    mk(5, 'Other', null, 1),
+    mk(6, 'Coffee', null, 1),
+    mk(61, 'Stray', 999, 1),
+  ]
+  const section = () => document.getElementById('categories') as HTMLElement
+  const rowIDs = () => Array.from(section().querySelectorAll<HTMLElement>('[data-category-id]'))
+    .map((el) => Number(el.dataset.categoryId))
+  const row = (id: number) => section().querySelector<HTMLElement>(`[data-category-id="${id}"]`)
+  const childIDs = (id: number) => Array.from(
+    section().querySelectorAll<HTMLElement>(`[data-category-id][data-parent-id="${id}"]`),
+  ).map((el) => Number(el.dataset.categoryId))
+
+  function installGrouped() {
+    const writes: string[] = []
+    let reads = 0
+    server.use(
+      http.get(`${API}/categories`, () => {
+        reads++
+        return HttpResponse.json({ data: grouped, total: grouped.length })
+      }),
+      http.post(`${API}/categories`, () => {
+        writes.push('POST')
+        return HttpResponse.json({ error: 'unexpected write' }, { status: 500 })
+      }),
+      http.patch(`${API}/categories/:id`, () => {
+        writes.push('PATCH')
+        return HttpResponse.json({ error: 'unexpected write' }, { status: 500 })
+      }),
+      http.delete(`${API}/categories/:id`, () => {
+        writes.push('DELETE')
+        return HttpResponse.json({ error: 'unexpected write' }, { status: 500 })
+      }),
+    )
+    return { writes, reads: () => reads }
+  }
+
+  beforeEach(() => {
+    resetStores()
+  })
+
+  it('starts at the top level, expands in place and shows every ID exactly once', async () => {
+    installGrouped()
+    renderPage(<SettingsPage />)
+    await waitFor(() => expect(rowIDs()).toHaveLength(7))
+
+    expect(rowIDs()).toEqual([1, 2, 3, 4, 5, 6, 61])
+    for (const id of [11, 12, 21, 22, 23, 41, 42]) expect(row(id)).toBeNull()
+    expect(within(row(1)!).getByText('Food')).toBeVisible()
+    expect(within(row(1)!).getByText('(2)')).toBeVisible()
+    expect(within(row(2)!).getByText('(3)')).toBeVisible()
+    expect(within(row(4)!).getByText('(2)')).toBeVisible()
+
+    for (const id of [3, 5, 6, 61]) {
+      expect(within(row(id)!).queryByRole('button', { name: /^(Expand|Collapse)/ })).toBeNull()
+    }
+    const foodToggle = screen.getByRole('button', { name: 'Expand Food' })
+    expect(foodToggle.tagName).toBe('BUTTON')
+    expect(foodToggle).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Expand Transport' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Expand Hobbies' })).toHaveAttribute('aria-expanded', 'false')
+    expect(within(row(1)!).queryByRole('button', { name: /Rename|Delete/ })).toBeNull()
+    expect(within(row(3)!).queryByRole('button')).toBeNull()
+    expect(within(row(5)!).getByRole('button', { name: 'Rename Other' })).toBeVisible()
+    expect(within(row(6)!).getByRole('button', { name: 'Delete or merge Coffee' })).toBeVisible()
+    expect(within(row(61)!).getByRole('button', { name: 'Rename Stray' })).toBeVisible()
+
+    foodToggle.focus()
+    expect(foodToggle).toHaveFocus()
+    fireEvent.click(foodToggle)
+
+    const collapseFood = screen.getByRole('button', { name: 'Collapse Food' })
+    expect(collapseFood).toHaveAttribute('aria-expanded', 'true')
+    const controlledIDs = collapseFood.getAttribute('aria-controls')!.split(' ')
+    expect(controlledIDs).toEqual(['category-row-11', 'category-row-12'])
+    for (const controlledID of controlledIDs) expect(document.getElementById(controlledID)).toBeVisible()
+    expect(rowIDs()).toEqual([1, 11, 12, 2, 3, 4, 5, 6, 61])
+    expect(within(row(1)!.closest('li')!).queryByText('Coffee')).toBeNull()
+    expect(childIDs(1)).toEqual([11, 12])
+    expect(row(11)!.dataset.depth).toBe('1')
+    expect(row(12)!.dataset.depth).toBe('1')
+    expect(within(row(12)!).getByText('in Food')).toBeVisible()
+    expect(within(row(11)!).queryByRole('button')).toBeNull()
+    expect(within(row(12)!).getByRole('button', { name: 'Rename Coffee' })).toBeVisible()
+    expect(within(row(12)!).getByRole('button', { name: 'Delete or merge Coffee' })).toBeVisible()
+    expect(within(row(4)!).getByRole('button', { name: 'Rename Hobbies' })).toBeVisible()
+    expect(within(row(4)!).getByRole('button', { name: 'Delete or merge Hobbies' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Transport' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Hobbies' }))
+    const allIDs = rowIDs()
+    expect(allIDs).toHaveLength(grouped.length)
+    expect(new Set(allIDs).size).toBe(grouped.length)
+    expect(allIDs).toEqual([1, 11, 12, 2, 21, 22, 23, 3, 4, 41, 42, 5, 6, 61])
+    expect(childIDs(1)).toEqual([11, 12])
+    expect(childIDs(2)).toEqual([21, 22, 23])
+    expect(childIDs(4)).toEqual([41, 42])
+    expect(childIDs(61)).toEqual([])
+    expect(within(row(41)!).getByText('in Hobbies')).toBeVisible()
+    expect(within(row(61)!).getByText('Stray')).toBeVisible()
+    expect(within(row(61)!).getByRole('button', { name: 'Rename Stray' })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Collapse Food' }))
+    expect(screen.getByRole('button', { name: 'Expand Food' })).toHaveAttribute('aria-expanded', 'false')
+    expect(row(11)).toBeNull()
+    expect(row(12)).toBeNull()
+    expect(rowIDs()).toHaveLength(12)
+  })
+
+  it('searches matching child paths temporarily and restores the earlier expanded state', async () => {
+    const { writes, reads } = installGrouped()
+    renderPage(<SettingsPage />)
+    await waitFor(() => expect(rowIDs()).toHaveLength(7))
+    const search = screen.getByRole('searchbox', { name: 'Search categories' })
+
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Transport' }))
+    expect(rowIDs()).toHaveLength(10)
+
+    fireEvent.change(search, { target: { value: 'coffee' } })
+    expect(rowIDs()).toEqual([1, 12, 2, 22, 4, 41, 6])
+    expect(new Set(rowIDs()).size).toBe(7)
+    expect(childIDs(1)).toEqual([12])
+    expect(childIDs(2)).toEqual([22])
+    expect(childIDs(4)).toEqual([41])
+    expect(within(row(12)!).getByText('in Food')).toBeVisible()
+    expect(within(row(41)!).getByText('in Hobbies')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Collapse Food' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Collapse Transport' })).toHaveAttribute('aria-expanded', 'true')
+    expect(screen.getByRole('button', { name: 'Collapse Hobbies' })).toHaveAttribute('aria-expanded', 'true')
+
+    fireEvent.change(search, { target: { value: 'transport' } })
+    expect(rowIDs()).toEqual([2, 21, 22, 23])
+    expect(childIDs(2)).toEqual([21, 22, 23])
+
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    expect(rowIDs()).toEqual([])
+    expect(screen.getByText('No matching categories')).toBeVisible()
+
+    fireEvent.change(search, { target: { value: '' } })
+    expect(rowIDs()).toEqual([1, 2, 21, 22, 23, 3, 4, 5, 6, 61])
+    expect(screen.getByRole('button', { name: 'Expand Food' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Expand Hobbies' })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByRole('button', { name: 'Collapse Transport' })).toHaveAttribute('aria-expanded', 'true')
+    expect(writes).toEqual([])
+    expect(reads()).toBe(1)
+  })
+
+  it('shows a newly added child inside its parent even after an old search hid everything', async () => {
+    const { writes } = installGrouped()
+    const created = mk(99, 'Tea', 1, 1)
+    server.use(http.post(`${API}/categories`, async ({ request }) => {
+      expect(await request.json()).toEqual({ name: 'Tea', parent_id: 1 })
+      writes.push('POST')
+      return HttpResponse.json({ data: created }, { status: 201 })
+    }))
+    renderPage(<SettingsPage />)
+    await waitFor(() => expect(rowIDs()).toHaveLength(7))
+    const search = screen.getByRole('searchbox', { name: 'Search categories' })
+
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    expect(rowIDs()).toEqual([])
+    fireEvent.change(screen.getByLabelText('New category'), { target: { value: 'Tea' } })
+    fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: '1' } })
+    fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
+
+    await waitFor(() => expect(row(99)).not.toBeNull())
+    expect(search).toHaveValue('')
+    expect(screen.getByRole('button', { name: 'Collapse Food' })).toHaveAttribute('aria-expanded', 'true')
+    expect(childIDs(1)).toHaveLength(3)
+    expect(childIDs(1)).toEqual(expect.arrayContaining([11, 12, 99]))
+    expect(row(99)!.dataset.depth).toBe('1')
+    expect(within(row(99)!).getByText('in Food')).toBeVisible()
+    expect(within(row(99)!).getByRole('button', { name: 'Rename Tea' })).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent('Added “Tea”')
+    expect(writes).toEqual(['POST'])
+  })
+
+  it('keeps rename and merge working on a custom child under a built-in parent', async () => {
+    resetStores()
+    let current = [...grouped]
+    let patched: unknown = null
+    let deleted: string | null = null
+    const usage = { transactions: 2, splits: 0, rules: 0, budgets: 0, subcategories: 0 }
+    server.use(
+      http.get(`${API}/categories`, () => HttpResponse.json({ data: current, total: current.length })),
+      http.patch(`${API}/categories/12`, async ({ request }) => {
+        patched = await request.json()
+        const next = { ...current.find((c) => c.id === 12)!, name: 'Flat white' }
+        current = current.map((c) => (c.id === 12 ? next : c))
+        return HttpResponse.json({ data: next })
+      }),
+      http.get(`${API}/categories/12/usage`, () => HttpResponse.json({ data: usage })),
+      http.delete(`${API}/categories/12`, ({ request }) => {
+        deleted = new URL(request.url).searchParams.get('replace_with')
+        current = current.filter((c) => c.id !== 12)
+        return HttpResponse.json({ data: usage })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    await waitFor(() => expect(rowIDs()).toHaveLength(7))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Food' }))
+
+    fireEvent.click(within(row(12)!).getByRole('button', { name: 'Rename Coffee' }))
+    fireEvent.change(screen.getByLabelText('New name for Coffee'), { target: { value: 'Flat white' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(within(row(12)!).getByText('Flat white')).toBeVisible())
+    expect(patched).toEqual({ name: 'Flat white' })
+    expect(screen.getByRole('status')).toHaveTextContent('Renamed to “Flat white”')
+
+    fireEvent.click(within(row(12)!).getByRole('button', { name: 'Delete or merge Flat white' }))
+    expect(await screen.findByText('Used by 2 transactions.')).toBeVisible()
+    fireEvent.change(screen.getByLabelText('Move everything to'), { target: { value: '5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Merge into “Other”' }))
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Merged “Flat white” into “Other”'))
+    expect(deleted).toBe('5')
+    expect(row(12)).toBeNull()
+  })
+})
+
 // #960: AI provider connections and use cases are global and administrator-managed.
 describe('SettingsPage global AI settings', () => {
   beforeEach(() => {

@@ -1,23 +1,12 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent } from 'react'
+import { buildCategoryTree, flattenCategoryTree, type TreeCategory } from '../lib/categoryTree'
 
-export type PickerCategory = { id: number, name: string, parent_id?: number | null }
+export type PickerCategory = TreeCategory
 // Extra entries listed above the categories, such as "Keep Dining" or a new
 // category that is created only when the changes are applied.
 export type PickerExtra = { value: string, label: string }
 
 type Item = { value: string, label: string, depth: number }
-
-// Children follow their parent, indented. A child whose parent is not in the
-// list stands at the top level.
-function tree(categories: PickerCategory[]) {
-  const ids = new Set(categories.map(c => c.id))
-  const top = categories.filter(c => c.parent_id == null || !ids.has(c.parent_id))
-  return top.flatMap(c => [
-    { category: c, path: c.name, depth: 0 },
-    ...categories.filter(child => child.parent_id === c.id && child.id !== c.id)
-      .map(child => ({ category: child, path: c.name + ' / ' + child.name, depth: 1 })),
-  ])
-}
 
 // CategoryPicker picks one category from a nested, searchable list (#954).
 // The list opens in place under the button, so it works the same at 390px.
@@ -41,7 +30,7 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const id = useId()
-  const nodes = tree(categories)
+  const nodes = flattenCategoryTree(buildCategoryTree(categories))
   const q = query.trim().toLowerCase()
   const items: Item[] = [
     ...extras.filter(e => !q || e.label.toLowerCase().includes(q)).map(e => ({ ...e, depth: 0 })),
