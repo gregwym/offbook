@@ -52,6 +52,9 @@ func main() {
 			log.Fatalf("migrations: %v", err)
 		}
 	}
+	if _, err := service.RecoverInterruptedImports(context.Background(), repository.NewIngestionJobRepository(gormDB), time.Now().UTC()); err != nil {
+		log.Fatalf("recover interrupted imports: %v", err)
+	}
 
 	r := router.New(cfg, gormDB)
 
@@ -148,23 +151,31 @@ func main() {
 	if err != nil {
 		log.Fatalf("ai categorize: secretbox: %v", err)
 	}
-	aiCategorizeSettingsRepo := repository.NewUserSettingsRepository(gormDB)
-	aiCategorizeSettingsSvc := service.NewUserSettingsService(aiCategorizeSettingsRepo, aiCategorizeBox)
+	aiCategorizeGlobalSvc := service.NewGlobalAISettingsService(
+		repository.NewGlobalAISettingsRepository(gormDB),
+		repository.NewUserSettingsRepository(gormDB),
+		repository.NewUserRepository(gormDB),
+		aiCategorizeBox,
+	).WithDB(gormDB)
 	aiCategorizeTxRepo := repository.NewTransactionRepository(gormDB)
 	aiCategorizeCatRepo := repository.NewCategoryRepository(gormDB)
-	patterns := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(gormDB), aiCategorizeCatRepo).WithBulkApply(aiCategorizeTxRepo, gormDB).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithPatterns(aiCategorizeSettingsSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
+	patterns := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(gormDB), aiCategorizeCatRepo).WithBulkApply(aiCategorizeTxRepo, gormDB).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithGlobalPatterns(aiCategorizeGlobalSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 
 	runner.Register(jobs.Job{
 		Name:         "ai-transaction-categorization",
 		Interval:     24 * time.Hour,
 		InitialDelay: 10 * time.Minute, // after plaid-transaction-sync's 3-minute delay
 		Run: func(ctx context.Context) (string, error) {
-			userIDs, err := aiCategorizeSettingsRepo.ListAutoCategorizeUserIDs(ctx)
+			target, err := aiCategorizeGlobalSvc.ResolveCategorization(ctx)
 			if err != nil {
 				return "", err
 			}
-			if len(userIDs) == 0 {
-				return "no opted-in users", nil
+			if target == nil {
+				return "global categorization is off", nil
+			}
+			userIDs, err := repository.NewUserRepository(gormDB).ListIDs(ctx)
+			if err != nil {
+				return "", err
 			}
 			budget := cfg.AICategorizeDailyBudget
 			var scanned, categorized, aiCalls, usersRun int
@@ -182,7 +193,7 @@ func main() {
 					break // instance-wide daily budget exhausted (ADR-0022 §7)
 				}
 			}
-			return fmt.Sprintf("scanned %d, categorized %d, %d AI call(s) across %d/%d opted-in user(s)",
+			return fmt.Sprintf("scanned %d, categorized %d, %d AI call(s) across %d/%d user(s)",
 				scanned, categorized, aiCalls, usersRun, len(userIDs)), nil
 		},
 	})

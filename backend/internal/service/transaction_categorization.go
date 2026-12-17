@@ -28,6 +28,16 @@ func (s *CategorizationRuleService) WithPatterns(settings *UserSettingsService, 
 	return s
 }
 
+// WithGlobalPatterns is the #960 wiring: categorization reads the one global
+// use-case row (and only that row) instead of per-user provider settings.
+func (s *CategorizationRuleService) WithGlobalPatterns(settings *GlobalAISettingsService, factory CategorizerFactory, batch int) *CategorizationRuleService {
+	s.globalSettings = settings
+	s.settings = nil
+	s.factory = factory
+	s.batchSize = batch
+	return s
+}
+
 var ErrPatternChanged = errors.New("patterns changed; preview again")
 var ErrAnalysisBusy = errors.New("analysis already running")
 var ErrAnalysisSave = errors.New("could not save analysis")
@@ -135,7 +145,12 @@ type patternBook struct {
 	config  *model.UserSettings
 	budgets map[int64]bool
 	// since is set during a re-analysis (#954).
-	since *time.Time
+	since            *time.Time
+	targetConnection int64
+	targetRevision   int64
+	globalTarget     bool
+	globalEffort     string
+	officialTarget   bool
 }
 
 func digest(fields ...any) string {
@@ -159,16 +174,60 @@ func (b *patternBook) budget(id int64) string {
 }
 
 func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, since *time.Time, res *ApplyResult) (*patternBook, error) {
-	b := &patternBook{cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since}
-	settings, err := repository.NewUserSettingsRepository(s.db).Get(ctx, uid)
-	if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return nil, err
+	b := &patternBook{cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
+	var settings *model.UserSettings
+	var err error
+	if s.globalSettings != nil {
+		var p *ResolvedProvider
+		p, err = s.globalSettings.ResolveCategorization(ctx)
+		if err != nil {
+			return nil, err
+		}
+		if p != nil {
+			sinceGlobal := p.ActiveSince
+			if sinceGlobal == nil {
+				// Defensive: an active categorization row always carries its
+				// activation instant, set when it was enabled.
+				now := time.Now().UTC()
+				sinceGlobal = &now
+			}
+			modelID, endpoint := p.Model, p.Endpoint
+			effort := categorization.EffortNone
+			if p.Effort != "" {
+				effort = p.Effort
+			}
+			settings = &model.UserSettings{
+				UserID:            uid,
+				PreferredProvider: p.Provider,
+				PreferredModel:    &modelID,
+				APIEndpoint:       &endpoint,
+				ReasoningEffort:   effort,
+				AutoCategorize:    true,
+				CategorizeSince:   sinceGlobal,
+				APITokenEnc:       []byte{1},
+			}
+			b.targetConnection, b.targetRevision = p.ConnectionID, p.Revision
+			b.globalTarget, b.globalEffort = true, p.Effort
+			b.config = settings
+			res.Model = p.Provider + " / " + p.Model
+		} else if daily {
+			return b, nil
+		}
+	} else {
+		var err error
+		settings, err = repository.NewUserSettingsRepository(s.db).Get(ctx, uid)
+		if err != nil && !errors.Is(err, repository.ErrNotFound) {
+			return nil, err
+		}
+		if settings != nil && settings.AutoCategorize && settings.CategorizeSince != nil && settings.PreferredModel != nil && len(settings.APITokenEnc) > 0 && (settings.PreferredProvider == "claude" || settings.PreferredProvider == "openai" || settings.PreferredProvider == "ollama") {
+			b.config = settings
+			res.Model = settings.PreferredProvider + " / " + *settings.PreferredModel
+		} else if daily {
+			return b, nil
+		}
 	}
-	if settings != nil && settings.AutoCategorize && settings.CategorizeSince != nil && settings.PreferredModel != nil && len(settings.APITokenEnc) > 0 && (settings.PreferredProvider == "claude" || settings.PreferredProvider == "openai") {
-		b.config = settings
-		res.Model = settings.PreferredProvider + " / " + *settings.PreferredModel
-	} else if daily {
-		return b, nil
+	if b.config != nil {
+		b.officialTarget = officialModelPriceTarget(b.config.PreferredProvider, value(b.config.APIEndpoint))
 	}
 	b.cache, err = repository.PatternVerdicts(ctx, s.db, uid)
 	if err != nil {
@@ -413,7 +472,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		g.candidate.Count = g.Count
 		g.mixed = !b.transfer(g.mapped) && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
 		if b.config != nil {
-			g.cacheKey = digest(g.cacheKey, settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint))
+			g.cacheKey = digest(g.cacheKey, b.config.PreferredProvider, value(b.config.PreferredModel), value(b.config.APIEndpoint), b.sentEffort(), b.targetConnection)
 		}
 		var state []any
 		for i := range g.rows {
@@ -452,6 +511,9 @@ func (b *patternBook) analysisKey() string {
 		scope[i] = digest(g.cacheKey, g.candidate)
 	}
 	fields := []any{settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.effectiveEffort(), b.options, scope}
+	if b.targetConnection != 0 {
+		fields = append(fields, b.targetConnection, b.targetRevision)
+	}
 	if b.since != nil {
 		fields = append(fields, "reanalyze", b.since.UTC())
 	}
@@ -468,7 +530,7 @@ func setCategory(t *model.Transaction, id int64, method string) {
 }
 
 func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, res *ApplyResult) error {
-	if b.config == nil || s.settings == nil || s.batchSize <= 0 {
+	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
 		return ErrCategorizationSettings
 	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
@@ -476,11 +538,20 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		if *budget <= 0 {
 			break
 		}
-		p, err := s.settings.Resolve(ctx, uid)
+		var p *ResolvedProvider
+		var err error
+		if s.globalSettings != nil {
+			p, err = s.globalSettings.ResolveCategorization(ctx)
+		} else {
+			p, err = s.settings.Resolve(ctx, uid)
+		}
 		if err != nil {
 			return err
 		}
-		if p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) || p.Effort != b.sentEffort() {
+		if p == nil || p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) || p.Effort != b.sentEffort() {
+			return ErrCategorizationSettings
+		}
+		if s.globalSettings != nil && (p.ConnectionID != b.targetConnection || p.Revision != b.targetRevision) {
 			return ErrCategorizationSettings
 		}
 		cat, err := s.factory(p)

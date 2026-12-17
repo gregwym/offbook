@@ -39,6 +39,9 @@ type Request struct {
 	System    string
 	Messages  []Message
 	MaxTokens int
+	// Effort is nil when the model default should be used. A non-nil value is
+	// sent only by providers/models that support the thinking-depth field.
+	Effort *string
 }
 
 // Delta is one event from the streaming response. Exactly one of Text, Done,
@@ -88,3 +91,14 @@ var ErrEmptyRequest = errors.New("ai: request has no messages")
 // ErrUnauthorized signals the provider rejected the API key. Surfaces to
 // the user as a settings-page hint to re-enter credentials.
 var ErrUnauthorized = errors.New("ai: provider rejected credentials")
+
+// Fixed, safe provider failure classes (#960). Raw upstream bodies are never
+// attached: proxies can echo keys, headers or statement text.
+var (
+	ErrRateLimited = errors.New("ai: provider rate limit or request cap reached")
+	ErrQuota       = errors.New("ai: provider quota exhausted")
+	ErrTimeout     = errors.New("ai: provider request timed out")
+	ErrUnavailable = errors.New("ai: provider unavailable")
+	ErrRejected    = errors.New("ai: provider rejected the request")
+	ErrUnsupported = errors.New("ai: provider/model does not support this input")
+)

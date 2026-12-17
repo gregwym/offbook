@@ -1,0 +1,240 @@
+package ai
+
+import (
+	"bytes"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"strings"
+
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+)
+
+// OllamaExtractor handles page images + readable text for PDFs and original
+// photos through /api/chat with structured JSON output. No other service or
+// model is tried if the selected one rejects image input.
+type OllamaExtractor struct {
+	baseURL string
+	model   string
+	http    *http.Client
+}
+
+func NewOllamaExtractor(baseURL, model string) *OllamaExtractor {
+	base := strings.TrimRight(baseURL, "/")
+	if base == "" {
+		base = DefaultOllamaBaseURL
+	}
+	return &OllamaExtractor{
+		baseURL: base, model: model,
+		http: &http.Client{
+			Timeout:       categorizeTimeout(""),
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}
+}
+
+func (e *OllamaExtractor) Name() string { return "ollama" }
+
+func (e *OllamaExtractor) Handles(mime string) bool {
+	switch normalizeMediaType(mime) {
+	case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
+		return true
+	default:
+		return false
+	}
+}
+
+type ollamaExtractMessage struct {
+	Role    string   `json:"role"`
+	Content string   `json:"content"`
+	Images  []string `json:"images,omitempty"`
+}
+
+type ollamaExtractRequest struct {
+	Model    string                 `json:"model"`
+	Messages []ollamaExtractMessage `json:"messages"`
+	Stream   bool                   `json:"stream"`
+	Format   map[string]any         `json:"format"`
+	Options  map[string]any         `json:"options,omitempty"`
+}
+
+func ollamaExtractSchema() map[string]any {
+	str := map[string]any{"type": "string"}
+	num := map[string]any{"type": "number"}
+	integer := map[string]any{"type": "integer"}
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"statement": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"institution": str, "account_type": str, "account_last4": str,
+					"currency": str, "period_start": str, "period_end": str,
+					"closing_date": str, "institution_address": str,
+					"holder_names": map[string]any{"type": "array", "items": str},
+					"page_count":   integer,
+				},
+			},
+			"pages": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"page": integer, "kind": str, "rows_count": integer,
+						"complete": map[string]any{"type": "boolean"}, "note": str,
+					},
+					"required": []string{"page", "kind", "complete"},
+				},
+			},
+			"rows": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"date": str, "posted_date": str, "amount": str, "description": str,
+						"confidence": num, "page": integer, "source_text": str, "source_locator": str,
+						"memo_lines":    map[string]any{"type": "array", "items": str},
+						"balance_after": str,
+						"activity":      str, "symbol": str, "asset_kind": str, "quantity": str,
+						"currency": str, "reference": str,
+					},
+					"required": []string{"date", "amount", "description", "confidence", "page", "source_text", "source_locator"},
+				},
+			},
+			"summary": map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"debits": str, "credits": str, "net": str, "opening": str, "closing": str,
+					"debit_count": integer, "credit_count": integer,
+				},
+			},
+			"balances": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object", "properties": map[string]any{"kind": str, "amount": str, "date": str, "page": integer},
+				},
+			},
+			"credit_card": map[string]any{
+				"type": "object", "properties": map[string]any{"statement_balance": str, "minimum_payment": str, "due_date": str},
+			},
+			"doc_totals": map[string]any{"type": "array", "items": str},
+			"positions": map[string]any{
+				"type": "array",
+				"items": map[string]any{
+					"type": "object",
+					"properties": map[string]any{
+						"symbol": str, "name": str, "asset_kind": str, "quantity": str,
+						"price": str, "value": str, "as_of": str, "confidence": num,
+					},
+				},
+			},
+			"closing_balance": str, "statement_date": str, "notes": str,
+		},
+		"required": []string{"statement", "pages", "rows", "summary"},
+	}
+}
+
+func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
+	mt := normalizeMediaType(doc.MIME)
+	method := ""
+	user := extractUserPrompt
+	var images []string
+	switch mt {
+	case "application/pdf":
+		method = "page_images"
+		if len(doc.PageImages) == 0 {
+			return nil, ingestion.ErrUnsupportedMediaType
+		}
+		var b strings.Builder
+		b.WriteString(extractUserPrompt)
+		for i, img := range doc.PageImages {
+			b.WriteString(fmt.Sprintf("\n\n--- Page %d image ---\n", i+1))
+			if doc.PDF != nil && i < len(doc.PDF.Pages) {
+				if text := strings.TrimSpace(doc.PDF.Pages[i].Text); text != "" {
+					b.WriteString("Readable text:\n" + text)
+				} else {
+					b.WriteString("No readable text layer. Read the image and mark every row as needing image verification.")
+				}
+			}
+			images = append(images, base64.StdEncoding.EncodeToString(img))
+		}
+		user = b.String()
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		method = "photo"
+		images = []string{base64.StdEncoding.EncodeToString(doc.Data)}
+	default:
+		return nil, ingestion.ErrUnsupportedMediaType
+	}
+	reqBody := ollamaExtractRequest{
+		Model: e.model,
+		Messages: []ollamaExtractMessage{
+			{Role: "system", Content: extractSystemPrompt},
+			{Role: "user", Content: user, Images: images},
+		},
+		Stream:  false,
+		Format:  ollamaExtractSchema(),
+		Options: map[string]any{"temperature": 0},
+	}
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		return nil, fmt.Errorf("ai: marshal ollama extract request: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, e.baseURL+"/api/chat", bytes.NewReader(raw))
+	if err != nil {
+		return nil, ErrRejected
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := e.http.Do(req)
+	if err != nil {
+		return nil, classifyProviderTransport(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		switch resp.StatusCode {
+		case http.StatusBadRequest, http.StatusNotFound, http.StatusUnprocessableEntity:
+			return nil, ErrUnsupported
+		case http.StatusTooManyRequests:
+			return nil, ErrRateLimited
+		case http.StatusRequestTimeout, http.StatusGatewayTimeout:
+			return nil, ErrTimeout
+		default:
+			return nil, ErrUnavailable
+		}
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 4*1024*1024))
+	if err != nil {
+		return nil, classifyProviderTransport(err)
+	}
+	var reply struct {
+		Message    ollamaMessage
+		Done       bool
+		DoneReason string `json:"done_reason"`
+		Error      string
+	}
+	if json.Unmarshal(body, &reply) != nil || reply.Error != "" {
+		return nil, ErrUnavailable
+	}
+	if reply.DoneReason == "length" {
+		return nil, ingestion.ErrIncompleteExtraction
+	}
+	if strings.TrimSpace(reply.Message.Content) == "" {
+		return nil, ingestion.ErrEmptyExtraction
+	}
+	parsed, err := parseExtractionJSON(reply.Message.Content)
+	if err != nil {
+		return nil, err
+	}
+	if len(parsed.Rows) == 0 && len(parsed.Positions) == 0 && strings.TrimSpace(parsed.ClosingBalance) == "" {
+		return nil, ingestion.ErrEmptyExtraction
+	}
+	source := "pdf"
+	if mt != "application/pdf" {
+		source = "photo"
+	}
+	return buildExtraction(parsed, source, doc, method)
+}
+
+var _ ingestion.Extractor = (*OllamaExtractor)(nil)

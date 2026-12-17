@@ -35,6 +35,15 @@ type Document struct {
 	// CSV extractor (columns are auto-detected when it is zero). Other
 	// extractors ignore it.
 	CSVMapping ColumnMapping
+	// Prepared local facts (#960): set only for the duration of one extraction
+	// request. They come from bundled poppler tools, never from the model.
+	PDF           *PDFAnalysis
+	PageImages    [][]byte
+	Method        string // native_pdf | page_images | photo
+	TargetHost    string
+	Model         string
+	Effort        string
+	TargetVersion string
 }
 
 // Extraction is the neutral, source-tagged output every Extractor produces:
@@ -61,6 +70,91 @@ type Extraction struct {
 	// absent. Reconciled against the account's cash asset on commit.
 	ClosingBalance   *decimal.Decimal `json:"closing_balance,omitempty"`
 	ClosingBalanceAt *time.Time       `json:"closing_balance_at,omitempty"`
+	// Statement carries non-ledger metadata and source checks for the preview
+	// (#960). It never writes account profile fields.
+	Statement *StatementMetadata `json:"statement,omitempty"`
+}
+
+// StatementIssue is one deterministic or model-reported source check. Blocking
+// issues prevent commit; warnings stay visible without writing partial rows.
+type StatementIssue struct {
+	Code     string `json:"code"`
+	Message  string `json:"message"`
+	Page     int    `json:"page,omitempty"`
+	Severity string `json:"severity"` // blocking | warning
+}
+
+type StatementPage struct {
+	Page          int    `json:"page"`
+	Kind          string `json:"kind,omitempty"`
+	Rows          int    `json:"rows,omitempty"`
+	Complete      bool   `json:"complete"`
+	TextAvailable bool   `json:"text_available,omitempty"`
+	Width         int    `json:"width,omitempty"`
+	Height        int    `json:"height,omitempty"`
+}
+
+type StatementBalance struct {
+	Kind   string `json:"kind"` // opening | closing | other
+	Amount string `json:"amount"`
+	Date   string `json:"date,omitempty"`
+	Page   int    `json:"page,omitempty"`
+}
+
+type StatementSummary struct {
+	Debits      string `json:"debits,omitempty"`
+	Credits     string `json:"credits,omitempty"`
+	Net         string `json:"net,omitempty"`
+	Opening     string `json:"opening,omitempty"`
+	Closing     string `json:"closing,omitempty"`
+	DebitCount  int    `json:"debit_count,omitempty"`
+	CreditCount int    `json:"credit_count,omitempty"`
+}
+
+type CreditCardMetadata struct {
+	StatementBalance string `json:"statement_balance,omitempty"`
+	MinimumPayment   string `json:"minimum_payment,omitempty"`
+	DueDate          string `json:"due_date,omitempty"`
+}
+
+// StatementMetadata is intentionally limited to statement facts needed for
+// review. Model output is untrusted: fields are strings and never applied to
+// the account record.
+type StatementMetadata struct {
+	Institution        string              `json:"institution,omitempty"`
+	AccountType        string              `json:"account_type,omitempty"`
+	AccountLastFour    string              `json:"account_last4,omitempty"`
+	Currency           string              `json:"currency,omitempty"`
+	PeriodStart        string              `json:"period_start,omitempty"`
+	PeriodEnd          string              `json:"period_end,omitempty"`
+	ClosingDate        string              `json:"closing_date,omitempty"`
+	InstitutionAddress string              `json:"institution_address,omitempty"`
+	HolderNames        []string            `json:"holder_names,omitempty"`
+	PageCount          int                 `json:"page_count"`
+	ProcessedPages     int                 `json:"processed_pages"`
+	Pages              []StatementPage     `json:"pages,omitempty"`
+	Summary            StatementSummary    `json:"summary,omitempty"`
+	Balances           []StatementBalance  `json:"balances,omitempty"`
+	CreditCard         *CreditCardMetadata `json:"credit_card,omitempty"`
+	Issues             []StatementIssue    `json:"issues,omitempty"`
+	ImageOnlyPages     []int               `json:"image_only_pages,omitempty"`
+	ExtractionMethod   string              `json:"extraction_method,omitempty"`
+	TargetHost         string              `json:"target_host,omitempty"`
+	Model              string              `json:"model,omitempty"`
+	Effort             string              `json:"effort,omitempty"`
+}
+
+// HasBlockingIssue reports whether any check forbids committing this preview.
+func (m *StatementMetadata) HasBlockingIssue() bool {
+	if m == nil {
+		return false
+	}
+	for _, issue := range m.Issues {
+		if issue.Severity == "blocking" {
+			return true
+		}
+	}
+	return false
 }
 
 // Extractor turns a Document into a neutral Extraction. The deterministic CSV

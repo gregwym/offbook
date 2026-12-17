@@ -134,7 +134,7 @@ func (s *Service) ListHouseholdMessages(ctx context.Context, userID, householdID
 // attribution lands on `ai_messages.user_id` so the UI can render whose
 // turn each message is. Same SSE shape as the personal SendMessage.
 func (s *Service) SendSharedMessage(ctx context.Context, userID, householdID, threadID int64, content string) (<-chan SSEEvent, error) {
-	provider, err := s.providerFor(ctx, userID)
+	provider, err := s.providerForUseCase(ctx, userID, "household_qa")
 	if err != nil {
 		return nil, fmt.Errorf("ai: resolve provider: %w", err)
 	}
@@ -184,6 +184,7 @@ func (s *Service) SendSharedMessage(ctx context.Context, userID, householdID, th
 			Content: content,
 		}),
 	}
+	applySelectedTarget(&req, provider)
 	deltas, err := provider.Stream(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("ai: provider stream: %w", err)

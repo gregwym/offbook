@@ -8,6 +8,8 @@ import type {
   ActivityEvidence,
   ImportReview,
   ImportHistoryEntry,
+  ImportActivity,
+  ImportJob,
   ImportResult,
   TagCount,
   Transaction,
@@ -134,17 +136,19 @@ export class ImportUnmappableError extends Error {
 // add a provider key in Settings rather than just showing a raw message.
 export class ImportError extends Error {
   code: string
-  constructor(message: string, code: string) {
+  data?: unknown
+  constructor(message: string, code: string, data?: unknown) {
     super(message)
     this.name = 'ImportError'
     this.code = code
+    this.data = data
   }
 }
 
 function asImportError(err: unknown): never {
-  const body = (err as { response?: { data?: { code?: string; error?: string } } })?.response?.data
+  const body = (err as { response?: { data?: { code?: string; error?: string; data?: unknown } } })?.response?.data
   if (body?.code) {
-    throw new ImportError(body.error ?? 'Import failed', body.code)
+    throw new ImportError(body.error ?? 'Import failed', body.code, body.data ?? body)
   }
   throw err
 }
@@ -163,6 +167,13 @@ export async function listImportHistory(accountID: number): Promise<ImportHistor
   return res.data.data
 }
 
+// listImportActivity returns committed history and resumable work separately.
+// Resumable jobs are never mixed into the undoable rows.
+export async function listImportActivity(accountID: number): Promise<ImportActivity> {
+  const res = await apiClient.get<ApiList<ImportHistoryEntry> & { active?: ImportJob[] }>(`/accounts/${accountID}/imports`)
+  return { entries: res.data.data, active: res.data.active ?? [] }
+}
+
 // undoImport removes the rows a committed import created (IMP-01). The
 // returned entry carries undone_at / rows_undone.
 export async function undoImport(accountID: number, jobID: number, review?: ImportReview): Promise<ImportHistoryEntry> {
@@ -170,26 +181,43 @@ export async function undoImport(accountID: number, jobID: number, review?: Impo
   return res.data.data
 }
 
-// extractStatement uploads a PDF or photo (or CSV) to the user's configured AI
-// provider for extraction. This is a real egress, so it always sends
-// consent=true — callers MUST obtain explicit user consent first. The backend
-// extracts once and stages the rows, returning a preview with a job_id; review,
-// then call commitImportJob to apply. Nothing is written until commit.
+// extractStatement starts one extraction job for the exact global target the
+// user saw. Consent is never implicit: the modal only calls this after the
+// explicit Send & preview click, and sends the config version bound to it.
 export async function extractStatement(
   accountID: number,
   file: File,
-  opts: { allowDuplicate?: boolean } = {},
-): Promise<ImportResult> {
+  opts: { configVersion: string; allowDuplicate?: boolean; consent: true },
+): Promise<ImportJob> {
   const form = new FormData()
   form.append('file', file)
-  form.append('consent', 'true')
+  form.append('consent', opts.consent ? 'true' : 'false')
+  form.append('config_version', opts.configVersion)
   if (opts.allowDuplicate) form.append('allow_duplicate', 'true')
   try {
-    const res = await apiClient.post<ApiItem<ImportResult>>(
+    const res = await apiClient.post<ApiItem<ImportJob>>(
       `/accounts/${accountID}/transactions/import/extract`,
       form,
       { headers: { 'Content-Type': 'multipart/form-data' } },
     )
+    return res.data.data
+  } catch (err) {
+    return asImportError(err)
+  }
+}
+
+export async function getImportJob(jobID: number): Promise<ImportJob> {
+  try {
+    const res = await apiClient.get<ApiItem<ImportJob>>(`/transactions/import/jobs/${jobID}`)
+    return res.data.data
+  } catch (err) {
+    return asImportError(err)
+  }
+}
+
+export async function discardImportJob(jobID: number): Promise<ImportJob> {
+  try {
+    const res = await apiClient.post<ApiItem<ImportJob>>(`/transactions/import/jobs/${jobID}/discard`)
     return res.data.data
   } catch (err) {
     return asImportError(err)

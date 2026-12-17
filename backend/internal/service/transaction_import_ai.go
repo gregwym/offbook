@@ -20,6 +20,8 @@ var (
 	ErrImportStagingUnavailable = errors.New("ai import staging not configured")
 	ErrImportJobNotFound        = errors.New("import job not found")
 	ErrImportJobNotPending      = errors.New("import job is not awaiting commit")
+	ErrImportBlocked            = errors.New("this preview has unresolved blocking checks and cannot be committed")
+	ErrImportJobDiscarded       = errors.New("this preview was discarded")
 )
 
 // ExtractAndStage runs a document extractor over a raw statement (the extractor
@@ -60,6 +62,23 @@ func (s *TransactionService) ExtractAndStageWith(
 		return nil, err
 	}
 	hash := contentHash(doc.Data)
+	if active, aerr := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); aerr == nil && active != nil {
+		// Same user/account/file already processing or awaiting preview: resume
+		// that staged job instead of paying for another extraction.
+		var old ingestion.Extraction
+		if len(active.Extraction) > 0 && json.Unmarshal(active.Extraction, &old) == nil {
+			scoped := *s
+			scoped.documentHash = hash
+			preview, err := scoped.ImportStatement(ctx, userID, accountID, &old, false)
+			if err != nil {
+				return nil, err
+			}
+			reconcile(preview, &old)
+			id := active.ID
+			preview.JobID = &id
+			return preview, nil
+		}
+	}
 	prior, err := s.findPrior(ctx, userID, accountID, hash)
 	if err != nil {
 		return nil, err
@@ -93,16 +112,20 @@ func (s *TransactionService) ExtractAndStageWith(
 	extractorKind := "ai"
 	total := len(ext.Rows)
 	job := &model.IngestionJob{
-		UserID:      userID,
-		Source:      ext.Source,
-		Extractor:   &extractorKind,
-		Provider:    &providerName,
-		ConsentedAt: consentedAt,
-		AccountID:   &accountID,
-		Status:      "extracted",
-		RowsTotal:   &total,
-		Extraction:  staged,
-		ContentHash: &hash,
+		UserID:        userID,
+		Source:        ext.Source,
+		Extractor:     &extractorKind,
+		Provider:      &providerName,
+		ConsentedAt:   consentedAt,
+		AccountID:     &accountID,
+		Status:        "extracted",
+		DispatchState: "received",
+		RowsTotal:     &total,
+		Extraction:    staged,
+		ContentHash:   &hash,
+	}
+	if ext.Statement != nil {
+		job.StatementMeta, _ = json.Marshal(ext.Statement)
 	}
 	applyResultToJob(job, preview)
 	job.RowsImported = nil // set at commit
@@ -131,8 +154,14 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 		}
 		return nil, err
 	}
+	if job.DiscardedAt != nil {
+		return nil, ErrImportJobDiscarded
+	}
 	if job.Status != "extracted" {
 		return nil, ErrImportJobNotPending
+	}
+	if jobBlocked(job) {
+		return nil, ErrImportBlocked
 	}
 	if job.AccountID == nil {
 		return nil, fmt.Errorf("staged job %d has no account", jobID)
@@ -212,6 +241,23 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 	}
 	res.JobID = &jobID
 	return res, nil
+}
+
+func jobBlocked(job *model.IngestionJob) bool {
+	if job == nil {
+		return false
+	}
+	var meta ingestion.StatementMetadata
+	if len(job.StatementMeta) > 0 && json.Unmarshal(job.StatementMeta, &meta) == nil {
+		return meta.HasBlockingIssue()
+	}
+	if len(job.Extraction) > 0 {
+		var ext ingestion.Extraction
+		if json.Unmarshal(job.Extraction, &ext) == nil && ext.Statement != nil {
+			return ext.Statement.HasBlockingIssue()
+		}
+	}
+	return false
 }
 
 // reconcile compares the signed sum of valid (importable) rows to any statement

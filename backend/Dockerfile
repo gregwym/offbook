@@ -13,7 +13,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
 	-o /out/server ./cmd/server
 
 FROM alpine:3.19
-RUN apk add --no-cache ca-certificates tzdata && adduser -D -u 10001 app
+# PDF text/page facts and raster fallback run inside this backend image; the
+# NAS host is not modified and the process still runs as the non-root app user.
+RUN apk add --no-cache ca-certificates tzdata poppler-utils font-liberation && adduser -D -u 10001 app
 WORKDIR /app
 COPY --from=build /out/server /app/server
 COPY migrations /app/migrations

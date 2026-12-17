@@ -1,5 +1,8 @@
 # ADR 0022: AI Transaction Auto-Categorization
 
+Per-user provider consent and opt-in are superseded by [ADR 0037](0037-global-ai-use-cases.md); local rules, verdict evidence and commit boundaries still apply.
+
+
 ## Status
 [ADR 0035](0035-category-patterns.md) supersedes the provider, payload, consent, cache identity, eligibility and confidence policy. The daily job and configuration knobs remain.
 

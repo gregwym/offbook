@@ -282,14 +282,21 @@ export const recurring: RecurringItem[] = [
 
 export const userSettings: UserSettingsView = {
   user_id: 1,
-  preferred_provider: 'claude',
-  api_endpoint: null,
-  api_token_set: false,
-  preferred_model: null,
-  reasoning_effort: 'none',
-  reasoning_efforts: [],
   auto_price_refresh: false,
-  auto_categorize: false,
+}
+
+export const globalAISettings = {
+  can_manage: true,
+  version: 'v1',
+  connections: [
+    { id: 1, name: 'OpenAI primary', protocol: 'openai' as const, host: 'api.openai.com', key_set: true, revision: 1, used_by: ['statement_extraction' as const] },
+  ],
+  use_cases: [
+    { key: 'categorization' as const, enabled: false, model: '', effort: null, revision: 0 },
+    { key: 'statement_extraction' as const, enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai' as const, host: 'api.openai.com', model: 'gpt-6-luna', effort: null, efforts: ['none', 'low', 'medium', 'high'], revision: 1 },
+    { key: 'personal_qa' as const, enabled: false, model: '', effort: null, revision: 0 },
+    { key: 'household_qa' as const, enabled: false, model: '', effort: null, revision: 0 },
+  ],
 }
 
 export const categorizationVerdicts: AICategorizationVerdict[] = []

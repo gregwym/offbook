@@ -31,6 +31,13 @@ type TransactionHandler struct {
 	svc        *service.TransactionService
 	registry   *ingestion.Registry
 	extractors ExtractorResolver
+	globalAI   *service.GlobalAISettingsService
+}
+
+// WithGlobalAI wires the one global statement_extraction target (#960).
+func (h *TransactionHandler) WithGlobalAI(s *service.GlobalAISettingsService) *TransactionHandler {
+	h.globalAI = s
+	return h
 }
 
 func NewTransactionHandler(s *service.TransactionService) *TransactionHandler {
@@ -68,7 +75,9 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 	// AI import (ADR-0019 §7): extract+stage runs the document extractor once
 	// and stages rows; commit applies a staged job with no second egress.
 	g.POST("/accounts/:id/transactions/import/extract", h.ImportExtract)
+	g.GET("/transactions/import/jobs/:job_id", h.ImportJob)
 	g.POST("/transactions/import/jobs/:job_id/commit", h.ImportCommit)
+	g.POST("/transactions/import/jobs/:job_id/discard", h.ImportDiscard)
 	// Per-account import history (#376): append-only read of ingestion_jobs.
 	g.GET("/accounts/:id/imports", h.ImportHistory)
 	// Undo a committed import: soft-deletes the rows it created.
@@ -571,12 +580,49 @@ func (h *TransactionHandler) ImportHistory(c *gin.Context) {
 	if !ok {
 		return
 	}
-	entries, err := h.svc.ListImportHistory(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
+	uid := auth.MustUserID(c.Request.Context())
+	entries, err := h.svc.ListImportHistory(c.Request.Context(), uid, id)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": entries, "total": len(entries)})
+	active, err := h.svc.ListActiveImportJobs(c.Request.Context(), uid, id)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": entries, "total": len(entries), "active": active})
+}
+
+// ImportJob returns only the session user's own extraction job and, once
+// extracted, a deterministic preview recomputed from staged data without any
+// model call.
+func (h *TransactionHandler) ImportJob(c *gin.Context) {
+	jobID, err := strconv.ParseInt(c.Param("job_id"), 10, 64)
+	if err != nil || jobID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
+		return
+	}
+	v, err := h.svc.GetImportJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": v})
+}
+
+func (h *TransactionHandler) ImportDiscard(c *gin.Context) {
+	jobID, err := strconv.ParseInt(c.Param("job_id"), 10, 64)
+	if err != nil || jobID <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
+		return
+	}
+	v, err := h.svc.DiscardImportJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
+	if err != nil {
+		h.writeImportError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": v})
 }
 
 // ImportUndo removes the rows a committed import created.
@@ -618,20 +664,46 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if h.extractors == nil {
+	if h.globalAI == nil && h.extractors == nil {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "AI import is not available on this instance", "code": "AI_IMPORT_UNAVAILABLE"})
 		return
 	}
-	// Consent gate: the document leaves the app for the configured provider.
+	// Whole multipart request cap before parsing forms (#960). Nginx applies
+	// the same 16 MiB ceiling to exactly this upload path.
+	if c.Request.ContentLength > service.MaxStatementUploadBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, service.MaxStatementUploadBytes)
+	// Parse the multipart envelope under the same whole-request cap before
+	// reading any field, so an oversized upload has one uniform 413 path.
+	if perr := c.Request.ParseMultipartForm(service.MaxStatementUploadBytes); perr != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(perr, &maxErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
+			return
+		}
+		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required", "code": "INVALID_REQUEST"})
+		return
+	}
+	if c.Request.MultipartForm != nil {
+		defer func() { _ = c.Request.MultipartForm.RemoveAll() }()
+	}
+	// Consent gate: the document leaves the app for the selected global target.
 	if c.PostForm("consent") != "true" {
 		c.JSON(http.StatusBadRequest, gin.H{
-			"error": "consent is required: extracting sends this document to your configured AI provider",
+			"error": "consent is required: extracting sends this document to the selected AI connection",
 			"code":  "IMPORT_CONSENT_REQUIRED",
 		})
 		return
 	}
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
+			return
+		}
 		c.JSON(http.StatusBadRequest, gin.H{"error": "file is required", "code": "INVALID_REQUEST"})
 		return
 	}
@@ -646,8 +718,86 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "cannot read uploaded file", "code": "INVALID_REQUEST"})
 		return
 	}
+	if len(data) > service.MaxStatementUploadBytes {
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": service.ErrImportFileTooLarge.Error(), "code": "FILE_TOO_LARGE"})
+		return
+	}
 
 	userID := auth.MustUserID(c.Request.Context())
+	now := time.Now()
+
+	if h.globalAI != nil {
+		settings, err := h.globalAI.Get(c.Request.Context(), userID)
+		if err != nil {
+			h.writeImportError(c, err)
+			return
+		}
+		targetEnabled := false
+		for _, uc := range settings.UseCases {
+			if uc.Key == "statement_extraction" && uc.Enabled {
+				targetEnabled = true
+				break
+			}
+		}
+		if !targetEnabled {
+			c.JSON(http.StatusConflict, gin.H{
+				"error": "statement extraction is not configured. Ask an administrator to choose a connection, model and depth in Settings.",
+				"code":  "AI_IMPORT_UNAVAILABLE",
+			})
+			return
+		}
+		submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
+		if submittedVersion == "" || submittedVersion != settings.Version {
+			c.JSON(http.StatusConflict, gin.H{
+				"error": "The AI settings changed before sending. Nothing was sent; review the new destination and click Send & preview again.",
+				"code":  "AI_TARGET_CHANGED",
+				"data":  settings,
+			})
+			return
+		}
+		resolved, err := h.globalAI.Resolve(c.Request.Context(), "statement_extraction")
+		if err != nil {
+			h.writeImportError(c, err)
+			return
+		}
+		if resolved == nil {
+			c.JSON(http.StatusConflict, gin.H{"error": "statement extraction is not configured", "code": "AI_IMPORT_UNAVAILABLE"})
+			return
+		}
+		if resolved.Provider == "ollama" {
+			// Check the selected model's advertised capabilities before creating
+			// or dispatching a job. Unsupported image input is blocked entirely;
+			// no other provider or model is tried.
+			probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+			ok, perr := ai.NewOllamaProvider(ai.OllamaConfig{BaseURL: resolved.Endpoint}).OllamaSupportsImages(probeCtx, resolved.Model)
+			cancel()
+			if perr != nil || !ok {
+				c.JSON(http.StatusUnprocessableEntity, gin.H{
+					"error": "The selected Ollama model does not advertise image input, so it cannot read statements or photos. Nothing was sent to the model; ask an administrator to choose an image-capable model.",
+					"code":  "AI_MODEL_UNSUPPORTED",
+				})
+				return
+			}
+		}
+		doc := ingestion.Document{
+			Filename: fileHeader.Filename,
+			MIME:     mimeForUpload(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
+			Data:     data,
+		}
+		job, err := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, settings.Version, c.PostForm("allow_duplicate") == "true")
+		if err != nil {
+			h.writeImportError(c, err)
+			return
+		}
+		if job.Status == "processing" {
+			go h.runStatementExtraction(resolved, userID, id, job.ID, doc)
+		}
+		c.JSON(http.StatusAccepted, gin.H{"data": job})
+		return
+	}
+
+	// Legacy synchronous branch retained only for isolated handler tests that
+	// inject an ExtractorResolver without global settings.
 	extractor, err := h.extractors.For(c.Request.Context(), userID)
 	if err != nil {
 		h.writeImportError(c, err)
@@ -660,13 +810,11 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 		})
 		return
 	}
-
 	doc := ingestion.Document{
 		Filename: fileHeader.Filename,
 		MIME:     fileHeader.Header.Get("Content-Type"),
 		Data:     data,
 	}
-	now := time.Now()
 	res, err := h.svc.ExtractAndStageWith(c.Request.Context(), userID, id, doc, extractor, &now, c.PostForm("allow_duplicate") == "true")
 	if err != nil {
 		h.writeImportError(c, err)
@@ -710,16 +858,34 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 		})
 	case errors.Is(err, ingestion.ErrUnsupportedMediaType):
 		c.JSON(http.StatusUnsupportedMediaType, gin.H{"error": err.Error(), "code": "IMPORT_UNSUPPORTED_TYPE"})
+	case errors.Is(err, ingestion.ErrEncryptedPDF):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "IMPORT_ENCRYPTED"})
+	case errors.Is(err, ingestion.ErrInvalidPDF):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "IMPORT_INVALID_FILE"})
+	case errors.Is(err, ingestion.ErrPDFToolsUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "PDF tools are not available in this server image", "code": "IMPORT_TOOLS_UNAVAILABLE"})
 	case errors.Is(err, ingestion.ErrIncompleteExtraction):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "IMPORT_INCOMPLETE_EXTRACTION"})
 	case errors.Is(err, ingestion.ErrEmptyExtraction):
 		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": "no transactions could be read from this document — try a clearer file", "code": "IMPORT_EMPTY_EXTRACTION"})
+	case errors.Is(err, service.ErrImportFileTooLarge):
+		c.JSON(http.StatusRequestEntityTooLarge, gin.H{"error": err.Error(), "code": "FILE_TOO_LARGE"})
+	case errors.Is(err, service.ErrImportConsentMissing):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "IMPORT_CONSENT_REQUIRED"})
+	case errors.Is(err, service.ErrImportTargetChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "AI_TARGET_CHANGED"})
+	case errors.Is(err, service.ErrImportNotConfigured):
+		c.JSON(http.StatusConflict, gin.H{"error": "statement extraction is not configured. Ask an administrator to choose a connection in Settings.", "code": "AI_IMPORT_UNAVAILABLE"})
 	case errors.Is(err, ai.ErrUnauthorized):
-		c.JSON(http.StatusBadGateway, gin.H{"error": "your AI provider rejected the request — check your key in Settings", "code": "AI_PROVIDER_UNAUTHORIZED"})
+		c.JSON(http.StatusBadGateway, gin.H{"error": "the selected connection rejected its saved key — ask an administrator to update it in Settings", "code": "AI_PROVIDER_UNAUTHORIZED"})
 	case errors.Is(err, service.ErrImportStagingUnavailable):
 		c.JSON(http.StatusNotImplemented, gin.H{"error": err.Error(), "code": "AI_IMPORT_UNAVAILABLE"})
 	case errors.Is(err, service.ErrImportJobNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "IMPORT_JOB_NOT_FOUND"})
+	case errors.Is(err, service.ErrImportJobDiscarded):
+		c.JSON(http.StatusConflict, gin.H{"error": "This preview was discarded. Choose the file again to start a new extraction.", "code": "IMPORT_JOB_DISCARDED"})
+	case errors.Is(err, service.ErrImportBlocked):
+		c.JSON(http.StatusConflict, gin.H{"error": "This preview has blocking checks and cannot be committed. Discard it or choose a corrected file.", "code": "IMPORT_BLOCKED"})
 	case errors.Is(err, service.ErrImportNotUndoable):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "IMPORT_NOT_UNDOABLE"})
 	case errors.Is(err, service.ErrImportJobNotPending):

@@ -47,6 +47,19 @@ type claudeOutputConfig struct {
 	Effort string `json:"effort"`
 }
 
+type ollamaCategorizeRequest struct {
+	Model    string                   `json:"model"`
+	Messages []ollamaMessage          `json:"messages"`
+	Stream   bool                     `json:"stream"`
+	Format   map[string]any           `json:"format"`
+	Options  *ollamaCategorizeOptions `json:"options,omitempty"`
+}
+
+type ollamaCategorizeOptions struct {
+	NumPredict  int     `json:"num_predict,omitempty"`
+	Temperature float64 `json:"temperature"`
+}
+
 // categorizeTimeout leaves room for thinking before the answer.
 func categorizeTimeout(effort string) time.Duration {
 	switch effort {
@@ -61,7 +74,9 @@ func categorizeTimeout(effort string) time.Duration {
 }
 
 func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categorizer, error) {
-	if p.Since == nil || p.Token == "" || p.Model == "" {
+	// Global keyless compatible endpoints are allowed; legacy callers still
+	// require a persisted token because they predate that setting.
+	if p.Since == nil || p.Model == "" || (p.Token == "" && p.Key == "" && p.Provider != "ollama") {
 		return nil, service.ErrCategorizationSettings
 	}
 	effort := ""
@@ -79,6 +94,11 @@ func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categori
 		if c.endpoint == "" {
 			c.endpoint = defaultClaudeEndpoint
 		}
+	case "ollama":
+		if c.endpoint == "" {
+			c.endpoint = DefaultOllamaBaseURL
+		}
+		c.endpoint = strings.TrimRight(c.endpoint, "/")
 	default:
 		return nil, service.ErrCategorizationSettings
 	}
@@ -112,6 +132,37 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			request["reasoning_effort"] = c.effort
 		}
 		reqBody = request
+	} else if c.provider == "ollama" {
+		reqBody = ollamaCategorizeRequest{
+			Model: c.model,
+			Messages: []ollamaMessage{
+				{Role: "system", Content: categorizeSystemPrompt},
+				{Role: "user", Content: userPrompt},
+			},
+			Stream: false,
+			Format: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"verdicts": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"ref":           map[string]any{"type": "integer"},
+								"category_slug": map[string]any{"type": "string"},
+								"confidence":    map[string]any{"type": "number"},
+								"reason":        map[string]any{"type": "string"},
+								"new_name":      map[string]any{"type": "string"},
+								"parent":        map[string]any{"type": "string"},
+							},
+							"required": []string{"ref", "category_slug", "confidence"},
+						},
+					},
+				},
+				"required": []string{"verdicts"},
+			},
+			Options: &ollamaCategorizeOptions{NumPredict: maxTokens, Temperature: 0},
+		}
 	} else {
 		request := claudeCategorizeRequest{claudeExtractRequest: claudeExtractRequest{
 			Model:     c.model,
@@ -140,14 +191,22 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		return nil, fmt.Errorf("ai: marshal categorize request: %w", err)
 	}
 
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint, bytes.NewReader(raw))
+	target := c.endpoint
+	if c.provider == "ollama" {
+		target = strings.TrimRight(c.endpoint, "/") + "/api/chat"
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(raw))
 	if err != nil {
 		return nil, service.AnalysisRejected
 	}
 	httpReq.Header.Set("Content-Type", "application/json")
-	if c.provider == "openai" {
-		httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
-	} else {
+	switch c.provider {
+	case "openai":
+		if c.apiKey != "" {
+			httpReq.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+	case "ollama":
+	default:
 		httpReq.Header.Set("x-api-key", c.apiKey)
 		httpReq.Header.Set("anthropic-version", anthropicVersion)
 	}
@@ -197,6 +256,20 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			return nil, service.AnalysisInvalid
 		}
 		text = choice.Message.Content
+	} else if c.provider == "ollama" {
+		var reply struct {
+			Message    ollamaMessage
+			Done       bool
+			DoneReason string `json:"done_reason"`
+			Error      string
+		}
+		if json.Unmarshal(body, &reply) != nil || !reply.Done || reply.Error != "" {
+			return nil, service.AnalysisInvalid
+		}
+		if reply.DoneReason == "length" {
+			return nil, service.AnalysisTruncated
+		}
+		text = reply.Message.Content
 	} else {
 		var reply claudeExtractResponse
 		if json.Unmarshal(body, &reply) != nil {

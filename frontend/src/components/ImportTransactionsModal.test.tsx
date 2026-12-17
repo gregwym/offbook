@@ -13,10 +13,18 @@ function renderModal() {
   )
 }
 
+function aiJob(preview: Record<string, unknown>, id = 9) {
+  return {
+    id, account_id: fx.account1.id, status: 'extracted', phase: 'preview', source: 'pdf',
+    file_name: 'stmt.pdf', dispatch_state: 'received', rows_total: preview.total_rows ?? 0,
+    preview, created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z',
+  }
+}
+
 describe('ImportTransactionsModal import history (#376)', () => {
   it('shows empty state when the account has no imports', async () => {
     renderModal()
-    expect(await screen.findByText('No imports into this account yet.')).toBeInTheDocument()
+    expect(await screen.findByText('No completed imports into this account yet.')).toBeInTheDocument()
   })
 
   it('lists past imports and calls out a statement-total mismatch', async () => {
@@ -197,20 +205,22 @@ describe('ImportTransactionsModal import history (#376)', () => {
           )
         }
         return HttpResponse.json({
-          data: {
+          data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
             total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
-            rows: [], job_id: 9,
-          },
+            rows: [],
+          }),
         })
       }),
     )
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
-    fireEvent.click(screen.getByRole('button', { name: /Extract with AI/ }))
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
     expect(await screen.findByText(/already imported this exact statement/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: 'Extract anyway' }))
+    fireEvent.click(screen.getByText('Extract again', { selector: 'summary' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Extract again' }))
     await waitFor(() => expect(calls).toBe(2))
     await waitFor(() => expect(screen.queryByText(/already imported this exact statement/)).not.toBeInTheDocument())
   })
@@ -224,12 +234,11 @@ describe('ImportTransactionsModal import history (#376)', () => {
       }),
       http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
         HttpResponse.json({
-          data: {
+          data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
             total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
             rows: [{ line: 1, date: '2026-05-15T00:00:00Z', amount: '-4.5', description: 'Coffee', status: 'new', confidence: 0.9, needs_review: false }],
-            job_id: 9,
-          },
+          }),
         }),
       ),
       http.post(`${API}/transactions/import/jobs/:id/commit`, () =>
@@ -240,11 +249,12 @@ describe('ImportTransactionsModal import history (#376)', () => {
     await waitFor(() => expect(historyCalls).toBe(1))
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
-    fireEvent.click(screen.getByRole('button', { name: /Extract with AI/ }))
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Import 1 new' }))
     expect(await screen.findByText(/already imported, from another tab or an earlier attempt/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
-    await waitFor(() => expect(historyCalls).toBe(2))
+    await waitFor(() => expect(historyCalls).toBeGreaterThanOrEqual(2))
   })
 
   it.each([
@@ -259,16 +269,17 @@ describe('ImportTransactionsModal import history (#376)', () => {
         : { error: 'unreadable quantity' }),
     }
     server.use(http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
-      HttpResponse.json({ data: {
+      HttpResponse.json({ data: aiJob({
         committed: false, source: 'pdf', mapping: {}, headers: [], total_rows: 0, new_count: 0,
-        duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [], job_id: 12,
+        duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
         positions: [position],
-      } }),
+      }, 12) }),
     ))
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'holdings.pdf', { type: 'application/pdf' })] } })
-    fireEvent.click(screen.getByRole('button', { name: /Extract with AI/ }))
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
     expect(await screen.findByText(/No separate cash balance was verified/)).toBeVisible()
     if (valid) {
       expect(screen.getByRole('button', { name: 'Save statement' })).toBeEnabled()
@@ -283,10 +294,10 @@ describe('ImportTransactionsModal import history (#376)', () => {
       http.post(`${API}/transactions/import/jobs/11/commit`, commit),
       http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
         HttpResponse.json({
-          data: {
+          data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
             total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 1, inserted_count: 0,
-            rows: [], job_id: 11,
+            rows: [],
             closing_balance: {
               symbol: 'USD', reported: '1100.00', as_of: '2026-05-31T00:00:00Z',
               effect: { current_quantity: '100', adjustment: '1000', kind: 'opening_balance' },
@@ -298,14 +309,15 @@ describe('ImportTransactionsModal import history (#376)', () => {
               { line: 2, symbol: 'BAD', asset_kind: 'fund', quantity: '0', as_of: '2026-05-31T00:00:00Z',
                 confidence: 0.9, needs_review: false, error: 'unparseable quantity "lots"' },
             ],
-          },
+          }, 11),
         }),
       ),
     )
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
-    fireEvent.click(screen.getByRole('button', { name: /Extract with AI/ }))
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
     const section = await screen.findByRole('region', { name: 'Statement holdings' })
     expect(section).toHaveTextContent('VTI')
     expect(section).toHaveTextContent('new asset')
@@ -318,6 +330,97 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(submit).toBeEnabled()
     fireEvent.click(submit)
     await waitFor(() => expect(commit).toHaveBeenCalledOnce())
+  })
+
+  it('sends only after explicit preview click, binds the config version, and polls a resumable job to preview', async () => {
+    const formSeen: Record<string, string> = {}
+    let polls = 0
+    const preview = {
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, page: 1, source_text: '05/15 Coffee -4.50', source_locator: 'p1:line 3', date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
+      statement: {
+        institution: 'Example Bank', account_last4: '1234', currency: 'USD', period_start: '2026-05-01', period_end: '2026-05-31',
+        page_count: 1, processed_pages: 1, pages: [{ page: 1, kind: 'transactions', complete: true, text_available: true }],
+      },
+    }
+    server.use(
+      http.post(`${API}/accounts/:id/transactions/import/extract`, async ({ request }) => {
+        const form = await request.formData()
+        form.forEach((v, k) => { if (k !== 'file') formSeen[k] = String(v) })
+        return HttpResponse.json({ data: {
+          id: 21, account_id: fx.account1.id, status: 'processing', phase: 'extracting', source: 'pdf',
+          file_name: 'stmt.pdf', dispatch_state: 'may_have_sent', rows_total: 0,
+          created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z',
+        } }, { status: 202 })
+      }),
+      http.get(`${API}/transactions/import/jobs/21`, () => {
+        polls++
+        return HttpResponse.json({ data: {
+          ...aiJob(preview as Record<string, unknown>, 21),
+          content_hash: 'abc123def456abc123def456abc123def456abc123def456abc123def456abcd',
+        } })
+      }),
+    )
+    const { container } = renderModal()
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    expect(screen.getByText(/real host/i)).toBeInTheDocument()
+    expect(formSeen.consent).toBeUndefined()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
+    expect(await screen.findByText('Statement preview')).toBeVisible()
+    expect(screen.getByText('Example Bank')).toBeInTheDocument()
+    expect(screen.getByText('1 / 1')).toBeInTheDocument()
+    expect(screen.getByText('“05/15 Coffee -4.50”')).toBeInTheDocument()
+    expect(screen.getByText('[p1:line 3]')).toBeInTheDocument()
+    expect(polls).toBeGreaterThanOrEqual(1)
+    expect(formSeen).toMatchObject({ consent: 'true', config_version: 'v1' })
+  })
+
+  it('resumes an active preview from history and discards only that preview', async () => {
+    const preview = {
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, page: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
+    }
+    server.use(
+      http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({
+        data: [], total: 0,
+        active: [aiJob(preview, 31)],
+      })),
+      http.post(`${API}/transactions/import/jobs/31/discard`, () => HttpResponse.json({
+        data: { id: 31, status: 'failed', phase: 'discarded', source: 'pdf', dispatch_state: 'received', rows_total: 1, error_code: 'discarded', error_message: 'Preview discarded by the user.', created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z' },
+      })),
+    )
+    renderModal()
+    fireEvent.click(await screen.findByRole('button', { name: 'Resume preview' }))
+    expect(await screen.findByRole('button', { name: 'Import 1 new' })).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard preview' }))
+    expect(await screen.findByText('Preview discarded. Nothing was posted to your ledger.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
+  })
+
+  it('shows diagnostics and removes commit actions when statement checks block', async () => {
+    const preview = {
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, page: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
+      statement: {
+        page_count: 2, processed_pages: 1,
+        issues: [{ code: 'page_missing', severity: 'blocking', message: 'Page 2 is missing from the extraction.', page: 2 }],
+      },
+    }
+    server.use(http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 44) })))
+    const { container } = renderModal()
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
+    expect(await screen.findByText(/Import is blocked/)).toBeInTheDocument()
+    expect(screen.getByText(/Page 2: Page 2 is missing/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Discard preview' })).toBeInTheDocument()
   })
 })
 

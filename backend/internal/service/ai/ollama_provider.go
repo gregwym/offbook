@@ -47,7 +47,7 @@ func NewOllamaProvider(cfg OllamaConfig) *OllamaProvider {
 	base = strings.TrimRight(base, "/")
 	client := cfg.HTTPClient
 	if client == nil {
-		client = &http.Client{}
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	return &OllamaProvider{baseURL: base, http: client}
 }
@@ -107,8 +107,7 @@ func (p *OllamaProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 	}
 	if resp.StatusCode != http.StatusOK {
 		defer func() { _ = resp.Body.Close() }()
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
-		return nil, fmt.Errorf("ai: ollama returned %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return nil, fmt.Errorf("ai: ollama returned HTTP %d", resp.StatusCode)
 	}
 
 	out := make(chan Delta, 16)

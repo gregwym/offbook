@@ -78,12 +78,47 @@ type ProviderResolver interface {
 	For(ctx context.Context, userID int64) (Provider, error)
 }
 
+// UseCaseProviderResolver is the #960 production shape: each Q&A surface has
+// its own instance-wide use case while the caller still determines which data
+// is readable. Legacy/test resolvers that only implement For keep working.
+type UseCaseProviderResolver interface {
+	ForUseCase(ctx context.Context, userID int64, useCase string) (Provider, error)
+}
+
+// modelProvider is optionally implemented by a constructed provider wrapper to
+// carry the selected model and nullable effort without changing Provider's
+// minimal streaming surface.
+type modelProvider interface {
+	SelectedModel() string
+	SelectedEffort() *string
+}
+
+type targetProvider struct {
+	Provider
+	model  string
+	effort *string
+}
+
+func (p targetProvider) SelectedModel() string   { return p.model }
+func (p targetProvider) SelectedEffort() *string { return p.effort }
+
+func applySelectedTarget(req *Request, p Provider) {
+	if mp, ok := p.(modelProvider); ok {
+		req.Model = mp.SelectedModel()
+		req.Effort = mp.SelectedEffort()
+	}
+}
+
 // staticResolver wraps a single Provider so tests don't need to define a
 // fresh resolver type for each suite. Production wiring uses a real
-// resolver that reads user settings.
+// resolver that reads the global use-case settings.
 type staticResolver struct{ p Provider }
 
 func (r staticResolver) For(_ context.Context, _ int64) (Provider, error) {
+	return r.p, nil
+}
+
+func (r staticResolver) ForUseCase(_ context.Context, _ int64, _ string) (Provider, error) {
 	return r.p, nil
 }
 
@@ -125,8 +160,15 @@ func NewService(
 // no provider configured (the resolver is allowed to return nil), or an
 // error when the resolver itself fails (DB read, decryption).
 func (s *Service) providerFor(ctx context.Context, userID int64) (Provider, error) {
+	return s.providerForUseCase(ctx, userID, "personal_qa")
+}
+
+func (s *Service) providerForUseCase(ctx context.Context, userID int64, useCase string) (Provider, error) {
 	if s.resolver == nil {
 		return nil, nil
+	}
+	if r, ok := s.resolver.(UseCaseProviderResolver); ok {
+		return r.ForUseCase(ctx, userID, useCase)
 	}
 	return s.resolver.For(ctx, userID)
 }
@@ -244,6 +286,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, threadID int64, conte
 			Content: content,
 		}),
 	}
+	applySelectedTarget(&req, provider)
 	deltas, err := provider.Stream(ctx, req)
 	if err != nil {
 		return nil, fmt.Errorf("ai: provider stream: %w", err)
