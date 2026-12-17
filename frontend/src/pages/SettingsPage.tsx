@@ -1,9 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, useLocation } from 'react-router-dom'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
-import { AlertTriangle, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
 import { PlaidRelinkModal } from '../components/PlaidRelinkModal'
 import { MCPAccess } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
@@ -24,6 +24,7 @@ import { getUserSettings, updateUserSettings } from '../api/userSettings'
 import { GlobalAISettingsSection } from '../components/GlobalAISettingsSection'
 import { getCategoryUsage } from '../api/categories'
 import { useCategoriesStore } from '../store/categoriesStore'
+import { buildCategoryTree } from '../lib/categoryTree'
 import { categoryErr } from '../lib/categoryErr'
 import type { Category, CategoryUsage } from '../types/category'
 import type { PlaidItem, PlaidSyncError } from '../types/plaid'
@@ -53,7 +54,8 @@ export function SettingsPage() {
 // CategoriesSection lets a user add their own categories, rename them
 // (#573), and delete or merge them (#575). Built-in categories stay available and read-only. New categories
 // land in the shared store, so Transactions, Rules and Budgets pickers see
-// them immediately.
+// them immediately. The unified list groups subcategories under collapsible
+// top-level parents, with temporary expansion while searching (#971).
 function CategoriesSection() {
   const { categories, loaded, error: loadError, fetch, create, rename, remove } = useCategoriesStore()
   const [name, setName] = useState('')
@@ -61,18 +63,61 @@ function CategoriesSection() {
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<string | null>(null)
   const [flash, setFlash] = useState<string | null>(null)
+  const [query, setQuery] = useState('')
+  const [expanded, setExpanded] = useState<Set<number>>(() => new Set())
+  const [searchCollapsed, setSearchCollapsed] = useState<Set<number>>(() => new Set())
 
   useEffect(() => { void fetch() }, [fetch])
 
+  const tree = useMemo(() => buildCategoryTree(categories), [categories])
   const byID = new Map(categories.map((c) => [c.id, c]))
   const mine = categories.filter((c) => c.user_id != null)
-  const builtIn = categories.filter((c) => c.user_id == null)
+  const hasBuiltIn = categories.some((c) => c.user_id == null)
   // Only top-level categories can be a group; the taxonomy is two levels.
   const groups = categories.filter((c) => c.parent_id == null)
+  const searchText = query.trim().toLowerCase()
+  const searching = searchText.length > 0
+  // Search keeps matching parents open without touching the browsing state.
+  const visibleTree = searching
+    ? tree.flatMap((node) => {
+        if (node.category.name.toLowerCase().includes(searchText)) return [node]
+        const children = node.children.filter((child) => child.category.name.toLowerCase().includes(searchText))
+        return children.length > 0 ? [{ ...node, children }] : []
+      })
+    : tree
 
   const showFlash = (msg: string) => {
     setFlash(msg)
     window.setTimeout(() => setFlash(null), 2500)
+  }
+
+  const changeQuery = (next: string) => {
+    setQuery(next)
+    setSearchCollapsed(new Set())
+  }
+
+  const toggleGroup = (id: number) => {
+    const update = (current: Set<number>) => {
+      const next = new Set(current)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    }
+    if (searching) setSearchCollapsed(update)
+    else setExpanded(update)
+  }
+
+  const renameRow = async (c: Category, next: string) => {
+    const r = await rename(c.id, next)
+    showFlash(`Renamed to “${r.name}”`)
+  }
+
+  const deleteRow = async (c: Category, replaceWith: number | 'none') => {
+    const moved = await remove(c.id, replaceWith)
+    const into = replaceWith === 'none' ? undefined : byID.get(replaceWith)?.name
+    const n = moved.transactions + moved.splits
+    const what = n > 0 ? ` and moved ${plural(n, 'transaction')}` : ''
+    showFlash(into ? `Merged “${c.name}” into “${into}”` : `Deleted “${c.name}”${what}`)
   }
 
   const add = async (e: FormEvent) => {
@@ -87,6 +132,18 @@ function CategoriesSection() {
       const c = await create({ name: name.trim(), parent_id: parentID ? Number(parentID) : null })
       setName('')
       setParentID('')
+      // A new child must be visible immediately, even if it was added while
+      // its parent was collapsed or an old search filter was active.
+      changeQuery('')
+      if (c.parent_id != null) {
+        const groupID = c.parent_id
+        setExpanded((current) => {
+          if (current.has(groupID)) return current
+          const next = new Set(current)
+          next.add(groupID)
+          return next
+        })
+      }
       showFlash(`Added “${c.name}”`)
     } catch (err) {
       setFlash(null)
@@ -152,7 +209,7 @@ function CategoriesSection() {
           {/* The note sits by the list, not in the header, so it stays in
               view on a phone after a delete deep in the list. */}
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="text-sm font-medium text-gray-900">Your categories</h3>
+            <h3 className="text-sm font-medium text-gray-900">All categories</h3>
             {flash && (
               <span role="status" className="inline-flex items-center gap-1 text-xs text-emerald-700">
                 <Check size={14} /> {flash}
@@ -166,38 +223,75 @@ function CategoriesSection() {
               You haven't added any yet.
             </p>
           )}
-          {mine.length > 0 && (
-            <ul className="mt-2 divide-y divide-gray-100 rounded-md border border-gray-200">
-              {mine.map((c) => (
-                <CategoryRow
-                  key={c.id}
-                  category={c}
-                  parentName={c.parent_id != null ? byID.get(c.parent_id)?.name : undefined}
-                  onRename={async (next) => {
-                    const r = await rename(c.id, next)
-                    showFlash(`Renamed to “${r.name}”`)
-                  }}
-                  replacements={categories.filter((x) => x.id !== c.id)}
-                  onDelete={async (replaceWith) => {
-                    const moved = await remove(c.id, replaceWith)
-                    const into = replaceWith === 'none' ? undefined : byID.get(replaceWith)?.name
-                    const n = moved.transactions + moved.splits
-                    const what = n > 0 ? ` and moved ${plural(n, 'transaction')}` : ''
-                    showFlash(into ? `Merged “${c.name}” into “${into}”` : `Deleted “${c.name}”${what}`)
-                  }}
-                />
-              ))}
-            </ul>
+          {categories.length > 0 && (
+            <div className="mt-3 space-y-2">
+              <input
+                type="search"
+                value={query}
+                onChange={(e) => changeQuery(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape' && query) {
+                    e.preventDefault()
+                    changeQuery('')
+                  }
+                }}
+                placeholder="Search categories"
+                aria-label="Search categories"
+                className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+              />
+              {visibleTree.length > 0 ? (
+                <ul aria-label="Categories" className="divide-y divide-gray-100 rounded-md border border-gray-200">
+                  {visibleTree.map((node) => {
+                    const c = node.category
+                    const children = node.children
+                    const hasChildren = children.length > 0
+                    const open = hasChildren && (searching ? !searchCollapsed.has(c.id) : expanded.has(c.id))
+                    const childrenID = `category-children-${c.id}`
+                    return (
+                      <li key={c.id}>
+                        <CategoryRow
+                          category={c}
+                          onRename={(next) => renameRow(c, next)}
+                          replacements={categories.filter((x) => x.id !== c.id)}
+                          onDelete={(replaceWith) => deleteRow(c, replaceWith)}
+                          childCount={hasChildren ? children.length : undefined}
+                          expanded={hasChildren ? open : undefined}
+                          controlsID={open ? childrenID : undefined}
+                          onToggle={hasChildren ? () => toggleGroup(c.id) : undefined}
+                        />
+                        {open && (
+                          <ul
+                            id={childrenID}
+                            aria-label={`Subcategories of ${c.name}`}
+                            className="border-t border-gray-100 bg-gray-50/50"
+                          >
+                            {children.map((child) => (
+                              <li key={child.category.id} className="border-t border-gray-100 first:border-t-0">
+                                <CategoryRow
+                                  category={child.category}
+                                  parentName={c.name}
+                                  depth={1}
+                                  onRename={(next) => renameRow(child.category, next)}
+                                  replacements={categories.filter((x) => x.id !== child.category.id)}
+                                  onDelete={(replaceWith) => deleteRow(child.category, replaceWith)}
+                                />
+                              </li>
+                            ))}
+                          </ul>
+                        )}
+                      </li>
+                    )
+                  })}
+                </ul>
+              ) : (
+                <p className="mt-2 text-sm text-gray-500">No matching categories</p>
+              )}
+              {hasBuiltIn && (
+                <p className="text-xs text-gray-500">Built-in categories can't be renamed or deleted.</p>
+              )}
+            </div>
           )}
         </div>
-
-        {builtIn.length > 0 && (
-          <details className="text-sm">
-            <summary className="cursor-pointer text-gray-700">Built-in categories ({builtIn.length})</summary>
-            <p className="mt-2 text-gray-600">{builtIn.map((c) => c.name).join(' · ')}</p>
-            <p className="mt-1 text-xs text-gray-500">Built-in categories can't be renamed or deleted.</p>
-          </details>
-        )}
       </div>
     </section>
   )
@@ -221,18 +315,24 @@ function usageSentence(u: CategoryUsage): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
-function CategoryRow({ category, parentName, onRename, replacements, onDelete }: {
+function CategoryRow({ category, parentName, onRename, replacements, onDelete, depth = 0, childCount, expanded, controlsID, onToggle }: {
   category: Category
   parentName?: string
   onRename: (name: string) => Promise<void>
   replacements: Category[]
   onDelete: (replaceWith: number | 'none') => Promise<void>
+  depth?: 0 | 1
+  childCount?: number
+  expanded?: boolean
+  controlsID?: string
+  onToggle?: () => void
 }) {
   const [deleting, setDeleting] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(category.name)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const indentation = depth > 0 ? 'pl-9 pr-3' : 'px-3'
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
@@ -258,7 +358,7 @@ function CategoryRow({ category, parentName, onRename, replacements, onDelete }:
 
   if (editing) {
     return (
-      <li className="px-3 py-2">
+      <div data-category-id={category.id} data-depth={depth} className={`${indentation} py-2`}>
         <form onSubmit={(e) => void save(e)} className="flex flex-wrap items-center gap-2">
           <input
             type="text"
@@ -286,48 +386,69 @@ function CategoryRow({ category, parentName, onRename, replacements, onDelete }:
           </button>
         </form>
         {error && <p role="alert" className="mt-1 text-sm text-red-700">{error}</p>}
-      </li>
+      </div>
     )
   }
 
   if (deleting) {
     return (
-      <li className="px-3 py-3">
+      <div data-category-id={category.id} data-depth={depth} className={`${indentation} py-3`}>
         <DeleteCategoryPanel
           category={category}
           replacements={replacements}
           onCancel={() => setDeleting(false)}
           onDelete={onDelete}
         />
-      </li>
+      </div>
     )
   }
 
   return (
-    <li className="flex items-center justify-between gap-3 px-3 py-2 text-sm">
-      <span className="min-w-0 break-words">
-        <span className="font-medium text-gray-900">{category.name}</span>
-        {parentName && <span className="ml-2 text-xs text-gray-500">in {parentName}</span>}
+    <div
+      data-category-id={category.id}
+      data-depth={depth}
+      className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm ${indentation}`}
+    >
+      <span className="flex min-w-0 flex-auto items-center gap-1">
+        {onToggle && (
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={expanded ? true : false}
+            aria-controls={controlsID}
+            aria-label={`${expanded ? 'Collapse' : 'Expand'} ${category.name}`}
+            className="-ml-1 inline-flex min-h-9 min-w-9 shrink-0 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+          >
+            {expanded ? <ChevronDown size={16} aria-hidden="true" /> : <ChevronRight size={16} aria-hidden="true" />}
+          </button>
+        )}
+        <span className="min-w-0 break-words wrap-anywhere">
+          <span className="font-medium text-gray-900">{category.name}</span>
+          {childCount != null && <span className="ml-1 text-xs tabular-nums text-gray-500">({childCount})</span>}
+          {parentName && <span className="ml-2 text-xs text-gray-500">in {parentName}</span>}
+        </span>
       </span>
-      <span className="flex shrink-0 items-center gap-1">
-        <button
-          type="button"
-          onClick={() => { setDraft(category.name); setEditing(true) }}
-          aria-label={`Rename ${category.name}`}
-          className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-gray-700 hover:bg-gray-100"
-        >
-          <Pencil size={14} /> Rename
-        </button>
-        <button
-          type="button"
-          onClick={() => setDeleting(true)}
-          aria-label={`Delete or merge ${category.name}`}
-          className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-red-700 hover:bg-red-50"
-        >
-          <Trash2 size={14} /> Delete
-        </button>
-      </span>
-    </li>
+      {category.user_id != null && (
+        <span className="ml-auto flex shrink-0 items-center gap-1">
+          <button
+            type="button"
+            onClick={() => { setDraft(category.name); setEditing(true) }}
+            aria-label={`Rename ${category.name}`}
+            className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-gray-700 hover:bg-gray-100"
+          >
+            <Pencil size={14} /> Rename
+          </button>
+          <button
+            type="button"
+            onClick={() => setDeleting(true)}
+            aria-label={`Delete or merge ${category.name}`}
+            className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-red-700 hover:bg-red-50"
+          >
+            <Trash2 size={14} /> Delete
+          </button>
+        </span>
+      )}
+    </div>
   )
 }
 
