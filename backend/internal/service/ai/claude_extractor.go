@@ -62,10 +62,11 @@ func NewClaudeExtractor(cfg ClaudeConfig) (*ClaudeExtractor, error) {
 	if endpoint == "" {
 		endpoint = defaultClaudeEndpoint
 	}
-	timeout := categorizeTimeout("")
-	if cfg.Effort != nil && categorization.SupportsEffort("claude", cfg.Model, *cfg.Effort) {
-		timeout = categorizeTimeout(*cfg.Effort)
+	effort := ""
+	if cfg.Effort != nil {
+		effort = *cfg.Effort
 	}
+	timeout := categorizeTimeout(effort)
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{
@@ -78,8 +79,8 @@ func NewClaudeExtractor(cfg ClaudeConfig) (*ClaudeExtractor, error) {
 		model = DefaultClaudeModel
 	}
 	maxTokens := DefaultExtractMaxTokens
-	if cfg.Effort != nil && categorization.SupportsEffort("claude", model, *cfg.Effort) {
-		maxTokens = categorization.MaxTokens(*cfg.Effort)
+	if effort != "" {
+		maxTokens = categorization.MaxTokens(effort)
 	}
 	return &ClaudeExtractor{
 		apiKey:    cfg.APIKey,
@@ -125,7 +126,7 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 			Content: []claudeContentBlock{docBlock, {Type: "text", Text: extractUserPrompt}},
 		}},
 	}
-	if e.effort != nil && categorization.SupportsEffort("claude", e.model, *e.effort) {
+	if e.effort != nil && *e.effort != "" {
 		reqBody.Thinking, reqBody.OutputConfig = claudeThinkingFor(*e.effort)
 	}
 	raw, err := json.Marshal(reqBody)

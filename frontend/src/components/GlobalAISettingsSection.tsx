@@ -14,12 +14,13 @@ import {
 } from '../api/aiSettings'
 import type {
   AIClassificationSamplePreview,
+  AIConnectionModelCatalog,
   AIProtocol,
   AIUseCaseKey,
+  EffortCapability,
   GlobalAIConnection,
   GlobalAISettings,
   GlobalAIUseCase,
-  ReasoningEffort,
 } from '../types/aiSettings'
 
 const USE_CASE_ORDER: AIUseCaseKey[] = ['categorization', 'statement_extraction', 'personal_qa', 'household_qa']
@@ -44,24 +45,31 @@ const PROTOCOL_HINTS: Record<AIProtocol, string> = {
   claude: 'Anthropic Messages endpoint. Needs a key; the endpoint default is the public API.',
   ollama: 'Local or reachable Ollama daemon. No API key is stored.',
 }
-const EFFORT_LABELS: Record<ReasoningEffort, string> = {
-  none: 'None (explicitly off)',
-  low: 'Low',
-  medium: 'Medium',
-  high: 'High',
-}
-const KNOWN_EFFORTS: Partial<Record<AIProtocol, string[]>> = {
-  openai: ['gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
-  claude: ['claude-haiku-5-5'],
+const UNKNOWN_EFFORT_CAPABILITY: EffortCapability = { status: 'unknown', options: [] }
+
+// The server owns effort capability metadata keyed by exact model ID. The
+// frontend only renders those options and never keeps a model-name list.
+function modelEffortCapability(catalog: AIConnectionModelCatalog | null | undefined, model: string): EffortCapability | undefined {
+  if (!catalog) return undefined
+  const capability = catalog.capabilities?.[model.trim()]?.effort
+  if (!capability || !Array.isArray(capability.options)) return UNKNOWN_EFFORT_CAPABILITY
+  return capability
 }
 
-function effortsFor(protocol: AIProtocol | undefined, model: string): ReasoningEffort[] {
-  if (!protocol || !KNOWN_EFFORTS[protocol]?.includes(model.trim())) return []
-  return ['none', 'low', 'medium', 'high']
-}
-
-function effortLabel(effort: ReasoningEffort | null | undefined): string {
-  return effort ? EFFORT_LABELS[effort] : 'Model default'
+function effortLabel(effort: string | null | undefined): string {
+  if (!effort) return 'Model default'
+  switch (effort) {
+    case 'none': return 'None (explicitly off)'
+    case 'minimal': return 'Minimal'
+    case 'low': return 'Low'
+    case 'medium': return 'Medium'
+    case 'high': return 'High'
+    case 'xhigh': return 'Extra high'
+    case 'max': return 'Max'
+    case 'bool:false': return 'Thinking off'
+    case 'bool:true': return 'Thinking on'
+    default: return effort
+  }
 }
 
 function errorMessage(err: unknown): string {
@@ -115,8 +123,9 @@ export function GlobalAISettingsSection() {
   const [draftConnection, setDraftConnection] = useState('')
   const [draftModel, setDraftModel] = useState('')
   const [draftEffort, setDraftEffort] = useState('')
+  const [effortClearedNotice, setEffortClearedNotice] = useState<string | null>(null)
   const [catAck, setCatAck] = useState(false)
-  const [modelsByConnection, setModelsByConnection] = useState<Record<number, string[] | null | undefined>>({})
+  const [modelsByConnection, setModelsByConnection] = useState<Record<number, AIConnectionModelCatalog | null | undefined>>({})
   const modelRequests = useRef<Record<number, number>>({})
   const [adoptionAck, setAdoptionAck] = useState(false)
   const [adoptionDismissed, setAdoptionDismissed] = useState(false)
@@ -160,9 +169,9 @@ export function GlobalAISettingsSection() {
     modelRequests.current[id] = token
     setModelsByConnection((m) => ({ ...m, [id]: undefined }))
     try {
-      const ids = await listAIConnectionModels(id)
+      const catalog = await listAIConnectionModels(id)
       if (modelRequests.current[id] !== token) return
-      setModelsByConnection((m) => ({ ...m, [id]: ids }))
+      setModelsByConnection((m) => ({ ...m, [id]: catalog }))
     } catch {
       if (modelRequests.current[id] !== token) return
       setModelsByConnection((m) => ({ ...m, [id]: null }))
@@ -250,6 +259,7 @@ export function GlobalAISettingsSection() {
     setDraftConnection(uc.enabled && uc.connection_id ? String(uc.connection_id) : '')
     setDraftModel(uc.enabled ? uc.model : '')
     setDraftEffort(uc.enabled ? (uc.effort ?? '') : '')
+    setEffortClearedNotice(null)
     setCatAck(false)
     setError(null)
     if (uc.enabled && uc.connection_id && modelsByConnection[uc.connection_id] === undefined) {
@@ -261,14 +271,19 @@ export function GlobalAISettingsSection() {
     setDraftConnection(value)
     setDraftModel('')
     setDraftEffort('')
+    setEffortClearedNotice(null)
     if (value) void loadModels(Number(value))
   }
 
   const pickModel = (value: string) => {
     setDraftModel(value)
-    const conn = settings?.connections?.find((c) => String(c.id) === draftConnection)
-    const supported = effortsFor(conn?.protocol, value)
-    if (draftEffort && !supported.includes(draftEffort as ReasoningEffort)) setDraftEffort('')
+    const catalog = draftConnection ? modelsByConnection[Number(draftConnection)] : undefined
+    const capability = modelEffortCapability(catalog, value)
+    const stillSupported = capability?.status === 'supported' && capability.options.includes(draftEffort)
+    if (draftEffort && value.trim() !== draftModel.trim() && !stillSupported) {
+      setEffortClearedNotice(`The previous depth (${effortLabel(draftEffort)}) is not available for this model and was cleared in this draft. Cancel leaves the saved setting unchanged.`)
+      setDraftEffort('')
+    }
   }
 
   const saveUseCase = async (uc: GlobalAIUseCase) => {
@@ -276,7 +291,7 @@ export function GlobalAISettingsSection() {
     const enabling = draftConnection !== ''
     const connID = enabling ? Number(draftConnection) : null
     const model = enabling ? draftModel.trim() : ''
-    const effort = enabling && draftEffort ? (draftEffort as ReasoningEffort) : null
+    const effort = enabling && draftEffort ? draftEffort : null
     const targetChanged = !uc.enabled || uc.connection_id !== connID || uc.model !== model
     const needsAck = uc.key === 'categorization' && enabling && targetChanged
     if (needsAck && !catAck) {
@@ -298,6 +313,7 @@ export function GlobalAISettingsSection() {
       resetSample()
       setExpanded(null)
       setCatAck(false)
+      setEffortClearedNotice(null)
       flash(`${USE_CASE_LABELS[uc.key]} saved for everyone. Other use cases are unchanged.`)
     } catch (err) {
       if (err instanceof AISettingsError && err.code === 'AI_SETTINGS_CHANGED') {
@@ -385,8 +401,9 @@ export function GlobalAISettingsSection() {
     `${c.name}${(connectionCounts.get(`${c.name.trim().toLowerCase()}|${c.protocol}|${c.host}`) ?? 0) > 1 ? ` #${c.id}` : ''}`
   const useCaseByKey = new Map(settings.use_cases.map((u) => [u.key, u]))
   const selectedConn = connections.find((c) => String(c.id) === draftConnection)
-  const selectedModels = selectedConn ? modelsByConnection[selectedConn.id] : undefined
-  const selectedEfforts = selectedConn ? effortsFor(selectedConn.protocol, draftModel) : []
+  const selectedCatalog = selectedConn ? modelsByConnection[selectedConn.id] : undefined
+  const selectedModels = selectedCatalog === undefined ? undefined : selectedCatalog === null ? null : selectedCatalog.models
+  const selectedCapability = modelEffortCapability(selectedCatalog, draftModel)
 
   const savedCat: GlobalAIUseCase = useCaseByKey.get('categorization') ?? {
     key: 'categorization', enabled: false, model: '', effort: null, revision: 0,
@@ -671,23 +688,54 @@ export function GlobalAISettingsSection() {
                               selectedModels === undefined
                                 ? 'Loading models from this connection…'
                                 : selectedModels === null
-                                  ? 'Could not load the model list. Type a model ID; models not known to support depth use Model default.'
+                                  ? 'Could not load the model list. Type a model ID; no effort field is sent until levels are available.'
                                   : selectedModels.length === 0
                                     ? 'This connection returned no models. Type a model ID.'
                                     : `${selectedModels.length} models available. Pick one or type an ID.`
                             }
                           />
-                          <Labeled
-                            label="Reasoning effort"
-                            hint={selectedEfforts.length === 0
-                              ? 'This model is not known to accept a thinking-depth setting, so no effort field is sent.'
-                              : 'Model default sends no effort field. None explicitly disables thinking; deeper levels cost more and take longer.'}
-                          >
-                            <select className={inputClass} value={draftEffort} disabled={selectedEfforts.length === 0} onChange={(e) => setDraftEffort(e.target.value)}>
-                              <option value="">Model default</option>
-                              {selectedEfforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
-                            </select>
-                          </Labeled>
+                          {(() => {
+                            const savedEffort = uc.enabled ? (uc.effort ?? '') : ''
+                            const savedTargetSame = uc.enabled && uc.connection_id === Number(draftConnection) && (uc.model || '') === draftModel.trim()
+                            const capability = selectedCapability ?? UNKNOWN_EFFORT_CAPABILITY
+                            const knownOptions = capability.status === 'supported' ? capability.options : []
+                            const keepSavedEffort = savedTargetSame && savedEffort !== '' && draftEffort === savedEffort && !knownOptions.includes(savedEffort)
+                            const shownOptions = keepSavedEffort && !knownOptions.includes(savedEffort) ? [...knownOptions, savedEffort] : knownOptions
+                            const selectable = draftConnection !== '' && draftModel.trim() !== '' && ((capability.status === 'supported' && knownOptions.length > 0) || keepSavedEffort)
+                            let effortHint: string
+                            if (!selectedConn || draftModel.trim() === '') {
+                              effortHint = 'Choose or type a model to see its available reasoning effort levels.'
+                            } else if (selectedModels === undefined) {
+                              effortHint = keepSavedEffort
+                                ? 'Loading models and effort levels from this connection… The saved depth is kept for this unchanged target until you change it.'
+                                : 'Loading models and effort levels from this connection…'
+                            } else if (selectedModels === null) {
+                              effortHint = keepSavedEffort
+                                ? 'Could not load effort levels. The saved depth is kept for this unchanged target; Retry loading models to verify other levels.'
+                                : 'Could not load effort levels. The model stays selectable with Model default and no effort field is sent. Retry loading models to see available levels.'
+                            } else if (capability.status === 'supported') {
+                              effortHint = keepSavedEffort
+                                ? `The saved depth (${effortLabel(savedEffort)}) is kept for this unchanged target until you choose a listed level or Model default. Model default sends no effort field.`
+                                : 'Model default sends no effort field. Available levels come from this connection and model; higher levels may cost more and take longer.'
+                            } else if (capability.status === 'unsupported') {
+                              effortHint = keepSavedEffort
+                                ? `This model reports no supported effort levels. The saved depth (${effortLabel(savedEffort)}) is kept for this unchanged target; Model default sends no effort field.`
+                                : 'This model reports that it does not support reasoning effort. It uses Model default and no effort field is sent.'
+                            } else {
+                              effortHint = keepSavedEffort
+                                ? 'The saved depth is kept for this unchanged target; Retry loading models or verify this model ID to see available levels. Model default sends no effort field.'
+                                : 'No effort metadata was returned for this model ID. It uses Model default and no effort field is sent. Pick or type a model listed by this connection to see available levels.'
+                            }
+                            return (
+                              <Labeled label="Reasoning effort" hint={effortHint}>
+                                <select className={inputClass} value={draftEffort} disabled={!selectable} onChange={(e) => { setDraftEffort(e.target.value); setEffortClearedNotice(null) }}>
+                                  <option value="">Model default</option>
+                                  {shownOptions.map((effort) => <option key={effort} value={effort}>{effortLabel(effort)}</option>)}
+                                </select>
+                              </Labeled>
+                            )
+                          })()}
+                          {effortClearedNotice && <p className="text-xs text-amber-800">{effortClearedNotice}</p>}
                           {key === 'categorization' && (!uc.enabled || uc.connection_id !== Number(draftConnection) || uc.model !== draftModel.trim()) && (
                             <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
                               <input type="checkbox" className="mt-0.5" checked={catAck} onChange={(e) => setCatAck(e.target.checked)} />
@@ -708,7 +756,7 @@ export function GlobalAISettingsSection() {
                         >
                           {busy ? 'Saving…' : 'Save for everyone'}
                         </button>
-                        <button type="button" onClick={() => { setExpanded(null); setCatAck(false); setError(null) }} disabled={busy} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm">
+                        <button type="button" onClick={() => { setExpanded(null); setCatAck(false); setError(null); setEffortClearedNotice(null) }} disabled={busy} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm">
                           Cancel
                         </button>
                       </div>

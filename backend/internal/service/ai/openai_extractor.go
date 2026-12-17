@@ -35,7 +35,7 @@ func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePD
 		base = DefaultOpenAIBaseURL
 	}
 	effortValue := ""
-	if effort != nil && categorization.SupportsEffort("openai", model, *effort) {
+	if effort != nil {
 		effortValue = *effort
 	}
 	client := cfg.HTTPClient
@@ -46,8 +46,8 @@ func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePD
 		}
 	}
 	maxTokens := DefaultExtractMaxTokens
-	if effort != nil && categorization.SupportsEffort("openai", model, *effort) {
-		maxTokens = categorization.MaxTokens(*effort)
+	if effortValue != "" {
+		maxTokens = categorization.MaxTokens(effortValue)
 	}
 	return &OpenAIExtractor{
 		apiKey: cfg.APIKey, baseURL: base, model: model, effort: effort,
@@ -149,7 +149,7 @@ func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		Stream:    false,
 		MaxTokens: e.maxTokens,
 	}
-	if e.effort != nil && categorization.SupportsEffort("openai", e.model, *e.effort) {
+	if e.effort != nil && *e.effort != "" {
 		reqBody.ReasoningEffort = e.effort
 	}
 	raw, err := json.Marshal(reqBody)

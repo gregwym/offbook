@@ -49,12 +49,14 @@ func (b *patternBook) suggestOnly(g *pattern) bool {
 // as none.
 func (b *patternBook) effectiveEffort() string {
 	if b.globalTarget {
-		if b.globalEffort != "" && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.globalEffort) {
+		if b.globalEffort != "" {
+			// Global effort was validated when saved. Runtime trusts that
+			// stored value instead of re-filtering through a static list.
 			return b.globalEffort
 		}
 		return categorization.EffortNone
 	}
-	if b.config != nil && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
+	if b.config != nil && legacySupportsReasoningEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
 		return b.config.ReasoningEffort
 	}
 	return categorization.EffortNone
@@ -64,12 +66,9 @@ func (b *patternBook) effectiveEffort() string {
 // a model outside the capability table so its request stays unchanged.
 func (b *patternBook) sentEffort() string {
 	if b.globalTarget {
-		if b.globalEffort != "" && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.globalEffort) {
-			return b.globalEffort
-		}
-		return ""
+		return b.globalEffort
 	}
-	if b.config != nil && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
+	if b.config != nil && legacySupportsReasoningEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
 		return b.config.ReasoningEffort
 	}
 	return ""

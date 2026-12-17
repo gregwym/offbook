@@ -28,7 +28,13 @@ export const handlers = [
   }),
   http.patch(`${API}/ai/connections/:id`, () => item(fx.globalAISettings.connections[0])),
   http.delete(`${API}/ai/connections/:id`, () => new HttpResponse(null, { status: 204 })),
-  http.get(`${API}/ai/connections/:id/models`, () => item({ models: ['gpt-5.6-sol', 'gpt-6-luna'] })),
+  http.get(`${API}/ai/connections/:id/models`, () => item({
+    models: ['gpt-5.6-sol', 'gpt-6-luna'],
+    capabilities: {
+      'gpt-5.6-sol': { effort: { status: 'supported', options: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] } },
+      'gpt-6-luna': { effort: { status: 'supported', options: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] } },
+    },
+  })),
   http.put(`${API}/ai/use-cases/:key`, () => item(fx.globalAISettings)),
   http.post(`${API}/ai/use-cases/categorization/sample`, () => item({
     success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.95, reason: 'Example Coffee is a coffee shop',

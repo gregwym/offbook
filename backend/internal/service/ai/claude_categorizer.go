@@ -25,8 +25,8 @@ Echo ref, use only listed categories and confidence 0..1. Debit means outflow. C
 
 type PatternCategorizer struct {
 	provider, apiKey, endpoint, model string
-	// effort is "" for a model outside categorization.ReasoningEfforts:
-	// its request stays exactly as before the setting existed.
+	// effort is the saved, validated explicit level; empty means Model
+	// default and leaves every thinking field absent.
 	effort string
 	http   *http.Client
 }
@@ -52,6 +52,7 @@ type ollamaCategorizeRequest struct {
 	Messages []ollamaMessage          `json:"messages"`
 	Stream   bool                     `json:"stream"`
 	Format   map[string]any           `json:"format"`
+	Think    *ollamaThinkValue        `json:"think,omitempty"`
 	Options  *ollamaCategorizeOptions `json:"options,omitempty"`
 }
 
@@ -63,14 +64,24 @@ type ollamaCategorizeOptions struct {
 // categorizeTimeout leaves room for thinking before the answer.
 func categorizeTimeout(effort string) time.Duration {
 	switch effort {
+	case categorization.EffortMinimal:
+		return 60 * time.Second
 	case categorization.EffortLow:
 		return 90 * time.Second
 	case categorization.EffortMedium:
 		return 150 * time.Second
 	case categorization.EffortHigh:
 		return 240 * time.Second
+	case categorization.EffortXHigh:
+		return 300 * time.Second
+	case categorization.EffortMax:
+		return 360 * time.Second
+	case "", categorization.EffortNone, categorization.OllamaThinkFalse:
+		return 45 * time.Second
+	default:
+		// Future or unnamed explicit levels get the conservative ceiling.
+		return 360 * time.Second
 	}
-	return 45 * time.Second
 }
 
 func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categorizer, error) {
@@ -88,10 +99,7 @@ func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport h
 	if p.Since == nil || p.Model == "" || (p.Token == "" && p.Key == "" && p.Provider != "ollama") {
 		return nil, service.ErrCategorizationSettings
 	}
-	effort := ""
-	if categorization.SupportsEffort(p.Provider, p.Model, p.Effort) {
-		effort = p.Effort
-	}
+	effort := p.Effort
 	c := &PatternCategorizer{provider: p.Provider, apiKey: p.Token, endpoint: p.Endpoint, model: p.Model, effort: effort, http: &http.Client{Timeout: categorizeTimeout(effort), Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	switch p.Provider {
 	case "openai":
@@ -275,6 +283,7 @@ func (c *PatternCategorizer) requestBody(candidates []categorization.Candidate, 
 				},
 				"required": []string{"verdicts"},
 			},
+			Think:   newOllamaThinkValue(c.effort),
 			Options: &ollamaCategorizeOptions{NumPredict: maxTokens, Temperature: 0},
 		}, maxTokens
 	default:
@@ -312,11 +321,7 @@ func CategorizeRequestBound(p *service.ResolvedProvider, candidates []categoriza
 	if p == nil || p.Model == "" {
 		return 0, 0, service.ErrCategorizationSettings
 	}
-	effort := ""
-	if categorization.SupportsEffort(p.Provider, p.Model, p.Effort) {
-		effort = p.Effort
-	}
-	c := &PatternCategorizer{provider: p.Provider, model: p.Model, effort: effort}
+	c := &PatternCategorizer{provider: p.Provider, model: p.Model, effort: p.Effort}
 	reqBody, maxTokens := c.requestBody(candidates, options)
 	raw, err := json.Marshal(reqBody)
 	if err != nil {

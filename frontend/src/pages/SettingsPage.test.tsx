@@ -443,6 +443,7 @@ describe('SettingsPage global AI settings', () => {
     fireEvent.click(screen.getByRole('button', { name: /Categorization.*Edit/ }))
     fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-6-luna' } })
+    await waitFor(() => expect(screen.getByLabelText('Reasoning effort')).toBeEnabled())
     fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'high' } })
     const save = screen.getByRole('button', { name: 'Save for everyone' })
     expect(save).toBeDisabled()
@@ -778,7 +779,14 @@ describe('SettingsPage model picker', () => {
     server.use(
       http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
       http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
-        data: { models: ['alpha-small', 'gpt-5.6-sol', 'gpt-6-luna', 'omega-large'] },
+        data: {
+          models: ['alpha-small', 'gpt-5.6-sol', 'gpt-6-luna', 'omega-large'],
+          capabilities: {
+            'gpt-5.6-sol': { effort: { status: 'supported', options: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] } },
+            'gpt-6-luna': { effort: { status: 'supported', options: ['none', 'low', 'medium', 'high', 'xhigh', 'max'] } },
+            'omega-large': { effort: { status: 'unsupported', options: [] } },
+          },
+        },
       })),
     )
     renderPage(<SettingsPage />)
@@ -831,7 +839,7 @@ describe('SettingsPage model picker', () => {
     expect(effort()).toBeEnabled()
     expect(effort()).toHaveValue('high')
     const pickedSupported = effortValues()
-    expect(pickedSupported).toEqual(['', 'none', 'low', 'medium', 'high'])
+    expect(pickedSupported).toEqual(['', 'none', 'low', 'medium', 'high', 'xhigh', 'max'])
 
     // Typing a supported model exposes the same effort choices as picking it.
     fireEvent.change(input, { target: { value: 'gpt-5.6-sol' } })
@@ -1177,5 +1185,299 @@ describe('SettingsPage model picker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
     expect(await findOption('new-last')).toBeVisible()
     expect(optionTexts()).toEqual(['new-first', 'new-last'])
+  })
+})
+
+// #970 + #978: reasoning effort options are server-owned per connection/model.
+describe('SettingsPage reasoning effort capabilities', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const connection = (overrides: Record<string, unknown> = {}) => ({
+    id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true,
+    revision: 1, used_by: ['statement_extraction'], ...overrides,
+  })
+  const aiUseCase = (key: string, overrides: Record<string, unknown> = {}) => ({
+    key, enabled: false, model: '', effort: null, revision: 0, ...overrides,
+  })
+  const makeSettings = (overrides: Record<string, unknown> = {}) => ({
+    can_manage: true,
+    version: 'v1',
+    connections: [connection()],
+    use_cases: [
+      aiUseCase('categorization'),
+      aiUseCase('statement_extraction', {
+        enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+        host: 'api.openai.com', model: 'old-model', effort: null, revision: 1,
+      }),
+      aiUseCase('personal_qa'),
+      aiUseCase('household_qa'),
+    ],
+    ...overrides,
+  })
+  const effortSelect = () => screen.getByLabelText('Reasoning effort') as HTMLSelectElement
+  const effortOptions = () => Array.from(effortSelect().options).map((o) => o.value)
+  const effortLabels = () => Array.from(effortSelect().options).map((o) => o.textContent)
+
+  it('uses server options for a new model, saves an explicit level, defaults omit effort and reopen saved values', async () => {
+    let current = makeSettings({
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+          host: 'api.openai.com', model: 'old-model', effort: 'low', revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    const saved: Array<Record<string, unknown>> = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: current })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: {
+          models: ['old-model', 'new-future-model', 'gpt-6.2-sol'],
+          capabilities: {
+            'old-model': { effort: { status: 'supported', options: ['low', 'high'] } },
+            'new-future-model': { effort: { status: 'supported', options: ['minimal', 'low', 'xhigh', 'max', 'future-level'] } },
+            'gpt-6.2-sol': { effort: { status: 'supported', options: ['low', 'medium', 'high', 'xhigh', 'max'] } },
+          },
+        },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request, params }) => {
+        const body = await request.json() as Record<string, unknown>
+        saved.push(body)
+        current = {
+          ...current,
+          version: `v${saved.length + 1}`,
+          use_cases: current.use_cases.map((uc) => uc.key === String(params.key) ? {
+            ...uc, model: String(body.model ?? ''), effort: body.effort, revision: Number(uc.revision) + 1,
+          } : uc),
+        } as typeof current
+        return HttpResponse.json({ data: current })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    await waitFor(() => expect(effortSelect()).toBeEnabled())
+    expect(effortSelect()).toHaveValue('low')
+    expect(effortOptions()).toEqual(['', 'low', 'high'])
+
+    // Typing a listed model ID shows its server-returned options, including a
+    // level unknown to this frontend build, and keeps an applicable old level.
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'new-future-model' } })
+    expect(effortSelect()).toBeEnabled()
+    expect(effortSelect()).toHaveValue('low')
+    expect(effortOptions()).toEqual(['', 'minimal', 'low', 'xhigh', 'max', 'future-level'])
+    fireEvent.change(effortSelect(), { target: { value: 'future-level' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toEqual({
+      connection_id: 1, model: 'new-future-model', effort: 'future-level', revision: 1, config_version: 'v1', confirm: false,
+    })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
+    expect(screen.getByRole('button', { name: /Statement extraction.*new-future-model.*future-level/ })).toBeVisible()
+
+    // Reopen shows the saved explicit level; choosing Model default saves null.
+    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    await waitFor(() => expect(effortSelect()).toBeEnabled())
+    expect(effortSelect()).toHaveValue('future-level')
+    expect(effortOptions()).toContain('future-level')
+    fireEvent.change(effortSelect(), { target: { value: '' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
+    await waitFor(() => expect(saved).toHaveLength(2))
+    expect(saved[1]).toEqual({
+      connection_id: 1, model: 'new-future-model', effort: null, revision: 2, config_version: 'v2', confirm: false,
+    })
+    expect(current.use_cases.find((uc) => uc.key === 'statement_extraction')?.effort).toBeNull()
+  })
+
+  it('shows server options for all four use cases without any frontend model-name list', async () => {
+    const enabled = (key: string) => aiUseCase(key, {
+      enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+      host: 'api.openai.com', model: 'future-model', effort: 'xhigh', revision: 1,
+    })
+    const settings = makeSettings({
+      use_cases: [enabled('categorization'), enabled('statement_extraction'), enabled('personal_qa'), enabled('household_qa')],
+    })
+    const writes: unknown[] = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: {
+          models: ['future-model'],
+          capabilities: {
+            'future-model': { effort: { status: 'supported', options: ['minimal', 'xhigh', 'future-level'] } },
+          },
+        },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        writes.push(await request.json())
+        return HttpResponse.json({ data: settings })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    for (const label of ['Categorization', 'Statement extraction', 'Personal Q&A', 'Household Q&A']) {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${label}.*Edit`) }))
+      await waitFor(() => expect(effortSelect()).toBeEnabled())
+      expect(effortSelect()).toHaveValue('xhigh')
+      expect(effortOptions()).toEqual(['', 'minimal', 'xhigh', 'future-level'])
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByLabelText('Reasoning effort')).not.toBeInTheDocument()
+    }
+    expect(writes).toHaveLength(0)
+  })
+
+  it('distinguishes default, unsupported and unknown models, clears incompatible draft depth with notice and keeps saved on cancel', async () => {
+    const current = makeSettings({
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+          host: 'api.openai.com', model: 'supported-a', effort: 'none', revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    const saved: Array<Record<string, unknown>> = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: current })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: {
+          models: ['supported-a', 'sol-model', 'off-model', 'unknown-model'],
+          capabilities: {
+            'supported-a': { effort: { status: 'supported', options: ['none', 'low', 'xhigh'] } },
+            'sol-model': { effort: { status: 'supported', options: ['low', 'medium', 'high'] } },
+            'off-model': { effort: { status: 'unsupported', options: [] } },
+          },
+        },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        saved.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: current })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    await waitFor(() => expect(effortSelect()).toBeEnabled())
+    expect(effortSelect()).toHaveValue('none')
+    expect(effortOptions()).toEqual(['', 'none', 'low', 'xhigh'])
+
+    // Switching to a model without the saved depth clears only the draft and
+    // explains it; Cancel keeps the stored value untouched.
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'sol-model' } })
+    expect(effortSelect()).toHaveValue('')
+    expect(effortOptions()).toEqual(['', 'low', 'medium', 'high'])
+    expect(screen.getByText(/not available for this model and was cleared in this draft/i)).toBeVisible()
+    expect(screen.getByText(/Model default sends no effort field/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(saved).toHaveLength(0)
+    expect(screen.getByRole('button', { name: /Statement extraction.*supported-a.*None \(explicitly off\)/ })).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    await waitFor(() => expect(effortSelect()).toBeEnabled())
+    expect(effortSelect()).toHaveValue('none')
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'off-model' } })
+    expect(effortSelect()).toBeDisabled()
+    expect(effortOptions()).toEqual([''])
+    expect(screen.getByText(/does not support reasoning effort/)).toBeVisible()
+
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'unknown-model' } })
+    expect(effortSelect()).toBeDisabled()
+    expect(effortOptions()).toEqual([''])
+    expect(screen.getByText(/No effort metadata was returned for this model ID/)).toBeVisible()
+    // Changing neither target nor effort cannot accidentally write.
+    expect(saved).toHaveLength(0)
+  })
+
+  it('keeps an unchanged saved depth through a failed metadata lookup, still saves it and refreshes on retry', async () => {
+    let current = makeSettings({
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+          host: 'api.openai.com', model: 'saved-model', effort: 'xhigh', revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    let attempts = 0
+    const saved: Array<Record<string, unknown>> = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: current })),
+      http.get(`${API}/ai/connections/1/models`, () => {
+        attempts += 1
+        if (attempts === 1) return HttpResponse.json({ error: 'models unavailable', code: 'MODELS_UNAVAILABLE' }, { status: 502 })
+        return HttpResponse.json({
+          data: {
+            models: ['saved-model'],
+            capabilities: { 'saved-model': { effort: { status: 'supported', options: ['low', 'xhigh'] } } },
+          },
+        })
+      }),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        saved.push(await request.json() as Record<string, unknown>)
+        current = { ...current, version: 'v2' }
+        return HttpResponse.json({ data: current })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(await screen.findByText(/Could not load effort levels\. The saved depth is kept/)).toBeVisible()
+    expect(effortSelect()).toBeEnabled()
+    expect(effortSelect()).toHaveValue('xhigh')
+    expect(effortOptions()).toEqual(['', 'xhigh'])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ model: 'saved-model', effort: 'xhigh' })
+
+    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(attempts).toBe(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading models' }))
+    await waitFor(() => expect(attempts).toBe(2))
+    await waitFor(() => expect(effortOptions()).toEqual(['', 'low', 'xhigh']))
+    expect(effortSelect()).toHaveValue('xhigh')
+  })
+
+  it('labels Ollama boolean thinking choices distinctly and saves the exact encoded choice', async () => {
+    const settings = makeSettings({
+      connections: [connection({ id: 2, name: 'Local Ollama', protocol: 'ollama', host: 'localhost:11434', key_set: false })],
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 2, connection_name: 'Local Ollama', protocol: 'ollama',
+          host: 'localhost:11434', model: 'qwen3', effort: null, revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    const saved: Array<Record<string, unknown>> = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/2/models`, () => HttpResponse.json({
+        data: {
+          models: ['qwen3'],
+          capabilities: { 'qwen3': { effort: { status: 'supported', options: ['bool:false', 'bool:true'] } } },
+        },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        saved.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: settings })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    await waitFor(() => expect(effortSelect()).toBeEnabled())
+    expect(effortLabels()).toEqual(['Model default', 'Thinking off', 'Thinking on'])
+    expect(effortOptions()).toEqual(['', 'bool:false', 'bool:true'])
+    fireEvent.change(effortSelect(), { target: { value: 'bool:true' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toMatchObject({ model: 'qwen3', effort: 'bool:true' })
   })
 })

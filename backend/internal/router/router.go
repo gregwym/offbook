@@ -208,7 +208,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		NewCategorizer: ai.NewPatternCategorizerWithTransport,
 		RequestBound:   ai.CategorizeRequestBound,
 		Transport:      opts.AISampleTransport,
-	})
+	}).WithModelCatalogReader(ai.NewModelCatalogReader())
 	ruleSvc.WithGlobalPatterns(globalAISvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
 	globalAIHandler := handler.NewGlobalAISettingsHandler(globalAISvc)

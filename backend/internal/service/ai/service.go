@@ -93,19 +93,28 @@ type modelProvider interface {
 	SelectedEffort() *string
 }
 
+type effortLimitProvider interface {
+	SelectedMaxTokens() int
+}
+
 type targetProvider struct {
 	Provider
-	model  string
-	effort *string
+	model     string
+	effort    *string
+	maxTokens int
 }
 
 func (p targetProvider) SelectedModel() string   { return p.model }
 func (p targetProvider) SelectedEffort() *string { return p.effort }
+func (p targetProvider) SelectedMaxTokens() int  { return p.maxTokens }
 
 func applySelectedTarget(req *Request, p Provider) {
 	if mp, ok := p.(modelProvider); ok {
 		req.Model = mp.SelectedModel()
 		req.Effort = mp.SelectedEffort()
+	}
+	if lp, ok := p.(effortLimitProvider); ok && req.MaxTokens <= 0 {
+		req.MaxTokens = lp.SelectedMaxTokens()
 	}
 }
 

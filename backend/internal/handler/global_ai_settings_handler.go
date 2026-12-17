@@ -12,7 +12,6 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
@@ -142,32 +141,17 @@ func (h *GlobalAISettingsHandler) ListModels(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
-	protocol, endpoint, token, err := h.svc.ConnectionForModelList(ctx, auth.MustUserID(c.Request.Context()), id)
+	catalog, err := h.svc.ModelCatalog(ctx, auth.MustUserID(c.Request.Context()), id)
 	if err != nil {
 		h.writeError(c, err)
 		return
 	}
-	var ids []string
-	switch protocol {
-	case "openai":
-		ids, err = ai.NewOpenAIProvider(ai.OpenAIConfig{APIKey: token, BaseURL: endpoint}).Models(ctx)
-	case "claude":
-		p, cerr := ai.NewClaudeProvider(ai.ClaudeConfig{APIKey: token, Endpoint: endpoint})
-		if cerr != nil {
-			err = service.ErrAIModelListUnavailable
-			break
-		}
-		ids, err = p.Models(ctx)
-	case "ollama":
-		ids, err = ai.NewOllamaProvider(ai.OllamaConfig{BaseURL: endpoint}).Models(ctx)
-	default:
-		err = service.ErrAIModelListUnavailable
-	}
-	if err != nil {
-		h.writeError(c, service.ErrAIModelListUnavailable)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"models": ids}})
+	// models stays the same sorted ID array as before; capabilities is an
+	// optional per-model extension keyed by exact ID.
+	c.JSON(http.StatusOK, gin.H{"data": gin.H{
+		"models":       catalog.Models,
+		"capabilities": catalog.Capabilities,
+	}})
 }
 
 type saveAIUseCaseRequest struct {

@@ -79,10 +79,15 @@ func (p *OllamaProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 		msgs = append(msgs, ollamaMessage{Role: string(m.Role), Content: m.Content})
 	}
 
+	effort := ""
+	if req.Effort != nil {
+		effort = *req.Effort
+	}
 	body := ollamaRequest{
 		Model:    model,
 		Messages: msgs,
 		Stream:   true,
+		Think:    newOllamaThinkValue(effort),
 	}
 	// MaxTokens maps to Ollama's options.num_predict — left absent when 0
 	// so Ollama uses its server-side default.
@@ -188,10 +193,11 @@ func (p *OllamaProvider) readStream(ctx context.Context, body io.ReadCloser, out
 
 // ollamaRequest mirrors POST /api/chat body.
 type ollamaRequest struct {
-	Model    string          `json:"model"`
-	Messages []ollamaMessage `json:"messages"`
-	Stream   bool            `json:"stream"`
-	Options  *ollamaOptions  `json:"options,omitempty"`
+	Model    string            `json:"model"`
+	Messages []ollamaMessage   `json:"messages"`
+	Stream   bool              `json:"stream"`
+	Think    *ollamaThinkValue `json:"think,omitempty"`
+	Options  *ollamaOptions    `json:"options,omitempty"`
 }
 
 type ollamaMessage struct {

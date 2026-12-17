@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 // NewChatProvider builds the streaming provider for a resolved global use
@@ -31,9 +32,11 @@ func NewChatProvider(p *service.ResolvedProvider) (Provider, error) {
 		return nil, errors.New("unsupported AI connection protocol")
 	}
 	var effort *string
+	maxTokens := 0
 	if p.Effort != "" {
 		e := p.Effort
 		effort = &e
+		maxTokens = categorization.MaxTokens(p.Effort)
 	}
-	return targetProvider{Provider: inner, model: p.Model, effort: effort}, nil
+	return targetProvider{Provider: inner, model: p.Model, effort: effort, maxTokens: maxTokens}, nil
 }

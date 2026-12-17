@@ -67,7 +67,7 @@ func NewDocumentExtractor(p *service.ResolvedProvider) (ingestion.Extractor, err
 		if p.Model == "" {
 			return nil, errors.New("ollama extraction needs a model")
 		}
-		return NewOllamaExtractor(p.Endpoint, p.Model), nil
+		return NewOllamaExtractor(p.Endpoint, p.Model, p.Effort), nil
 	default:
 		return nil, errors.New("unsupported AI connection protocol")
 	}
