@@ -143,6 +143,10 @@ type pattern struct {
 	// but never received a category or manual choice. The organizer offers
 	// them a category decision or suggestion without new model requests.
 	reopenUncategorized bool
+	// reviewedWhilePending marks an ordinary posted bank-default expense whose
+	// review happened before its first linked posting while exact same-purpose
+	// manual history predates it. Explicit organizer decisions still win.
+	reviewedWhilePending bool
 }
 type repeatHistoryEntry struct {
 	id       int64
@@ -336,6 +340,29 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		if err != nil {
 			return nil, err
 		}
+		var postingEvidence map[int64]repository.BankPostingEvidence
+		var retainedReview map[int64]bool
+		if !daily {
+			var postingCandidates []int64
+			for i := range rows {
+				r := &rows[i]
+				if r.Source == "plaid" && r.ReviewedAt != nil && !r.Pending && r.CategoryID != nil && value(r.CategorizationMethod) == "plaid_default" {
+					postingCandidates = append(postingCandidates, r.ID)
+				}
+			}
+			if len(postingCandidates) > 0 {
+				postingEvidence, err = repository.PendingPostingEvidence(ctx, s.db, uid, postingCandidates)
+				if err != nil {
+					return nil, err
+				}
+				if len(postingEvidence) > 0 {
+					retainedReview, err = repository.OrganizerRetainedReview(ctx, s.db, uid, postingCandidates)
+					if err != nil {
+						return nil, err
+					}
+				}
+			}
+		}
 		for i := range rows {
 			t := &rows[i]
 			if daily && (t.CreatedAt.Before(*settings.CategorizeSince) || t.TransactionDate.Format("2006-01-02") < settings.CategorizeSince.UTC().Format("2006-01-02")) {
@@ -426,6 +453,15 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			if key.debit {
 				direction = categorization.AmountSignDebit
 			}
+			reviewedWhilePending := false
+			if !daily && t.Source == "plaid" && t.ReviewedAt != nil && !manual && m != 0 && t.CategoryID != nil && *t.CategoryID == m &&
+				value(t.CategorizationMethod) == "plaid_default" && !retainedReview[t.ID] && !settled[t.ID] &&
+				b.ordinaryPostedExpenseShape(t, src, cat, value(next.CategoryID)) {
+				if ev, ok := postingEvidence[t.ID]; ok && !ev.FirstPending.IsZero() && !ev.FirstPosted.IsZero() &&
+					!t.ReviewedAt.Before(ev.FirstPending) && t.ReviewedAt.Before(ev.FirstPosted) {
+					reviewedWhilePending = true
+				}
+			}
 			// Keeping the category settles this decision, not the bank evidence.
 			// Reuse its pre-review verdict, but keep it out of any new request.
 			// A re-analysis reopens settled decisions as suggestions.
@@ -441,6 +477,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				groupKey = "posted:" + purpose
 			} else if evidenceOnly {
 				groupKey = "settled:" + purpose
+			} else if reviewedWhilePending {
+				groupKey = "reviewed:" + purpose
 			}
 			g := byKey[groupKey]
 			if g == nil {
@@ -458,8 +496,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 						Evidence: strings.TrimSpace(src.Detailed + " " + src.Confidence + " " + src.Kind + " " + src.Subtype),
 					},
 					mapped: m, bank: src, fixed: fixed, conflictingChoices: choice.count > 0 && choice.category == 0,
-					exactHistory:        choice.count > 0 && choice.category != 0 && strings.TrimSpace(src.Detailed) != "",
-					reopenUncategorized: reopen,
+					exactHistory:         choice.count > 0 && choice.category != 0 && strings.TrimSpace(src.Detailed) != "",
+					reopenUncategorized:  reopen,
+					reviewedWhilePending: reviewedWhilePending,
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {
@@ -502,9 +541,13 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		g.candidate.Count = g.Count
 		g.mixed = !b.transfer(g.mapped) && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
 		// Another purpose does not make an owner's unambiguous choice for this
-		// exact purpose ambiguous. Only ordinary posted unreviewed expenses in
-		// the explicit organizer let that exact history set the mixed flag aside.
-		if !daily && g.exactHistory && b.ordinaryPostedExpense(g) && o.exactChoiceBefore(g) {
+		// exact purpose ambiguous. Only ordinary posted expenses in the
+		// explicit organizer let that exact history set the mixed flag aside;
+		// a reviewed bank-default target needs verified pending-time review
+		// evidence and must not have an explicit organizer retain decision.
+		ordinary := b.ordinaryPostedExpense(g) ||
+			g.reviewedWhilePending && b.ordinaryPostedExpenseShape(&g.rows[0].before, g.bank, value(g.rows[0].before.CategoryID), value(g.rows[0].after.CategoryID))
+		if !daily && g.exactHistory && ordinary && o.exactChoiceBefore(g) {
 			g.mixed = false
 		}
 		if b.config != nil {
@@ -1002,20 +1045,29 @@ func reviewedUncategorized(t *model.Transaction, src repository.BankCategory) bo
 // Pending, split, hidden, restored, reviewed, transfer, investment, security,
 // refund and income rows keep their existing protections.
 func (b *patternBook) ordinaryPostedExpense(g *pattern) bool {
-	if g == nil || len(g.rows) == 0 || g.bank.Product == "investment" || g.bank.SecurityMovement {
+	if g == nil || len(g.rows) == 0 || g.rows[0].before.ReviewedAt != nil {
 		return false
 	}
 	r := &g.rows[0].before
-	if r.Pending || r.HiddenAt != nil || r.RestoredAfterUserDeleteAt != nil || r.ReviewedAt != nil || r.Kind != "" && r.Kind != model.KindFlow {
+	return b.ordinaryPostedExpenseShape(r, g.bank, value(r.CategoryID), value(g.rows[0].after.CategoryID))
+}
+
+// ordinaryPostedExpenseShape holds the row and bank protections shared by
+// ordinary posted expenses, independently of their review timestamp.
+func (b *patternBook) ordinaryPostedExpenseShape(r *model.Transaction, src repository.BankCategory, beforeCat, afterCat int64) bool {
+	if r == nil || src.Product == "investment" || src.SecurityMovement {
+		return false
+	}
+	if r.Pending || r.HiddenAt != nil || r.RestoredAfterUserDeleteAt != nil || r.Kind != "" && r.Kind != model.KindFlow {
 		return false
 	}
 	if !r.Amount.IsNegative() || r.IsTransfer || r.TransferPairID != nil {
 		return false
 	}
-	if strings.EqualFold(g.bank.Primary, "INCOME") || bankTransfer(g.bank.Primary, g.bank.Detailed) || strings.EqualFold(g.bank.Kind, "transfer") || strings.EqualFold(g.bank.Subtype, "transfer") {
+	if strings.EqualFold(src.Primary, "INCOME") || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") {
 		return false
 	}
-	return !b.transfer(value(r.CategoryID)) && !b.transfer(value(g.rows[0].after.CategoryID))
+	return !b.transfer(beforeCat) && !b.transfer(afterCat)
 }
 
 // Plaid investment cash types. Money moving in or out of the account is a

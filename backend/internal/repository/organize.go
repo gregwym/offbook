@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"time"
 
 	"gorm.io/gorm"
@@ -120,4 +121,84 @@ func ReviewedInOrganization(ctx context.Context, db *gorm.DB, uid int64) (map[in
 		out[id] = true
 	}
 	return out, err
+}
+
+// BankPostingEvidence records the first booked source observation while a
+// Plaid bank entry was pending and the first booked observation after it
+// posted. Only source revisions linked to the same owner, account and ledger
+// transaction contribute; repeated sync sightings keep first_seen_at.
+type BankPostingEvidence struct {
+	FirstPending time.Time
+	FirstPosted  time.Time
+}
+
+func PendingPostingEvidence(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (map[int64]BankPostingEvidence, error) {
+	out := map[int64]BankPostingEvidence{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	type row struct {
+		TransactionID int64
+		FirstSeenAt   time.Time
+		Payload       string
+	}
+	var rows []row
+	err := db.WithContext(ctx).Raw(`
+ SELECT s.transaction_id, s.first_seen_at, p.value AS payload
+ FROM plaid_source_rows s
+ JOIN transactions t ON t.id = s.transaction_id AND t.user_id = s.user_id AND t.account_id = s.account_id
+ JOIN pii_store p ON p.entity_type = 'plaid_source_row' AND p.entity_id = s.id AND p.field_name = 'payload'
+ WHERE s.user_id = ? AND s.product = 'bank' AND s.transaction_id IN ?
+   AND s.outcome = 'booked' AND s.event <> 'removed'
+   AND s.reason NOT IN ('history_capture', 'cursor_already_advanced', 'duplicate_added')
+ ORDER BY s.id`, uid, ids).Scan(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, r := range rows {
+		var meta struct {
+			Pending *bool `json:"pending"`
+		}
+		if json.Unmarshal([]byte(r.Payload), &meta) != nil || meta.Pending == nil {
+			continue
+		}
+		ev := out[r.TransactionID]
+		if *meta.Pending {
+			if ev.FirstPending.IsZero() || r.FirstSeenAt.Before(ev.FirstPending) {
+				ev.FirstPending = r.FirstSeenAt
+			}
+		} else if ev.FirstPosted.IsZero() || r.FirstSeenAt.Before(ev.FirstPosted) {
+			ev.FirstPosted = r.FirstSeenAt
+		}
+		out[r.TransactionID] = ev
+	}
+	return out, nil
+}
+
+// OrganizerRetainedReview lists rows whose reviewed state was explicitly set
+// by an applied organizer run while leaving their category and category
+// method unchanged. Posting can advance updated_at after such a run, so this
+// keeps the owner's explicit keep or review-only acknowledgement protected.
+func OrganizerRetainedReview(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (map[int64]bool, error) {
+	out := map[int64]bool{}
+	if len(ids) == 0 {
+		return out, nil
+	}
+	var found []int64
+	err := db.WithContext(ctx).Model(&model.RuleApplyChange{}).
+		Joins("JOIN rule_apply_runs r ON r.id = rule_apply_changes.run_id").
+		Joins("JOIN transactions t ON t.id = rule_apply_changes.transaction_id AND t.user_id = r.user_id").
+		Where("r.user_id = ? AND r.scope = ? AND r.undone_at IS NULL", uid, CategorizationScopeOrganize).
+		Where("rule_apply_changes.transaction_id IN ?", ids).
+		Where("rule_apply_changes.prev_reviewed_at IS NULL").
+		Where("t.category_id IS NOT NULL AND rule_apply_changes.prev_category_id IS NOT DISTINCT FROM t.category_id").
+		Where("rule_apply_changes.prev_categorization_method IS NOT DISTINCT FROM t.categorization_method").
+		Distinct().Pluck("rule_apply_changes.transaction_id", &found).Error
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range found {
+		out[id] = true
+	}
+	return out, nil
 }
