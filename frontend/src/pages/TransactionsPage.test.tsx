@@ -388,7 +388,9 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(splitBox).not.toBeChecked()
     expect(screen.queryByRole('button', { name: 'Category for Late Pending' })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Category for Split Cafe' })).toBeNull()
-    expect(screen.getByText('Pending · Marks reviewed only. Keeps the current category and splits.')).toBeVisible()
+    expect(screen.getByText('Pending · waiting for the bank to post.')).toBeVisible()
+    expect(screen.getByText(/This is not an analysis failure\. Pending purchases are not sent for category suggestions until they post\./)).toBeVisible()
+    expect(screen.getByText(/Leave it unchecked and keep organizing other transactions; you do not need to mark it reviewed\. To set a category now, close this and choose one on the transaction; it carries over when it posts\./)).toBeVisible()
     expect(screen.getByText('Split · Marks reviewed only. Keeps the current category and splits.')).toBeVisible()
     press('Continue')
     expect(screen.getByText('2 transactions still need review')).toBeVisible()
@@ -406,6 +408,105 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls[0]).toEqual({ scope: 'organize', dry_run: true })
     expect(calls[1]).toEqual({ scope: 'organize', selected: ['ready', 'pending', 'split'], choices: {} })
     expect(calls[1]).not.toHaveProperty('creates')
+  })
+
+  it('explains a pending uncategorized purchase, continues without ticking it, and submits only other groups', async () => {
+    const calls: Record<string, unknown>[] = []
+    const base = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD',
+      from: 'Uncategorized', from_id: 0, to: 'Uncategorized', budget_from: 'No active budget', budget_to: 'No active budget',
+      marks_reviewed: true, changes_category: false, changes_tags: false, review: true, sample: 'sample' }
+    const ready = { ...base, key: 'ready', merchant: 'Corner Market', count: 1, unreviewed: 1,
+      to: 'Groceries', changes_category: true, review: false, no_suggestion: false, reason: 'Bank mapping' }
+    const pending = { ...base, key: 'waiting', merchant: 'Alder Ferry', count: 1, unreviewed: 1,
+      review_only: true, status: 'Pending', no_suggestion: true, reason: 'Pending · waiting for the bank to post; not sent for analysis while pending; marks reviewed only' }
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean, selected?: string[] }
+      calls.push(body)
+      if (body.dry_run) {
+        return HttpResponse.json({ data: { scanned: 2, updated: 1, recategorized: 1, marked_reviewed: 1, skipped_manual: 0,
+          dry_run: true, inbox: { total: 2 }, pending_patterns: 0, groups: [ready, pending],
+          options: [{ id: 1, name: 'Groceries', budget: 'No active budget' }] } })
+      }
+      return HttpResponse.json({ data: { scanned: 2, updated: 1, recategorized: 1, marked_reviewed: 1, skipped_manual: 0, dry_run: false, run_id: 12 } })
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(screen.getByText('Pending · waiting for the bank to post.')).toBeVisible()
+    expect(screen.getByText(/This is not an analysis failure\./)).toBeVisible()
+    expect(screen.getByText(/you do not need to mark it reviewed\. To set a category now, close this and choose one on the transaction; it carries over when it posts\./)).toBeVisible()
+    const waiting = screen.getByRole('checkbox', { name: 'Alder Ferry · 1 out' })
+    expect(waiting).not.toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Category for Alder Ferry' })).toBeNull()
+    expect(screen.getByText('Needs your choice · 1 transaction')).toBeVisible()
+    expect(screen.getByText('Ready · 1 transaction')).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('Uncategorized → Groceries')).toBeVisible()
+    expect(screen.getByText('1 transaction still needs review')).toBeVisible()
+    press('Apply to 1 transaction')
+    await screen.findByText(/1 changed category/)
+    expect(calls).toEqual([
+      { scope: 'organize', dry_run: true },
+      { scope: 'organize', selected: ['ready'], choices: {} },
+    ])
+  })
+
+  it('keeps the existing transaction row editor as the manual category path while pending', async () => {
+    const row = { ...fx.transaction1, id: 71, description: 'ALDER FERRY', description_clean: 'ALDER FERRY',
+      merchant_name: 'Alder Ferry', source: 'plaid', pending: true, category_id: null, categorization_method: null,
+      amount: '-23.000000000000000000' }
+    let body: unknown = null
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
+      http.patch(`${API}/transactions/71`, async ({ request }) => {
+        body = await request.json()
+        return HttpResponse.json({ data: { ...row, category_id: fx.categoryGroceries.id, categorization_method: 'manual' } })
+      }),
+    )
+    renderPage(<TransactionsPage />)
+    await screen.findByText('Alder Ferry')
+    const picker = screen.getAllByRole('combobox', { name: 'Category for ALDER FERRY' })[0]
+    fireEvent.change(picker, { target: { value: String(fx.categoryGroceries.id) } })
+    await waitFor(() => expect(body).toEqual({ category_id: fx.categoryGroceries.id }))
+    expect(screen.getAllByText('pending', { exact: true }).length).toBeGreaterThan(0)
+  })
+
+  it('shows a posted acknowledgement as a category choice or suggestion in Organize', async () => {
+    const calls: Record<string, unknown>[] = []
+    const base = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-23', symbol: 'USD',
+      from: 'Uncategorized', from_id: 0, to: 'Uncategorized', budget_from: 'No active budget', budget_to: 'No active budget',
+      marks_reviewed: false, changes_category: false, changes_tags: false, review: true, sample: '2026-05-04 · -23 USD' }
+    const suggested = { ...base, key: 'suggested', merchant: 'Cinder Books', count: 1, unreviewed: 0,
+      to: 'Dining', changes_category: true, review: false, no_suggestion: false, reason: 'Bank mapping' }
+    const reopened = { ...base, key: 'reopened', merchant: 'Alder Ferry', count: 1, unreviewed: 0,
+      no_suggestion: true, reason: 'Posted · choose a category' }
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean, selected?: string[] }
+      calls.push(body)
+      if (body.dry_run) {
+        return HttpResponse.json({ data: { scanned: 2, updated: 1, recategorized: 1, skipped_manual: 0,
+          dry_run: true, inbox: { total: 0 }, pending_patterns: 0, groups: [suggested, reopened],
+          options: [{ id: 1, name: 'Dining', budget: 'No active budget' }] } })
+      }
+      return HttpResponse.json({ data: { scanned: 2, updated: 2, recategorized: 2, skipped_manual: 0, dry_run: false, run_id: 13 } })
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(screen.getByText('Needs your choice · 1 transaction')).toBeVisible()
+    expect(screen.getByText('Ready · 1 transaction')).toBeVisible()
+    expect(screen.getByText('Posted · choose a category')).toBeVisible()
+    expect(screen.getByText('Dining · 1 transaction')).toBeVisible()
+    expect(screen.queryByRole('checkbox', { name: 'Alder Ferry · 1 out' })).toBeNull()
+    await pick('Category for Alder Ferry', 'Dining')
+    const chosen = screen.getByRole('checkbox', { name: 'Alder Ferry · 1 out' })
+    expect(chosen).toBeChecked()
+    press('Continue')
+    expect(screen.getByText('Uncategorized → Dining')).toBeVisible()
+    expect(screen.getByText('Nothing left to review')).toBeVisible()
+    press('Apply to 2 transactions')
+    await screen.findByText(/2 changed category/)
+    expect(calls[1]).toEqual({ scope: 'organize', selected: ['suggested', 'reopened'], choices: { reopened: 1 } })
   })
 
   it('lists every group that needs a choice and selects one when its category is picked', async () => {
