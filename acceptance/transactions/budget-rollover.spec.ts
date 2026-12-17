@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Rollover budget journey (#508, Monarch BUD-01): a rollover budget created
@@ -30,7 +31,7 @@ test.describe('rollover budget journey', () => {
     await expect(page.getByRole('heading', { name: 'Budgets', exact: true })).toBeVisible()
 
     await page.getByRole('button', { name: 'New budget' }).click()
-    await page.getByLabel('Category').selectOption({ label: dining.name })
+    await chooseCategory(page.getByRole('dialog', { name: 'New budget' }), 'Category', dining.name)
     await page.getByLabel('Amount').fill('200.00')
     // The starting balance only appears once rollover is on.
     await expect(page.getByRole('textbox', { name: 'Starting balance' })).toHaveCount(0)

@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Cold-start empty states (#625, Goal #423 gate 1): a brand-new user visits
@@ -42,7 +43,7 @@ test.describe('empty states', () => {
     const ruleDialog = page.getByRole('dialog', { name: 'New rule' })
     await expect(ruleDialog).toBeVisible()
     await ruleDialog.getByRole('textbox', { name: /^Pattern/ }).fill('WHOLEFDS')
-    await ruleDialog.getByRole('combobox', { name: 'Category', exact: true }).selectOption({ label: 'Groceries' })
+    await chooseCategory(ruleDialog, 'Category', 'Groceries')
     await ruleDialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(ruleDialog).toBeHidden()
     await expect(page.getByText('No rules yet.')).toHaveCount(0)
@@ -69,7 +70,7 @@ test.describe('empty states', () => {
     await firstBudget.click()
     const budgetDialog = page.getByRole('dialog', { name: 'New budget' })
     await expect(budgetDialog).toBeVisible()
-    await budgetDialog.getByLabel('Category').selectOption({ label: 'Groceries' })
+    await chooseCategory(budgetDialog, 'Category', 'Groceries')
     await budgetDialog.getByLabel('Amount').fill('300.00')
     await budgetDialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(budgetDialog).toBeHidden()

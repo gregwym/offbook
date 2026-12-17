@@ -67,7 +67,7 @@ test.describe('tags journey', () => {
       const row = page.locator('tbody tr').filter({ hasText: 'QATAG Corner grocer' })
       const box = (await row.boundingBox())!
       expect(box.height, 'transaction row height on a phone').toBeLessThanOrEqual(120)
-      await expect(row.getByRole('combobox', { name: 'Category for QATAG Corner grocer' }).locator('visible=true')).toBeVisible()
+      await expect(row.getByRole('button', { name: 'Category for QATAG Corner grocer' }).locator('visible=true')).toBeVisible()
       await expect(row.getByRole('button', { name: /QATAG Corner grocer.*review/ }).locator('visible=true')).toBeVisible()
       const more = row.getByRole('button', { name: 'More actions for QATAG Corner grocer' }).locator('visible=true')
       const mb = (await more.boundingBox())!

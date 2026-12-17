@@ -61,9 +61,10 @@ test.describe('edit details journey', () => {
     await expect(row.getByText(label, { exact: true }).locator('visible=true').first()).toBeVisible()
     // The category picker ends in an ellipsis inside its own box rather than
     // being cut under the chevron, and doesn't push the row wider (#579).
-    const picker = row.getByRole('combobox', { name: `Category for ${label}` }).locator('visible=true')
+    const picker = row.getByRole('button', { name: `Category for ${label}` }).locator('visible=true')
     const fit = await picker.evaluate((el) => {
-      const cs = getComputedStyle(el)
+      const text = el.querySelector('span.truncate')!
+      const cs = getComputedStyle(text)
       const cell = el.closest('td')!.getBoundingClientRect()
       const box = el.getBoundingClientRect()
       return { overflow: cs.textOverflow, inside: box.right <= cell.right + 1 && box.left >= cell.left - 1 }
@@ -128,10 +129,10 @@ test.describe('edit details journey', () => {
 // stay on screen and at least 40px (#590).
 async function expectPickerReadable(page: Page, label: string, category: string) {
   const row = page.locator('tbody tr').filter({ hasText: label })
-  const picker = row.getByRole('combobox', { name: `Category for ${label}` }).locator('visible=true')
-  await expect(picker.locator('option:checked')).toHaveText(category)
+  const picker = row.getByRole('button', { name: `Category for ${label}` }).locator('visible=true')
+  await expect(picker.locator('span.truncate')).toHaveText(category)
   await expect(picker).toHaveAttribute('title', category)
-  const fits = await picker.evaluate((el) => el.scrollWidth <= el.clientWidth)
+  const fits = await picker.locator('span.truncate').evaluate((el) => el.scrollWidth <= el.clientWidth)
   expect(fits, `"${category}" fits its picker`).toBe(true)
   const vp = page.viewportSize()!
   if (vp.width >= 768) return

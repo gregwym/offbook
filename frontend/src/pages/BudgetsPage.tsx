@@ -18,8 +18,9 @@ import {
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import { BUDGET_PERIODS, type BudgetMonthSummary, type BudgetPeriod } from '../types/budget'
+import { CategoryPicker } from '../components/CategoryPicker'
 import { ModalShell } from '../components/ModalShell'
-import { NEW_CATEGORY, NewCategoryDialog, NewCategoryOption } from '../components/NewCategoryDialog'
+import { NewCategoryDialog } from '../components/NewCategoryDialog'
 import { spendingHref } from '../lib/spendingLink'
 
 export function BudgetsPage() {
@@ -459,7 +460,8 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
-  const [creatingCategory, setCreatingCategory] = useState<HTMLElement | null>(null)
+  const [creatingCategory, setCreatingCategory] = useState<string | null>(null)
+  const pickerCategories = isHousehold ? categories.filter((c) => c.user_id == null) : categories
   const [amountError, setAmountError] = useState<string | null>(null)
 
   const submit = async () => {
@@ -517,33 +519,24 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
       </div>
       <div className="space-y-3 px-5 py-4">
         {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-        <Field label="Category" error={categoryError}>
-          <select
-            className={inputClass}
+        <Field label="Category" plain error={categoryError}>
+          <CategoryPicker
+            label="Category"
             value={categoryID === '' ? '' : String(categoryID)}
-            onChange={(e) => {
-              if (e.target.value === NEW_CATEGORY) {
-                setCreatingCategory(e.currentTarget)
-                return
-              }
-              setCategoryID(e.target.value === '' ? '' : Number(e.target.value))
-            }}
-          >
-            <option value="">— pick one —</option>
-            {/* A shared budget is seen by every member, so it can only use
-                built-in categories, not one a member created (#573). */}
-            {categories
-              .filter((c) => !isHousehold || c.user_id == null)
-              .map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            {/* Your own category can't back a shared budget (#573). */}
-            {!isHousehold && <NewCategoryOption />}
-          </select>
+            placeholder="— pick one —"
+            categories={pickerCategories}
+            extras={[{ value: '', label: '— pick one —' }]}
+            onChange={(value) => setCategoryID(value === '' ? '' : Number(value))}
+            // A shared budget is seen by every member, so it can only use
+            // built-in categories, not one a member created (#573).
+            onNew={isHousehold ? undefined : (name) => setCreatingCategory(name)}
+          />
         </Field>
-        {creatingCategory && (
+        {!isHousehold && creatingCategory !== null && (
           <NewCategoryDialog
+            initialName={creatingCategory}
             onCreated={(c) => { setCreatingCategory(null); setCategoryID(c.id); setCategoryError(null) }}
             onCancel={() => setCreatingCategory(null)}
-            returnFocusTo={creatingCategory}
           />
         )}
         <div className="grid grid-cols-2 gap-3">
@@ -606,14 +599,15 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
 
 const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
 
-function Field({ label, error, children }: { label: string; error?: string | null; children: ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-      {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
-    </label>
-  )
+function Field({ label, error, children, plain }: { label: string; error?: string | null; children: ReactNode; plain?: boolean }) {
+  const content = <>
+    <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
+    {children}
+    {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
+  </>
+  return plain
+    ? <div className="block text-sm">{content}</div>
+    : <label className="block text-sm">{content}</label>
 }
 
 function extractErr(err: unknown): { code: string | null; message: string } {

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { categoryTrigger, chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 as ONE journey (#623): a brand-new user goes from an
@@ -94,10 +95,10 @@ test.describe('daily driver journey', () => {
     await rowAction(page, SUPERSTORE, `Split ${SUPERSTORE}`)
     const split = page.getByRole('dialog', { name: `Split ${SUPERSTORE}` })
     await expect(split).toBeVisible()
-    await split.getByLabel('Category for part 1').selectOption({ label: 'Groceries' })
+    await chooseCategory(split, 'Category for part 1', 'Groceries')
     await split.getByLabel('Amount for part 1').fill('80.25')
     await expect(split.getByLabel('Amount for part 2')).toHaveValue('40.15')
-    await split.getByLabel('Category for part 2').selectOption({ label: 'Shopping' })
+    await chooseCategory(split, 'Category for part 2', 'Shopping')
     await expect(split.getByRole('status')).toHaveText('Fully allocated.')
     await expectNoClipping(page, 'split dialog')
     await shot('split')
@@ -124,8 +125,8 @@ test.describe('daily driver journey', () => {
     await expect(reviewChip).toHaveAttribute('aria-pressed', 'true')
     await reviewChip.click()
     await expect(page.getByRole('button', { name: `Edit split for ${SUPERSTORE}` }).locator('visible=true')).toBeVisible()
-    await expect(picker(page, FUEL).locator('option:checked')).toHaveText('Gas')
-    await expect(picker(page, GROCER).locator('option:checked')).toHaveText('Groceries')
+    await expect(categoryTrigger(page, `Category for ${FUEL}`)).toContainText('Gas')
+    await expect(categoryTrigger(page, `Category for ${GROCER}`)).toContainText('Groceries')
 
     // 4. Insights: the month's totals and category amounts honor the split.
     await page.goto('/insights')
@@ -161,7 +162,7 @@ test.describe('daily driver journey', () => {
     // 5. Budget the split category: Budgets counts exactly what Insights did.
     await page.goto('/budgets')
     await page.getByRole('button', { name: 'New budget' }).click()
-    await page.getByLabel('Category').selectOption({ label: 'Groceries' })
+    await chooseCategory(page.getByRole('dialog', { name: 'New budget' }), 'Category', 'Groceries')
     await page.getByLabel('Amount').fill('150.00')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
     const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: 'Groceries', exact: true }) }).last()
@@ -194,14 +195,9 @@ test.describe('daily driver journey', () => {
   })
 })
 
-function picker(page: Page, label: string) {
-  return page.getByRole('combobox', { name: `Category for ${label}` }).locator('visible=true')
-}
-
 async function categorize(page: Page, label: string, category: string) {
-  const p = picker(page, label)
-  await p.selectOption({ label: category })
-  await expect(p.locator('option:checked')).toHaveText(category)
+  const trigger = await chooseCategory(page, `Category for ${label}`, category)
+  await expect(trigger).toContainText(category)
 }
 
 function categoryRow(band: Locator, name: string) {

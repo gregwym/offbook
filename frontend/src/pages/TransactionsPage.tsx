@@ -3,6 +3,7 @@ import { ArrowRightLeft, Check, CheckCheck, ChevronDown, ChevronRight, Eye, EyeO
 import { Link, useSearchParams } from 'react-router-dom'
 import { useStore } from 'zustand'
 import { AmountDisplay } from '../components/AmountDisplay'
+import { CategoryPicker } from '../components/CategoryPicker'
 import { Pagination } from '../components/Pagination'
 import { DateDisplay } from '../components/DateDisplay'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
@@ -38,7 +39,7 @@ import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
 import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { RowActionsMenu, type RowAction } from '../components/RowActionsMenu'
 import { txDisplayName, txSecondaryDescription } from '../lib/txName'
-import { NEW_CATEGORY, NewCategoryDialog, NewCategoryOption } from '../components/NewCategoryDialog'
+import { NewCategoryDialog } from '../components/NewCategoryDialog'
 
 type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
 
@@ -485,21 +486,24 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   }
 
   const plural = (n: number) => `${n} transaction${n === 1 ? '' : 's'}`
-  // "+ New category…" in a picker (#581): the dialog creates the category,
-  // then `apply` selects it where the user was.
-  const [newCategory, setNewCategory] = useState<{ apply: (c: Category) => void; from: HTMLElement } | null>(null)
-  const setSelectedCategory = (value: string, from: HTMLElement) => {
+  // "+ New category" in a picker (#581/#959): the dialog creates the category,
+  // then `apply` selects it only where the user was. The picker button already
+  // has focus, so the dialog returns focus there on close.
+  const [newCategory, setNewCategory] = useState<{ apply: (c: Category) => void; initialName?: string } | null>(null)
+  const newCategoryForSelected = (name: string) => {
+    // Keep the ids that were selected when the dialog opened (#959).
+    const ids = selectedIDs
+    setNewCategory({
+      initialName: name,
+      apply: (c) => { void bulkEditRows(ids, { category_id: c.id }, (n) => `${plural(n)} moved to ${c.name}.`) },
+    })
+  }
+  const setSelectedCategory = (value: string) => {
     if (value === '') return
-    if (value === NEW_CATEGORY) {
-      const ids = selectedIDs
-      setNewCategory({
-        apply: (c) => { void bulkEditRows(ids, { category_id: c.id }, (n) => `${plural(n)} moved to ${c.name}.`) },
-        from,
-      })
-      return
-    }
     if (value === 'null') {
-      void bulkEditRows(selectedIDs, { clear_category: true }, (n) => `${plural(n)} set to Uncategorized.`)
+      // System opening/adjustment rows can return to Reconciliation, so say
+      // exactly what was cleared and how many rows, not a final category name (#767).
+      void bulkEditRows(selectedIDs, { clear_category: true }, (n) => `Cleared category on ${plural(n)}.`)
       return
     }
     const cat = categories.find((c) => c.id === Number(value))
@@ -902,18 +906,18 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               <Undo2 size={16} /> Needs review
             </button>
           )}
-          <select
-            aria-label="Set category for selected"
-            disabled={reviewBusy}
-            value=""
-            onChange={(e) => setSelectedCategory(e.target.value, e.currentTarget)}
-            className="min-h-9 max-w-[12rem] rounded-md border border-indigo-300 bg-white px-2 py-1.5 text-sm text-indigo-900 disabled:opacity-50"
-          >
-            <option value="">Set category…</option>
-            <option value="null">Uncategorized</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            <NewCategoryOption />
-          </select>
+          <div className="w-44 max-w-full">
+            <CategoryPicker
+              label="Set category for selected"
+              value=""
+              placeholder="Set category…"
+              categories={categories}
+              extras={[{ value: 'null', label: 'Uncategorized' }]}
+              disabled={reviewBusy}
+              onChange={setSelectedCategory}
+              onNew={newCategoryForSelected}
+            />
+          </div>
           {anySelectedShown && (
             <button
               type="button"
@@ -1089,7 +1093,10 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   onSelect={() => toggleSelected(t.id)}
                   onToggleReviewed={() => void reviewRows([t.id], t.reviewed_at == null)}
                   onCategoryChange={(catID) => { setCategoryAndRecount(t.id, catID) }}
-                  onNewCategory={(from) => setNewCategory({ apply: (c) => { setCategoryAndRecount(t.id, c.id) }, from })}
+                  onNewCategory={(name) => setNewCategory({
+                    initialName: name,
+                    apply: (c) => { setCategoryAndRecount(t.id, c.id) },
+                  })}
                   onCreateRule={() => openRuleFromTxn(t)}
                   onSplit={() => setSplitting(t)}
                   onToggleHidden={() => { update(t.id, { hidden: t.hidden_at == null }).then(refreshTransferCandidates, () => {}) }}
@@ -1173,9 +1180,9 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
 
       {newCategory && (
         <NewCategoryDialog
+          initialName={newCategory.initialName}
           onCreated={(c) => { const { apply } = newCategory; setNewCategory(null); apply(c) }}
           onCancel={() => setNewCategory(null)}
-          returnFocusTo={newCategory.from}
         />
       )}
       {deleting && (
@@ -1347,8 +1354,8 @@ type RowProps = {
   categories: Category[]
   currentCategory?: Category
   onCategoryChange: (catID: number | null) => void
-  // Offers "+ New category…" in the row picker (#581) when set.
-  onNewCategory?: (from: HTMLElement) => void
+  // Offers "+ New category" in the row picker (#581/#959) when set.
+  onNewCategory?: (name: string) => void
   onCreateRule: () => void
   // Opens the split modal (#438); absent for rows that can't be split.
   onSplit?: () => void
@@ -1454,29 +1461,19 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
       {stale ? 'Amount changed · re-split' : `Split · ${splitCount} categories`}
     </button>
   ) : (
-    <select
-      aria-label={`Category for ${label}`}
-      value={currentCategory ? currentCategory.id : ''}
-      onChange={(e) => {
-        const v = e.target.value
-        if (v === NEW_CATEGORY) {
-          // The select stays controlled, so it snaps back to the current
-          // category; the dialog selects the new one once it exists.
-          onNewCategory?.(e.currentTarget)
-          return
-        }
-        onCategoryChange(v === '' ? null : Number(v))
-      }}
-      // truncate: a long name ends in an ellipsis before the chevron instead
-      // of being cut mid-letter on a phone (#579).
-      className="min-h-9 w-full min-w-0 truncate rounded border border-gray-300 px-1.5 py-1 text-sm md:w-auto"
-      // A name longer than the box still reads in full on hover / long-press.
-      title={currentCategory?.name ?? 'Uncategorized'}
-    >
-      <option value="">Uncategorized</option>
-      {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-      {onNewCategory && <NewCategoryOption />}
-    </select>
+    // Cap the picker's intrinsic width so a long path truncates instead of
+    // widening the table cell on phones or desktop (#579/#959).
+    <div className="min-w-0 w-full max-w-[calc(100vw-11.5rem)] md:max-w-60">
+      <CategoryPicker
+        label={`Category for ${label}`}
+        value={currentCategory ? String(currentCategory.id) : ''}
+        placeholder="Uncategorized"
+        categories={categories}
+        extras={[{ value: '', label: 'Uncategorized' }]}
+        onChange={(value) => onCategoryChange(value === '' ? null : Number(value))}
+        onNew={onNewCategory}
+      />
+    </div>
   )
   const note = tx.notes?.trim() ?? ''
   const rowActions: RowAction[] = [

@@ -5,14 +5,6 @@ import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import { ModalShell } from './ModalShell'
 
-// NEW_CATEGORY is the value of the "+ New category…" option a category picker
-// appends (#581). Choosing it opens NewCategoryDialog instead of selecting.
-export const NEW_CATEGORY = '__new_category__'
-
-export function NewCategoryOption() {
-  return <option value={NEW_CATEGORY}>+ New category…</option>
-}
-
 // Staging keeps the category in the caller until it applies its changes
 // (#954): `submit` returns an error to show, or null once it took the name.
 export type StageCategory = {
@@ -43,11 +35,13 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
   const opener = useRef<HTMLElement | null>(
     returnFocusTo ?? (typeof document !== 'undefined' ? (document.activeElement as HTMLElement | null) : null),
   )
+  const nameInput = useRef<HTMLInputElement>(null)
   // Only top-level categories can be a group; the taxonomy is two levels.
   const groups = stage?.parents ?? categories.filter((c) => c.parent_id == null)
 
   useEffect(() => {
     const el = opener.current
+    nameInput.current?.focus()
     return () => {
       if (el && el.isConnected) el.focus()
     }
@@ -92,6 +86,7 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
           <div>
             <label htmlFor="new-category-name" className="text-sm font-medium text-gray-700">Name</label>
             <input
+              ref={nameInput}
               id="new-category-name"
               autoFocus
               value={name}

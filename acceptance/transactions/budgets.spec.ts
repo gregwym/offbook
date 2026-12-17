@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 journey: monthly budget created through the UI reflects
@@ -44,7 +45,7 @@ test.describe('budgets journey', () => {
 
     const create = async (name: string, amount: string) => {
       await page.getByRole('button', { name: 'New budget' }).click()
-      await page.getByLabel('Category').selectOption({ label: name })
+      await chooseCategory(page.getByRole('dialog', { name: 'New budget' }), 'Category', name)
       await page.getByLabel('Amount').fill(amount)
       await page.getByRole('button', { name: 'Create', exact: true }).click()
     }
