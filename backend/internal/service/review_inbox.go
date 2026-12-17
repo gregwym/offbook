@@ -100,7 +100,7 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 					Merchant: name, Direction: direction, AccountID: t.AccountID, Source: t.Source,
 					Symbol: symbol, From: b.cats[cat].Name, To: b.cats[cat].Name,
 					Review: true, ReviewOnly: true, Status: status, NoSuggestion: true,
-					MarksReviewed: true, FromID: cat, Reason: status + " · marks reviewed only",
+					MarksReviewed: true, FromID: cat, Reason: markOnlyReason(status, t.Pending, cat),
 					BudgetFrom: b.budget(cat), BudgetTo: b.budget(cat),
 				},
 				mapped: 0, fixed: true,
@@ -130,6 +130,16 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 		b.groups = append(b.groups, g)
 	}
 	return nil
+}
+
+// markOnlyReason explains why a review-only entry cannot take a category.
+// An ordinary uncategorized pending expense is waiting for the bank, not for
+// an analysis retry or a review tick.
+func markOnlyReason(status string, pending bool, category int64) string {
+	if pending && category == 0 && status == "Pending" {
+		return "Pending · waiting for the bank to post; not sent for analysis while pending; marks reviewed only"
+	}
+	return status + " · marks reviewed only"
 }
 
 // An unrelated use of the merchant still requires opt-in. Only collapse

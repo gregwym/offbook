@@ -340,6 +340,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
     const keepLabel = 'Keep ' + g.from
     const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
     const markOnly = !!g.review_only
+    // An uncategorized pending expense is waiting for the bank, not for an
+    // analysis retry or a review tick. Its existing row editor is the manual path.
+    const pendingWaiting = markOnly && g.from_id === 0 && (g.status ?? '').split(' · ').includes('Pending')
     const showReason = g.review && !original.ready && (g.can_keep || !g.no_suggestion || g.from_id === 0)
     return <div key={g.key} className="space-y-2 py-3">
       <label className="flex min-h-10 items-center gap-2 font-medium">
@@ -347,7 +350,13 @@ export function OrganizeTransactions({ onChange, accountName }: {
           checked={picked(g)} onChange={e => setPicks({ ...picks, [g.key]: e.target.checked })} />}
         {label}
       </label>
-      {markOnly ? <p className="text-xs text-amber-800">{g.status} · Marks reviewed only. Keeps the current category and splits.</p>
+      {markOnly ? (pendingWaiting
+        ? <div className="space-y-1 text-xs text-amber-800">
+          <p><span className="font-medium">Pending · waiting for the bank to post.</span> This is not an analysis failure. Pending purchases are not sent for category suggestions until they post.</p>
+          <p>Leave it unchecked and keep organizing other transactions; you do not need to mark it reviewed. To set a category now, close this and choose one on the transaction; it carries over when it posts.</p>
+          {(g.status ?? '').includes('Split') && <p>Its split details stay as they are.</p>}
+        </div>
+        : <p className="text-xs text-amber-800">{g.status} · Marks reviewed only. Keeps the current category and splits.</p>)
         : showReason && <p className="text-xs text-amber-800">{g.reason}</p>}
       {g.review && !markOnly && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
         placeholder="Choose a category…"

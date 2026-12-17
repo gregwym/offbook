@@ -85,6 +85,25 @@ func SaveReviewOnly(ctx context.Context, db *gorm.DB, t *model.Transaction, prio
 	return result.RowsAffected == 1, result.Error
 }
 
+// ReviewOnlyAcknowledged lists rows an organizer run marked reviewed while
+// they had no category or manual choice. Pending rows acknowledged this way
+// keep the record after posting even though their updated_at changed; undoing
+// the run removes it.
+func ReviewOnlyAcknowledged(ctx context.Context, db *gorm.DB, uid int64) (map[int64]bool, error) {
+	var ids []int64
+	err := db.WithContext(ctx).Model(&model.RuleApplyChange{}).
+		Joins("JOIN rule_apply_runs r ON r.id = rule_apply_changes.run_id").
+		Where("r.user_id = ? AND r.scope = ? AND r.undone_at IS NULL", uid, CategorizationScopeOrganize).
+		Where("rule_apply_changes.prev_reviewed_at IS NULL AND rule_apply_changes.prev_category_id IS NULL").
+		Where("rule_apply_changes.prev_categorization_method IS NULL AND rule_apply_changes.prev_categorization_rule_id IS NULL").
+		Distinct().Pluck("rule_apply_changes.transaction_id", &ids).Error
+	out := map[int64]bool{}
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
 // An unchanged, reviewed category in an applied organization is settled for
 // this row only. Undo or an intervening edit invalidates the snapshot.
 func ReviewedInOrganization(ctx context.Context, db *gorm.DB, uid int64) (map[int64]bool, error) {
