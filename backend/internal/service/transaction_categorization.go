@@ -131,6 +131,9 @@ type pattern struct {
 	bankDetail                                 string
 	verdict                                    *categorization.Verdict
 	fixed, mixed, eligible, conflictingChoices bool
+	// exactHistory means the owner has one valid manual category for this
+	// row's exact non-empty bank purpose, account, asset, direction and merchant.
+	exactHistory bool
 	// Only a trusted bank mapping settled this group, and it could be analyzed.
 	bankOnly bool
 	parentID *int64
@@ -442,6 +445,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 						Evidence: strings.TrimSpace(src.Detailed + " " + src.Confidence + " " + src.Kind + " " + src.Subtype),
 					},
 					mapped: m, bank: src, fixed: fixed, conflictingChoices: choice.count > 0 && choice.category == 0,
+					exactHistory: choice.count > 0 && choice.category != 0 && strings.TrimSpace(src.Detailed) != "",
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {
@@ -483,6 +487,12 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	for _, g := range b.groups {
 		g.candidate.Count = g.Count
 		g.mixed = !b.transfer(g.mapped) && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
+		// Another purpose does not make an owner's unambiguous choice for this
+		// exact purpose ambiguous. Only ordinary posted unreviewed expenses in
+		// the explicit organizer let that exact history set the mixed flag aside.
+		if !daily && g.exactHistory && b.ordinaryPostedExpense(g) {
+			g.mixed = false
+		}
 		if b.config != nil {
 			g.cacheKey = digest(g.cacheKey, b.config.PreferredProvider, value(b.config.PreferredModel), value(b.config.APIEndpoint), b.sentEffort(), b.targetConnection)
 		}
@@ -916,6 +926,27 @@ func (b *patternBook) supports(g *pattern, from int64, threshold float64) bool {
 
 func (b *patternBook) transfer(id int64) bool {
 	return id != 0 && (b.cats[id].Slug == "transfer" || b.cats[value(b.cats[id].ParentID)].Slug == "transfer")
+}
+
+// ordinaryPostedExpense limits exact manual history precedence over the
+// merchant's mixed-purpose flag to normal, unreviewed, posted expenses.
+// Pending, split, hidden, restored, reviewed, transfer, investment, security,
+// refund and income rows keep their existing protections.
+func (b *patternBook) ordinaryPostedExpense(g *pattern) bool {
+	if g == nil || len(g.rows) == 0 || g.bank.Product == "investment" || g.bank.SecurityMovement {
+		return false
+	}
+	r := &g.rows[0].before
+	if r.Pending || r.HiddenAt != nil || r.RestoredAfterUserDeleteAt != nil || r.ReviewedAt != nil || r.Kind != "" && r.Kind != model.KindFlow {
+		return false
+	}
+	if !r.Amount.IsNegative() || r.IsTransfer || r.TransferPairID != nil {
+		return false
+	}
+	if strings.EqualFold(g.bank.Primary, "INCOME") || bankTransfer(g.bank.Primary, g.bank.Detailed) || strings.EqualFold(g.bank.Kind, "transfer") || strings.EqualFold(g.bank.Subtype, "transfer") {
+		return false
+	}
+	return !b.transfer(value(r.CategoryID)) && !b.transfer(value(g.rows[0].after.CategoryID))
 }
 
 // Plaid investment cash types. Money moving in or out of the account is a
