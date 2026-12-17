@@ -145,6 +145,13 @@ func (s *TransactionService) ExtractAndStageWith(
 // and dedups exactly like any import, inserts the new rows, and marks the job
 // completed. No second extractor call — deterministic and idempotent.
 func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64) (*ImportResult, error) {
+	return s.CommitJobWithChoices(ctx, userID, jobID, nil)
+}
+
+// CommitJobWithChoices is CommitJob plus optional request-only per-row
+// category choices. The choices stay in this call, never in the job's stored
+// Extraction, ImportReceipt or ImportReview.
+func (s *TransactionService) CommitJobWithChoices(ctx context.Context, userID, jobID int64, choices map[string]int64) (*ImportResult, error) {
 	if s.jobRepo == nil {
 		return nil, ErrImportStagingUnavailable
 	}
@@ -186,7 +193,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 		if err := json.Unmarshal(job.Extraction, &ext); err != nil {
 			return nil, err
 		}
-		r, err := s.ImportStatement(ctx, userID, *job.AccountID, &ext, false)
+		r, err := s.importStatement(ctx, userID, *job.AccountID, &ext, false, nil, choices)
 		if err != nil {
 			return nil, err
 		}
@@ -220,7 +227,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 		// Recompute the preview under the ledger lock so the commit decision
 		// (version, known problems and acknowledgements) is bound to the exact
 		// preview the user saw, not to a stale UI flag.
-		preview, err := ts.ImportStatement(ctx, userID, *job.AccountID, &ext, false)
+		preview, err := ts.importStatement(ctx, userID, *job.AccountID, &ext, false, nil, choices)
 		if err != nil {
 			return err
 		}
@@ -234,7 +241,7 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 		if previewNeedsAck(&ext, preview) && !s.review.Reviewed {
 			return ErrImportAckRequired
 		}
-		r, err := ts.importStatement(ctx, userID, *job.AccountID, &ext, true, &jobID)
+		r, err := ts.importStatement(ctx, userID, *job.AccountID, &ext, true, &jobID, choices)
 		if err != nil {
 			return err
 		}

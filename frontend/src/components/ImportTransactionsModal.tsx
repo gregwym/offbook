@@ -16,12 +16,14 @@ import {
   undoImport,
 } from '../api/transactions'
 import { getGlobalAISettings } from '../api/aiSettings'
+import { listCategories } from '../api/categories'
 import { absDecimal, addDecimal } from '../lib/decimal'
 import { isLiabilityType, type Account } from '../types/account'
-import type { ColumnMapping, ImportHistoryEntry, ImportJob, ImportResult, PriorImport, ReconcileEffect } from '../types/transaction'
+import type { ColumnMapping, ImportHistoryEntry, ImportJob, ImportResult, ImportRowCategories, PriorImport, ReconcileEffect } from '../types/transaction'
 import type { GlobalAISettings, GlobalAIUseCase } from '../types/aiSettings'
 import { ImportDecisions, OpeningEffects } from './ImportDecisions'
 import type { ImportReview } from '../types/transaction'
+import { CategoryPicker, type PickerCategory } from './CategoryPicker'
 import { ModalShell } from './ModalShell'
 
 type Props = {
@@ -135,6 +137,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
+  const [rowCategories, setRowCategories] = useState<ImportRowCategories>({})
+  const [categories, setCategories] = useState<PickerCategory[]>([])
   const [jobID, setJobID] = useState<number | null>(null)
   const [job, setJob] = useState<ImportJob | null>(null)
   const [startPhase, setStartPhase] = useState<null | 'uploading' | 'extracting' | 'checking' | 'failed'>(null)
@@ -189,6 +193,16 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
   useEffect(() => { void loadAISettings() }, [loadAISettings])
 
+  useEffect(() => {
+    let cancelled = false
+    listCategories()
+      .then((list) => {
+        if (!cancelled) setCategories(list.map((c) => ({ id: c.id, name: c.name, parent_id: c.parent_id })))
+      })
+      .catch(() => { /* category choices stay unavailable; entry still works */ })
+    return () => { cancelled = true }
+  }, [])
+
   const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
 
   useEffect(() => {
@@ -217,6 +231,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     setDuplicateInfo(null)
     setPreview(null)
     setReview({})
+    setRowCategories({})
     setJobID(null)
     setJob(null)
     setStartPhase(null)
@@ -294,6 +309,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         commit,
         review: commit && preview?.version ? { ...review, version: preview.version } : undefined,
         mapping: commit ? preview?.mapping : override ?? requestMapping(),
+        rowCategories: commit ? rowCategories : undefined,
       })
       if (commit) {
         onImported(result)
@@ -301,6 +317,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         return true
       }
       setReview({})
+      setRowCategories({})
       setPreview(result)
       setHeaders(null)
       return true
@@ -308,6 +325,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       if (err instanceof ImportUnmappableError) {
         setHeaders(err.headers)
         setPreview(null)
+        setRowCategories({})
         setError("Couldn't auto-detect columns — map them below.")
       } else {
         setError(csvErrMsg(err))
@@ -336,6 +354,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     setJobID(null)
     setJob(null)
     setReview({})
+    setRowCategories({})
     setReviewedAck(false)
     setStartPhase('uploading')
     setBusy('extract')
@@ -436,26 +455,39 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     if (active.account_id) setAccountID(String(active.account_id))
     setPreview(active.preview ?? null)
     setReview({})
+    setRowCategories({})
     setReviewedAck(false)
     setStartPhase(active.status === 'processing' ? (active.phase === 'checking' ? 'checking' : 'extracting') : null)
   }
 
-  const revise = async (next: ImportReview) => {
-    if (busy || !preview || (jobID == null && !file) || job?.status === 'processing') return
+  const revise = async (next: ImportReview, nextRowCategories?: ImportRowCategories): Promise<boolean> => {
+    if (busy || !preview || (jobID == null && !file) || job?.status === 'processing') return false
+    const selections = nextRowCategories ?? rowCategories
     setBusy('preview')
     setError(null)
     try {
       const result = jobID == null
-        ? await importTransactions(Number(accountID), file!, { mapping: preview.mapping, review: next })
-        : await commitImportJob(jobID, { ...next, preview: true })
+        ? await importTransactions(Number(accountID), file!, { mapping: preview.mapping, review: next, rowCategories: selections })
+        : await commitImportJob(jobID, { ...next, preview: true }, selections)
       setPreview(result)
       setReview(next)
+      setRowCategories(selections)
       setReviewedAck(false)
+      return true
     } catch (err) {
       setError(errMsg(err))
+      return false
     } finally {
       setBusy(false)
     }
+  }
+
+  const chooseRowCategory = (rowKey: string, value: string) => {
+    if (!value) return
+    const previous = rowCategories
+    const next = { ...rowCategories, [rowKey]: Number(value) }
+    setRowCategories(next)
+    void revise(review, next).then((ok) => { if (!ok) setRowCategories(previous) })
   }
 
   const runCommitJob = async () => {
@@ -467,7 +499,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         ...review,
         ...(preview?.version ? { version: preview.version } : {}),
         reviewed: reviewedAck,
-      })
+      }, rowCategories)
       onImported(result)
       onClose()
     } catch (err) {
@@ -484,6 +516,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           const refreshed = await getImportJob(jobID)
           if (refreshed.preview) setPreview(refreshed.preview)
           setReview({})
+          setRowCategories({})
           setReviewedAck(false)
           setError('The ledger changed after this preview was read. We recalculated it without calling the model; review the differences and confirm again.')
           return
@@ -508,6 +541,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       setJob(null)
       setJobID(null)
       setReview({})
+      setRowCategories({})
       setReviewedAck(false)
       setStartPhase(null)
       setNotice('Preview discarded. Nothing was posted to your ledger.')
@@ -575,6 +609,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const warningIssues = (preview?.statement?.issues ?? []).filter((i) => i.severity === 'warning')
   const needsAck = (preview?.review_count ?? 0) > 0 || (mode === 'ai' && warningIssues.length > 0)
   const reviewBlocksCommit = needsAck && !reviewedAck
+  const pendingCategoryRows = preview?.rows.some((r) => r.status === 'new' && r.card_credit?.needs_category) ?? false
   const showJobStatus = startPhase !== null && !preview
   const phaseLabel = startPhase === 'uploading' ? 'Uploading' : startPhase === 'checking' ? 'Checking' : startPhase === 'failed' ? 'Failed' : 'Extracting'
 
@@ -775,6 +810,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             disabled={busy !== false}
             onFlip={(flip) => {
               setFlipSign(flip)
+              setRowCategories({})
               void runCSV(false, { ...preview.mapping, flip_sign: flip }).then((ok) => {
                 if (!ok) setFlipSign(!flip)
               })
@@ -837,7 +873,8 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         )}
 
         {preview && <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />}
-        {preview && <PreviewSummary result={preview} currency={account?.currency} originalURL={mode === 'ai' ? originalURL : null} />}
+        {preview && <PreviewSummary result={preview} currency={account?.currency} originalURL={mode === 'ai' ? originalURL : null}
+          categories={categories} rowCategories={rowCategories} disabled={working} onCardCategoryChange={chooseRowCategory} />}
         {preview && mode === 'ai' && !preview.closing_balance &&
           ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
             <p className="text-sm text-gray-700">
@@ -881,7 +918,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-5 py-3">
         <span className="text-xs text-gray-500">
-          {showJobStatus && startPhase !== 'failed' ? `${phaseLabel}…` : preview ? `${preview.total_rows} row${preview.total_rows === 1 ? '' : 's'} read` : ''}
+          {showJobStatus && startPhase !== 'failed' ? `${phaseLabel}…` : preview && pendingCategoryRows ? 'Choose a category for the highlighted card refund before importing.' : preview ? `${preview.total_rows} row${preview.total_rows === 1 ? '' : 's'} read` : ''}
         </span>
         <div className="flex flex-wrap gap-2">
           <button type="button" onClick={requestClose} disabled={closingUpload} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-40">
@@ -901,7 +938,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               <button
                 type="button"
                 onClick={() => runCSV(true)}
-                disabled={busy !== false || !canSave || reviewBlocksCommit}
+                disabled={busy !== false || !canSave || reviewBlocksCommit || pendingCategoryRows}
                 className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
               >
                 <UploadCloud size={15} />
@@ -932,7 +969,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 <button
                   type="button"
                   onClick={runCommitJob}
-                  disabled={working || jobID == null || !canSave || reviewBlocksCommit}
+                  disabled={working || jobID == null || !canSave || reviewBlocksCommit || pendingCategoryRows}
                   className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   <UploadCloud size={15} />
@@ -945,6 +982,18 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       </div>
     </ModalShell>
   )
+}
+
+// A row the server identified as a non-purchase credit (repayment, refund,
+// cashback/reward/statement credit/tax refund, or a chosen real category) is
+// not evidence that purchases were exported backwards. Generic ambiguous
+// positive rows stay in the warning count so reversed spending is still caught.
+function isIdentifiedCredit(row: ImportResult['rows'][number]): boolean {
+  const credit = row.card_credit
+  if (!credit) return false
+  if (credit.category_id != null) return true
+  if (credit.treatment === 'transfer' || credit.treatment === 'refund') return true
+  return ['repayment', 'refund', 'cashback', 'rewards', 'statement_credit', 'tax_refund'].includes(credit.nature)
 }
 
 // SignCheck shows a CSV preview's money in / money out totals and lets the
@@ -972,17 +1021,26 @@ function SignCheck({
   let moneyOut = '0'
   let inCount = 0
   let outCount = 0
+  let potentialIn = 0
+  let potentialOut = 0
   for (const row of result.rows) {
-    if (row.status === 'error' || row.symbol || row.status === 'report') continue
-    if (row.amount.trim().startsWith('-')) {
+    // Duplicates, excluded/review rows, invalid rows and non-flow rows never
+    // vote on the statement's direction.
+    if (row.status !== 'new' || row.symbol || !row.amount.trim()) continue
+    if (['opening', 'closing', 'position'].includes(row.activity ?? '')) continue
+    const negative = row.amount.trim().startsWith('-')
+    const identified = isIdentifiedCredit(row)
+    if (negative) {
       moneyOut = addDecimal(moneyOut, absDecimal(row.amount))
       outCount++
+      if (!identified) potentialOut++
     } else {
       moneyIn = addDecimal(moneyIn, row.amount)
       inCount++
+      if (!identified) potentialIn++
     }
   }
-  const suspicious = liability && !result.mapping.flip_sign && inCount > outCount
+  const suspicious = liability && !result.mapping.flip_sign && potentialIn > potentialOut
   const split = !!(result.mapping.debit || result.mapping.credit)
 
   return (
@@ -1059,7 +1117,23 @@ function StatementPreviewHeader({ result, account }: { result: ImportResult; acc
   )
 }
 
-function PreviewSummary({ result, currency, originalURL }: { result: ImportResult; currency?: string; originalURL?: string | null }) {
+function PreviewSummary({
+  result,
+  currency,
+  originalURL,
+  categories,
+  rowCategories,
+  disabled,
+  onCardCategoryChange,
+}: {
+  result: ImportResult
+  currency?: string
+  originalURL?: string | null
+  categories: PickerCategory[]
+  rowCategories: ImportRowCategories
+  disabled: boolean
+  onCardCategoryChange: (rowKey: string, value: string) => void
+}) {
   // Unreadable rows first, then low-confidence ones, then new before
   // duplicates, so the user sees what is skipped, what to review and what a
   // re-import adds (ADR-0019 §4). Every skipped row stays listed whatever its
@@ -1069,8 +1143,11 @@ function PreviewSummary({ result, currency, originalURL }: { result: ImportResul
       r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
     return [...result.rows].sort((a, b) => rank(b) - rank(a))
   }, [result.rows])
-  const errorRows = rows.filter((r) => r.status === 'error').length
-  const sample = rows.slice(0, Math.max(12, errorRows))
+  // Keep every skipped row and every credit picker reachable, even when
+  // a required refund category falls outside the usual preview sample.
+  const sample = rows.filter((row, index) =>
+    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit),
+  )
   const isAI = result.source === 'pdf' || result.source === 'photo'
 
   return (
@@ -1114,7 +1191,7 @@ function PreviewSummary({ result, currency, originalURL }: { result: ImportResul
               const dateCell = row.status === 'error' ? <span className="text-gray-400">line {row.line}</span> : <DateDisplay value={row.date} />
               return (
                 <tr
-                  key={row.line}
+                  key={row.card_credit?.row_key ?? row.line}
                   className={
                     row.status === 'error'
                       ? 'bg-red-50/40'
@@ -1138,6 +1215,19 @@ function PreviewSummary({ result, currency, originalURL }: { result: ImportResul
                       <div className="mt-1 border-l-2 border-gray-200 pl-2 text-xs text-gray-500">
                         {row.source_text && <span>“{row.source_text}”</span>}
                         {row.source_locator && <span className="ml-1 font-mono">[{row.source_locator}]</span>}
+                      </div>
+                    )}
+                    {row.status === 'new' && row.card_credit && (
+                      <div className="mt-1.5 space-y-1 rounded-md border border-indigo-100 bg-indigo-50/60 px-2 py-1.5 text-xs text-indigo-950">
+                        <p>{row.card_credit.detail}</p>
+                        <CategoryPicker
+                          label={`Category for ${row.description || 'card credit'} (line ${row.line})`}
+                          value={String(rowCategories[row.card_credit.row_key] ?? row.card_credit.category_id ?? '')}
+                          placeholder={row.card_credit.needs_category ? 'Choose a category…' : (row.card_credit.category_name ?? 'Income')}
+                          categories={categories}
+                          disabled={disabled}
+                          onChange={(value) => onCardCategoryChange(row.card_credit!.row_key, value)}
+                        />
                       </div>
                     )}
                   </td>
@@ -1171,7 +1261,7 @@ function PreviewSummary({ result, currency, originalURL }: { result: ImportResul
         </table>
       </div>
       {rows.length > sample.length && (
-        <p className="text-xs text-gray-500">Showing first {sample.length} of {rows.length} rows.</p>
+        <p className="text-xs text-gray-500">Showing {sample.length} of {rows.length} rows.</p>
       )}
     </div>
   )

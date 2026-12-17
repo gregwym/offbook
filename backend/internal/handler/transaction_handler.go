@@ -569,7 +569,12 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
 		return
 	}
-	res, err := h.svc.Reviewing(review).ImportDocument(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, doc, ext, commit)
+	var rowCategories map[string]int64
+	if raw := c.PostForm("row_categories"); raw != "" && json.Unmarshal([]byte(raw), &rowCategories) != nil {
+		c.JSON(400, gin.H{"error": "Invalid row categories", "code": "INVALID_REQUEST"})
+		return
+	}
+	res, err := h.svc.Reviewing(review).ImportDocumentWithChoices(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, doc, ext, commit, rowCategories)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
@@ -825,12 +830,15 @@ func (h *TransactionHandler) ImportCommit(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
 		return
 	}
-	var review service.ImportReview
-	if c.Request.ContentLength != 0 && c.ShouldBindJSON(&review) != nil {
+	var payload struct {
+		service.ImportReview
+		RowCategories map[string]int64 `json:"row_categories,omitempty"`
+	}
+	if c.Request.ContentLength != 0 && c.ShouldBindJSON(&payload) != nil {
 		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
 		return
 	}
-	res, err := h.svc.Reviewing(review).CommitJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
+	res, err := h.svc.Reviewing(payload.ImportReview).CommitJobWithChoices(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID, payload.RowCategories)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
@@ -882,6 +890,8 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": "This preview has blocking checks and cannot be committed. Discard it or choose a corrected file.", "code": "IMPORT_BLOCKED"})
 	case errors.Is(err, service.ErrImportAckRequired):
 		c.JSON(http.StatusConflict, gin.H{"error": "Review the low-confidence rows and any unverified statement checks, confirm them, and try again.", "code": "IMPORT_ACK_REQUIRED"})
+	case errors.Is(err, service.ErrImportCategoryRequired):
+		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "IMPORT_CATEGORY_REQUIRED"})
 	case errors.Is(err, service.ErrImportNotUndoable):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "IMPORT_NOT_UNDOABLE"})
 	case errors.Is(err, service.ErrImportJobNotPending):

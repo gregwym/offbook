@@ -61,6 +61,12 @@ type ImportRowResult struct {
 	SourceText    string    `json:"source_text,omitempty"`
 	SourceLocator string    `json:"source_locator,omitempty"`
 	MemoLines     []string  `json:"memo_lines,omitempty"`
+	// Optional credit-card credit explanation and effective category for new
+	// positive cash flows. Other accounts and rows leave these empty.
+	CategoryID   *int64          `json:"category_id,omitempty"`
+	CategoryName string          `json:"category_name,omitempty"`
+	CategorySlug string          `json:"category_slug,omitempty"`
+	CardCredit   *CardCreditInfo `json:"card_credit,omitempty"`
 }
 
 // ImportResult summarizes a statement import attempt. On a preview run nothing
@@ -109,16 +115,17 @@ type ImportResult struct {
 }
 
 type importLine struct {
-	row      ingestion.ParsedRow
-	result   ImportRowResult
-	asset    int64
-	tx       model.Transaction
-	evidence ActivityEvidence
-	repeat   bool
+	row        ingestion.ParsedRow
+	result     ImportRowResult
+	asset      int64
+	tx         model.Transaction
+	evidence   ActivityEvidence
+	repeat     bool
+	cardCredit bool
 }
 
 func (s *TransactionService) ImportStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool) (*ImportResult, error) {
-	return s.importStatement(ctx, userID, accountID, ext, commit, nil)
+	return s.importStatement(ctx, userID, accountID, ext, commit, nil, nil)
 }
 
 func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, eid string, compiled []categorization.CompiledRule, jobID *int64) model.Transaction {
@@ -165,7 +172,7 @@ func importExternalID(source, base string, occurrence int) string {
 	return source + ":" + hex.EncodeToString(sum[:8])
 }
 
-func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64, ext *ingestion.Extraction, commit bool, jobID *int64) (*ImportResult, error) {
+func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64, ext *ingestion.Extraction, commit bool, jobID *int64, choices map[string]int64) (*ImportResult, error) {
 	a, err := s.fetchOwnedAccount(ctx, uid, aid)
 	if err != nil {
 		return nil, err
@@ -434,6 +441,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for i := range lines {
 		lines[i].result = legs[i].result
 	}
+	if err = s.classifyCardCredits(ctx, a, uid, lines, choices, commit); err != nil {
+		return nil, err
+	}
 	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0) && s.review.Version == "" {
 		return nil, ErrDifferenceChanged
 	}
@@ -537,7 +547,7 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 		switch l.result.Status {
 		case ImportNew:
 			t := &l.tx
-			if l.row.Cash == nil {
+			if l.row.Cash == nil && !l.cardCredit {
 				organizer.FinishImport(t)
 			}
 			entries, err := s.createActivity(ctx, a.PrimaryQuoteAssetID, t, l.row.Cash)

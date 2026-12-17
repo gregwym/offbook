@@ -108,6 +108,19 @@ func (s *TransactionService) ImportDocument(
 	ext *ingestion.Extraction,
 	commit bool,
 ) (*ImportResult, error) {
+	return s.ImportDocumentWithChoices(ctx, userID, accountID, doc, ext, commit, nil)
+}
+
+// ImportDocumentWithChoices applies optional request-only row category choices
+// without putting them in ImportReview, the receipt or the staged extraction.
+func (s *TransactionService) ImportDocumentWithChoices(
+	ctx context.Context,
+	userID, accountID int64,
+	doc ingestion.Document,
+	ext *ingestion.Extraction,
+	commit bool,
+	choices map[string]int64,
+) (*ImportResult, error) {
 	scoped := *s
 	s = &scoped
 	hash := contentHash(doc.Data)
@@ -117,7 +130,7 @@ func (s *TransactionService) ImportDocument(
 		return nil, err
 	}
 	if !commit || s.jobRepo == nil {
-		res, err := s.ImportStatement(ctx, userID, accountID, ext, commit)
+		res, err := s.importStatement(ctx, userID, accountID, ext, commit, nil, choices)
 		if err != nil {
 			return nil, err
 		}
@@ -159,7 +172,7 @@ func (s *TransactionService) ImportDocument(
 		if err := ts.jobRepo.Create(ctx, job); err != nil {
 			return fmt.Errorf("record import job: %w", err)
 		}
-		r, err := ts.importStatement(ctx, userID, accountID, ext, true, &job.ID)
+		r, err := ts.importStatement(ctx, userID, accountID, ext, true, &job.ID, choices)
 		if err != nil {
 			if ts.db == nil {
 				// No transaction to roll back (unit wiring): keep the
