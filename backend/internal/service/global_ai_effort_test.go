@@ -60,7 +60,7 @@ func TestGlobalAIUseCaseEffortCapabilities(t *testing.T) {
 	svc.WithModelCatalogReader(reader)
 	ctx := t.Context()
 	conn, err := svc.CreateConnection(ctx, uid, service.CreateAIConnectionInput{
-		Name: "Proxy", Protocol: "openai", Endpoint: "https://proxy.example.test/v1", APIKey: "sk-reader-secret",
+		Name: "Proxy", Protocol: "claude", Endpoint: "https://proxy.example.test/v1/messages", APIKey: "sk-reader-secret",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +73,7 @@ func TestGlobalAIUseCaseEffortCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SaveUseCase future level: %v", err)
 	}
-	if reader.calls != 1 || reader.gotProtocol != "openai" || reader.gotEndpoint != "https://proxy.example.test/v1" || reader.gotToken != "sk-reader-secret" {
+	if reader.calls != 1 || reader.gotProtocol != "claude" || reader.gotEndpoint != "https://proxy.example.test/v1/messages" || reader.gotToken != "sk-reader-secret" {
 		t.Fatalf("reader call = calls %d protocol %q endpoint %q token %q", reader.calls, reader.gotProtocol, reader.gotEndpoint, reader.gotToken)
 	}
 	uc := useCaseViewForTest(view, model.AIUseCasePersonalQA)

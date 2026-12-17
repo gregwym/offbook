@@ -137,11 +137,22 @@ func TestAIUseCaseModelCapabilitiesContract(t *testing.T) {
 		t.Fatalf("unchanged outage save changed effort: %+v", got)
 	}
 	maxed := useCaseByKey(t, again, model.AIUseCasePersonalQA)
-	if resp := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"gpt-6-luna","effort":"xhigh","revision":%d,"config_version":%q}`, connReply.Data.ID, maxed.Revision, again.Data.Version), cookie, http.StatusBadGateway); !strings.Contains(resp.Body.String(), `"code":"MODELS_UNAVAILABLE"`) {
-		t.Fatalf("changed target outage response = %s", resp.Body)
+	if resp := request("GET", fmt.Sprintf("/ai/connections/%d/models", connReply.Data.ID), "", cookie, http.StatusBadGateway); !strings.Contains(resp.Body.String(), `"code":"MODELS_UNAVAILABLE"`) {
+		t.Fatalf("model list outage response = %s", resp.Body)
+	}
+	// A compatible proxy's own /models may be unavailable (the QA mock
+	// scenario); a documented exact OpenAI Chat Completions ID still saves an
+	// explicit level using the checked table without any extra list call.
+	changed := decodeAISettings(t, request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"gpt-6-luna","effort":"xhigh","revision":%d,"config_version":%q}`, connReply.Data.ID, maxed.Revision, again.Data.Version), cookie, http.StatusOK).Body.Bytes())
+	changedQA := useCaseByKey(t, changed, model.AIUseCasePersonalQA)
+	if changedQA.Effort == nil || *changedQA.Effort != "xhigh" {
+		t.Fatalf("documented OpenAI proxy save = %+v", changedQA)
+	}
+	if resp := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new-2","effort":"high","revision":%d,"config_version":%q}`, connReply.Data.ID, changedQA.Revision, changed.Data.Version), cookie, http.StatusBadRequest); !strings.Contains(resp.Body.String(), `"code":"INVALID_REASONING_EFFORT"`) {
+		t.Fatalf("unknown changed target response = %s", resp.Body)
 	}
 	modelsFail.Store(false)
-	request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new-2","effort":null,"revision":%d,"config_version":%q}`, connReply.Data.ID, maxed.Revision, again.Data.Version), cookie, http.StatusOK)
+	request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new-2","effort":null,"revision":%d,"config_version":%q}`, connReply.Data.ID, changedQA.Revision, changed.Data.Version), cookie, http.StatusOK)
 }
 
 func TestOllamaMetadataAuthorizesNewUseCaseEffortWithoutRelease(t *testing.T) {

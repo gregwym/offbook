@@ -698,11 +698,12 @@ func (s *GlobalAISettingsService) ModelCatalog(ctx context.Context, userID, conn
 }
 
 // useCaseEffortCapability validates a newly saved explicit effort. OpenAI's
-// official endpoint uses the documented Chat Completions table directly; a
-// compatible proxy or Claude/Ollama connection is checked against the exact
-// IDs returned by that existing connection's metadata endpoint.
+// list API has no effort field, so the documented Chat Completions table is
+// authoritative for exact IDs (official endpoint or compatible proxy) and no
+// model-list network call is needed here. Claude/Ollama are checked against
+// the exact IDs returned by that existing connection's metadata endpoint.
 func (s *GlobalAISettingsService) useCaseEffortCapability(ctx context.Context, conn *model.AIConnection, modelID string) (categorization.EffortCapability, error) {
-	if conn.Protocol == "openai" && (officialOpenAIEndpoint(conn.Endpoint) || s.catalogReader == nil) {
+	if conn.Protocol == "openai" {
 		return categorization.OpenAIEffortCapability(modelID), nil
 	}
 	if s.catalogReader == nil {
