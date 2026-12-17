@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Bot, Check, Pencil, Plus, Trash2, X } from 'lucide-react'
+import { ModelPicker } from './ModelPicker'
 import {
   AISettingsError,
   adoptExistingAIConnection,
@@ -116,6 +117,7 @@ export function GlobalAISettingsSection() {
   const [draftEffort, setDraftEffort] = useState('')
   const [catAck, setCatAck] = useState(false)
   const [modelsByConnection, setModelsByConnection] = useState<Record<number, string[] | null | undefined>>({})
+  const modelRequests = useRef<Record<number, number>>({})
   const [adoptionAck, setAdoptionAck] = useState(false)
   const [adoptionDismissed, setAdoptionDismissed] = useState(false)
   const [sampleOpen, setSampleOpen] = useState(false)
@@ -154,11 +156,15 @@ export function GlobalAISettingsSection() {
   }
 
   const loadModels = useCallback(async (id: number) => {
+    const token = (modelRequests.current[id] ?? 0) + 1
+    modelRequests.current[id] = token
     setModelsByConnection((m) => ({ ...m, [id]: undefined }))
     try {
       const ids = await listAIConnectionModels(id)
+      if (modelRequests.current[id] !== token) return
       setModelsByConnection((m) => ({ ...m, [id]: ids }))
     } catch {
+      if (modelRequests.current[id] !== token) return
       setModelsByConnection((m) => ({ ...m, [id]: null }))
     }
   }, [])
@@ -201,6 +207,7 @@ export function GlobalAISettingsSection() {
         revision: conn.revision,
         ...(editKey.trim() && (conn.used_by?.length ?? 0) > 0 ? { confirm_affected: editKeyAck } : {}),
       })
+      void loadModels(conn.id)
       setEditingID(null)
       setEditKey('')
       setEditKeyAck(false)
@@ -254,10 +261,7 @@ export function GlobalAISettingsSection() {
     setDraftConnection(value)
     setDraftModel('')
     setDraftEffort('')
-    if (value) {
-      const id = Number(value)
-      if (modelsByConnection[id] === undefined) void loadModels(id)
-    }
+    if (value) void loadModels(Number(value))
   }
 
   const pickModel = (value: string) => {
@@ -655,29 +659,24 @@ export function GlobalAISettingsSection() {
                       </Labeled>
                       {draftConnection !== '' && (
                         <>
-                          <Labeled
+                          <ModelPicker
+                            key={`${key}-${draftConnection}`}
                             label="Model"
+                            value={draftModel}
+                            models={selectedModels}
+                            disabled={busy}
+                            onChange={pickModel}
+                            onRetry={() => { if (selectedConn) void loadModels(selectedConn.id) }}
                             hint={
                               selectedModels === undefined
                                 ? 'Loading models from this connection…'
                                 : selectedModels === null
-                                  ? "Could not load the model list. Type a model ID; models not known to support depth use Model default."
+                                  ? 'Could not load the model list. Type a model ID; models not known to support depth use Model default.'
                                   : selectedModels.length === 0
                                     ? 'This connection returned no models. Type a model ID.'
                                     : `${selectedModels.length} models available. Pick one or type an ID.`
                             }
-                          >
-                            <input
-                              className={inputClass}
-                              list={`models-for-${key}`}
-                              value={draftModel}
-                              onChange={(e) => pickModel(e.target.value)}
-                              placeholder="Model default"
-                            />
-                            <datalist id={`models-for-${key}`}>
-                              {(selectedModels ?? []).map((id) => <option key={id} value={id} />)}
-                            </datalist>
-                          </Labeled>
+                          />
                           <Labeled
                             label="Reasoning effort"
                             hint={selectedEfforts.length === 0
