@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"slices"
 	"strings"
 
@@ -75,15 +74,16 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 		}
 		status := strings.Join(states, " · ")
 		name := categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean)
-		if name == "" {
-			name = fmt.Sprintf("Unidentified #%d", t.ID)
-		}
 		direction := categorization.AmountSignCredit
 		if t.Amount.IsNegative() {
 			direction = categorization.AmountSignDebit
 		}
 		cat := value(t.CategoryID)
 		purpose := digest(t.AccountID, t.AssetID, t.Source, direction, name, cat, value(t.CategorizationMethod), status)
+		if name == "" {
+			purpose = digest(purpose, t.ID)
+			name = "Unidentified"
+		}
 		g := byPurpose[purpose]
 		if g == nil {
 			symbol, ok := symbols[t.AssetID]

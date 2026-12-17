@@ -13,6 +13,26 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
+func TestOrganizeReviewOnly_UnidentifiedRows(t *testing.T) {
+	_, uid, account, _, db := newTransferFixture(t)
+	svc, _ := patternsForTest(t, db, uid, &fakeCategorizer{})
+	for range 2 {
+		mkTxn(t, db, uid, account, func(r *model.Transaction) { r.Pending = true })
+	}
+	p, err := svc.Preview(t.Context(), uid, "organize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Groups) != 2 || p.Groups[0].Key == p.Groups[1].Key {
+		t.Fatalf("unnamed rows must remain independently selectable: %+v", p.Groups)
+	}
+	for _, g := range p.Groups {
+		if !g.ReviewOnly || g.Merchant != "Unidentified" {
+			t.Fatalf("want review-only label without a transaction ID, got %q", g.Merchant)
+		}
+	}
+}
+
 func TestOrganizeReviewOnly(t *testing.T) {
 	_, uid, account, _, db := newTransferFixture(t)
 	ctx := t.Context()

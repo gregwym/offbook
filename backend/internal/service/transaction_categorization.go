@@ -1062,17 +1062,12 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 						return err
 					}
 					if !ok {
-						if daily {
-							continue
-						}
 						return ErrPatternChanged
 					}
 					r.count(&res)
-					if !daily {
-						change := model.ChangeFromTransaction(&r.before)
-						change.AppliedUpdatedAt = r.after.UpdatedAt
-						changes = append(changes, change)
-					}
+					change := model.ChangeFromTransaction(&r.before)
+					change.AppliedUpdatedAt = r.after.UpdatedAt
+					changes = append(changes, change)
 					continue
 				}
 				if g.Create {
