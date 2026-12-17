@@ -274,6 +274,12 @@ export function OrganizeTransactions({ onChange, accountName }: {
       if (action === 'scan-retry') {
         if (!since) return
         const refreshed = await applyRules('organize', true, { reanalyze: true, since })
+        if (!refreshed.estimate) {
+          setOffer(undefined)
+          setError('Automatic categorization is off or not set up. Turn it on in Settings, then try again.')
+          setErrorKind('scan')
+          return
+        }
         setOffer(refreshed)
         setError('')
         setErrorKind(undefined)
