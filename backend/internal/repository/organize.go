@@ -31,7 +31,7 @@ func organizableFlows(q *gorm.DB) *gorm.DB {
 func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	err := ordinaryFlows(db.WithContext(ctx).Model(&model.Transaction{})).
-		Select("transactions.id, transactions.source, transactions.account_id, transactions.asset_id, transactions.amount, transactions.merchant_name, transactions.description_clean, transactions.category_id, transactions.tags, transactions.auto_tags").
+		Select("transactions.id, transactions.source, transactions.transaction_date, transactions.account_id, transactions.asset_id, transactions.amount, transactions.merchant_name, transactions.description_clean, transactions.category_id, transactions.tags, transactions.auto_tags").
 		Joins("JOIN categories c ON c.id=transactions.category_id AND c.deleted_at IS NULL AND (c.user_id IS NULL OR c.user_id=?) AND c.slug <> ? AND c.slug <> 'transfer'", uid, model.ReconciliationCategorySlug).
 		Where("transactions.user_id = ? AND transactions.categorization_method = 'manual'", uid).
 		Order("transactions.id").Find(&rows).Error

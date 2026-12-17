@@ -32,10 +32,13 @@ type merchantChoice struct {
 // Organizer is a read-only snapshot for one user's import or explicit run.
 type Organizer struct {
 	choices map[merchantKey]merchantChoice
+	// manualEvidence keeps each valid manual choice's date and id so the
+	// explicit organizer can require prior evidence for this exact key.
+	manualEvidence map[merchantKey][]repeatHistoryEntry
 }
 
 func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64) (Organizer, error) {
-	o := Organizer{choices: map[merchantKey]merchantChoice{}}
+	o := Organizer{choices: map[merchantKey]merchantChoice{}, manualEvidence: map[merchantKey][]repeatHistoryEntry{}}
 	rows, err := repository.ManualChoices(ctx, db, uid)
 	if err != nil {
 		return Organizer{}, err
@@ -57,6 +60,11 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64) (Organizer, erro
 			continue
 		}
 		t.Tags = personalTags(t)
+		o.manualEvidence[key] = append(o.manualEvidence[key], repeatHistoryEntry{
+			id:       t.ID,
+			date:     t.TransactionDate.Format("2006-01-02"),
+			category: *t.CategoryID,
+		})
 		c := o.choices[key]
 		if c.count == 0 {
 			c.category = *t.CategoryID
