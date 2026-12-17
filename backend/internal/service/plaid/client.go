@@ -444,7 +444,6 @@ func (c *SDKClient) createLinkToken(ctx context.Context, req *plaid.LinkTokenCre
 		switch {
 		case len(req.OptionalProducts) > 0:
 			req.OptionalProducts = nil
-			notice = "Plaid could not request account holder names."
 		case len(req.AdditionalConsentedProducts) == 2:
 			req.SetAdditionalConsentedProducts([]plaid.Products{plaid.PRODUCTS_INVESTMENTS})
 			notice = "This connection won’t request credit and loan details or holder names."

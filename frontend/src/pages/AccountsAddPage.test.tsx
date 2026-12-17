@@ -48,6 +48,18 @@ describe('AccountsAddPage smoke', () => {
     ])
   })
 
+  it('opens Link on a successful token without a holder-name warning and keeps cancellation recovery', async () => {
+    server.use(http.post(API + '/plaid/link/token', () =>
+      HttpResponse.json({ data: { link_token: 'link-1', expiration: '2099-12-01T00:00:00Z' } })))
+    link.result = 'cancel'
+    renderPage(<AccountsAddPage />)
+    connect()
+    expect(await screen.findByLabelText('Account name')).toBeVisible()
+    expect(link.opened).toEqual(['link-1'])
+    expect(screen.queryByRole('status')).toBeNull()
+    expect(screen.queryByText(/holder names/i)).toBeNull()
+  })
+
   it('opens Link directly and only starts investment-only Link on request after cancellation', async () => {
     const requests: unknown[] = []
     const writes = vi.fn()
