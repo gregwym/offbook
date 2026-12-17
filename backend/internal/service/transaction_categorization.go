@@ -929,6 +929,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		b.discoverCategories(s.verdictThreshold)
 	}
 	b.decisions(s.verdictThreshold, daily)
+	if s.organizeObserver != nil {
+		s.organizeObserver(b.groups)
+	}
 	var apply []*pattern
 	for _, g := range b.groups {
 		if preview {

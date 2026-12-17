@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"fmt"
+	"strings"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -21,4 +23,81 @@ func (s *CategorizationRuleService) DismissAllForTest(ctx context.Context, uid i
 		}
 	}
 	return nil
+}
+
+// OrganizedGroupForTest exposes the final groups and their member IDs after
+// the organizer's real preview decisions, without widening product JSON.
+type OrganizedGroupForTest struct {
+	Key             string
+	Merchant        string
+	AccountID       int64
+	Source          string
+	Direction       string
+	Review          bool
+	Count           int
+	Unreviewed      int
+	FromID          int64
+	To              string
+	ChangesCategory bool
+	NoSuggestion    bool
+	Create          bool
+	Reason          string
+	RowIDs          []int64
+	UnreviewedIDs   []int64
+}
+
+// ObserveOrganizedGroupsForTest receives the final groups of each real
+// Organize/Preview call on this service until cleared with nil.
+func (s *CategorizationRuleService) ObserveOrganizedGroupsForTest(fn func([]OrganizedGroupForTest)) {
+	if fn == nil {
+		s.organizeObserver = nil
+		return
+	}
+	s.organizeObserver = func(groups []*pattern) {
+		out := make([]OrganizedGroupForTest, 0, len(groups))
+		for _, g := range groups {
+			item := OrganizedGroupForTest{
+				Key: g.Key, Merchant: g.Merchant, AccountID: g.AccountID, Source: g.Source, Direction: g.Direction,
+				Review: g.Review, Count: g.Count, Unreviewed: g.Unreviewed, FromID: g.FromID, To: g.To,
+				ChangesCategory: g.ChangesCategory, NoSuggestion: g.NoSuggestion, Create: g.Create, Reason: g.Reason,
+			}
+			for _, r := range g.rows {
+				item.RowIDs = append(item.RowIDs, r.before.ID)
+				if r.before.ReviewedAt == nil {
+					item.UnreviewedIDs = append(item.UnreviewedIDs, r.before.ID)
+				}
+			}
+			out = append(out, item)
+		}
+		fn(out)
+	}
+}
+
+func (s *CategorizationRuleService) saveVerdictForMerchantForTest(ctx context.Context, uid int64, merchant, pattern string, categoryID int64, confidence float64) error {
+	var res ApplyResult
+	b, err := s.patterns(ctx, uid, false, nil, &res)
+	if err != nil {
+		return err
+	}
+	for _, g := range b.groups {
+		if strings.EqualFold(g.Merchant, merchant) {
+			return repository.NewAICategorizationVerdictRepository(s.db).Upsert(ctx, &model.AICategorizationVerdict{
+				UserID: uid, MerchantKey: g.cacheKey, CategoryID: categoryID, Confidence: confidence, Provider: "fake", Pattern: &pattern,
+			})
+		}
+	}
+	return fmt.Errorf("no organizer group for merchant %q", merchant)
+}
+
+// SaveUnreadableAnalysisForTest stores valid JSON that cannot decode into a
+// saved verdict shape, as an older or corrupted analysis could leave behind.
+func (s *CategorizationRuleService) SaveUnreadableAnalysisForTest(ctx context.Context, uid int64, merchant string) error {
+	return s.saveVerdictForMerchantForTest(ctx, uid, merchant, "[]", 0, .9)
+}
+
+// SaveAnalysisBelowThresholdForTest stores a decodable saved analysis whose
+// confidence is below the configured organizer threshold.
+func (s *CategorizationRuleService) SaveAnalysisBelowThresholdForTest(ctx context.Context, uid int64, merchant, slug string, categoryID int64, confidence float64) error {
+	pattern := fmt.Sprintf(`{"ref":0,"category_slug":%q,"confidence":%g,"reason":"fixture"}`, slug, confidence)
+	return s.saveVerdictForMerchantForTest(ctx, uid, merchant, pattern, categoryID, confidence)
 }
