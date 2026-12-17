@@ -269,18 +269,6 @@ func versionOf(conns []model.AIConnection, uses []model.AIUseCaseConfig) string 
 	return hex.EncodeToString(sum[:16])
 }
 
-func (s *GlobalAISettingsService) version(ctx context.Context, r repository.GlobalAISettingsRepository) (string, error) {
-	conns, err := r.ListConnections(ctx)
-	if err != nil {
-		return "", err
-	}
-	uses, err := r.ListUseCases(ctx)
-	if err != nil {
-		return "", err
-	}
-	return versionOf(conns, uses), nil
-}
-
 type globalAISnapshot struct {
 	conns      []model.AIConnection
 	uses       []model.AIUseCaseConfig
@@ -1024,29 +1012,6 @@ func legacyConnectionName(protocol string) string {
 	default:
 		return "Existing OpenAI connection"
 	}
-}
-
-func (s *GlobalAISettingsService) legacyAdoptionPreview(ctx context.Context, userID int64, configVersion string) (*LegacyAdoptionPreview, error) {
-	row, err := s.legacy.Get(ctx, userID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	p, err := s.previewFromLegacy(row, userID)
-	if err != nil || p == nil {
-		return nil, err
-	}
-	ver, err := s.adoptionVersion(configVersion, p)
-	if err != nil {
-		return nil, err
-	}
-	out := &LegacyAdoptionPreview{
-		PreviewVersion: ver, ConnectionName: p.Name, Protocol: p.Protocol, Host: p.Host,
-		Model: p.Model, UseCases: p.UseCases, BillPayer: true, AutoCategorize: p.AutoCategorize,
-	}
-	return out, nil
 }
 
 func (s *GlobalAISettingsService) adoptionVersion(configVersion string, p *legacyPreviewData) (string, error) {
