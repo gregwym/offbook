@@ -10,11 +10,3 @@ export async function updateUserSettings(input: UpdateUserSettingsInput): Promis
   const res = await apiClient.patch<ApiItem<UserSettingsView>>('/me/settings', input)
   return res.data.data
 }
-
-// Models the saved provider reports for the saved token (#954). Throws when
-// the provider has no list or cannot be reached; the page then keeps the
-// free-text field.
-export async function listModels(): Promise<string[]> {
-  const res = await apiClient.get<ApiItem<{ models: string[] }>>('/me/settings/models')
-  return res.data.data.models
-}

@@ -272,28 +272,7 @@ describe('SettingsPage smoke', () => {
     }
   })
 
-  it.each(['claude', 'openai'])('requires confirmation of a specific %s model', async provider => {
-    const initial = { preferred_provider: provider, api_token_set: true, auto_categorize: false }
-    let patch: unknown
-    server.use(
-      http.get(`${API}/me/settings`, () => HttpResponse.json({ data: initial })),
-      http.patch(`${API}/me/settings`, async ({ request }) => {
-        patch = await request.json()
-        return HttpResponse.json({ data: { ...initial, auto_categorize: true, preferred_model: 'fixture-model' } })
-      }),
-    )
-    renderPage(<SettingsPage />)
-    await expectHealthySmoke()
-    const toggle = await screen.findByRole('checkbox', { name: /categorize with ai automatically/i })
-    expect(toggle).not.toBeChecked()
-    expect(toggle).toBeDisabled()
-    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'fixture-model' } })
-    expect(patch).toBeUndefined()
-    fireEvent.click(toggle)
-    await waitFor(() => expect(toggle).toBeChecked())
-    expect(patch).toEqual({ auto_categorize: true, preferred_model: 'fixture-model',
-      preferred_provider: provider, api_endpoint: '', confirm_categorization: true })
-  })
+
 })
 
 // #573: a user adds a category (optionally grouped), sees it listed and
@@ -444,59 +423,91 @@ describe('SettingsPage categories', () => {
   })
 })
 
-// #954: thinking depth sits next to the model and only offers depths the
-// saved model accepts.
-describe('SettingsPage thinking depth', () => {
+// #960: AI provider connections and use cases are global and administrator-managed.
+describe('SettingsPage global AI settings', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  const ai = { user_id: 1, preferred_provider: 'openai', api_endpoint: null, api_token_set: true, auto_price_refresh: false, auto_categorize: true }
-
-  it('saves the chosen depth for a model that supports it', async () => {
-    const patches: unknown[] = []
+  it('saves a chosen connection, model and explicit effort for everyone with the config version', async () => {
+    let saved: Record<string, unknown> | null = null
     server.use(
-      http.get(`${API}/me/settings`, () => HttpResponse.json({ data: { ...ai, preferred_model: 'gpt-6-luna', reasoning_effort: 'none', reasoning_efforts: ['none', 'low', 'medium', 'high'] } })),
-      http.patch(`${API}/me/settings`, async ({ request }) => {
-        patches.push(await request.json())
-        return HttpResponse.json({ data: { ...ai, preferred_model: 'gpt-6-luna', reasoning_effort: 'high', reasoning_efforts: ['none', 'low', 'medium', 'high'] } })
+      http.put(`${API}/ai/use-cases/categorization`, async ({ request }) => {
+        saved = await request.json() as Record<string, unknown>
+        return HttpResponse.json({ data: { ...(await import('../test/fixtures')).globalAISettings } })
       }),
     )
     renderPage(<SettingsPage />)
-    const depth = await screen.findByLabelText('Thinking depth')
-    expect(depth).toHaveDisplayValue('None')
-    expect(depth).toBeEnabled()
-    expect(screen.getByText(/Deeper thinking can pick categories more carefully/)).toBeVisible()
-    fireEvent.change(depth, { target: { value: 'high' } })
-    await waitFor(() => expect(depth).toHaveDisplayValue('High'))
-    expect(patches).toEqual([{ reasoning_effort: 'high' }])
+    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
+    expect(screen.getByText(/API key|Key configured/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Categorization.*Edit/ }))
+    fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: '1' } })
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-6-luna' } })
+    fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'high' } })
+    const save = screen.getByRole('button', { name: 'Save for everyone' })
+    expect(save).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /applies only from now to new transactions/i }))
+    fireEvent.click(save)
+    await waitFor(() => expect(saved).not.toBeNull())
+    expect(saved).toEqual({
+      connection_id: 1, model: 'gpt-6-luna', effort: 'high', revision: 0,
+      config_version: 'v1', confirm: true,
+    })
   })
 
-  it("offers the provider's own models and keeps free text when the list fails", async () => {
-    let fail = false
+  it('shows the full adoption preview and requires explicit confirmation', async () => {
+    const offPreview = {
+      can_manage: true, version: 'v1', connections: [],
+      use_cases: [
+        { key: 'categorization', enabled: false, model: '', effort: null, revision: 0 },
+        { key: 'statement_extraction', enabled: false, model: '', effort: null, revision: 0 },
+        { key: 'personal_qa', enabled: false, model: '', effort: null, revision: 0 },
+        { key: 'household_qa', enabled: false, model: '', effort: null, revision: 0 },
+      ],
+      adoption: {
+        preview_version: 'preview-123', connection_name: 'Existing OpenAI connection', protocol: 'openai', host: 'api.openai.com',
+        model: 'gpt-6-luna', bill_payer: true, auto_categorize: true,
+        use_cases: [
+          { key: 'categorization', enabled: true, model: 'gpt-6-luna', effort: 'high', revision: 0 },
+          { key: 'statement_extraction', enabled: true, model: 'gpt-6-luna', effort: null, revision: 0 },
+          { key: 'personal_qa', enabled: true, model: 'gpt-4o-mini', effort: null, revision: 0 },
+          { key: 'household_qa', enabled: true, model: 'gpt-4o-mini', effort: null, revision: 0 },
+        ],
+      },
+    }
+    let adopted: unknown = null
     server.use(
-      http.get(`${API}/me/settings`, () => HttpResponse.json({ data: { ...ai, auto_categorize: false, preferred_model: 'gpt-6-luna', reasoning_effort: 'none', reasoning_efforts: [] } })),
-      http.get(`${API}/me/settings/models`, () => fail
-        ? HttpResponse.json({ code: 'MODELS_UNAVAILABLE' }, { status: 502 })
-        : HttpResponse.json({ data: { models: ['gpt-5.6-sol', 'gpt-6-luna'] } })),
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: offPreview })),
+      http.post(`${API}/ai/connections`, async ({ request }) => {
+        adopted = await request.json()
+        const fx = await import('../test/fixtures')
+        return HttpResponse.json({ data: fx.globalAISettings })
+      }),
     )
-    const { unmount } = renderPage(<SettingsPage />)
-    expect(await screen.findByText('2 models available from the provider. Pick one or type an ID.')).toBeVisible()
-    expect([...document.querySelectorAll('#model-ids option')].map(o => (o as HTMLOptionElement).value)).toEqual(['gpt-5.6-sol', 'gpt-6-luna'])
-    unmount()
-    fail = true
     renderPage(<SettingsPage />)
-    expect(await screen.findByText("Couldn't load the provider's model list. Type a model ID.")).toBeVisible()
-    expect(document.querySelectorAll('#model-ids option')).toHaveLength(0)
-    expect(screen.getByLabelText('Model')).toBeEnabled()
+    expect(await screen.findByRole('heading', { name: 'Use my existing connection for everyone' })).toBeVisible()
+    expect(screen.getByText(/You remain billed for all requests/)).toBeVisible()
+    expect(screen.getByText(/Automatic categorization applies across the instance to new transactions only/)).toBeVisible()
+    expect(screen.getAllByText(/gpt-4o-mini/).length).toBeGreaterThanOrEqual(1)
+    const confirm = screen.getByRole('button', { name: 'Use my existing connection for everyone' })
+    expect(confirm).toBeDisabled()
+    expect(adopted).toBeNull()
+    fireEvent.click(screen.getByRole('checkbox', { name: /shares my connection/ }))
+    fireEvent.click(confirm)
+    await waitFor(() => expect(adopted).toEqual({ adopt_existing: true, confirm: true, preview_version: 'preview-123' }))
   })
 
-  it('explains why the depth is fixed for an unknown model', async () => {
-    server.use(http.get(`${API}/me/settings`, () => HttpResponse.json({ data: { ...ai, preferred_model: 'custom-model', reasoning_effort: 'none', reasoning_efforts: [] } })))
+  it('shows non-administrators only active use-case summaries and consent text', async () => {
+    server.use(http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: {
+      can_manage: false, version: 'v1', use_cases: [
+        { key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1 },
+      ],
+    } })))
     renderPage(<SettingsPage />)
-    const depth = await screen.findByLabelText('Thinking depth')
-    expect(depth).toBeDisabled()
-    expect(depth).toHaveDisplayValue('Model default')
-    expect(screen.getByText("This model uses its own default; thinking depth can't be set for it.")).toBeVisible()
+    expect(await screen.findByText(/Only after you click Send & preview/)).toBeVisible()
+    expect(screen.getByText(/OpenAI primary/)).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Add connection/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Edit$/ })).not.toBeInTheDocument()
+    expect(screen.queryByText(/Connections$/)).not.toBeInTheDocument()
   })
 })

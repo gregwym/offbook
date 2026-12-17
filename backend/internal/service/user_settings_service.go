@@ -93,12 +93,14 @@ func (s *UserSettingsService) Get(ctx context.Context, userID int64) (*UserSetti
 func (s *UserSettingsService) Peek(ctx context.Context, userID int64) (*UserSettingsView, error) {
 	row, err := s.repo.Get(ctx, userID)
 	if errors.Is(err, repository.ErrNotFound) {
-		row, err = &model.UserSettings{UserID: userID, PreferredProvider: "claude", ReasoningEffort: categorization.EffortNone}, nil
+		return &UserSettingsView{UserID: userID}, nil
 	}
 	if err != nil {
 		return nil, err
 	}
-	return view(row), nil
+	// Debug/overview must never expose old AI endpoint paths, parameters,
+	// model choices or token flags. AI settings are global now (#960).
+	return &UserSettingsView{UserID: userID, AutoPriceRefresh: row.AutoPriceRefresh}, nil
 }
 
 // Update applies the sparse patch and returns the redacted view.
@@ -219,6 +221,13 @@ type ResolvedProvider struct {
 	// Effort is the thinking depth to send, or "" when the model is not
 	// known to accept one (#954).
 	Effort string
+	// Global configuration provenance (#960). Empty for legacy per-user
+	// test doubles; populated for every runtime use-case resolution.
+	Key          string
+	ConnectionID int64
+	Host         string
+	Revision     int64
+	ActiveSince  *time.Time
 }
 
 func (s *UserSettingsService) Resolve(ctx context.Context, userID int64) (*ResolvedProvider, error) {

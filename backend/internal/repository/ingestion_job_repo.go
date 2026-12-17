@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 
@@ -29,6 +30,18 @@ type IngestionJobRepository interface {
 	// FindCompletedByHash returns the most recent completed import of a document
 	// with this content hash into the account, or ErrNotFound.
 	FindCompletedByHash(ctx context.Context, userID, accountID int64, hash string) (*model.IngestionJob, error)
+	// FindActiveByHash returns an in-progress or awaiting-preview extraction for
+	// the same user/account/file so duplicate requests resume it.
+	FindActiveByHash(ctx context.Context, userID, accountID int64, hash string) (*model.IngestionJob, error)
+	// ListActiveByAccount returns processing/extracted jobs separately from the
+	// undoable completed history.
+	ListActiveByAccount(ctx context.Context, userID, accountID int64) ([]model.IngestionJob, error)
+	// MarkProcessingInterrupted fails jobs left by an unclean process exit.
+	MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error)
+	// BeginDispatch atomically claims the one outbound send for the user's
+	// processing job. It changes at most one row and only when the job is not
+	// discarded and has never been dispatched.
+	BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error)
 }
 
 type ingestionJobRepo struct {
@@ -82,6 +95,60 @@ func (r *ingestionJobRepo) ListCompletedByAccount(ctx context.Context, userID, a
 		Limit(limit).
 		Find(&jobs).Error
 	return jobs, err
+}
+
+func (r *ingestionJobRepo) FindActiveByHash(ctx context.Context, userID, accountID int64, hash string) (*model.IngestionJob, error) {
+	var j model.IngestionJob
+	err := r.db.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND content_hash = ? AND discarded_at IS NULL AND status IN ('processing', 'extracted')", userID, accountID, hash).
+		Order("created_at DESC, id DESC").
+		First(&j).Error
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrNotFound
+		}
+		return nil, err
+	}
+	return &j, nil
+}
+
+func (r *ingestionJobRepo) ListActiveByAccount(ctx context.Context, userID, accountID int64) ([]model.IngestionJob, error) {
+	jobs := []model.IngestionJob{}
+	err := r.db.WithContext(ctx).
+		Omit("reconciliation").
+		Where("user_id = ? AND account_id = ? AND discarded_at IS NULL AND status IN ('processing', 'extracted')", userID, accountID).
+		Order("created_at DESC, id DESC").
+		Find(&jobs).Error
+	return jobs, err
+}
+
+func (r *ingestionJobRepo) MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error) {
+	res := r.db.WithContext(ctx).Model(&model.IngestionJob{}).
+		Where("status = ?", "processing").
+		Updates(map[string]any{
+			"status":        "failed",
+			"error_code":    "interrupted",
+			"error_message": "The server restarted before this extraction finished. Nothing was automatically resent.",
+			"updated_at":    now,
+		})
+	return res.RowsAffected, res.Error
+}
+
+func (r *ingestionJobRepo) BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error) {
+	updates := map[string]any{
+		"dispatch_state": "may_have_sent",
+		"updated_at":     now,
+	}
+	if provider != "" {
+		updates["provider"] = provider
+	}
+	res := r.db.WithContext(ctx).Model(&model.IngestionJob{}).
+		Where("id = ? AND user_id = ? AND status = ? AND discarded_at IS NULL AND dispatch_state = ?", id, userID, "processing", "not_sent").
+		Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
 }
 
 func (r *ingestionJobRepo) FindCompletedByHash(ctx context.Context, userID, accountID int64, hash string) (*model.IngestionJob, error) {

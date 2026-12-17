@@ -16,6 +16,9 @@ type UserRepository interface {
 	GetByEmail(ctx context.Context, email string) (*model.User, error)
 	UpdateLastScope(ctx context.Context, id int64, scope string) error
 	Count(ctx context.Context) (int64, error)
+	// ListIDs returns every user ID in deterministic order for an instance-wide
+	// job such as global auto-categorization. It returns no profile fields.
+	ListIDs(ctx context.Context) ([]int64, error)
 	// HardDelete removes the user row outright. Used only by the
 	// signup-with-invite cleanup path when invite acceptance fails
 	// post-create; never expose to handlers — deleting users is destructive
@@ -76,6 +79,12 @@ func (r *userRepo) Count(ctx context.Context) (int64, error) {
 		return 0, err
 	}
 	return n, nil
+}
+
+func (r *userRepo) ListIDs(ctx context.Context) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Model(&model.User{}).Order("id").Pluck("id", &ids).Error
+	return ids, err
 }
 
 func (r *userRepo) HardDelete(ctx context.Context, id int64) error {

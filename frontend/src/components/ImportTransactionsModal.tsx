@@ -1,5 +1,6 @@
 import { isBrokerage } from '../lib/accountActions'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { Link } from 'react-router-dom'
 import { AlertTriangle, Sparkles, UploadCloud, X } from 'lucide-react'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
@@ -7,14 +8,18 @@ import {
   ImportError,
   ImportUnmappableError,
   commitImportJob,
+  discardImportJob,
   extractStatement,
+  getImportJob,
   importTransactions,
-  listImportHistory,
+  listImportActivity,
   undoImport,
 } from '../api/transactions'
+import { getGlobalAISettings } from '../api/aiSettings'
 import { absDecimal, addDecimal } from '../lib/decimal'
 import { isLiabilityType, type Account } from '../types/account'
-import type { ColumnMapping, ImportHistoryEntry, ImportResult, ReconcileEffect } from '../types/transaction'
+import type { ColumnMapping, ImportHistoryEntry, ImportJob, ImportResult, PriorImport, ReconcileEffect } from '../types/transaction'
+import type { GlobalAISettings, GlobalAIUseCase } from '../types/aiSettings'
 import { ImportDecisions, OpeningEffects } from './ImportDecisions'
 import type { ImportReview } from '../types/transaction'
 import { ModalShell } from './ModalShell'
@@ -59,97 +64,215 @@ function fileMode(f: File): 'csv' | 'ai' {
   return 'csv'
 }
 
-// ImportTransactionsModal drives statement import. CSV (#330) parses
-// deterministically: preview → commit. PDF/photo (ADR-0019) routes through the
-// user's AI provider: an explicit-consent "Extract with AI" call stages rows,
-// which the user reviews (with per-row confidence + reconciliation) before
-// committing. The backend dedups on re-import either way.
+function isNativePdfTarget(file: File, target: GlobalAIUseCase): boolean {
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  if (!isPdf) return false
+  if (target.protocol === 'claude') return true
+  return target.protocol === 'openai' && target.host === 'api.openai.com'
+}
+
+function documentScopeSentence(file: File, target: GlobalAIUseCase): string {
+  const host = target.host || 'the configured host'
+  const isPdf = file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+  if (isPdf && isNativePdfTarget(file, target)) {
+    return `The entire original PDF will be sent to ${host}. It may contain names, addresses, account numbers, transactions and hidden metadata. Nothing is posted to your ledger yet.`
+  }
+  if (isPdf) {
+    return `All pages and readable text will be sent to ${host}. This may include names, addresses, account numbers and transactions. Nothing is posted to your ledger yet.`
+  }
+  return `The entire original photo will be sent to ${host}. It may contain names, addresses, account numbers and transactions. Nothing is posted to your ledger yet.`
+}
+
+// The original bytes stay only in this browser tab's memory (never in the
+// shared database or sent again). A reopened preview without them asks for the
+// local original and verifies its content fingerprint before showing it.
+const retainedOriginals = new Map<string, File>()
+
+async function hashFileHex(file: File): Promise<string | null> {
+  if (!globalThis.crypto?.subtle) return null
+  try {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
+  }
+}
+
+function jobFailureMessage(job: ImportJob): string {
+  const message = job.error_message || 'The extraction did not finish. Nothing was posted to your ledger.'
+  switch (job.error_code) {
+    case 'unauthorized':
+      return `${message} Ask an administrator to update the connection in Settings.`
+    case 'not_configured':
+      return 'Statement extraction is not configured. Ask an instance administrator to choose a connection in Settings.'
+    case 'timeout':
+    case 'unavailable':
+    case 'interrupted':
+      return `${message} No automatic retry was made.`
+    case 'page_missing':
+    case 'account_mismatch':
+    case 'currency_mismatch':
+    case 'unbalanced':
+    case 'incomplete':
+    case 'empty':
+    case 'encrypted':
+    case 'invalid_file':
+    case 'unsupported':
+    case 'rejected':
+    case 'file_too_large':
+      return message
+    default:
+      return message
+  }
+}
+
+// ImportTransactionsModal drives statement import. CSV remains deterministic.
+// PDF/photo extraction shows the real global destination and document scope,
+// starts one job after an explicit Send & preview click, and stages a preview
+// that can be resumed, reviewed, committed, discarded or undone.
 export function ImportTransactionsModal({ accounts, initialAccountID, onClose, onImported, onUndone }: Props) {
-  const [accountID, setAccountID] = useState<string>(
-    initialAccountID ? String(initialAccountID) : accounts[0] ? String(accounts[0].id) : '',
-  )
+  const [accountID, setAccountID] = useState<string>(initialAccountID ? String(initialAccountID) : '')
   const [file, setFile] = useState<File | null>(null)
   const [preview, setPreview] = useState<ImportResult | null>(null)
   const [review, setReview] = useState<ImportReview>({})
   const [jobID, setJobID] = useState<number | null>(null)
-  const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit'>(false)
+  const [job, setJob] = useState<ImportJob | null>(null)
+  const [startPhase, setStartPhase] = useState<null | 'uploading' | 'extracting' | 'checking' | 'failed'>(null)
+  const [busy, setBusy] = useState<false | 'preview' | 'extract' | 'commit' | 'discard'>(false)
   const [error, setError] = useState<string | null>(null)
-  // Acknowledgement gate: when AI extraction flags low-confidence rows, the
-  // user must confirm they've reviewed before commit is enabled (ADR-0019 §4).
+  const [notice, setNotice] = useState<string | null>(null)
   const [reviewedAck, setReviewedAck] = useState(false)
-  // AI duplicate-statement guard (#376): the backend refuses before any egress;
-  // the user can knowingly override.
   const [duplicateBlocked, setDuplicateBlocked] = useState(false)
-  // Per-account import history (#376), keyed by the account it was fetched for
-  // so a stale response never shows under another account (loading = no match).
-  // Bumped after an undo so the history refetches: undoing one import can
-  // unblock an older one (#522).
+  const [duplicateInfo, setDuplicateInfo] = useState<PriorImport | null>(null)
   const [historyVersion, setHistoryVersion] = useState(0)
   const [historyState, setHistoryState] = useState<{
     accountID: string
     entries: ImportHistoryEntry[]
+    active: ImportJob[]
     failed: boolean
   } | null>(null)
-  // CSV manual-mapping fallback.
+  const [aiSettings, setAiSettings] = useState<GlobalAISettings | null>(null)
+  const [aiSettingsLoading, setAiSettingsLoading] = useState(true)
+  const [aiSettingsError, setAiSettingsError] = useState<string | null>(null)
+  const [viewerFile, setViewerFile] = useState<{ file: File; hash: string } | null>(null)
+  const [originalURL, setOriginalURL] = useState<string | null>(null)
+  const [evidenceError, setEvidenceError] = useState<string | null>(null)
+  const historyRef = useRef<HTMLElement | null>(null)
   const [headers, setHeaders] = useState<string[] | null>(null)
   const [mapping, setMapping] = useState<Partial<ColumnMapping>>({})
   const [amountShape, setAmountShape] = useState<AmountShape>('single')
-  // Negate every CSV amount, for exports that list purchases as positive.
   const [flipSign, setFlipSign] = useState(false)
 
   const account = useMemo(
     () => accounts.find((a) => String(a.id) === accountID),
     [accounts, accountID],
   )
-  const mode = file ? fileMode(file) : 'csv'
+  const mode: 'csv' | 'ai' = preview
+    ? (preview.source === 'pdf' || preview.source === 'photo' ? 'ai' : 'csv')
+    : (file ? fileMode(file) : 'csv')
   const needsManualMapping = headers !== null
   const mappingComplete =
     !!mapping.date && !!mapping.description &&
     (amountShape === 'single' ? !!mapping.amount : !!mapping.debit || !!mapping.credit)
 
+  const loadAISettings = useCallback(() => {
+    return getGlobalAISettings()
+      .then((v) => {
+        setAiSettings(v)
+        setAiSettingsError(null)
+      })
+      .catch(() => {
+        setAiSettingsError('Could not load the AI destination. Nothing can be sent until it is available.')
+      })
+      .finally(() => setAiSettingsLoading(false))
+  }, [])
+
+  useEffect(() => { void loadAISettings() }, [loadAISettings])
+
+  const extractionTarget = aiSettings?.use_cases.find((u) => u.key === 'statement_extraction' && u.enabled)
+
   useEffect(() => {
     if (!accountID) return
     let cancelled = false
-    listImportHistory(Number(accountID))
-      .then((entries) => { if (!cancelled) setHistoryState({ accountID, entries, failed: false }) })
-      .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], failed: true }) })
+    listImportActivity(Number(accountID))
+      .then(({ entries, active }) => { if (!cancelled) setHistoryState({ accountID, entries, active, failed: false }) })
+      .catch(() => { if (!cancelled) setHistoryState({ accountID, entries: [], active: [], failed: true }) })
     return () => { cancelled = true }
   }, [accountID, historyVersion])
+
   const handleUndone = (entry: ImportHistoryEntry) => {
     setHistoryState((h) => h && {
       ...h,
       entries: h.entries.map((e) => (e.job_id === entry.job_id ? entry : e)),
     })
-    // The statement is importable again, so drop any stale duplicate warning.
     setPreview((p) => (p ? { ...p, duplicate_of: undefined } : p))
     setHistoryVersion((v) => v + 1)
     onUndone?.()
   }
-  // A refused undo means the history is stale (a newer import landed since it
-  // loaded); refetch so the entry names the import to undo first (#637).
   const handleUndoRefused = () => setHistoryVersion((v) => v + 1)
   const historyReady = historyState?.accountID === accountID ? historyState : null
 
   const resetDerived = () => {
     setDuplicateBlocked(false)
+    setDuplicateInfo(null)
     setPreview(null)
     setReview({})
     setJobID(null)
+    setJob(null)
+    setStartPhase(null)
     setHeaders(null)
     setMapping({})
     setAmountShape('single')
     setFlipSign(false)
     setReviewedAck(false)
     setError(null)
+    setNotice(null)
+    setViewerFile(null)
   }
 
   const onFileChange = (f: File | null) => {
     setFile(f)
     resetDerived()
+    setEvidenceError(null)
+    setViewerFile(null)
+    if (f) {
+      void hashFileHex(f).then((hash) => {
+        if (hash) {
+          retainedOriginals.set(hash, f)
+          setViewerFile({ file: f, hash })
+        }
+      })
+    }
   }
 
-  // requestMapping is what a fresh CSV preview sends: the user's manual
-  // column picks (only those for the chosen amount shape) or just the sign.
+  // Resolve local original bytes by the job fingerprint; create an object URL
+  // for the browser's own viewer and revoke it when the preview changes.
+  useEffect(() => {
+    const hash = preview && mode === 'ai' ? job?.content_hash : undefined
+    const file = hash ? (viewerFile?.hash === hash ? viewerFile.file : retainedOriginals.get(hash)) : undefined
+    let url: string | null = null
+    if (hash && file && typeof URL.createObjectURL === 'function') {
+      try { url = URL.createObjectURL(file) } catch { url = null }
+    }
+    void Promise.resolve().then(() => setOriginalURL(url))
+    return () => {
+      if (url && typeof URL.revokeObjectURL === 'function') URL.revokeObjectURL(url)
+    }
+  }, [preview, mode, job?.content_hash, viewerFile])
+
+  const chooseLocalOriginal = async (f: File | null) => {
+    const expected = job?.content_hash
+    setEvidenceError(null)
+    if (!f || !expected) return
+    const hash = await hashFileHex(f)
+    if (!hash || hash !== expected) {
+      setEvidenceError('That file does not match this preview’s content fingerprint. Nothing was opened and nothing was sent to the model.')
+      return
+    }
+    retainedOriginals.set(hash, f)
+    setViewerFile({ file: f, hash })
+  }
+
   const requestMapping = (): Partial<ColumnMapping> | undefined => {
     if (!needsManualMapping) return flipSign ? { flip_sign: true } : undefined
     const base = { date: mapping.date, description: mapping.description, flip_sign: flipSign }
@@ -158,9 +281,6 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       : { ...base, debit: mapping.debit, credit: mapping.credit }
   }
 
-  // CSV: deterministic preview / commit. Commit re-sends the mapping the
-  // server resolved for the preview, so it parses exactly what was shown.
-  // override re-previews with a changed mapping (the flip-signs toggle).
   const runCSV = async (commit: boolean, override?: Partial<ColumnMapping>): Promise<boolean> => {
     if (!guard()) return false
     if (!commit && !override && needsManualMapping && !mappingComplete) {
@@ -198,30 +318,135 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     }
   }
 
-  // AI: extract+stage (the egress) → review → commit by job id.
+  // Start one extraction job only after the explicit Send & preview click.
+  // The consent request binds the exact config version shown in the target card.
   const runExtract = async (allowDuplicate = false) => {
     if (!guard()) return
+    const chosenFile = file
+    if (!chosenFile) return
+    if (!aiSettings || !extractionTarget) {
+      setError('Statement extraction is not configured. CSV import is still available.')
+      return
+    }
     setError(null)
+    setNotice(null)
     setDuplicateBlocked(false)
+    setDuplicateInfo(null)
+    setPreview(null)
+    setJobID(null)
+    setJob(null)
+    setReview({})
+    setReviewedAck(false)
+    setStartPhase('uploading')
     setBusy('extract')
     try {
-      const result = await extractStatement(Number(accountID), file!, { allowDuplicate })
-      setPreview(result)
-      setJobID(result.job_id ?? null)
+      const started = await extractStatement(Number(accountID), chosenFile, {
+        configVersion: aiSettings.version,
+        consent: true,
+        allowDuplicate,
+      })
+      setJobID(started.id)
+      setJob(started)
+      if (started.status === 'extracted' && started.preview) {
+        setPreview(started.preview)
+        setStartPhase(null)
+        setHistoryVersion((v) => v + 1)
+      } else if (started.status === 'failed') {
+        setStartPhase('failed')
+        setError(jobFailureMessage(started))
+        setHistoryVersion((v) => v + 1)
+      } else {
+        setStartPhase(started.phase === 'checking' ? 'checking' : 'extracting')
+      }
     } catch (err) {
-      handleImportErr(err)
+      if (err instanceof ImportError && err.code === 'DUPLICATE_STATEMENT') {
+        const info = (err.data as { prior?: PriorImport } | undefined)?.prior ?? null
+        setDuplicateInfo(info)
+        setDuplicateBlocked(true)
+        setStartPhase(null)
+        setError(null)
+      } else if (err instanceof ImportError && err.code === 'AI_TARGET_CHANGED') {
+        await loadAISettings()
+        setStartPhase(null)
+        setError('AI settings changed before sending. Nothing was sent; review the updated destination and click Send & preview again.')
+      } else if (err instanceof ImportError && err.code === 'AI_IMPORT_UNAVAILABLE') {
+        await loadAISettings()
+        setStartPhase(null)
+        setError('Statement extraction is not configured. Ask an instance administrator, or choose a CSV file.')
+      } else {
+        setStartPhase(null)
+        handleImportErr(err)
+      }
     } finally {
       setBusy(false)
     }
   }
 
+  // Poll only while this dialog is open and the job is processing. No progress
+  // percentage is invented and polling never triggers another provider call.
+  const pollingID = job?.status === 'processing' ? job.id : null
+  useEffect(() => {
+    if (pollingID == null) return
+    let live = true
+    let timer: number | undefined
+    const tick = async () => {
+      try {
+        const next = await getImportJob(pollingID)
+        if (!live) return
+        setJob(next)
+        if (next.status === 'extracted' && next.preview) {
+          setPreview(next.preview)
+          setJobID(next.id)
+          setStartPhase(null)
+          setBusy(false)
+          setHistoryVersion((v) => v + 1)
+          return
+        }
+        if (next.status === 'failed') {
+          if (next.error_code === 'target_changed') void loadAISettings()
+          setStartPhase('failed')
+          setBusy(false)
+          setError(jobFailureMessage(next))
+          setHistoryVersion((v) => v + 1)
+          return
+        }
+        setStartPhase(next.phase === 'checking' ? 'checking' : 'extracting')
+        timer = window.setTimeout(() => void tick(), 1000)
+      } catch {
+        if (!live) return
+        // A transient read error does not resend the file; keep reading the
+        // same job. Closing the modal stops these reads.
+        timer = window.setTimeout(() => void tick(), 2000)
+      }
+    }
+    timer = window.setTimeout(() => void tick(), 350)
+    return () => {
+      live = false
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+  }, [pollingID, loadAISettings])
+
+  const resumeJob = (active: ImportJob) => {
+    setError(null)
+    setNotice(null)
+    setDuplicateBlocked(false)
+    setDuplicateInfo(null)
+    setJob(active)
+    setJobID(active.id)
+    if (active.account_id) setAccountID(String(active.account_id))
+    setPreview(active.preview ?? null)
+    setReview({})
+    setReviewedAck(false)
+    setStartPhase(active.status === 'processing' ? (active.phase === 'checking' ? 'checking' : 'extracting') : null)
+  }
+
   const revise = async (next: ImportReview) => {
-    if (busy || !preview || !file) return
+    if (busy || !preview || (jobID == null && !file) || job?.status === 'processing') return
     setBusy('preview')
     setError(null)
     try {
       const result = jobID == null
-        ? await importTransactions(Number(accountID), file, { mapping: preview.mapping, review: next })
+        ? await importTransactions(Number(accountID), file!, { mapping: preview.mapping, review: next })
         : await commitImportJob(jobID, { ...next, preview: true })
       setPreview(result)
       setReview(next)
@@ -238,19 +463,56 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     setError(null)
     setBusy('commit')
     try {
-      const result = await commitImportJob(jobID, preview?.version ? { ...review, version: preview.version } : undefined)
+      const result = await commitImportJob(jobID, {
+        ...review,
+        ...(preview?.version ? { version: preview.version } : {}),
+        reviewed: reviewedAck,
+      })
       onImported(result)
       onClose()
     } catch (err) {
       if (err instanceof ImportError && err.code === 'IMPORT_JOB_NOT_PENDING') {
-        // Another tab or a retried request already committed this preview
-        // (#649): drop the stale preview and show the import in the history.
         setPreview(null)
         setJobID(null)
+        setJob(null)
         setHistoryVersion((v) => v + 1)
         setError('This statement was already imported, from another tab or an earlier attempt. It’s listed in the import history below.')
         return
       }
+      if (err instanceof ImportError && (err.code === 'REVIEW_CHANGED' || err.code === 'DIFFERENCE_CHANGED') && jobID != null) {
+        try {
+          const refreshed = await getImportJob(jobID)
+          if (refreshed.preview) setPreview(refreshed.preview)
+          setReview({})
+          setReviewedAck(false)
+          setError('The ledger changed after this preview was read. We recalculated it without calling the model; review the differences and confirm again.')
+          return
+        } catch {
+          // Fall through to the normal visible error; the preview stays open
+          // and nothing was committed.
+        }
+      }
+      handleImportErr(err)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const discardPreview = async () => {
+    if (jobID == null) return
+    setBusy('discard')
+    setError(null)
+    try {
+      await discardImportJob(jobID)
+      setPreview(null)
+      setJob(null)
+      setJobID(null)
+      setReview({})
+      setReviewedAck(false)
+      setStartPhase(null)
+      setNotice('Preview discarded. Nothing was posted to your ledger.')
+      setHistoryVersion((v) => v + 1)
+    } catch (err) {
       handleImportErr(err)
     } finally {
       setBusy(false)
@@ -271,68 +533,159 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
   const handleImportErr = (err: unknown) => {
     if (err instanceof ImportError && err.code === 'DUPLICATE_STATEMENT') {
+      const info = (err.data as { prior?: PriorImport } | undefined)?.prior ?? null
+      setDuplicateInfo(info)
       setDuplicateBlocked(true)
       setError(null)
       return
     }
-    if (err instanceof ImportError && (err.code === 'AI_IMPORT_UNAVAILABLE')) {
-      setError('No AI provider is configured. Add a provider key in Settings to import PDFs or photos.')
+    if (err instanceof ImportError && err.code === 'AI_IMPORT_UNAVAILABLE') {
+      setError('Statement extraction is not configured. Ask an instance administrator, or choose a CSV file.')
+      return
+    }
+    if (err instanceof ImportError && err.code === 'FILE_TOO_LARGE') {
+      setError('This upload is over the 16 MiB whole-request limit. Nothing was sent to the AI service. Choose a smaller file or a CSV export.')
       return
     }
     if (err instanceof ImportError && err.code === 'IMPORT_EMPTY_EXTRACTION') {
       setError('No transactions could be read from this file. Try a clearer scan or a CSV export.')
       return
     }
+    if (err instanceof ImportError && ['UNSUPPORTED_MEDIA_TYPE', 'IMPORT_UNSUPPORTED_TYPE'].includes(err.code)) {
+      setError('The selected model does not support this file. Ask an administrator to choose a compatible connection or model; no other service was tried.')
+      return
+    }
     setError(errMsg(err))
   }
 
+  const activeJobProcessing = job?.status === 'processing'
+  const working = busy !== false || activeJobProcessing
+  const closingUpload = busy === 'extract' && startPhase === 'uploading' && jobID == null
+  const requestClose = () => { if (!closingUpload) onClose() }
+  const statementIssues = (preview?.statement?.issues ?? []).filter((i) => i.severity === 'blocking')
+  const blockingIssues = [
+    ...statementIssues.map((i) => i.message),
+    ...(preview && mode === 'ai' && preview.reconciled === false ? ['The row total does not match a statement total; resolve the statement before importing.'] : []),
+    ...(preview && mode === 'ai' && preview.error_count > 0 ? [`${preview.error_count} row${preview.error_count === 1 ? '' : 's'} could not be read. Fix the source before importing.`] : []),
+  ]
   const hasObservations = preview?.closing_balance != null || preview?.positions?.some((p) => p.effect != null) === true
   const canSave = !!preview && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
   const label = preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
     : !preview?.new_count && !hasObservations && preview?.evidence_count ? 'Save evidence' : undefined
-  const reviewBlocksCommit = (preview?.review_count ?? 0) > 0 && !reviewedAck
+  const warningIssues = (preview?.statement?.issues ?? []).filter((i) => i.severity === 'warning')
+  const needsAck = (preview?.review_count ?? 0) > 0 || (mode === 'ai' && warningIssues.length > 0)
+  const reviewBlocksCommit = needsAck && !reviewedAck
+  const showJobStatus = startPhase !== null && !preview
+  const phaseLabel = startPhase === 'uploading' ? 'Uploading' : startPhase === 'checking' ? 'Checking' : startPhase === 'failed' ? 'Failed' : 'Extracting'
+
 
   return (
     <ModalShell size="2xl" aria-labelledby="import-transactions-title">
       <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-3">
         <span id="import-transactions-title" className="text-lg font-semibold text-gray-900">Import transactions</span>
-        <button type="button" onClick={onClose} aria-label="Close" className="text-gray-400 hover:text-gray-600">
+        <button type="button" onClick={requestClose} disabled={closingUpload} aria-label="Close" className="text-gray-400 hover:text-gray-600 disabled:opacity-40">
           <X size={18} />
         </button>
       </div>
 
       <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+            {error}
+            {error.toLowerCase().includes('administrator') && (
+              <> <Link to="/settings" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
+            )}
+          </div>
+        )}
+        {notice && (
+          <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{notice}</div>
         )}
 
         <Field label="Account">
-          <select className={inputClass} value={accountID} onChange={(e) => { setAccountID(e.target.value); resetDerived() }}>
-            <option value="">(choose)</option>
+          <select
+            className={inputClass}
+            value={accountID}
+            disabled={working || closingUpload}
+            onChange={(e) => {
+              setAccountID(e.target.value)
+              setFile(null)
+              resetDerived()
+            }}
+          >
+            <option value="">(choose an account first)</option>
             {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
           </select>
+          {!accountID && <p className="mt-1 text-xs text-gray-500">Choose the destination account before selecting a file.</p>}
         </Field>
 
-        <Field label="File">
+        <Field
+          label="File"
+          after={
+            <p id="import-file-hint" className="mt-1 text-xs text-gray-500">
+              CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.
+            </p>
+          }
+        >
           <input
             type="file"
+            aria-describedby="import-file-hint"
+            disabled={!accountID || working}
             accept=".csv,text/csv,application/pdf,image/png,image/jpeg,image/gif,image/webp"
-            className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-indigo-700 hover:file:bg-indigo-100"
+            className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-indigo-700 hover:file:bg-indigo-100 disabled:opacity-50"
             onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
           />
-          <p className="mt-1 text-xs text-gray-500">
-            If purchases come in positive, you can flip the signs before importing.
-          </p>
         </Field>
 
-        {/* AI consent notice — shown before the egress, until a preview exists. */}
         {mode === 'ai' && !preview && file && !duplicateBlocked && (
-          <div className="rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
-            <p className="font-medium">This file will be sent to your AI provider</p>
-            <p className="mt-0.5 text-indigo-800">
-              Clicking <span className="font-medium">Extract with AI</span> uploads “{file.name}” to the provider you
-              configured in Settings so it can read the transactions.
-            </p>
+          aiSettingsLoading ? (
+            <p className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-600">Checking the statement extraction destination…</p>
+          ) : aiSettingsError ? (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{aiSettingsError}</div>
+          ) : extractionTarget && aiSettings ? (
+            <section aria-label="Destination and document scope" className="space-y-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm text-indigo-950">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div>
+                  <p className="font-medium">Send to this destination</p>
+                  <p className="text-indigo-900">{account?.name ?? 'Selected account'} · “{file.name}” · {Math.max(1, Math.round(file.size / 1024))} KB</p>
+                </div>
+                <span className="rounded border border-indigo-300 bg-white/70 px-2 py-0.5 text-xs">
+                  PDF or photo · {isNativePdfTarget(file, extractionTarget) ? 'original PDF' : file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name) ? 'original photo' : 'page images + readable text'}
+                </span>
+              </div>
+              <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
+                <div><dt className="inline text-indigo-700">Connection: </dt><dd className="inline">{extractionTarget.connection_name || 'Configured connection'}</dd></div>
+                <div><dt className="inline text-indigo-700">Real host: </dt><dd className="inline font-mono">{extractionTarget.host}</dd></div>
+                <div><dt className="inline text-indigo-700">Model: </dt><dd className="inline">{extractionTarget.model || 'Model default'}</dd></div>
+                <div><dt className="inline text-indigo-700">Reasoning effort: </dt><dd className="inline">{extractionTarget.effort === 'none' ? 'None' : extractionTarget.effort ?? 'Model default'}</dd></div>
+              </dl>
+              <p className="text-indigo-900">{documentScopeSentence(file, extractionTarget)}</p>
+              <p className="text-xs text-indigo-800">Selecting a file or opening Settings sends nothing. Sending starts one extraction; switching providers or resending is never automatic.</p>
+            </section>
+          ) : (
+            <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+              <p className="font-medium">AI statement extraction is not configured</p>
+              <p className="mt-0.5">
+                {aiSettings?.can_manage
+                  ? 'Add a connection and choose it for Statement extraction in Settings. CSV import still works.'
+                  : 'Ask an instance administrator to configure Statement extraction. CSV import still works and you never need to provide a key.'}
+              </p>
+              {aiSettings?.can_manage && <Link to="/settings" onClick={requestClose} className="mt-1 inline-block font-medium underline">Open AI settings</Link>}
+            </div>
+          )
+        )}
+
+        {showJobStatus && (
+          <div role="status" aria-live="polite" className={`rounded-md border px-3 py-3 text-sm ${startPhase === 'failed' ? 'border-red-200 bg-red-50 text-red-800' : 'border-indigo-200 bg-indigo-50 text-indigo-950'}`}>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium">{phaseLabel}…</p>
+              {jobID != null && <span className="text-xs">Job #{jobID}</span>}
+            </div>
+            {startPhase !== 'failed' && (
+              <>
+                <p className="mt-1">Reading “{job?.file_name || file?.name || 'statement'}”. Uploading, Extracting and Checking are the actual phases; there is no estimated percentage.</p>
+                {jobID != null && <p className="mt-1 text-xs text-indigo-800">You can close this dialog. The extraction keeps running and appears in this account’s import history as Resume preview. Closing does not cancel sent content or post anything to the ledger.</p>}
+              </>
+            )}
           </div>
         )}
 
@@ -374,18 +727,32 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
 
         {duplicateBlocked && (
           <div role="alert" className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
-            <p className="font-medium">You already imported this exact statement</p>
+            <p className="font-medium">You already imported this exact statement. Nothing was sent.</p>
             <p className="mt-0.5">
-              Nothing was sent to your AI provider. Extracting anyway uploads the file to your AI provider and would only find the same transactions as duplicates.
+              {duplicateInfo?.file_name ? `Previous file: “${duplicateInfo.file_name}”` : 'A matching import is in this account’s history.'}
+              {duplicateInfo?.imported_at ? ` · imported ${new Date(duplicateInfo.imported_at).toLocaleDateString()}` : ''}
             </p>
             <button
               type="button"
-              onClick={() => runExtract(true)}
-              disabled={busy !== false}
-              className="mt-2 rounded-md border border-amber-400 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              onClick={() => historyRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="mt-2 rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white hover:bg-indigo-700"
             >
-              Extract anyway
+              View previous import
             </button>
+            <details className="mt-2 text-xs">
+              <summary className="cursor-pointer font-medium">Extract again</summary>
+              <p className="mt-1">
+                Extracting again is a new paid request to the AI service. It only overrides the whole-file duplicate check; per-transaction duplicates are still skipped. Nothing has been sent yet.
+              </p>
+              <button
+                type="button"
+                onClick={() => void runExtract(true)}
+                disabled={working}
+                className="mt-1.5 rounded-md border border-amber-400 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+              >
+                Extract again
+              </button>
+            </details>
           </div>
         )}
 
@@ -415,8 +782,62 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           />
         )}
 
-        {preview && <ImportDecisions result={preview} review={review} account={account} busy={!!busy} revise={revise} />}
-        {preview && <PreviewSummary result={preview} currency={account?.currency} />}
+        {preview && mode === 'ai' && <StatementPreviewHeader result={preview} account={account} />}
+
+        {preview && mode === 'ai' && job?.content_hash && (
+          <section aria-label="Original document" className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-gray-800">Original document for checking:</span>
+              {originalURL ? (
+                <a
+                  href={originalURL + (preview.source === 'pdf' ? '#page=1' : '')}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="rounded border border-indigo-300 bg-indigo-50 px-2 py-0.5 font-medium text-indigo-700"
+                >
+                  Open original {preview.source === 'pdf' ? 'page 1' : 'photo'}
+                </a>
+              ) : (
+                <label className="cursor-pointer rounded border border-gray-300 bg-gray-50 px-2 py-0.5 font-medium text-gray-700">
+                  Choose local original to view (not sent)
+                  <input
+                    type="file"
+                    className="sr-only"
+                    accept="application/pdf,image/png,image/jpeg,image/gif,image/webp"
+                    onChange={(e) => void chooseLocalOriginal(e.target.files?.[0] ?? null)}
+                  />
+                </label>
+              )}
+              <span className="text-gray-500">Checked against content fingerprint {job.content_hash.slice(0, 12)}…</span>
+            </div>
+            {evidenceError && <p role="alert" className="mt-1 text-red-700">{evidenceError}</p>}
+            {!originalURL && <p className="mt-1 text-gray-500">The browser only needs the original here for local viewing. Choosing it never uploads or calls the model again.</p>}
+          </section>
+        )}
+
+        {preview && mode === 'ai' && (blockingIssues.length > 0 || (preview.statement?.issues?.length ?? 0) > 0) && (
+          <section aria-label="Statement checks" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+            {blockingIssues.length > 0 && (
+              <p className="font-medium">Import is blocked. Only these diagnostics are available; fix the file and start a new preview, or discard this preview.</p>
+            )}
+            <ul className="mt-1 list-disc space-y-0.5 pl-5 text-xs">
+              {(preview.statement?.issues ?? []).map((issue, index) => (
+                <li key={`${issue.code}-${issue.page ?? 0}-${index}`} className={issue.severity === 'blocking' ? 'text-red-800' : 'text-amber-900'}>
+                  {issue.page ? `Page ${issue.page}: ` : ''}{issue.message}
+                </li>
+              ))}
+              {preview.reconciled === false && !(preview.statement?.issues ?? []).some((i) => i.code === 'unbalanced') && (
+                <li className="text-red-800">The row total does not match the statement total.</li>
+              )}
+              {preview.error_count > 0 && (
+                <li className="text-red-800">{preview.error_count} row{preview.error_count === 1 ? '' : 's'} could not be read and cannot be skipped into a partial import.</li>
+              )}
+            </ul>
+          </section>
+        )}
+
+        {preview && <ImportDecisions result={preview} review={review} account={account} busy={working} revise={revise} />}
+        {preview && <PreviewSummary result={preview} currency={account?.currency} originalURL={mode === 'ai' ? originalURL : null} />}
         {preview && mode === 'ai' && !preview.closing_balance &&
           ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
             <p className="text-sm text-gray-700">
@@ -424,9 +845,23 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             </p>
           )}
 
-        {accountID && <ImportHistoryList accountID={Number(accountID)} entries={historyReady?.entries ?? null} failed={historyReady?.failed ?? false} currency={account?.currency} onUndone={handleUndone} onRefused={handleUndoRefused} />}
+        {accountID && (
+          <div ref={(el) => { historyRef.current = el }}>
+            <ImportHistoryList
+              accountID={Number(accountID)}
+              entries={historyReady?.entries ?? null}
+              active={historyReady?.active ?? null}
+              failed={historyReady?.failed ?? false}
+              currency={account?.currency}
+              onUndone={handleUndone}
+              onRefused={handleUndoRefused}
+              onResume={resumeJob}
+              busy={working}
+            />
+          </div>
+        )}
 
-        {preview && (preview.review_count ?? 0) > 0 && (
+        {preview && blockingIssues.length === 0 && needsAck && (
           <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <input
               type="checkbox"
@@ -435,20 +870,22 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               onChange={(e) => setReviewedAck(e.target.checked)}
             />
             <span>
-              {preview.review_count} row{preview.review_count === 1 ? ' was' : 's were'} read with low confidence. I’ve
-              reviewed the flagged rows above and want to import them.
+              {(preview.review_count ?? 0) > 0
+                ? `${preview.review_count} row${preview.review_count === 1 ? ' was' : 's were'} read with low confidence.`
+                : 'Some statement checks could not be independently verified.'}{' '}
+              I’ve reviewed the flagged rows and warnings above and want to import them.
             </span>
           </label>
         )}
       </div>
 
-      <div className="flex shrink-0 items-center justify-between gap-2 border-t border-gray-200 px-5 py-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-5 py-3">
         <span className="text-xs text-gray-500">
-          {preview ? `${preview.total_rows} row${preview.total_rows === 1 ? '' : 's'} read` : ''}
+          {showJobStatus && startPhase !== 'failed' ? `${phaseLabel}…` : preview ? `${preview.total_rows} row${preview.total_rows === 1 ? '' : 's'} read` : ''}
         </span>
-        <div className="flex gap-2">
-          <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">
-            Cancel
+        <div className="flex flex-wrap gap-2">
+          <button type="button" onClick={requestClose} disabled={closingUpload} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-40">
+            {preview || (jobID != null && activeJobProcessing) ? 'Close' : 'Cancel'}
           </button>
 
           {mode === 'csv' ? (
@@ -474,23 +911,35 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           ) : !preview ? (
             <button
               type="button"
-              onClick={() => runExtract()}
-              disabled={busy !== false || !file}
+              onClick={() => void runExtract()}
+              disabled={working || !file || !accountID || !extractionTarget || aiSettingsLoading}
               className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
             >
               <Sparkles size={15} />
-              {busy === 'extract' ? 'Extracting…' : 'Extract with AI'}
+              {startPhase === 'uploading' ? 'Uploading…' : startPhase === 'extracting' ? 'Extracting…' : startPhase === 'checking' ? 'Checking…' : 'Send & preview'}
             </button>
           ) : (
-            <button
-              type="button"
-              onClick={runCommitJob}
-              disabled={busy !== false || jobID == null || !canSave || reviewBlocksCommit}
-              className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-            >
-              <UploadCloud size={15} />
-              {busy === 'commit' ? 'Importing…' : label ?? (hasObservations ? 'Save statement' : `Import ${preview.new_count} new`)}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => void discardPreview()}
+                disabled={working || jobID == null}
+                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
+              >
+                {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
+              </button>
+              {blockingIssues.length === 0 && (
+                <button
+                  type="button"
+                  onClick={runCommitJob}
+                  disabled={working || jobID == null || !canSave || reviewBlocksCommit}
+                  className="inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  <UploadCloud size={15} />
+                  {busy === 'commit' ? 'Importing…' : label ?? (hasObservations ? 'Save statement' : `Import ${preview.new_count} new`)}
+                </button>
+              )}
+            </>
           )}
         </div>
       </div>
@@ -568,7 +1017,49 @@ function SignCheck({
   )
 }
 
-function PreviewSummary({ result, currency }: { result: ImportResult; currency?: string }) {
+function StatementPreviewHeader({ result, account }: { result: ImportResult; account?: Account }) {
+  const s = result.statement
+  if (!s) return null
+  const cc = s.credit_card
+  return (
+    <section aria-label="Statement summary" className="rounded-md border border-gray-200 bg-gray-50 p-3 text-sm">
+      <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">Statement preview</h3>
+      <dl className="mt-2 grid grid-cols-2 gap-x-4 gap-y-1.5 sm:grid-cols-4">
+        <div><dt className="text-xs text-gray-500">Destination account</dt><dd className="font-medium text-gray-900">{account?.name ?? 'Selected account'}</dd></div>
+        <div><dt className="text-xs text-gray-500">Institution</dt><dd className="font-medium text-gray-900">{s.institution || 'Not stated'}</dd></div>
+        <div><dt className="text-xs text-gray-500">Account suffix</dt><dd className="font-medium text-gray-900">{s.account_last4 || 'Not stated'}</dd></div>
+        <div><dt className="text-xs text-gray-500">Currency</dt><dd className="font-medium text-gray-900">{s.currency || account?.currency || 'Not stated'}</dd></div>
+        <div><dt className="text-xs text-gray-500">Statement period</dt><dd className="text-gray-800">{s.period_start || '?'} → {s.period_end || '?'}</dd></div>
+        <div><dt className="text-xs text-gray-500">Pages processed</dt><dd className="text-gray-800">{s.processed_pages} / {s.page_count}</dd></div>
+        <div><dt className="text-xs text-gray-500">Sent to</dt><dd className="break-all text-gray-800">{s.target_host || 'Configured host'}</dd></div>
+        <div><dt className="text-xs text-gray-500">Model · effort</dt><dd className="break-all text-gray-800">{s.model || 'Model default'} · {s.effort ? (s.effort === 'none' ? 'None' : s.effort) : 'Model default'}</dd></div>
+      </dl>
+      {(s.summary?.opening || s.summary?.closing || s.summary?.debits || s.summary?.credits) && (
+        <p className="mt-2 text-xs text-gray-700">
+          Statement figures:
+          {s.summary.opening && <> opening {s.summary.opening}</>}
+          {s.summary.debits && <> · debits {s.summary.debits}</>}
+          {s.summary.credits && <> · credits {s.summary.credits}</>}
+          {s.summary.net && <> · net {s.summary.net}</>}
+          {s.summary.closing && <> · closing {s.summary.closing}</>}
+        </p>
+      )}
+      {cc && (cc.statement_balance || cc.minimum_payment || cc.due_date) && (
+        <p className="mt-1 text-xs text-gray-700">
+          Credit card details from the statement (not saved to the account):
+          {cc.statement_balance && <> balance due {cc.statement_balance}</>}
+          {cc.minimum_payment && <> · minimum {cc.minimum_payment}</>}
+          {cc.due_date && <> · due {cc.due_date}</>}
+        </p>
+      )}
+      {s.image_only_pages && s.image_only_pages.length > 0 && (
+        <p className="mt-1 text-xs text-amber-800">Image-only pages (not independently text-verified): {s.image_only_pages.join(', ')}</p>
+      )}
+    </section>
+  )
+}
+
+function PreviewSummary({ result, currency, originalURL }: { result: ImportResult; currency?: string; originalURL?: string | null }) {
   // Unreadable rows first, then low-confidence ones, then new before
   // duplicates, so the user sees what is skipped, what to review and what a
   // re-import adds (ADR-0019 §4). Every skipped row stays listed whatever its
@@ -612,9 +1103,10 @@ function PreviewSummary({ result, currency }: { result: ImportResult; currency?:
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
               <th className="hidden px-3 py-1.5 font-medium sm:table-cell">Date</th>
-              <th className="px-2 py-1.5 font-medium sm:px-3">Description</th>
+              <th className="px-2 py-1.5 font-medium sm:px-3">Description and source</th>
               <th className="px-2 py-1.5 text-right font-medium sm:px-3">Amount</th>
-              <th className="px-2 py-1.5 font-medium sm:px-3">Status</th>
+              <th className="hidden px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
+              <th className="px-2 py-1.5 font-medium sm:px-3">Status / reason</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -637,10 +1129,27 @@ function PreviewSummary({ result, currency }: { result: ImportResult; currency?:
                   <td className="px-2 py-1.5 text-gray-700 [overflow-wrap:anywhere] sm:px-3">
                     {/* Phones drop the Date column so Status stays in view (#554). */}
                     <div className="text-xs text-gray-500 sm:hidden">{dateCell}</div>
-                    {row.status === 'error' ? <span className="text-red-600">{row.error}</span> : row.description || <span className="text-gray-400">—</span>}
+                    <div>{row.status === 'error' ? <span className="text-red-600">{row.error}</span> : row.description || <span className="text-gray-400">—</span>}</div>
+                    {row.posted_date && <div className="mt-0.5 text-xs text-gray-500">Posted <DateDisplay value={row.posted_date} /></div>}
+                    {row.memo_lines && row.memo_lines.length > 0 && (
+                      <div className="mt-0.5 text-xs text-gray-600">{row.memo_lines.join(' · ')}</div>
+                    )}
+                    {(row.source_text || row.source_locator) && (
+                      <div className="mt-1 border-l-2 border-gray-200 pl-2 text-xs text-gray-500">
+                        {row.source_text && <span>“{row.source_text}”</span>}
+                        {row.source_locator && <span className="ml-1 font-mono">[{row.source_locator}]</span>}
+                      </div>
+                    )}
                   </td>
                   <td className="whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
                     {row.status === 'error' ? '' : row.symbol ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}</> : <AmountDisplay amount={row.amount} currency={currency} signed />}
+                  </td>
+                  <td className="hidden whitespace-nowrap px-2 py-1.5 text-gray-600 sm:table-cell sm:px-3">
+                    {row.page ? (
+                      originalURL && result.source === 'pdf'
+                        ? <a href={`${originalURL}#page=${row.page}`} target="_blank" rel="noreferrer" className="font-medium text-indigo-700 underline">p. {row.page}</a>
+                        : <span>p. {row.page}</span>
+                    ) : '—'}
                   </td>
                   <td className="px-2 py-1.5 sm:px-3">
                     <div className="flex items-center gap-1.5">
@@ -651,6 +1160,9 @@ function PreviewSummary({ result, currency }: { result: ImportResult; currency?:
                         </span>
                       )}
                     </div>
+                    {row.needs_review && row.status !== 'error' && (
+                      <p className="mt-0.5 text-xs text-amber-700">Check against page {row.page ?? 'source'}: lower confidence ({(row.confidence * 100).toFixed(0)}%).</p>
+                    )}
                   </td>
                 </tr>
               )
@@ -780,17 +1292,23 @@ function ReconcileNote({ result, currency }: { result: ImportResult; currency?: 
 function ImportHistoryList({
   accountID,
   entries,
+  active,
   failed,
   currency,
   onUndone,
   onRefused,
+  onResume,
+  busy,
 }: {
   accountID: number
   entries: ImportHistoryEntry[] | null
+  active: ImportJob[] | null
   failed: boolean
   currency?: string
   onUndone: (entry: ImportHistoryEntry) => void
   onRefused: () => void
+  onResume: (job: ImportJob) => void
+  busy: boolean
 }) {
   // Inline two-step undo: one entry at a time is "confirming"; errors stay on
   // the entry that failed so the user can retry.
@@ -820,20 +1338,50 @@ function ImportHistoryList({
       setUndoing(null)
     }
   }
-  if (entries === null) {
+  if (entries === null && active === null) {
     return <p className="text-xs text-gray-500">Loading import history…</p>
   }
   if (failed) {
     return <p className="text-xs text-red-600">Couldn’t load import history.</p>
   }
-  if (entries.length === 0) {
-    return <p className="text-xs text-gray-500">No imports into this account yet.</p>
-  }
+  const activeJobs = active ?? []
+  const history = entries ?? []
   return (
-    <section aria-label="Import history">
+    <section aria-label="Import history" id="import-history">
+      {activeJobs.length > 0 && (
+        <div className="mb-3">
+          <h3 className="mb-1 text-xs font-medium uppercase text-gray-500">In progress and awaiting preview</h3>
+          <ul className="divide-y divide-gray-100 rounded-md border border-indigo-200 bg-indigo-50/50 text-sm">
+            {activeJobs.map((job) => (
+              <li key={job.id} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                <div>
+                  <p className="font-medium text-gray-800 break-all">{job.file_name || `${job.source.toUpperCase()} extraction`}</p>
+                  <p className="text-xs text-gray-600">
+                    {job.status === 'processing'
+                      ? job.phase === 'checking' ? 'Checking the extracted rows…' : 'Extracting…'
+                      : 'Preview ready to review'}
+                    {' · '}nothing has been posted to the ledger
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => onResume(job)}
+                  className="rounded border border-indigo-300 bg-white px-2 py-1 text-xs font-medium text-indigo-700 disabled:opacity-50"
+                >
+                  Resume preview
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <h3 className="mb-1 text-xs font-medium uppercase text-gray-500">Previous imports</h3>
+      {history.length === 0 ? (
+        <p className="text-xs text-gray-500">No completed imports into this account yet.</p>
+      ) : (
       <ul className="divide-y divide-gray-100 rounded-md border border-gray-200 text-sm">
-        {entries.map((e) => (
+        {history.map((e) => (
           <li key={e.job_id} className="px-3 py-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="font-medium text-gray-800 break-all">{e.file_name || `${e.source.toUpperCase()} import`}</span>
@@ -886,7 +1434,7 @@ function ImportHistoryList({
                 </button>
               )
             ) : e.undo_blocked_by ? (
-              <BlockedUndoNote blocker={entries.find((b) => b.job_id === e.undo_blocked_by)} />
+              <BlockedUndoNote blocker={history.find((b) => b.job_id === e.undo_blocked_by)} />
             ) : e.rows_imported > 0 ? (
               <p className="mt-0.5 text-xs text-gray-500">Imported before undo was available, so it can’t be undone here.</p>
             ) : null}
@@ -906,6 +1454,7 @@ function ImportHistoryList({
           </li>
         ))}
       </ul>
+      )}
     </section>
   )
 }
@@ -939,12 +1488,15 @@ function Pill({ children, className }: { children: ReactNode; className: string 
   return <span className={`rounded-full border px-2.5 py-0.5 font-medium ${className}`}>{children}</span>
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children, after }: { label: string; children: ReactNode; after?: ReactNode }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
+    <div className="block">
+      <label className="block">
+        <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
+        {children}
+      </label>
+      {after}
+    </div>
   )
 }
 

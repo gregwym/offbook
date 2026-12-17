@@ -109,6 +109,7 @@ export type ImportRowStatus = 'new' | 'duplicate' | 'error' | 'review' | 'report
 export type ImportReview = {
   version?: string
   preview?: boolean
+  reviewed?: boolean
   matches?: Record<number, number>
   not_covered?: number[]
   related?: number[]
@@ -166,6 +167,77 @@ export type ImportRowResult = {
   // flags low-confidence new rows the UI surfaces before commit.
   confidence: number
   needs_review: boolean
+  page?: number
+  posted_date?: string
+  source_text?: string
+  source_locator?: string
+  memo_lines?: string[]
+}
+
+export type StatementIssue = {
+  code: string
+  message: string
+  page?: number
+  severity: 'blocking' | 'warning'
+}
+
+export type StatementPage = {
+  page: number
+  kind?: string
+  rows?: number
+  complete: boolean
+  text_available?: boolean
+  width?: number
+  height?: number
+}
+
+export type StatementMetadata = {
+  institution?: string
+  account_type?: string
+  account_last4?: string
+  currency?: string
+  period_start?: string
+  period_end?: string
+  closing_date?: string
+  page_count: number
+  processed_pages: number
+  pages?: StatementPage[]
+  summary?: {
+    debits?: string
+    credits?: string
+    net?: string
+    opening?: string
+    closing?: string
+    debit_count?: number
+    credit_count?: number
+  }
+  balances?: Array<{ kind: string; amount: string; date?: string; page?: number }>
+  credit_card?: { statement_balance?: string; minimum_payment?: string; due_date?: string }
+  issues?: StatementIssue[]
+  image_only_pages?: number[]
+  extraction_method?: string
+  target_host?: string
+  model?: string
+  effort?: string
+}
+
+export type ImportJob = {
+  id: number
+  account_id?: number
+  status: 'processing' | 'extracted' | 'failed' | 'completed' | string
+  phase: string
+  source: string
+  file_name?: string
+  error_code?: string
+  error_message?: string
+  dispatch_state: 'not_sent' | 'may_have_sent' | 'received' | string
+  rows_total: number
+  content_hash?: string
+  preview?: ImportResult
+  statement?: StatementMetadata
+  created_at: string
+  updated_at: string
+  discarded_at?: string
 }
 
 export type ImportResult = {
@@ -200,6 +272,7 @@ export type ImportResult = {
   closing_balance?: BalancePreview
   positions_reconciled?: number
   adjustments_written?: number
+  statement?: StatementMetadata
 }
 
 // ── Statement positions + closing balance (#375) — mirrors backend service ──
@@ -242,6 +315,11 @@ export type PriorImport = {
 }
 
 // ImportHistoryEntry mirrors backend service.ImportHistoryEntry (#376).
+export type ImportActivity = {
+  entries: ImportHistoryEntry[]
+  active: ImportJob[]
+}
+
 export type ImportHistoryEntry = {
   version?: string
   preview_available?: boolean

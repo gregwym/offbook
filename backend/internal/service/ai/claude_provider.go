@@ -35,7 +35,9 @@ type ClaudeProvider struct {
 // HTTPClient have sensible defaults and are only set in tests.
 type ClaudeConfig struct {
 	APIKey     string
-	Endpoint   string // defaults to defaultClaudeEndpoint
+	Endpoint   string // defaults to defaultClaudeEndpoint or interactive endpoint
+	Model      string // optional extraction model; empty keeps DefaultClaudeModel
+	Effort     *string
 	HTTPClient *http.Client
 }
 
@@ -53,8 +55,9 @@ func NewClaudeProvider(cfg ClaudeConfig) (*ClaudeProvider, error) {
 	client := cfg.HTTPClient
 	if client == nil {
 		// No timeout — streaming responses run as long as the model wants.
-		// Cancellation is via ctx, which the request honors.
-		client = &http.Client{}
+		// Cancellation is via ctx, which the request honors. Never follow a
+		// redirect with the saved API key attached.
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	return &ClaudeProvider{
 		apiKey:   cfg.APIKey,
@@ -96,6 +99,9 @@ func (p *ClaudeProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 			Content: m.Content,
 		})
 	}
+	if req.Effort != nil {
+		body.Thinking, body.OutputConfig = claudeThinkingFor(*req.Effort)
+	}
 
 	raw, err := json.Marshal(body)
 	if err != nil {
@@ -116,15 +122,13 @@ func (p *ClaudeProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 		return nil, fmt.Errorf("ai: claude request failed: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		// Drain and close so the connection can be reused, then surface
-		// the API error body to the caller. 401/403 → ErrUnauthorized so
-		// the settings UI can prompt for a new key.
+		// Do not echo provider bodies: they may contain credentials or document
+		// excerpts. 401/403 is the single fixed credential error.
 		defer func() { _ = resp.Body.Close() }()
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, fmt.Errorf("%w: %s", ErrUnauthorized, strings.TrimSpace(string(errBody)))
+			return nil, ErrUnauthorized
 		}
-		return nil, fmt.Errorf("ai: claude returned %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return nil, fmt.Errorf("ai: claude returned HTTP %d", resp.StatusCode)
 	}
 
 	out := make(chan Delta, 16)
@@ -272,11 +276,20 @@ func (p *ClaudeProvider) readStream(ctx context.Context, body io.ReadCloser, out
 
 // claudeRequest mirrors the Anthropic Messages API request body.
 type claudeRequest struct {
-	Model     string          `json:"model"`
-	MaxTokens int             `json:"max_tokens"`
-	Stream    bool            `json:"stream"`
-	System    string          `json:"system,omitempty"`
-	Messages  []claudeMessage `json:"messages"`
+	Model        string              `json:"model"`
+	MaxTokens    int                 `json:"max_tokens"`
+	Stream       bool                `json:"stream"`
+	System       string              `json:"system,omitempty"`
+	Messages     []claudeMessage     `json:"messages"`
+	Thinking     *claudeThinking     `json:"thinking,omitempty"`
+	OutputConfig *claudeOutputConfig `json:"output_config,omitempty"`
+}
+
+func claudeThinkingFor(effort string) (*claudeThinking, *claudeOutputConfig) {
+	if effort == "none" {
+		return &claudeThinking{Type: "disabled"}, &claudeOutputConfig{Effort: "low"}
+	}
+	return &claudeThinking{Type: "adaptive"}, &claudeOutputConfig{Effort: effort}
 }
 
 type claudeMessage struct {

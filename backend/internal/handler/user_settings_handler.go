@@ -2,6 +2,7 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"time"
@@ -12,19 +13,20 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
-// UserSettingsHandler exposes the per-user AI settings surface.
+// UserSettingsHandler exposes the remaining per-user preferences (price
+// refresh). AI settings are instance-wide since #960 and live on
+// GlobalAISettingsHandler; legacy AI writes are refused so old clients refresh.
 type UserSettingsHandler struct {
 	svc    *service.UserSettingsService
 	models ModelLister
 }
 
-// ModelLister asks the saved provider which models the saved token can use
-// (#954). The token stays on the server.
+// ModelLister is kept as a small interface for service-level tests. Runtime
+// model lists are now scoped to an administrator-chosen global connection.
 type ModelLister interface {
 	Models(ctx context.Context, userID int64) ([]string, error)
 }
 
-// WithModels enables GET /me/settings/models.
 func (h *UserSettingsHandler) WithModels(m ModelLister) *UserSettingsHandler {
 	h.models = m
 	return h
@@ -37,12 +39,81 @@ func NewUserSettingsHandler(s *service.UserSettingsService) *UserSettingsHandler
 func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
 	g.GET("/me/settings", h.Get)
 	g.PATCH("/me/settings", h.Update)
-	g.GET("/me/settings/models", h.Models)
 }
 
-// Models lists the provider's models for the picker. Any failure (no
-// token, a proxy without the list endpoint, a timeout) is one code; the
-// page then keeps the free-text field.
+type userPreferencesView struct {
+	UserID           int64 `json:"user_id"`
+	AutoPriceRefresh bool  `json:"auto_price_refresh"`
+}
+
+func (h *UserSettingsHandler) preferences(c *gin.Context, v *service.UserSettingsView) {
+	if v == nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read settings", "code": "INTERNAL"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{UserID: v.UserID, AutoPriceRefresh: v.AutoPriceRefresh}})
+}
+
+func (h *UserSettingsHandler) Get(c *gin.Context) {
+	v, err := h.svc.Get(c.Request.Context(), auth.MustUserID(c.Request.Context()))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read settings", "code": "INTERNAL"})
+		return
+	}
+	h.preferences(c, v)
+}
+
+var legacyAISettingsKeys = map[string]bool{
+	"preferred_provider": true, "api_endpoint": true, "clear_api_endpoint": true,
+	"api_token": true, "clear_api_token": true, "preferred_model": true,
+	"clear_preferred_model": true, "auto_categorize": true,
+	"confirm_categorization": true, "reasoning_effort": true,
+}
+
+func (h *UserSettingsHandler) Update(c *gin.Context) {
+	var body map[string]json.RawMessage
+	if err := c.ShouldBindJSON(&body); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
+		return
+	}
+	var autoPrice *bool
+	for key, raw := range body {
+		if legacyAISettingsKeys[key] {
+			c.JSON(http.StatusConflict, gin.H{
+				"error": "AI settings are now managed globally. Refresh the page; nothing was saved.",
+				"code":  "SETTINGS_REFRESH_REQUIRED",
+			})
+			return
+		}
+		if key != "auto_price_refresh" {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
+			return
+		}
+		var b bool
+		if err := json.Unmarshal(raw, &b); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
+			return
+		}
+		autoPrice = &b
+	}
+	if autoPrice == nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "nothing to update", "code": "INVALID_REQUEST"})
+		return
+	}
+	v, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), service.UpdateUserSettingsInput{AutoPriceRefresh: autoPrice})
+	if err != nil {
+		if errors.Is(err, service.ErrCategorizationSettings) || errors.Is(err, service.ErrInvalidProvider) || errors.Is(err, service.ErrReasoningEffort) {
+			c.JSON(http.StatusConflict, gin.H{"error": "AI settings are now managed globally. Refresh the page; nothing was saved.", "code": "SETTINGS_REFRESH_REQUIRED"})
+			return
+		}
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not save settings", "code": "INTERNAL"})
+		return
+	}
+	h.preferences(c, v)
+}
+
+// Models is retained for direct handler unit coverage of the old interface;
+// it is no longer registered anywhere.
 func (h *UserSettingsHandler) Models(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
@@ -56,66 +127,4 @@ func (h *UserSettingsHandler) Models(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{"models": ids}})
-}
-
-func (h *UserSettingsHandler) Get(c *gin.Context) {
-	v, err := h.svc.Get(c.Request.Context(), auth.MustUserID(c.Request.Context()))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": v})
-}
-
-type updateUserSettingsRequest struct {
-	PreferredProvider     *string `json:"preferred_provider"`
-	APIEndpoint           *string `json:"api_endpoint"`
-	ClearAPIEndpoint      bool    `json:"clear_api_endpoint"`
-	APIToken              *string `json:"api_token"`
-	ClearAPIToken         bool    `json:"clear_api_token"`
-	PreferredModel        *string `json:"preferred_model"`
-	ClearModel            bool    `json:"clear_preferred_model"`
-	AutoPriceRefresh      *bool   `json:"auto_price_refresh"`
-	ConfirmCategorization bool    `json:"confirm_categorization"`
-	AutoCategorize        *bool   `json:"auto_categorize"`
-	ReasoningEffort       *string `json:"reasoning_effort"`
-}
-
-func (h *UserSettingsHandler) Update(c *gin.Context) {
-	var req updateUserSettingsRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	v, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), service.UpdateUserSettingsInput{
-		PreferredProvider:     req.PreferredProvider,
-		APIEndpoint:           req.APIEndpoint,
-		ClearAPIEndpoint:      req.ClearAPIEndpoint,
-		APIToken:              req.APIToken,
-		ClearAPIToken:         req.ClearAPIToken,
-		PreferredModel:        req.PreferredModel,
-		ClearModel:            req.ClearModel,
-		AutoPriceRefresh:      req.AutoPriceRefresh,
-		AutoCategorize:        req.AutoCategorize,
-		ConfirmCategorization: req.ConfirmCategorization,
-		ReasoningEffort:       req.ReasoningEffort,
-	})
-	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrCategorizationSettings), errors.Is(err, service.ErrReasoningEffort):
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		case errors.Is(err, service.ErrInvalidProvider):
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_PROVIDER"})
-		default:
-			// Empty-token-with-no-clear-flag and similar validation hits the
-			// generic 400 path; the message is human-readable.
-			if err.Error() == "api_token must not be empty (use clear_api_token to delete)" {
-				c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-				return
-			}
-			c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
-		}
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": v})
 }

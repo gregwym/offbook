@@ -1,0 +1,657 @@
+import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from 'react'
+import { Bot, Check, Pencil, Plus, Trash2, X } from 'lucide-react'
+import {
+  AISettingsError,
+  adoptExistingAIConnection,
+  createAIConnection,
+  deleteAIConnection,
+  getGlobalAISettings,
+  listAIConnectionModels,
+  saveAIUseCase,
+  updateAIConnection,
+} from '../api/aiSettings'
+import type {
+  AIProtocol,
+  AIUseCaseKey,
+  GlobalAIConnection,
+  GlobalAISettings,
+  GlobalAIUseCase,
+  ReasoningEffort,
+} from '../types/aiSettings'
+
+const USE_CASE_ORDER: AIUseCaseKey[] = ['categorization', 'statement_extraction', 'personal_qa', 'household_qa']
+const USE_CASE_LABELS: Record<AIUseCaseKey, string> = {
+  categorization: 'Categorization',
+  statement_extraction: 'Statement extraction',
+  personal_qa: 'Personal Q&A',
+  household_qa: 'Household Q&A',
+}
+const PROTOCOL_LABELS: Record<AIProtocol, string> = {
+  openai: 'OpenAI compatible',
+  claude: 'Claude (Anthropic)',
+  ollama: 'Ollama',
+}
+const PROTOCOL_PLACEHOLDERS: Record<AIProtocol, string> = {
+  openai: 'https://api.openai.com/v1',
+  claude: 'https://api.anthropic.com/v1/messages',
+  ollama: 'http://localhost:11434',
+}
+const PROTOCOL_HINTS: Record<AIProtocol, string> = {
+  openai: 'OpenAI official is the default. A compatible service may use its own base URL and may omit a key.',
+  claude: 'Anthropic Messages endpoint. Needs a key; the endpoint default is the public API.',
+  ollama: 'Local or reachable Ollama daemon. No API key is stored.',
+}
+const EFFORT_LABELS: Record<ReasoningEffort, string> = {
+  none: 'None (explicitly off)',
+  low: 'Low',
+  medium: 'Medium',
+  high: 'High',
+}
+const KNOWN_EFFORTS: Partial<Record<AIProtocol, string[]>> = {
+  openai: ['gpt-6-luna', 'gpt-5.6-sol', 'gpt-5.6-terra', 'gpt-5.6-luna'],
+  claude: ['claude-haiku-5-5'],
+}
+
+function effortsFor(protocol: AIProtocol | undefined, model: string): ReasoningEffort[] {
+  if (!protocol || !KNOWN_EFFORTS[protocol]?.includes(model.trim())) return []
+  return ['none', 'low', 'medium', 'high']
+}
+
+function effortLabel(effort: ReasoningEffort | null | undefined): string {
+  return effort ? EFFORT_LABELS[effort] : 'Model default'
+}
+
+function errorMessage(err: unknown): string {
+  if (err instanceof AISettingsError) return err.message
+  return (err as { message?: string })?.message ?? 'Could not load AI settings.'
+}
+
+function consentCopy(key: AIUseCaseKey, target: string): string {
+  switch (key) {
+    case 'categorization':
+      return `When automatic categorization is on, merchant names, direction, counts and categories from authorized ledgers are sent to ${target}.`
+    case 'statement_extraction':
+      return `Only after you click Send & preview, the statement scope shown in the import dialog is sent to ${target}.`
+    case 'personal_qa':
+      return `Messages and personal financial context in your personal Q&A conversations are sent to ${target}.`
+    case 'household_qa':
+      return `Messages and shared household context in household Q&A conversations are sent to ${target}.`
+  }
+}
+
+function Labeled({ label, hint, children }: { label: string; hint?: ReactNode; children: ReactNode }) {
+  return (
+    <div className="block text-sm">
+      <label className="block">
+        <span className="mb-1 block font-medium text-gray-700">{label}</span>
+        {children}
+      </label>
+      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
+    </div>
+  )
+}
+
+const inputClass = 'block w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none'
+
+export function GlobalAISettingsSection() {
+  const [settings, setSettings] = useState<GlobalAISettings | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [notice, setNotice] = useState<string | null>(null)
+  const [addOpen, setAddOpen] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [newProtocol, setNewProtocol] = useState<AIProtocol>('openai')
+  const [newEndpoint, setNewEndpoint] = useState('')
+  const [newKey, setNewKey] = useState('')
+  const [editingID, setEditingID] = useState<number | null>(null)
+  const [editName, setEditName] = useState('')
+  const [editKey, setEditKey] = useState('')
+  const [editKeyAck, setEditKeyAck] = useState(false)
+  const [expanded, setExpanded] = useState<AIUseCaseKey | null>(null)
+  const [draftConnection, setDraftConnection] = useState('')
+  const [draftModel, setDraftModel] = useState('')
+  const [draftEffort, setDraftEffort] = useState('')
+  const [catAck, setCatAck] = useState(false)
+  const [modelsByConnection, setModelsByConnection] = useState<Record<number, string[] | null | undefined>>({})
+  const [adoptionAck, setAdoptionAck] = useState(false)
+  const [adoptionDismissed, setAdoptionDismissed] = useState(false)
+
+  const refresh = useCallback((keepNotice = false) => {
+    return getGlobalAISettings()
+      .then((v) => {
+        setSettings(v)
+        if (!keepNotice) setError(null)
+        return v
+      })
+      .catch((e: unknown) => {
+        setError(errorMessage(e))
+        return null
+      })
+      .finally(() => setLoading(false))
+  }, [])
+
+  useEffect(() => { void refresh() }, [refresh])
+
+  const flash = (msg: string) => {
+    setNotice(msg)
+    window.setTimeout(() => setNotice(null), 3500)
+  }
+
+  const loadModels = useCallback(async (id: number) => {
+    setModelsByConnection((m) => ({ ...m, [id]: undefined }))
+    try {
+      const ids = await listAIConnectionModels(id)
+      setModelsByConnection((m) => ({ ...m, [id]: ids }))
+    } catch {
+      setModelsByConnection((m) => ({ ...m, [id]: null }))
+    }
+  }, [])
+
+  const resetAdd = () => {
+    setNewName('')
+    setNewProtocol('openai')
+    setNewEndpoint('')
+    setNewKey('')
+  }
+
+  const submitConnection = async (e: FormEvent) => {
+    e.preventDefault()
+    setBusy(true)
+    setError(null)
+    try {
+      await createAIConnection({ name: newName, protocol: newProtocol, endpoint: newEndpoint, api_key: newProtocol === 'ollama' ? '' : newKey })
+      resetAdd()
+      setAddOpen(false)
+      await refresh(true)
+      flash('Connection added. Choose it in a use case when you are ready.')
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const saveConnectionEdit = async (conn: GlobalAIConnection) => {
+    if (editKey.trim() && (conn.used_by?.length ?? 0) > 0 && !editKeyAck) {
+      setError('Confirm the listed affected use cases before replacing this key.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      await updateAIConnection(conn.id, {
+        name: editName,
+        ...(editKey.trim() ? { api_key: editKey } : {}),
+        revision: conn.revision,
+        ...(editKey.trim() && (conn.used_by?.length ?? 0) > 0 ? { confirm_affected: editKeyAck } : {}),
+      })
+      setEditingID(null)
+      setEditKey('')
+      setEditKeyAck(false)
+      await refresh(true)
+      flash('Connection saved. Other use cases and models were not changed.')
+    } catch (err) {
+      if (err instanceof AISettingsError && err.code === 'AI_SETTINGS_CHANGED') {
+        await refresh(true)
+        setEditingID(null)
+        setError('This connection changed elsewhere. We refreshed the latest version; your edit was not saved.')
+      } else {
+        setError(errorMessage(err))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const removeConnection = async (conn: GlobalAIConnection) => {
+    if (!window.confirm(`Delete the connection “${conn.name}”?`)) return
+    setBusy(true)
+    setError(null)
+    try {
+      await deleteAIConnection(conn.id)
+      await refresh(true)
+      flash('Connection deleted.')
+    } catch (err) {
+      setError(errorMessage(err))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const openUseCase = (uc: GlobalAIUseCase) => {
+    if (expanded === uc.key) {
+      setExpanded(null)
+      return
+    }
+    setExpanded(uc.key)
+    setDraftConnection(uc.enabled && uc.connection_id ? String(uc.connection_id) : '')
+    setDraftModel(uc.enabled ? uc.model : '')
+    setDraftEffort(uc.enabled ? (uc.effort ?? '') : '')
+    setCatAck(false)
+    setError(null)
+    if (uc.enabled && uc.connection_id && modelsByConnection[uc.connection_id] === undefined) {
+      void loadModels(uc.connection_id)
+    }
+  }
+
+  const pickConnection = (value: string) => {
+    setDraftConnection(value)
+    setDraftModel('')
+    setDraftEffort('')
+    if (value) {
+      const id = Number(value)
+      if (modelsByConnection[id] === undefined) void loadModels(id)
+    }
+  }
+
+  const pickModel = (value: string) => {
+    setDraftModel(value)
+    const conn = settings?.connections?.find((c) => String(c.id) === draftConnection)
+    const supported = effortsFor(conn?.protocol, value)
+    if (draftEffort && !supported.includes(draftEffort as ReasoningEffort)) setDraftEffort('')
+  }
+
+  const saveUseCase = async (uc: GlobalAIUseCase) => {
+    if (!settings) return
+    const enabling = draftConnection !== ''
+    const connID = enabling ? Number(draftConnection) : null
+    const model = enabling ? draftModel.trim() : ''
+    const effort = enabling && draftEffort ? (draftEffort as ReasoningEffort) : null
+    const targetChanged = !uc.enabled || uc.connection_id !== connID || uc.model !== model
+    const needsAck = uc.key === 'categorization' && enabling && targetChanged
+    if (needsAck && !catAck) {
+      setError('Confirm the instance-wide categorization scope before saving.')
+      return
+    }
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await saveAIUseCase(uc.key, {
+        connection_id: connID,
+        model,
+        effort,
+        revision: uc.revision,
+        config_version: settings.version,
+        confirm: needsAck,
+      })
+      setSettings(next)
+      setExpanded(null)
+      setCatAck(false)
+      flash(`${USE_CASE_LABELS[uc.key]} saved for everyone. Other use cases are unchanged.`)
+    } catch (err) {
+      if (err instanceof AISettingsError && err.code === 'AI_SETTINGS_CHANGED') {
+        await refresh(true)
+        setExpanded(null)
+        setError('AI settings changed elsewhere. We refreshed the latest values; your change was not saved.')
+      } else {
+        setError(errorMessage(err))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const adopt = async () => {
+    if (!settings?.adoption || !adoptionAck) return
+    setBusy(true)
+    setError(null)
+    try {
+      const next = await adoptExistingAIConnection(settings.adoption.preview_version)
+      setSettings(next)
+      setAdoptionDismissed(true)
+      setAdoptionAck(false)
+      flash('Your connection is now the shared instance connection.')
+    } catch (err) {
+      if (err instanceof AISettingsError && err.code === 'AI_SETTINGS_CHANGED') {
+        await refresh(true)
+        setError('The AI settings changed or this preview expired. We refreshed them; nothing was shared.')
+      } else {
+        setError(errorMessage(err))
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  if (loading || !settings) {
+    return (
+      <section className="rounded-lg border border-gray-200 bg-white px-5 py-6 text-sm text-gray-400">
+        {error ?? 'Loading AI settings…'}
+      </section>
+    )
+  }
+
+  if (!settings.can_manage) {
+    return (
+      <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-white">
+        <div className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
+          <Bot size={16} className="text-gray-500" />
+          <h2 id="ai-settings-heading" className="text-base font-medium text-gray-900">AI settings</h2>
+        </div>
+        <div className="space-y-3 px-5 py-4 text-sm">
+          <p className="text-gray-600">An instance administrator manages these AI services. Your account access and data permissions still apply.</p>
+          {settings.use_cases.length === 0 && (
+            <p className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-gray-700">
+              AI features are not configured. CSV imports and your ledger still work normally.
+            </p>
+          )}
+          {settings.use_cases.map((uc) => {
+            const target = uc.host || uc.connection_name || 'the configured service'
+            return (
+              <div key={uc.key} className="rounded-md border border-gray-200 px-3 py-2">
+                <p className="font-medium text-gray-800">{USE_CASE_LABELS[uc.key]}</p>
+                <p className="mt-0.5 text-gray-700">
+                  {uc.connection_name || 'Configured service'} · {uc.model || 'Model default'} · {effortLabel(uc.effort)}
+                  {uc.host ? ` · ${uc.host}` : ''}
+                </p>
+                <p className="mt-1 text-xs text-gray-600">{consentCopy(uc.key, target)}</p>
+              </div>
+            )
+          })}
+        </div>
+      </section>
+    )
+  }
+
+  const connections = settings.connections ?? []
+  const connectionCounts = new Map<string, number>()
+  for (const c of connections) {
+    const key = `${c.name.trim().toLowerCase()}|${c.protocol}|${c.host}`
+    connectionCounts.set(key, (connectionCounts.get(key) ?? 0) + 1)
+  }
+  const connectionLabel = (c: GlobalAIConnection) =>
+    `${c.name}${(connectionCounts.get(`${c.name.trim().toLowerCase()}|${c.protocol}|${c.host}`) ?? 0) > 1 ? ` #${c.id}` : ''}`
+  const useCaseByKey = new Map(settings.use_cases.map((u) => [u.key, u]))
+  const selectedConn = connections.find((c) => String(c.id) === draftConnection)
+  const selectedModels = selectedConn ? modelsByConnection[selectedConn.id] : undefined
+  const selectedEfforts = selectedConn ? effortsFor(selectedConn.protocol, draftModel) : []
+
+  return (
+    <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-white">
+      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-gray-200 px-5 py-3">
+        <div className="flex items-center gap-2">
+          <Bot size={16} className="text-gray-500" />
+          <div>
+            <h2 id="ai-settings-heading" className="text-base font-medium text-gray-900">AI settings</h2>
+            <p className="text-xs text-gray-600">Applies to everyone on this Offbook instance.</p>
+          </div>
+        </div>
+        {notice && (
+          <span role="status" className="inline-flex items-center gap-1 text-xs text-emerald-700">
+            <Check size={14} /> {notice}
+          </span>
+        )}
+      </div>
+
+      {error && (
+        <div role="alert" className="mx-5 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          {error}
+        </div>
+      )}
+
+      <div className="space-y-6 px-5 py-4">
+        {settings.adoption && !adoptionDismissed && (
+          <section aria-label="Use existing connection" className="rounded-md border border-indigo-200 bg-indigo-50 p-4 text-sm">
+            <h3 className="font-medium text-indigo-950">Use my existing connection for everyone</h3>
+            <p className="mt-1 text-indigo-900">
+              This shares your own saved {PROTOCOL_LABELS[settings.adoption.protocol]} connection
+              ({settings.adoption.host}) as the single connection for this Offbook instance. You remain billed for all requests made by everyone on this instance.
+            </p>
+            <ul className="mt-2 space-y-1 rounded border border-indigo-200 bg-white/70 px-3 py-2 text-indigo-950">
+              {USE_CASE_ORDER.map((key) => {
+                const uc = settings.adoption?.use_cases.find((u) => u.key === key)
+                return (
+                  <li key={key}>
+                    <span className="font-medium">{USE_CASE_LABELS[key]}:</span>{' '}
+                    {uc?.enabled ? `${uc.model || 'Model default'} · ${effortLabel(uc.effort)}` : 'Off'}
+                  </li>
+                )
+              })}
+            </ul>
+            {settings.adoption.auto_categorize && (
+              <p className="mt-2 text-indigo-900">Automatic categorization applies across the instance to new transactions only; earlier transactions are not scanned or resent.</p>
+            )}
+            {settings.adoption.use_cases.some((u) => (u.key === 'personal_qa' || u.key === 'household_qa') && u.enabled) && (
+              <p className="mt-1 text-indigo-900">Future personal and household Q&amp;A conversation context will be sent to {settings.adoption.host}.</p>
+            )}
+            <label className="mt-3 flex items-start gap-2 text-indigo-950">
+              <input type="checkbox" className="mt-0.5" checked={adoptionAck} onChange={(e) => setAdoptionAck(e.target.checked)} />
+              <span>I understand this shares my connection and makes me responsible for everyone’s usage on this instance.</span>
+            </label>
+            <div className="mt-3 flex flex-wrap gap-2">
+              <button
+                type="button"
+                disabled={busy || !adoptionAck}
+                onClick={() => void adopt()}
+                className="rounded-md bg-indigo-600 px-3 py-1.5 font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+              >
+                Use my existing connection for everyone
+              </button>
+              <button type="button" onClick={() => setAdoptionDismissed(true)} disabled={busy} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-gray-700">
+                Cancel
+              </button>
+            </div>
+          </section>
+        )}
+
+        <section aria-labelledby="ai-connections-heading">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h3 id="ai-connections-heading" className="text-sm font-semibold text-gray-900">Connections</h3>
+              <p className="text-xs text-gray-600">Add a provider once, then choose it for any use case below. Connections do not belong to a person or household.</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => { setAddOpen((v) => !v); if (addOpen) resetAdd() }}
+              className="inline-flex items-center gap-1 rounded-md border border-indigo-300 px-2.5 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+            >
+              {addOpen ? <X size={14} /> : <Plus size={14} />} {addOpen ? 'Cancel' : 'Add connection'}
+            </button>
+          </div>
+
+          {addOpen && (
+            <form onSubmit={(e) => void submitConnection(e)} className="mt-3 space-y-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+              <div className="grid gap-3 sm:grid-cols-2">
+                <Labeled label="Name">
+                  <input className={inputClass} value={newName} onChange={(e) => setNewName(e.target.value)} maxLength={120} placeholder="e.g. OpenAI production" />
+                </Labeled>
+                <Labeled label="Protocol">
+                  <select
+                    className={inputClass}
+                    value={newProtocol}
+                    onChange={(e) => {
+                      setNewProtocol(e.target.value as AIProtocol)
+                      setNewEndpoint('')
+                      setNewKey('')
+                    }}
+                  >
+                    {(['openai', 'claude', 'ollama'] as const).map((p) => <option key={p} value={p}>{PROTOCOL_LABELS[p]}</option>)}
+                  </select>
+                </Labeled>
+              </div>
+              <p className="text-xs text-gray-600">{PROTOCOL_HINTS[newProtocol]}</p>
+              <Labeled label="Address" hint={`Leave blank for ${PROTOCOL_PLACEHOLDERS[newProtocol]}.`}>
+                <input className={inputClass} value={newEndpoint} onChange={(e) => setNewEndpoint(e.target.value)} placeholder={PROTOCOL_PLACEHOLDERS[newProtocol]} />
+              </Labeled>
+              {newProtocol !== 'ollama' && (
+                <Labeled label="API key" hint={newProtocol === 'openai' ? 'Optional for a compatible keyless proxy. Saved encrypted and never shown again.' : 'Saved encrypted and never shown again.'}>
+                  <input type="password" autoComplete="new-password" className={inputClass} value={newKey} onChange={(e) => setNewKey(e.target.value)} placeholder="Paste key" />
+                </Labeled>
+              )}
+              <p className="text-xs text-gray-600">Saving adds the connection only. It does not bind a use case or send any request.</p>
+              <button type="submit" disabled={busy || !newName.trim()} className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50">
+                {busy ? 'Saving…' : 'Save connection'}
+              </button>
+            </form>
+          )}
+
+          {connections.length === 0 ? (
+            <p className="mt-3 text-sm text-gray-500">No connections yet. Add one above; all four use cases remain off until you choose it.</p>
+          ) : (
+            <ul className="mt-3 divide-y divide-gray-100 rounded-md border border-gray-200">
+              {connections.map((conn) => (
+                <li key={conn.id} className="px-3 py-2 text-sm">
+                  {editingID === conn.id ? (
+                    <div className="space-y-2">
+                      <Labeled label="Name">
+                        <input className={inputClass} value={editName} onChange={(e) => setEditName(e.target.value)} maxLength={120} />
+                      </Labeled>
+                      <Labeled label="Replace API key" hint="Leave blank to keep the saved key. Address and protocol cannot be changed; add a new connection to change targets.">
+                        <input type="password" autoComplete="new-password" className={inputClass} value={editKey} onChange={(e) => { setEditKey(e.target.value); setEditKeyAck(false) }} placeholder={conn.key_set ? 'Saved key is hidden' : 'No key saved'} />
+                      </Labeled>
+                      {editKey.trim() !== '' && (conn.used_by?.length ?? 0) > 0 && (
+                        <label className="flex items-start gap-2 text-xs text-amber-900">
+                          <input type="checkbox" className="mt-0.5" checked={editKeyAck} onChange={(e) => setEditKeyAck(e.target.checked)} />
+                          <span>Replacing this key affects: {(conn.used_by ?? []).map((k) => USE_CASE_LABELS[k]).join(', ')}.</span>
+                        </label>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <button type="button" disabled={busy || !editName.trim() || (editKey.trim() !== '' && (conn.used_by?.length ?? 0) > 0 && !editKeyAck)} onClick={() => void saveConnectionEdit(conn)} className="rounded-md bg-indigo-600 px-2.5 py-1 text-white disabled:opacity-50">
+                          {busy ? 'Saving…' : 'Save changes'}
+                        </button>
+                        <button type="button" onClick={() => { setEditingID(null); setEditKey(''); setEditKeyAck(false) }} className="rounded-md border border-gray-300 px-2.5 py-1">Cancel</button>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <p className="font-medium text-gray-900 break-all">{connectionLabel(conn)}</p>
+                        <p className="text-xs text-gray-600">
+                          {PROTOCOL_LABELS[conn.protocol]} · {conn.host} · {conn.protocol === 'ollama' ? 'No key needed' : conn.key_set ? 'Key configured' : 'No key'}
+                        </p>
+                        <p className="mt-0.5 text-xs text-gray-600">
+                          Used by: {(conn.used_by?.length ?? 0) > 0 ? (conn.used_by ?? []).map((k) => USE_CASE_LABELS[k]).join(', ') : 'No use case'}
+                        </p>
+                      </div>
+                      <div className="flex gap-1.5">
+                        <button type="button" onClick={() => { setEditingID(conn.id); setEditName(conn.name); setEditKey(''); setEditKeyAck(false) }} className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs text-gray-700">
+                          <Pencil size={12} /> Edit
+                        </button>
+                        <button type="button" disabled={busy} onClick={() => void removeConnection(conn)} className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs text-red-700 disabled:opacity-50">
+                          <Trash2 size={12} /> Delete
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+
+        <section aria-labelledby="ai-use-cases-heading">
+          <h3 id="ai-use-cases-heading" className="text-sm font-semibold text-gray-900">Use cases</h3>
+          <p className="text-xs text-gray-600">One choice each for the whole instance. Changing one use case leaves the other three untouched.</p>
+          <ul className="mt-3 divide-y divide-gray-100 rounded-md border border-gray-200">
+            {USE_CASE_ORDER.map((key) => {
+              const uc = useCaseByKey.get(key) ?? { key, enabled: false, model: '', effort: null, revision: 0 }
+              const isOpen = expanded === key
+              const conn = connections.find((c) => c.id === uc.connection_id)
+              return (
+                <li key={key} className="text-sm">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    onClick={() => openUseCase(uc)}
+                    className="flex w-full items-start justify-between gap-3 px-3 py-2.5 text-left hover:bg-gray-50"
+                  >
+                    <div>
+                      <p className="font-medium text-gray-900">{USE_CASE_LABELS[key]}</p>
+                      <p className="mt-0.5 text-xs text-gray-600">
+                        {uc.enabled
+                          ? `${conn ? connectionLabel(conn) : (uc.connection_name || 'Connection')} · ${uc.model || 'Model default'} · ${effortLabel(uc.effort)}`
+                          : 'Off'}
+                      </p>
+                    </div>
+                    <span className="text-xs text-indigo-700">{isOpen ? 'Close' : 'Edit'}</span>
+                  </button>
+
+                  {isOpen && (
+                    <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3">
+                      <p className="text-xs text-gray-600">
+                        {key === 'categorization'
+                          ? 'One categorization choice is shared by Organize, daily automatic categorization and re-analysis. Commerce data sent: merchant names, direction, counts and categories. Enabling or changing the target starts a fresh authorization for new transactions only; past transactions are never rescanned automatically.'
+                          : key === 'statement_extraction'
+                            ? 'Used by all statement import entry points after the user sees and explicitly confirms the destination and document scope.'
+                            : key === 'personal_qa'
+                              ? 'Used by personal Q&A for every signed-in user. Each user still only sees their own permitted financial context.'
+                              : 'Used by household Q&A for active household members only, with the existing shared-context filtering.'}
+                      </p>
+                      <Labeled label="Connection">
+                        <select className={inputClass} value={draftConnection} onChange={(e) => pickConnection(e.target.value)}>
+                          <option value="">Off</option>
+                          {connections.map((c) => <option key={c.id} value={c.id}>{connectionLabel(c)} · {c.host}</option>)}
+                        </select>
+                      </Labeled>
+                      {draftConnection !== '' && (
+                        <>
+                          <Labeled
+                            label="Model"
+                            hint={
+                              selectedModels === undefined
+                                ? 'Loading models from this connection…'
+                                : selectedModels === null
+                                  ? "Could not load the model list. Type a model ID; models not known to support depth use Model default."
+                                  : selectedModels.length === 0
+                                    ? 'This connection returned no models. Type a model ID.'
+                                    : `${selectedModels.length} models available. Pick one or type an ID.`
+                            }
+                          >
+                            <input
+                              className={inputClass}
+                              list={`models-for-${key}`}
+                              value={draftModel}
+                              onChange={(e) => pickModel(e.target.value)}
+                              placeholder="Model default"
+                            />
+                            <datalist id={`models-for-${key}`}>
+                              {(selectedModels ?? []).map((id) => <option key={id} value={id} />)}
+                            </datalist>
+                          </Labeled>
+                          <Labeled
+                            label="Reasoning effort"
+                            hint={selectedEfforts.length === 0
+                              ? 'This model is not known to accept a thinking-depth setting, so no effort field is sent.'
+                              : 'Model default sends no effort field. None explicitly disables thinking; deeper levels cost more and take longer.'}
+                          >
+                            <select className={inputClass} value={draftEffort} disabled={selectedEfforts.length === 0} onChange={(e) => setDraftEffort(e.target.value)}>
+                              <option value="">Model default</option>
+                              {selectedEfforts.map((effort) => <option key={effort} value={effort}>{EFFORT_LABELS[effort]}</option>)}
+                            </select>
+                          </Labeled>
+                          {key === 'categorization' && (!uc.enabled || uc.connection_id !== Number(draftConnection) || uc.model !== draftModel.trim()) && (
+                            <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+                              <input type="checkbox" className="mt-0.5" checked={catAck} onChange={(e) => setCatAck(e.target.checked)} />
+                              <span>I understand this turns automatic categorization on for the whole instance (or changes where it sends), applies only from now to new transactions, and will affect every user’s eligible merchant data.</span>
+                            </label>
+                          )}
+                        </>
+                      )}
+                      <p className="text-xs text-gray-600">
+                        Saving changes <span className="font-medium">{USE_CASE_LABELS[key]}</span> for everyone’s next call to this use case. The other three use cases stay unchanged.
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        <button
+                          type="button"
+                          disabled={busy || (key === 'categorization' && draftConnection !== '' && (!uc.enabled || uc.connection_id !== Number(draftConnection) || uc.model !== draftModel.trim()) && !catAck)}
+                          onClick={() => void saveUseCase(uc)}
+                          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          {busy ? 'Saving…' : 'Save for everyone'}
+                        </button>
+                        <button type="button" onClick={() => { setExpanded(null); setCatAck(false); setError(null) }} disabled={busy} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm">
+                          Cancel
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      </div>
+    </section>
+  )
+}

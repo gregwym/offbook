@@ -3,7 +3,7 @@ import { Link, useLocation } from 'react-router-dom'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
-import { AlertTriangle, Bot, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
 import { PlaidRelinkModal } from '../components/PlaidRelinkModal'
 import { MCPAccess } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
@@ -20,13 +20,14 @@ import {
 } from '../api/plaid'
 import { getHealth } from '../api/health'
 import { useHashAnchor } from '../hooks/useHashAnchor'
-import { getUserSettings, listModels, updateUserSettings } from '../api/userSettings'
+import { getUserSettings, updateUserSettings } from '../api/userSettings'
+import { GlobalAISettingsSection } from '../components/GlobalAISettingsSection'
 import { getCategoryUsage } from '../api/categories'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { categoryErr } from '../lib/categoryErr'
 import type { Category, CategoryUsage } from '../types/category'
 import type { PlaidItem, PlaidSyncError } from '../types/plaid'
-import type { AIProvider, ReasoningEffort, UpdateUserSettingsInput, UserSettingsView } from '../types/userSettings'
+import type { UserSettingsView } from '../types/userSettings'
 
 export function SettingsPage() {
   // "Manage categories" links land on #categories (#581); the reconnect
@@ -40,7 +41,7 @@ export function SettingsPage() {
         <h1 className="text-2xl font-semibold text-gray-900">Settings</h1>
       </div>
       <CategoriesSection />
-      <AISettingsSection />
+      <GlobalAISettingsSection />
       <MCPAccess />
       <PriceSettingsSection />
       <LinkedInstitutionsSection />
@@ -497,277 +498,6 @@ function AboutSection() {
 
 // Per-protocol presentation. Internal values stay claude|ollama|openai for
 // wire stability; the UI frames them as protocols.
-const PROTOCOL_LABELS: Record<AIProvider, string> = {
-  claude: 'Claude · Anthropic (Messages)',
-  ollama: 'Ollama (local)',
-  openai: 'OpenAI (Chat Completions)',
-}
-const PROTOCOL_ENDPOINT_PLACEHOLDER: Record<AIProvider, string> = {
-  claude: 'https://api.anthropic.com/v1/messages',
-  ollama: 'http://localhost:11434',
-  openai: 'https://api.openai.com/v1',
-}
-const PROTOCOL_HINTS: Record<AIProvider, string> = {
-  claude: 'Anthropic Messages API. Needs a token; leave the endpoint blank for the public API.',
-  ollama: 'Local Ollama daemon — no token, no data leaves your machine.',
-  openai:
-    'Any OpenAI-compatible chat-completions endpoint — OpenAI itself, or a local proxy fronting another subscription.',
-}
-
-const depthLabels: Record<ReasoningEffort, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' }
-
-// Thinking depth for categorization (#954). Only models whose parameter
-// was checked against the provider's documentation offer a choice.
-function ThinkingDepth({ settings, model, saving, onSave }: {
-  settings: UserSettingsView
-  model: string
-  saving: boolean
-  onSave: (effort: ReasoningEffort) => void
-}) {
-  const saved = (settings.preferred_model ?? '') === model.trim() && !!model.trim()
-  const efforts = saved ? settings.reasoning_efforts ?? [] : []
-  const hint = !saved
-    ? 'Save the model first.'
-    : !efforts.length
-      ? "This model uses its own default; thinking depth can't be set for it."
-      : 'Deeper thinking can pick categories more carefully but takes longer and costs more. Used for daily categorization and re-analysis.'
-  return <div>
-    <label className="block">Thinking depth
-      <select className="mt-1 block w-full rounded-md border border-gray-300 bg-white px-3 py-2 disabled:bg-gray-50 disabled:text-gray-500"
-        value={efforts.length ? settings.reasoning_effort : ''} disabled={saving || !efforts.length}
-        onChange={e => onSave(e.target.value as ReasoningEffort)}>
-        {!efforts.length && <option value="">Model default</option>}
-        {efforts.map(e => <option key={e} value={e}>{depthLabels[e]}</option>)}
-      </select>
-    </label>
-    <p className="mt-1 text-xs text-gray-600">{hint}</p>
-  </div>
-}
-
-function AISettingsSection() {
-  const [settings, setSettings] = useState<UserSettingsView | null>(null)
-  const [loading, setLoading] = useState(true)
-  const [saving, setSaving] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const [model, setModel] = useState('')
-  const [tokenDraft, setTokenDraft] = useState('')
-  const [endpointDraft, setEndpointDraft] = useState('')
-  const [savedFlash, setSavedFlash] = useState(false)
-  // The saved provider's own model list; undefined while loading, null when
-  // it cannot be read (the field stays free text either way).
-  const [models, setModels] = useState<string[] | null>()
-  const listable = !!settings && (settings.preferred_provider === 'openai' || (settings.preferred_provider === 'claude' && settings.api_token_set))
-  const source = settings && [settings.preferred_provider, settings.api_endpoint ?? '', settings.api_token_set].join('|')
-
-  useEffect(() => {
-    if (!listable) return
-    let live = true
-    listModels().then(ids => { if (live) setModels(ids) }, () => { if (live) setModels(null) })
-    return () => { live = false; setModels(undefined) }
-  }, [listable, source])
-
-  const refresh = useCallback(() => {
-    return getUserSettings()
-      .then((v) => {
-        setSettings(v)
-        setModel(v.preferred_model ?? '')
-        setEndpointDraft(v.api_endpoint ?? '')
-        setError(null)
-      })
-      .catch((e: unknown) => setError(errMsg(e)))
-      .finally(() => setLoading(false))
-  }, [])
-
-  useEffect(() => {
-    // setState only fires inside then/catch/finally — effect body is sync-pure.
-    void refresh()
-  }, [refresh])
-
-  const save = async (patch: UpdateUserSettingsInput) => {
-    setSaving(true)
-    setError(null)
-    try {
-      const v = await updateUserSettings(patch)
-      setSettings(v)
-      setModel(v.preferred_model ?? '')
-      setTokenDraft('')
-      setEndpointDraft(v.api_endpoint ?? '')
-      setSavedFlash(true)
-      window.setTimeout(() => setSavedFlash(false), 1500)
-    } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setSaving(false)
-    }
-  }
-
-  if (loading || !settings) {
-    return (
-      <section className="rounded-lg border border-gray-200 bg-white px-5 py-6 text-sm text-gray-400">
-        Loading AI settings…
-      </section>
-    )
-  }
-
-  return (
-    <section className="rounded-lg border border-gray-200 bg-white">
-      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
-        <div className="flex items-center gap-2">
-          <Bot size={16} className="text-gray-500" />
-          <h2 className="text-base font-medium text-gray-900">AI Advisor and categorization</h2>
-        </div>
-        {savedFlash && (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
-            <Check size={14} /> Saved
-          </span>
-        )}
-      </div>
-
-      {error && (
-        <div className="mx-5 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          {error}
-        </div>
-      )}
-
-      <div className="space-y-5 px-5 py-4">
-        {/* Protocol picker */}
-        <div>
-          <label className="block text-sm font-medium text-gray-800 mb-1">API protocol</label>
-          <div className="flex flex-wrap gap-3 text-sm">
-            {(['claude', 'ollama', 'openai'] as const).map((p) => (
-              <label key={p} className="inline-flex items-center gap-2 cursor-pointer">
-                <input
-                  type="radio"
-                  name="provider"
-                  value={p}
-                  checked={settings.preferred_provider === p}
-                  onChange={() => void save({ preferred_provider: p })}
-                  disabled={saving}
-                />
-                <span className="text-gray-700">{PROTOCOL_LABELS[p]}</span>
-              </label>
-            ))}
-          </div>
-          <p className="text-xs text-gray-500 mt-1">{PROTOCOL_HINTS[settings.preferred_provider]}</p>
-        </div>
-
-        <p className="text-xs text-gray-600">Changing provider clears the saved address, model and token. Changing the address clears the token. Either change turns categorization off.</p>
-        {/* Endpoint URL */}
-        <div>
-          <label className="block text-sm font-medium text-gray-800 mb-1">Endpoint URL</label>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="text"
-              placeholder={PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}
-              value={endpointDraft}
-              onChange={(e) => setEndpointDraft(e.target.value)}
-              className="min-w-0 basis-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none sm:basis-0 sm:flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => void save({ api_endpoint: endpointDraft })}
-              disabled={saving || endpointDraft === (settings.api_endpoint ?? '')}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
-            >
-              Save URL
-            </button>
-            {settings.api_endpoint && (
-              <button
-                type="button"
-                onClick={() => void save({ clear_api_endpoint: true })}
-                disabled={saving}
-                className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              >
-                <Trash2 size={14} /> Clear
-              </button>
-            )}
-          </div>
-          <p className="text-xs text-gray-500 mt-1">
-            Leave blank to use the protocol default (
-            <span className="font-mono">{PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}</span>).
-          </p>
-        </div>
-
-        {/* Token */}
-        <div>
-          <label className="block text-sm font-medium text-gray-800 mb-1">API token</label>
-          <div className="flex flex-wrap items-center gap-2">
-            <input
-              type="password"
-              placeholder={settings.api_token_set ? '••••••••  (token set)' : 'sk-…'}
-              value={tokenDraft}
-              onChange={(e) => setTokenDraft(e.target.value)}
-              className="min-w-0 basis-full rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none sm:basis-0 sm:flex-1"
-            />
-            <button
-              type="button"
-              onClick={() => void save({ api_token: tokenDraft })}
-              disabled={!tokenDraft.trim() || saving}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
-            >
-              Save token
-            </button>
-            {settings.api_token_set && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Remove the stored API token?')) {
-                    void save({ clear_api_token: true })
-                  }
-                }}
-                disabled={saving}
-                className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
-              >
-                <Trash2 size={14} /> Remove
-              </button>
-            )}
-          </div>
-          <p className="text-xs text-gray-500 mt-1">
-            {settings.preferred_provider === 'ollama'
-              ? 'Not needed for local Ollama.'
-              : settings.preferred_provider === 'openai'
-                ? 'Required for categorization. Some chat proxies work without a token.'
-                : 'Saved encrypted and not shown again.'}
-          </p>
-        </div>
-        <div className="space-y-3 border-t border-gray-200 pt-4 text-sm">
-          <h3 className="font-medium">AI Categorization</h3>
-          {settings.preferred_provider === 'ollama' ? <p>Choose Claude or OpenAI above for categorization.</p> : <>
-            <label className="block">Model
-              <input className="mt-1 block w-full rounded-md border border-gray-300 px-3 py-2" list="model-ids"
-                value={model} onChange={e => setModel(e.target.value)} placeholder="Select or type a model ID"
-                disabled={saving || settings.auto_categorize} />
-            </label>
-            <datalist id="model-ids">
-              {(models ?? []).map(id => <option key={id} value={id} />)}
-            </datalist>
-            {listable && <p className="text-xs text-gray-600">
-              {models === undefined ? 'Loading models from the provider…'
-                : models === null || !models.length ? "Couldn't load the provider's model list. Type a model ID."
-                  : models.length + ' models available from the provider. Pick one or type an ID.'}
-            </p>}
-            <p className="text-xs text-gray-600">
-              {settings.auto_categorize ? 'On. Turn off to change model.' : 'Off. Choose a model and confirm below.'}
-              {' '}Sends merchant names, direction, counts and categories to {settings.api_endpoint || PROTOCOL_ENDPOINT_PLACEHOLDER[settings.preferred_provider]}.
-              {' '}API charges may apply.
-            </p>
-            <ThinkingDepth settings={settings} model={model} saving={saving} onSave={effort => void save({ reasoning_effort: effort })} />
-            {!settings.api_token_set && <p>Save a token for this provider first.</p>}
-            <label className="flex items-center gap-2">
-              <input type="checkbox" checked={settings.auto_categorize}
-                disabled={saving || (!settings.auto_categorize && (!model.trim() || !settings.api_token_set || !!tokenDraft || endpointDraft !== (settings.api_endpoint ?? '')))}
-                onChange={e => void save(e.target.checked
-                  ? { auto_categorize: true, preferred_model: model.trim(), confirm_categorization: true, preferred_provider: settings.preferred_provider, api_endpoint: settings.api_endpoint ?? '' }
-                  : { auto_categorize: false })} />
-              Categorize with AI automatically (daily and when organizing){model.trim() && ' · ' + model.trim()}
-            </label>
-          </>}
-        </div>
-      </div>
-    </section>
-  )
-}
-
 // PriceSettingsSection owns the scheduled price refresh opt-in (#338
 // Phase 3). Kept separate from the AI section: it's a different egress
 // consent (price providers, not AI providers), per ADR-0014 §3.

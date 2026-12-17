@@ -55,8 +55,9 @@ func NewOpenAIProvider(cfg OpenAIConfig) *OpenAIProvider {
 	client := cfg.HTTPClient
 	if client == nil {
 		// No timeout — streaming responses run as long as the model wants;
-		// cancellation is via ctx, which the request honors.
-		client = &http.Client{}
+		// cancellation is via ctx, which the request honors. Never forward a
+		// saved bearer token to a redirect destination.
+		client = &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	}
 	return &OpenAIProvider{apiKey: cfg.APIKey, baseURL: base, http: client}
 }
@@ -97,6 +98,9 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 		// don't honor it simply omit the usage chunk (we tolerate absence).
 		StreamOptions: &openAIStreamOptions{IncludeUsage: true},
 	}
+	if req.Effort != nil {
+		body.ReasoningEffort = req.Effort
+	}
 	if req.MaxTokens > 0 {
 		body.MaxTokens = req.MaxTokens
 	}
@@ -121,15 +125,13 @@ func (p *OpenAIProvider) Stream(ctx context.Context, req Request) (<-chan Delta,
 		return nil, fmt.Errorf("ai: openai request failed: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		// Drain and close so the connection can be reused, then surface the
-		// error body. 401/403 → ErrUnauthorized so the settings UI can prompt
-		// for a new key.
+		// Provider bodies can echo request headers or document text. Keep
+		// them out of errors and logs; 401/403 is a fixed credential error.
 		defer func() { _ = resp.Body.Close() }()
-		errBody, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
 		if resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
-			return nil, fmt.Errorf("%w: %s", ErrUnauthorized, strings.TrimSpace(string(errBody)))
+			return nil, ErrUnauthorized
 		}
-		return nil, fmt.Errorf("ai: openai returned %d: %s", resp.StatusCode, strings.TrimSpace(string(errBody)))
+		return nil, fmt.Errorf("ai: openai returned HTTP %d", resp.StatusCode)
 	}
 
 	out := make(chan Delta, 16)
@@ -237,11 +239,12 @@ func (p *OpenAIProvider) readStream(ctx context.Context, body io.ReadCloser, out
 
 // openAIRequest mirrors POST /chat/completions body (streaming subset).
 type openAIRequest struct {
-	Model         string               `json:"model"`
-	Messages      []openAIMessage      `json:"messages"`
-	Stream        bool                 `json:"stream"`
-	MaxTokens     int                  `json:"max_tokens,omitempty"`
-	StreamOptions *openAIStreamOptions `json:"stream_options,omitempty"`
+	Model           string               `json:"model"`
+	Messages        []openAIMessage      `json:"messages"`
+	Stream          bool                 `json:"stream"`
+	MaxTokens       int                  `json:"max_tokens,omitempty"`
+	StreamOptions   *openAIStreamOptions `json:"stream_options,omitempty"`
+	ReasoningEffort *string              `json:"reasoning_effort,omitempty"`
 }
 
 type openAIMessage struct {

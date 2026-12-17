@@ -75,6 +75,61 @@ func (p *ClaudeProvider) Models(ctx context.Context) ([]string, error) {
 	return sortedIDs(ids), nil
 }
 
+// Models returns installed Ollama tags from GET /api/tags. It uses the same
+// no-redirect, no-response-body error policy as the other model lists.
+func (p *OllamaProvider) Models(ctx context.Context) ([]string, error) {
+	var body struct {
+		Models []struct {
+			Name  string `json:"name"`
+			Model string `json:"model"`
+		} `json:"models"`
+	}
+	if err := getModels(ctx, p.http, p.baseURL+"/api/tags", func(*http.Request) {}, &body); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(body.Models))
+	for _, m := range body.Models {
+		id := m.Name
+		if id == "" {
+			id = m.Model
+		}
+		ids = append(ids, id)
+	}
+	return sortedIDs(ids), nil
+}
+
+// OllamaSupportsImages reads GET {base}/api/show to decide whether the chosen
+// model advertises image input. Unknown fields or an unavailable daemon are
+// reported as false so the UI can explain the unsupported path without a retry.
+func (p *OllamaProvider) OllamaSupportsImages(ctx context.Context, model string) (bool, error) {
+	raw, err := json.Marshal(map[string]string{"model": model})
+	if err != nil {
+		return false, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/api/show", strings.NewReader(string(raw)))
+	if err != nil {
+		return false, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	httpClient := *p.http
+	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	res, err := httpClient.Do(req)
+	if err != nil {
+		return false, err
+	}
+	defer func() { _ = res.Body.Close() }()
+	if res.StatusCode != http.StatusOK {
+		return false, fmt.Errorf("ai: model info: HTTP %d", res.StatusCode)
+	}
+	var body struct {
+		Capabilities []string `json:"capabilities"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&body); err != nil {
+		return false, err
+	}
+	return slices.Contains(body.Capabilities, "vision") || slices.Contains(body.Capabilities, "image"), nil
+}
+
 func getModels(ctx context.Context, client *http.Client, target string, auth func(*http.Request), out any) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {

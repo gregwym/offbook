@@ -1,7 +1,6 @@
 package handler_test
 
 import (
-	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -14,53 +13,38 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
-type stubModelLister struct {
-	ids    []string
-	err    error
-	userID int64
-}
-
-func (s *stubModelLister) Models(_ context.Context, userID int64) ([]string, error) {
-	s.userID = userID
-	return s.ids, s.err
-}
-
-// TestUserSettingsModels_Route covers the backend-only model discovery
-// endpoint and its single fallback error code (#954).
-func TestUserSettingsModels_Route(t *testing.T) {
+// TestUserSettingsHandlerRejectsLegacyAIWrites covers #960's old-client guard:
+// /me/settings only keeps non-AI preferences, and retired per-user AI fields
+// return a refresh-required conflict without writing anything.
+func TestUserSettingsHandlerRejectsLegacyAIWrites(t *testing.T) {
 	gin.SetMode(gin.TestMode)
-	cases := []struct {
-		name       string
-		lister     *stubModelLister
-		attach     bool
-		wantStatus int
-		wantBody   string
-	}{
-		{"lists saved provider models", &stubModelLister{ids: []string{"gpt-5.6-sol", "gpt-6-luna"}}, true, http.StatusOK, `{"data":{"models":["gpt-5.6-sol","gpt-6-luna"]}}`},
-		{"unavailable", &stubModelLister{err: service.ErrModelList}, true, http.StatusBadGateway, `"code":"MODELS_UNAVAILABLE"`},
-		{"no lister", nil, false, http.StatusBadGateway, `"code":"MODELS_UNAVAILABLE"`},
+	r := gin.New()
+	api := r.Group("/api/v1")
+	api.Use(func(c *gin.Context) {
+		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), 7))
+		c.Next()
+	})
+	h := handler.NewUserSettingsHandler(service.NewUserSettingsService(nil, nil))
+	h.Register(api)
+
+	for _, body := range []string{
+		`{"preferred_provider":"openai","api_token":"old"}`,
+		`{"preferred_model":"gpt-6-luna"}`,
+		`{"auto_categorize":true,"confirm_categorization":true}`,
+		`{"reasoning_effort":"high"}`,
+	} {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPatch, "/api/v1/me/settings", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"SETTINGS_REFRESH_REQUIRED"`) {
+			t.Fatalf("PATCH %s: status=%d body=%s", body, w.Code, w.Body.String())
+		}
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			r := gin.New()
-			api := r.Group("/api/v1")
-			api.Use(func(c *gin.Context) {
-				c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), 7))
-				c.Next()
-			})
-			h := handler.NewUserSettingsHandler(service.NewUserSettingsService(nil, nil))
-			if tc.attach {
-				h = h.WithModels(tc.lister)
-			}
-			h.Register(api)
-			w := httptest.NewRecorder()
-			r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me/settings/models", nil))
-			if w.Code != tc.wantStatus || !strings.Contains(w.Body.String(), tc.wantBody) {
-				t.Fatalf("status=%d body=%s", w.Code, w.Body.String())
-			}
-			if tc.attach && tc.lister.userID != 7 {
-				t.Fatalf("lister user = %d, want session user 7", tc.lister.userID)
-			}
-		})
+
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me/settings/models", nil))
+	if w.Code != http.StatusNotFound {
+		t.Fatalf("old model route status=%d, want 404", w.Code)
 	}
 }

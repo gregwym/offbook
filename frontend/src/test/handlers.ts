@@ -18,9 +18,18 @@ export const handlers = [
   http.get(`${API}/me/mcp-key`, () => item({ scope: '' })),
   http.get(`${API}/me/mcp-debug-key`, () => item({ active: false })),
   http.get(`${API}/me/mcp-unified-key`, () => item({ active: false })),
-  http.get(`${API}/me/settings`, () => item(fx.userSettings)),
-  http.patch(`${API}/me/settings`, () => item(fx.userSettings)),
-  http.get(`${API}/me/settings/models`, () => HttpResponse.json({ error: 'unavailable', code: 'MODELS_UNAVAILABLE' }, { status: 502 })),
+  http.get(`${API}/me/settings`, () => item({ user_id: 1, auto_price_refresh: false })),
+  http.patch(`${API}/me/settings`, () => item({ user_id: 1, auto_price_refresh: false })),
+  http.get(`${API}/ai/settings`, () => item(fx.globalAISettings)),
+  http.post(`${API}/ai/connections`, async ({ request }) => {
+    const body = await request.json() as { adopt_existing?: boolean }
+    if (body.adopt_existing) return item(fx.globalAISettings)
+    return HttpResponse.json({ data: fx.globalAISettings.connections[0] }, { status: 201 })
+  }),
+  http.patch(`${API}/ai/connections/:id`, () => item(fx.globalAISettings.connections[0])),
+  http.delete(`${API}/ai/connections/:id`, () => new HttpResponse(null, { status: 204 })),
+  http.get(`${API}/ai/connections/:id/models`, () => item({ models: ['gpt-5.6-sol', 'gpt-6-luna'] })),
+  http.put(`${API}/ai/use-cases/:key`, () => item(fx.globalAISettings)),
   http.get(`${API}/health`, () => item({ status: 'ok', version: 'test-sha' })),
 
   // Categories / accounts / assets

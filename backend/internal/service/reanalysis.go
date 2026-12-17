@@ -2,9 +2,29 @@ package service
 
 import (
 	"encoding/json"
+	"net/url"
+	"strings"
 
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
+
+// officialModelPriceTarget keeps price estimates limited to verified official
+// list prices. A compatible proxy is never priced as the official service just
+// because its model string happens to match a known OpenAI model.
+func officialModelPriceTarget(provider, endpoint string) bool {
+	if provider != "openai" {
+		return false
+	}
+	ep := strings.TrimSpace(endpoint)
+	if ep == "" {
+		return true
+	}
+	u, err := url.Parse(ep)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(u.Hostname(), "api.openai.com")
+}
 
 // AnalysisEstimate is the labeled guess shown before a re-analysis starts
 // (#954). Tokens are approximate (about four characters each) and USD is
@@ -28,6 +48,12 @@ func (b *patternBook) suggestOnly(g *pattern) bool {
 // analysis key. Unsupported models keep their prior request, which behaves
 // as none.
 func (b *patternBook) effectiveEffort() string {
+	if b.globalTarget {
+		if b.globalEffort != "" && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.globalEffort) {
+			return b.globalEffort
+		}
+		return categorization.EffortNone
+	}
 	if b.config != nil && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
 		return b.config.ReasoningEffort
 	}
@@ -37,6 +63,12 @@ func (b *patternBook) effectiveEffort() string {
 // sentEffort is the depth Resolve hands to the provider factory: empty for
 // a model outside the capability table so its request stays unchanged.
 func (b *patternBook) sentEffort() string {
+	if b.globalTarget {
+		if b.globalEffort != "" && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.globalEffort) {
+			return b.globalEffort
+		}
+		return ""
+	}
 	if b.config != nil && categorization.SupportsEffort(b.config.PreferredProvider, value(b.config.PreferredModel), b.config.ReasoningEffort) {
 		return b.config.ReasoningEffort
 	}
@@ -60,7 +92,7 @@ func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 	}
 	out.InputTokens = out.Calls*(categorization.EstimatedPromptTokens+len(options)/4) + chars/4
 	out.OutputTokens = out.Patterns*categorization.EstimatedOutputPerPattern + out.Calls*categorization.ReasoningAllowance(out.Effort)
-	if p, ok := categorization.ModelPrice(provider, model); ok {
+	if p, ok := categorization.ModelPrice(provider, model); ok && b.officialTarget {
 		usd := float64(out.InputTokens)*p.InputPerMillion/1e6 + float64(out.OutputTokens)*p.OutputPerMillion/1e6
 		out.USD = &usd
 	}

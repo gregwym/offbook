@@ -54,8 +54,13 @@ type ImportRowResult struct {
 	// Confidence is the extractor's certainty (0–1) for this row. NeedsReview is
 	// set when a new row's confidence is below reviewConfidenceThreshold; the UI
 	// surfaces these and blocks one-click commit until acknowledged.
-	Confidence  float64 `json:"confidence"`
-	NeedsReview bool    `json:"needs_review"`
+	Confidence    float64   `json:"confidence"`
+	NeedsReview   bool      `json:"needs_review"`
+	Page          int       `json:"page,omitempty"`
+	PostedDate    time.Time `json:"posted_date,omitempty"`
+	SourceText    string    `json:"source_text,omitempty"`
+	SourceLocator string    `json:"source_locator,omitempty"`
+	MemoLines     []string  `json:"memo_lines,omitempty"`
 }
 
 // ImportResult summarizes a statement import attempt. On a preview run nothing
@@ -98,6 +103,9 @@ type ImportResult struct {
 	ClosingBalance      *BalancePreview   `json:"closing_balance,omitempty"`
 	PositionsReconciled int               `json:"positions_reconciled,omitempty"`
 	AdjustmentsWritten  int               `json:"adjustments_written,omitempty"`
+	// Statement is the preview metadata/source checks for AI extraction
+	// (#960). Any blocking issue disables commit in both UI and service.
+	Statement *ingestion.StatementMetadata `json:"statement,omitempty"`
 }
 
 type importLine struct {
@@ -170,10 +178,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if source == "" {
 		source = "csv"
 	}
-	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows)}
+	r := &ImportResult{Source: source, Committed: commit, Mapping: ext.Mapping, Headers: ext.Headers, Rows: []ImportRowResult{}, TotalRows: len(ext.Rows), Statement: ext.Statement}
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
+	opt.Reviewed = false
 	r.Version = checksum(uid, aid, s.documentHash, source, ext.Rows, ext.Positions, ext.ClosingBalance, ext.ClosingBalanceAt, opt, b)
 	if commit && s.review.Version != "" && r.Version != s.review.Version {
 		return nil, ErrDifferenceChanged
@@ -252,7 +261,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, ExternalID: eid}
+		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, ExternalID: eid, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines}
 		l.tx = buildImportTxn(uid, a, source, row, eid, rules, jobID)
 		l.tx.AssetID = l.asset
 		l.evidence = ActivityEvidence{UserID: uid, AccountID: aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, Posted: row.Date}

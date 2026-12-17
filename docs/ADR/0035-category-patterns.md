@@ -1,5 +1,8 @@
 # ADR 0035 · Merchant patterns and category proposals
 
+Per-user AI selection and consent are superseded by [ADR 0037](0037-global-ai-use-cases.md); grouping, cache evidence and re-analysis safety still apply.
+
+
 Accepted for [#816](https://github.com/gregwym/offbook/issues/816) and [#916](https://github.com/gregwym/offbook/issues/916). Updates [ADR 0022](0022-ai-transaction-categorization.md) on consent, payload, providers and verdicts and [ADR 0034](0034-transaction-organization.md) on inference and historical organization.
 
 ## Context

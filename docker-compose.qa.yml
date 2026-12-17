@@ -1,4 +1,14 @@
 services:
+  ai-mock:
+    image: node:22-alpine
+    command: ["node", "/app/ai-mock.mjs"]
+    volumes:
+      - ./acceptance/fixtures/ai-mock.mjs:/app/ai-mock.mjs:ro
+    ports:
+      - "18001:8099"
+    environment:
+      PORT: "8099"
+
   postgres:
     ports: !override
       - "15432:5432"

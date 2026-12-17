@@ -100,6 +100,15 @@ type ParsedRow struct {
 	// columns are mapped. The AI extractor (ADR-0019 phase 2) reports a real
 	// per-row confidence the import service gates "needs review" on.
 	Confidence float64 `json:"confidence"`
+	// Statement evidence (#960). Page is 1-based in the original document;
+	// SourceText and SourceLocator point at the exact line/region so the UI
+	// can open the retained local page without calling the model again.
+	Page          int       `json:"page,omitempty"`
+	PostedDate    time.Time `json:"posted_date,omitempty"`
+	SourceText    string    `json:"source_text,omitempty"`
+	SourceLocator string    `json:"source_locator,omitempty"`
+	MemoLines     []string  `json:"memo_lines,omitempty"`
+	BalanceAfter  string    `json:"balance_after,omitempty"`
 }
 
 // Valid reports whether the row parsed cleanly and can be imported.

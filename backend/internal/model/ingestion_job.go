@@ -28,6 +28,15 @@ type IngestionJob struct {
 	RowsTotal    *int       `json:"rows_total,omitempty"`
 	RowsImported *int       `json:"rows_imported,omitempty"`
 	ErrorMessage *string    `json:"error_message,omitempty"`
+	// Statement-extraction lifecycle (#960). ErrorCode is a fixed, non-sensitive
+	// diagnosis; DispatchState records whether a request may have left this
+	// process; StatementMeta is the non-ledger metadata shown in the preview.
+	ErrorCode        *string         `json:"error_code,omitempty"`
+	DispatchState    string          `gorm:"not null;default:not_sent" json:"dispatch_state"`
+	StatementMeta    json.RawMessage `gorm:"type:jsonb" json:"statement_meta,omitempty"`
+	DiscardedAt      *time.Time      `json:"discarded_at,omitempty"`
+	TargetConfigHash *string         `gorm:"column:target_config_version" json:"target_config_version,omitempty"`
+	TargetConnection *int64          `gorm:"column:target_connection_id" json:"target_connection_id,omitempty"`
 	// Import-history fields (#376). ContentHash is the hex SHA-256 of the
 	// uploaded bytes (duplicate-statement detection); Reconciled is nil when the
 	// document carried no total to compare against.

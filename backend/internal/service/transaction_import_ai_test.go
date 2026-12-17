@@ -80,7 +80,7 @@ func TestExtractAndStage_ThenCommit(t *testing.T) {
 	}
 
 	// Commit applies the staged rows; the extractor is NOT called again.
-	res, err := svc.CommitJob(ctx, userID, *preview.JobID)
+	res, err := svc.Reviewing(service.ImportReview{Version: preview.Version, Reviewed: true}).CommitJob(ctx, userID, *preview.JobID)
 	if err != nil {
 		t.Fatalf("CommitJob: %v", err)
 	}
@@ -157,7 +157,7 @@ func TestCommitJob_ConcurrentCommitsRunOnce(t *testing.T) {
 		go func() {
 			defer wg.Done()
 			<-start
-			_, err := svc.CommitJob(ctx, userID, jobID)
+			_, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, userID, jobID)
 			errs <- err
 		}()
 	}
@@ -211,7 +211,7 @@ func TestCommitJob_FailedCommitCanRetry(t *testing.T) {
 		Update("extraction", []byte(`"not an extraction"`)).Error; err != nil {
 		t.Fatalf("corrupt job: %v", err)
 	}
-	if _, err := svc.CommitJob(ctx, userID, *preview.JobID); err == nil {
+	if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, userID, *preview.JobID); err == nil {
 		t.Fatal("commit of a corrupt job succeeded")
 	}
 	job, err := repository.NewIngestionJobRepository(g).GetForUser(ctx, userID, *preview.JobID)
@@ -286,7 +286,7 @@ func TestCommitJob_FailureAfterInsertRollsBack(t *testing.T) {
 	}
 	jobID := *preview.JobID
 
-	if _, err := svc.CommitJob(ctx, userID, jobID); err == nil {
+	if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, userID, jobID); err == nil {
 		t.Fatal("commit with a rejected position succeeded")
 	}
 	if got := liveTxnCount(t, g, accountID); got != 0 {
@@ -310,7 +310,11 @@ func TestCommitJob_FailureAfterInsertRollsBack(t *testing.T) {
 		Update("extraction", mustJSON(t, ingestion.Extraction{Source: "pdf", Rows: importRows()})).Error; err != nil {
 		t.Fatalf("restage job: %v", err)
 	}
-	res, err := svc.CommitJob(ctx, userID, jobID)
+	refreshed, err := svc.GetImportJob(ctx, userID, jobID)
+	if err != nil || refreshed.Preview == nil {
+		t.Fatalf("refreshed preview: %+v, %v", refreshed, err)
+	}
+	res, err := svc.Reviewing(service.ImportReview{Version: refreshed.Preview.Version}).CommitJob(ctx, userID, jobID)
 	if err != nil {
 		t.Fatalf("retry CommitJob: %v", err)
 	}

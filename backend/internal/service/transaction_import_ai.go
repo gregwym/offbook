@@ -20,6 +20,9 @@ var (
 	ErrImportStagingUnavailable = errors.New("ai import staging not configured")
 	ErrImportJobNotFound        = errors.New("import job not found")
 	ErrImportJobNotPending      = errors.New("import job is not awaiting commit")
+	ErrImportBlocked            = errors.New("this preview has unresolved blocking checks and cannot be committed")
+	ErrImportJobDiscarded       = errors.New("this preview was discarded")
+	ErrImportAckRequired        = errors.New("confirm viewing the low-confidence or unverified rows before importing")
 )
 
 // ExtractAndStage runs a document extractor over a raw statement (the extractor
@@ -60,6 +63,23 @@ func (s *TransactionService) ExtractAndStageWith(
 		return nil, err
 	}
 	hash := contentHash(doc.Data)
+	if active, aerr := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); aerr == nil && active != nil {
+		// Same user/account/file already processing or awaiting preview: resume
+		// that staged job instead of paying for another extraction.
+		var old ingestion.Extraction
+		if len(active.Extraction) > 0 && json.Unmarshal(active.Extraction, &old) == nil {
+			scoped := *s
+			scoped.documentHash = hash
+			preview, err := scoped.ImportStatement(ctx, userID, accountID, &old, false)
+			if err != nil {
+				return nil, err
+			}
+			reconcile(preview, &old)
+			id := active.ID
+			preview.JobID = &id
+			return preview, nil
+		}
+	}
 	prior, err := s.findPrior(ctx, userID, accountID, hash)
 	if err != nil {
 		return nil, err
@@ -93,16 +113,20 @@ func (s *TransactionService) ExtractAndStageWith(
 	extractorKind := "ai"
 	total := len(ext.Rows)
 	job := &model.IngestionJob{
-		UserID:      userID,
-		Source:      ext.Source,
-		Extractor:   &extractorKind,
-		Provider:    &providerName,
-		ConsentedAt: consentedAt,
-		AccountID:   &accountID,
-		Status:      "extracted",
-		RowsTotal:   &total,
-		Extraction:  staged,
-		ContentHash: &hash,
+		UserID:        userID,
+		Source:        ext.Source,
+		Extractor:     &extractorKind,
+		Provider:      &providerName,
+		ConsentedAt:   consentedAt,
+		AccountID:     &accountID,
+		Status:        "extracted",
+		DispatchState: "received",
+		RowsTotal:     &total,
+		Extraction:    staged,
+		ContentHash:   &hash,
+	}
+	if ext.Statement != nil {
+		job.StatementMeta, _ = json.Marshal(ext.Statement)
 	}
 	applyResultToJob(job, preview)
 	job.RowsImported = nil // set at commit
@@ -131,8 +155,14 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 		}
 		return nil, err
 	}
+	if job.DiscardedAt != nil {
+		return nil, ErrImportJobDiscarded
+	}
 	if job.Status != "extracted" {
 		return nil, ErrImportJobNotPending
+	}
+	if jobBlocked(job) {
+		return nil, ErrImportBlocked
 	}
 	if job.AccountID == nil {
 		return nil, fmt.Errorf("staged job %d has no account", jobID)
@@ -184,6 +214,26 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 		if err := json.Unmarshal(job.Extraction, &ext); err != nil {
 			return fmt.Errorf("rehydrate staged extraction: %w", err)
 		}
+		if ext.Statement.HasBlockingIssue() {
+			return ErrImportBlocked
+		}
+		// Recompute the preview under the ledger lock so the commit decision
+		// (version, known problems and acknowledgements) is bound to the exact
+		// preview the user saw, not to a stale UI flag.
+		preview, err := ts.ImportStatement(ctx, userID, *job.AccountID, &ext, false)
+		if err != nil {
+			return err
+		}
+		reconcile(preview, &ext)
+		if preview.ErrorCount > 0 || (ext.Statement != nil && preview.Reconciled != nil && !*preview.Reconciled) {
+			return ErrImportBlocked
+		}
+		if s.review.Version == "" || preview.Version != s.review.Version {
+			return ErrDifferenceChanged
+		}
+		if previewNeedsAck(&ext, preview) && !s.review.Reviewed {
+			return ErrImportAckRequired
+		}
 		r, err := ts.importStatement(ctx, userID, *job.AccountID, &ext, true, &jobID)
 		if err != nil {
 			return err
@@ -214,24 +264,218 @@ func (s *TransactionService) CommitJob(ctx context.Context, userID, jobID int64)
 	return res, nil
 }
 
-// reconcile compares the signed sum of valid (importable) rows to any statement
-// total the extractor detected, and records the result on the preview for the
-// UI. With no detected total, Reconciled stays nil (not applicable) — we fall
-// back to per-row confidence + mandatory review (ADR-0019 §3). A match (in
-// magnitude, since totals' sign conventions vary) sets Reconciled true.
-func reconcile(res *ImportResult, ext *ingestion.Extraction) {
-	sum := decimal.Zero
-	for _, r := range ext.Rows {
-		if r.Valid() && !r.Report() && r.Symbol == "" {
-			sum = sum.Add(r.Amount)
+func jobBlocked(job *model.IngestionJob) bool {
+	if job == nil {
+		return false
+	}
+	var meta ingestion.StatementMetadata
+	if len(job.StatementMeta) > 0 && json.Unmarshal(job.StatementMeta, &meta) == nil {
+		return meta.HasBlockingIssue()
+	}
+	if len(job.Extraction) > 0 {
+		var ext ingestion.Extraction
+		if json.Unmarshal(job.Extraction, &ext) == nil && ext.Statement != nil {
+			return ext.Statement.HasBlockingIssue()
 		}
 	}
-	res.RowSum = sum.String()
+	return false
+}
+
+func decimalFrom(s string) (decimal.Decimal, bool) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return decimal.Zero, false
+	}
+	d, err := decimal.NewFromString(strings.ReplaceAll(s, ",", ""))
+	return d, err == nil
+}
+
+func previewNeedsAck(ext *ingestion.Extraction, preview *ImportResult) bool {
+	if preview != nil && preview.ReviewCount > 0 {
+		return true
+	}
+	if ext != nil && ext.Statement != nil {
+		for _, issue := range ext.Statement.Issues {
+			if issue.Severity != "blocking" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func structuredMovement(rows []ingestion.ParsedRow) (net, debits, credits decimal.Decimal, debitCount, creditCount int, included []ingestion.ParsedRow) {
+	for _, r := range rows {
+		if !r.Valid() || r.Report() || r.Symbol != "" {
+			continue
+		}
+		included = append(included, r)
+		net = net.Add(r.Amount)
+		if r.Amount.IsNegative() {
+			debits = debits.Add(r.Amount.Abs())
+			debitCount++
+		} else if r.Amount.IsPositive() {
+			credits = credits.Add(r.Amount)
+			creditCount++
+		}
+	}
+	return
+}
+
+func statementLiability(accountType string) bool {
+	switch strings.ToLower(strings.TrimSpace(accountType)) {
+	case "credit_card", "loan":
+		return true
+	default:
+		return false
+	}
+}
+
+func statementBrokerage(accountType string, hasPositions bool) bool {
+	if hasPositions {
+		return true
+	}
+	switch strings.ToLower(strings.TrimSpace(accountType)) {
+	case "brokerage", "investment", "crypto":
+		return true
+	default:
+		return false
+	}
+}
+
+func structuredReconciled(ext *ingestion.Extraction, net, debits, credits decimal.Decimal, debitCount, creditCount int, included []ingestion.ParsedRow) *bool {
+	st := ext.Statement
+	if st == nil {
+		return nil
+	}
+	evidence, matched := false, true
+	liability := statementLiability(st.AccountType)
+	brokerage := statementBrokerage(st.AccountType, len(ext.Positions) > 0)
+	s := st.Summary
+	if strings.TrimSpace(s.Net) != "" {
+		evidence = true
+		listed, ok := decimalFrom(s.Net)
+		if !ok || !statementNetMatches(net, listed, liability) {
+			matched = false
+		}
+	}
+	if strings.TrimSpace(s.Opening) != "" && strings.TrimSpace(s.Closing) != "" {
+		evidence = true
+		opening, okO := decimalFrom(s.Opening)
+		closing, okC := decimalFrom(s.Closing)
+		if !okO || !okC || !statementOpeningClosingMatches(opening, net, closing, liability) {
+			matched = false
+		}
+	}
+	if strings.TrimSpace(s.Debits) != "" {
+		evidence = true
+		listed, ok := decimalFrom(s.Debits)
+		if !ok || !listed.Abs().Equal(debits) {
+			matched = false
+		}
+	}
+	if strings.TrimSpace(s.Credits) != "" {
+		evidence = true
+		listed, ok := decimalFrom(s.Credits)
+		if !ok || !listed.Abs().Equal(credits) {
+			matched = false
+		}
+	}
+	if s.DebitCount > 0 {
+		evidence = true
+		if s.DebitCount != debitCount {
+			matched = false
+		}
+	}
+	if s.CreditCount > 0 {
+		evidence = true
+		if s.CreditCount != creditCount {
+			matched = false
+		}
+	}
+	hasBalance := false
+	for _, r := range included {
+		if r.BalanceAfter != "" {
+			hasBalance = true
+			break
+		}
+	}
+	if hasBalance {
+		evidence = true
+		var running *decimal.Decimal
+		if op, ok := decimalFrom(s.Opening); ok {
+			copy := op
+			running = &copy
+		}
+		for _, r := range included {
+			var expected *decimal.Decimal
+			if running != nil {
+				v := running.Add(r.Amount)
+				expected = &v
+			}
+			if r.BalanceAfter != "" {
+				after, ok := decimalFrom(r.BalanceAfter)
+				if !ok {
+					matched = false
+					continue
+				}
+				if expected != nil && !expected.Equal(after) {
+					matched = false
+				}
+				copy := after
+				running = &copy
+			} else if expected != nil {
+				running = expected
+			}
+		}
+	}
+	if ext.ClosingBalance != nil && strings.TrimSpace(s.Closing) != "" && !brokerage {
+		evidence = true
+		closing, ok := decimalFrom(s.Closing)
+		matches := ok && (ext.ClosingBalance.Equal(closing) || (liability && ext.ClosingBalance.Equal(closing.Neg())))
+		if !matches {
+			matched = false
+		}
+	}
+	if !evidence {
+		// No signed structural evidence: arbitrary model totals (doc_totals)
+		// are not enough to claim a match.
+		return nil
+	}
+	return &matched
+}
+
+func statementNetMatches(rowNet, listed decimal.Decimal, liability bool) bool {
+	if rowNet.Equal(listed) {
+		return true
+	}
+	return liability && rowNet.Neg().Equal(listed)
+}
+
+func statementOpeningClosingMatches(opening, rowNet, closing decimal.Decimal, liability bool) bool {
+	if opening.Add(rowNet).Equal(closing) {
+		return true
+	}
+	return liability && opening.Sub(rowNet).Equal(closing)
+}
+
+// reconcile compares the signed sum of valid (importable) rows to statement
+// evidence and records the result on the preview for the UI. Structured AI
+// statements use their signed opening/closing, breakdown, counts and running
+// balances; arbitrary absolute totals never count as a match. Legacy
+// non-structured imports (CSV and older jobs) keep the existing behaviour.
+func reconcile(res *ImportResult, ext *ingestion.Extraction) {
+	net, debits, credits, debitCount, creditCount, included := structuredMovement(ext.Rows)
+	res.RowSum = net.String()
 	res.DocTotals = ext.DocTotals
+	if ext.Statement != nil {
+		res.Reconciled = structuredReconciled(ext, net, debits, credits, debitCount, creditCount, included)
+		return
+	}
 	if len(ext.DocTotals) == 0 {
 		return // not applicable
 	}
-	absSum := sum.Abs()
+	absSum := net.Abs()
 	matched := false
 	for _, t := range ext.DocTotals {
 		dt, err := decimal.NewFromString(strings.TrimSpace(t))
