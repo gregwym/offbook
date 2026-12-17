@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -24,6 +25,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
+
+func TestMain(m *testing.M) {
+	os.Exit(testutil.RunWithTestDB(m))
+}
 
 type statementTestEnv struct {
 	g         *gorm.DB
