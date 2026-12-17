@@ -20,6 +20,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/shopspring/decimal"
 )
 
 type statementFixture struct{ data *ingestion.Extraction }
@@ -570,4 +571,167 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			}
 		}
 	}
+
+	t.Run("manual_backfill", func(t *testing.T) {
+		money := func(s string) decimal.Decimal { return decimal.RequireFromString(s) }
+		acct := newAccount("checking", "1422.60")
+		// Keep the existing synthetic opening/observation day pattern.
+		check(db.Exec("UPDATE account_balance_observations SET as_of='2026-04-30' WHERE account_id=?", acct.ID).Error)
+		check(db.Exec("UPDATE transactions SET transaction_date='2026-04-30' WHERE account_id=?", acct.ID).Error)
+		var observation model.AccountBalanceObservation
+		check(db.Where("account_id=? AND source='manual'", acct.ID).First(&observation).Error)
+		wantOpening := func(day, amount string) {
+			t.Helper()
+			var opening model.Transaction
+			check(db.First(&opening, "account_id=? AND kind=?", acct.ID, model.KindOpeningBalance).Error)
+			if opening.TransactionDate.Format("2006-01-02") != day || !opening.Amount.Equal(money(amount)) {
+				t.Fatalf("opening = %s on %s, want %s on %s", opening.Amount, opening.TransactionDate.Format("2006-01-02"), amount, day)
+			}
+		}
+		wantBalance := func(want string) {
+			t.Helper()
+			if got := balance(acct); got != want {
+				t.Fatalf("balance = %s, want %s", got, want)
+			}
+		}
+		flows := func() []model.Transaction {
+			t.Helper()
+			var rows []model.Transaction
+			check(db.Where("account_id=? AND kind=?", acct.ID, model.KindFlow).Order("id").Find(&rows).Error)
+			return rows
+		}
+		wantObservation := func() {
+			t.Helper()
+			var current model.AccountBalanceObservation
+			check(db.First(&current, observation.ID).Error)
+			if current.ID != observation.ID || current.Source != "manual" || !current.AsOf.Equal(observation.AsOf) || !current.ObservedQuantity.Equal(observation.ObservedQuantity) {
+				t.Fatalf("original manual observation changed: %+v -> %+v", observation, current)
+			}
+			var detail service.AccountResponse
+			do("GET", path(acct), "", 200, &detail)
+			if detail.LastObservedAt == nil || !detail.LastObservedAt.Equal(observation.AsOf) || detail.LastObservedSource == nil || *detail.LastObservedSource != "manual" || detail.LastObservedBalance == nil || !detail.LastObservedBalance.Equal(observation.ObservedQuantity) {
+				t.Fatalf("account does not keep the original manual observation: %+v", detail)
+			}
+		}
+		var adjustments int64
+		check(db.Model(&model.Transaction{}).Where("account_id=? AND kind=?", acct.ID, model.KindAdjustment).Count(&adjustments).Error)
+		if adjustments != 0 {
+			t.Fatalf("adjustments = %d, want 0", adjustments)
+		}
+		if observation.ObservedQuantity.String() != "1422.6" || observation.AsOf.UTC().Format("2006-01-02") != "2026-04-30" {
+			t.Fatalf("seed observation = %+v", observation)
+		}
+		wantBalance("1422.6")
+		wantOpening("2026-04-30", "1422.60")
+		wantObservation()
+
+		early := "Date,Description,Amount\n2026-04-01,Salary,2400\n2026-04-05,Groceries,-68.40\n2026-04-10,Coffee,-4.50\n2026-04-10,Coffee,-4.50\n2026-04-20,Rent,-900\n"
+		preview := upload(acct, "activity.csv", early, false, nil)
+		if preview.NewCount != 5 || preview.DuplicateCount != 0 || preview.ErrorCount != 0 || preview.ReviewCount != 0 {
+			t.Fatalf("preview = %+v", preview)
+		}
+		for _, row := range preview.Rows {
+			if row.Status != service.ImportNew {
+				t.Fatalf("early row was not ready to import: %+v", row)
+			}
+		}
+		wantBalance("1422.6")
+		wantOpening("2026-04-30", "1422.60")
+		wantObservation()
+		if rows := flows(); len(rows) != 0 {
+			t.Fatalf("preview posted %d flows", len(rows))
+		}
+
+		review = fmt.Sprintf("{\"version\":%q}", preview.Version)
+		committed := upload(acct, "activity.csv", early, true, nil)
+		review = ""
+		if committed.JobID == nil || committed.InsertedCount != 5 || committed.NewCount != 5 || committed.DuplicateCount != 0 || committed.ReviewCount != 0 {
+			t.Fatalf("commit = %+v", committed)
+		}
+		wantBalance("1422.6")
+		wantOpening("2026-04-01", "0")
+		wantObservation()
+		rows := flows()
+		if len(rows) != 5 {
+			t.Fatalf("posted %d flows, want 5", len(rows))
+		}
+		wantFlows := map[string]int{
+			"2026-04-01|Salary|2400":     1,
+			"2026-04-05|Groceries|-68.4": 1,
+			"2026-04-10|Coffee|-4.5":     2,
+			"2026-04-20|Rent|-900":       1,
+		}
+		gotFlows := map[string]int{}
+		for _, row := range rows {
+			desc := ""
+			if row.Description != nil {
+				desc = *row.Description
+			}
+			gotFlows[fmt.Sprintf("%s|%s|%s", row.TransactionDate.Format("2006-01-02"), desc, row.Amount)]++
+		}
+		if fmt.Sprint(gotFlows) != fmt.Sprint(wantFlows) {
+			t.Fatalf("flows = %v, want %v", gotFlows, wantFlows)
+		}
+
+		replay := upload(acct, "other.csv", early, false, nil)
+		if replay.NewCount != 0 || replay.DuplicateCount != 5 || replay.ErrorCount != 0 || replay.ReviewCount != 0 {
+			t.Fatalf("replay = %+v", replay)
+		}
+		wantBalance("1422.6")
+		if len(flows()) != 5 {
+			t.Fatalf("replay changed flows: %d", len(flows()))
+		}
+		wantObservation()
+
+		laterFile := "Date,Description,Amount\n2026-05-02,Later,-10\n"
+		laterPreview := upload(acct, "later.csv", laterFile, false, nil)
+		if laterPreview.NewCount != 1 || laterPreview.DuplicateCount != 0 || laterPreview.ErrorCount != 0 || laterPreview.ReviewCount != 0 {
+			t.Fatalf("later preview = %+v", laterPreview)
+		}
+		wantBalance("1422.6")
+		review = fmt.Sprintf("{\"version\":%q}", laterPreview.Version)
+		later := upload(acct, "later.csv", laterFile, true, nil)
+		review = ""
+		if later.JobID == nil || later.InsertedCount != 1 {
+			t.Fatalf("later commit = %+v", later)
+		}
+		wantBalance("1412.6")
+		wantOpening("2026-04-01", "0")
+		wantObservation()
+		if len(flows()) != 6 {
+			t.Fatalf("later flow missing: %d", len(flows()))
+		}
+		var history []service.ImportHistoryEntry
+		do("GET", path(acct)+"/imports", "", 200, &history)
+		if len(history) != 2 || history[0].JobID != *later.JobID || history[1].JobID != *committed.JobID || history[0].UndoneAt != nil || history[1].UndoneAt != nil {
+			t.Fatalf("history before undo = %+v", history)
+		}
+
+		// Undo newest first, the order the history offers while both stand.
+		undo(acct, *later.JobID)
+		wantBalance("1422.6")
+		wantOpening("2026-04-01", "0")
+		wantObservation()
+		if len(flows()) != 5 {
+			t.Fatalf("undo later left %d flows, want 5", len(flows()))
+		}
+		history = nil
+		do("GET", path(acct)+"/imports", "", 200, &history)
+		if len(history) != 2 || history[0].JobID != *later.JobID || history[0].UndoneAt == nil || history[1].JobID != *committed.JobID || history[1].UndoneAt != nil {
+			t.Fatalf("history after later undo = %+v", history)
+		}
+
+		undo(acct, *committed.JobID)
+		wantBalance("1422.6")
+		wantOpening("2026-04-30", "1422.60")
+		wantObservation()
+		if len(flows()) != 0 {
+			t.Fatalf("undo backfill left %d flows", len(flows()))
+		}
+		history = nil
+		do("GET", path(acct)+"/imports", "", 200, &history)
+		if len(history) != 2 || history[0].UndoneAt == nil || history[1].UndoneAt == nil {
+			t.Fatalf("history after both undos = %+v", history)
+		}
+	})
 }
