@@ -433,8 +433,13 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			purpose := digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
 				value(t.CategorizationMethod), value(next.CategoryID), value(next.CategorizationRuleID),
 				t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
+			// A posting can reopen only its own review. Keep the provider
+			// cache keyed by purpose, but separate different review histories.
+			reopen := !daily && reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src)
 			groupKey := purpose
-			if evidenceOnly {
+			if reopen {
+				groupKey = "posted:" + purpose
+			} else if evidenceOnly {
 				groupKey = "settled:" + purpose
 			}
 			g := byKey[groupKey]
@@ -454,7 +459,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 					},
 					mapped: m, bank: src, fixed: fixed, conflictingChoices: choice.count > 0 && choice.category == 0,
 					exactHistory:        choice.count > 0 && choice.category != 0 && strings.TrimSpace(src.Detailed) != "",
-					reopenUncategorized: !daily && reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src),
+					reopenUncategorized: reopen,
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {

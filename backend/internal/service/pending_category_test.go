@@ -236,3 +236,65 @@ func TestOrganizePendingCategory(t *testing.T) {
 		})
 	}
 }
+
+func TestOrganizePendingCategorySeparateReviews(t *testing.T) {
+	for _, first := range []string{"pending", "already posted"} {
+		t.Run(first+" first", func(t *testing.T) {
+			_, uid, account, _, db := newRuleApplySvc(t)
+			ctx := t.Context()
+			fake := &fakeCategorizer{}
+			svc, _ := patternsForTest(t, db, uid, fake)
+			// Same merchant and bank evidence, but only the pending row
+			// is acknowledged through Organize. Exercise both scan orders.
+			purchase := func(pending bool) *model.Transaction {
+				row := mkTxn(t, db, uid, account, merchant("Harbor Books"), func(r *model.Transaction) {
+					r.Source, r.Pending = "plaid", pending
+					if !pending {
+						r.ReviewedAt = new(time.Now().UTC())
+					}
+				})
+				sourceFor(t, db, row, "bank", repeatBank)
+				return row
+			}
+			pending, other := purchase(first == "pending"), purchase(first != "pending")
+			if !pending.Pending {
+				pending, other = other, pending
+			}
+			before, err := svc.Preview(ctx, uid, "organize")
+			if err != nil || len(before.Groups) != 1 || !before.Groups[0].ReviewOnly {
+				t.Fatalf("expected just the pending review: %+v %v", before.Groups, err)
+			}
+			if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{before.Groups[0].Key}}); err != nil {
+				t.Fatal(err)
+			}
+			if err := db.Model(pending).Update("pending", false).Error; err != nil {
+				t.Fatal(err)
+			}
+			after, err := svc.Preview(ctx, uid, "organize")
+			if err != nil || len(after.Groups) != 1 || after.Groups[0].Count != 1 || after.Groups[0].ReviewOnly {
+				t.Fatalf("expected a category decision for the newly posted row alone: %+v %v", after.Groups, err)
+			}
+			if _, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: after.AnalysisKey}); err != nil {
+				t.Fatal(err)
+			}
+			if len(fake.candidates) != 1 || len(fake.candidates[0]) != 1 || fake.candidates[0][0].Count != 1 {
+				t.Fatalf("only the independently reviewed purchase belongs in analysis: %+v", fake.candidates)
+			}
+			key := after.Groups[0].Key
+			category := categorySlugID(t, db, "shopping")
+			res, err := svc.Organize(ctx, uid, false, service.PatternRequest{
+				Selected: []string{key}, Choices: map[string]int64{key: category},
+			})
+			if err != nil || res.Updated != 1 || res.Recategorized != 1 {
+				t.Fatalf("apply category: %+v %v", res, err)
+			}
+			txs := repository.NewTransactionRepository(db)
+			for id, want := range map[int64]int64{pending.ID: category, other.ID: 0} {
+				row, err := txs.GetByID(ctx, uid, id)
+				if err != nil || row.ReviewedAt == nil || valueInt64(row.CategoryID) != want {
+					t.Fatalf("row %d: want reviewed with category %d, got %+v %v", id, want, row, err)
+				}
+			}
+		})
+	}
+}
