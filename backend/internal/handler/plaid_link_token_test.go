@@ -34,13 +34,18 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 			"documentation_url":"https://private.example/redirect",
 			"suggested_action":"private-action"
 		}`
-		generic = "Plaid couldn’t start the connection. Try again. If it still fails, share this message with your Offbook administrator."
+		generic  = "Plaid couldn’t start the connection. Try again. If it still fails, share this message with your Offbook administrator."
+		canada   = "Canadian banks aren’t available on this Plaid account yet."
+		noCredit = "This connection won’t request credit and loan details or holder names."
+		noInvest = "This connection won’t request investments or holder names."
+		noAddOns = "Only bank and card transactions were requested."
 	)
 	for _, tc := range []struct {
-		name      string
-		product   string
-		responses []string
-		wantError string
+		name       string
+		product    string
+		responses  []string
+		wantNotice string
+		wantError  string
 	}{
 		{
 			name:      "brokerage succeeds with Investments",
@@ -51,13 +56,15 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 		// the same request for the US alone tells a Canada-only gap (the US
 		// request succeeds) from a shared product gap (the next step keeps both).
 		{name: "default with both consents and optional name", product: "transactions", responses: []string{success}},
-		{name: "Canada rejected, US keeps both consents", product: "transactions", responses: []string{invalid, success}},
-		{name: "Canada rejected by Link customization, US keeps both consents", product: "transactions", responses: []string{strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_LINK_CUSTOMIZATION", 1), success}},
+		{name: "Canada rejected, US keeps both consents", product: "transactions", responses: []string{invalid, success}, wantNotice: canada},
+		{name: "Canada rejected by Link customization, US keeps both consents", product: "transactions", responses: []string{strings.Replace(invalid, "INVALID_PRODUCT", "INVALID_LINK_CUSTOMIZATION", 1), success}, wantNotice: canada},
+		// Missing optional holder names alone is not a warning: successful Link opens normally.
 		{name: "without optional identity in both countries", product: "transactions", responses: []string{invalid, invalid, success}},
-		{name: "US without identity, Canada rejected", product: "transactions", responses: []string{invalid, invalid, invalid, success}},
-		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}},
-		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, success}},
-		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, success}},
+		// With optional names gone, a Canada-only gap keeps just the region notice.
+		{name: "US without identity, Canada rejected", product: "transactions", responses: []string{invalid, invalid, invalid, success}, wantNotice: canada},
+		{name: "without liabilities", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, success}, wantNotice: noCredit},
+		{name: "without investments", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, success}, wantNotice: noInvest},
+		{name: "transactions only", product: "transactions", responses: []string{invalid, invalid, invalid, invalid, invalid, invalid, invalid, invalid, success}, wantNotice: noAddOns},
 		{
 			name:      "bank still rejected with Transactions only",
 			product:   "transactions",
@@ -183,12 +190,8 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			if tc.wantError == "" {
-				if (len(requests) > 1) != (got.Data.Notice != "") {
-					t.Errorf("unexpected scope notice: %q", got.Data.Notice)
-				}
-				usOnly := len(requests)%2 == 0
-				if usOnly != strings.HasPrefix(got.Data.Notice, "Canadian banks aren’t available on this Plaid account yet.") {
-					t.Errorf("Canada notice = %q, want it only when the US-only request succeeded", got.Data.Notice)
+				if got.Data.Notice != tc.wantNotice {
+					t.Errorf("notice = %q, want %q", got.Data.Notice, tc.wantNotice)
 				}
 				if res.Code != http.StatusOK || got.Data.LinkToken != token {
 					t.Errorf("status = %d, response = %s, want 200 with Link token", res.Code, res.Body)
