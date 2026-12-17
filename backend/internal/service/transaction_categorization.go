@@ -811,7 +811,7 @@ func (b *patternBook) recordRepeatHistory(t *model.Transaction, src repository.B
 		return
 	}
 	key := choiceKey(t, src.Detailed)
-	if !key.debit || key.name == "" {
+	if !key.debit || key.name == "" || strings.TrimSpace(key.purpose) == "" {
 		return
 	}
 	c, ok := b.cats[cat]

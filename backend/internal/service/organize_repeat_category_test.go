@@ -310,11 +310,15 @@ func TestOrganizeRepeatCategoryBoundaries(t *testing.T) {
 		repeatRow(t, db, uid, acct, sub, "Cash Purpose", "2026-04-01", repeatBank, repeatReviewed(sub, "ai"))
 		cashTarget := mkTxn(t, db, uid, acct, merchant("Cash Purpose"), repeatDay(5, 2))
 		sourceFor(t, db, cashTarget, "bank", "")
+		// Two missing bank details do not establish a shared purpose.
+		repeatRow(t, db, uid, acct, sub, "Unknown Purpose", "2026-04-01", "{}")
+		unknownTarget := mkTxn(t, db, uid, acct, merchant("Unknown Purpose"), repeatDay(5, 2))
+		sourceFor(t, db, unknownTarget, "bank", "{}")
 		p, err := svc.Preview(ctx, uid, "organize")
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"Vault Ledger", "Cash Purpose"} {
+		for _, name := range []string{"Vault Ledger", "Cash Purpose", "Unknown Purpose"} {
 			g := repeatGroup(t, p, name)
 			if !g.Review || !g.NoSuggestion || g.ChangesCategory {
 				t.Fatalf("%s inherited a different purpose: %+v", name, g)
