@@ -58,7 +58,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   const { accounts: allAccounts, fetch: fetchAccounts } = useAccountsStore()
   const scopedAccount = scope?.account
   const accounts = useMemo(() => scopedAccount ? [scopedAccount] : allAccounts, [allAccounts, scopedAccount])
-  const { assets, fetch: fetchAssets } = useAssetsStore()
+  const { assets, loaded: assetsLoaded, fetch: fetchAssets, refresh: refreshAssets } = useAssetsStore()
   const { categories: savedCategories, fetch: fetchCategories } = useCategoriesStore()
   const categories = useMemo(() => {
     const personalNames = new Set(savedCategories.filter((c) => !c.is_system).map((c) => c.name.toLowerCase()))
@@ -582,6 +582,35 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     }
     return partners
   }, [transactions])
+
+  // A sync can add securities after this session cached the catalog. When a
+  // loaded round of rows (including a trade_partner) names an asset the cache
+  // does not know, refresh it once for the page; pending calls coalesce in the
+  // store. Keying by the round and missing ids means a failed refresh or a
+  // still-missing asset is not retried in a loop.
+  const missingAssetKey = useMemo(() => {
+    const missing = new Set<number>()
+    const note = (id: number) => {
+      if (id > 0 && !assetByID.has(id)) missing.add(id)
+    }
+    for (const t of transactions) {
+      note(t.asset_id)
+      if (t.trade_partner) note(t.trade_partner.asset_id)
+    }
+    return [...missing].sort((a, b) => a - b).join(',')
+  }, [transactions, assetByID])
+  const assetRoundKey = useMemo(
+    () => transactions.map((t) => `${t.id}:${t.asset_id}:${t.trade_partner?.asset_id ?? ''}`).join('|'),
+    [transactions],
+  )
+  const assetRefreshAttempt = useRef<{ round: string; missing: string } | null>(null)
+  useEffect(() => {
+    if (!assetsLoaded || missingAssetKey === '') return
+    const last = assetRefreshAttempt.current
+    if (last?.round === assetRoundKey && last.missing === missingAssetKey) return
+    assetRefreshAttempt.current = { round: assetRoundKey, missing: missingAssetKey }
+    void refreshAssets()
+  }, [assetsLoaded, missingAssetKey, assetRoundKey, refreshAssets])
 
   return (
     <div>
@@ -1346,10 +1375,24 @@ type RowProps = {
 
 const PENDING_HINT = 'Your bank hasn’t posted this yet. Your edits will carry over when it posts.'
 
+function effectiveDecimals(amount: string): number {
+  return amount.trim().split('.')[1]?.replace(/0+$/, '').length ?? 0
+}
+
+// Rows without an asset id predate the per-asset backfill and stay in the
+// account's cash currency. Once an account is known, its primary quote asset
+// is the only cash unit; any other known asset is a security quantity, even
+// before its symbol arrives from the catalog.
+function isCashUnit(assetID: number | null | undefined, asset: Asset | undefined, account: Account | undefined): boolean {
+  if (!(typeof assetID === 'number' && assetID > 0)) return true
+  if (account?.primary_quote_asset_id != null) return assetID === account.primary_quote_asset_id
+  return asset?.kind === 'fiat'
+}
+
 function tradeLegDisplay(leg: Transaction, asset?: Asset, account?: Account) {
-  const isCash = leg.asset_id === account?.primary_quote_asset_id
+  const isCash = isCashUnit(leg.asset_id, asset, account)
   const symbol = asset?.symbol ?? (isCash ? account?.currency : undefined) ?? '—'
-  const decimals = leg.amount.trim().split('.')[1]?.replace(/0+$/, '').length ?? 0
+  const decimals = effectiveDecimals(leg.amount)
   const digits = isCash ? Math.max(asset?.precision ?? 2, decimals) : decimals
   const direction = !/[1-9]/.test(leg.amount) ? 'unchanged' : leg.amount.trim().startsWith('-') ? 'out' : 'in'
   return {
@@ -1359,12 +1402,20 @@ function tradeLegDisplay(leg: Transaction, asset?: Asset, account?: Account) {
 }
 
 function TransactionRow({ tx, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
-  // Per ADR-0013, the unit on a transaction is asset_id. Display currency
-  // = asset.symbol when available; fall back to the parent account's
-  // currency for older rows that haven't been backfilled.
-  const currency = asset?.symbol ?? account?.currency ?? 'USD'
+  // Per ADR-0013, the unit on a transaction is asset_id. A cash row falls back
+  // to the account currency for older rows without an id; a security row only
+  // uses its own symbol, never the account currency while that symbol loads.
+  const isCash = isCashUnit(tx.asset_id, asset, account)
+  const currency = asset?.symbol ?? (isCash ? account?.currency ?? 'USD' : undefined) ?? '—'
   const trade = tx.kind === 'trade_leg' ? tradeLegDisplay(tx, asset, account) : null
-  const amount = trade?.amount ?? <AmountDisplay amount={tx.amount} currency={currency} signed />
+  const amount = trade?.amount ?? (
+    <AmountDisplay
+      amount={tx.amount}
+      currency={currency}
+      fractionDigits={isCash ? undefined : effectiveDecimals(tx.amount)}
+      signed
+    />
+  )
   // opening_balance/adjustment rows are reconciliation facts (ADR-0017), not
   // ordinary flow — flag them visually and link to the per-account
   // reconciliation view (#370) rather than letting them blend into spending.
