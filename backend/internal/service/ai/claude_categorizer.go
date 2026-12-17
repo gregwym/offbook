@@ -74,6 +74,15 @@ func categorizeTimeout(effort string) time.Duration {
 }
 
 func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+	return NewPatternCategorizerWithTransport(p, nil)
+}
+
+// NewPatternCategorizerWithTransport builds the same categorizer as
+// NewPatternCategorizer with a replacement HTTP transport. A nil transport
+// keeps the default network transport; timeout and no-redirect rules are
+// unchanged. Isolated tests use this to capture the exact serialized request
+// without network access.
+func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport http.RoundTripper) (categorization.Categorizer, error) {
 	// Global keyless compatible endpoints are allowed; legacy callers still
 	// require a persisted token because they predate that setting.
 	if p.Since == nil || p.Model == "" || (p.Token == "" && p.Key == "" && p.Provider != "ollama") {
@@ -83,7 +92,7 @@ func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categori
 	if categorization.SupportsEffort(p.Provider, p.Model, p.Effort) {
 		effort = p.Effort
 	}
-	c := &PatternCategorizer{provider: p.Provider, apiKey: p.Token, endpoint: p.Endpoint, model: p.Model, effort: effort, http: &http.Client{Timeout: categorizeTimeout(effort), CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	c := &PatternCategorizer{provider: p.Provider, apiKey: p.Token, endpoint: p.Endpoint, model: p.Model, effort: effort, http: &http.Client{Timeout: categorizeTimeout(effort), Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	switch p.Provider {
 	case "openai":
 		if c.endpoint == "" {
@@ -118,75 +127,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		validSlugs[o.Slug] = struct{}{}
 	}
 
-	userPrompt := buildCategorizeUserPrompt(candidates, options)
-	var reqBody any
-	maxTokens := DefaultCategorizeMaxTokens
-	if c.effort != "" {
-		maxTokens = categorization.MaxTokens(c.effort)
-	}
-	switch c.provider {
-	case "openai":
-		request := map[string]any{"model": c.model, "max_completion_tokens": maxTokens, "messages": []openAIMessage{{Role: "system", Content: categorizeSystemPrompt}, {Role: "user", Content: userPrompt}}}
-		// Only models checked against the documentation get the parameter;
-		// others may reject it.
-		if c.effort != "" {
-			request["reasoning_effort"] = c.effort
-		}
-		reqBody = request
-	case "ollama":
-		reqBody = ollamaCategorizeRequest{
-			Model: c.model,
-			Messages: []ollamaMessage{
-				{Role: "system", Content: categorizeSystemPrompt},
-				{Role: "user", Content: userPrompt},
-			},
-			Stream: false,
-			Format: map[string]any{
-				"type": "object",
-				"properties": map[string]any{
-					"verdicts": map[string]any{
-						"type": "array",
-						"items": map[string]any{
-							"type": "object",
-							"properties": map[string]any{
-								"ref":           map[string]any{"type": "integer"},
-								"category_slug": map[string]any{"type": "string"},
-								"confidence":    map[string]any{"type": "number"},
-								"reason":        map[string]any{"type": "string"},
-								"new_name":      map[string]any{"type": "string"},
-								"parent":        map[string]any{"type": "string"},
-							},
-							"required": []string{"ref", "category_slug", "confidence"},
-						},
-					},
-				},
-				"required": []string{"verdicts"},
-			},
-			Options: &ollamaCategorizeOptions{NumPredict: maxTokens, Temperature: 0},
-		}
-	default:
-		request := claudeCategorizeRequest{claudeExtractRequest: claudeExtractRequest{
-			Model:     c.model,
-			MaxTokens: maxTokens,
-			System:    categorizeSystemPrompt,
-			Messages: []claudeExtractMessage{{
-				Role:    "user",
-				Content: []claudeContentBlock{{Type: "text", Text: userPrompt}},
-			}},
-		}}
-		switch c.effort {
-		case "":
-		case categorization.EffortNone:
-			// Disabling thinking is accepted only at effort high or
-			// below, so pin the lowest effort with it.
-			request.Thinking = &claudeThinking{Type: "disabled"}
-			request.OutputConfig = &claudeOutputConfig{Effort: categorization.EffortLow}
-		default:
-			request.Thinking = &claudeThinking{Type: "adaptive"}
-			request.OutputConfig = &claudeOutputConfig{Effort: c.effort}
-		}
-		reqBody = request
-	}
+	reqBody, _ := c.requestBody(candidates, options)
 	raw, err := json.Marshal(reqBody)
 	if err != nil {
 		return nil, fmt.Errorf("ai: marshal categorize request: %w", err)
@@ -286,6 +227,103 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		text = reply.text()
 	}
 	return parseCategorizeJSON(text, len(candidates), validSlugs)
+}
+
+// requestBody builds the provider payload Categorize sends and returns its
+// max output token cap (including reasoning when the effort enables it).
+func (c *PatternCategorizer) requestBody(candidates []categorization.Candidate, options []categorization.CategoryOption) (any, int) {
+	userPrompt := buildCategorizeUserPrompt(candidates, options)
+	maxTokens := DefaultCategorizeMaxTokens
+	if c.effort != "" {
+		maxTokens = categorization.MaxTokens(c.effort)
+	}
+	switch c.provider {
+	case "openai":
+		request := map[string]any{"model": c.model, "max_completion_tokens": maxTokens, "messages": []openAIMessage{{Role: "system", Content: categorizeSystemPrompt}, {Role: "user", Content: userPrompt}}}
+		// Only models checked against the documentation get the parameter;
+		// others may reject it.
+		if c.effort != "" {
+			request["reasoning_effort"] = c.effort
+		}
+		return request, maxTokens
+	case "ollama":
+		return ollamaCategorizeRequest{
+			Model: c.model,
+			Messages: []ollamaMessage{
+				{Role: "system", Content: categorizeSystemPrompt},
+				{Role: "user", Content: userPrompt},
+			},
+			Stream: false,
+			Format: map[string]any{
+				"type": "object",
+				"properties": map[string]any{
+					"verdicts": map[string]any{
+						"type": "array",
+						"items": map[string]any{
+							"type": "object",
+							"properties": map[string]any{
+								"ref":           map[string]any{"type": "integer"},
+								"category_slug": map[string]any{"type": "string"},
+								"confidence":    map[string]any{"type": "number"},
+								"reason":        map[string]any{"type": "string"},
+								"new_name":      map[string]any{"type": "string"},
+								"parent":        map[string]any{"type": "string"},
+							},
+							"required": []string{"ref", "category_slug", "confidence"},
+						},
+					},
+				},
+				"required": []string{"verdicts"},
+			},
+			Options: &ollamaCategorizeOptions{NumPredict: maxTokens, Temperature: 0},
+		}, maxTokens
+	default:
+		request := claudeCategorizeRequest{claudeExtractRequest: claudeExtractRequest{
+			Model:     c.model,
+			MaxTokens: maxTokens,
+			System:    categorizeSystemPrompt,
+			Messages: []claudeExtractMessage{{
+				Role:    "user",
+				Content: []claudeContentBlock{{Type: "text", Text: userPrompt}},
+			}},
+		}}
+		switch c.effort {
+		case "":
+		case categorization.EffortNone:
+			// Disabling thinking is accepted only at effort high or
+			// below, so pin the lowest effort with it.
+			request.Thinking = &claudeThinking{Type: "disabled"}
+			request.OutputConfig = &claudeOutputConfig{Effort: categorization.EffortLow}
+		default:
+			request.Thinking = &claudeThinking{Type: "adaptive"}
+			request.OutputConfig = &claudeOutputConfig{Effort: c.effort}
+		}
+		return request, maxTokens
+	}
+}
+
+// CategorizeRequestBound returns a conservative input token upper bound and
+// the exact output token cap (including reasoning) for the payload Categorize
+// would send with p. It builds the same serialized payload without sending
+// anything. Each token covers at least one byte, so the serialized payload
+// length bounds content tokens; a small fixed allowance covers provider chat
+// framing and special tokens added outside the payload.
+func CategorizeRequestBound(p *service.ResolvedProvider, candidates []categorization.Candidate, options []categorization.CategoryOption) (inputTokens int, outputTokens int, err error) {
+	if p == nil || p.Model == "" {
+		return 0, 0, service.ErrCategorizationSettings
+	}
+	effort := ""
+	if categorization.SupportsEffort(p.Provider, p.Model, p.Effort) {
+		effort = p.Effort
+	}
+	c := &PatternCategorizer{provider: p.Provider, model: p.Model, effort: effort}
+	reqBody, maxTokens := c.requestBody(candidates, options)
+	raw, err := json.Marshal(reqBody)
+	if err != nil {
+		return 0, 0, fmt.Errorf("ai: marshal categorize request: %w", err)
+	}
+	const providerFramingTokenAllowance = 64
+	return len(raw) + providerFramingTokenAllowance, maxTokens, nil
 }
 
 func categorizationTransportError(err error) error {

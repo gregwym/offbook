@@ -44,3 +44,11 @@ export type GlobalAISettings = {
   use_cases: GlobalAIUseCase[]
   adoption?: LegacyAdoptionPreview
 }
+
+export type AIClassificationSamplePreview = {
+  success: boolean
+  category_slug: string
+  category_name: string
+  confidence: number
+  reason?: string
+}

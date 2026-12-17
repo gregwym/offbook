@@ -114,6 +114,7 @@ POST /api/v1/accounts/:id/transactions/import/extract
 POST /api/v1/ai/connections
 POST /api/v1/ai/threads
 POST /api/v1/ai/threads/:id/messages
+POST /api/v1/ai/use-cases/categorization/sample
 POST /api/v1/assets/:id/prices
 POST /api/v1/assets/ensure
 POST /api/v1/auth/signin

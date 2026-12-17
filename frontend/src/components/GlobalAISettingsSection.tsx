@@ -8,9 +8,11 @@ import {
   getGlobalAISettings,
   listAIConnectionModels,
   saveAIUseCase,
+  testCategorizationSample,
   updateAIConnection,
 } from '../api/aiSettings'
 import type {
+  AIClassificationSamplePreview,
   AIProtocol,
   AIUseCaseKey,
   GlobalAIConnection,
@@ -116,11 +118,24 @@ export function GlobalAISettingsSection() {
   const [modelsByConnection, setModelsByConnection] = useState<Record<number, string[] | null | undefined>>({})
   const [adoptionAck, setAdoptionAck] = useState(false)
   const [adoptionDismissed, setAdoptionDismissed] = useState(false)
+  const [sampleOpen, setSampleOpen] = useState(false)
+  const [sampleAck, setSampleAck] = useState(false)
+  const [sampleBusy, setSampleBusy] = useState(false)
+  const [sampleError, setSampleError] = useState<string | null>(null)
+  const [sampleResult, setSampleResult] = useState<AIClassificationSamplePreview | null>(null)
+
+  const resetSample = useCallback(() => {
+    setSampleOpen(false)
+    setSampleAck(false)
+    setSampleError(null)
+    setSampleResult(null)
+  }, [])
 
   const refresh = useCallback((keepNotice = false) => {
     return getGlobalAISettings()
       .then((v) => {
         setSettings(v)
+        resetSample()
         if (!keepNotice) setError(null)
         return v
       })
@@ -129,7 +144,7 @@ export function GlobalAISettingsSection() {
         return null
       })
       .finally(() => setLoading(false))
-  }, [])
+  }, [resetSample])
 
   useEffect(() => { void refresh() }, [refresh])
 
@@ -276,6 +291,7 @@ export function GlobalAISettingsSection() {
         confirm: needsAck,
       })
       setSettings(next)
+      resetSample()
       setExpanded(null)
       setCatAck(false)
       flash(`${USE_CASE_LABELS[uc.key]} saved for everyone. Other use cases are unchanged.`)
@@ -299,6 +315,7 @@ export function GlobalAISettingsSection() {
     try {
       const next = await adoptExistingAIConnection(settings.adoption.preview_version)
       setSettings(next)
+      resetSample()
       setAdoptionDismissed(true)
       setAdoptionAck(false)
       flash('Your connection is now the shared instance connection.')
@@ -366,6 +383,58 @@ export function GlobalAISettingsSection() {
   const selectedConn = connections.find((c) => String(c.id) === draftConnection)
   const selectedModels = selectedConn ? modelsByConnection[selectedConn.id] : undefined
   const selectedEfforts = selectedConn ? effortsFor(selectedConn.protocol, draftModel) : []
+
+  const savedCat: GlobalAIUseCase = useCaseByKey.get('categorization') ?? {
+    key: 'categorization', enabled: false, model: '', effort: null, revision: 0,
+  }
+  const savedCatConn = savedCat.enabled && savedCat.connection_id
+    ? connections.find((c) => c.id === savedCat.connection_id)
+    : undefined
+  const catDraftDirty = expanded === 'categorization' && (
+    draftConnection !== (savedCat.enabled && savedCat.connection_id ? String(savedCat.connection_id) : '')
+    || draftModel.trim() !== (savedCat.enabled ? savedCat.model : '')
+    || draftEffort !== (savedCat.enabled ? (savedCat.effort ?? '') : '')
+  )
+  const sampleUnavailableReason = !savedCat.enabled
+    ? 'Turn on and save Categorization before running the test.'
+    : !savedCatConn
+      ? 'The saved categorization connection is not available.'
+      : savedCatConn.protocol !== 'openai' || savedCatConn.host !== 'api.openai.com'
+        ? 'The test only runs against the official OpenAI API. Save an official OpenAI connection to test.'
+        : savedCat.model !== 'gpt-6-luna'
+          ? 'The test only runs with gpt-6-luna and a verified price.'
+          : !savedCatConn.key_set
+            ? 'The saved official OpenAI connection has no key.'
+            : null
+  const sampleDisabledReason = catDraftDirty
+    ? 'Save your categorization changes before testing.'
+    : sampleUnavailableReason
+  const savedTargetLabel = savedCat.enabled && savedCatConn
+    ? `${savedCatConn.protocol === 'openai' ? 'OpenAI' : PROTOCOL_LABELS[savedCatConn.protocol]} · ${savedCatConn.host} · ${savedCat.model || 'Model default'} · ${effortLabel(savedCat.effort)}`
+    : 'Categorization is off'
+
+  const runSample = async () => {
+    if (!settings || sampleBusy || !sampleAck || sampleDisabledReason) return
+    setSampleBusy(true)
+    setSampleError(null)
+    setSampleResult(null)
+    try {
+      const preview = await testCategorizationSample({ confirm: true, config_version: settings.version })
+      setSampleResult(preview)
+      setSampleAck(false)
+      setSampleOpen(false)
+    } catch (err) {
+      setSampleAck(false)
+      if (err instanceof AISettingsError && err.code === 'AI_SETTINGS_CHANGED') {
+        await refresh(true)
+        setSampleError('AI settings changed. Review the saved target and confirm again; this stale confirmation sent nothing.')
+      } else {
+        setSampleError(errorMessage(err))
+      }
+    } finally {
+      setSampleBusy(false)
+    }
+  }
 
   return (
     <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-white">
@@ -650,6 +719,76 @@ export function GlobalAISettingsSection() {
               )
             })}
           </ul>
+        </section>
+
+        <section aria-labelledby="ai-classification-sample-heading" className="rounded-md border border-gray-200 bg-gray-50 p-4 text-sm">
+          <h3 id="ai-classification-sample-heading" className="text-sm font-semibold text-gray-900">Test classification</h3>
+          <p className="mt-1 text-xs text-gray-600">Run one fixed synthetic expense through the saved Categorization target. It does not read or change your ledger.</p>
+          <dl className="mt-3 grid gap-1.5 text-xs text-gray-700 sm:grid-cols-2">
+            <div>
+              <dt className="font-medium text-gray-900">Sample</dt>
+              <dd>Example Coffee · debit expense</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-900">Categories offered</dt>
+              <dd>Coffee, Groceries</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-900">Saved target</dt>
+              <dd>{savedTargetLabel}</dd>
+            </div>
+            <div>
+              <dt className="font-medium text-gray-900">Maximum charge</dt>
+              <dd>$0.01 USD · one request, no automatic retry</dd>
+            </div>
+          </dl>
+          {!sampleOpen && (
+            <button
+              type="button"
+              disabled={!!sampleDisabledReason || sampleBusy || busy}
+              onClick={() => { setSampleOpen(true); setSampleAck(false); setSampleError(null); setSampleResult(null) }}
+              className="mt-3 rounded-md border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+            >
+              Test classification
+            </button>
+          )}
+          {sampleDisabledReason && <p className="mt-2 text-xs text-gray-600">{sampleDisabledReason}</p>}
+          {sampleOpen && !sampleDisabledReason && (
+            <div className="mt-3 space-y-2 rounded-md border border-indigo-200 bg-indigo-50 p-3 text-indigo-950">
+              <p className="font-medium">Confirm test classification</p>
+              <p className="text-xs">This sends Example Coffee and the two fixed categories once to the saved target above, up to $0.01 USD. It only shows a preview and saves nothing to your ledger.</p>
+              <label className="flex items-start gap-2 text-xs">
+                <input type="checkbox" className="mt-0.5" checked={sampleAck} disabled={sampleBusy} onChange={(e) => setSampleAck(e.target.checked)} />
+                <span>I understand this makes one paid request to the saved target and may cost up to $0.01 USD.</span>
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <button
+                  type="button"
+                  disabled={!sampleAck || sampleBusy || busy}
+                  onClick={() => void runSample()}
+                  className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  {sampleBusy ? 'Testing…' : 'Send test request'}
+                </button>
+                <button type="button" disabled={sampleBusy} onClick={resetSample} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50">
+                  Cancel
+                </button>
+              </div>
+            </div>
+          )}
+          {sampleError && (
+            <div role="alert" className="mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {sampleError}
+            </div>
+          )}
+          {sampleResult && (
+            <div aria-live="polite" className="mt-3 rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs text-emerald-900">
+              <p className="font-medium">Test succeeded</p>
+              <p>Preview: {sampleResult.category_name} ({sampleResult.category_slug}) · {Math.round(sampleResult.confidence * 100)}% confidence</p>
+              {sampleResult.reason && <p>Reason: {sampleResult.reason}</p>}
+              <p className="mt-1 text-emerald-800">Preview only. Nothing was saved to your ledger.</p>
+            </div>
+          )}
         </section>
       </div>
     </section>

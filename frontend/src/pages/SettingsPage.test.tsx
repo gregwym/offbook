@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../test/server'
@@ -509,5 +509,149 @@ describe('SettingsPage global AI settings', () => {
     expect(screen.queryByRole('button', { name: /Add connection/ })).not.toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^Edit$/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/Connections$/)).not.toBeInTheDocument()
+  })
+
+  it('Test classification checks permission, unsaved state, confirmation, cancel, duplicate blocking, failure and success feedback', async () => {
+    const enabledSettings = {
+      can_manage: true,
+      version: 'v-sample',
+      connections: [{
+        id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true, revision: 1, used_by: ['categorization'],
+      }],
+      use_cases: [
+        { key: 'categorization', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: 'medium', efforts: ['none', 'low', 'medium', 'high'], revision: 2 },
+        { key: 'statement_extraction', enabled: false, model: '', effort: null, revision: 0 },
+        { key: 'personal_qa', enabled: false, model: '', effort: null, revision: 0 },
+        { key: 'household_qa', enabled: false, model: '', effort: null, revision: 0 },
+      ],
+    }
+    const reset = () => {
+      cleanup()
+      server.resetHandlers()
+    }
+
+    // Non-administrators see no test button at all.
+    server.use(http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: {
+      can_manage: false, version: 'v1', use_cases: [
+        { key: 'categorization', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: 'medium', revision: 2 },
+      ],
+    } })))
+    renderPage(<SettingsPage />)
+    expect(await screen.findByText(/An instance administrator manages these AI services/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Test classification' })).not.toBeInTheDocument()
+    expect(screen.queryByText('Test classification')).not.toBeInTheDocument()
+    reset()
+
+    // An off or unsaved target explains why no request can be sent.
+    const callsBefore = { count: 0 }
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: {
+        ...enabledSettings,
+        use_cases: [
+          { key: 'categorization', enabled: false, model: '', effort: null, revision: 0 },
+          ...enabledSettings.use_cases.slice(1),
+        ],
+      } })),
+      http.post(`${API}/ai/use-cases/categorization/sample`, () => {
+        callsBefore.count += 1
+        return HttpResponse.json({ data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
+    const offButton = screen.getByRole('button', { name: 'Test classification' })
+    expect(offButton).toBeDisabled()
+    expect(screen.getByText('Turn on and save Categorization before running the test.')).toBeVisible()
+    fireEvent.click(offButton)
+    expect(screen.queryByText('Confirm test classification')).not.toBeInTheDocument()
+    expect(callsBefore.count).toBe(0)
+    reset()
+
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: enabledSettings })),
+      http.post(`${API}/ai/use-cases/categorization/sample`, () => {
+        callsBefore.count += 1
+        return HttpResponse.json({ data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
+    const enabledButton = screen.getByRole('button', { name: 'Test classification' })
+    expect(enabledButton).toBeEnabled()
+    fireEvent.click(screen.getByRole('button', { name: /Categorization.*Edit/ }))
+    fireEvent.change(await screen.findByLabelText('Reasoning effort'), { target: { value: 'high' } })
+    expect(screen.getByRole('button', { name: 'Test classification' })).toBeDisabled()
+    expect(screen.getByText('Save your categorization changes before testing.')).toBeVisible()
+    expect(callsBefore.count).toBe(0)
+    reset()
+
+    // Confirmation, cancel, single in-flight submit, failure and success.
+    const sampleCalls: unknown[] = []
+    let releaseFirst: (() => void) | null = null
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: enabledSettings })),
+      http.post(`${API}/ai/use-cases/categorization/sample`, async ({ request }) => {
+        sampleCalls.push(await request.json())
+        if (sampleCalls.length === 1) {
+          await new Promise<void>((resolve) => { releaseFirst = resolve })
+          return HttpResponse.json(
+            { error: 'The test response was not a single valid classification; it may have been charged and was not retried', code: 'AI_SAMPLE_INVALID_RESPONSE' },
+            { status: 502 },
+          )
+        }
+        return HttpResponse.json({
+          data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.97, reason: 'Example Coffee is a coffee shop' },
+        })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test classification' }))
+    expect(screen.getByText('Confirm test classification')).toBeVisible()
+    expect(screen.getByText('Example Coffee · debit expense')).toBeVisible()
+    expect(screen.getByText('Coffee, Groceries')).toBeVisible()
+    expect(screen.getByText('OpenAI · api.openai.com · gpt-6-luna · Medium')).toBeVisible()
+    expect(screen.getByText('$0.01 USD · one request, no automatic retry')).toBeVisible()
+    const send = screen.getByRole('button', { name: 'Send test request' })
+    expect(send).toBeDisabled()
+    expect(sampleCalls).toHaveLength(0)
+
+    // Cancel closes the confirmation without sending anything.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.queryByText('Confirm test classification')).not.toBeInTheDocument()
+    expect(sampleCalls).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Test classification' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: /makes one paid request/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send test request' }))
+    await waitFor(() => expect(sampleCalls).toHaveLength(1))
+    const pending = screen.getByRole('button', { name: 'Testing…' })
+    expect(pending).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+    fireEvent.click(pending)
+    expect(sampleCalls).toHaveLength(1)
+
+    // The delayed failure says it may have been charged and never retries itself.
+    act(() => { releaseFirst?.() })
+    expect(await screen.findByRole('alert')).toHaveTextContent('may have been charged and was not retried')
+    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)) })
+    expect(sampleCalls).toHaveLength(1)
+    expect(screen.queryByText('Test succeeded')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Send test request' })).toBeDisabled()
+
+    // A fresh confirmation succeeds and shows only the single preview.
+    fireEvent.click(screen.getByRole('checkbox', { name: /makes one paid request/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Send test request' }))
+    expect(await screen.findByText('Test succeeded')).toBeVisible()
+    expect(screen.getByText(/Preview: Coffee \(coffee\) · 97% confidence/)).toBeVisible()
+    expect(screen.getByText('Reason: Example Coffee is a coffee shop')).toBeVisible()
+    expect(screen.getByText('Preview only. Nothing was saved to your ledger.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Testing…' })).not.toBeInTheDocument()
+    expect(sampleCalls).toEqual([
+      { confirm: true, config_version: 'v-sample' },
+      { confirm: true, config_version: 'v-sample' },
+    ])
+    reset()
   })
 })
