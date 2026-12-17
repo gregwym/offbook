@@ -241,13 +241,13 @@ function CategoriesSection() {
               />
               {visibleTree.length > 0 ? (
                 <ul aria-label="Categories" className="divide-y divide-gray-100 rounded-md border border-gray-200">
-                  {visibleTree.map((node) => {
+                  {visibleTree.flatMap((node) => {
                     const c = node.category
                     const children = node.children
                     const hasChildren = children.length > 0
                     const open = hasChildren && (searching ? !searchCollapsed.has(c.id) : expanded.has(c.id))
-                    const childrenID = `category-children-${c.id}`
-                    return (
+                    const childRowIDs = children.map((child) => `category-row-${child.category.id}`)
+                    const rows = [
                       <li key={c.id}>
                         <CategoryRow
                           category={c}
@@ -256,31 +256,33 @@ function CategoriesSection() {
                           onDelete={(replaceWith) => deleteRow(c, replaceWith)}
                           childCount={hasChildren ? children.length : undefined}
                           expanded={hasChildren ? open : undefined}
-                          controlsID={open ? childrenID : undefined}
+                          controlsID={open ? childRowIDs.join(' ') : undefined}
                           onToggle={hasChildren ? () => toggleGroup(c.id) : undefined}
                         />
-                        {open && (
-                          <ul
-                            id={childrenID}
-                            aria-label={`Subcategories of ${c.name}`}
-                            className="border-t border-gray-100 bg-gray-50/50"
+                      </li>,
+                    ]
+                    if (open) {
+                      for (const [index, child] of children.entries()) {
+                        rows.push(
+                          <li
+                            key={child.category.id}
+                            id={childRowIDs[index]}
+                            className="bg-gray-50/50"
                           >
-                            {children.map((child) => (
-                              <li key={child.category.id} className="border-t border-gray-100 first:border-t-0">
-                                <CategoryRow
-                                  category={child.category}
-                                  parentName={c.name}
-                                  depth={1}
-                                  onRename={(next) => renameRow(child.category, next)}
-                                  replacements={categories.filter((x) => x.id !== child.category.id)}
-                                  onDelete={(replaceWith) => deleteRow(child.category, replaceWith)}
-                                />
-                              </li>
-                            ))}
-                          </ul>
-                        )}
-                      </li>
-                    )
+                            <CategoryRow
+                              category={child.category}
+                              parentID={c.id}
+                              parentName={c.name}
+                              depth={1}
+                              onRename={(next) => renameRow(child.category, next)}
+                              replacements={categories.filter((x) => x.id !== child.category.id)}
+                              onDelete={(replaceWith) => deleteRow(child.category, replaceWith)}
+                            />
+                          </li>,
+                        )
+                      }
+                    }
+                    return rows
                   })}
                 </ul>
               ) : (
@@ -315,8 +317,9 @@ function usageSentence(u: CategoryUsage): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
-function CategoryRow({ category, parentName, onRename, replacements, onDelete, depth = 0, childCount, expanded, controlsID, onToggle }: {
+function CategoryRow({ category, parentID, parentName, onRename, replacements, onDelete, depth = 0, childCount, expanded, controlsID, onToggle }: {
   category: Category
+  parentID?: number
   parentName?: string
   onRename: (name: string) => Promise<void>
   replacements: Category[]
@@ -358,7 +361,7 @@ function CategoryRow({ category, parentName, onRename, replacements, onDelete, d
 
   if (editing) {
     return (
-      <div data-category-id={category.id} data-depth={depth} className={`${indentation} py-2`}>
+      <div data-category-id={category.id} data-parent-id={parentID} data-depth={depth} className={`${indentation} py-2`}>
         <form onSubmit={(e) => void save(e)} className="flex flex-wrap items-center gap-2">
           <input
             type="text"
@@ -392,7 +395,7 @@ function CategoryRow({ category, parentName, onRename, replacements, onDelete, d
 
   if (deleting) {
     return (
-      <div data-category-id={category.id} data-depth={depth} className={`${indentation} py-3`}>
+      <div data-category-id={category.id} data-parent-id={parentID} data-depth={depth} className={`${indentation} py-3`}>
         <DeleteCategoryPanel
           category={category}
           replacements={replacements}
@@ -406,6 +409,7 @@ function CategoryRow({ category, parentName, onRename, replacements, onDelete, d
   return (
     <div
       data-category-id={category.id}
+      data-parent-id={parentID}
       data-depth={depth}
       className={`flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-2 text-sm ${indentation}`}
     >

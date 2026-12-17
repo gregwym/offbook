@@ -451,12 +451,9 @@ describe('SettingsPage grouped category list', () => {
   const rowIDs = () => Array.from(section().querySelectorAll<HTMLElement>('[data-category-id]'))
     .map((el) => Number(el.dataset.categoryId))
   const row = (id: number) => section().querySelector<HTMLElement>(`[data-category-id="${id}"]`)
-  const childIDs = (id: number) => {
-    const sublist = row(id)!.closest('li')!.querySelector('ul')
-    return sublist
-      ? Array.from(sublist.querySelectorAll<HTMLElement>('[data-category-id]')).map((el) => Number(el.dataset.categoryId))
-      : []
-  }
+  const childIDs = (id: number) => Array.from(
+    section().querySelectorAll<HTMLElement>(`[data-category-id][data-parent-id="${id}"]`),
+  ).map((el) => Number(el.dataset.categoryId))
 
   function installGrouped() {
     const writes: string[] = []
@@ -518,8 +515,11 @@ describe('SettingsPage grouped category list', () => {
 
     const collapseFood = screen.getByRole('button', { name: 'Collapse Food' })
     expect(collapseFood).toHaveAttribute('aria-expanded', 'true')
-    expect(document.getElementById(collapseFood.getAttribute('aria-controls')!)).toBeVisible()
+    const controlledIDs = collapseFood.getAttribute('aria-controls')!.split(' ')
+    expect(controlledIDs).toEqual(['category-row-11', 'category-row-12'])
+    for (const controlledID of controlledIDs) expect(document.getElementById(controlledID)).toBeVisible()
     expect(rowIDs()).toEqual([1, 11, 12, 2, 3, 4, 5, 6, 61])
+    expect(within(row(1)!.closest('li')!).queryByText('Coffee')).toBeNull()
     expect(childIDs(1)).toEqual([11, 12])
     expect(row(11)!.dataset.depth).toBe('1')
     expect(row(12)!.dataset.depth).toBe('1')

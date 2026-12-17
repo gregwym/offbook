@@ -67,8 +67,10 @@ test.describe('custom categories', () => {
     const band = page.locator('section', { hasText: 'Spending by category' }).first()
     await expect(band.getByRole('listitem').filter({ hasText: 'Coffee' }).first()).toContainText('22.50')
 
-    // Rename keeps the category and its transactions.
+    // Rename keeps the category and its transactions. Settings opens with
+    // groups collapsed, so expand its parent first.
     await page.goto('/settings')
+    await section.getByRole('button', { name: 'Expand Food & Dining' }).click()
     await section.getByRole('button', { name: 'Rename Coffee' }).click()
     await section.getByLabel('New name for Coffee').fill('Coffee shops')
     await section.getByRole('button', { name: 'Save' }).click()
