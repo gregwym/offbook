@@ -951,6 +951,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		entries := make([]historyEntry, 0, len(added)+len(modified))
 		for _, rows := range [][]PlaidTransaction{added, modified} {
 			for _, row := range rows {
+				if row.Amount == nil {
+					continue
+				}
 				entries = append(entries, historyEntry{row.PlaidAccountID, row.PlaidTransactionID, row.PendingTransactionID, row.Date, row.Name, row.Amount.Neg()})
 			}
 		}
