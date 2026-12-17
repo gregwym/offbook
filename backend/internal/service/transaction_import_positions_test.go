@@ -155,7 +155,7 @@ func TestImportStatement_BrokerageTotalOnly(t *testing.T) {
 			if draft.JobID == nil || draft.Rows == nil || draft.ClosingBalance != nil {
 				t.Fatalf("ambiguous summary preview = %+v", draft)
 			}
-			if _, err := svc.CommitJob(ctx, userID, *draft.JobID); err != nil {
+			if _, err := svc.Reviewing(service.ImportReview{Version: draft.Version}).CommitJob(ctx, userID, *draft.JobID); err != nil {
 				t.Fatal(err)
 			}
 			if got := liveTxnCount(t, db, accountID); got != 0 {

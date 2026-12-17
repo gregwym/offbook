@@ -182,6 +182,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
+	opt.Reviewed = false
 	r.Version = checksum(uid, aid, s.documentHash, source, ext.Rows, ext.Positions, ext.ClosingBalance, ext.ClosingBalanceAt, opt, b)
 	if commit && s.review.Version != "" && r.Version != s.review.Version {
 		return nil, ErrDifferenceChanged

@@ -106,7 +106,7 @@ func TestExtractAndStage_DuplicateBlockedBeforeEgress(t *testing.T) {
 	if _, err := svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), mk(), &now); err != nil {
 		t.Fatalf("restage before commit should be allowed: %v", err)
 	}
-	if _, err := svc.CommitJob(ctx, userID, *preview.JobID); err != nil {
+	if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, userID, *preview.JobID); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
 

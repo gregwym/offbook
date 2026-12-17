@@ -345,11 +345,19 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 		return nil, err
 	}
 	reconcile(preview, ext)
-	// A failed statement-total check is also a known unresolved difference.
-	if ext.Statement != nil && ext.Statement.Summary.Closing != "" && preview.Reconciled != nil && !*preview.Reconciled {
+	// Any failed reconciliation check is a known unresolved difference,
+	// regardless of whether a closing balance was printed. Unreadable rows
+	// also block the preview so a partial import can never be written.
+	if ext.Statement != nil && preview.Reconciled != nil && !*preview.Reconciled {
 		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{
 			Code: "unbalanced", Severity: "blocking",
 			Message: "The extracted rows do not reconcile to the statement's listed totals.",
+		})
+	}
+	if ext.Statement != nil && preview.ErrorCount > 0 {
+		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{
+			Code: "invalid_rows", Severity: "blocking",
+			Message: fmt.Sprintf("%d row(s) could not be read and cannot be skipped into a partial import.", preview.ErrorCount),
 		})
 	}
 	staged, err := json.Marshal(ext)

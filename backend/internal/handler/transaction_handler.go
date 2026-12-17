@@ -880,6 +880,8 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": "This preview was discarded. Choose the file again to start a new extraction.", "code": "IMPORT_JOB_DISCARDED"})
 	case errors.Is(err, service.ErrImportBlocked):
 		c.JSON(http.StatusConflict, gin.H{"error": "This preview has blocking checks and cannot be committed. Discard it or choose a corrected file.", "code": "IMPORT_BLOCKED"})
+	case errors.Is(err, service.ErrImportAckRequired):
+		c.JSON(http.StatusConflict, gin.H{"error": "Review the low-confidence rows and any unverified statement checks, confirm them, and try again.", "code": "IMPORT_ACK_REQUIRED"})
 	case errors.Is(err, service.ErrImportNotUndoable):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "IMPORT_NOT_UNDOABLE"})
 	case errors.Is(err, service.ErrImportJobNotPending):

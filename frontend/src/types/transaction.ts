@@ -109,6 +109,7 @@ export type ImportRowStatus = 'new' | 'duplicate' | 'error' | 'review' | 'report
 export type ImportReview = {
   version?: string
   preview?: boolean
+  reviewed?: boolean
   matches?: Record<number, number>
   not_covered?: number[]
   related?: number[]

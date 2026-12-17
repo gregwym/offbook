@@ -109,8 +109,10 @@ func TestOpenAIPDFInput(t *testing.T) {
 func TestStatementEvidence(t *testing.T) {
 	doc := ingestion.Document{
 		MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{
-			{Number: 1, Text: "05/15 Coffee -4.50 05/15 Coffee -4.50"},
-			{Number: 2, Text: "Closing balance 95.50"},
+			{Number: 1, Text: "05/15 Coffee -4.50\n05/15 Coffee -4.50", Lines: []ingestion.PDFLine{
+				{Text: "05/15 Coffee -4.50"}, {Text: "05/15 Coffee -4.50"},
+			}},
+			{Number: 2, Text: "Closing balance 95.50", Lines: []ingestion.PDFLine{{Text: "Closing balance 95.50"}}},
 		}},
 		Method: "native_pdf",
 	}
@@ -160,5 +162,118 @@ func TestStatementEvidence(t *testing.T) {
 	}
 	if !blocked.Statement.HasBlockingIssue() {
 		t.Fatal("blocked extraction lacks blocking issue")
+	}
+
+	// Kazari's acceptance fixture: one fictional deposit statement page with
+	// two coordinate lines. The correct extraction passes; a swapped
+	// merchant, flipped signs, or a declared row omitted from the result all
+	// produce blocking issues. Missing rows are also caught by arithmetic
+	// without any doc_totals and without a row-count mismatch.
+	acceptanceDoc := ingestion.Document{
+		MIME: "application/pdf", Method: "native_pdf",
+		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
+			Number: 1, Width: 612, Height: 792,
+			Text: "05/15 Coffee -4.50\n05/16 Books -12.00",
+			Lines: []ingestion.PDFLine{
+				{Y: 100, Text: "05/15 Coffee -4.50"},
+				{Y: 120, Text: "05/16 Books -12.00"},
+			},
+		}}},
+	}
+	mkAcceptance := func() *documentExtraction {
+		return &documentExtraction{
+			Statement: documentStatement{
+				Institution: "Example Bank", AccountType: "checking", AccountLastFour: "1234",
+				Currency: "USD", PageCount: 1, PeriodStart: "2026-05-01", PeriodEnd: "2026-05-31",
+			},
+			Pages: []documentPage{{Page: 1, Kind: "transactions", Rows: 2, Complete: true}},
+			Rows: []extractedRow{
+				{Date: "2026-05-15", Amount: "-4.50", Description: "Coffee", Confidence: 0.98, Page: 1, SourceText: "05/15 Coffee -4.50"},
+				{Date: "2026-05-16", Amount: "-12.00", Description: "Books", Confidence: 0.98, Page: 1, SourceText: "05/16 Books -12.00"},
+			},
+			Summary:   documentSummary{Opening: "100.00", Net: "-16.50", Closing: "83.50"},
+			DocTotals: []string{"-16.50"},
+		}
+	}
+	good, err := buildExtraction(mkAcceptance(), "pdf", acceptanceDoc, "native_pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if good.Statement.HasBlockingIssue() || len(good.Statement.Issues) != 0 {
+		t.Fatalf("correct acceptance fixture has issues: %+v", good.Statement.Issues)
+	}
+
+	swapped := mkAcceptance()
+	swapped.Rows[0].Description, swapped.Rows[1].Description = "Books", "Coffee"
+	if got, _ := buildExtraction(swapped, "pdf", acceptanceDoc, "native_pdf"); !got.Statement.HasBlockingIssue() {
+		t.Fatalf("swapped merchants were not blocked: %+v", got.Statement.Issues)
+	}
+
+	flipped := mkAcceptance()
+	flipped.Rows[0].Amount, flipped.Rows[1].Amount = "4.50", "12.00"
+	if got, _ := buildExtraction(flipped, "pdf", acceptanceDoc, "native_pdf"); !got.Statement.HasBlockingIssue() {
+		t.Fatalf("flipped signs were not blocked: %+v", got.Statement.Issues)
+	}
+
+	omitted := mkAcceptance()
+	omitted.Rows = omitted.Rows[:1]
+	if got, _ := buildExtraction(omitted, "pdf", acceptanceDoc, "native_pdf"); !got.Statement.HasBlockingIssue() {
+		t.Fatalf("omitted row was not blocked: %+v", got.Statement.Issues)
+	}
+
+	noTotals := mkAcceptance()
+	noTotals.Pages[0].Rows = 1
+	noTotals.Rows = noTotals.Rows[:1]
+	noTotals.DocTotals = nil
+	missing, err := buildExtraction(noTotals, "pdf", acceptanceDoc, "native_pdf")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundUnbalanced := false
+	for _, issue := range missing.Statement.Issues {
+		if issue.Severity == "blocking" && issue.Code == "unbalanced" {
+			foundUnbalanced = true
+		}
+	}
+	if !foundUnbalanced {
+		t.Fatalf("missing row without doc_totals did not trip arithmetic: %+v", missing.Statement.Issues)
+	}
+
+	// Same-day same-amount rows on distinct lines remain valid, while an
+	// unsigned source amount is unverified (warning) rather than blocking.
+	sameDay := ingestion.Document{
+		MIME: "application/pdf", Method: "native_pdf",
+		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
+			Number: 1, Text: "05/15 Coffee -4.50\n05/15 Coffee -4.50",
+			Lines: []ingestion.PDFLine{{Text: "05/15 Coffee -4.50"}, {Text: "05/15 Coffee -4.50"}},
+		}}},
+	}
+	sameParsed := mkAcceptance()
+	sameParsed.Pages[0].Rows = 2
+	sameParsed.Rows = []extractedRow{
+		{Date: "2026-05-15", Amount: "-4.50", Description: "Coffee", Confidence: 0.98, Page: 1},
+		{Date: "2026-05-15", Amount: "-4.50", Description: "Coffee", Confidence: 0.98, Page: 1},
+	}
+	sameParsed.Summary = documentSummary{Opening: "100.00", Net: "-9.00", Closing: "91.00"}
+	sameParsed.DocTotals = nil
+	same, _ := buildExtraction(sameParsed, "pdf", sameDay, "native_pdf")
+	if same.Statement.HasBlockingIssue() || len(same.Rows) != 2 {
+		t.Fatalf("same-day same-amount lines were rejected: %+v", same.Statement.Issues)
+	}
+	unsigned := ingestion.Document{
+		MIME: "application/pdf", Method: "native_pdf",
+		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
+			Number: 1, Text: "05/15 Coffee 4.50",
+			Lines: []ingestion.PDFLine{{Text: "05/15 Coffee 4.50"}},
+		}}},
+	}
+	unsignedParsed := mkAcceptance()
+	unsignedParsed.Pages[0].Rows = 1
+	unsignedParsed.Rows = unsignedParsed.Rows[:1]
+	unsignedParsed.Summary = documentSummary{Opening: "100.00", Net: "-4.50", Closing: "95.50"}
+	unsignedParsed.DocTotals = nil
+	unverified, _ := buildExtraction(unsignedParsed, "pdf", unsigned, "native_pdf")
+	if unverified.Statement.HasBlockingIssue() || len(unverified.Statement.Issues) != 1 || unverified.Statement.Issues[0].Severity != "warning" {
+		t.Fatalf("unsigned source amount should be an unverified warning: %+v", unverified.Statement.Issues)
 	}
 }

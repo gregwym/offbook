@@ -411,6 +411,43 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
   })
 
+  it('requires one acknowledgement for unverified warnings and sends it with the preview version', async () => {
+    const bodies: Array<Record<string, unknown>> = []
+    const preview = {
+      version: 'preview-v1',
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [{ line: 1, page: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.98, needs_review: false }],
+      statement: {
+        page_count: 1, processed_pages: 1,
+        issues: [{ code: 'source_unverified', severity: 'warning', message: 'Line 1 needs a source check.', page: 1 }],
+      },
+    }
+    server.use(
+      http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 45) })),
+      http.post(`${API}/transactions/import/jobs/45/commit`, async ({ request }) => {
+        bodies.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: { committed: true, source: 'pdf', total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 1, rows: [] } })
+      }),
+    )
+    const onClose = vi.fn()
+    const { container } = render(
+      <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={onClose} onImported={vi.fn()} />,
+    )
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
+    const submit = await screen.findByRole('button', { name: 'Import 1 new' })
+    expect(submit).toBeDisabled()
+    fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the flagged rows/i }))
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await waitFor(() => expect(bodies).toHaveLength(1))
+    expect(bodies[0]).toMatchObject({ version: 'preview-v1', reviewed: true })
+    await waitFor(() => expect(onClose).toHaveBeenCalled())
+  })
+
   it('shows diagnostics and removes commit actions when statement checks block', async () => {
     const preview = {
       committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],

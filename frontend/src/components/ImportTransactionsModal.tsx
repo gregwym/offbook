@@ -463,7 +463,11 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
     setError(null)
     setBusy('commit')
     try {
-      const result = await commitImportJob(jobID, preview?.version ? { ...review, version: preview.version } : undefined)
+      const result = await commitImportJob(jobID, {
+        ...review,
+        ...(preview?.version ? { version: preview.version } : {}),
+        reviewed: reviewedAck,
+      })
       onImported(result)
       onClose()
     } catch (err) {
@@ -568,7 +572,9 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   const canSave = !!preview && (preview.new_count > 0 || hasObservations || !!preview.evidence_count)
   const label = preview?.changes?.some((change) => !change.blocked) ? 'Confirm changes together'
     : !preview?.new_count && !hasObservations && preview?.evidence_count ? 'Save evidence' : undefined
-  const reviewBlocksCommit = (preview?.review_count ?? 0) > 0 && !reviewedAck
+  const warningIssues = (preview?.statement?.issues ?? []).filter((i) => i.severity === 'warning')
+  const needsAck = (preview?.review_count ?? 0) > 0 || (mode === 'ai' && warningIssues.length > 0)
+  const reviewBlocksCommit = needsAck && !reviewedAck
   const showJobStatus = startPhase !== null && !preview
   const phaseLabel = startPhase === 'uploading' ? 'Uploading' : startPhase === 'checking' ? 'Checking' : startPhase === 'failed' ? 'Failed' : 'Extracting'
 
@@ -855,7 +861,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           </div>
         )}
 
-        {preview && blockingIssues.length === 0 && (preview.review_count ?? 0) > 0 && (
+        {preview && blockingIssues.length === 0 && needsAck && (
           <label className="flex items-start gap-2 rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
             <input
               type="checkbox"
@@ -864,8 +870,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               onChange={(e) => setReviewedAck(e.target.checked)}
             />
             <span>
-              {preview.review_count} row{preview.review_count === 1 ? ' was' : 's were'} read with low confidence. I’ve
-              reviewed the flagged rows above and want to import them.
+              {(preview.review_count ?? 0) > 0
+                ? `${preview.review_count} row${preview.review_count === 1 ? ' was' : 's were'} read with low confidence.`
+                : 'Some statement checks could not be independently verified.'}{' '}
+              I’ve reviewed the flagged rows and warnings above and want to import them.
             </span>
           </label>
         )}
