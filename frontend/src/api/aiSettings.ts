@@ -1,5 +1,6 @@
 import { apiClient, type ApiItem } from './client'
 import type {
+  AIClassificationSamplePreview,
   AIProtocol,
   AIUseCaseKey,
   GlobalAIConnection,
@@ -92,6 +93,18 @@ export async function saveAIUseCase(
 ): Promise<GlobalAISettings> {
   try {
     const res = await apiClient.put<ApiItem<GlobalAISettings>>(`/ai/use-cases/${key}`, input)
+    return res.data.data
+  } catch (err) {
+    return wrap(err)
+  }
+}
+
+export async function testCategorizationSample(input: {
+  confirm: boolean
+  config_version: string
+}): Promise<AIClassificationSamplePreview> {
+  try {
+    const res = await apiClient.post<ApiItem<AIClassificationSamplePreview>>('/ai/use-cases/categorization/sample', input)
     return res.data.data
   } catch (err) {
     return wrap(err)

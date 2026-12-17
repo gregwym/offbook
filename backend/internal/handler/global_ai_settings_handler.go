@@ -2,7 +2,9 @@ package handler
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"time"
@@ -32,6 +34,7 @@ func (h *GlobalAISettingsHandler) Register(g *gin.RouterGroup) {
 	g.DELETE("/ai/connections/:id", h.DeleteConnection)
 	g.GET("/ai/connections/:id/models", h.ListModels)
 	g.PUT("/ai/use-cases/:key", h.SaveUseCase)
+	g.POST("/ai/use-cases/categorization/sample", h.SampleCategorization)
 }
 
 func (h *GlobalAISettingsHandler) Get(c *gin.Context) {
@@ -196,6 +199,66 @@ func (h *GlobalAISettingsHandler) SaveUseCase(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": v})
+}
+
+type sampleCategorizationRequest struct {
+	Confirm       bool   `json:"confirm"`
+	ConfigVersion string `json:"config_version"`
+}
+
+// SampleCategorization runs the single fixed classification preview (#974).
+// The body accepts only confirm and config_version; any extra field or
+// trailing data is rejected before the service is called.
+func (h *GlobalAISettingsHandler) SampleCategorization(c *gin.Context) {
+	var req sampleCategorizationRequest
+	dec := json.NewDecoder(c.Request.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
+		return
+	}
+	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
+		return
+	}
+	v, err := h.svc.PreviewCategorizationSample(c.Request.Context(), auth.MustUserID(c.Request.Context()), service.AIClassificationSampleInput{
+		Confirm: req.Confirm, ExpectedConfigVersion: req.ConfigVersion,
+	})
+	if err != nil {
+		h.writeSampleError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": v})
+}
+
+func (h *GlobalAISettingsHandler) writeSampleError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, service.ErrAIAdminRequired):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only an instance administrator can manage AI settings.", "code": "AI_ADMIN_REQUIRED"})
+	case errors.Is(err, service.ErrAIRevisionConflict):
+		c.JSON(http.StatusConflict, gin.H{"error": "AI settings changed. Refresh and try again.", "code": "AI_SETTINGS_CHANGED"})
+	case errors.Is(err, service.ErrAISampleConfirmRequired):
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "AI_SAMPLE_CONFIRM_REQUIRED"})
+	case errors.Is(err, service.ErrAISampleBusy):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "AI_SAMPLE_BUSY"})
+	case errors.Is(err, service.ErrAISampleUnavailable):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "AI_SAMPLE_UNAVAILABLE"})
+	case errors.Is(err, service.ErrAISamplePricingUnavailable):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "AI_SAMPLE_UNPRICED"})
+	case errors.Is(err, service.ErrAISampleBudgetExceeded):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "AI_SAMPLE_OVER_BUDGET"})
+	case errors.Is(err, service.ErrAISampleTimeout):
+		c.JSON(http.StatusGatewayTimeout, gin.H{"error": err.Error(), "code": "AI_SAMPLE_TIMEOUT"})
+	case errors.Is(err, service.ErrAISampleInvalidResponse):
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "code": "AI_SAMPLE_INVALID_RESPONSE"})
+	case errors.Is(err, service.ErrAISampleCancelled):
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "code": "AI_SAMPLE_CANCELLED"})
+	case errors.Is(err, service.ErrAISamplePossiblyCharged):
+		c.JSON(http.StatusBadGateway, gin.H{"error": err.Error(), "code": "AI_SAMPLE_FAILED"})
+	default:
+		// Never echo database, provider or request details.
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Could not run the test classification.", "code": "INTERNAL"})
+	}
 }
 
 func (h *GlobalAISettingsHandler) writeError(c *gin.Context, err error) {

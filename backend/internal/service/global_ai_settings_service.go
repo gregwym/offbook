@@ -122,6 +122,10 @@ type GlobalAISettingsService struct {
 	box    *crypto.SecretBox
 	db     *gorm.DB
 	now    func() time.Time
+
+	sampleKit            *ClassificationSampleKit
+	samplePrice          func(provider, model string) (categorization.Price, bool)
+	sampleBudgetMicroUSD int64
 }
 
 func NewGlobalAISettingsService(repo repository.GlobalAISettingsRepository, legacy repository.UserSettingsRepository, users repository.UserRepository, box *crypto.SecretBox) *GlobalAISettingsService {

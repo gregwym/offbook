@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"log"
+	"net/http"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -24,7 +25,18 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
+type Options struct {
+	// AISampleTransport replaces the HTTP transport for the fixed
+	// classification preview. Nil keeps the real network transport; tests use
+	// it to capture the real serialized request without network access.
+	AISampleTransport http.RoundTripper
+}
+
 func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
+	return NewWithOptions(cfg, gormDB, Options{})
+}
+
+func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engine {
 	r := gin.New()
 	r.Use(gin.LoggerWithConfig(gin.LoggerConfig{Skip: plaidSyncRequest}), requestRecovery(), corsMiddleware(cfg.FrontendURL))
 
@@ -192,7 +204,11 @@ func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
 		repository.NewUserSettingsRepository(gormDB),
 		userRepo,
 		settingsBox,
-	).WithDB(gormDB)
+	).WithDB(gormDB).WithClassificationSample(service.ClassificationSampleKit{
+		NewCategorizer: ai.NewPatternCategorizerWithTransport,
+		RequestBound:   ai.CategorizeRequestBound,
+		Transport:      opts.AISampleTransport,
+	})
 	ruleSvc.WithGlobalPatterns(globalAISvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
 	globalAIHandler := handler.NewGlobalAISettingsHandler(globalAISvc)
