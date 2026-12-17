@@ -1,4 +1,4 @@
-import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../test/server'
@@ -653,5 +653,529 @@ describe('SettingsPage global AI settings', () => {
       { confirm: true, config_version: 'v-sample' },
     ])
     reset()
+  })
+})
+
+// #970: each AI use case has an explicit searchable model picker, even when a
+// model is already saved. Browsing and picking never saves or calls the model.
+describe('SettingsPage model picker', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  const connection = (overrides: Record<string, unknown> = {}) => ({
+    id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true,
+    revision: 1, used_by: ['statement_extraction'], ...overrides,
+  })
+  const aiUseCase = (key: string, overrides: Record<string, unknown> = {}) => ({
+    key, enabled: false, model: '', effort: null, revision: 0, ...overrides,
+  })
+  type TestSettings = {
+    can_manage: boolean
+    version: string
+    connections: Array<Record<string, unknown>>
+    use_cases: Array<Record<string, unknown>>
+  }
+  const makeSettings = (overrides: Partial<TestSettings> = {}): TestSettings => ({
+    can_manage: true,
+    version: 'v1',
+    connections: [connection()],
+    use_cases: [
+      aiUseCase('categorization'),
+      aiUseCase('statement_extraction', {
+        enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+        host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1,
+      }),
+      aiUseCase('personal_qa'),
+      aiUseCase('household_qa'),
+    ],
+    ...overrides,
+  })
+  const modelList = () => screen.getByRole('listbox')
+  const modelOptions = () => within(modelList()).getAllByRole('option')
+  const optionTexts = () => modelOptions().map((o) => o.textContent)
+  const option = (name: string) => within(modelList()).getByRole('option', { name })
+  const findOption = (name: string) => within(modelList()).findByRole('option', { name })
+  const noOptions = () => expect(within(modelList()).queryAllByRole('option')).toHaveLength(0)
+
+  it('opens the full list from a saved model without typing, selects by click, cancels and reopens', async () => {
+    const settings = makeSettings({
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+          host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high', revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    const writes: unknown[] = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: { models: ['alpha-one', 'beta-two', 'gpt-6-luna', 'zeta-last'] },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        writes.push(await request.json())
+        return HttpResponse.json({ data: settings })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+
+    // The saved ID shows as-is from the first render; no retyping is needed.
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    expect(input).toHaveValue('gpt-5.6-sol')
+    const browse = screen.getByRole('button', { name: 'Browse models' })
+    expect(browse).toBeVisible()
+    expect(browse).toHaveAttribute('aria-haspopup', 'listbox')
+    expect(browse).toHaveAttribute('aria-expanded', 'false')
+
+    fireEvent.click(browse)
+    expect(browse).toHaveAttribute('aria-expanded', 'true')
+    expect(await findOption('zeta-last')).toBeVisible()
+    // Every returned ID is listed, including models outside the depth table.
+    expect(optionTexts())
+      .toEqual(['alpha-one', 'beta-two', 'gpt-6-luna', 'zeta-last'])
+    // The search box starts empty instead of filtering by the saved model.
+    expect(screen.getByRole('combobox', { name: 'Search models' })).toHaveValue('')
+    expect(input).toHaveValue('gpt-5.6-sol')
+
+    fireEvent.click(option('zeta-last'))
+    expect(input).toHaveValue('zeta-last')
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(writes).toHaveLength(0)
+
+    // Reopening shows the whole list again, not just the current value.
+    fireEvent.click(browse)
+    expect(modelOptions()).toHaveLength(4)
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('zeta-last')
+    expect(writes).toHaveLength(0)
+
+    // Canceling the use-case edit discards the draft; reopening shows the saved model.
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    expect(screen.getByRole('button', { name: /Statement extraction.*gpt-5\.6-sol/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(screen.getByLabelText('Model')).toHaveValue('gpt-5.6-sol')
+    expect(writes).toHaveLength(0)
+  })
+
+  it('searches, navigates by keyboard, cancels on Escape and keeps effort tiers the same as typing', async () => {
+    const settings = makeSettings({
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+          host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high', revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: { models: ['alpha-small', 'gpt-5.6-sol', 'gpt-6-luna', 'omega-large'] },
+      })),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    const browse = screen.getByRole('button', { name: 'Browse models' })
+    const effort = () => screen.getByLabelText('Reasoning effort') as HTMLSelectElement
+    const effortValues = () => Array.from(effort().options).map((o) => o.value)
+    expect(effort()).toBeEnabled()
+    expect(effort()).toHaveValue('high')
+
+    fireEvent.click(browse)
+    const search = await screen.findByRole('combobox', { name: 'Search models' })
+    await findOption('alpha-small')
+    expect(search).toHaveFocus()
+    expect(input).toHaveValue('gpt-5.6-sol')
+
+    fireEvent.change(search, { target: { value: 'OMEGA' } })
+    expect(optionTexts()).toEqual(['omega-large'])
+    expect(input).toHaveValue('gpt-5.6-sol')
+
+    fireEvent.change(search, { target: { value: 'zzz' } })
+    noOptions()
+    expect(screen.getByText('No matching models')).toBeVisible()
+    fireEvent.keyDown(search, { key: 'Enter' })
+    expect(input).toHaveValue('gpt-5.6-sol')
+
+    fireEvent.keyDown(search, { key: 'Escape' })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('gpt-5.6-sol')
+    expect(screen.getByRole('button', { name: 'Browse models' })).toHaveFocus()
+
+    // ArrowDown on the field also opens the picker and focuses its search.
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
+    const reopened = await screen.findByRole('combobox', { name: 'Search models' })
+    expect(reopened).toHaveFocus()
+    expect(reopened).toHaveValue('')
+    expect(modelOptions()).toHaveLength(4)
+    fireEvent.change(reopened, { target: { value: 'gpt' } })
+    expect(optionTexts()).toEqual(['gpt-5.6-sol', 'gpt-6-luna'])
+    fireEvent.keyDown(reopened, { key: 'ArrowUp' })
+    expect(reopened).toHaveAttribute('aria-activedescendant', option('gpt-6-luna').id)
+    fireEvent.keyDown(reopened, { key: 'ArrowDown' })
+    expect(reopened).toHaveAttribute('aria-activedescendant', option('gpt-5.6-sol').id)
+    fireEvent.keyDown(reopened, { key: 'ArrowDown' })
+    fireEvent.keyDown(reopened, { key: 'Enter' })
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(screen.getByRole('button', { name: 'Browse models' })).toHaveFocus()
+    expect(effort()).toBeEnabled()
+    expect(effort()).toHaveValue('high')
+    const pickedSupported = effortValues()
+    expect(pickedSupported).toEqual(['', 'none', 'low', 'medium', 'high'])
+
+    // Typing a supported model exposes the same effort choices as picking it.
+    fireEvent.change(input, { target: { value: 'gpt-5.6-sol' } })
+    fireEvent.change(effort(), { target: { value: 'high' } })
+    fireEvent.change(input, { target: { value: 'gpt-6-luna' } })
+    expect(effort()).toBeEnabled()
+    expect(effortValues()).toEqual(pickedSupported)
+
+    // Typing or picking a model without depth both reset and disable effort.
+    fireEvent.change(input, { target: { value: 'omega-large' } })
+    expect(effort()).toBeDisabled()
+    expect(effort()).toHaveValue('')
+    expect(effortValues()).toEqual([''])
+    fireEvent.change(input, { target: { value: 'gpt-5.6-sol' } })
+    fireEvent.change(effort(), { target: { value: 'high' } })
+    fireEvent.click(browse)
+    await findOption('omega-large')
+    fireEvent.click(option('omega-large'))
+    expect(input).toHaveValue('omega-large')
+    expect(effort()).toBeDisabled()
+    expect(effort()).toHaveValue('')
+    expect(effortValues()).toEqual([''])
+  })
+
+  it('saves a picked new model or a typed custom ID only on save and reopens with it', async () => {
+    let current = makeSettings({
+      use_cases: [
+        aiUseCase('categorization'),
+        aiUseCase('statement_extraction', {
+          enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+          host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1,
+        }),
+        aiUseCase('personal_qa'),
+        aiUseCase('household_qa'),
+      ],
+    })
+    const saved: Array<Record<string, unknown>> = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: current })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: { models: ['gpt-6-luna', 'acme-new-model-9'] },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request, params }) => {
+        const body = await request.json() as Record<string, unknown>
+        saved.push(body)
+        const key = String(params.key)
+        current = {
+          ...current,
+          version: `v${saved.length + 1}`,
+          use_cases: current.use_cases.map((uc) => uc.key === key ? {
+            ...uc,
+            enabled: body.connection_id !== null,
+            connection_id: body.connection_id,
+            model: body.model,
+            effort: body.effort,
+            revision: Number(uc.revision) + 1,
+          } : uc),
+        }
+        return HttpResponse.json({ data: current })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    expect(input).toHaveValue('gpt-6-luna')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    await findOption('acme-new-model-9')
+    expect(optionTexts()).toEqual(['gpt-6-luna', 'acme-new-model-9'])
+    fireEvent.click(option('acme-new-model-9'))
+    expect(input).toHaveValue('acme-new-model-9')
+    expect(screen.getByLabelText('Reasoning effort')).toBeDisabled()
+    expect(saved).toHaveLength(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toEqual({
+      connection_id: 1, model: 'acme-new-model-9', effort: null, revision: 1, config_version: 'v1', confirm: false,
+    })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
+    expect(screen.getByRole('button', { name: /Statement extraction.*acme-new-model-9/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(screen.getByLabelText('Model')).toHaveValue('acme-new-model-9')
+
+    fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'org/private-model:v7' } })
+    expect(saved).toHaveLength(1)
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
+    await waitFor(() => expect(saved).toHaveLength(2))
+    expect(saved[1]).toEqual({
+      connection_id: 1, model: 'org/private-model:v7', effort: null, revision: 2, config_version: 'v2', confirm: false,
+    })
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
+    expect(screen.getByRole('button', { name: /Statement extraction.*org\/private-model:v7/ })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(screen.getByLabelText('Model')).toHaveValue('org/private-model:v7')
+  })
+
+  it('offers the picker on all four use cases and filters only by the search text', async () => {
+    const enabled = (key: string) => aiUseCase(key, {
+      enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
+      host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1,
+    })
+    const settings = makeSettings({
+      use_cases: [enabled('categorization'), enabled('statement_extraction'), enabled('personal_qa'), enabled('household_qa')],
+    })
+    const writes: unknown[] = []
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => HttpResponse.json({
+        data: { models: ['first-model', 'gpt-6-luna', 'last-model'] },
+      })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        writes.push(await request.json())
+        return HttpResponse.json({ data: settings })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    for (const label of ['Categorization', 'Statement extraction', 'Personal Q&A', 'Household Q&A']) {
+      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${label}.*Edit`) }))
+      const input = await screen.findByLabelText('Model') as HTMLInputElement
+      expect(input).toHaveValue('gpt-6-luna')
+      fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+      await findOption('last-model')
+      expect(optionTexts())
+        .toEqual(['first-model', 'gpt-6-luna', 'last-model'])
+      fireEvent.click(option('last-model'))
+      expect(input).toHaveValue('last-model')
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(screen.queryByLabelText('Model')).not.toBeInTheDocument()
+    }
+    expect(writes).toHaveLength(0)
+  })
+
+  it('keeps the categorization confirmation on save and never runs inference when picking', async () => {
+    const settings = makeSettings({
+      use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction'), aiUseCase('personal_qa'), aiUseCase('household_qa')],
+    })
+    const saved: Array<Record<string, unknown>> = []
+    let sampleCalls = 0
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        saved.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: settings })
+      }),
+      http.post(`${API}/ai/use-cases/categorization/sample`, () => {
+        sampleCalls += 1
+        return HttpResponse.json({ data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Categorization.*Edit/ }))
+    fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: '1' } })
+    const input = await screen.findByLabelText('Model')
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    await findOption('gpt-6-luna')
+    fireEvent.click(option('gpt-6-luna'))
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(saved).toHaveLength(0)
+    expect(sampleCalls).toBe(0)
+    expect(screen.queryByText('Confirm test classification')).not.toBeInTheDocument()
+
+    const save = screen.getByRole('button', { name: 'Save for everyone' })
+    const ack = screen.getByRole('checkbox', { name: /applies only from now to new transactions/i })
+    expect(ack).not.toBeChecked()
+    expect(save).toBeDisabled()
+    fireEvent.click(ack)
+    expect(save).toBeEnabled()
+    fireEvent.click(save)
+    await waitFor(() => expect(saved).toHaveLength(1))
+    expect(saved[0]).toEqual({
+      connection_id: 1, model: 'gpt-6-luna', effort: null, revision: 0, config_version: 'v1', confirm: true,
+    })
+    expect(sampleCalls).toBe(0)
+  })
+
+  it('shows the saved ID while loading and fills the list when the request finishes', async () => {
+    const settings = makeSettings()
+    let release: (() => void) | null = null
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, async () => {
+        await new Promise<void>((resolve) => { release = resolve })
+        return HttpResponse.json({ data: { models: ['loaded-first', 'loaded-last'] } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(screen.getByText('Loading models from this connection…')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(screen.getByRole('listbox')).toHaveTextContent('Loading models…')
+    noOptions()
+
+    await waitFor(() => expect(release).not.toBeNull())
+    await act(async () => { release?.(); await Promise.resolve() })
+    expect(await findOption('loaded-last')).toBeVisible()
+    expect(optionTexts()).toEqual(['loaded-first', 'loaded-last'])
+    expect(input).toHaveValue('gpt-6-luna')
+  })
+
+  it('explains an empty list, keeps manual entry and retries loading', async () => {
+    const settings = makeSettings()
+    let attempts = 0
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => {
+        attempts += 1
+        return HttpResponse.json({ data: { models: attempts === 1 ? [] : ['recovered-first', 'recovered-last'] } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(await screen.findByText('This connection returned no models. Type a model ID.')).toBeVisible()
+    const retry = screen.getByRole('button', { name: 'Retry loading models' })
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(screen.getByRole('listbox')).toHaveTextContent('No models returned by this connection.')
+    noOptions()
+
+    fireEvent.change(input, { target: { value: 'manual-empty-model' } })
+    expect(input).toHaveValue('manual-empty-model')
+    fireEvent.click(retry)
+    expect(await findOption('recovered-last')).toBeVisible()
+    expect(attempts).toBe(2)
+    expect(input).toHaveValue('manual-empty-model')
+    expect(screen.getByText('2 models available. Pick one or type an ID.')).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Retry loading models' })).not.toBeInTheDocument()
+    fireEvent.click(option('recovered-last'))
+    expect(input).toHaveValue('recovered-last')
+  })
+
+  it('keeps the saved model on a failed list, allows custom IDs and retries', async () => {
+    const settings = makeSettings()
+    let attempts = 0
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => {
+        attempts += 1
+        if (attempts === 1) {
+          return HttpResponse.json({ error: 'models unavailable', code: 'MODELS_UNAVAILABLE' }, { status: 502 })
+        }
+        return HttpResponse.json({ data: { models: ['gpt-6-luna', 'recovered-after-error'] } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(await screen.findByText(/Could not load the model list\. Type a model ID/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(screen.getByRole('listbox')).toHaveTextContent('Model list unavailable.')
+    noOptions()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry loading models' }))
+    expect(await findOption('recovered-after-error')).toBeVisible()
+    expect(attempts).toBe(2)
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(option('gpt-6-luna')).toHaveAttribute('aria-selected', 'true')
+
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' })
+    fireEvent.change(input, { target: { value: 'typed-custom-id' } })
+    expect(input).toHaveValue('typed-custom-id')
+  })
+
+  it('refreshes on connection switches and ignores stale responses', async () => {
+    const settings = makeSettings({
+      connections: [connection(), connection({
+        id: 2, name: 'Local Ollama', protocol: 'ollama', host: 'localhost:11434', key_set: false, used_by: [],
+      })],
+      use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction'), aiUseCase('personal_qa'), aiUseCase('household_qa')],
+    })
+    const pending: Record<string, Array<(models: string[]) => void>> = { '1': [], '2': [] }
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/:id/models`, async ({ params }) => {
+        const id = String(params.id)
+        const models = await new Promise<string[]>((resolve) => { pending[id].push(resolve) })
+        return HttpResponse.json({ data: { models } })
+      }),
+      http.put(`${API}/ai/use-cases/:key`, async ({ request }) => {
+        await request.json()
+        return HttpResponse.json({ data: settings })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Categorization.*Edit/ }))
+    const connSelect = screen.getByLabelText('Connection')
+    fireEvent.change(connSelect, { target: { value: '1' } })
+    await waitFor(() => expect(pending['1']).toHaveLength(1))
+    fireEvent.change(connSelect, { target: { value: '2' } })
+    await waitFor(() => expect(pending['2']).toHaveLength(1))
+    await act(async () => { pending['2'][0](['two-first', 'two-last']); await Promise.resolve() })
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(await findOption('two-last')).toBeVisible()
+    expect(optionTexts()).toEqual(['two-first', 'two-last'])
+
+    // Switching back starts a fresh request for connection 1. Its stale first
+    // response must not overwrite the newer list.
+    fireEvent.change(connSelect, { target: { value: '1' } })
+    await waitFor(() => expect(pending['1']).toHaveLength(2))
+    await act(async () => { pending['1'][1](['one-new']); await Promise.resolve() })
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(await findOption('one-new')).toBeVisible()
+    expect(optionTexts()).toEqual(['one-new'])
+    await act(async () => { pending['1'][0](['one-old-stale']); await Promise.resolve() })
+    expect(optionTexts()).toEqual(['one-new'])
+    expect(within(modelList()).queryByRole('option', { name: 'one-old-stale' })).not.toBeInTheDocument()
+  })
+
+  it('refreshes the connection model list after a connection edit without replacing the saved model', async () => {
+    const settings = makeSettings()
+    let attempts = 0
+    server.use(
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings })),
+      http.get(`${API}/ai/connections/1/models`, () => {
+        attempts += 1
+        return HttpResponse.json({
+          data: { models: attempts === 1 ? ['old-first'] : ['new-first', 'new-last'] },
+        })
+      }),
+      http.patch(`${API}/ai/connections/1`, () => HttpResponse.json({
+        data: connection({ revision: 2 }),
+      })),
+    )
+    renderPage(<SettingsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    const input = await screen.findByLabelText('Model') as HTMLInputElement
+    expect(input).toHaveValue('gpt-6-luna')
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(await findOption('old-first')).toBeVisible()
+    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' })
+
+    fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }))
+    fireEvent.change(screen.getByLabelText('Replace API key'), { target: { value: 'sk-replacement' } })
+    fireEvent.click(screen.getByRole('checkbox', { name: /Replacing this key affects/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
+    await waitFor(() => expect(attempts).toBe(2))
+    expect(input).toHaveValue('gpt-6-luna')
+    expect(screen.getByText('2 models available. Pick one or type an ID.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
+    expect(await findOption('new-last')).toBeVisible()
+    expect(optionTexts()).toEqual(['new-first', 'new-last'])
   })
 })
