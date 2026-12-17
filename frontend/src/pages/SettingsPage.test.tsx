@@ -811,8 +811,10 @@ describe('SettingsPage model picker', () => {
     expect(input).toHaveValue('gpt-5.6-sol')
     expect(screen.getByRole('button', { name: 'Browse models' })).toHaveFocus()
 
-    fireEvent.click(browse)
+    // ArrowDown on the field also opens the picker and focuses its search.
+    fireEvent.keyDown(input, { key: 'ArrowDown' })
     const reopened = await screen.findByRole('combobox', { name: 'Search models' })
+    expect(reopened).toHaveFocus()
     expect(reopened).toHaveValue('')
     expect(modelOptions()).toHaveLength(4)
     fireEvent.change(reopened, { target: { value: 'gpt' } })
