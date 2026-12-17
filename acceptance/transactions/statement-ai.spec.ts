@@ -125,6 +125,8 @@ test('global statement extraction works across entries, upload limits, resume an
       await dialog.getByRole('button', { name: 'Send & preview' }).click()
       await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
       await expect(dialog.getByText('Example Bank')).toBeVisible()
+      await expect(dialog.getByRole('button', { name: 'Import 1 new' })).toBeDisabled()
+      await dialog.getByRole('checkbox', { name: /reviewed the flagged rows/i }).check()
       await expect(dialog.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
       callNumber++
       const sent = await mockStats()
