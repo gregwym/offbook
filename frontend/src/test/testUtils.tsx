@@ -29,6 +29,7 @@ export function resetStores() {
   useAuthStore.setState({ setup: null, user: { id: 1 }, hydrated: true, error: null })
   useScopeStore.setState({
     active: SCOPE_PERSONAL,
+    preferred: SCOPE_PERSONAL,
     available: [SCOPE_PERSONAL],
     householdId: null,
     hydrated: true,

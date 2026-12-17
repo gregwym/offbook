@@ -1,0 +1,524 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
+import { http, HttpResponse } from 'msw'
+import App from './App'
+import { server } from './test/server'
+import * as fx from './test/fixtures'
+import { resetStores } from './test/testUtils'
+import { useScopeStore } from './store/scopeStore'
+import type { Scope } from './types/scope'
+
+const API = '/api/v1'
+const list = <T,>(data: T[]) => HttpResponse.json({ data, total: data.length })
+const item = <T,>(data: T) => HttpResponse.json({ data })
+
+let requests: string[] = []
+
+server.events.on('request:start', ({ request }) => {
+  const url = new URL(request.url)
+  requests.push(`${request.method} ${url.pathname}`)
+})
+
+function requested(method: string, path: string): boolean {
+  return requests.includes(`${method} ${API}${path}`)
+}
+
+function countRequested(method: string, path: string): number {
+  return requests.filter((r) => r === `${method} ${API}${path}`).length
+}
+
+// Two synthetic books with deliberately different rows so a page shows which
+// book it actually loaded.
+const personalBudget = { ...fx.budget1, id: 1, user_id: 1, household_id: null }
+const householdBudget = {
+  ...fx.budget1,
+  id: 2,
+  user_id: null,
+  household_id: 10,
+  amount: '900.000000000000000000',
+}
+const householdPace = [
+  {
+    currency: 'USD',
+    spending_complete: true,
+    budget_id: 2,
+    category_id: 1,
+    category_name: 'Groceries',
+    period: 'monthly',
+    budget: '900',
+    spent: '300',
+    carryover: '0',
+    available: '900',
+    remaining: '600',
+    pace: '0.3333',
+  },
+]
+const householdSummary = {
+  ...fx.budgetSummary1,
+  budget_count: 1,
+  budgeted: '900',
+  available: '900',
+  spent_in_budgets: '300',
+  remaining: '600',
+  total_spending: '300',
+  not_in_budget: '0',
+  unbudgeted: [],
+}
+const householdGoal = {
+  id: 2,
+  user_id: null,
+  household_id: 10,
+  name: 'Kitchen renovation',
+  target_amount: '5000.000000000000000000',
+  current_amount: '1000.000000000000000000',
+  target_date: null,
+  created_at: '2026-07-01T00:00:00Z',
+  updated_at: '2026-07-01T00:00:00Z',
+}
+const householdProgress = [
+  {
+    goal_id: 2,
+    name: 'Kitchen renovation',
+    target_amount: '5000',
+    current_amount: '1000',
+    progress: '0.2',
+    target_date: null,
+  },
+]
+
+function installBookHandlers({
+  active = 'personal' as Scope,
+  available = ['personal', 'household'] as Scope[],
+  householdId = 10 as number | null,
+} = {}) {
+  server.use(
+    http.get(`${API}/me/scope`, () => item({ active, available, household_id: householdId })),
+    http.patch(`${API}/me/scope`, async ({ request }) => {
+      const body = (await request.json()) as { scope: Scope }
+      const next = body.scope
+      const nextAvailable = next === 'household' && !available.includes('household')
+        ? [...available, 'household']
+        : available
+      return item({ active: next, available: nextAvailable, household_id: householdId })
+    }),
+    http.get(`${API}/budgets`, () => list([personalBudget])),
+    http.get(`${API}/budgets/summary`, () => item(fx.budgetSummary1)),
+    http.get(`${API}/budgets/:id/spend`, () => item(fx.budgetSpend1)),
+    http.get(`${API}/savings-goals`, () => list([fx.goal1])),
+    http.get(`${API}/savings-goals/:id/contributions`, () => list([])),
+    http.get(`${API}/households/:id`, () => item(fx.householdDetail)),
+    http.get(`${API}/households/:id/members`, () => item(fx.membersListing)),
+    http.get(`${API}/households/:id/shared-budgets`, () => list([householdBudget])),
+    http.get(`${API}/households/:id/shared-goals`, () => list([householdGoal])),
+    http.get(`${API}/households/:id/shared-goals/:goalID/contributions`, () => list([])),
+    http.get(`${API}/h/dashboard`, () => item(fx.householdDashboard)),
+    http.get(`${API}/h/budgets/pace`, () => list(householdPace)),
+    http.get(`${API}/h/budgets/summary`, () => item(householdSummary)),
+    http.get(`${API}/h/goals/progress`, () => list(householdProgress)),
+  )
+}
+
+function Probe() {
+  const location = useLocation()
+  const navigate = useNavigate()
+  return (
+    <>
+      <div data-testid="path">{location.pathname}</div>
+      <button type="button" onClick={() => navigate(-1)}>History back</button>
+      <button type="button" onClick={() => navigate(1)}>History forward</button>
+    </>
+  )
+}
+
+function renderAt(entry: string) {
+  return render(
+    <MemoryRouter initialEntries={[entry]}>
+      <App />
+      <Probe />
+    </MemoryRouter>,
+  )
+}
+
+function resetForRouteTest() {
+  resetStores()
+  useScopeStore.setState({
+    active: 'personal',
+    preferred: 'personal',
+    available: ['personal'],
+    householdId: null,
+    hydrated: false,
+    loading: false,
+    error: null,
+  })
+}
+
+function path() {
+  return screen.getByTestId('path').textContent
+}
+
+function sidebarNav(): HTMLElement {
+  const aside = document.querySelector('aside')
+  if (!aside) throw new Error('sidebar not found')
+  return within(aside).getByRole('navigation')
+}
+
+function navLink(label: string | RegExp) {
+  return within(sidebarNav()).getByRole('link', { name: label })
+}
+
+function expectPersonalNav(activeHref: string, activeLabel: string) {
+  const nav = sidebarNav()
+  expect(within(nav).getByRole('link', { name: /Accounts/ })).toHaveAttribute('href', '/accounts')
+  expect(within(nav).getByRole('link', { name: /Transactions/ })).toHaveAttribute('href', '/transactions')
+  expect(within(nav).queryByRole('link', { name: /Members/ })).toBeNull()
+  expect(navLink(activeLabel)).toHaveAttribute('href', activeHref)
+  expect(navLink(activeLabel)).toHaveAttribute('aria-current', 'page')
+}
+
+function expectHouseholdNav(activeHref: string, activeLabel: string) {
+  const nav = sidebarNav()
+  expect(within(nav).getByRole('link', { name: /Members/ })).toHaveAttribute('href', '/h/members')
+  expect(within(nav).queryByRole('link', { name: /Accounts/ })).toBeNull()
+  expect(within(nav).queryByRole('link', { name: /Transactions/ })).toBeNull()
+  expect(navLink(activeLabel)).toHaveAttribute('href', activeHref)
+  expect(navLink(activeLabel)).toHaveAttribute('aria-current', 'page')
+}
+
+function clickScope(label: 'Personal' | 'Household') {
+  const aside = document.querySelector('aside')
+  if (!aside) throw new Error('sidebar not found')
+  fireEvent.click(within(aside).getByRole('button', { name: new RegExp(label) }))
+}
+
+beforeEach(() => {
+  requests = []
+  resetForRouteTest()
+})
+
+describe('book routes', () => {
+  it('HouseholdDeepLinks: opens and refreshes /h/budgets in the household book without personal requests', async () => {
+    installBookHandlers({ active: 'personal' })
+    const first = renderAt('/h/budgets')
+
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'New shared budget' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^New budget$/ })).toBeNull()
+    expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
+    expectHouseholdNav('/h/budgets', 'Budgets')
+    expect(path()).toBe('/h/budgets')
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(true)
+    expect(requested('GET', '/h/budgets/pace')).toBe(true)
+    expect(requested('GET', '/budgets')).toBe(false)
+    expect(requested('GET', '/budgets/summary')).toBe(false)
+    expect(requested('GET', '/budgets/1/spend')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+
+    // Refresh: a fresh mount hits /me/scope again (still preferring personal)
+    // and must land on the same household page without writing the preference.
+    first.unmount()
+    requests = []
+    resetForRouteTest()
+    renderAt('/h/budgets')
+
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^New budget$/ })).toBeNull()
+    expectHouseholdNav('/h/budgets', 'Budgets')
+    expect(requested('GET', '/budgets')).toBe(false)
+    expect(requested('GET', '/budgets/summary')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('HouseholdDeepLinks: opens /h/goals in the household book without personal goal requests', async () => {
+    installBookHandlers({ active: 'personal' })
+    renderAt('/h/goals')
+
+    expect(await screen.findByRole('heading', { name: 'Shared goals' })).toBeInTheDocument()
+    expect(await screen.findByText('Kitchen renovation')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'New shared goal' })).toBeInTheDocument()
+    expect(screen.queryByText('Emergency fund')).toBeNull()
+    expect(screen.queryByRole('button', { name: /^New goal$/ })).toBeNull()
+    expectHouseholdNav('/h/goals', 'Goals')
+    expect(path()).toBe('/h/goals')
+    expect(requested('GET', '/households/10/shared-goals')).toBe(true)
+    expect(requested('GET', '/h/goals/progress')).toBe(true)
+    expect(requested('GET', '/savings-goals')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('HouseholdDeepLinks: waits for the delayed scope response without flashing or querying the wrong book', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    let scopeAsked = false
+    installBookHandlers({ active: 'personal' })
+    server.use(
+      http.get(`${API}/me/scope`, async () => {
+        scopeAsked = true
+        await gate
+        return item({ active: 'personal', available: ['personal', 'household'], household_id: 10 })
+      }),
+    )
+
+    renderAt('/h/budgets')
+    await waitFor(() => expect(scopeAsked).toBe(true))
+    expect(screen.queryByRole('heading', { name: 'Budgets' })).toBeNull()
+    expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
+    expect(screen.queryByRole('button', { name: /New budget|New shared budget/ })).toBeNull()
+    expect(requested('GET', '/budgets')).toBe(false)
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/h/budgets/pace')).toBe(false)
+
+    release()
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^New budget$/ })).toBeNull()
+    expectHouseholdNav('/h/budgets', 'Budgets')
+    expect(requested('GET', '/budgets')).toBe(false)
+    expect(requested('GET', '/budgets/summary')).toBe(false)
+    expect(screen.queryByText('New budget')).toBeNull()
+  })
+
+  it('PersonalDeepLinks: opens /accounts, /budgets and /savings-goals in the personal book when the preference is household', async () => {
+    installBookHandlers({ active: 'household' })
+    const first = renderAt('/accounts')
+
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    expectPersonalNav('/accounts', 'Accounts')
+    expect(path()).toBe('/accounts')
+    expect(requested('GET', '/h/dashboard')).toBe(false)
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    first.unmount()
+
+    requests = []
+    resetForRouteTest()
+    const second = renderAt('/budgets')
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'New budget' })).toBeInTheDocument()
+    expect(screen.getAllByText('500.00 USD').length).toBeGreaterThan(0)
+    expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
+    expectPersonalNav('/budgets', 'Budgets')
+    expect(path()).toBe('/budgets')
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/h/budgets/pace')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    second.unmount()
+
+    requests = []
+    resetForRouteTest()
+    renderAt('/savings-goals')
+    expect(await screen.findByRole('heading', { name: 'Savings goals' })).toBeInTheDocument()
+    expect(await screen.findByText('Emergency fund')).toBeInTheDocument()
+    expect(screen.queryByText('Kitchen renovation')).toBeNull()
+    expect(await screen.findByRole('button', { name: 'New goal' })).toBeInTheDocument()
+    expectPersonalNav('/savings-goals', 'Goals')
+    expect(path()).toBe('/savings-goals')
+    expect(requested('GET', '/households/10/shared-goals')).toBe(false)
+    expect(requested('GET', '/h/goals/progress')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('PersonalDeepLinks: redirects both dashboard paths and shows both settings paths in their own books', async () => {
+    installBookHandlers({ active: 'household' })
+    const first = renderAt('/dashboard')
+
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    await waitFor(() => expect(path()).toBe('/insights'))
+    expect(await screen.findAllByText('10,000.00 USD')).not.toHaveLength(0)
+    expectPersonalNav('/insights', 'Insights')
+    expect(requested('GET', '/dashboard/summary')).toBe(true)
+    expect(requested('GET', '/h/dashboard')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    first.unmount()
+
+    requests = []
+    resetForRouteTest()
+    const second = renderAt('/h/dashboard')
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(requested('GET', '/h/dashboard')).toBe(true)
+    expect(requested('GET', '/dashboard/summary')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    second.unmount()
+
+    requests = []
+    resetForRouteTest()
+    const third = renderAt('/settings')
+    expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument()
+    expectPersonalNav('/settings', 'Settings')
+    expect(path()).toBe('/settings')
+    expect(requested('GET', '/households/10')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    third.unmount()
+
+    requests = []
+    resetForRouteTest()
+    renderAt('/h/settings')
+    expect(await screen.findByRole('heading', { name: 'Household settings' })).toBeInTheDocument()
+    expectHouseholdNav('/h/settings', 'Settings')
+    expect(path()).toBe('/h/settings')
+    expect(requested('GET', '/households/10')).toBe(true)
+    expect(requested('GET', '/me/settings')).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('SwitchAndBack: explicit switches move URL and page together and history back/forward never PATCH the preference', async () => {
+    installBookHandlers({ active: 'personal' })
+    renderAt('/budgets')
+
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expectHouseholdNav('/h/budgets', 'Budgets')
+    expect(screen.queryByRole('heading', { name: 'Budgets' })).toBeNull()
+    expect(countRequested('PATCH', '/me/scope')).toBe(1)
+
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expectPersonalNav('/budgets', 'Budgets')
+    expect(countRequested('PATCH', '/me/scope')).toBe(2)
+
+    requests = []
+    fireEvent.click(screen.getByRole('button', { name: 'History back' }))
+    await waitFor(() => expect(path()).toBe('/h/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expectHouseholdNav('/h/budgets', 'Budgets')
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'History forward' }))
+    await waitFor(() => expect(path()).toBe('/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expectPersonalNav('/budgets', 'Budgets')
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('SwitchAndBack: pairs budgets, goals, insights and settings, and falls back to Insights when the target has no matching page', async () => {
+    installBookHandlers({ active: 'personal' })
+    const goals = renderAt('/savings-goals')
+    expect(await screen.findByRole('heading', { name: 'Savings goals' })).toBeInTheDocument()
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/goals'))
+    expect(await screen.findByRole('heading', { name: 'Shared goals' })).toBeInTheDocument()
+    expectHouseholdNav('/h/goals', 'Goals')
+    goals.unmount()
+
+    requests = []
+    resetForRouteTest()
+    const settings = renderAt('/settings')
+    expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument()
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/settings'))
+    expect(await screen.findByRole('heading', { name: 'Household settings' })).toBeInTheDocument()
+    expectHouseholdNav('/h/settings', 'Settings')
+    settings.unmount()
+
+    requests = []
+    resetForRouteTest()
+    const accounts = renderAt('/accounts')
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    accounts.unmount()
+
+    requests = []
+    resetForRouteTest()
+    renderAt('/h/members')
+    expect(await screen.findByRole('heading', { name: 'The Test House', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: /Invite member/ })).toBeInTheDocument()
+    clickScope('Personal')
+    await waitFor(() => expect(path()).toBe('/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expectPersonalNav('/insights', 'Insights')
+    expect(await screen.findAllByText('10,000.00 USD')).not.toHaveLength(0)
+  })
+
+  it('SwitchAndBack: a failed switch stays on the original book and shows its error', async () => {
+    installBookHandlers({ active: 'personal' })
+    server.use(
+      http.patch(`${API}/me/scope`, () =>
+        HttpResponse.json({ error: 'invalid scope', code: 'BAD_REQUEST' }, { status: 400 }),
+      ),
+    )
+    renderAt('/budgets')
+
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    clickScope('Household')
+    await waitFor(() => expect(useScopeStore.getState().error).toBeTruthy())
+    expect(path()).toBe('/budgets')
+    expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expectPersonalNav('/budgets', 'Budgets')
+    expect(useScopeStore.getState().active).toBe('personal')
+    expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/budgets')).toBe(true)
+  })
+
+  it('SwitchAndBack: does not carry a personal form or late personal data into the household book', async () => {
+    let releaseBudgets!: () => void
+    const budgetGate = new Promise<void>((resolve) => { releaseBudgets = resolve })
+    installBookHandlers({ active: 'personal' })
+    server.use(
+      http.get(`${API}/budgets`, async () => {
+        await budgetGate
+        return list([personalBudget])
+      }),
+    )
+    renderAt('/budgets')
+
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    fireEvent.click(await screen.findByRole('button', { name: 'New budget' }))
+    expect(await screen.findByRole('dialog')).toBeInTheDocument()
+
+    clickScope('Household')
+    await waitFor(() => expect(path()).toBe('/h/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByText('New budget')).toBeNull()
+
+    releaseBudgets()
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
+    expect(screen.queryByText('500.00 USD')).toBeNull()
+  })
+
+  it('NoHousehold: opening a household link redirects to the personal safe entry without household requests or PATCH', async () => {
+    installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
+    const first = renderAt('/h/budgets')
+
+    await waitFor(() => expect(path()).toBe('/budgets'))
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'New budget' })).toBeInTheDocument()
+    expectPersonalNav('/budgets', 'Budgets')
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/households/10')).toBe(false)
+    expect(requested('GET', '/h/budgets/pace')).toBe(false)
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+    first.unmount()
+
+    requests = []
+    resetForRouteTest()
+    renderAt('/h/goals')
+    await waitFor(() => expect(path()).toBe('/savings-goals'))
+    expect(await screen.findByRole('heading', { name: 'Savings goals' })).toBeInTheDocument()
+    expect(await screen.findByText('Emergency fund')).toBeInTheDocument()
+    expectPersonalNav('/savings-goals', 'Goals')
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+})
+
+function requestedAnyHouseholdData(): boolean {
+  return requests.some((r) => {
+    const pathPart = r.split(' ')[1] ?? ''
+    return pathPart.includes('/households/') || pathPart.startsWith(`${API}/h/`)
+  })
+}

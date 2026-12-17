@@ -1,24 +1,31 @@
 import { create } from 'zustand'
 import { getScope, setScope as apiSetScope } from '../api/scope'
-import { SCOPE_PERSONAL, type Scope } from '../types/scope'
+import { SCOPE_PERSONAL, type Scope, type ScopeView } from '../types/scope'
 
 type ScopeState = {
+  // active is the book the mounted page is allowed to use. AppShell keeps it
+  // in sync with the URL after checking the available books.
   active: Scope
+  // preferred is the server-persisted last_scope from GET/PATCH /me/scope.
+  // Direct links, refreshes and history navigation never write it.
+  preferred: Scope
   available: Scope[]
   householdId: number | null
   hydrated: boolean
   loading: boolean
   error: string | null
   hydrate: () => Promise<void>
-  setScope: (scope: Scope) => Promise<void>
+  setScope: (scope: Scope) => Promise<ScopeView | null>
+  syncActive: (scope: Scope) => void
 }
 
 // scopeStore is the canonical client-side reflection of /me/scope. The
-// AppShell sidebar reads `active` + `available` to decide which route list
-// to render. Mutations go through PATCH /me/scope so the server is the
-// source of truth — we never mutate `active` locally without persisting.
+// AppShell route gate decides the mounted book from the URL plus `available`
+// and `householdId`; mutations go through PATCH /me/scope only on an explicit
+// switch. We never mutate the server preference locally without persisting.
 export const useScopeStore = create<ScopeState>((set) => ({
   active: SCOPE_PERSONAL,
+  preferred: SCOPE_PERSONAL,
   available: [SCOPE_PERSONAL],
   householdId: null,
   hydrated: false,
@@ -30,7 +37,7 @@ export const useScopeStore = create<ScopeState>((set) => ({
     try {
       const view = await getScope()
       set({
-        active: view.active,
+        preferred: view.active,
         available: view.available,
         householdId: view.household_id ?? null,
         hydrated: true,
@@ -49,16 +56,22 @@ export const useScopeStore = create<ScopeState>((set) => ({
     try {
       const view = await apiSetScope(scope)
       set({
-        active: view.active,
+        preferred: view.active,
         available: view.available,
         householdId: view.household_id ?? null,
         loading: false,
       })
+      return view
     } catch (err) {
       set({
         error: err instanceof Error ? err.message : 'failed to set scope',
         loading: false,
       })
+      return null
     }
   },
+
+  // Page code reads scopeStore.active; AppShell flips it only after the URL's
+  // requested book has been verified as available. This never calls the API.
+  syncActive: (scope) => set({ active: scope }),
 }))
