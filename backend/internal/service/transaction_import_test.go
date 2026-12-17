@@ -96,6 +96,11 @@ func TestImportStatement_PreviewWritesNothing(t *testing.T) {
 			t.Errorf("row line %d: confidence=%v needs_review=%v, want 1.0/false", r.Line, r.Confidence, r.NeedsReview)
 		}
 	}
+	for _, row := range previewRowsWire(t, "csv preview", res) {
+		if raw, ok := row["posted_date"]; ok {
+			t.Errorf("CSV preview emitted absent posted_date=%s, want omitted", raw)
+		}
+	}
 	if n := liveTxnCount(t, g, accountID); n != 0 {
 		t.Errorf("preview persisted %d rows, want 0", n)
 	}
