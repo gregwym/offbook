@@ -134,6 +134,13 @@ type pattern struct {
 	// Only a trusted bank mapping settled this group, and it could be analyzed.
 	bankOnly bool
 	parentID *int64
+	// historySig binds a repeat-history suggestion to the exact prior rows.
+	historySig string
+}
+type repeatHistoryEntry struct {
+	id       int64
+	date     string
+	category int64
 }
 type patternBook struct {
 	groups  []*pattern
@@ -153,6 +160,9 @@ type patternBook struct {
 	globalTarget     bool
 	globalEffort     string
 	officialTarget   bool
+	// repeatHistory holds reviewed ordinary expenses from the same scan,
+	// keyed like owner choices. Explicit organizer previews only.
+	repeatHistory map[merchantKey][]repeatHistoryEntry
 }
 
 func digest(fields ...any) string {
@@ -342,6 +352,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			}
 			if src.Primary == "INCOME" && t.Amount.IsNegative() {
 				m = 0
+			}
+			if !daily {
+				b.recordRepeatHistory(t, src, cat, transfer)
 			}
 			key := choiceKey(t, "")
 			manual := manualCategory(t)
@@ -700,6 +713,18 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 			g.Reason = "Bank mapping"
 			g.Review = daily || from != 0 || g.conflictingChoices
 		}
+		if id == 0 && !daily && !g.fixed && from == 0 && g.Direction == categorization.AmountSignDebit && g.rows[0].before.ReviewedAt == nil && g.bank.Product != "investment" && !g.bank.SecurityMovement {
+			if cat, count, sig, conflict := b.repeatHistorySuggestion(g); cat != 0 && b.cats[cat].ID != 0 && !b.transfer(cat) {
+				id = cat
+				method = "history"
+				g.historySig = sig
+				g.Review = true
+				g.Reason = repeatHistoryReason(count)
+			} else if conflict {
+				g.historySig = sig
+				g.Reason = "Earlier reviewed purchases had different categories"
+			}
+		}
 		if g.mixed {
 			g.Reason = "Mixed uses · " + g.Reason
 		}
@@ -770,8 +795,105 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		}
 	}
 	g.rows = included
-	g.Key = digest(g.skipKey, id, g.To, g.Parent, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo)
+	fields := []any{g.skipKey, id, g.To, g.Parent, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo}
+	if g.historySig != "" {
+		fields = append(fields, g.historySig)
+	}
+	g.Key = digest(fields...)
 	return g.Count > 0
+}
+
+// recordRepeatHistory keeps the owner's prior posted, reviewed ordinary
+// expenses in the same scan for repeat-merchant suggestions. Pending, split,
+// hidden, restored, investment and transfer rows never become evidence.
+func (b *patternBook) recordRepeatHistory(t *model.Transaction, src repository.BankCategory, cat int64, transfer bool) {
+	if t.ReviewedAt == nil || t.Pending || t.HiddenAt != nil || t.RestoredAfterUserDeleteAt != nil || t.IsTransfer || t.TransferPairID != nil || src.SecurityMovement || src.Product == "investment" || transfer {
+		return
+	}
+	key := choiceKey(t, src.Detailed)
+	if !key.debit || key.name == "" {
+		return
+	}
+	c, ok := b.cats[cat]
+	if !ok || c.ID == 0 || c.Slug == model.ReconciliationCategorySlug || b.transfer(cat) {
+		return
+	}
+	if b.repeatHistory == nil {
+		b.repeatHistory = map[merchantKey][]repeatHistoryEntry{}
+	}
+	b.repeatHistory[key] = append(b.repeatHistory[key], repeatHistoryEntry{id: t.ID, date: t.TransactionDate.Format("2006-01-02"), category: cat})
+}
+
+func repeatHistoryBefore(h repeatHistoryEntry, t *model.Transaction) bool {
+	day := t.TransactionDate.Format("2006-01-02")
+	return h.date < day || h.date == day && h.id < t.ID
+}
+
+// repeatHistorySuggestion counts prior reviewed expenses with one key. A
+// single category is a suggestion; competing categories are a conflict and
+// never guessed. The signature changes whenever the evidence changes, so an
+// outdated preview key cannot write an old suggestion.
+func (b *patternBook) repeatHistorySuggestion(g *pattern) (category int64, count int, sig string, conflict bool) {
+	if len(b.repeatHistory) == 0 || len(g.rows) == 0 {
+		return 0, 0, "", false
+	}
+	key := choiceKey(&g.rows[0].before, g.bank.Detailed)
+	entries := b.repeatHistory[key]
+	if len(entries) == 0 {
+		return 0, 0, "", false
+	}
+	earliest := &g.rows[0].before
+	for i := range g.rows[1:] {
+		t := &g.rows[i+1].before
+		day, min := t.TransactionDate.Format("2006-01-02"), earliest.TransactionDate.Format("2006-01-02")
+		if day < min || day == min && t.ID < earliest.ID {
+			earliest = t
+		}
+	}
+	own := make(map[int64]bool, len(g.rows))
+	for i := range g.rows {
+		own[g.rows[i].before.ID] = true
+	}
+	var qualifying []repeatHistoryEntry
+	counts := map[int64]int{}
+	for _, h := range entries {
+		if own[h.id] || !repeatHistoryBefore(h, earliest) {
+			continue
+		}
+		qualifying = append(qualifying, h)
+		counts[h.category]++
+	}
+	if len(qualifying) == 0 {
+		return 0, 0, "", false
+	}
+	slices.SortFunc(qualifying, func(a, b repeatHistoryEntry) int {
+		switch {
+		case a.id < b.id:
+			return -1
+		case a.id > b.id:
+			return 1
+		}
+		return 0
+	})
+	fields := make([]any, 0, len(qualifying)*3)
+	for _, h := range qualifying {
+		fields = append(fields, h.id, h.date, h.category)
+	}
+	sig = digest(fields...)
+	if len(counts) != 1 {
+		return 0, len(qualifying), sig, true
+	}
+	for id, n := range counts {
+		return id, n, sig, false
+	}
+	return 0, 0, "", false
+}
+
+func repeatHistoryReason(count int) string {
+	if count == 1 {
+		return "Based on 1 earlier reviewed purchase"
+	}
+	return fmt.Sprintf("Based on %d earlier reviewed purchases", count)
 }
 
 // A confident saved analysis or a bank purpose of medium confidence or more
