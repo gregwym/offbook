@@ -593,50 +593,267 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 			editPath := fmt.Sprintf("/transactions/%d", existing.ID)
 			editBody := fmt.Sprintf(`{"transaction_date":%q}`, report.Changes[0].After.Date)
 			// Race an ordinary edit against the first insert after preview validation.
-			// Cancel the recovery once PostgreSQL confirms the edit is waiting on it.
-			editCtx, cancelEdit := context.WithTimeout(context.Background(), 10*time.Second)
-			defer cancelEdit()
-			edit := httptest.NewRequestWithContext(editCtx, "PATCH", "/api/v1"+editPath, strings.NewReader(editBody))
-			edit.Header.Set("Content-Type", "application/json")
-			edit.AddCookie(session)
+			// Start each phase from its actual trigger: preparation may take as long
+			// as needed, while the edit gets a bounded window to reach the database
+			// and be observed waiting on the recovery transaction before we cancel it.
 			result := httptest.NewRecorder()
-			done := make(chan struct{})
-			raceCtx, stop := context.WithTimeout(context.Background(), 5*time.Second)
-			defer stop()
-			blocked := false
-			if err := g.Callback().Create().Before("gorm:create").Register("fixture:date_edit", func(stmt *gorm.DB) {
-				if stmt.Statement.Table != "transactions" || blocked {
-					return
+			type raceRequestResult struct {
+				code int
+				body string
+				at   time.Time
+			}
+			type insertTrigger struct {
+				at  time.Time
+				pid int
+				err error
+			}
+			type editAtDatabase struct {
+				at  time.Time
+				pid int
+				err error
+			}
+			runDateEditRace := func() error {
+				const (
+					preparationLimit = 15 * time.Second
+					observationLimit = 5 * time.Second
+					editRequestLimit = 10 * time.Second
+					requestExitLimit = 10 * time.Second
+					cleanupExitLimit = 10 * time.Second
+				)
+				sqlDB, err := g.DB()
+				if err != nil {
+					return fmt.Errorf("date edit race observer connection: %w", err)
 				}
-				go func() {
-					defer close(done)
-					engine.ServeHTTP(result, edit)
+				observer, err := sqlDB.Conn(context.Background())
+				if err != nil {
+					return fmt.Errorf("date edit race observer connection: %w", err)
+				}
+				defer observer.Close()
+
+				const (
+					createCallback = "fixture:date_edit"
+					updateCallback = "fixture:date_edit_update"
+				)
+				insertCh := make(chan insertTrigger, 1)
+				editAtDBCh := make(chan editAtDatabase, 1)
+				recoverDone := make(chan raceRequestResult, 1)
+				editDone := make(chan raceRequestResult, 1)
+				releaseInsert := make(chan struct{})
+				var released, triggered, editReachedDB atomic.Bool
+				release := func() {
+					if released.CompareAndSwap(false, true) {
+						close(releaseInsert)
+					}
+				}
+				recoverCtx, cancelRecover := context.WithTimeout(context.Background(), 30*time.Second)
+				cancelEdit := func() {}
+				var recoverStarted, editStarted, recoverJoined, editJoined bool
+				var recoverResp, editResp raceRequestResult
+				defer func() {
+					cancelRecover()
+					cancelEdit()
+					release()
+					cleanupDeadline := time.Now().Add(cleanupExitLimit)
+					if recoverStarted && !recoverJoined {
+						select {
+						case recoverResp = <-recoverDone:
+							recoverJoined = true
+						case <-time.After(time.Until(cleanupDeadline)):
+							t.Errorf("date edit race cleanup: recovery request did not exit")
+						}
+					}
+					if editStarted && !editJoined {
+						select {
+						case editResp = <-editDone:
+							editJoined = true
+						case <-time.After(time.Until(cleanupDeadline)):
+							t.Errorf("date edit race cleanup: edit request did not exit")
+						}
+					}
+					_ = g.Callback().Update().Remove(updateCallback)
+					_ = g.Callback().Create().Remove(createCallback)
 				}()
+
+				if err := g.Callback().Create().Before("gorm:create").Register(createCallback, func(stmt *gorm.DB) {
+					if stmt.Statement.Table != "transactions" || !triggered.CompareAndSwap(false, true) {
+						return
+					}
+					event := insertTrigger{at: time.Now()}
+					query := stmt.Session(&gorm.Session{NewDB: true})
+					if err := query.Raw("SELECT pg_backend_pid()").Scan(&event.pid).Error; err != nil {
+						event.err = err
+					}
+					insertCh <- event
+					<-releaseInsert
+				}); err != nil {
+					return fmt.Errorf("date edit race create callback: %w", err)
+				}
+				if err := g.Callback().Update().Before("gorm:update").Register(updateCallback, func(stmt *gorm.DB) {
+					target, ok := stmt.Statement.Dest.(*model.Transaction)
+					if !ok || stmt.Statement.Table != "transactions" || target.ID != existing.ID ||
+						target.TransactionDate.Format(time.DateOnly) != report.Changes[0].After.Date ||
+						!editReachedDB.CompareAndSwap(false, true) {
+						return
+					}
+					event := editAtDatabase{at: time.Now()}
+					query := stmt.Session(&gorm.Session{NewDB: true})
+					if err := query.Raw("SELECT pg_backend_pid()").Scan(&event.pid).Error; err != nil {
+						event.err = err
+					}
+					editAtDBCh <- event
+				}); err != nil {
+					return fmt.Errorf("date edit race update callback: %w", err)
+				}
+
+				recoverPath := strings.ReplaceAll("/plaid/items/old-item/archived-history", "old-item", oldItem)
+				recoverBody := apply(selected, card)
+				for original, rendered := range map[string]string{"old-item": oldItem, "new-item": newItem} {
+					recoverBody = strings.ReplaceAll(recoverBody, original, rendered)
+				}
+				recoverReq := httptest.NewRequestWithContext(recoverCtx, "POST", "/api/v1"+recoverPath, strings.NewReader(recoverBody))
+				recoverReq.Header.Set("Content-Type", "application/json")
+				recoverReq.AddCookie(session)
+				raceStart := time.Now()
+				recoverStarted = true
+				go func() {
+					rec := httptest.NewRecorder()
+					engine.ServeHTTP(rec, recoverReq)
+					recoverDone <- raceRequestResult{code: rec.Code, body: rec.Body.String(), at: time.Now()}
+				}()
+
+				prepTimer := time.NewTimer(preparationLimit)
+				var trigger insertTrigger
+				select {
+				case trigger = <-insertCh:
+					if !prepTimer.Stop() {
+						select {
+						case <-prepTimer.C:
+						default:
+						}
+					}
+				case recoverResp = <-recoverDone:
+					recoverJoined = true
+					prepTimer.Stop()
+					return fmt.Errorf("date edit race preparation: recovery request exited (%d) before first insert: %s", recoverResp.code, recoverResp.body)
+				case <-prepTimer.C:
+					return fmt.Errorf("date edit race timeout in preparation: first insert callback did not trigger within %s", preparationLimit)
+				}
+				preparation := trigger.at.Sub(raceStart)
+				if trigger.err != nil {
+					return fmt.Errorf("date edit race preparation: recovery backend pid query: %w", trigger.err)
+				}
+				if trigger.pid == 0 {
+					return fmt.Errorf("date edit race preparation: recovery backend pid missing")
+				}
+
+				editCtx, stopEdit := context.WithDeadline(context.Background(), trigger.at.Add(editRequestLimit))
+				cancelEdit = stopEdit
+				edit := httptest.NewRequestWithContext(editCtx, "PATCH", "/api/v1"+editPath, strings.NewReader(editBody))
+				edit.Header.Set("Content-Type", "application/json")
+				edit.AddCookie(session)
+				editStarted = true
+				go func() {
+					engine.ServeHTTP(result, edit)
+					editDone <- raceRequestResult{code: result.Code, body: result.Body.String(), at: time.Now()}
+				}()
+
+				observationDeadline := trigger.at.Add(observationLimit)
+				dispatchTimer := time.NewTimer(time.Until(observationDeadline))
+				var editReady editAtDatabase
+				select {
+				case editReady = <-editAtDBCh:
+					if !dispatchTimer.Stop() {
+						select {
+						case <-dispatchTimer.C:
+						default:
+						}
+					}
+				case editResp = <-editDone:
+					editJoined = true
+					dispatchTimer.Stop()
+					return fmt.Errorf("date edit committed between preview validation and insert (completed during request scheduling: %d %s)", editResp.code, editResp.body)
+				case <-dispatchTimer.C:
+					return fmt.Errorf("date edit race timeout in request scheduling: date edit update did not reach the database within %s of the insert trigger (preparation=%s)", observationLimit, preparation)
+				}
+				if editReady.err != nil {
+					return fmt.Errorf("date edit race request scheduling: edit backend pid query: %w", editReady.err)
+				}
+				if editReady.pid == 0 || editReady.pid == trigger.pid {
+					return fmt.Errorf("date edit race request scheduling: unexpected edit backend pid %d for recovery backend %d", editReady.pid, trigger.pid)
+				}
+				requestScheduling := editReady.at.Sub(trigger.at)
+
+				blocked := false
 				for !blocked {
 					select {
-					case <-done:
-						t.Fatal("date edit committed between preview validation and insert")
-					case <-raceCtx.Done():
-						t.Fatal("date edit did not reach the ledger")
-					case <-time.After(5 * time.Millisecond):
+					case editResp = <-editDone:
+						editJoined = true
+						return fmt.Errorf("date edit committed between preview validation and insert (completed before lock observation: %d %s)", editResp.code, editResp.body)
+					default:
 					}
-					query := stmt.Session(&gorm.Session{NewDB: true})
-					if err := query.Raw("SELECT EXISTS (SELECT FROM pg_stat_activity WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))").Scan(&blocked).Error; err != nil {
-						t.Fatal(err)
+					if !time.Now().Before(observationDeadline) {
+						return fmt.Errorf("date edit race timeout in database wait: PostgreSQL did not confirm backend %d waiting on recovery backend %d within %s of the insert trigger (preparation=%s, request_scheduling=%s)",
+							editReady.pid, trigger.pid, observationLimit, preparation, requestScheduling)
+					}
+					queryCtx, cancelQuery := context.WithDeadline(context.Background(), observationDeadline)
+					err := observer.QueryRowContext(queryCtx, `SELECT EXISTS (
+						SELECT FROM pg_stat_activity
+						WHERE pid = $1 AND wait_event_type = 'Lock' AND $2 = ANY(pg_blocking_pids(pid))
+					)`, editReady.pid, trigger.pid).Scan(&blocked)
+					queryErr := queryCtx.Err()
+					cancelQuery()
+					if err != nil {
+						if queryErr == context.DeadlineExceeded {
+							return fmt.Errorf("date edit race timeout in database wait: observer query exceeded %s observation window (preparation=%s, request_scheduling=%s)", observationLimit, preparation, requestScheduling)
+						}
+						return fmt.Errorf("date edit race database wait observer query: %w", err)
+					}
+					if blocked {
+						break
+					}
+					select {
+					case editResp = <-editDone:
+						editJoined = true
+						return fmt.Errorf("date edit committed between preview validation and insert (completed before lock observation: %d %s)", editResp.code, editResp.body)
+					case <-time.After(2 * time.Millisecond):
 					}
 				}
-				stop()
-			}); err != nil {
-				t.Fatal(err)
+				blockedAt := time.Now()
+				t.Logf("date edit race phases: preparation=%s request_scheduling=%s database_wait_until_observed=%s total_to_observed_block=%s waiter_backend=%d blocker_backend=%d",
+					preparation, requestScheduling, blockedAt.Sub(editReady.at), blockedAt.Sub(trigger.at), editReady.pid, trigger.pid)
+
+				cancelRecover()
+				release()
+				cancelAt := time.Now()
+				exitDeadline := cancelAt.Add(requestExitLimit)
+				if !recoverJoined {
+					exitTimer := time.NewTimer(time.Until(exitDeadline))
+					select {
+					case recoverResp = <-recoverDone:
+						recoverJoined = true
+						exitTimer.Stop()
+					case <-exitTimer.C:
+						return fmt.Errorf("date edit race timeout in recovery request exit: cancellation did not return the recovery request within %s (preparation=%s, request_scheduling=%s)", requestExitLimit, preparation, requestScheduling)
+					}
+				}
+				if recoverResp.code != 502 {
+					return fmt.Errorf("POST %s: got %d want 502: %s", recoverPath, recoverResp.code, recoverResp.body)
+				}
+				if !editJoined {
+					exitTimer := time.NewTimer(time.Until(exitDeadline))
+					select {
+					case editResp = <-editDone:
+						editJoined = true
+						exitTimer.Stop()
+					case <-exitTimer.C:
+						return fmt.Errorf("date edit race timeout in edit request exit: recovery rollback did not complete the date edit within %s (preparation=%s, request_scheduling=%s)", requestExitLimit, preparation, requestScheduling)
+					}
+				}
+				t.Logf("date edit race phases: cancel_to_recovery_exit=%s recovery_status=%d cancel_to_edit_exit=%s",
+					recoverResp.at.Sub(cancelAt), recoverResp.code, editResp.at.Sub(cancelAt))
+				return nil
 			}
-			requestContext = raceCtx
-			request("POST", "/plaid/items/old-item/archived-history", apply(selected, card), 502)
-			requestContext = nil
-			if !blocked {
-				t.Fatal("date edit was not serialized")
-			}
-			<-done
-			if err := g.Callback().Create().Remove("fixture:date_edit"); err != nil {
+			if err := runDateEditRace(); err != nil {
 				t.Fatal(err)
 			}
 			if result.Code != 200 {
