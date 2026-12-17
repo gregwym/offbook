@@ -864,7 +864,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
     expect(await screen.findByText(/Cashback: counted as income under the current classification/)).toBeVisible()
     const picker = await screen.findByRole('button', { name: 'Category for Cashback (line 2)' })
-    expect(picker).toHaveTextContent('Uncategorized')
+    expect(picker).toHaveTextContent('Income')
     const submit = screen.getByRole('button', { name: 'Import 1 new' })
     expect(submit).toBeEnabled()
     fireEvent.click(submit)
