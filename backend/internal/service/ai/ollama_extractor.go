@@ -151,7 +151,7 @@ func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 		var b strings.Builder
 		b.WriteString(extractUserPrompt)
 		for i, img := range doc.PageImages {
-			b.WriteString(fmt.Sprintf("\n\n--- Page %d image ---\n", i+1))
+			_, _ = fmt.Fprintf(&b, "\n\n--- Page %d image ---\n", i+1)
 			if doc.PDF != nil && i < len(doc.PDF.Pages) {
 				if text := strings.TrimSpace(doc.PDF.Pages[i].Text); text != "" {
 					b.WriteString("Readable text:\n" + text)

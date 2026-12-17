@@ -124,7 +124,8 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 	if c.effort != "" {
 		maxTokens = categorization.MaxTokens(c.effort)
 	}
-	if c.provider == "openai" {
+	switch c.provider {
+	case "openai":
 		request := map[string]any{"model": c.model, "max_completion_tokens": maxTokens, "messages": []openAIMessage{{Role: "system", Content: categorizeSystemPrompt}, {Role: "user", Content: userPrompt}}}
 		// Only models checked against the documentation get the parameter;
 		// others may reject it.
@@ -132,7 +133,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			request["reasoning_effort"] = c.effort
 		}
 		reqBody = request
-	} else if c.provider == "ollama" {
+	case "ollama":
 		reqBody = ollamaCategorizeRequest{
 			Model: c.model,
 			Messages: []ollamaMessage{
@@ -163,7 +164,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			},
 			Options: &ollamaCategorizeOptions{NumPredict: maxTokens, Temperature: 0},
 		}
-	} else {
+	default:
 		request := claudeCategorizeRequest{claudeExtractRequest: claudeExtractRequest{
 			Model:     c.model,
 			MaxTokens: maxTokens,
@@ -238,7 +239,8 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		return nil, service.AnalysisUnavailable
 	}
 	var text string
-	if c.provider == "openai" {
+	switch c.provider {
+	case "openai":
 		var reply struct {
 			Choices []struct {
 				Message      openAIMessage
@@ -256,7 +258,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			return nil, service.AnalysisInvalid
 		}
 		text = choice.Message.Content
-	} else if c.provider == "ollama" {
+	case "ollama":
 		var reply struct {
 			Message    ollamaMessage
 			Done       bool
@@ -270,7 +272,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			return nil, service.AnalysisTruncated
 		}
 		text = reply.Message.Content
-	} else {
+	default:
 		var reply claudeExtractResponse
 		if json.Unmarshal(body, &reply) != nil {
 			return nil, service.AnalysisInvalid

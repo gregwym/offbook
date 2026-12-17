@@ -172,9 +172,10 @@ func normalizeEndpoint(protocol, raw string) (string, error) {
 	}
 	endpoint := strings.TrimRight(raw, "/")
 	if protocol == "claude" {
-		if u.Path == "" || u.Path == "/" {
+		switch u.Path {
+		case "", "/":
 			endpoint += "/v1/messages"
-		} else if u.Path == "/v1" {
+		case "/v1":
 			endpoint += "/messages"
 		}
 	}

@@ -240,7 +240,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	if okN && !net.IsZero() {
 		// Listed net may use the opposite sign convention; accept either sign
 		// only when the movement is otherwise proven consistent.
-		if !net.Equal(rowNet) && !net.Neg().Equal(rowNet) && !(okO && okC) {
+		if !net.Equal(rowNet) && !net.Neg().Equal(rowNet) && (!okO || !okC) {
 			addIssue("unbalanced", "blocking", "The statement's listed net movement does not match the extracted rows.", 0)
 		}
 	}
