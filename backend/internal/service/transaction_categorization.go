@@ -297,9 +297,13 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	if err != nil {
 		return nil, err
 	}
-	var settled map[int64]bool
+	var settled, reviewOnlyAcknowledged map[int64]bool
 	if !daily {
 		settled, err = repository.ReviewedInOrganization(ctx, s.db, uid)
+		if err != nil {
+			return nil, err
+		}
+		reviewOnlyAcknowledged, err = repository.ReviewOnlyAcknowledged(ctx, s.db, uid)
 		if err != nil {
 			return nil, err
 		}
@@ -450,7 +454,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 					},
 					mapped: m, bank: src, fixed: fixed, conflictingChoices: choice.count > 0 && choice.category == 0,
 					exactHistory:        choice.count > 0 && choice.category != 0 && strings.TrimSpace(src.Detailed) != "",
-					reopenUncategorized: !daily && reviewedUncategorized(t, src),
+					reopenUncategorized: !daily && reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src),
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {
@@ -973,12 +977,13 @@ func (o Organizer) exactChoiceBefore(g *pattern) bool {
 	return false
 }
 
-// reviewedUncategorized identifies an ordinary posted expense that was
-// acknowledged as seen but never received a category or manual choice.
-// Pending, split, hidden, restored, transfer, investment, security, refund
-// and income rows keep their protection.
+// reviewedUncategorized identifies a bank-synced ordinary posted expense that
+// was acknowledged by an organizer review-only run but never received a
+// category or manual choice. Rows reviewed any other way keep their existing
+// exclusion from the organizer. Pending, split, hidden, restored, transfer,
+// investment, security, refund and income rows keep their protection too.
 func reviewedUncategorized(t *model.Transaction, src repository.BankCategory) bool {
-	if t.ReviewedAt == nil || t.CategoryID != nil || t.CategorizationMethod != nil || t.Pending || t.HiddenAt != nil ||
+	if t.Source != "plaid" || t.ReviewedAt == nil || t.CategoryID != nil || t.CategorizationMethod != nil || t.Pending || t.HiddenAt != nil ||
 		t.RestoredAfterUserDeleteAt != nil || t.IsTransfer || t.TransferPairID != nil || !t.Amount.IsNegative() ||
 		t.Kind != "" && t.Kind != model.KindFlow || src.SecurityMovement || src.Product == "investment" {
 		return false

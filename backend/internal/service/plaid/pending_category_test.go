@@ -230,11 +230,21 @@ func TestPendingCategorySameIDReviewedAndRepeatedSync(t *testing.T) {
 		t.Fatalf("pending row state: %+v", pending)
 	}
 	pendingID := pending.ID
-	reviewedAt := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	// Legacy review-only acknowledgement: reviewed while pending, never categorized.
-	if err := env.g.Model(&model.Transaction{}).Where("id = ?", pendingID).UpdateColumn("reviewed_at", reviewedAt).Error; err != nil {
-		t.Fatalf("acknowledge pending row: %v", err)
+	// Review-only acknowledgement while pending, never categorized.
+	p1 := env.preview()
+	ackGroup, ok := env.groupFor(p1, "JUNIPER FERRY")
+	if !ok || !ackGroup.ReviewOnly || ackGroup.Status != "Pending" || ackGroup.FromID != 0 || ackGroup.Unreviewed != 1 {
+		t.Fatalf("pending review-only group: %+v groups=%+v", ackGroup, p1.Groups)
 	}
+	ackResult, err := env.organizer.Organize(context.Background(), env.uid, false, service.PatternRequest{Selected: []string{ackGroup.Key}})
+	if err != nil || ackResult.MarkedReviewed != 1 || ackResult.Recategorized != 0 {
+		t.Fatalf("review-only acknowledge while pending: %+v %v", ackResult, err)
+	}
+	ackRow := env.row(pendingID)
+	if ackRow.ReviewedAt == nil || ackRow.CategoryID != nil || !ackRow.Pending {
+		t.Fatalf("review-only acknowledged pending row: %+v", ackRow)
+	}
+	reviewedAt := *ackRow.ReviewedAt
 
 	env.sync()
 	got := env.rowByPlaidID("pc-same-1")
@@ -425,10 +435,20 @@ func TestPendingCategoryPostedGetsRuleSuggestion(t *testing.T) {
 	env.sync()
 	pending := env.rowByPlaidID("pc-same-4")
 	pendingID := pending.ID
-	reviewedAt := time.Date(2026, 6, 7, 9, 0, 0, 0, time.UTC)
-	if err := env.g.Model(&model.Transaction{}).Where("id = ?", pendingID).UpdateColumn("reviewed_at", reviewedAt).Error; err != nil {
-		t.Fatalf("acknowledge pending: %v", err)
+	p1 := env.preview()
+	ackGroup, ok := env.groupFor(p1, "SABLE QUAY")
+	if !ok || !ackGroup.ReviewOnly || ackGroup.Status != "Pending" || ackGroup.FromID != 0 {
+		t.Fatalf("pending review-only group: %+v groups=%+v", ackGroup, p1.Groups)
 	}
+	ackResult, err := env.organizer.Organize(context.Background(), env.uid, false, service.PatternRequest{Selected: []string{ackGroup.Key}})
+	if err != nil || ackResult.MarkedReviewed != 1 || ackResult.Recategorized != 0 {
+		t.Fatalf("review-only acknowledge while pending: %+v %v", ackResult, err)
+	}
+	ackRow := env.row(pendingID)
+	if ackRow.ReviewedAt == nil || ackRow.CategoryID != nil || !ackRow.Pending {
+		t.Fatalf("review-only acknowledged pending row: %+v", ackRow)
+	}
+	reviewedAt := *ackRow.ReviewedAt
 	env.sync()
 	got := env.rowByPlaidID("pc-same-4")
 	if got.ID != pendingID || got.Pending || got.CategoryID != nil || got.CategorizationMethod != nil || got.ReviewedAt == nil || !got.ReviewedAt.Equal(reviewedAt) {
