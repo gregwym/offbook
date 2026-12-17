@@ -125,6 +125,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	}
 	wantUpload := 200
 	review := ""
+	rowCategories := ""
 	upload := func(a model.Account, file, data string, commit bool, ext *ingestion.Extraction) service.ImportResult {
 		t.Helper()
 		var srv http.Handler = app
@@ -150,6 +151,9 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		check(err)
 		check(w.WriteField("commit", fmt.Sprint(commit)))
 		check(w.WriteField("review", review))
+		if rowCategories != "" {
+			check(w.WriteField("row_categories", rowCategories))
+		}
 		check(w.WriteField("consent", "true"))
 		check(w.Close())
 		var res service.ImportResult
@@ -173,7 +177,18 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		t.Helper()
 		r := upload(a, "activity.csv", data, false, nil)
 		review = fmt.Sprintf("{\"version\":%q}", r.Version)
-		defer func() { review = "" }()
+		rowCategories = ""
+		for _, row := range r.Rows {
+			if row.Status == service.ImportNew && row.CardCredit != nil && row.CardCredit.NeedsCategory {
+				var shopping int64
+				check(db.Raw("SELECT id FROM categories WHERE slug='shopping' AND user_id IS NULL").Scan(&shopping).Error)
+				raw, err := json.Marshal(map[string]int64{row.CardCredit.RowKey: shopping})
+				check(err)
+				rowCategories = string(raw)
+				break
+			}
+		}
+		defer func() { review, rowCategories = "", "" }()
 		return upload(a, "activity.csv", data, true, nil)
 	}
 	undo := func(a model.Account, id int64) {

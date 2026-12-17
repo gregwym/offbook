@@ -727,3 +727,292 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
     expect(screen.queryByText(new RegExp(friendly))).not.toBeInTheDocument()
   })
 })
+
+describe('ImportTransactionsModal card credits (#721)', () => {
+  const card = { ...fx.account1, id: 88, name: 'Visa', account_type: 'credit_card' as const }
+  const cardCategories = [
+    { id: 1, name: 'Groceries', slug: 'groceries', parent_id: null, is_system: true, created_at: '', updated_at: '' },
+    { id: 2, name: 'Income', slug: 'income', parent_id: null, is_system: true, created_at: '', updated_at: '' },
+    { id: 10, name: 'Shopping', slug: 'shopping', parent_id: null, is_system: true, created_at: '', updated_at: '' },
+    { id: 11, name: 'Transfer', slug: 'transfer', parent_id: null, is_system: true, created_at: '', updated_at: '' },
+  ]
+  type Seen = Record<string, string>
+
+  function categoriesHandler() {
+    return http.get(`${API}/categories`, () => HttpResponse.json({ data: cardCategories, total: cardCategories.length }))
+  }
+
+  function previewResponse(rows: Record<string, unknown>[], overrides: Record<string, unknown> = {}) {
+    return HttpResponse.json({
+      data: {
+        committed: false, source: 'csv', version: 'v1',
+        mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
+        headers: ['Date', 'Description', 'Amount'],
+        total_rows: rows.length, new_count: rows.filter((r) => r.status === 'new').length,
+        duplicate_count: rows.filter((r) => r.status === 'duplicate').length,
+        error_count: 0, review_count: 0, inserted_count: 0,
+        rows, ...overrides,
+      },
+    })
+  }
+
+  const refundNeeds = {
+    line: 3, date: '2026-05-15', description: 'Shop refund', amount: '20', status: 'new', confidence: 1, needs_review: false,
+    card_credit: {
+      row_key: 'refund-key', nature: 'refund', treatment: 'needs_category', label: 'Merchant refund',
+      detail: 'Merchant refund: choose the original spending category before importing. It will reduce spending in that category.',
+      source: 'none', needs_category: true,
+    },
+  }
+  const refundSelected = {
+    ...refundNeeds,
+    category_id: 10, category_name: 'Shopping', category_slug: 'shopping',
+    card_credit: {
+      ...refundNeeds.card_credit, treatment: 'refund', detail: 'Merchant refund · Shopping: reduces spending in Shopping.',
+      source: 'selected', selected: true, needs_category: false, category_id: 10, category_name: 'Shopping', category_slug: 'shopping',
+    },
+  }
+  const paymentCredit = {
+    line: 4, date: '2026-05-15', description: 'Payment received', amount: '500', status: 'new', confidence: 1, needs_review: false,
+    category_id: 11, category_name: 'Transfer', category_slug: 'transfer',
+    card_credit: {
+      row_key: 'pay-key', nature: 'repayment', treatment: 'transfer', label: 'Card repayment',
+      detail: 'Card repayment · Transfer: not counted as income or spending.', source: 'auto',
+      category_id: 11, category_name: 'Transfer', category_slug: 'transfer',
+    },
+  }
+  const coffeePurchase = {
+    line: 2, date: '2026-05-15', description: 'Coffee', amount: '-4.50', status: 'new', confidence: 1, needs_review: false,
+  }
+
+  function pickCSV(container: HTMLElement) {
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['Date,Description,Amount\n'], 'visa.csv', { type: 'text/csv' })] } })
+  }
+
+  it('shows the original card credits, requires a refund category choice, and commits CSV selections separately', async () => {
+    const seen: Seen[] = []
+    server.use(
+      categoriesHandler(),
+      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+        const form = await request.formData()
+        const fields: Seen = {}
+        form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
+        seen.push(fields)
+        const choices = JSON.parse(fields.row_categories ?? '{}') as Record<string, number>
+        const selected = choices['refund-key'] === 10
+        const rows = [coffeePurchase, selected ? refundSelected : refundNeeds, paymentCredit]
+        if (fields.commit === 'true') return HttpResponse.json({ data: { ...(await previewResponse(rows).json()).data, committed: true, inserted_count: 3 } })
+        return previewResponse(rows)
+      }),
+    )
+    const onImported = vi.fn()
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={onImported} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+
+    expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
+    expect(screen.getByText('Card repayment · Transfer: not counted as income or spending.')).toBeVisible()
+    expect(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeDisabled()
+    expect(screen.getByText(/Choose a category for the highlighted card refund/)).toBeVisible()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 3)' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(JSON.parse(seen[1].row_categories)).toEqual({ 'refund-key': 10 })
+    expect(JSON.parse(seen[1].review)).toEqual({})
+    expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeEnabled()
+
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
+    expect(seen).toHaveLength(3)
+    expect(seen[2].commit).toBe('true')
+    expect(JSON.parse(seen[2].row_categories)).toEqual({ 'refund-key': 10 })
+    const review = JSON.parse(seen[2].review) as Record<string, unknown>
+    expect(review.version).toBe('v1')
+    expect(review.row_categories).toBeUndefined()
+  })
+
+  it('keeps real and ambiguous credits counted as income with a correction picker and no forced selection', async () => {
+    const seen: Seen[] = []
+    const cashback = {
+      line: 2, date: '2026-05-15', description: 'Cashback', amount: '5', status: 'new', confidence: 1, needs_review: false,
+      card_credit: {
+        row_key: 'cash-key', nature: 'cashback', treatment: 'income', label: 'Cashback',
+        detail: 'Cashback: counted as income under the current classification. Choose a category to correct it.', source: 'none',
+      },
+    }
+    server.use(
+      categoriesHandler(),
+      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+        const form = await request.formData()
+        const fields: Seen = {}
+        form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
+        seen.push(fields)
+        return previewResponse([cashback])
+      }),
+    )
+    const onImported = vi.fn()
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={onImported} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Cashback: counted as income under the current classification/)).toBeVisible()
+    const picker = await screen.findByRole('button', { name: 'Category for Cashback (line 2)' })
+    expect(picker).toHaveTextContent('Uncategorized (counted as income)')
+    const submit = screen.getByRole('button', { name: 'Import 1 new' })
+    expect(submit).toBeEnabled()
+    fireEvent.click(submit)
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
+    expect(seen[1].commit).toBe('true')
+    expect(seen[1].row_categories).toBeUndefined()
+  })
+
+  it('does not warn to flip signs when all rows are duplicates', async () => {
+    const rows = [
+      { ...coffeePurchase, status: 'duplicate' },
+      { ...refundNeeds, status: 'duplicate', card_credit: undefined },
+      { ...paymentCredit, status: 'duplicate', card_credit: undefined, category_id: undefined, category_name: undefined, category_slug: undefined },
+    ]
+    server.use(
+      categoriesHandler(),
+      http.post(`${API}/accounts/:id/transactions/import`, () => previewResponse(rows, { new_count: 0, duplicate_count: 3 })),
+    )
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/Money in/)).toBeVisible()
+    expect(screen.getByText(/Money in/)).toHaveTextContent('(0)')
+    expect(screen.queryByText(/Most rows are money in/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /Category for/ })).not.toBeInTheDocument()
+  })
+
+  it('still detects reversed purchases when repayment and refund credits are mixed in', async () => {
+    const reversedPurchase = {
+      line: 2, date: '2026-05-15', description: 'Gourmet Coffee', amount: '4.50', status: 'new', confidence: 1, needs_review: false,
+      card_credit: {
+        row_key: 'reversed-key', nature: 'ambiguous', treatment: 'income', label: 'Card credit',
+        detail: 'Card credit: counted as income under the current classification. Choose a category to correct it.', source: 'none',
+      },
+    }
+    const refundDone = {
+      ...refundSelected,
+      card_credit: { ...refundSelected.card_credit, source: 'rule' },
+    }
+    const rows = [reversedPurchase, refundDone, paymentCredit]
+    server.use(
+      categoriesHandler(),
+      http.post(`${API}/accounts/:id/transactions/import`, () => previewResponse(rows)),
+    )
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Most rows are money in')
+    expect(alert).toHaveTextContent('On a credit card or loan, purchases should be money out')
+    expect(alert).toHaveTextContent('Money in 524.50 USD (3)')
+  })
+
+  it('clears a row category selection when signs are flipped and re-previews without it', async () => {
+    const seen: Seen[] = []
+    const flippedRefund = {
+      ...refundNeeds,
+      amount: '-20',
+      card_credit: { ...refundNeeds.card_credit, row_key: 'refund-key-flipped' },
+    }
+    server.use(
+      categoriesHandler(),
+      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+        const form = await request.formData()
+        const fields: Seen = {}
+        form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
+        seen.push(fields)
+        if (fields.flip_sign === 'true') {
+          return previewResponse([{ ...coffeePurchase, amount: '4.50' }, flippedRefund, { ...paymentCredit, amount: '-500' }])
+        }
+        const choices = JSON.parse(fields.row_categories ?? '{}') as Record<string, number>
+        const selected = choices['refund-key'] === 10
+        return previewResponse([coffeePurchase, selected ? refundSelected : refundNeeds, paymentCredit])
+      }),
+    )
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
+    await waitFor(() => expect(seen).toHaveLength(2))
+    expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
+
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
+    await waitFor(() => expect(seen).toHaveLength(3))
+    expect(seen[2].flip_sign).toBe('true')
+    expect(seen[2].row_categories).toBeUndefined()
+    expect(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' })).toHaveTextContent('Choose a category…')
+    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeDisabled()
+  })
+
+  it('sends AI job row categories through commitImportJob separately for preview and commit', async () => {
+    const previewRows = [coffeePurchase, { ...refundNeeds, line: 2, page: 1 }, { ...paymentCredit, line: 3, page: 1 }]
+    const preview = {
+      committed: false, source: 'pdf', version: 'v-ai', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 3, new_count: 3, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: previewRows,
+    }
+    const previewWithRefundSelected = {
+      ...preview,
+      rows: [{ ...coffeePurchase, line: 1 }, { ...refundSelected, line: 2, page: 1 }, { ...paymentCredit, line: 3, page: 1 }],
+    }
+    const bodies: Array<Record<string, unknown>> = []
+    server.use(
+      categoriesHandler(),
+      http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
+        HttpResponse.json({ data: { ...aiJob(preview, 41), account_id: card.id } }),
+      ),
+      http.post(`${API}/transactions/import/jobs/41/commit`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        const choices = (body.row_categories ?? {}) as Record<string, number>
+        if (choices['refund-key'] !== 10) {
+          return HttpResponse.json({ data: { ...preview, rows: [{ ...coffeePurchase, line: 1 }, { ...refundNeeds, line: 2, page: 1 }, { ...paymentCredit, line: 3, page: 1 }] } })
+        }
+        return HttpResponse.json({ data: previewWithRefundSelected })
+      }),
+    )
+    const onImported = vi.fn()
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={onImported} />,
+    )
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    expect(await screen.findByText(/The entire original PDF will be sent/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
+    expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeDisabled()
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 2)' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
+    await waitFor(() => expect(bodies.length).toBeGreaterThanOrEqual(1))
+    expect(bodies[0].preview).toBe(true)
+    expect(bodies[0].row_categories).toEqual({ 'refund-key': 10 })
+    expect(bodies[0].review).toBeUndefined()
+    expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
+    await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
+    const commit = bodies[bodies.length - 1]
+    expect(commit.preview).toBeUndefined()
+    expect(commit.version).toBe('v-ai')
+    expect(commit.row_categories).toEqual({ 'refund-key': 10 })
+    expect(commit.review).toBeUndefined()
+  })
+})

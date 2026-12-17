@@ -7,6 +7,7 @@ import type {
   CreateTransactionInput,
   ActivityEvidence,
   ImportReview,
+  ImportRowCategories,
   ImportHistoryEntry,
   ImportActivity,
   ImportJob,
@@ -226,10 +227,18 @@ export async function discardImportJob(jobID: number): Promise<ImportJob> {
 
 // commitImportJob applies the rows staged by a prior extractStatement call.
 // No second egress — the staged rows are re-validated and inserted server-side.
-export async function commitImportJob(jobID: number, review?: ImportReview): Promise<ImportResult> {
+// Per-row category choices travel separately from the review object.
+export async function commitImportJob(
+  jobID: number,
+  review?: ImportReview,
+  rowCategories?: ImportRowCategories,
+): Promise<ImportResult> {
   try {
+    const body = rowCategories && Object.keys(rowCategories).length
+      ? { ...(review ?? {}), row_categories: rowCategories }
+      : review
     const res = await apiClient.post<ApiItem<ImportResult>>(
-      `/transactions/import/jobs/${jobID}/commit`, review,
+      `/transactions/import/jobs/${jobID}/commit`, body,
     )
     return res.data.data
   } catch (err) {
@@ -244,12 +253,20 @@ export async function commitImportJob(jobID: number, review?: ImportReview): Pro
 export async function importTransactions(
   accountID: number,
   file: File,
-  opts: { review?: ImportReview; commit?: boolean; mapping?: Partial<ColumnMapping> } = {},
+  opts: {
+    review?: ImportReview
+    commit?: boolean
+    mapping?: Partial<ColumnMapping>
+    rowCategories?: ImportRowCategories
+  } = {},
 ): Promise<ImportResult> {
   const form = new FormData()
   form.append('file', file)
   form.append('commit', opts.commit ? 'true' : 'false')
   if (opts.review) form.append('review', JSON.stringify(opts.review))
+  if (opts.rowCategories && Object.keys(opts.rowCategories).length) {
+    form.append('row_categories', JSON.stringify(opts.rowCategories))
+  }
   if (opts.mapping?.date) form.append('date_col', opts.mapping.date)
   if (opts.mapping?.amount) form.append('amount_col', opts.mapping.amount)
   if (opts.mapping?.description) form.append('description_col', opts.mapping.description)
