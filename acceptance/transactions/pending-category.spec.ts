@@ -193,11 +193,14 @@ test.describe('organize pending category (#977)', () => {
 
     // The existing transaction row editor stays the manual category path while pending.
     await dialog.getByRole('button', { name: 'Close' }).click()
-    const rowPicker = page.locator('select[aria-label="Category for ALDER FERRY"]:visible')
+    const rowPicker = page.getByRole('button', { name: 'Category for ALDER FERRY' }).locator('visible=true')
     await expect(rowPicker).toBeVisible()
-    await rowPicker.selectOption('5')
+    await rowPicker.click()
+    await page.getByRole('combobox', { name: 'Search categories' }).fill('Dining')
+    await page.getByRole('listbox', { name: 'Category for ALDER FERRY' }).getByRole('option', { name: 'Dining', exact: true }).click()
     await expect.poll(() => manualBodies).toEqual([{ category_id: 5 }])
-    await expect(rowPicker).toHaveValue('5')
+    await expect(rowPicker).toContainText('Dining')
+    await expect(rowPicker).toBeFocused()
     await expect(page.getByText('pending', { exact: true }).first()).toBeVisible()
     expect(errors).toEqual([])
   })

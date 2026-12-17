@@ -92,7 +92,7 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   expect(within(cashRow).getAllByText('-25.00 USD')).toHaveLength(2)
   for (const row of executionRows) {
     expect(within(row).getAllByTitle('DEBIT')).toHaveLength(2)
-    expect(within(row).getAllByRole('combobox', { name: 'Category for DEBIT' }).length).toBeGreaterThan(0)
+    expect(within(row).getAllByRole('button', { name: 'Category for DEBIT' }).length).toBeGreaterThan(0)
   }
   fireEvent.click(screen.getByRole('button', { name: 'Note: Keep this note. Edit details for DEBIT' }))
   expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Keep this note')

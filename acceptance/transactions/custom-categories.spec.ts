@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Custom categories (#573): in Settings a user adds "Coffee" under Food &
@@ -59,7 +60,7 @@ test.describe('custom categories', () => {
     await expect(page.getByText('Catcafe Latte').filter({ visible: true }).first()).toBeVisible()
     await page.getByLabel('Select all transactions on this page').check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
-    await bar.getByLabel('Set category for selected').selectOption({ label: 'Coffee' })
+    await chooseCategory(bar, 'Set category for selected', 'Food & Dining / Coffee', 'Coffee')
     await expect(page.getByRole('status').filter({ hasText: 'moved to Coffee' })).toContainText('2 transactions moved to Coffee.')
 
     // Insights spending groups them under it.

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Journey for bulk edit (#567): filter to one merchant's rows, select them,
@@ -39,7 +40,7 @@ test.describe('transaction bulk edit', () => {
     await expect(bar).toContainText('3 selected')
     await expectNoClipping(page, 'bulk bar')
     await page.screenshot({ path: testInfo.outputPath('bulk-bar.png') })
-    await bar.getByLabel('Set category for selected').selectOption({ label: 'Groceries' })
+    await chooseCategory(bar, 'Set category for selected', 'Groceries')
     const toast = page.getByRole('status').filter({ hasText: 'moved to Groceries' })
     await expect(toast).toContainText('3 transactions moved to Groceries.')
     await expect(bar).toHaveCount(0)

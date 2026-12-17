@@ -1,0 +1,238 @@
+import { mkdirSync } from 'node:fs'
+import path from 'node:path'
+import { expect, test, type Locator, type Page, type Route } from '@playwright/test'
+import { categoryTrigger } from '../fixtures/categoryPicker.mjs'
+import { expectNoClipping } from '../fixtures/layout.mjs'
+
+// #959: the same nested, searchable picker with "+ New category" is used in
+// the transaction row, bulk bar, split modal, rule form and personal budget
+// form. Isolated synthetic data only; every API request is intercepted, so
+// desktop and a 390px viewport run without a backend or model request.
+
+const now = '2026-07-01T00:00:00Z'
+const categories = [
+  category(10, null, 'Food & Dining'),
+  category(11, 10, 'Coffee', 'coffee'),
+  category(20, null, 'Drinks'),
+  category(21, 20, 'Coffee', 'drinks-coffee'),
+  category(30, null, 'Household and Everyday Expenses With A Deliberately Long Parent Name'),
+  category(31, 30, 'Extremely Long Subscription Category Name That Needs To Wrap Or Truncate Without Overflow', 'long-child'),
+  category(50, null, 'Custom Snack', 'custom-snack', { is_system: false, user_id: 1 }),
+]
+const account = {
+  id: 1, user_id: 1, name: 'Synthetic Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
+  primary_quote_asset_id: 1, balance: '1234.56', balance_complete: true, unpriced_assets: [], last_four: '1234',
+  plaid_account_id: null, plaid_item_id: null, is_active: true, created_at: now, updated_at: now,
+  last_sync_status: null, last_synced_at: null, last_sync_error: null, last_observed_at: null,
+  last_observed_source: null, last_observed_balance: null, needs_attention: false,
+}
+const asset = { id: 1, symbol: 'USD', kind: 'fiat', display_name: 'US Dollar', quote_currency_asset_id: null, precision: 2, created_at: now, updated_at: now }
+const txLabel = 'QA Catering Row'
+const transaction = {
+  id: 101, user_id: 1, account_id: 1, asset_id: 1, category_id: 31, kind: 'flow', amount: '-42.00',
+  description: txLabel, description_clean: txLabel, merchant_name: txLabel, transaction_date: '2026-07-02',
+  posted_date: '2026-07-02', source: 'manual', external_id: null, plaid_transaction_id: null,
+  categorization_method: 'manual', is_transfer: false, transfer_pair_id: null, notes: null, reviewed_at: now,
+  pending: false, tags: [], auto_tags: [], hidden_at: null, created_at: now, updated_at: now,
+}
+const summary = {
+  currency: 'USD', spending_complete: true, month: '2026-07', period_start: '2026-07-01T00:00:00Z',
+  period_end: '2026-08-01T00:00:00Z', budget_count: 0, budgeted: '0', carryover: '0', available: '0',
+  spent_in_budgets: '0', remaining: '0', not_in_budget: '0', total_spending: '0', unbudgeted: [],
+}
+
+function category(id: number, parentID: number | null, name: string, slug?: string, extra: Record<string, unknown> = {}) {
+  return {
+    id, parent_id: parentID, name, slug: slug ?? `cat-${id}`, icon: null, color: null, is_system: true,
+    created_at: now, updated_at: now, ...extra,
+  }
+}
+
+const json = (route: Route, data: unknown, status = 200) =>
+  route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(data) })
+
+async function mockApp(page: Page, writes: string[], scope: 'personal' | 'household' = 'personal') {
+  await page.route('**/api/v1/**', async (route) => {
+    const req = route.request()
+    const pathname = new URL(req.url()).pathname.replace('/api/v1', '')
+    const method = req.method()
+    if (method !== 'GET' && method !== 'HEAD') writes.push(`${method} ${pathname}`)
+
+    if (pathname === '/setup/status') return json(route, { data: { bootstrapped: true, signup_mode: 'invite_only' } })
+    if (pathname === '/me') return json(route, { data: { id: 1, user_id: 1, email: 'synthetic@example.test' } })
+    if (pathname === '/me/scope') {
+      return json(route, { data: scope === 'household'
+        ? { active: 'household', available: ['personal', 'household'], household_id: 10 }
+        : { active: 'personal', available: ['personal'], household_id: null } })
+    }
+    if (pathname === '/me/settings') return json(route, { data: { user_id: 1, auto_price_refresh: false } })
+    if (pathname === '/ai/settings') return json(route, { data: { connections: [], use_cases: [] } })
+    if (pathname === '/categories') return json(route, { data: categories, total: categories.length })
+    if (pathname === '/accounts') return json(route, { data: [account], total: 1 })
+    if (pathname === '/assets') return json(route, { data: [asset], total: 1 })
+    if (pathname === '/transactions' && method === 'GET') return json(route, { data: [transaction], total: 1 })
+    if (pathname === '/transactions/tags') return json(route, { data: [], total: 0 })
+    if (pathname === '/transfers/candidates') return json(route, { data: [], total: 0 })
+    if (pathname === '/categorization-rules' && method === 'GET') return json(route, { data: [], total: 0 })
+    if (pathname === '/categorization-rules/apply-runs/latest') return json(route, { data: null })
+    if (pathname === '/categorization-verdicts') return json(route, { data: [], total: 0 })
+    if (pathname === '/budgets' && method === 'GET') return json(route, { data: [], total: 0 })
+    if (pathname === '/budgets/summary') return json(route, { data: summary })
+    if (pathname === '/households/10') {
+      return json(route, { data: {
+        household: { id: 10, name: 'Synthetic House', grace_period_days: 30, created_at: now, updated_at: now },
+        members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: now, left_at: null, purged_at: null }],
+        role: 'owner',
+      } })
+    }
+    if (pathname === '/households/10/shared-budgets') return json(route, { data: [], total: 0 })
+    if (pathname === '/h/budgets/pace') return json(route, { data: [], total: 0 })
+    if (pathname === '/h/budgets/summary') return json(route, { data: { ...summary, budget_count: 0 } })
+    if (pathname.startsWith('/budgets/') && pathname.endsWith('/spend')) return json(route, { data: { ...summary, period: 'monthly', limit: '0', spent: '0', pct: 0 } })
+    if (method === 'GET') return json(route, { data: [], total: 0 })
+    return json(route, { data: {} })
+  })
+}
+
+async function screenshot(page: Page, testInfo: { attach: (name: string, options: { path: string; contentType: string }) => Promise<void> }, width: string, name: string) {
+  const file = path.resolve('reports', `category-picker-${width}-${name}.png`)
+  mkdirSync(path.dirname(file), { recursive: true })
+  await page.screenshot({ path: file, fullPage: false })
+  await testInfo.attach(`category-picker-${width}-${name}`, { path: file, contentType: 'image/png' })
+  return file
+}
+
+async function verifyPicker(page: Page, scope: Locator, triggerName: string, width: string, name: string, testInfo: Parameters<typeof screenshot>[1]) {
+  const trigger = categoryTrigger(scope, triggerName)
+  await expect(trigger).toBeVisible()
+  const original = (await trigger.locator('span').first().textContent()) ?? ''
+  await trigger.click()
+  const search = page.getByRole('combobox', { name: 'Search categories' })
+  await expect(search).toBeFocused()
+  const list = page.getByRole('listbox')
+  await expect(list).toBeVisible()
+  const options = list.getByRole('option')
+  await expect(options.last()).toHaveText('+ New category')
+
+  // Parent and child are visibly indented differently, and long names fit.
+  const parent = options.filter({ hasText: /^Food & Dining$/ }).first()
+  const child = options.filter({ hasText: /^Coffee$/ }).first()
+  const padding = async (loc: Locator) => Number.parseInt(await loc.evaluate((el) => getComputedStyle(el).paddingLeft), 10)
+  expect(await padding(child)).toBeGreaterThan(await padding(parent))
+  await expectNoClipping(page, `${name} picker with long names`)
+  const box = await list.boundingBox()
+  const vw = page.viewportSize()!.width
+  expect(box, 'the picker list is rendered').not.toBeNull()
+  expect(box!.x, 'the picker list starts on screen').toBeGreaterThanOrEqual(-1)
+  expect(box!.x + box!.width, 'the picker list stays on screen').toBeLessThanOrEqual(vw + 1)
+
+  // Searching shows full paths, keeps same-name categories distinct, and
+  // leaves "+ New category" at the end.
+  await search.fill('coffee')
+  await expect(options).toHaveText(['Food & Dining / Coffee', 'Drinks / Coffee', '+ New category'])
+  await expectNoClipping(page, `${name} picker search`)
+  await screenshot(page, testInfo, width, name)
+
+  await list.getByRole('option', { name: '+ New category', exact: true }).click()
+  const dlg = page.getByRole('dialog', { name: 'New category' })
+  await expect(dlg).toBeVisible()
+  await expect(dlg.getByLabel('Name')).toBeFocused()
+  await expect(dlg.getByLabel('Name')).toHaveValue('coffee')
+  await dlg.getByRole('button', { name: 'Cancel' }).click()
+  await expect(dlg).toBeHidden()
+  await expect(trigger).toBeFocused()
+  await expect(trigger.locator('span').first()).toHaveText(original)
+}
+
+test.describe('nested category picker everywhere (#959)', () => {
+  test('all five assignment pickers open, search, start and cancel a new category without writes or overflow', async ({ page }, testInfo) => {
+    const width = (page.viewportSize()?.width ?? 1280) < 768 ? '390' : 'desktop'
+    if (width === '390') await page.setViewportSize({ width: 390, height: 852 })
+    const writes: string[] = []
+    const errors: string[] = []
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', (error) => errors.push(String(error)))
+    await mockApp(page, writes)
+
+    // 1. Transaction row picker (shows a long selected path, truncated in the trigger).
+    await page.goto('/transactions')
+    const row = page.locator('tbody tr').filter({ hasText: txLabel })
+    await expect(row).toBeVisible()
+    const rowTrigger = categoryTrigger(row, `Category for ${txLabel}`)
+    await expect(rowTrigger).toContainText('Household and Everyday Expenses')
+    await verifyPicker(page, row, `Category for ${txLabel}`, width, 'row', testInfo)
+
+    // 2. Bulk action bar picker.
+    await page.getByLabel('Select all transactions on this page').check()
+    const bar = page.getByRole('region', { name: 'Bulk actions' })
+    await expect(bar).toContainText('1 selected')
+    await verifyPicker(page, bar, 'Set category for selected', width, 'bulk', testInfo)
+    await expect(bar).toContainText('1 selected')
+    await bar.getByRole('button', { name: 'Clear' }).click()
+
+    // 3. Split modal picker for a part.
+    await page.getByRole('button', { name: `More actions for ${txLabel}` }).locator('visible=true').click()
+    await page.getByRole('menu').getByRole('menuitem', { name: `Split ${txLabel}`, exact: true }).click()
+    const split = page.getByRole('dialog', { name: `Split ${txLabel}` })
+    await expect(split).toBeVisible()
+    await verifyPicker(page, split, 'Category for part 1', width, 'split', testInfo)
+    await expect(split).toBeVisible()
+    await split.getByRole('button', { name: 'Cancel' }).click()
+    await expect(split).toBeHidden()
+
+    // 4. Rule form picker.
+    await page.goto('/rules')
+    await page.getByRole('button', { name: 'New rule' }).click()
+    const ruleDlg = page.getByRole('dialog', { name: 'New rule' })
+    await expect(ruleDlg).toBeVisible()
+    await verifyPicker(page, ruleDlg, 'Category', width, 'rule', testInfo)
+    await expect(ruleDlg).toBeVisible()
+    await ruleDlg.getByRole('button', { name: 'Cancel' }).click()
+    await expect(ruleDlg).toBeHidden()
+
+    // 5. Personal budget form picker.
+    await page.goto('/budgets')
+    await page.getByRole('button', { name: 'New budget' }).click()
+    const budgetDlg = page.getByRole('dialog', { name: 'New budget' })
+    await expect(budgetDlg).toBeVisible()
+    await verifyPicker(page, budgetDlg, 'Category', width, 'budget', testInfo)
+    await expect(budgetDlg).toBeVisible()
+    await budgetDlg.getByRole('button', { name: 'Cancel' }).click()
+    await expect(budgetDlg).toBeHidden()
+
+    expect(writes, 'opening, searching, starting and canceling create no category, transaction, split, rule or budget').toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test('shared household budget keeps built-in nested categories and has no create option', async ({ page }, testInfo) => {
+    if ((page.viewportSize()?.width ?? 1280) < 768) await page.setViewportSize({ width: 390, height: 852 })
+    const writes: string[] = []
+    const errors: string[] = []
+    page.on('console', (message) => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', (error) => errors.push(String(error)))
+    await mockApp(page, writes, 'household')
+    await page.goto('/h/budgets')
+    await page.getByRole('button', { name: 'New shared budget' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New shared budget' })
+    await expect(dlg).toBeVisible()
+    const trigger = categoryTrigger(dlg, 'Category')
+    await trigger.click()
+    const list = page.getByRole('listbox')
+    const options = list.getByRole('option')
+    await expect(options.filter({ hasText: 'Custom Snack' })).toHaveCount(0)
+    await expect(options.filter({ hasText: '+ New category' })).toHaveCount(0)
+    await page.getByRole('combobox', { name: 'Search categories' }).fill('custom')
+    await expect(options).toHaveCount(0)
+    await expect(list).toContainText('No matching categories')
+    await page.getByRole('combobox', { name: 'Search categories' }).fill('coffee')
+    await expect(options).toHaveText(['Food & Dining / Coffee', 'Drinks / Coffee'])
+    await expectNoClipping(page, 'household budget picker')
+    await testInfo.attach('household-budget-picker', { body: await page.screenshot(), contentType: 'image/png' })
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('listbox')).toBeHidden()
+    await dlg.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dlg).toBeHidden()
+    expect(writes).toEqual([])
+    expect(errors).toEqual([])
+  })
+})

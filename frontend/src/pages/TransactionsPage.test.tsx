@@ -192,9 +192,8 @@ describe('TransactionsPage smoke', () => {
     renderPage(<TransactionsPage />)
     expect(await screen.findByText(/1 possible transfer between your own accounts is not filed under Transfer/i)).toBeInTheDocument()
 
-    fireEvent.change(screen.getAllByRole('combobox', { name: 'Category for XFER OUT' })[0], {
-      target: { value: String(fx.categoryIncome.id) },
-    })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Category for XFER OUT' })[0])
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Category for XFER OUT' })).getByRole('option', { name: 'Income' }))
 
     await waitFor(() => expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument())
     expect(screen.getByRole('button', { name: /possible transfers/i })).toHaveTextContent(/^Possible transfers$/)
@@ -465,8 +464,9 @@ describe('TransactionsPage review inbox (#424)', () => {
     )
     renderPage(<TransactionsPage />)
     await screen.findByText('Alder Ferry')
-    const picker = screen.getAllByRole('combobox', { name: 'Category for ALDER FERRY' })[0]
-    fireEvent.change(picker, { target: { value: String(fx.categoryGroceries.id) } })
+    const picker = screen.getAllByRole('button', { name: 'Category for ALDER FERRY' })[0]
+    fireEvent.click(picker)
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Category for ALDER FERRY' })).getByRole('option', { name: 'Groceries' }))
     await waitFor(() => expect(body).toEqual({ category_id: fx.categoryGroceries.id }))
     expect(screen.getAllByText('pending', { exact: true }).length).toBeGreaterThan(0)
   })
@@ -1291,7 +1291,8 @@ describe('TransactionsPage bulk edit (#567)', () => {
 
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     const bar = screen.getByRole('region', { name: 'Bulk actions' })
-    fireEvent.change(within(bar).getByLabelText('Set category for selected'), { target: { value: String(fx.categoryGroceries.id) } })
+    fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Set category for selected' })).getByRole('option', { name: 'Groceries' }))
 
     expect(await screen.findByText('3 transactions moved to Groceries.')).toBeInTheDocument()
     expect(bodies[0]).toEqual({ ids: [1, 2, 3], category_id: fx.categoryGroceries.id })
@@ -1463,7 +1464,7 @@ describe('TransactionsPage row name (#579)', () => {
     // The raw bank string is still in the row (desktop column + phone meta line).
     expect(within(first).getAllByText('QAEDIT SQ *BLUE BTL 0415').length).toBeGreaterThan(0)
     // Accessible names keep the bank string so existing journeys still address the row.
-    expect(within(first).getAllByRole('combobox', { name: 'Category for QAEDIT SQ *BLUE BTL 0415' }).length).toBeGreaterThan(0)
+    expect(within(first).getAllByRole('button', { name: 'Category for QAEDIT SQ *BLUE BTL 0415' }).length).toBeGreaterThan(0)
 
     const second = rowFor('Corner Bakery')
     expect(second.querySelector('td:nth-child(3) span.font-medium')).toHaveTextContent('Corner Bakery')

@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1/3 journey (TX-02 + splits): a user splits one receipt
@@ -55,7 +56,7 @@ test.describe('split and hide journey', () => {
     await rowAction(page, 'QASPLIT Superstore', 'Split QASPLIT Superstore')
     await dlg.getByLabel('Amount for part 1').fill('70.00')
     await expect(dlg.getByLabel('Amount for part 2')).toHaveValue('30.00')
-    await dlg.getByLabel('Category for part 2').selectOption({ label: gas.name })
+    await chooseCategory(dlg, 'Category for part 2', gas.name)
     await expect(dlg.getByRole('status')).toHaveText('Fully allocated.')
     await expect(dlg.getByRole('button', { name: 'Save split' })).toBeEnabled()
     await testInfo.attach(`${testInfo.project.name}-split-autofill`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })

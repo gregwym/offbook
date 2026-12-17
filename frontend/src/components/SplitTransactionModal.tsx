@@ -6,11 +6,14 @@
 // one number; saved splits are never rewritten on open.
 import { useEffect, useState } from 'react'
 import { replaceTransactionSplits } from '../api/transactions'
+import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import type { Transaction } from '../types/transaction'
 import { absDecimal, addDecimal, subDecimal } from '../lib/decimal'
 import { AmountDisplay } from './AmountDisplay'
+import { CategoryPicker } from './CategoryPicker'
 import { ModalShell } from './ModalShell'
+import { NewCategoryDialog } from './NewCategoryDialog'
 
 type Line = { category: string; amount: string }
 
@@ -42,6 +45,11 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   const [autoLast, setAutoLast] = useState(!(tx.splits && tx.splits.length >= 2))
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [adding, setAdding] = useState<{ index: number, name: string } | null>(null)
+  const storeCategories = useCategoriesStore((s) => s.categories)
+  const known = new Set(categories.map((c) => c.id))
+  const extraCategories = storeCategories.filter((c) => !known.has(c.id))
+  const pickerCategories = extraCategories.length ? [...categories, ...extraCategories] : categories
 
   const sum = lines.reduce((acc, l) => addDecimal(acc, l.amount.trim() || '0'), '0')
   const remaining = subDecimal(total, sum)
@@ -51,10 +59,11 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   const label = tx.description ?? tx.merchant_name ?? 'transaction'
 
   useEffect(() => {
+    if (adding) return
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
+  }, [onClose, adding])
 
   const update = (i: number, patch: Partial<Line>) => {
     const last = lines.length - 1
@@ -91,7 +100,7 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
     }
   }
 
-  return (
+  return <>
     <ModalShell sheet aria-label={`Split ${label}`}>
       <div className="border-b border-gray-200 px-5 py-3">
         <div className="text-lg font-semibold text-gray-900">Split transaction</div>
@@ -108,15 +117,18 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
         )}
         {lines.map((l, i) => (
           <div key={i} className="flex items-center gap-2">
-            <select
-              aria-label={`Category for part ${i + 1}`}
-              value={l.category}
-              onChange={(e) => update(i, { category: e.target.value })}
-              className="min-h-10 min-w-0 flex-1 rounded border border-gray-300 px-2 text-sm"
-            >
-              <option value="">Uncategorized</option>
-              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
+            <div className="min-w-0 flex-1">
+              <CategoryPicker
+                label={`Category for part ${i + 1}`}
+                value={l.category}
+                placeholder="Uncategorized"
+                categories={pickerCategories}
+                extras={[{ value: '', label: 'Uncategorized' }]}
+                disabled={saving}
+                onChange={(value) => update(i, { category: value })}
+                onNew={(name) => setAdding({ index: i, name })}
+              />
+            </div>
             <input
               aria-label={`Amount for part ${i + 1}`}
               inputMode="decimal"
@@ -174,5 +186,14 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
         </button>
       </div>
     </ModalShell>
-  )
+    {adding && <NewCategoryDialog
+      initialName={adding.name}
+      onCreated={(c) => {
+        const index = adding.index
+        setAdding(null)
+        update(index, { category: String(c.id) })
+      }}
+      onCancel={() => setAdding(null)}
+    />}
+  </>
 }

@@ -1,5 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 journey (TX-01): a user drafts a categorization rule,
@@ -42,7 +43,7 @@ test.describe('categorization rules journey', () => {
     await expect(dialog.getByLabel(/Priority/)).toHaveCount(0)
     await expect(dialog).toContainText('New rules run first; reorder them on the Rules page.')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QARULE MART')
-    await dialog.getByLabel('Category').selectOption({ label: groceries.name })
+    await chooseCategory(dialog, 'Category', groceries.name)
     // Live impact: 2 would change category, the manual pick is protected.
     await expect(dialog).toContainText('Applies to 2 existing transactions')
     await expect(dialog).toContainText('2 would change category')
@@ -95,7 +96,7 @@ test.describe('rule renames the merchant', () => {
     await page.getByRole('button', { name: 'New rule' }).click()
     const dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('AMZN')
-    await dialog.getByLabel('Category').selectOption({ label: shopping.name })
+    await chooseCategory(dialog, 'Category', shopping.name)
     const rename = dialog.getByLabel(/Rename merchant to/)
     await expectInViewport(page, rename)
     await rename.fill('Amazon')
@@ -190,7 +191,7 @@ test.describe('rule hides matches', () => {
     await page.getByRole('button', { name: 'New rule' }).click()
     const dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('SWEEP')
-    await dialog.getByLabel('Category').selectOption({ label: shopping.name })
+    await chooseCategory(dialog, 'Category', shopping.name)
     const hide = dialog.getByLabel('Also hide matching transactions')
     await expectInViewport(page, hide)
     await hide.check()
@@ -255,7 +256,7 @@ test.describe('rule marks matches reviewed', () => {
     await page.getByRole('button', { name: 'New rule' }).click()
     const dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('PAYROLL')
-    await dialog.getByLabel('Category').selectOption({ label: income.name })
+    await chooseCategory(dialog, 'Category', income.name)
     const mark = dialog.getByLabel('Also mark matching transactions reviewed')
     await mark.scrollIntoViewIfNeeded()
     await expectInViewport(page, mark)
@@ -374,7 +375,7 @@ test.describe('rule run order', () => {
     const dialog = page.locator('div.fixed.inset-0')
     await expect(dialog.getByLabel(/Priority/)).toHaveCount(0)
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QAORD NEWEST')
-    await dialog.getByLabel('Category').selectOption({ label: shopping.name })
+    await chooseCategory(dialog, 'Category', shopping.name)
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
     await expect.poll(patterns).toEqual(['QAORD NEWEST', 'AMAZON PRIME', 'AMAZON'])
     await page.reload()
@@ -408,7 +409,7 @@ test.describe('rule adds tags', () => {
     await page.getByRole('button', { name: 'New rule' }).click()
     const dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('UBER')
-    await dialog.getByLabel('Category').selectOption({ label: travel.name })
+    await chooseCategory(dialog, 'Category', travel.name)
     const tags = dialog.getByLabel('Also add tags (optional)')
     await tags.scrollIntoViewIfNeeded()
     await expectInViewport(page, tags)
@@ -499,7 +500,7 @@ test.describe('rule keeps the category', () => {
     const dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('UBER')
     await expect(dialog).toContainText('This rule stops later rules from running on the same transaction.')
-    await dialog.getByLabel('Category').selectOption({ label: 'Keep current category' })
+    await chooseCategory(dialog, 'Category', 'Keep current category')
     await expect(dialog).toContainText('Matches keep their category.')
     // Keeping the category and nothing else would change nothing.
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()
@@ -541,7 +542,7 @@ test.describe('rule keeps the category', () => {
     await page.reload()
     await expect(page.locator('tr', { hasText: 'Adds tags: reimbursable' }).getByText('Category unchanged')).toBeVisible()
     await page.locator('tr', { hasText: 'Adds tags: reimbursable' }).getByRole('button', { name: /edit/i }).click()
-    await expect(page.locator('div.fixed.inset-0').getByLabel('Category')).toHaveValue('keep')
+    await expect(page.locator('div.fixed.inset-0').getByRole('button', { name: 'Category', exact: true })).toContainText('Keep current category')
   })
 })
 
@@ -575,7 +576,7 @@ test.describe('rule conditions', () => {
     await page.getByRole('button', { name: 'New rule' }).click()
     let dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QACOND AMZN')
-    await dialog.getByLabel('Category').selectOption({ label: subs.name })
+    await chooseCategory(dialog, 'Category', subs.name)
     const account = dialog.getByRole('combobox', { name: /^Account/ })
     await account.scrollIntoViewIfNeeded()
     await expectInViewport(page, account)
@@ -602,7 +603,7 @@ test.describe('rule conditions', () => {
     await page.getByRole('button', { name: 'New rule' }).click()
     dialog = page.locator('div.fixed.inset-0')
     await dialog.getByPlaceholder('e.g. WHOLEFDS').fill('QACOND AMZN')
-    await dialog.getByLabel('Category').selectOption({ label: shopping.name })
+    await chooseCategory(dialog, 'Category', shopping.name)
     await dialog.getByLabel('Lowest amount').fill('$500')
     await expect(dialog).toContainText('Applies to 1 existing transaction')
     await dialog.getByRole('button', { name: 'Create', exact: true }).click()

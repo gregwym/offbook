@@ -3,14 +3,15 @@ import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
-// New category from the picker (#581): on an uncategorised row the user picks
-// "+ New category…", creates "Pet care" in the dialog, and the row is filed
-// under it in the same step. The rule form on the same page offers it without
-// a reload, Insights spending lists it with the row's amount, and the Budgets
-// form offers it. Throwaway user; desktop and mobile projects.
+// New category from the nested picker (#581/#959): on an uncategorised row the
+// user opens the searchable picker, "+ New category", creates "Pet care" in
+// the dialog, and only that row is filed under it. The rule form, Insights
+// and Budgets picker see it without a reload. #849 waits for that row's
+// successful PATCH before reading back, and proves a failed PATCH is not a
+// successful save. Throwaway user; desktop and mobile projects.
 
 test.describe('new category from a picker', () => {
-  test('create a category while categorising a transaction', async ({ page }, testInfo) => {
+  test('create a category while categorising a transaction after its delayed save resolves', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `new-category-inline-${testInfo.project.name}` })
     const cookie = await apiSignin(user.email, user.password)
@@ -20,24 +21,44 @@ test.describe('new category from a picker', () => {
     const now = new Date()
     const day = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
     const label = 'QAPET VET CLINIC 0921'
-    await api(cookie, 'POST', '/transactions', {
+    const createdTx = (await api(cookie, 'POST', '/transactions', {
       account_id: acct, amount: '-45.00', description: label, transaction_date: day, source: 'csv',
+    })).data as { id: number }
+
+    // Delay this row's PATCH until the test releases it, then let the real
+    // server handle it. Tests wait for the successful response, never a sleep.
+    let patchStartedResolve!: () => void
+    const patchStarted = new Promise<void>((resolve) => { patchStartedResolve = resolve })
+    let releasePatch!: () => void
+    const patchGate = new Promise<void>((resolve) => { releasePatch = resolve })
+    await page.route(`**/api/v1/transactions/${createdTx.id}`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      patchStartedResolve()
+      await patchGate
+      await route.continue()
     })
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
     const row = page.locator('tbody tr').filter({ hasText: label })
-    const picker = row.getByRole('combobox', { name: `Category for ${label}` }).locator('visible=true')
-    await expect(picker.locator('option', { hasText: '+ New category…' })).toHaveCount(1)
-    await picker.selectOption({ label: '+ New category…' })
+    const picker = row.getByRole('button', { name: `Category for ${label}`, exact: true }).locator('visible=true')
+    await expect(picker).toContainText('Uncategorized')
+    await picker.click()
+    const search = page.getByRole('combobox', { name: 'Search categories' })
+    await expect(search).toBeFocused()
+    await search.fill('Pet')
+    const rowList = page.getByRole('listbox', { name: `Category for ${label}` })
+    await expect(rowList.getByRole('option').last()).toHaveText('+ New category')
+    await rowList.getByRole('option', { name: '+ New category' }).click()
 
     const dlg = page.getByRole('dialog', { name: 'New category' })
     await expect(dlg).toBeVisible()
     await expect(dlg).toBeInViewport()
     await expect(dlg.getByLabel('Name')).toBeFocused()
+    await expect(dlg.getByLabel('Name')).toHaveValue('Pet')
     await expect(dlg.getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings#categories')
     // The row didn't jump to a placeholder while the dialog is open.
-    await expect(picker.locator('option:checked')).toHaveText('Uncategorized')
+    await expect(picker).toContainText('Uncategorized')
 
     // A taken name is refused inline, in a sentence.
     await dlg.getByLabel('Name').fill('groceries')
@@ -53,25 +74,48 @@ test.describe('new category from a picker', () => {
     await testInfo.attach(`${testInfo.project.name}-new-category-dialog`, {
       body: await page.screenshot(), contentType: 'image/png',
     })
+
+    let patchSettled = false
+    const patchResponse = page.waitForResponse((res) =>
+      res.url().includes(`/api/v1/transactions/${createdTx.id}`) && res.request().method() === 'PATCH',
+    ).then((res) => {
+      patchSettled = true
+      return res
+    })
     await dlg.getByRole('button', { name: 'Create' }).click()
+    await patchStarted
+    expect(patchSettled, 'the test has not read back before PATCH resolves').toBe(false)
+    releasePatch()
+    const saved = await patchResponse
+    expect(saved.ok(), 'the transaction PATCH succeeds').toBe(true)
+    if (!saved.ok()) throw new Error(`PATCH ${saved.status()} ${await saved.text()}`)
     await expect(dlg).toBeHidden()
 
     // The row is filed under it, and focus is back on its picker.
-    await expect(picker.locator('option:checked')).toHaveText('Pet care')
+    await expect(picker).toContainText('Pet care')
     await expect(picker).toBeFocused()
     await testInfo.attach(`${testInfo.project.name}-row-categorised`, {
       body: await page.screenshot(), contentType: 'image/png',
     })
     const tx = (await api(cookie, 'GET', `/transactions?search=${encodeURIComponent('QAPET')}`)).data[0]
+    expect(tx.id).toBe(createdTx.id)
     expect(tx.categorization_method).toBe('manual')
 
-    // Same page, no reload: the rule form offers it.
+    // Same page, no reload: the rule form picker offers it nested/searchable.
     await row.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
     await page.getByRole('menu').getByRole('menuitem', { name: `Create rule from ${label}` }).click()
     const ruleDlg = page.getByRole('dialog', { name: 'New rule' })
-    // The Category field's label wraps its select, so match the option
-    // inside the dialog (only the category select lists categories).
-    await expect(ruleDlg.locator('option', { hasText: 'Pet care' })).toHaveCount(1)
+    const rulePicker = ruleDlg.getByRole('button', { name: 'Category', exact: true })
+    await rulePicker.click()
+    await page.getByRole('combobox', { name: 'Search categories' }).fill('Pet care')
+    const ruleList = ruleDlg.getByRole('listbox', { name: 'Category' })
+    await expect(ruleList.getByRole('option', { name: 'Pet care', exact: true })).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(rulePicker).toBeFocused()
+    await expect(ruleDlg).toBeVisible()
+    await rulePicker.click()
+    await ruleList.getByRole('option', { name: 'Pet care', exact: true }).click()
+    await expect(rulePicker).toContainText('Pet care')
     await ruleDlg.getByRole('button', { name: 'Cancel' }).click()
 
     // Insights spending lists it with the row's amount.
@@ -79,12 +123,68 @@ test.describe('new category from a picker', () => {
     const band = page.locator('section', { hasText: 'Spending by category' }).first()
     await expect(band.getByRole('listitem').filter({ hasText: 'Pet care' }).first()).toContainText('45.00')
 
-    // The Budgets form offers it.
+    // The Budgets form offers it in the shared picker, with + New category at the end.
     await page.goto('/budgets')
     await page.getByRole('button', { name: /New budget/ }).first().click()
     const budgetDlg = page.getByRole('dialog', { name: 'New budget' })
-    await expect(budgetDlg.locator('option', { hasText: 'Pet care' })).toHaveCount(1)
-    await expect(budgetDlg.locator('option', { hasText: '+ New category…' })).toHaveCount(1)
+    const budgetPicker = budgetDlg.getByRole('button', { name: 'Category', exact: true })
+    await budgetPicker.click()
+    await page.getByRole('combobox', { name: 'Search categories' }).fill('Pet care')
+    const budgetList = budgetDlg.getByRole('listbox', { name: 'Category' })
+    await expect(budgetList.getByRole('option', { name: 'Pet care', exact: true })).toBeVisible()
+    await expect(budgetList.getByRole('option', { name: '+ New category' })).toHaveCount(1)
+    await page.keyboard.press('Escape')
+    await expect(budgetPicker).toBeFocused()
+    await budgetDlg.getByRole('button', { name: 'Cancel' }).click()
+  })
+
+  test('a failed transaction save is not treated as a saved category (#849)', async ({ page }, testInfo) => {
+    process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
+    const user = await createThrowawayUser({ suite: `new-category-inline-fail-${testInfo.project.name}` })
+    const cookie = await apiSignin(user.email, user.password)
+    const acct = (await api(cookie, 'POST', '/accounts', {
+      name: 'Pet Fail Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
+    })).data.id as number
+    const now = new Date()
+    const day = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
+    const label = 'QAPETFAIL CLINIC 0921'
+    const createdTx = (await api(cookie, 'POST', '/transactions', {
+      account_id: acct, amount: '-45.00', description: label, transaction_date: day, source: 'csv',
+    })).data as { id: number }
+
+    await page.route(`**/api/v1/transactions/${createdTx.id}`, async (route) => {
+      if (route.request().method() !== 'PATCH') return route.continue()
+      await route.fulfill({
+        status: 500, contentType: 'application/json',
+        body: JSON.stringify({ error: 'Could not categorize that transaction.', code: 'BROKEN' }),
+      })
+    })
+
+    await signIn(page, user.email, user.password)
+    await page.goto('/transactions')
+    const row = page.locator('tbody tr').filter({ hasText: label })
+    const picker = row.getByRole('button', { name: `Category for ${label}`, exact: true }).locator('visible=true')
+    await picker.click()
+    await page.getByRole('combobox', { name: 'Search categories' }).fill('Pet fail')
+    await page.getByRole('listbox', { name: `Category for ${label}` }).getByRole('option', { name: '+ New category' }).click()
+    const dlg = page.getByRole('dialog', { name: 'New category' })
+    await expect(dlg.getByLabel('Name')).toHaveValue('Pet fail')
+    const failed = page.waitForResponse((res) =>
+      res.url().includes(`/api/v1/transactions/${createdTx.id}`) && res.request().method() === 'PATCH',
+    )
+    await dlg.getByRole('button', { name: 'Create' }).click()
+    expect((await failed).status()).toBe(500)
+    await expect(dlg).toBeHidden()
+    await expect(picker).toContainText('Uncategorized')
+    await expect(page.getByText('Could not categorize that transaction.')).toBeVisible()
+
+    const tx = (await api(cookie, 'GET', `/transactions?search=${encodeURIComponent('QAPETFAIL')}`)).data[0]
+    expect(tx.id).toBe(createdTx.id)
+    expect(tx.category_id ?? null).toBeNull()
+    expect(tx.categorization_method ?? null).toBeNull()
+    await testInfo.attach(`${testInfo.project.name}-failed-save`, {
+      body: await page.screenshot(), contentType: 'image/png',
+    })
   })
 })
 

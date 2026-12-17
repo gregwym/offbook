@@ -7,8 +7,9 @@ import { describeManualPicks, describeRuleChanges } from '../lib/ruleChanges'
 import type { Account } from '../types/account'
 import type { TagCount } from '../types/transaction'
 import type { Category } from '../types/category'
+import { CategoryPicker } from './CategoryPicker'
 import { ModalShell } from './ModalShell'
-import { NEW_CATEGORY, NewCategoryDialog, NewCategoryOption } from './NewCategoryDialog'
+import { NewCategoryDialog } from './NewCategoryDialog'
 import {
   MATCH_TYPES,
   type CategorizationRule,
@@ -114,7 +115,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
   // We split form errors by field when the backend gives us a code; otherwise
   // surface as a generic banner above the form.
   const [error, setError] = useState<string | null>(null)
-  const [creatingCategory, setCreatingCategory] = useState<HTMLElement | null>(null)
+  const [creatingCategory, setCreatingCategory] = useState<string | null>(null)
   const [patternError, setPatternError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [renameError, setRenameError] = useState<string | null>(null)
@@ -264,38 +265,32 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             : 'Saving keeps this rule\u2019s place in the run order; reorder rules on the Rules page.'}{' '}
           This rule stops later rules from running on the same transaction.
         </p>
-        <Field label="Category" error={categoryError === NO_ACTION_MESSAGE && hasOtherAction ? null : categoryError}>
-          <select
-            className={inputClass}
+        <Field label="Category" plain error={categoryError === NO_ACTION_MESSAGE && hasOtherAction ? null : categoryError}>
+          <CategoryPicker
+            label="Category"
             value={categoryID === '' ? '' : String(categoryID)}
-            onChange={(e) => {
-              if (e.target.value === NEW_CATEGORY) {
-                setCreatingCategory(e.currentTarget)
-                return
-              }
-              setCategoryID(
-                e.target.value === '' ? '' : e.target.value === KEEP_CATEGORY ? KEEP_CATEGORY : Number(e.target.value),
-              )
+            placeholder="— pick one —"
+            categories={categories}
+            extras={[
+              { value: '', label: '— pick one —' },
+              { value: KEEP_CATEGORY, label: 'Keep current category' },
+            ]}
+            onChange={(value) => {
+              setCategoryID(value === '' ? '' : value === KEEP_CATEGORY ? KEEP_CATEGORY : Number(value))
             }}
-          >
-            <option value="">— pick one —</option>
-            <option value={KEEP_CATEGORY}>Keep current category</option>
-            {categories.map((c) => (
-              <option key={c.id} value={c.id}>{c.name}</option>
-            ))}
-            <NewCategoryOption />
-          </select>
+            onNew={(name) => setCreatingCategory(name)}
+          />
           {keepCategory && (
             <p className="mt-1 text-xs text-gray-500">
               Matches keep their category. Use this for a rule that only renames, tags, hides or marks reviewed.
             </p>
           )}
         </Field>
-        {creatingCategory && (
+        {creatingCategory !== null && (
           <NewCategoryDialog
+            initialName={creatingCategory}
             onCreated={(c) => { setCreatingCategory(null); setCategoryID(c.id); setCategoryError(null) }}
             onCancel={() => setCreatingCategory(null)}
-            returnFocusTo={creatingCategory}
           />
         )}
         <fieldset className="rounded-md border border-gray-200 px-3 pb-3 pt-1">
@@ -503,14 +498,15 @@ function trimDecimal(v: string | null | undefined): string {
   return v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v
 }
 
-function Field({ label, error, children }: { label: string; error?: string | null; children: ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-      {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
-    </label>
-  )
+function Field({ label, error, children, plain }: { label: string; error?: string | null; children: ReactNode; plain?: boolean }) {
+  const content = <>
+    <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
+    {children}
+    {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
+  </>
+  return plain
+    ? <div className="block text-sm">{content}</div>
+    : <label className="block text-sm">{content}</label>
 }
 
 function extractErr(err: unknown): { code: string | null; message: string } {

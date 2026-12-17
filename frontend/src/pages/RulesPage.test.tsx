@@ -8,6 +8,11 @@ import { RulesPage } from './RulesPage'
 
 const API = '/api/v1'
 
+function pickCategory(name: string) {
+  fireEvent.click(screen.getByRole('button', { name: 'Category' }))
+  fireEvent.click(screen.getByRole('option', { name }))
+}
+
 describe('RulesPage smoke', () => {
   beforeEach(() => {
     resetStores()
@@ -167,8 +172,7 @@ describe('RulesPage smoke', () => {
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'WHOLEFDS' } })
     expect(screen.getByText(/Fill in pattern and category/)).toBeTruthy()
 
-    const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
-    fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
+    pickCategory('Income')
 
     expect(await screen.findByText(/Applies to 3 existing transactions: 2 would change category\. 1 manual pick stays as it is\./)).toBeTruthy()
     expect(screen.getByText('WHOLEFDS #1')).toBeTruthy()
@@ -210,8 +214,7 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'AMZN' } })
-    const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
-    fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
+    pickCategory('Income')
     fireEvent.change(screen.getByLabelText(/Rename merchant to/), { target: { value: '  Amazon ' } })
     // Run order lives only in the list (#552): no Priority field, and the
     // form says where a new rule lands.
@@ -271,8 +274,7 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'SWEEP' } })
-    const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
-    fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
+    pickCategory('Income')
     fireEvent.click(screen.getByLabelText(/Also hide matching transactions/))
 
     expect(await screen.findByText(/3 would be hidden\. Hidden ones leave spending and budgets/)).toBeTruthy()
@@ -326,8 +328,7 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'PAYROLL' } })
-    const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
-    fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
+    pickCategory('Income')
     fireEvent.click(screen.getByLabelText(/Also mark matching transactions reviewed/))
 
     expect(await screen.findByText(/2 would be marked reviewed/)).toBeTruthy()
@@ -428,8 +429,7 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'UBER' } })
-    const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
-    fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
+    pickCategory('Income')
     fireEvent.change(screen.getByLabelText(/Also add tags/), { target: { value: 'work trip, reimbursable, Reimbursable' } })
     fireEvent.click(await screen.findByRole('button', { name: 'Add tag vacation to this rule' }))
 
@@ -484,7 +484,7 @@ describe('RulesPage smoke', () => {
     fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'UBER' } })
     expect(screen.getByText(/This rule stops later rules from running on the same transaction/)).toBeTruthy()
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'keep' } })
+    pickCategory('Keep current category')
 
     // Keep category alone does nothing: no preview, and saving is blocked.
     expect(screen.getByText(/Add a rename, tags, hide or mark reviewed to see/)).toBeTruthy()
@@ -506,7 +506,7 @@ describe('RulesPage smoke', () => {
     // Editing a categorizing rule to keep the category sends clear_category_id.
     const first = screen.getByText(fx.rule1.pattern).closest('tr')!
     fireEvent.click(within(first).getByRole('button', { name: /edit/i }))
-    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'keep' } })
+    pickCategory('Keep current category')
     fireEvent.click(screen.getByLabelText(/Also mark matching transactions reviewed/))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patches).toHaveLength(1))
@@ -557,8 +557,7 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
     fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'AMZN' } })
-    const select = screen.getAllByRole('combobox').find((el) => el.textContent?.includes('pick one'))!
-    fireEvent.change(select, { target: { value: String((select as HTMLSelectElement).options[2].value) } })
+    pickCategory('Income')
     const accountSelect = screen.getByLabelText('Account') as HTMLSelectElement
     await waitFor(() => expect(accountSelect.options.length).toBeGreaterThan(1))
     fireEvent.change(accountSelect, { target: { value: String(fx.account1.id) } })
