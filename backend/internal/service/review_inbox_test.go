@@ -173,9 +173,9 @@ func TestPatternReviewInbox(t *testing.T) {
 	if err != nil || p.Inbox == nil || count != int64(p.Inbox.Total) || count != 9 {
 		t.Fatalf("inbox=%+v, list=%d, err=%v", p.Inbox, count, err)
 	}
-	// Every Needs review row is in the organizer except pending and split rows.
-	// Rows already filed under Transfer, and the owner's own category, keep
-	// their category and start selected.
+	// Every Needs review row is in the organizer: pending and split rows are
+	// explicit review-only decisions. Rows already filed under Transfer, and
+	// the owner's own category, keep their category and start selected.
 	var ready []string
 	decide, settles := 0, 0
 	for _, g := range p.Groups {
@@ -189,7 +189,7 @@ func TestPatternReviewInbox(t *testing.T) {
 		}
 		ready = append(ready, g.Key)
 	}
-	if len(ready) != 5 || decide != 2 || settles != 5 {
+	if len(ready) != 5 || decide != 4 || settles != 5 {
 		t.Fatalf("ready=%d decide=%d groups=%+v", len(ready), decide, p.Groups)
 	}
 	result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: ready})
@@ -299,9 +299,15 @@ func TestPatternReviewKeepsEvidenceForOtherMerchants(t *testing.T) {
 // defaults then deciding each remaining group leaves Needs review at zero.
 // Future row kinds extend the fixture table instead of adding a one-off test.
 func TestOrganizeNeedsReviewCoverage(t *testing.T) {
+	type coverageReviewOnly struct {
+		merchant string
+		status   string
+	}
 	type coverageWant struct {
 		analyze       []string
 		initialReview []string
+		reviewOnly    []coverageReviewOnly
+		noSuggestion  []string
 	}
 	type coverageEnv struct {
 		db         *gorm.DB
@@ -389,7 +395,11 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 				if !paired {
 					t.Fatalf("fixture transfer category rows with a possible pair were not proposed: %+v", pairs)
 				}
-				return coverageWant{initialReview: []string{"OLD SKIP"}}
+				return coverageWant{
+					initialReview: []string{"OLD SKIP"},
+					reviewOnly:    []coverageReviewOnly{{merchant: "PENDING ROW", status: "Pending"}, {merchant: "SPLIT ROW", status: "Split"}},
+					noSuggestion:  []string{"BROKEN AI"},
+				}
 			},
 		},
 		{
@@ -460,6 +470,27 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 					t.Fatalf("%s: group %q (%s) should ask for a decision before analysis, got preselected %+v", tc.name, merchant, g.Key, g)
 				}
 			}
+			for _, wantGroup := range want.reviewOnly {
+				g, ok := coverageGroupByMerchant(groups, wantGroup.merchant)
+				if !ok {
+					t.Fatalf("%s: review-only group for %q missing from organizer groups: %+v", tc.name, wantGroup.merchant, groups)
+				}
+				if !g.Review || !g.ReviewOnly || g.Status != wantGroup.status || g.ChangesCategory || g.ChangesTags {
+					t.Fatalf("%s: %q should be an explicit review-only decision with status %q, got %+v", tc.name, wantGroup.merchant, wantGroup.status, g)
+				}
+			}
+			for _, merchant := range want.noSuggestion {
+				g, ok := coverageGroupByMerchant(groups, merchant)
+				if !ok {
+					t.Fatalf("%s: group for %q missing from organizer groups: %+v", tc.name, merchant, groups)
+				}
+				if !g.Review || g.ReviewOnly || !g.NoSuggestion || g.ChangesCategory || g.From != "Uncategorized" || g.To != "Uncategorized" {
+					t.Fatalf("%s: unreadable saved analysis for %q should be no suggestion with a manual choice, got %+v", tc.name, merchant, g)
+				}
+				if sent[strings.ToUpper(merchant)] {
+					t.Fatalf("%s: unreadable saved analysis for %q was sent for a paid retry", tc.name, merchant)
+				}
+			}
 
 			currentGroups := groups
 			if len(want.analyze) > 0 {
@@ -519,18 +550,54 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 				if len(g.UnreviewedIDs) == 0 {
 					t.Fatalf("%s: remaining decision group %q (%s) has no unreviewed members", tc.name, g.Merchant, g.Key)
 				}
-				target := g.FromID
-				if target == 0 {
-					target = groceries
-				}
-				if !slices.ContainsFunc(next.Options, func(o service.PatternOption) bool { return o.ID == target }) {
-					t.Fatalf("%s: choice %d for group %q (%s) is not an offered option: %+v", tc.name, target, g.Merchant, g.Key, next.Options)
-				}
-				if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
-					Selected: []string{g.Key},
-					Choices:  map[string]int64{g.Key: target},
-				}); err != nil {
-					t.Fatalf("%s: decide group %q (%s) with choice %d: %v", tc.name, g.Merchant, g.Key, target, err)
+				if g.ReviewOnly {
+					// The real review-only control is a checkbox with no
+					// category picker, so only the group key is submitted.
+					beforeRows := map[int64]model.Transaction{}
+					for _, id := range g.UnreviewedIDs {
+						row, err := txs.GetByID(ctx, uid, id)
+						if err != nil {
+							t.Fatalf("%s: load row %d before review-only apply: %v", tc.name, id, err)
+						}
+						beforeRows[id] = *row
+					}
+					res, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{g.Key}})
+					if err != nil {
+						t.Fatalf("%s: review-only group %q (%s): %v", tc.name, g.Merchant, g.Key, err)
+					}
+					if res.MarkedReviewed != len(g.UnreviewedIDs) || res.Recategorized != 0 || res.Tagged != 0 || res.RunID == nil {
+						t.Fatalf("%s: review-only group %q (%s) changed more than review: %+v", tc.name, g.Merchant, g.Key, res)
+					}
+					for _, id := range g.UnreviewedIDs {
+						after, err := txs.GetByID(ctx, uid, id)
+						if err != nil {
+							t.Fatalf("%s: reload row %d after review-only apply: %v", tc.name, id, err)
+						}
+						before := beforeRows[id]
+						if after.ReviewedAt == nil {
+							t.Fatalf("%s: review-only apply left row %d unreviewed", tc.name, id)
+						}
+						if valueInt64(after.CategoryID) != valueInt64(before.CategoryID) ||
+							valueString(after.CategorizationMethod) != valueString(before.CategorizationMethod) ||
+							after.Pending != before.Pending || !slices.Equal(after.Tags, before.Tags) ||
+							!after.Amount.Equal(before.Amount) || !after.UpdatedAt.After(before.UpdatedAt) {
+							t.Fatalf("%s: review-only apply changed row %d fields: before=%+v after=%+v", tc.name, id, before, after)
+						}
+					}
+				} else {
+					target := g.FromID
+					if target == 0 {
+						target = groceries
+					}
+					if !slices.ContainsFunc(next.Options, func(o service.PatternOption) bool { return o.ID == target }) {
+						t.Fatalf("%s: choice %d for group %q (%s) is not an offered option: %+v", tc.name, target, g.Merchant, g.Key, next.Options)
+					}
+					if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
+						Selected: []string{g.Key},
+						Choices:  map[string]int64{g.Key: target},
+					}); err != nil {
+						t.Fatalf("%s: decide group %q (%s) with choice %d: %v", tc.name, g.Merchant, g.Key, target, err)
+					}
 				}
 				for _, id := range g.UnreviewedIDs {
 					if owner, ok := expectedRemaining[id]; !ok || owner != g.Key {
@@ -551,6 +618,9 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 			finalGroups := snapshot()
 			if len(finalRows) != 0 || finalTotal != 0 || final.Inbox == nil || final.Inbox.Total != 0 || len(final.Groups) != 0 || len(finalGroups) != 0 {
 				t.Fatalf("%s: after deciding every group want Needs review and Inbox 0, got list=%d/%d inbox=%+v groups=%+v hook=%+v", tc.name, len(finalRows), finalTotal, final.Inbox, final.Groups, finalGroups)
+			}
+			if len(want.analyze) == 0 && fake.calls != 0 {
+				t.Fatalf("%s: preview and explicit manual choices must not call the categorizer, got %d calls", tc.name, fake.calls)
 			}
 		})
 	}
@@ -573,7 +643,7 @@ func assertOrganizerCoverage(t *testing.T, sample string, db *gorm.DB, txs repos
 	}
 	for i, public := range res.Groups {
 		g := observed[i]
-		if g.Key != public.Key || g.Review != public.Review || g.Unreviewed != public.Unreviewed || g.Count != public.Count || g.Merchant != public.Merchant {
+		if g.Key != public.Key || g.Review != public.Review || g.ReviewOnly != public.ReviewOnly || g.Status != public.Status || g.Unreviewed != public.Unreviewed || g.Count != public.Count || g.Merchant != public.Merchant {
 			t.Fatalf("%s: group %d hook mismatch: hook=%+v preview=%+v", sample, i, g, public)
 		}
 		if len(g.RowIDs) != public.Count {
@@ -687,6 +757,13 @@ func valueString(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func valueInt64(v *int64) int64 {
+	if v == nil {
+		return 0
+	}
+	return *v
 }
 
 func assertCoverageRemaining(t *testing.T, sample, stage string, db *gorm.DB, txs repository.TransactionRepository, uid int64, want map[int64]string) {

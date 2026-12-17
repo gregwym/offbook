@@ -34,11 +34,15 @@ type OrganizedGroupForTest struct {
 	Source          string
 	Direction       string
 	Review          bool
+	ReviewOnly      bool
+	Status          string
 	Count           int
 	Unreviewed      int
 	FromID          int64
+	From            string
 	To              string
 	ChangesCategory bool
+	ChangesTags     bool
 	NoSuggestion    bool
 	Create          bool
 	Reason          string
@@ -58,8 +62,8 @@ func (s *CategorizationRuleService) ObserveOrganizedGroupsForTest(fn func([]Orga
 		for _, g := range groups {
 			item := OrganizedGroupForTest{
 				Key: g.Key, Merchant: g.Merchant, AccountID: g.AccountID, Source: g.Source, Direction: g.Direction,
-				Review: g.Review, Count: g.Count, Unreviewed: g.Unreviewed, FromID: g.FromID, To: g.To,
-				ChangesCategory: g.ChangesCategory, NoSuggestion: g.NoSuggestion, Create: g.Create, Reason: g.Reason,
+				Review: g.Review, ReviewOnly: g.ReviewOnly, Status: g.Status, Count: g.Count, Unreviewed: g.Unreviewed, FromID: g.FromID, From: g.From, To: g.To,
+				ChangesCategory: g.ChangesCategory, ChangesTags: g.ChangesTags, NoSuggestion: g.NoSuggestion, Create: g.Create, Reason: g.Reason,
 			}
 			for _, r := range g.rows {
 				item.RowIDs = append(item.RowIDs, r.before.ID)
@@ -91,8 +95,11 @@ func (s *CategorizationRuleService) saveVerdictForMerchantForTest(ctx context.Co
 
 // SaveUnreadableAnalysisForTest stores valid JSON that cannot decode into a
 // saved verdict shape, as an older or corrupted analysis could leave behind.
+// The first fields decode cleanly before the confidence type error so callers
+// can prove partially decoded values are discarded too.
 func (s *CategorizationRuleService) SaveUnreadableAnalysisForTest(ctx context.Context, uid int64, merchant string) error {
-	return s.saveVerdictForMerchantForTest(ctx, uid, merchant, "[]", 0, .9)
+	return s.saveVerdictForMerchantForTest(ctx, uid, merchant,
+		`{"ref":0,"category_slug":"shopping","confidence":"oops","new_name":"Should Not Appear"}`, 0, .9)
 }
 
 // SaveAnalysisBelowThresholdForTest stores a decodable saved analysis whose

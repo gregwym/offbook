@@ -11,7 +11,8 @@ export type Assignment = PatternGroup & {
   existing?: number
   creation?: PatternCategory
   blocked?: boolean
-  reviewOnly?: boolean
+  keepOnly?: boolean
+  markOnly?: boolean
   ready: boolean
 }
 
@@ -65,6 +66,10 @@ export function destination(draft: CategoryDraft, options: PatternOption[]) {
 // Resolve from the original group each time. Never write a draft name or
 // category back into the model result when navigating between steps.
 export function assign(g: PatternGroup, proposals: Proposal[], options: PatternOption[], override?: string): Assignment {
+  if (g.review_only) {
+    return { ...g, ready: false, blocked: false, markOnly: true, changes_category: false, changes_tags: false,
+      to: g.from, budget_to: g.budget_from }
+  }
   const key = override || (g.create ? proposalKey(g) : '')
   const draft = proposals.find(p => p.key === key)?.draft
   const ready = !g.review || !!(g.create && g.reliable && !override)
@@ -76,7 +81,7 @@ export function assign(g: PatternGroup, proposals: Proposal[], options: PatternO
   const target = override ? Number(override) : draft?.mode === 'existing' ? draft.existing : undefined
   const keepByDefault = !override && !draft && g.no_suggestion
   if (g.can_keep && (keepByDefault || target === g.from_id)) {
-    return { ...g, ready: false, reviewOnly: true, existing: g.from_id, to: g.from, changes_category: false,
+    return { ...g, ready: false, keepOnly: true, existing: g.from_id, to: g.from, changes_category: false,
       changes_tags: false, budget_to: g.budget_from }
   }
   const existing = options.find(o => o.id === target)

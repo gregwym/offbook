@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 
@@ -20,6 +21,115 @@ func (s *CategorizationRuleService) reviewInbox(ctx context.Context, uid int64) 
 		return nil, err
 	}
 	return &ReviewInbox{Total: len(rows)}, nil
+}
+
+func organizerSource(source string) bool {
+	switch source {
+	case "plaid", "csv", "pdf", "photo", "manual":
+		return true
+	}
+	return false
+}
+
+// reviewOnlyGroups adds explicit review-only entries for unreviewed inbox rows
+// that the normal categorization scope deliberately does not read. The scope
+// conditions mirror ListForCategorizationScope(CategorizationScopeOrganize):
+// pending, split, hidden, restored or unsupported-source rows are excluded
+// there, never filled in from whatever is left over after decisions. These
+// groups only settle review and never enter analysis, rules or suggestions.
+func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid int64, b *patternBook) error {
+	rows, err := repository.ReviewRows(ctx, s.db, uid)
+	if err != nil {
+		return err
+	}
+	splits, err := repository.SplitTransactionIDs(ctx, s.db, uid)
+	if err != nil {
+		return err
+	}
+	byPurpose := map[string]*pattern{}
+	var order []string
+	symbols := map[int64]string{}
+	for i := range rows {
+		t := rows[i]
+		if t.ReviewedAt != nil {
+			continue
+		}
+		var states []string
+		if t.Pending {
+			states = append(states, "Pending")
+		}
+		if splits[t.ID] {
+			states = append(states, "Split")
+		}
+		if t.HiddenAt != nil {
+			states = append(states, "Hidden")
+		}
+		if t.RestoredAfterUserDeleteAt != nil {
+			states = append(states, "Restored")
+		}
+		if !organizerSource(t.Source) {
+			states = append(states, "Unsupported source")
+		}
+		if len(states) == 0 {
+			continue
+		}
+		status := strings.Join(states, " · ")
+		name := categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean)
+		if name == "" {
+			name = fmt.Sprintf("Unidentified #%d", t.ID)
+		}
+		direction := categorization.AmountSignCredit
+		if t.Amount.IsNegative() {
+			direction = categorization.AmountSignDebit
+		}
+		cat := value(t.CategoryID)
+		purpose := digest(t.AccountID, t.AssetID, t.Source, direction, name, cat, value(t.CategorizationMethod), status)
+		g := byPurpose[purpose]
+		if g == nil {
+			symbol, ok := symbols[t.AssetID]
+			if !ok {
+				a, err := repository.NewAssetRepository(s.db).GetByID(ctx, t.AssetID)
+				if err != nil {
+					return err
+				}
+				symbol = a.Symbol
+				symbols[t.AssetID] = symbol
+			}
+			g = &pattern{
+				PatternGroup: PatternGroup{
+					Merchant: name, Direction: direction, AccountID: t.AccountID, Source: t.Source,
+					Symbol: symbol, From: b.cats[cat].Name, To: b.cats[cat].Name,
+					Review: true, ReviewOnly: true, Status: status, NoSuggestion: true,
+					MarksReviewed: true, FromID: cat, Reason: status + " · marks reviewed only",
+					BudgetFrom: b.budget(cat), BudgetTo: b.budget(cat),
+				},
+				mapped: 0, fixed: true,
+			}
+			byPurpose[purpose] = g
+			order = append(order, purpose)
+		}
+		symbol := symbols[t.AssetID]
+		g.rows = append(g.rows, patternRow{before: t, after: t})
+		g.Count++
+		g.Unreviewed++
+		g.Amount = g.Amount.Add(t.Amount)
+		if g.Sample == "" {
+			g.Sample = t.TransactionDate.Format("2006-01-02") + " · " + t.Amount.String() + " " + symbol
+		}
+	}
+	for _, purpose := range order {
+		g := byPurpose[purpose]
+		state := make([]any, 0, len(g.rows)*9+1)
+		for i := range g.rows {
+			r := &g.rows[i]
+			state = append(state, r.before.ID, r.before.UpdatedAt, value(r.before.ReviewedAt),
+				value(r.before.CategoryID), value(r.before.CategorizationMethod), r.before.Pending,
+				value(r.before.HiddenAt), value(r.before.RestoredAfterUserDeleteAt), splits[r.before.ID])
+		}
+		g.Key = digest(purpose, state)
+		b.groups = append(b.groups, g)
+	}
+	return nil
 }
 
 // An unrelated use of the merchant still requires opt-in. Only collapse
