@@ -122,7 +122,7 @@ func mpAddThreeUnreviewedNeedsReview(t *testing.T, f *mpFixture) []*model.Transa
 func TestOrganizeMerchantPurposePendingReviewed(t *testing.T) {
 	ctx := t.Context()
 	f := newMPFixture(t)
-	reviewedAt := time.Date(2026, 12, 15, 12, 56, 0, 0, time.UTC)
+	reviewedAt := time.Date(2026, time.May, 2, 9, 0, 0, 0, time.UTC)
 	pendingAt := reviewedAt.Add(-2 * time.Hour)
 	postedAt := reviewedAt.Add(18 * time.Hour)
 
@@ -274,7 +274,7 @@ func TestOrganizeMerchantPurposePendingReviewed(t *testing.T) {
 
 func TestOrganizeMerchantPurposePendingReviewedBoundaries(t *testing.T) {
 	ctx := t.Context()
-	reviewedAt := time.Date(2026, 12, 15, 12, 56, 0, 0, time.UTC)
+	reviewedAt := time.Date(2026, time.May, 2, 9, 0, 0, 0, time.UTC)
 	pendingAt := reviewedAt.Add(-2 * time.Hour)
 	postedAt := reviewedAt.Add(18 * time.Hour)
 
@@ -451,6 +451,29 @@ func TestOrganizeMerchantPurposePendingReviewedBoundaries(t *testing.T) {
 			t.Fatal(err)
 		}
 		f.bankSource(t, row, mpOnlineDetail, "added", "replaced_pending", "booked", postedID, postedAt, false, row.AccountID)
+		t.Run("only the owner can read posting and retention evidence", func(t *testing.T) {
+			ids := []int64{row.ID}
+			for _, uid := range []int64{f.uid, seedTestUser(t, f.db)} {
+				posting, err := repository.PendingPostingEvidence(ctx, f.db, uid, ids)
+				if err != nil {
+					t.Fatal(err)
+				}
+				retained, err := repository.OrganizerRetainedReview(ctx, f.db, uid, ids)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if uid != f.uid {
+					if len(posting) != 0 || len(retained) != 0 {
+						t.Fatal("another user could read organizer evidence")
+					}
+					continue
+				}
+				ev := posting[row.ID]
+				if !ev.FirstPending.Equal(pendingAt) || !ev.FirstPosted.Equal(postedAt) || !retained[row.ID] {
+					t.Fatal("missing owner posting or retention evidence")
+				}
+			}
+		})
 		before := repeatReload(t, f.db, f.uid, row.ID)
 		p, err := f.svc.Preview(ctx, f.uid, "organize")
 		if err != nil {

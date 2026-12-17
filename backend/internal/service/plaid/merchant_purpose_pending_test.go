@@ -86,17 +86,17 @@ func TestPendingPostedMerchantPurposeReviewedBankDefault(t *testing.T) {
 		resp := map[string]any{"added": []any{}, "modified": []any{}, "removed": []any{}, "has_more": false, "request_id": "req"}
 		switch atomic.AddInt32(&calls, 1) {
 		case 1:
-			resp["added"] = []any{reviewedTxn(pendingID, 18.55, "2026-12-15", true, "")}
+			resp["added"] = []any{reviewedTxn(pendingID, 37.25, "2026-05-02", true, "")}
 			resp["next_cursor"] = "c1"
 		case 2:
 			resp["removed"] = []any{map[string]any{"transaction_id": pendingID, "account_id": plaidAcctID}}
-			resp["added"] = []any{reviewedTxn(postedID, 18.55, "2026-12-16", false, pendingID)}
+			resp["added"] = []any{reviewedTxn(postedID, 37.25, "2026-05-03", false, pendingID)}
 			resp["next_cursor"] = "c2"
 		case 3:
-			resp["modified"] = []any{reviewedTxn(postedID, 18.55, "2026-12-16", false, pendingID)}
+			resp["modified"] = []any{reviewedTxn(postedID, 37.25, "2026-05-03", false, pendingID)}
 			resp["next_cursor"] = "c3"
 		case 4:
-			resp["modified"] = []any{reviewedTxn(postedID, 18.55, "2026-12-16", false, pendingID)}
+			resp["modified"] = []any{reviewedTxn(postedID, 37.25, "2026-05-03", false, pendingID)}
 			resp["next_cursor"] = "c4"
 		default:
 			resp["next_cursor"] = "c4"
@@ -212,7 +212,7 @@ func TestPendingPostedMerchantPurposeReviewedBankDefault(t *testing.T) {
 	posted := rowByPlaidID(postedID)
 	if posted.ID != pendingRowID || posted.Pending || posted.CategoryID == nil || *posted.CategoryID != shopping.ID ||
 		posted.CategorizationMethod == nil || *posted.CategorizationMethod != "plaid_default" ||
-		posted.ReviewedAt == nil || !posted.ReviewedAt.Equal(reviewedAt) || !posted.Amount.Equal(decimal.RequireFromString("-18.55")) {
+		posted.ReviewedAt == nil || !posted.ReviewedAt.Equal(reviewedAt) || !posted.Amount.Equal(decimal.RequireFromString("-37.25")) {
 		var catName, method string
 		if posted.CategoryID != nil {
 			g.Table("categories").Where("id = ?", *posted.CategoryID).Pluck("name", &catName)
