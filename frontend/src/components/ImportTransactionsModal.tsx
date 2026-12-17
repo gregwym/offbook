@@ -620,7 +620,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
             onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
           />
           <p className="mt-1 text-xs text-gray-500">
-            CSV uses the existing mapping and preview. PDF and photos are sent only when you click Send &amp; preview.
+            CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.
           </p>
         </Field>
 
