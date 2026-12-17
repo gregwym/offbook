@@ -1176,11 +1176,11 @@ function PreviewSummary({
         <table className="w-full text-left text-sm">
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
-              <th className="hidden whitespace-nowrap px-3 py-1.5 font-medium sm:table-cell">Date</th>
+              <th className="hidden px-3 py-1.5 font-medium sm:table-cell">Date</th>
               <th className="px-2 py-1.5 font-medium sm:px-3">Description and source</th>
               <th className="px-2 py-1.5 text-right font-medium sm:px-3">Amount</th>
-              <th className="hidden whitespace-nowrap px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
-              <th className="hidden whitespace-nowrap px-2 py-1.5 font-medium sm:table-cell sm:px-3">Status / reason</th>
+              <th className="hidden px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
+              <th className="px-2 py-1.5 font-medium sm:px-3">Status / reason</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -1201,16 +1201,8 @@ function PreviewSummary({
                     {dateCell}
                   </td>
                   <td className="px-2 py-1.5 text-gray-700 [overflow-wrap:anywhere] sm:px-3">
-                    {/* Phones drop the Date and Status columns so description and treatment stay readable (#554). */}
+                    {/* Phones drop the Date column so Status stays in view (#554). */}
                     <div className="text-xs text-gray-500 sm:hidden">{dateCell}</div>
-                    <div className="mb-1 flex flex-wrap items-center gap-1.5 sm:hidden">
-                      <StatusTag status={row.status} />
-                      {row.needs_review && row.status !== 'error' && (
-                        <span title={`low confidence: ${(row.confidence * 100).toFixed(0)}%`} className="text-amber-600">
-                          <AlertTriangle size={13} />
-                        </span>
-                      )}
-                    </div>
                     <div>{row.status === 'error' ? <span className="text-red-600">{row.error}</span> : row.description || <span className="text-gray-400">—</span>}</div>
                     {row.posted_date && <div className="mt-0.5 text-xs text-gray-500">Posted <DateDisplay value={row.posted_date} /></div>}
                     {row.memo_lines && row.memo_lines.length > 0 && (
@@ -1246,8 +1238,8 @@ function PreviewSummary({
                         : <span>p. {row.page}</span>
                     ) : '—'}
                   </td>
-                  <td className="hidden px-2 py-1.5 sm:table-cell sm:px-3">
-                    <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <td className="px-2 py-1.5 sm:px-3">
+                    <div className="flex items-center gap-1.5">
                       <StatusTag status={row.status} />
                       {row.needs_review && row.status !== 'error' && (
                         <span title={`low confidence: ${(row.confidence * 100).toFixed(0)}%`} className="text-amber-600">
