@@ -30,6 +30,11 @@ import (
 type fakeCategorizer struct {
 	calls   int
 	options []categorization.CategoryOption
+	// candidates records each call's exact input slice for request-content
+	// assertions without touching production code.
+	candidates [][]categorization.Candidate
+	// err, when set, is returned alongside respond's verdicts.
+	err error
 	// verdicts, if set, is returned verbatim for every call (ignoring the
 	// candidates); callers can index by Ref.
 	respond func(candidates []categorization.Candidate) []categorization.Verdict
@@ -38,10 +43,11 @@ type fakeCategorizer struct {
 func (f *fakeCategorizer) Categorize(_ context.Context, candidates []categorization.Candidate, options []categorization.CategoryOption) ([]categorization.Verdict, error) {
 	f.calls++
 	f.options = options
+	f.candidates = append(f.candidates, append([]categorization.Candidate(nil), candidates...))
 	if f.respond == nil {
-		return nil, nil
+		return nil, f.err
 	}
-	return f.respond(candidates), nil
+	return f.respond(candidates), f.err
 }
 
 func (f *fakeCategorizer) Name() string { return "fake" }

@@ -724,6 +724,74 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(reviewBodies).toEqual([{ ids: [2], reviewed: true }])
   })
 
+  it('shows a repeat-history suggestion and blank reasons in the main review row', async () => {
+    const calls: unknown[] = []
+    const base = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-17', symbol: 'USD',
+      from: 'Uncategorized', from_id: 0, to: 'Uncategorized', budget_from: 'No active budget', budget_to: 'No active budget',
+      marks_reviewed: true, changes_category: false, changes_tags: false, review: true, no_suggestion: true, sample: 'sample' }
+    const history = { ...base, key: 'vault', merchant: 'Vault Ledger', count: 1, unreviewed: 1,
+      to: 'Subscriptions', changes_category: true, no_suggestion: false, reason: 'Based on 1 earlier reviewed purchase' }
+    const blank = { ...base, key: 'kiosk', merchant: 'Kiosk', count: 1, unreviewed: 1, reason: 'No reliable match' }
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean }
+      calls.push(body)
+      return HttpResponse.json({ data: { scanned: 2, updated: body.dry_run ? 0 : 1, recategorized: body.dry_run ? 0 : 1,
+        marked_reviewed: body.dry_run ? 0 : 1, dry_run: !!body.dry_run, inbox: { total: 2 }, groups: [history, blank],
+        options: [{ id: 1, name: 'Dining', budget: 'No active budget' }, { id: 17, name: 'Subscriptions', budget: 'No active budget' }] } })
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
+    const box = screen.getByRole('checkbox', { name: 'Vault Ledger · 1 out' })
+    expect(box).not.toBeChecked()
+    expect(screen.getByRole('button', { name: 'Category for Vault Ledger' })).toHaveTextContent('Suggested · Subscriptions')
+    const source = screen.getByText('Based on 1 earlier reviewed purchase')
+    expect(source).toBeVisible()
+    expect(source.closest('details')).toBeNull()
+    expect(screen.getAllByText('Based on 1 earlier reviewed purchase')).toHaveLength(1)
+    const blankReason = screen.getByText('No reliable match')
+    expect(blankReason).toBeVisible()
+    expect(blankReason.closest('details')).toBeNull()
+    expect(screen.getAllByText('No reliable match')).toHaveLength(1)
+    expect(screen.queryByText(/sent to|omitted|low score|low confidence/i)).toBeNull()
+    expect(screen.getByRole('button', { name: 'Nothing selected' })).toBeDisabled()
+    fireEvent.click(box)
+    expect(box).toBeChecked()
+    press('Continue')
+    expect(screen.getByText('Uncategorized → Subscriptions')).toBeVisible()
+    press('Apply to 1 transaction')
+    await screen.findByText(/1 changed category, 1 marked reviewed/)
+    expect(calls[1]).toEqual({ scope: 'organize', selected: ['vault'], choices: {} })
+  })
+
+  it('lets the owner replace a repeat-history suggestion before applying', async () => {
+    const calls: unknown[] = []
+    const history = { key: 'vault', merchant: 'Vault Ledger', count: 1, unreviewed: 1, account_id: 1, source: 'plaid',
+      direction: 'debit', amount: '-17', symbol: 'USD', from: 'Uncategorized', from_id: 0, to: 'Subscriptions',
+      budget_from: 'No active budget', budget_to: 'No active budget', marks_reviewed: true, changes_category: true,
+      changes_tags: false, review: true, no_suggestion: false, reason: 'Based on 1 earlier reviewed purchase', sample: 'sample' }
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean }
+      calls.push(body)
+      return HttpResponse.json({ data: { scanned: 1, updated: body.dry_run ? 0 : 1, recategorized: body.dry_run ? 0 : 1,
+        marked_reviewed: body.dry_run ? 0 : 1, dry_run: !!body.dry_run, inbox: { total: 1 }, groups: [history],
+        options: [{ id: 1, name: 'Dining', budget: 'No active budget' }, { id: 17, name: 'Subscriptions', budget: 'No active budget' }] } })
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Vault Ledger' }))
+    fireEvent.click(screen.getByRole('option', { name: 'Dining' }))
+    expect(screen.getByRole('button', { name: 'Category for Vault Ledger' })).toHaveTextContent('Dining')
+    expect(screen.getByRole('checkbox', { name: 'Vault Ledger · 1 out' })).toBeChecked()
+    press('Continue')
+    expect(screen.getByText('Uncategorized → Dining')).toBeVisible()
+    press('Apply to 1 transaction')
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toEqual({ scope: 'organize', selected: ['vault'], choices: { vault: 1 } })
+  })
+
   it('reverts and surfaces an error when the review call fails', async () => {
     installReviewApi()
     server.use(http.post(`${API}/transactions/review`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))

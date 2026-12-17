@@ -340,6 +340,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     const keepLabel = 'Keep ' + g.from
     const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
     const markOnly = !!g.review_only
+    const showReason = g.review && !original.ready && (g.can_keep || !g.no_suggestion || g.from_id === 0)
     return <div key={g.key} className="space-y-2 py-3">
       <label className="flex min-h-10 items-center gap-2 font-medium">
         {!g.blocked && <input type="checkbox" disabled={busy}
@@ -347,7 +348,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {label}
       </label>
       {markOnly ? <p className="text-xs text-amber-800">{g.status} · Marks reviewed only. Keeps the current category and splits.</p>
-        : g.review && !original.ready && (g.can_keep || !g.no_suggestion) && <p className="text-xs text-amber-800">{g.reason}</p>}
+        : showReason && <p className="text-xs text-amber-800">{g.reason}</p>}
       {g.review && !markOnly && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
         placeholder="Choose a category…"
         extras={[
@@ -363,7 +364,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
       <details className="text-xs">
         <summary className="cursor-pointer py-2 text-indigo-700">Details</summary>
         <p>{accountName(g.account_id)} · {g.source === 'plaid' ? 'Plaid' : g.source} · Latest {g.sample}</p>
-        {!markOnly && (!g.review || (g.no_suggestion && !g.can_keep)) && <p>{g.reason}</p>}
+        {!markOnly && !showReason && (!g.review || (g.no_suggestion && !g.can_keep)) && <p>{g.reason}</p>}
         {evidence && <p>Bank category · {evidence}</p>}
         <p>Total · <AmountDisplay amount={g.amount} currency={g.symbol} /></p>
         {g.budget_to !== g.budget_from && <p>Budget · {g.budget_from} → {g.budget_to}</p>}
