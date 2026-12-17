@@ -359,6 +359,55 @@ describe('TransactionsPage review inbox (#424)', () => {
     ])
   })
 
+  it('shows review-only pending and split rows unchecked without a category picker and submits only review', async () => {
+    const calls: Record<string, unknown>[] = []
+    const base = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD',
+      from: 'Uncategorized', from_id: 0, to: 'Uncategorized', budget_from: 'No active budget', budget_to: 'No active budget',
+      marks_reviewed: true, changes_category: false, changes_tags: false, review: true, sample: 'sample' }
+    const ready = { ...base, key: 'ready', merchant: 'Shop', count: 2, unreviewed: 2,
+      from: 'Groceries', from_id: 1, to: 'Groceries', review: false, reason: 'Matches the current category' }
+    const pending = { ...base, key: 'pending', merchant: 'Late Pending', count: 1, unreviewed: 1,
+      review_only: true, status: 'Pending', no_suggestion: true, reason: 'Pending · marks reviewed only' }
+    const split = { ...base, key: 'split', merchant: 'Split Cafe', count: 1, unreviewed: 1,
+      review_only: true, status: 'Split', no_suggestion: true, reason: 'Split · marks reviewed only' }
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean }
+      calls.push(body)
+      return HttpResponse.json({ data: { scanned: 4, updated: body.dry_run ? 0 : 4, marked_reviewed: body.dry_run ? 0 : 4,
+        dry_run: !!body.dry_run, inbox: { total: 4 }, groups: [ready, pending, split],
+        options: [{ id: 1, name: 'Groceries', budget: 'No active budget' }] } })
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(screen.getByText('Needs your choice · 2 transactions')).toBeVisible()
+    expect(screen.getByText('Ready · 2 transactions')).toBeVisible()
+    const pendingBox = screen.getByRole('checkbox', { name: 'Late Pending · 1 out' })
+    const splitBox = screen.getByRole('checkbox', { name: 'Split Cafe · 1 out' })
+    expect(pendingBox).not.toBeChecked()
+    expect(splitBox).not.toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Category for Late Pending' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Category for Split Cafe' })).toBeNull()
+    expect(screen.getByText('Pending · Marks reviewed only. Keeps the current category and splits.')).toBeVisible()
+    expect(screen.getByText('Split · Marks reviewed only. Keeps the current category and splits.')).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('2 transactions still need review')).toBeVisible()
+    press('Back')
+    const pendingAgain = screen.getByRole('checkbox', { name: 'Late Pending · 1 out' })
+    const splitAgain = screen.getByRole('checkbox', { name: 'Split Cafe · 1 out' })
+    fireEvent.click(pendingAgain)
+    fireEvent.click(splitAgain)
+    expect(pendingAgain).toBeChecked()
+    expect(splitAgain).toBeChecked()
+    press('Continue')
+    expect(screen.getByText('Nothing left to review')).toBeVisible()
+    press('Apply to 4 transactions')
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[0]).toEqual({ scope: 'organize', dry_run: true })
+    expect(calls[1]).toEqual({ scope: 'organize', selected: ['ready', 'pending', 'split'], choices: {} })
+    expect(calls[1]).not.toHaveProperty('creates')
+  })
+
   it('lists every group that needs a choice and selects one when its category is picked', async () => {
     const calls: unknown[] = []
     const group = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD',

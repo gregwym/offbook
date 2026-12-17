@@ -49,13 +49,40 @@ func SaveOrganization(ctx context.Context, db *gorm.DB, t *model.Transaction, pr
 }
 
 // ReviewRows uses the same unfiltered inbox as the personal Transactions page.
-// Only identifiers and review scope are needed, not descriptions or amounts.
+// It loads the fields needed to group review-only rows without widening the
+// organizer's normal query.
 func ReviewRows(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	repo := transactionRepo{db: db}
 	err := repo.filtered(ctx, uid, TransactionFilter{Reviewed: new(false)}).
-		Select("id,category_id,is_transfer,transfer_pair_id,pending").Find(&rows).Error
+		Select("id,user_id,account_id,asset_id,category_id,kind,amount,description_clean,merchant_name,transaction_date,source,categorization_method,categorization_rule_id,is_transfer,transfer_pair_id,reviewed_at,hidden_at,pending,tags,auto_tags,restored_after_user_delete_at,created_at,updated_at").
+		Order("id ASC").Find(&rows).Error
 	return rows, err
+}
+
+// SplitTransactionIDs reports which of the user's rows carry split details.
+func SplitTransactionIDs(ctx context.Context, db *gorm.DB, uid int64) (map[int64]bool, error) {
+	var ids []int64
+	err := db.WithContext(ctx).Model(&model.TransactionSplit{}).
+		Where("user_id = ?", uid).Distinct().Pluck("transaction_id", &ids).Error
+	out := make(map[int64]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out, err
+}
+
+// SaveReviewOnly marks one review-only row reviewed without touching its
+// category, ownership, tags, splits or pending state. The snapshot, state and
+// unreviewed guards make a stale organizer return false.
+func SaveReviewOnly(ctx context.Context, db *gorm.DB, t *model.Transaction, priorUpdatedAt time.Time) (bool, error) {
+	result := db.WithContext(ctx).Model(&model.Transaction{}).
+		Where("transactions.id = ? AND transactions.user_id = ? AND transactions.kind = ? AND transactions.reviewed_at IS NULL AND transactions.updated_at = ?",
+			t.ID, t.UserID, model.KindFlow, priorUpdatedAt).
+		Where("(transactions.pending OR transactions.hidden_at IS NOT NULL OR transactions.restored_after_user_delete_at IS NOT NULL OR transactions.source NOT IN ? OR EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id))",
+			[]string{"plaid", "csv", "pdf", "photo", "manual"}).
+		UpdateColumns(map[string]any{"reviewed_at": t.ReviewedAt, "updated_at": t.UpdatedAt})
+	return result.RowsAffected == 1, result.Error
 }
 
 // An unchanged, reviewed category in an applied organization is settled for

@@ -85,6 +85,9 @@ export type PatternGroup = {
   reason: string
   evidence?: string
   review: boolean
+  // Review-only groups can only be marked reviewed; they have no category choice.
+  review_only?: boolean
+  status?: string
   no_suggestion?: boolean
   from_id: number
   changes_category: boolean

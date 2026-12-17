@@ -101,6 +101,8 @@ type PatternGroup struct {
 	Evidence        string          `json:"evidence,omitempty"`
 	Reliable        bool            `json:"reliable,omitempty"`
 	Review          bool            `json:"review"`
+	ReviewOnly      bool            `json:"review_only,omitempty"`
+	Status          string          `json:"status,omitempty"`
 	NoSuggestion    bool            `json:"no_suggestion,omitempty"`
 	FromID          int64           `json:"from_id"`
 	ChangesCategory bool            `json:"changes_category"`
@@ -921,7 +923,16 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		g.verdict = new(categorization.Verdict)
 		if json.Unmarshal([]byte(*cached.Pattern), g.verdict) != nil {
-			return true
+			if daily {
+				return true
+			}
+			// An unreadable saved analysis is no suggestion at all: discard
+			// every decoded value and let the organizer's normal proposal
+			// path offer a manual category. The stored row still counts as a
+			// cache hit, so this does not schedule an automatic paid retry.
+			g.verdict = nil
+			delete(b.cache, g.cacheKey)
+			return false
 		}
 		return daily && b.needsCategoryReview(g)
 	})
@@ -929,6 +940,14 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		b.discoverCategories(s.verdictThreshold)
 	}
 	b.decisions(s.verdictThreshold, daily)
+	if !daily {
+		if err := s.addReviewOnlyGroups(ctx, uid, b); err != nil {
+			return res, err
+		}
+	}
+	if s.organizeObserver != nil {
+		s.organizeObserver(b.groups)
+	}
 	var apply []*pattern
 	for _, g := range b.groups {
 		if preview {
@@ -945,7 +964,23 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		if selected[g.Key] {
 			delete(selected, g.Key)
 			id := req.Choices[g.Key]
-			if draft, ok := req.Creates[g.Key]; ok {
+			if g.ReviewOnly {
+				// Review-only groups mark rows reviewed and never change their
+				// category, so any category draft or choice is refused.
+				if _, ok := req.Creates[g.Key]; ok {
+					return res, ErrPatternChanged
+				}
+				if _, ok := req.Choices[g.Key]; ok {
+					return res, ErrPatternChanged
+				}
+				now := time.Now().UTC().Truncate(time.Microsecond)
+				for i := range g.rows {
+					r := &g.rows[i]
+					r.after, r.changedRule = r.before, false
+					r.after.ReviewedAt = new(now)
+					r.after.UpdatedAt = now
+				}
+			} else if draft, ok := req.Creates[g.Key]; ok {
 				if !g.Review || id != 0 || draft.ParentID != nil && !b.canParent(*draft.ParentID) {
 					return res, ErrPatternChanged
 				}
@@ -971,7 +1006,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					}
 				}
 			}
-			if g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
+			if !g.ReviewOnly && g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
 				return res, ErrPatternChanged
 			}
 		} else if req.Selected != nil || g.Review {
@@ -1018,6 +1053,23 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			}
 			for i := range g.rows {
 				r := &g.rows[i]
+				if g.ReviewOnly {
+					if !r.changed() {
+						continue
+					}
+					ok, err := repository.SaveReviewOnly(ctx, tx, &r.after, r.before.UpdatedAt)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						return ErrPatternChanged
+					}
+					r.count(&res)
+					change := model.ChangeFromTransaction(&r.before)
+					change.AppliedUpdatedAt = r.after.UpdatedAt
+					changes = append(changes, change)
+					continue
+				}
 				if g.Create {
 					setCategory(&r.after, id, "manual")
 				} else if g.Review {

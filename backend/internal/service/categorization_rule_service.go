@@ -142,6 +142,9 @@ type CategorizationRuleService struct {
 	txRepo   repository.TransactionRepository
 	acctRepo repository.AccountRepository
 	db       *gorm.DB
+
+	// Test-only observer for the final organizer groups; nil in production.
+	organizeObserver func([]*pattern)
 }
 
 func NewCategorizationRuleService(

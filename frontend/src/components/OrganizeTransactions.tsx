@@ -339,20 +339,22 @@ export function OrganizeTransactions({ onChange, accountName }: {
     const label = [g.merchant, g.purpose].filter(Boolean).join(' · ') + ' · ' + number(g.count) + (g.direction === 'debit' ? ' out' : ' in')
     const keepLabel = 'Keep ' + g.from
     const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
+    const markOnly = !!g.review_only
     return <div key={g.key} className="space-y-2 py-3">
       <label className="flex min-h-10 items-center gap-2 font-medium">
         {!g.blocked && <input type="checkbox" disabled={busy}
           checked={picked(g)} onChange={e => setPicks({ ...picks, [g.key]: e.target.checked })} />}
         {label}
       </label>
-      {g.review && !original.ready && (g.can_keep || !g.no_suggestion) && <p className="text-xs text-amber-800">{g.reason}</p>}
-      {g.review && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
+      {markOnly ? <p className="text-xs text-amber-800">{g.status} · Marks reviewed only. Keeps the current category and splits.</p>
+        : g.review && !original.ready && (g.can_keep || !g.no_suggestion) && <p className="text-xs text-amber-800">{g.reason}</p>}
+      {g.review && !markOnly && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
         placeholder="Choose a category…"
         extras={[
-          { value: '', label: original.reviewOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : 'Suggested · ') + original.to },
+          { value: '', label: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : 'Suggested · ') + original.to },
           ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
             .map(p => ({ value: p.key, label: 'Create ' + destination(p.draft, options) })),
-          ...g.can_keep && !original.reviewOnly ? [{ value: String(g.from_id), label: keepLabel }] : [],
+          ...g.can_keep && !original.keepOnly ? [{ value: String(g.from_id), label: keepLabel }] : [],
         ]}
         categories={options.filter(o => !g.can_keep || o.id !== g.from_id)}
         onChange={value => choose(g.key, value)}
@@ -361,7 +363,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
       <details className="text-xs">
         <summary className="cursor-pointer py-2 text-indigo-700">Details</summary>
         <p>{accountName(g.account_id)} · {g.source === 'plaid' ? 'Plaid' : g.source} · Latest {g.sample}</p>
-        {(!g.review || (g.no_suggestion && !g.can_keep)) && <p>{g.reason}</p>}
+        {!markOnly && (!g.review || (g.no_suggestion && !g.can_keep)) && <p>{g.reason}</p>}
         {evidence && <p>Bank category · {evidence}</p>}
         <p>Total · <AmountDisplay amount={g.amount} currency={g.symbol} /></p>
         {g.budget_to !== g.budget_from && <p>Budget · {g.budget_from} → {g.budget_to}</p>}
