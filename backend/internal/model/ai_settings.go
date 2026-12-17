@@ -42,8 +42,18 @@ type AIUseCaseConfig struct {
 	Model        string     `gorm:"not null;default:''"`
 	Effort       *string    `gorm:"column:effort"`
 	ActiveSince  *time.Time `gorm:"column:active_since"`
-	Revision     int64      `gorm:"not null;default:1"`
-	UpdatedAt    time.Time  `gorm:"not null"`
+	// CategorizationLicense records where the categorization permission scope
+	// came from: "instance" (explicit administrator enable, new transactions
+	// from ActiveSince) or "legacy" (one administrator adopted their personal
+	// connection; each member's own verified historical permission applies).
+	CategorizationLicense string    `gorm:"column:categorization_license;not null;default:'instance'"`
+	Revision              int64     `gorm:"not null;default:1"`
+	UpdatedAt             time.Time `gorm:"not null"`
 }
+
+const (
+	AICategorizationLicenseInstance = "instance"
+	AICategorizationLicenseLegacy   = "legacy"
+)
 
 func (AIUseCaseConfig) TableName() string { return "ai_use_cases" }

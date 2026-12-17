@@ -1,14 +1,19 @@
 package router_test
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 	"time"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
@@ -16,7 +21,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -341,7 +348,289 @@ func TestSharedCategorizationChoice(t *testing.T) {
 	if useCaseByKey(t, decodeAISettings(t, mustMarshalView(t, updated)), "statement_extraction").Model != "gpt-5.6-sol" {
 		t.Fatal("changing categorization changed statement extraction")
 	}
+
+	// --- Explicit adoption keeps each member's own historical permission. ---
+	check(g.Exec("DELETE FROM ai_use_cases").Error)
+	check(g.Exec("DELETE FROM ai_connections").Error)
+	newUser := func(label string, isAdmin bool) *model.User {
+		u := model.User{
+			Email: fmt.Sprintf("license-%s-%d@example.test", label, time.Now().UnixNano()), PasswordHash: "x", IsAdmin: isAdmin,
+			PrimaryCurrencyAssetID: usd, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal,
+		}
+		check(g.Create(&u).Error)
+		return &u
+	}
+	admin2 := newUser("admin2", true)
+	licensed := newUser("licensed", false)
+	unlicensed := newUser("unlicensed", false)
+	otherModel := newUser("other-model", false)
+	otherEndpoint := newUser("other-endpoint", false)
+	enc := func(v string) []byte { b, e := box.Encrypt([]byte(v)); check(e); return b }
+	sinceAdmin := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	sinceLicensed := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
+	sinceOther := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	official := "https://api.openai.com/v1"
+	luna, otherName, proxy := "gpt-6-luna", "gpt-4o", "https://proxy.example.test/v1"
+	check(g.Create(&model.UserSettings{UserID: admin2.ID, PreferredProvider: "openai", APIEndpoint: new(official), APITokenEnc: enc("admin-legacy-key"), PreferredModel: new(luna), AutoCategorize: true, CategorizeSince: &sinceAdmin, ReasoningEffort: "high"}).Error)
+	check(g.Create(&model.UserSettings{UserID: licensed.ID, PreferredProvider: "openai", APIEndpoint: new(official), APITokenEnc: enc("member-legacy-key"), PreferredModel: new(luna), AutoCategorize: true, CategorizeSince: &sinceLicensed, ReasoningEffort: "low"}).Error)
+	check(g.Create(&model.UserSettings{UserID: unlicensed.ID, PreferredProvider: "openai", APIEndpoint: new(official), APITokenEnc: enc("member-unlicensed-key"), PreferredModel: new(luna), AutoCategorize: false}).Error)
+	check(g.Create(&model.UserSettings{UserID: otherModel.ID, PreferredProvider: "openai", APIEndpoint: new(official), APITokenEnc: enc("member-model-key"), PreferredModel: new(otherName), AutoCategorize: true, CategorizeSince: &sinceOther, ReasoningEffort: "low"}).Error)
+	check(g.Create(&model.UserSettings{UserID: otherEndpoint.ID, PreferredProvider: "openai", APIEndpoint: new(proxy), APITokenEnc: enc("member-endpoint-key"), PreferredModel: new(luna), AutoCategorize: true, CategorizeSince: &sinceOther, ReasoningEffort: "low"}).Error)
+
+	legacySvc := service.NewGlobalAISettingsService(repository.NewGlobalAISettingsRepository(g), repository.NewUserSettingsRepository(g), repository.NewUserRepository(g), box).WithDB(g)
+	preAdopt, err := legacySvc.Get(t.Context(), admin2.ID)
+	check(err)
+	if preAdopt.Adoption == nil || !preAdopt.Adoption.AutoCategorize {
+		t.Fatalf("adoption preview missing: %+v", preAdopt.Adoption)
+	}
+	adopted, err := legacySvc.AdoptLegacy(t.Context(), admin2.ID, service.AdoptLegacyInput{Confirm: true, PreviewVersion: preAdopt.Adoption.PreviewVersion})
+	check(err)
+	adoptedConnID := adopted.Connections[0].ID
+	var catCfg model.AIUseCaseConfig
+	check(g.First(&catCfg, "key = ?", model.AIUseCaseCategorization).Error)
+	if catCfg.CategorizationLicense != model.AICategorizationLicenseLegacy {
+		t.Fatalf("adopted categorization license = %q, want legacy", catCfg.CategorizationLicense)
+	}
+	if catCfg.ActiveSince == nil || !catCfg.ActiveSince.Equal(sinceAdmin) {
+		t.Fatalf("adopted active_since = %v, want admin legacy start %v", catCfg.ActiveSince, sinceAdmin)
+	}
+	// Resolution uses only global model/key/depth, with each member's own start.
+	for _, tc := range []struct {
+		name string
+		uid  int64
+		want *time.Time
+	}{
+		{"admin", admin2.ID, &sinceAdmin},
+		{"licensed", licensed.ID, &sinceLicensed},
+		{"unlicensed", unlicensed.ID, nil},
+		{"other-model", otherModel.ID, nil},
+		{"other-endpoint", otherEndpoint.ID, nil},
+	} {
+		p, rerr := legacySvc.ResolveCategorizationForUser(t.Context(), tc.uid)
+		check(rerr)
+		if tc.want == nil {
+			if p != nil {
+				t.Errorf("%s resolved without matching legacy permission: %+v", tc.name, p)
+			}
+			continue
+		}
+		if p == nil || p.Since == nil || !p.Since.Equal(*tc.want) || p.Model != luna || p.Effort != "high" || p.Token != "admin-legacy-key" || p.ConnectionID != adoptedConnID {
+			t.Errorf("%s resolution = %+v, want global target with own start %v", tc.name, p, tc.want)
+		}
+	}
+
+	// Daily sends only each permitted member's post-start merchant text, to
+	// the global target/model/key, and never sends unlicensed or mismatched
+	// members' history.
+	makeAccount := func(uid int64, name string) int64 {
+		acc := model.Account{UserID: uid, Name: name, InstitutionSlug: "fixture", AccountType: "checking", PrimaryQuoteAssetID: usd, IsActive: true}
+		check(g.Create(&acc).Error)
+		return acc.ID
+	}
+	makeTxn := func(uid, acct int64, merchantName string, date time.Time) {
+		desc := merchantName
+		tx := model.Transaction{UserID: uid, AccountID: acct, AssetID: usd, Amount: decimal.NewFromInt(-12), Description: &desc, MerchantName: &desc, TransactionDate: date, Source: "manual", Kind: model.KindFlow}
+		check(g.Create(&tx).Error)
+	}
+	seedFor := func(u *model.User, prefix string, rows ...struct {
+		merchant string
+		date     time.Time
+	}) {
+		acct := makeAccount(u.ID, prefix+" account")
+		for _, r := range rows {
+			makeTxn(u.ID, acct, r.merchant, r.date)
+		}
+	}
+	seedFor(admin2, "admin2",
+		struct {
+			merchant string
+			date     time.Time
+		}{"ADMIN-OLD-MERCHANT", time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)},
+		struct {
+			merchant string
+			date     time.Time
+		}{"ADMIN-NEW-MERCHANT", time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC)})
+	seedFor(licensed, "licensed",
+		struct {
+			merchant string
+			date     time.Time
+		}{"LICENSED-OLD-MERCHANT", time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC)},
+		struct {
+			merchant string
+			date     time.Time
+		}{"LICENSED-NEW-MERCHANT", time.Date(2026, 7, 10, 0, 0, 0, 0, time.UTC)})
+	seedFor(unlicensed, "unlicensed", struct {
+		merchant string
+		date     time.Time
+	}{"UNAPPROVED-MERCHANT", time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)})
+	seedFor(otherModel, "other-model", struct {
+		merchant string
+		date     time.Time
+	}{"OTHER-MODEL-MERCHANT", time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)})
+	seedFor(otherEndpoint, "other-endpoint", struct {
+		merchant string
+		date     time.Time
+	}{"OTHER-ENDPOINT-MERCHANT", time.Date(2026, 8, 1, 0, 0, 0, 0, time.UTC)})
+
+	var recorded []licensingCall
+	var recMu sync.Mutex
+	factory := func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+		call := &licensingCall{provider: *p}
+		return &licensingCategorizer{call: call, mu: &recMu, all: &recorded}, nil
+	}
+	patternsSvc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), repository.NewCategoryRepository(g)).
+		WithBulkApply(repository.NewTransactionRepository(g), g).WithVerdictThreshold(.6).WithGlobalPatterns(legacySvc, factory, 20)
+	for _, tc := range []struct {
+		name   string
+		uid    int64
+		calls  int
+		want   []string
+		absent []string
+	}{
+		{"admin", admin2.ID, 1, []string{"ADMIN-NEW-MERCHANT"}, []string{"ADMIN-OLD-MERCHANT"}},
+		{"licensed", licensed.ID, 1, []string{"LICENSED-NEW-MERCHANT"}, []string{"LICENSED-OLD-MERCHANT"}},
+		{"unlicensed", unlicensed.ID, 0, nil, []string{"UNAPPROVED-MERCHANT"}},
+		{"other-model", otherModel.ID, 0, nil, []string{"OTHER-MODEL-MERCHANT"}},
+		{"other-endpoint", otherEndpoint.ID, 0, nil, []string{"OTHER-ENDPOINT-MERCHANT"}},
+	} {
+		budget := 20
+		res, derr := patternsSvc.Daily(t.Context(), tc.uid, &budget)
+		if derr != nil || res.Calls != tc.calls {
+			t.Errorf("%s Daily calls=%d err=%v, want %d calls", tc.name, res.Calls, derr, tc.calls)
+		}
+	}
+	if len(recorded) != 2 {
+		t.Fatalf("recorded outbound batches = %d, want 2 (admin + licensed): %+v", len(recorded), recorded)
+	}
+	seenMerchants := map[string]bool{}
+	for _, call := range recorded {
+		if call.provider.Token != "admin-legacy-key" || call.provider.Model != luna || call.provider.Effort != "high" || call.provider.Provider != "openai" || call.provider.Host != "api.openai.com" {
+			t.Errorf("outbound target = %+v, want global adopted key/model/high", call.provider)
+		}
+		for _, cand := range call.candidates {
+			if cand.MerchantName == nil {
+				t.Fatal("candidate without merchant")
+			}
+			seenMerchants[*cand.MerchantName] = true
+		}
+	}
+	for _, want := range []string{"ADMIN-NEW-MERCHANT", "LICENSED-NEW-MERCHANT"} {
+		if !seenMerchants[want] {
+			t.Errorf("outbound candidates missing %s: %+v", want, seenMerchants)
+		}
+	}
+	for _, absent := range []string{"ADMIN-OLD-MERCHANT", "LICENSED-OLD-MERCHANT", "UNAPPROVED-MERCHANT", "OTHER-MODEL-MERCHANT", "OTHER-ENDPOINT-MERCHANT"} {
+		if seenMerchants[absent] {
+			t.Errorf("outbound candidates unexpectedly included %s", absent)
+		}
+	}
+
+	// A pure depth change keeps the adopted legacy scope and each member's
+	// original start.
+	var viewBefore model.AIUseCaseConfig
+	check(g.First(&viewBefore, "key = ?", model.AIUseCaseCategorization).Error)
+	low := "low"
+	_, err = legacySvc.SaveUseCase(t.Context(), admin2.ID, model.AIUseCaseCategorization, service.SaveAIUseCaseInput{ConnectionID: &adoptedConnID, Model: luna, Effort: &low, ExpectedRevision: viewBefore.Revision})
+	check(err)
+	var viewAfter model.AIUseCaseConfig
+	check(g.First(&viewAfter, "key = ?", model.AIUseCaseCategorization).Error)
+	if viewAfter.CategorizationLicense != model.AICategorizationLicenseLegacy || viewAfter.ActiveSince == nil || !viewAfter.ActiveSince.Equal(sinceAdmin) {
+		t.Fatalf("depth change altered legacy scope: %+v", viewAfter)
+	}
+	p, err := legacySvc.ResolveCategorizationForUser(t.Context(), licensed.ID)
+	check(err)
+	if p == nil || p.Since == nil || !p.Since.Equal(sinceLicensed) || p.Effort != "low" {
+		t.Fatalf("licensed member after depth change = %+v, want own start and new depth", p)
+	}
+
+	// An explicit new instance-wide enable is the other source: it starts at
+	// the administrator's confirmation and never backfills older transactions.
+	check(g.Exec("DELETE FROM ai_use_cases").Error)
+	check(g.Exec("DELETE FROM ai_connections").Error)
+	var mockCalls int
+	var mockBodies []string
+	var mockMu sync.Mutex
+	mockSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		mockMu.Lock()
+		mockCalls++
+		mockBodies = append(mockBodies, string(body))
+		mockMu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"{\"verdicts\":[]}"}}]}`)
+	}))
+	defer mockSrv.Close()
+	admin3 := newUser("admin3", true)
+	member3 := newUser("member3", false)
+	conn3, err := legacySvc.CreateConnection(t.Context(), admin3.ID, service.CreateAIConnectionInput{Name: "Explicit", Protocol: "openai", Endpoint: mockSrv.URL + "/v1", APIKey: "explicit-key"})
+	check(err)
+	beforeEnable := time.Now().UTC().Add(-time.Second)
+	view3, err := legacySvc.SaveUseCase(t.Context(), admin3.ID, model.AIUseCaseCategorization, service.SaveAIUseCaseInput{ConnectionID: &conn3.ID, Model: luna, Effort: &low, Confirm: true})
+	check(err)
+	afterEnable := time.Now().UTC().Add(time.Second)
+	catView := useCaseByKey(t, decodeAISettings(t, mustMarshalView(t, view3)), "categorization")
+	if catView.ActiveSince == nil {
+		t.Fatal("explicit enable missing active_since")
+	}
+	enabledAt, perr := time.Parse(time.RFC3339Nano, *catView.ActiveSince)
+	check(perr)
+	if enabledAt.Before(beforeEnable) || enabledAt.After(afterEnable) {
+		t.Fatalf("explicit enable start = %v, outside [%v, %v]", enabledAt, beforeEnable, afterEnable)
+	}
+	var explicitCfg model.AIUseCaseConfig
+	check(g.First(&explicitCfg, "key = ?", model.AIUseCaseCategorization).Error)
+	if explicitCfg.CategorizationLicense != model.AICategorizationLicenseInstance {
+		t.Fatalf("explicit enable license = %q, want instance", explicitCfg.CategorizationLicense)
+	}
+	// A member with no legacy permission at all is covered by the explicit
+	// instance-wide enable from its start onward.
+	acct3 := makeAccount(member3.ID, "member3 account")
+	now3 := time.Now().UTC()
+	makeTxn(member3.ID, acct3, "BEFORE-ENABLE-MERCHANT", now3.Add(-48*time.Hour))
+	check(g.Exec("UPDATE transactions SET created_at = ?, transaction_date = ? WHERE user_id = ? AND merchant_name = ?", now3.Add(-48*time.Hour), now3.Add(-48*time.Hour), member3.ID, "BEFORE-ENABLE-MERCHANT").Error)
+	makeTxn(member3.ID, acct3, "AFTER-ENABLE-MERCHANT", now3.Add(24*time.Hour))
+	check(g.Exec("UPDATE transactions SET created_at = ?, transaction_date = ? WHERE user_id = ? AND merchant_name = ?", now3.Add(2*time.Hour), now3.Add(24*time.Hour), member3.ID, "AFTER-ENABLE-MERCHANT").Error)
+	realPatterns := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), repository.NewCategoryRepository(g)).
+		WithBulkApply(repository.NewTransactionRepository(g), g).WithVerdictThreshold(.6).WithGlobalPatterns(legacySvc, ai.NewPatternCategorizer, 20)
+	budget3 := 20
+	res3, derr := realPatterns.Daily(t.Context(), member3.ID, &budget3)
+	if derr != nil || res3.Calls != 1 {
+		t.Fatalf("explicit enable Daily calls=%d err=%v, want 1", res3.Calls, derr)
+	}
+	mockMu.Lock()
+	defer mockMu.Unlock()
+	if mockCalls != 1 || len(mockBodies) != 1 {
+		t.Fatalf("mock provider calls = %d, want 1", mockCalls)
+	}
+	if !strings.Contains(mockBodies[0], "AFTER-ENABLE-MERCHANT") || strings.Contains(mockBodies[0], "BEFORE-ENABLE-MERCHANT") {
+		t.Fatalf("explicit enable request body candidates mismatch: %s", mockBodies[0])
+	}
+	if !strings.Contains(mockBodies[0], `"model":"`+luna+`"`) || !strings.Contains(mockBodies[0], `"reasoning_effort":"low"`) {
+		t.Fatalf("explicit enable request missing model/depth: %s", mockBodies[0])
+	}
 }
+
+type licensingCall struct {
+	provider   service.ResolvedProvider
+	candidates []categorization.Candidate
+}
+
+type licensingCategorizer struct {
+	call *licensingCall
+	mu   *sync.Mutex
+	all  *[]licensingCall
+}
+
+func (c *licensingCategorizer) Categorize(_ context.Context, candidates []categorization.Candidate, _ []categorization.CategoryOption) ([]categorization.Verdict, error) {
+	copyCandidates := append([]categorization.Candidate(nil), candidates...)
+	c.call.candidates = copyCandidates
+	c.mu.Lock()
+	*c.all = append(*c.all, licensingCall{provider: c.call.provider, candidates: copyCandidates})
+	c.mu.Unlock()
+	return nil, nil
+}
+
+func (c *licensingCategorizer) Name() string { return "licensing-mock" }
 
 func mustMarshalView(t *testing.T, view *service.GlobalAISettingsView) []byte {
 	t.Helper()

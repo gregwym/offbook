@@ -179,17 +179,14 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	var err error
 	if s.globalSettings != nil {
 		var p *ResolvedProvider
-		p, err = s.globalSettings.ResolveCategorization(ctx)
+		p, err = s.globalSettings.ResolveCategorizationForUser(ctx, uid)
 		if err != nil {
 			return nil, err
 		}
 		if p != nil {
-			sinceGlobal := p.ActiveSince
+			sinceGlobal := p.Since
 			if sinceGlobal == nil {
-				// Defensive: an active categorization row always carries its
-				// activation instant, set when it was enabled.
-				now := time.Now().UTC()
-				sinceGlobal = &now
+				return nil, ErrCategorizationSettings
 			}
 			modelID, endpoint := p.Model, p.Endpoint
 			effort := categorization.EffortNone
@@ -541,7 +538,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		var p *ResolvedProvider
 		var err error
 		if s.globalSettings != nil {
-			p, err = s.globalSettings.ResolveCategorization(ctx)
+			p, err = s.globalSettings.ResolveCategorizationForUser(ctx, uid)
 		} else {
 			p, err = s.settings.Resolve(ctx, uid)
 		}

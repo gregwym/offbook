@@ -21,6 +21,16 @@ function aiJob(preview: Record<string, unknown>, id = 9) {
   }
 }
 
+describe('ImportTransactionsModal file field accessibility', () => {
+  it('names the file control only File and links the hint as its description', async () => {
+    renderModal()
+    const input = await screen.findByLabelText('File', { selector: 'input[type="file"]' })
+    expect(input).toHaveAccessibleName('File')
+    expect(input).toHaveAccessibleDescription('CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.')
+    expect(screen.queryByLabelText(/CSV uses the existing column mapping/)).not.toBeInTheDocument()
+  })
+})
+
 describe('ImportTransactionsModal import history (#376)', () => {
   it('shows empty state when the account has no imports', async () => {
     renderModal()

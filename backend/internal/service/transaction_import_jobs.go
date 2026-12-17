@@ -132,18 +132,18 @@ func (s *TransactionService) StartStatementExtraction(
 	consentedAt *time.Time,
 	targetVersion string,
 	allowDuplicate bool,
-) (*ImportJobView, error) {
+) (*ImportJobView, bool, error) {
 	if s.jobRepo == nil {
-		return nil, ErrImportStagingUnavailable
+		return nil, false, ErrImportStagingUnavailable
 	}
 	if len(doc.Data) > MaxStatementUploadBytes {
-		return nil, ErrImportFileTooLarge
+		return nil, false, ErrImportFileTooLarge
 	}
 	if consentedAt == nil {
-		return nil, ErrImportConsentMissing
+		return nil, false, ErrImportConsentMissing
 	}
 	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	mt := strings.ToLower(strings.TrimSpace(doc.MIME))
 	if i := strings.IndexByte(mt, ';'); i >= 0 {
@@ -153,28 +153,29 @@ func (s *TransactionService) StartStatementExtraction(
 	switch mt {
 	case "application/pdf":
 		if len(doc.Data) < 5 || string(doc.Data[:5]) != "%PDF-" {
-			return nil, ingestion.ErrInvalidPDF
+			return nil, false, ingestion.ErrInvalidPDF
 		}
 		source = "pdf"
 	case "image/png", "image/jpeg", "image/gif", "image/webp":
 	default:
-		return nil, ingestion.ErrUnsupportedMediaType
+		return nil, false, ingestion.ErrUnsupportedMediaType
 	}
 	hash := contentHash(doc.Data)
 	if active, err := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); err == nil && active != nil {
 		// Same user/account/file in progress or awaiting preview resumes the
 		// existing job and never sends a second request, even if an older
 		// import of the same bytes also exists.
-		return s.jobView(ctx, userID, active, true)
+		v, verr := s.jobView(ctx, userID, active, true)
+		return v, false, verr
 	} else if err != nil && !errors.Is(err, repository.ErrNotFound) {
-		return nil, err
+		return nil, false, err
 	}
 	prior, err := s.findPrior(ctx, userID, accountID, hash)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	if prior != nil && !allowDuplicate {
-		return nil, &DuplicateStatementError{Prior: *prior}
+		return nil, false, &DuplicateStatementError{Prior: *prior}
 	}
 
 	extractorKind := "ai"
@@ -193,11 +194,13 @@ func (s *TransactionService) StartStatementExtraction(
 	}
 	if err := s.jobRepo.Create(ctx, job); err != nil {
 		if active, findErr := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); findErr == nil && active != nil {
-			return s.jobView(ctx, userID, active, true)
+			v, verr := s.jobView(ctx, userID, active, true)
+			return v, false, verr
 		}
-		return nil, fmt.Errorf("create extraction job: %w", err)
+		return nil, false, fmt.Errorf("create extraction job: %w", err)
 	}
-	return s.jobView(ctx, userID, job, false)
+	v, err := s.jobView(ctx, userID, job, false)
+	return v, true, err
 }
 
 func (s *TransactionService) GetImportJob(ctx context.Context, userID, jobID int64) (*ImportJobView, error) {
@@ -236,25 +239,59 @@ func (s *TransactionService) ListActiveImportJobs(ctx context.Context, userID, a
 	return out, nil
 }
 
-// BeginExtractionDispatch marks the moment before the one outbound request.
-// A crash or transport timeout after this remains "may_have_sent" and is never
-// interpreted as a free retry.
+// BeginExtractionDispatch atomically claims the one outbound send for this
+// user's processing job. Only the caller whose update changed exactly one row
+// may send; every other caller exits with no side effect. A crash or transport
+// timeout after this remains "may_have_sent" and is never interpreted as a
+// free retry.
 func (s *TransactionService) BeginExtractionDispatch(ctx context.Context, userID, jobID int64, provider string) (*model.IngestionJob, error) {
-	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	if s.jobRepo == nil {
+		return nil, ErrImportStagingUnavailable
+	}
+	ok, err := s.jobRepo.BeginDispatch(ctx, userID, jobID, provider, time.Now().UTC())
 	if err != nil {
 		return nil, err
 	}
-	if job.Status != "processing" || job.DiscardedAt != nil {
+	if !ok {
+		if _, gerr := s.jobRepo.GetForUser(ctx, userID, jobID); gerr != nil {
+			if errors.Is(gerr, repository.ErrNotFound) {
+				return nil, ErrImportJobNotFound
+			}
+			return nil, gerr
+		}
 		return nil, ErrImportJobNotPending
 	}
-	job.DispatchState = "may_have_sent"
-	if provider != "" {
-		job.Provider = &provider
+	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, ErrImportJobNotFound
 	}
-	if err := s.jobRepo.Update(ctx, job); err != nil {
-		return nil, err
+	return job, err
+}
+
+// ImportJobTarget returns the persisted configuration version and connection
+// captured when the user confirmed this extraction. ok is false when the job
+// is no longer an undispatched processing job, so the caller must not send.
+func (s *TransactionService) ImportJobTarget(ctx context.Context, userID, jobID int64) (version string, connectionID int64, ok bool, err error) {
+	if s.jobRepo == nil {
+		return "", 0, false, ErrImportStagingUnavailable
 	}
-	return job, nil
+	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return "", 0, false, ErrImportJobNotFound
+	}
+	if err != nil {
+		return "", 0, false, err
+	}
+	if job.Status != "processing" || job.DiscardedAt != nil || job.DispatchState != "not_sent" {
+		return "", 0, false, nil
+	}
+	if job.TargetConfigHash != nil {
+		version = *job.TargetConfigHash
+	}
+	if job.TargetConnection != nil {
+		connectionID = *job.TargetConnection
+	}
+	return version, connectionID, true, nil
 }
 
 // CompleteExtraction runs the already-selected extractor exactly once and

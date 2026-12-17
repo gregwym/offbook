@@ -32,6 +32,9 @@ type TransactionHandler struct {
 	registry   *ingestion.Registry
 	extractors ExtractorResolver
 	globalAI   *service.GlobalAISettingsService
+	// beforeDispatchRecheck is a test-only seam used to change configuration
+	// deterministically between local preparation and the pre-send recheck.
+	beforeDispatchRecheck func()
 }
 
 // WithGlobalAI wires the one global statement_extraction target (#960).
@@ -727,27 +730,14 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	now := time.Now()
 
 	if h.globalAI != nil {
-		settings, err := h.globalAI.Get(c.Request.Context(), userID)
-		if err != nil {
-			h.writeImportError(c, err)
-			return
-		}
-		targetEnabled := false
-		for _, uc := range settings.UseCases {
-			if uc.Key == "statement_extraction" && uc.Enabled {
-				targetEnabled = true
-				break
-			}
-		}
-		if !targetEnabled {
-			c.JSON(http.StatusConflict, gin.H{
-				"error": "statement extraction is not configured. Ask an administrator to choose a connection, model and depth in Settings.",
-				"code":  "AI_IMPORT_UNAVAILABLE",
-			})
-			return
-		}
 		submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
-		if submittedVersion == "" || submittedVersion != settings.Version {
+		resolved, snapshotVersion, rerr := h.globalAI.ResolveSnapshot(c.Request.Context(), "statement_extraction", submittedVersion)
+		if errors.Is(rerr, service.ErrAIRevisionConflict) {
+			settings, gerr := h.globalAI.Get(c.Request.Context(), userID)
+			if gerr != nil {
+				h.writeImportError(c, gerr)
+				return
+			}
 			c.JSON(http.StatusConflict, gin.H{
 				"error": "The AI settings changed before sending. Nothing was sent; review the new destination and click Send & preview again.",
 				"code":  "AI_TARGET_CHANGED",
@@ -755,13 +745,15 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 			})
 			return
 		}
-		resolved, err := h.globalAI.Resolve(c.Request.Context(), "statement_extraction")
-		if err != nil {
-			h.writeImportError(c, err)
+		if rerr != nil {
+			h.writeImportError(c, rerr)
 			return
 		}
 		if resolved == nil {
-			c.JSON(http.StatusConflict, gin.H{"error": "statement extraction is not configured", "code": "AI_IMPORT_UNAVAILABLE"})
+			c.JSON(http.StatusConflict, gin.H{
+				"error": "statement extraction is not configured. Ask an administrator to choose a connection, model and depth in Settings.",
+				"code":  "AI_IMPORT_UNAVAILABLE",
+			})
 			return
 		}
 		if resolved.Provider == "ollama" {
@@ -784,12 +776,14 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 			MIME:     mimeForUpload(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
 			Data:     data,
 		}
-		job, err := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, settings.Version, c.PostForm("allow_duplicate") == "true")
-		if err != nil {
-			h.writeImportError(c, err)
+		job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, snapshotVersion, c.PostForm("allow_duplicate") == "true")
+		if serr != nil {
+			h.writeImportError(c, serr)
 			return
 		}
-		if job.Status == "processing" {
+		// Only the request that created the job may launch execution. A
+		// resumed, duplicate or conflicting request just returns the same job.
+		if created && job.Status == "processing" {
 			go h.runStatementExtraction(resolved, userID, id, job.ID, doc)
 		}
 		c.JSON(http.StatusAccepted, gin.H{"data": job})

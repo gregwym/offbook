@@ -38,6 +38,10 @@ type IngestionJobRepository interface {
 	ListActiveByAccount(ctx context.Context, userID, accountID int64) ([]model.IngestionJob, error)
 	// MarkProcessingInterrupted fails jobs left by an unclean process exit.
 	MarkProcessingInterrupted(ctx context.Context, now time.Time) (int64, error)
+	// BeginDispatch atomically claims the one outbound send for the user's
+	// processing job. It changes at most one row and only when the job is not
+	// discarded and has never been dispatched.
+	BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error)
 }
 
 type ingestionJobRepo struct {
@@ -128,6 +132,23 @@ func (r *ingestionJobRepo) MarkProcessingInterrupted(ctx context.Context, now ti
 			"updated_at":    now,
 		})
 	return res.RowsAffected, res.Error
+}
+
+func (r *ingestionJobRepo) BeginDispatch(ctx context.Context, userID, id int64, provider string, now time.Time) (bool, error) {
+	updates := map[string]any{
+		"dispatch_state": "may_have_sent",
+		"updated_at":     now,
+	}
+	if provider != "" {
+		updates["provider"] = provider
+	}
+	res := r.db.WithContext(ctx).Model(&model.IngestionJob{}).
+		Where("id = ? AND user_id = ? AND status = ? AND discarded_at IS NULL AND dispatch_state = ?", id, userID, "processing", "not_sent").
+		Updates(updates)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected == 1, nil
 }
 
 func (r *ingestionJobRepo) FindCompletedByHash(ctx context.Context, userID, accountID int64, hash string) (*model.IngestionJob, error) {

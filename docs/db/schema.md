@@ -251,11 +251,13 @@ Schema version: `000072` (golang-migrate head)
 | `model` | `text` | NOT NULL | `''::text` |
 | `effort` | `text` | null |  |
 | `active_since` | `timestamp with time zone` | null |  |
+| `categorization_license` | `text` | NOT NULL | `'instance'::text` |
 | `revision` | `bigint` | NOT NULL | `1` |
 | `updated_at` | `timestamp with time zone` | NOT NULL | `now()` |
 
 **Constraints**
 
+- `ai_use_cases_categorization_license_check`: `CHECK ((categorization_license = ANY (ARRAY['instance'::text, 'legacy'::text])))`
 - `ai_use_cases_connection_id_fkey`: `FOREIGN KEY (connection_id) REFERENCES ai_connections(id) ON DELETE RESTRICT`
 - `ai_use_cases_effort_check`: `CHECK (((effort IS NULL) OR (effort = ANY (ARRAY['none'::text, 'low'::text, 'medium'::text, 'high'::text]))))`
 - `ai_use_cases_key_check`: `CHECK ((key = ANY (ARRAY['categorization'::text, 'statement_extraction'::text, 'personal_qa'::text, 'household_qa'::text])))`

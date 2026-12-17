@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"errors"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,19 +23,19 @@ func TestStatementConsentAndRouting(t *testing.T) {
 	now := time.Now().UTC()
 	doc := ingestion.Document{Filename: "synthetic.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic")}
 
-	if _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, nil, "cfg-v1", false); !errors.Is(err, service.ErrImportConsentMissing) {
+	if _, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, nil, "cfg-v1", false); !errors.Is(err, service.ErrImportConsentMissing) {
 		t.Fatalf("consent error = %v", err)
 	}
-	job, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v1", false)
-	if err != nil {
-		t.Fatalf("start: %v", err)
+	job, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v1", false)
+	if err != nil || !created {
+		t.Fatalf("start: created=%v err=%v", created, err)
 	}
 	if job.Status != "processing" || job.DispatchState != "not_sent" || job.Phase != "extracting" {
 		t.Fatalf("new job = %+v", job)
 	}
-	resumed, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v2", false)
-	if err != nil || resumed.ID != job.ID {
-		t.Fatalf("duplicate active request did not resume job %d: %+v, %v", job.ID, resumed, err)
+	resumed, createdAgain, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-v2", false)
+	if err != nil || createdAgain || resumed.ID != job.ID {
+		t.Fatalf("duplicate active request did not resume job %d (created=%v): %+v, %v", job.ID, createdAgain, resumed, err)
 	}
 	var count int64
 	if err := g.Model(&model.IngestionJob{}).Where("user_id = ? AND account_id = ? AND status = 'processing'", userID, accountID).Count(&count).Error; err != nil || count != 1 {
@@ -57,9 +58,9 @@ func TestStatementConsentAndRouting(t *testing.T) {
 	// A completed extraction stages its preview, can be resumed, and discard
 	// clears only that waiting content; commit refuses the discarded job.
 	doc2 := ingestion.Document{Filename: "synthetic-2.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic two")}
-	job2, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc2, &now, "cfg-v2", false)
-	if err != nil {
-		t.Fatal(err)
+	job2, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc2, &now, "cfg-v2", false)
+	if err != nil || !created {
+		t.Fatalf("start job2: created=%v err=%v", created, err)
 	}
 	ext := &ingestion.Extraction{
 		Source: "pdf",
@@ -94,9 +95,9 @@ func TestStatementConsentAndRouting(t *testing.T) {
 
 	// A blocking statement check cannot be committed as a partial preview.
 	doc3 := ingestion.Document{Filename: "synthetic-3.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic three")}
-	job3, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc3, &now, "cfg-v2", false)
-	if err != nil {
-		t.Fatal(err)
+	job3, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc3, &now, "cfg-v2", false)
+	if err != nil || !created {
+		t.Fatalf("start job3: created=%v err=%v", created, err)
 	}
 	blocked := &ingestion.Extraction{
 		Source: "pdf",
@@ -115,9 +116,9 @@ func TestStatementConsentAndRouting(t *testing.T) {
 
 	// Startup recovery marks leftovers interrupted instead of resending them.
 	doc4 := ingestion.Document{Filename: "synthetic-4.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic four")}
-	job4, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc4, &now, "cfg-v2", false)
-	if err != nil {
-		t.Fatal(err)
+	job4, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc4, &now, "cfg-v2", false)
+	if err != nil || !created {
+		t.Fatalf("start job4: created=%v err=%v", created, err)
 	}
 	if n, err := service.RecoverInterruptedImports(ctx, repository.NewIngestionJobRepository(g), time.Now().UTC()); err != nil || n < 1 {
 		t.Fatalf("recover = %d, %v", n, err)
@@ -125,5 +126,74 @@ func TestStatementConsentAndRouting(t *testing.T) {
 	recovered, err := svc.GetImportJob(ctx, userID, job4.ID)
 	if err != nil || recovered.Status != "failed" || recovered.ErrorCode != "interrupted" {
 		t.Fatalf("recovered job = %+v, %v", recovered, err)
+	}
+}
+
+// TestBeginExtractionDispatch_OnlyOneWinner races dispatch claims for one job:
+// the row update is the single authority, so only one caller can send.
+func TestBeginExtractionDispatch_OnlyOneWinner(t *testing.T) {
+	svc, userID, accountID, g := newImportSvc(t)
+	other := seedTestUser(t, g)
+	ctx := t.Context()
+	now := time.Now().UTC()
+	doc := ingestion.Document{Filename: "race.png", MIME: "image/png", Data: []byte("\x89PNG\r\n\x1a\nrace-dispatch")}
+
+	job, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc, &now, "cfg-race", false)
+	if err != nil || !created {
+		t.Fatalf("start: created=%v err=%v", created, err)
+	}
+	// A foreign user cannot claim or learn the job.
+	if _, err := svc.BeginExtractionDispatch(ctx, other, job.ID, "openai"); !errors.Is(err, service.ErrImportJobNotFound) {
+		t.Fatalf("foreign dispatch error = %v, want ErrImportJobNotFound", err)
+	}
+	const racers = 12
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	winners, refused := 0, 0
+	for range racers {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			_, derr := svc.BeginExtractionDispatch(ctx, userID, job.ID, "openai")
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case derr == nil:
+				winners++
+			case errors.Is(derr, service.ErrImportJobNotPending):
+				refused++
+			default:
+				t.Errorf("unexpected dispatch error: %v", derr)
+			}
+		}()
+	}
+	close(start)
+	wg.Wait()
+	if winners != 1 || refused != racers-1 {
+		t.Fatalf("dispatch winners=%d refused=%d, want 1/%d", winners, refused, racers-1)
+	}
+	stored, err := repository.NewIngestionJobRepository(g).GetForUser(ctx, userID, job.ID)
+	if err != nil || stored.DispatchState != "may_have_sent" {
+		t.Fatalf("stored dispatch = %+v, %v", stored, err)
+	}
+	// The same job can never be claimed a second time, even after a caller
+	// resumes or closes and reopens the modal.
+	if _, err := svc.BeginExtractionDispatch(ctx, userID, job.ID, "openai"); !errors.Is(err, service.ErrImportJobNotPending) {
+		t.Fatalf("second dispatch error = %v, want ErrImportJobNotPending", err)
+	}
+	// A discarded or non-processing job is not dispatchable either.
+	doc2 := ingestion.Document{Filename: "race2.png", MIME: "image/png", Data: []byte("\x89PNG\r\n\x1a\nrace-discard")}
+	job2, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc2, &now, "cfg-race", false)
+	if err != nil || !created {
+		t.Fatalf("start job2: created=%v err=%v", created, err)
+	}
+	discardedAt := now
+	if err := g.Model(&model.IngestionJob{}).Where("id = ?", job2.ID).Update("discarded_at", discardedAt).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.BeginExtractionDispatch(ctx, userID, job2.ID, "openai"); !errors.Is(err, service.ErrImportJobNotPending) {
+		t.Fatalf("discarded dispatch error = %v, want ErrImportJobNotPending", err)
 	}
 }

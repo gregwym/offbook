@@ -126,12 +126,13 @@ func (r *globalAISettingsRepo) SaveUseCase(ctx context.Context, cfg *model.AIUse
 	res := r.db.WithContext(ctx).Model(&model.AIUseCaseConfig{}).
 		Where("key = ? AND revision = ?", cfg.Key, expectedRevision).
 		Updates(map[string]any{
-			"connection_id": cfg.ConnectionID,
-			"model":         cfg.Model,
-			"effort":        cfg.Effort,
-			"active_since":  cfg.ActiveSince,
-			"revision":      gorm.Expr("revision + 1"),
-			"updated_at":    cfg.UpdatedAt,
+			"connection_id":          cfg.ConnectionID,
+			"model":                  cfg.Model,
+			"effort":                 cfg.Effort,
+			"active_since":           cfg.ActiveSince,
+			"categorization_license": cfg.CategorizationLicense,
+			"revision":               gorm.Expr("revision + 1"),
+			"updated_at":             cfg.UpdatedAt,
 		})
 	if res.Error != nil {
 		return nil, false, res.Error

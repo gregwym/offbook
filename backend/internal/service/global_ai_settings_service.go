@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -252,6 +253,7 @@ func versionOf(conns []model.AIConnection, uses []model.AIUseCaseConfig) string 
 		Model       string
 		Effort      *string
 		ActiveSince *time.Time
+		License     string
 		Rev         int64
 	}
 	sig := []any{}
@@ -260,7 +262,7 @@ func versionOf(conns []model.AIConnection, uses []model.AIUseCaseConfig) string 
 		sig = append(sig, connSig{c.ID, c.Name, c.Protocol, c.Endpoint, c.Revision, hex.EncodeToString(tokenHash[:])})
 	}
 	for _, u := range uses {
-		sig = append(sig, useSig{u.Key, u.ConnectionID, u.Model, u.Effort, u.ActiveSince, u.Revision})
+		sig = append(sig, useSig{u.Key, u.ConnectionID, u.Model, u.Effort, u.ActiveSince, u.CategorizationLicense, u.Revision})
 	}
 	raw, _ := json.Marshal(sig)
 	sum := sha256.Sum256(raw)
@@ -279,23 +281,66 @@ func (s *GlobalAISettingsService) version(ctx context.Context, r repository.Glob
 	return versionOf(conns, uses), nil
 }
 
+type globalAISnapshot struct {
+	conns      []model.AIConnection
+	uses       []model.AIUseCaseConfig
+	version    string
+	configured bool
+	legacy     *model.UserSettings
+}
+
+// readSnapshot reads the two global tables and their shared version from one
+// repeatable-read transaction, so a returned view or resolved provider always
+// matches the exact configuration version that was checked.
+func (s *GlobalAISettingsService) readSnapshot(ctx context.Context, userID int64, includeLegacy bool) (*globalAISnapshot, error) {
+	read := func(gr repository.GlobalAISettingsRepository, lr repository.UserSettingsRepository) (*globalAISnapshot, error) {
+		conns, err := gr.ListConnections(ctx)
+		if err != nil {
+			return nil, err
+		}
+		uses, err := gr.ListUseCases(ctx)
+		if err != nil {
+			return nil, err
+		}
+		snap := &globalAISnapshot{
+			conns: conns, uses: uses, version: versionOf(conns, uses),
+			configured: len(conns) > 0 || len(uses) > 0,
+		}
+		if includeLegacy {
+			row, err := lr.Get(ctx, userID)
+			if err == nil {
+				snap.legacy = row
+			} else if !errors.Is(err, repository.ErrNotFound) {
+				return nil, err
+			}
+		}
+		return snap, nil
+	}
+	if s.db == nil {
+		return read(s.repo, s.legacy)
+	}
+	var out *globalAISnapshot
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var err error
+		out, err = read(repository.NewGlobalAISettingsRepository(tx), repository.NewUserSettingsRepository(tx))
+		return err
+	}, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (s *GlobalAISettingsService) Get(ctx context.Context, userID int64) (*GlobalAISettingsView, error) {
 	u, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	conns, err := s.repo.ListConnections(ctx)
+	snap, err := s.readSnapshot(ctx, userID, u.IsAdmin)
 	if err != nil {
 		return nil, err
 	}
-	uses, err := s.repo.ListUseCases(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ver, err := s.version(ctx, s.repo)
-	if err != nil {
-		return nil, err
-	}
+	conns, uses := snap.conns, snap.uses
 	connByID := make(map[int64]model.AIConnection, len(conns))
 	for _, c := range conns {
 		connByID[c.ID] = c
@@ -308,7 +353,7 @@ func (s *GlobalAISettingsService) Get(ctx context.Context, userID int64) (*Globa
 			refByConn[*u.ConnectionID] = append(refByConn[*u.ConnectionID], u.Key)
 		}
 	}
-	out := &GlobalAISettingsView{CanManage: u.IsAdmin, Version: ver}
+	out := &GlobalAISettingsView{CanManage: u.IsAdmin, Version: snap.version}
 	if u.IsAdmin {
 		byID := make(map[int64]GlobalAIConnectionView, len(conns))
 		for _, c := range conns {
@@ -334,16 +379,23 @@ func (s *GlobalAISettingsService) Get(ctx context.Context, userID int64) (*Globa
 			}
 			out.UseCases = append(out.UseCases, useCaseView(key, cfg, conn))
 		}
-		configured, err := s.repo.Configured(ctx)
-		if err != nil {
-			return nil, err
-		}
-		if !configured {
-			preview, err := s.legacyAdoptionPreview(ctx, userID, ver)
-			if err != nil {
-				return nil, err
+		if !snap.configured {
+			if snap.legacy != nil {
+				p, perr := s.previewFromLegacy(snap.legacy, userID)
+				if perr != nil {
+					return nil, perr
+				}
+				if p != nil {
+					ver, verr := s.adoptionVersion(snap.version, p)
+					if verr != nil {
+						return nil, verr
+					}
+					out.Adoption = &LegacyAdoptionPreview{
+						PreviewVersion: ver, ConnectionName: p.Name, Protocol: p.Protocol, Host: p.Host,
+						Model: p.Model, UseCases: p.UseCases, BillPayer: true, AutoCategorize: p.AutoCategorize,
+					}
+				}
 			}
-			out.Adoption = preview
 		}
 		return out, nil
 	}
@@ -518,11 +570,11 @@ func (s *GlobalAISettingsService) SaveUseCase(ctx context.Context, userID int64,
 		return nil, err
 	}
 	if in.ExpectedConfigVersion != "" {
-		ver, err := s.version(ctx, s.repo)
+		snap, err := s.readSnapshot(ctx, 0, false)
 		if err != nil {
 			return nil, err
 		}
-		if ver != in.ExpectedConfigVersion {
+		if snap.version != in.ExpectedConfigVersion {
 			return nil, ErrAIRevisionConflict
 		}
 	}
@@ -534,7 +586,7 @@ func (s *GlobalAISettingsService) SaveUseCase(ctx context.Context, userID int64,
 		return nil, ErrAIRevisionConflict
 	}
 	now := s.now()
-	next := &model.AIUseCaseConfig{Key: key, UpdatedAt: now}
+	next := &model.AIUseCaseConfig{Key: key, UpdatedAt: now, CategorizationLicense: model.AICategorizationLicenseInstance}
 	if in.ConnectionID == nil || *in.ConnectionID == 0 {
 		// Explicitly off: no active binding, model or depth.
 		next.ConnectionID, next.Model, next.Effort, next.ActiveSince = nil, "", nil, nil
@@ -564,13 +616,22 @@ func (s *GlobalAISettingsService) SaveUseCase(ctx context.Context, userID int64,
 		if key == model.AIUseCaseCategorization {
 			switch {
 			case wasEnabled && sameTarget:
+				// A depth or credential change on the same target keeps the
+				// existing permission scope: an adopted legacy adoption keeps
+				// each member's own historical permission, and an explicit
+				// instance-wide enable keeps its original start.
 				next.ActiveSince = existing.ActiveSince
+				next.CategorizationLicense = existing.CategorizationLicense
+				if next.CategorizationLicense == "" {
+					next.CategorizationLicense = model.AICategorizationLicenseInstance
+				}
 			default:
 				if !in.Confirm {
 					return nil, errors.New("confirm the instance-wide categorization scope before enabling or changing its target")
 				}
 				t := now
 				next.ActiveSince = &t
+				next.CategorizationLicense = model.AICategorizationLicenseInstance
 			}
 		}
 		next.ConnectionID, next.Model, next.Effort = &conn.ID, modelID, effort
@@ -621,26 +682,40 @@ func (s *GlobalAISettingsService) Resolve(ctx context.Context, key string) (*Res
 	if !slices.Contains(model.AIUseCases, key) {
 		return nil, ErrAIUseCaseInvalid
 	}
-	cfg, err := s.repo.GetUseCase(ctx, key)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, nil
-	}
+	snap, err := s.readSnapshot(ctx, 0, false)
 	if err != nil {
 		return nil, err
 	}
-	if cfg.ConnectionID == nil {
-		return nil, nil
+	p, _, _, err := s.resolveFromSnapshot(snap, key)
+	return p, err
+}
+
+func (s *GlobalAISettingsService) resolveFromSnapshot(snap *globalAISnapshot, key string) (*ResolvedProvider, *model.AIUseCaseConfig, *model.AIConnection, error) {
+	var cfg *model.AIUseCaseConfig
+	for i := range snap.uses {
+		if snap.uses[i].Key == key {
+			copy := snap.uses[i]
+			cfg = &copy
+			break
+		}
 	}
-	conn, err := s.repo.GetConnection(ctx, *cfg.ConnectionID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, nil
+	if cfg == nil || cfg.ConnectionID == nil {
+		return nil, cfg, nil, nil
 	}
-	if err != nil {
-		return nil, err
+	var conn *model.AIConnection
+	for i := range snap.conns {
+		if snap.conns[i].ID == *cfg.ConnectionID {
+			copy := snap.conns[i]
+			conn = &copy
+			break
+		}
+	}
+	if conn == nil {
+		return nil, cfg, nil, nil
 	}
 	token, err := decryptConnectionToken(s.box, conn)
 	if err != nil {
-		return nil, errors.New("stored connection credentials could not be read")
+		return nil, cfg, conn, errors.New("stored connection credentials could not be read")
 	}
 	out := &ResolvedProvider{
 		Key: key, ConnectionID: conn.ID, Provider: conn.Protocol,
@@ -651,13 +726,97 @@ func (s *GlobalAISettingsService) Resolve(ctx context.Context, key string) (*Res
 	if cfg.Effort != nil && categorization.SupportsEffort(conn.Protocol, cfg.Model, *cfg.Effort) {
 		out.Effort = *cfg.Effort
 	}
-	return out, nil
+	return out, cfg, conn, nil
 }
 
-// ResolveCategorization is the categorizer factory's input. Its Since is the
-// global activation time for categorization.
+// ResolveSnapshot validates the configuration version the user saw and
+// resolves the concrete use case, connection and decrypted credential from the
+// same repeatable-read snapshot. A version mismatch returns ErrAIRevisionConflict
+// together with the current version.
+func (s *GlobalAISettingsService) ResolveSnapshot(ctx context.Context, key, expectedVersion string) (*ResolvedProvider, string, error) {
+	if !slices.Contains(model.AIUseCases, key) {
+		return nil, "", ErrAIUseCaseInvalid
+	}
+	snap, err := s.readSnapshot(ctx, 0, false)
+	if err != nil {
+		return nil, "", err
+	}
+	expectedVersion = strings.TrimSpace(expectedVersion)
+	if expectedVersion == "" || expectedVersion != snap.version {
+		return nil, snap.version, ErrAIRevisionConflict
+	}
+	p, _, _, err := s.resolveFromSnapshot(snap, key)
+	return p, snap.version, err
+}
+
+// ResolveCategorization is the global binding precheck. Runtime categorization
+// resolves per user through ResolveCategorizationForUser so adopted legacy
+// permissions and starts are checked for the person whose data would be sent.
 func (s *GlobalAISettingsService) ResolveCategorization(ctx context.Context) (*ResolvedProvider, error) {
 	return s.Resolve(ctx, model.AIUseCaseCategorization)
+}
+
+// ResolveCategorizationForUser returns the global model, endpoint, credential
+// and depth for uid, combined with that user's effective permission start.
+//   - instance: an administrator's explicit instance-wide enable; active_since
+//     is the boundary for everyone.
+//   - legacy: the administrator adopted their personal connection. Only a
+//     member whose own historical row opted in for the same provider, endpoint
+//     and model keeps their own effective start. Their model/key are never used.
+func (s *GlobalAISettingsService) ResolveCategorizationForUser(ctx context.Context, userID int64) (*ResolvedProvider, error) {
+	snap, err := s.readSnapshot(ctx, 0, false)
+	if err != nil {
+		return nil, err
+	}
+	p, cfg, conn, err := s.resolveFromSnapshot(snap, model.AIUseCaseCategorization)
+	if err != nil || p == nil {
+		return p, err
+	}
+	license := cfg.CategorizationLicense
+	if license == "" {
+		license = model.AICategorizationLicenseInstance
+	}
+	if p.Since == nil {
+		return nil, nil
+	}
+	if license != model.AICategorizationLicenseLegacy {
+		return p, nil
+	}
+	row, err := s.legacy.Get(ctx, userID)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	since, ok := legacyCategorizationLicense(row, conn, cfg.Model)
+	if !ok {
+		return nil, nil
+	}
+	p.Since = &since
+	p.ActiveSince = &since
+	return p, nil
+}
+
+// legacyCategorizationLicense verifies only the historical permission facts:
+// the member opted in, and their approved destination (provider, normalized
+// endpoint and model) is the same target the global row now uses. It does not
+// route, select a model or read a credential.
+func legacyCategorizationLicense(row *model.UserSettings, conn *model.AIConnection, modelID string) (time.Time, bool) {
+	if row == nil || conn == nil || !row.AutoCategorize || row.CategorizeSince == nil {
+		return time.Time{}, false
+	}
+	if row.PreferredProvider != conn.Protocol {
+		return time.Time{}, false
+	}
+	endpoint, err := normalizeEndpoint(row.PreferredProvider, value(row.APIEndpoint))
+	if err != nil || endpoint != conn.Endpoint {
+		return time.Time{}, false
+	}
+	if strings.TrimSpace(value(row.PreferredModel)) != strings.TrimSpace(modelID) {
+		return time.Time{}, false
+	}
+	return row.CategorizeSince.UTC(), true
 }
 
 // AdoptLegacy creates the single explicit transfer of the administrator's own
@@ -737,11 +896,17 @@ func (s *GlobalAISettingsService) AdoptLegacy(ctx context.Context, userID int64,
 			return err
 		}
 		for _, v := range p.UseCases {
-			cfg := model.AIUseCaseConfig{Key: v.Key, Model: v.Model, Effort: v.Effort, Revision: 1, UpdatedAt: now}
+			cfg := model.AIUseCaseConfig{Key: v.Key, Model: v.Model, Effort: v.Effort, Revision: 1, UpdatedAt: now, CategorizationLicense: model.AICategorizationLicenseInstance}
 			if v.Enabled {
 				id := conn.ID
 				cfg.ConnectionID = &id
 				cfg.ActiveSince = v.ActiveSince
+				if v.Key == model.AIUseCaseCategorization && p.AutoCategorize {
+					// Adopting the administrator's own connection does not
+					// grant a new instance-wide consent: each member's own
+					// verified legacy permission and start stay the boundary.
+					cfg.CategorizationLicense = model.AICategorizationLicenseLegacy
+				}
 			} else {
 				cfg.Model = ""
 			}

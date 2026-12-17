@@ -403,6 +403,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           return
         }
         if (next.status === 'failed') {
+          if (next.error_code === 'target_changed') void loadAISettings()
           setStartPhase('failed')
           setBusy(false)
           setError(jobFailureMessage(next))
@@ -423,7 +424,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
       live = false
       if (timer !== undefined) window.clearTimeout(timer)
     }
-  }, [pollingID])
+  }, [pollingID, loadAISettings])
 
   const resumeJob = (active: ImportJob) => {
     setError(null)
@@ -611,17 +612,22 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           {!accountID && <p className="mt-1 text-xs text-gray-500">Choose the destination account before selecting a file.</p>}
         </Field>
 
-        <Field label="File">
+        <Field
+          label="File"
+          after={
+            <p id="import-file-hint" className="mt-1 text-xs text-gray-500">
+              CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.
+            </p>
+          }
+        >
           <input
             type="file"
+            aria-describedby="import-file-hint"
             disabled={!accountID || working}
             accept=".csv,text/csv,application/pdf,image/png,image/jpeg,image/gif,image/webp"
             className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-indigo-700 hover:file:bg-indigo-100 disabled:opacity-50"
             onChange={(e) => onFileChange(e.target.files?.[0] ?? null)}
           />
-          <p className="mt-1 text-xs text-gray-500">
-            CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.
-          </p>
         </Field>
 
         {mode === 'ai' && !preview && file && !duplicateBlocked && (
@@ -1474,12 +1480,15 @@ function Pill({ children, className }: { children: ReactNode; className: string 
   return <span className={`rounded-full border px-2.5 py-0.5 font-medium ${className}`}>{children}</span>
 }
 
-function Field({ label, children }: { label: string; children: ReactNode }) {
+function Field({ label, children, after }: { label: string; children: ReactNode; after?: ReactNode }) {
   return (
-    <label className="block">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
+    <div className="block">
+      <label className="block">
+        <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
+        {children}
+      </label>
+      {after}
+    </div>
   )
 }
 
