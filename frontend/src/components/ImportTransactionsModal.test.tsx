@@ -790,7 +790,11 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     fireEvent.change(input, { target: { files: [new File(['Date,Description,Amount\n'], 'visa.csv', { type: 'text/csv' })] } })
   }
 
-  it('shows the original card credits, requires a refund category choice, and commits CSV selections separately', async () => {
+  it.each([0, 13])('keeps credits editable after %i other purchases and commits the CSV refund choice', async (extra) => {
+    const purchases = Array.from({ length: extra + 1 }, (_, i) => ({ ...coffeePurchase, line: i + 2 }))
+    const refundLine = purchases.length + 2
+    const pickerName = `Category for Shop refund (line ${refundLine})`
+    const importName = `Import ${purchases.length + 2} new`
     const seen: Seen[] = []
     server.use(
       categoriesHandler(),
@@ -801,8 +805,12 @@ describe('ImportTransactionsModal card credits (#721)', () => {
         seen.push(fields)
         const choices = JSON.parse(fields.row_categories ?? '{}') as Record<string, number>
         const selected = choices['refund-key'] === 10
-        const rows = [coffeePurchase, selected ? refundSelected : refundNeeds, paymentCredit]
-        if (fields.commit === 'true') return HttpResponse.json({ data: { ...(await previewResponse(rows).json()).data, committed: true, inserted_count: 3 } })
+        const rows = [
+          ...purchases,
+          { ...(selected ? refundSelected : refundNeeds), line: refundLine },
+          { ...paymentCredit, line: refundLine + 1 },
+        ]
+        if (fields.commit === 'true') return HttpResponse.json({ data: { ...(await previewResponse(rows).json()).data, committed: true, inserted_count: rows.length } })
         return previewResponse(rows)
       }),
     )
@@ -813,21 +821,23 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 
-    expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
+    expect(await screen.findByText(/Choose a category for the highlighted card refund/)).toBeVisible()
+    expect(screen.queryByText(/Most rows are money in/)).not.toBeInTheDocument()
+    expect(screen.getByText(/Merchant refund: choose the original spending category/)).toBeVisible()
     expect(screen.getByText('Card repayment · Transfer: not counted as income or spending.')).toBeVisible()
-    expect(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' })).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeDisabled()
-    expect(screen.getByText(/Choose a category for the highlighted card refund/)).toBeVisible()
+    expect(await screen.findByRole('button', { name: pickerName })).toBeVisible()
+    expect(screen.getByRole('button', { name: importName })).toBeDisabled()
+    expect(screen.getByRole('button', { name: /Category for Payment received/ })).toBeVisible()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 3)' }))
+    fireEvent.click(screen.getByRole('button', { name: pickerName }))
     fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
     await waitFor(() => expect(seen).toHaveLength(2))
     expect(JSON.parse(seen[1].row_categories)).toEqual({ 'refund-key': 10 })
     expect(JSON.parse(seen[1].review)).toEqual({})
     expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: importName })).toBeEnabled()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
+    fireEvent.click(screen.getByRole('button', { name: importName }))
     await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
     expect(seen).toHaveLength(3)
     expect(seen[2].commit).toBe('true')

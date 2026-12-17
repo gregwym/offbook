@@ -1143,8 +1143,11 @@ function PreviewSummary({
       r.status === 'error' ? 3 : r.needs_review ? 2 : r.status === 'new' ? 1 : 0
     return [...result.rows].sort((a, b) => rank(b) - rank(a))
   }, [result.rows])
-  const errorRows = rows.filter((r) => r.status === 'error').length
-  const sample = rows.slice(0, Math.max(12, errorRows))
+  // Keep every skipped row and every credit picker reachable, even when
+  // a required refund category falls outside the usual preview sample.
+  const sample = rows.filter((row, index) =>
+    index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit),
+  )
   const isAI = result.source === 'pdf' || result.source === 'photo'
 
   return (
@@ -1188,7 +1191,7 @@ function PreviewSummary({
               const dateCell = row.status === 'error' ? <span className="text-gray-400">line {row.line}</span> : <DateDisplay value={row.date} />
               return (
                 <tr
-                  key={row.line}
+                  key={row.card_credit?.row_key ?? row.line}
                   className={
                     row.status === 'error'
                       ? 'bg-red-50/40'
@@ -1258,7 +1261,7 @@ function PreviewSummary({
         </table>
       </div>
       {rows.length > sample.length && (
-        <p className="text-xs text-gray-500">Showing first {sample.length} of {rows.length} rows.</p>
+        <p className="text-xs text-gray-500">Showing {sample.length} of {rows.length} rows.</p>
       )}
     </div>
   )
