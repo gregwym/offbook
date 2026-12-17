@@ -57,7 +57,7 @@ type ImportRowResult struct {
 	Confidence    float64   `json:"confidence"`
 	NeedsReview   bool      `json:"needs_review"`
 	Page          int       `json:"page,omitempty"`
-	PostedDate    time.Time `json:"posted_date,omitempty"`
+	PostedDate    time.Time `json:"posted_date,omitzero"`
 	SourceText    string    `json:"source_text,omitempty"`
 	SourceLocator string    `json:"source_locator,omitempty"`
 	MemoLines     []string  `json:"memo_lines,omitempty"`

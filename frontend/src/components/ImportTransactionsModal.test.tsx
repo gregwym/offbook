@@ -411,6 +411,42 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
   })
 
+  it('omits a missing posting date and keeps real posting and transaction dates (#968)', async () => {
+    const preview = {
+      committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
+      total_rows: 2, new_count: 2, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
+      rows: [
+        { line: 1, date: '2026-05-15T00:00:00Z', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.99, needs_review: false },
+        { line: 2, date: '2026-05-14T00:00:00Z', posted_date: '2026-05-18T00:00:00Z', amount: '-12.00', description: 'Lunch', status: 'new', confidence: 0.99, needs_review: false },
+      ],
+    }
+    server.use(
+      http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 51) })),
+    )
+    const { container } = renderModal()
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
+    expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
+    expect(await screen.findByRole('button', { name: 'Import 2 new' })).toBeEnabled()
+
+    const coffeeRow = screen.getByText('Coffee').closest('tr')!
+    expect(coffeeRow).not.toBeNull()
+    expect(coffeeRow).not.toHaveTextContent(/Posted|1901|1900/)
+    const coffeeTimes = Array.from(coffeeRow.querySelectorAll('time')).map((el) => el.getAttribute('datetime'))
+    expect(coffeeTimes.length).toBeGreaterThan(0)
+    expect(coffeeTimes.every((date) => date === '2026-05-15')).toBe(true)
+
+    const lunchRow = screen.getByText('Lunch').closest('tr')!
+    expect(lunchRow).not.toBeNull()
+    expect(lunchRow).not.toHaveTextContent(/1901|1900/)
+    expect(lunchRow).toHaveTextContent('Posted')
+    const lunchTimes = Array.from(lunchRow.querySelectorAll('time')).map((el) => el.getAttribute('datetime'))
+    expect(lunchTimes.filter((date) => date === '2026-05-14').length).toBeGreaterThan(0)
+    expect(lunchTimes.filter((date) => date === '2026-05-18')).toHaveLength(1)
+    expect(document.body).not.toHaveTextContent('1901')
+  })
+
   it('requires one acknowledgement for unverified warnings and sends it with the preview version', async () => {
     const bodies: Array<Record<string, unknown>> = []
     const preview = {
