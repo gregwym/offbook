@@ -449,6 +449,107 @@ func TestOrganizeMerchantPurposeBoundaries(t *testing.T) {
 		}
 	})
 
+	t.Run("later history does not prove an earlier target", func(t *testing.T) {
+		f := newMPFixture(t)
+		// A different-purpose manual choice from April, the May 2 target, and
+		// the only matching manual child recorded after it on May 3.
+		f.manual(t, "Tessera Market", "2026-04-02", f.groceries, mpDepartmentBank)
+		target := f.target(t, "Tessera Market", 2, -17, mpOnlineBank, withPlaidDefaultCategory(f.shopping))
+		later := f.manual(t, "Tessera Market", "2026-05-03", f.child, mpOnlineBank)
+		before := repeatReload(t, f.db, f.uid, target.ID)
+		laterBefore := repeatReload(t, f.db, f.uid, later.ID)
+		cacheBefore := repeatCacheRows(t, f.db, f.uid)
+		p, err := f.svc.Preview(ctx, f.uid, "organize")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := mpGroup(t, p, "Tessera Market")
+		if !g.Review || g.FromID != f.shopping || !strings.Contains(strings.ToLower(g.Reason), "mixed uses") {
+			t.Fatalf("only a later manual choice must not preselect the target: %+v", g)
+		}
+		if mpNeedsTick(p.Groups) != 1 {
+			t.Fatalf("later history should leave one manual tick: %+v", p.Groups)
+		}
+		if res, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{}); err != nil || res.Updated != 0 || res.RunID != nil {
+			t.Fatalf("default apply used a later manual choice: %+v %v", res, err)
+		}
+		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, target.ID), before, "later history target")
+		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, later.ID), laterBefore, "later history row")
+		mpCheckCache(t, f, cacheBefore, "later history")
+	})
+
+	t.Run("same day history uses id order", func(t *testing.T) {
+		t.Run("earlier id proves", func(t *testing.T) {
+			f := newMPFixture(t)
+			f.manual(t, "Same Day Market", "2026-04-02", f.groceries, mpDepartmentBank)
+			f.manual(t, "Same Day Market", "2026-05-02", f.child, mpOnlineBank)
+			f.target(t, "Same Day Market", 2, -17, mpOnlineBank, withPlaidDefaultCategory(f.shopping))
+			p, err := f.svc.Preview(ctx, f.uid, "organize")
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := mpGroup(t, p, "Same Day Market")
+			if g.Review || g.NoSuggestion || !g.ChangesCategory || g.FromID != f.shopping || g.To != "Marketplace Finds" ||
+				g.Reason != "Rules and previous choices" {
+				t.Fatalf("earlier same-day manual choice should preselect: %+v", g)
+			}
+			if mpNeedsTick(p.Groups) != 0 {
+				t.Fatalf("earlier same-day history needs a tick: %+v", p.Groups)
+			}
+		})
+
+		t.Run("later id does not prove", func(t *testing.T) {
+			f := newMPFixture(t)
+			f.manual(t, "Same Day Later Market", "2026-04-02", f.groceries, mpDepartmentBank)
+			target := f.target(t, "Same Day Later Market", 2, -17, mpOnlineBank, withPlaidDefaultCategory(f.shopping))
+			f.manual(t, "Same Day Later Market", "2026-05-02", f.child, mpOnlineBank)
+			before := repeatReload(t, f.db, f.uid, target.ID)
+			cacheBefore := repeatCacheRows(t, f.db, f.uid)
+			p, err := f.svc.Preview(ctx, f.uid, "organize")
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := mpGroup(t, p, "Same Day Later Market")
+			if !g.Review || g.FromID != f.shopping || !strings.Contains(strings.ToLower(g.Reason), "mixed uses") {
+				t.Fatalf("later same-day manual choice must not preselect: %+v", g)
+			}
+			if mpNeedsTick(p.Groups) != 1 {
+				t.Fatalf("later same-day history should leave one manual tick: %+v", p.Groups)
+			}
+			if res, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{}); err != nil || res.Updated != 0 || res.RunID != nil {
+				t.Fatalf("default apply used later same-day history: %+v %v", res, err)
+			}
+			mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, target.ID), before, "later same-day target")
+			mpCheckCache(t, f, cacheBefore, "later same-day history")
+		})
+	})
+
+	t.Run("both missing purpose with mixed merchant stays explicit", func(t *testing.T) {
+		f := newMPFixture(t)
+		f.manual(t, "No Detail Market", "2026-04-01", f.child, mpOnlineBank)
+		f.manual(t, "No Detail Market", "2026-04-02", f.groceries, mpDepartmentBank)
+		f.manual(t, "No Detail Market", "2026-04-03", f.child, "{}")
+		target := f.target(t, "No Detail Market", 2, -17, "{}", withPlaidDefaultCategory(f.shopping))
+		before := repeatReload(t, f.db, f.uid, target.ID)
+		cacheBefore := repeatCacheRows(t, f.db, f.uid)
+		p, err := f.svc.Preview(ctx, f.uid, "organize")
+		if err != nil {
+			t.Fatal(err)
+		}
+		g := mpGroup(t, p, "No Detail Market")
+		if !g.Review || g.FromID != f.shopping || !strings.Contains(strings.ToLower(g.Reason), "mixed uses") {
+			t.Fatalf("missing purpose on both sides must stay a manual organizer choice: %+v", g)
+		}
+		if mpNeedsTick(p.Groups) != 1 {
+			t.Fatalf("missing-purpose mixed target should need one manual tick: %+v", p.Groups)
+		}
+		if res, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{}); err != nil || res.Updated != 0 || res.RunID != nil {
+			t.Fatalf("default apply wrote missing-purpose mixed target: %+v %v", res, err)
+		}
+		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, target.ID), before, "missing-purpose mixed target")
+		mpCheckCache(t, f, cacheBefore, "missing-purpose mixed target")
+	})
+
 	t.Run("only AI history stays an unchecked suggestion", func(t *testing.T) {
 		f := newMPFixture(t)
 		f.ai(t, "Reviewed Only Market", "2026-04-01", f.child, mpOnlineBank)

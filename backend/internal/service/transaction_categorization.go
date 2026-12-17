@@ -490,7 +490,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		// Another purpose does not make an owner's unambiguous choice for this
 		// exact purpose ambiguous. Only ordinary posted unreviewed expenses in
 		// the explicit organizer let that exact history set the mixed flag aside.
-		if !daily && g.exactHistory && b.ordinaryPostedExpense(g) {
+		if !daily && g.exactHistory && b.ordinaryPostedExpense(g) && o.exactChoiceBefore(g) {
 			g.mixed = false
 		}
 		if b.config != nil {
@@ -926,6 +926,43 @@ func (b *patternBook) supports(g *pattern, from int64, threshold float64) bool {
 
 func (b *patternBook) transfer(id int64) bool {
 	return id != 0 && (b.cats[id].Slug == "transfer" || b.cats[value(b.cats[id].ParentID)].Slug == "transfer")
+}
+
+// exactChoiceBefore requires valid manual evidence for the same key strictly
+// earlier than the group's earliest target, using transaction date and then
+// id within the same day. Neither a target row nor later records prove history.
+func (o Organizer) exactChoiceBefore(g *pattern) bool {
+	if len(g.rows) == 0 {
+		return false
+	}
+	entries := o.manualEvidence[choiceKey(&g.rows[0].before, g.bank.Detailed)]
+	if len(entries) == 0 {
+		return false
+	}
+	earliest := &g.rows[0].before
+	for i := range g.rows[1:] {
+		t := &g.rows[i].before
+		day, min := t.TransactionDate.Format("2006-01-02"), earliest.TransactionDate.Format("2006-01-02")
+		if day < min || day == min && t.ID < earliest.ID {
+			earliest = t
+		}
+	}
+	for _, h := range entries {
+		if !repeatHistoryBefore(h, earliest) {
+			continue
+		}
+		own := false
+		for i := range g.rows {
+			if g.rows[i].before.ID == h.id {
+				own = true
+				break
+			}
+		}
+		if !own {
+			return true
+		}
+	}
+	return false
 }
 
 // ordinaryPostedExpense limits exact manual history precedence over the
