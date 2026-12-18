@@ -19,6 +19,10 @@ type ScopeState = {
   syncActive: (scope: Scope) => void
 }
 
+// Shared in-flight GET /me/scope so overlapping hydrate() calls (for example
+// a double click on Retry) reuse one request instead of stacking reads.
+let hydrateRequest: Promise<void> | null = null
+
 // scopeStore is the canonical client-side reflection of /me/scope. The
 // AppShell route gate decides the mounted book from the URL plus `available`
 // and `householdId`; mutations go through PATCH /me/scope only on an explicit
@@ -32,23 +36,28 @@ export const useScopeStore = create<ScopeState>((set) => ({
   loading: false,
   error: null,
 
-  hydrate: async () => {
+  hydrate: () => {
+    if (hydrateRequest) return hydrateRequest
     set({ loading: true, error: null })
-    try {
-      const view = await getScope()
-      set({
-        preferred: view.active,
-        available: view.available,
-        householdId: view.household_id ?? null,
-        hydrated: true,
-        loading: false,
-      })
-    } catch (err) {
-      set({
-        error: err instanceof Error ? err.message : 'failed to load scope',
-        loading: false,
-      })
-    }
+    hydrateRequest = (async () => {
+      try {
+        const view = await getScope()
+        set({
+          preferred: view.active,
+          available: view.available,
+          householdId: view.household_id ?? null,
+          hydrated: true,
+        })
+      } catch (err) {
+        set({
+          error: err instanceof Error ? err.message : 'failed to load scope',
+        })
+      } finally {
+        set({ loading: false })
+        hydrateRequest = null
+      }
+    })()
+    return hydrateRequest
   },
 
   setScope: async (scope) => {
