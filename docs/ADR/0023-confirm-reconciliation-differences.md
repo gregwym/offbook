@@ -65,3 +65,11 @@ No schema change, new institution request, assistant write permission or cleanup
 [ADR-0030](0030-card-openings.md) replaces only the fixed opening and implicit zero rules for the first combined Plaid card import.
 
 [ADR 0032](0032-activity-evidence.md) supersedes this decision for the correction of a confirmed opening and its proven adjustments.
+
+## Investment holdings late history (#901)
+
+An automatic investment opening created from a holdings report without its own booked activity may absorb later-booked activity that the original report already included. This exception requires the same owner, account and asset, the automatic opening linked to that asset's first Plaid report with no competing reconciling entry, and a valid new source. A trade must arrive with both fresh reciprocal legs, and the opening, booked activity and original report quantity must reconcile for every leg. Only the signed net of eligible fresh rows is subtracted from the opening once, and its date moves to the earliest eligible activity; replay creates nothing new and does not deduct again.
+
+Activity dated before the report's local calendar day may be absorbed; activity on the same local day, and activity on the report's UTC day, needs explicit coverage evidence from a booked ingestion record tied to the opening. Without that evidence same-day activity remains a difference. Openings with original activity keep the existing evidence rule. Partial or conflicting reports, acknowledged or confirmed openings, correction receipts, import-protected openings, withdrawals, adjustments and other protected entries keep their original differences. Existing rows are not batch-rewritten; replay, upgrade or a timezone change alone leaves their dates unchanged, while genuinely new eligible history follows the same evidence rule. See `TestPortfolioOpeningLateActivity`.
+
+An absorbed investment row is linked to its opening's report. If the provider later cancels the row, its signed amount is added back to that opening once and the opening date returns to the earliest remaining absorbed activity or the report's local day. Protected or confirmed openings, and openings with other reconciling entries, are not changed. See `TestPortfolioOpeningLateActivity`.

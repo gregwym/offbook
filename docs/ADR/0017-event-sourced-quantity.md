@@ -89,3 +89,9 @@ The engine above (observations → fold-vs-reported → `opening_balance`/`adjus
 [ADR-0025, correcting an existing bank opening](0025-unified-mcp.md#correcting-an-existing-bank-opening) changes the amount or date of an existing bank opening, or removes it for confirmed zero. The ledger fold and flow exclusions still apply.
 
 [ADR 0032](0032-activity-evidence.md) supersedes this decision for the treatment of imported snapshots.
+
+## Investment opening dates (#901)
+
+Each Plaid investment holding still establishes its opening independently per account and asset. The report timestamp and the UTC fold cutoff do not change: an observation keeps its original instant. When the asset has its own booked Plaid activity, the opening keeps the existing earliest-activity date. Only a holdings report with no own activity uses the report instant's local calendar day (`time.Local`, stored as a DATE) as its fallback opening date, so an evening link in Los Angeles does not date the opening on the next UTC day.
+
+The first exact match still creates no opening, and a missing cash holding still supplies no amount. Manual accounts, bank accounts and credit cards keep their existing opening dates. Existing openings are not rewritten just because of a replay, upgrade or timezone change. See `TestPortfolioOpeningLocalDay`.

@@ -127,7 +127,8 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 		t.Errorf("opening date %s should not move the balance observation at %s", opening.TransactionDate, obs[0].AsOf)
 	}
 	// Simulate an opening written by the old sync code at observation time.
-	if err := g.Model(&opening).Update("transaction_date", obs[0].AsOf).Error; err != nil {
+	oldDay := obs[0].AsOf.UTC()
+	if err := g.Model(&opening).Update("transaction_date", time.Date(oldDay.Year(), oldDay.Month(), oldDay.Day(), 0, 0, 0, 0, time.UTC)).Error; err != nil {
 		t.Fatal(err)
 	}
 

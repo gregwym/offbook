@@ -11,9 +11,18 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
+// ReportKindHolding marks a Plaid investment holdings observation whose
+// opening used the report's local calendar day because there was no own
+// activity to date it.
+const ReportKindHolding = "holding"
+
 // ReconcilePosition records a report in the caller's transaction. Only the
 // first observation can establish an opening, even when it matched exactly.
 // All subsequent differences are read from the ledger (ADR-0023).
+//
+// An optional fallback date (DATE semantics, UTC midnight) is used only for a
+// Plaid report without its own booked activity. It never moves the observation
+// timestamp or the UTC fold cutoff.
 func ReconcilePosition(
 	ctx context.Context,
 	txRepo repository.TransactionRepository,
@@ -22,6 +31,7 @@ func ReconcilePosition(
 	reported decimal.Decimal,
 	asOf time.Time,
 	source string,
+	fallbackDate ...time.Time,
 ) (*model.Transaction, error) {
 	fold, err := txRepo.FoldQuantityThrough(ctx, userID, accountID, assetID, asOf)
 	if err != nil {
@@ -31,6 +41,29 @@ func ReconcilePosition(
 	if err != nil {
 		return nil, err
 	}
+	delta := reported.Sub(fold)
+	date := asOf
+	usedActivity := false
+	var fallback time.Time
+	if len(fallbackDate) != 0 {
+		fallback = fallbackDate[0]
+	}
+	if source == "plaid" && !anchored && !delta.IsZero() {
+		rows, err := txRepo.ListByAccountAndAsset(ctx, userID, accountID, assetID)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if !row.Pending && row.Source == "plaid" && row.PlaidTransactionID != nil && row.TransactionDate.Before(date) {
+				date = row.TransactionDate
+				usedActivity = true
+				break
+			}
+		}
+		if !usedActivity && !fallback.IsZero() {
+			date = fallback
+		}
+	}
 	obs := &model.AccountBalanceObservation{
 		UserID:           userID,
 		AccountID:        accountID,
@@ -39,26 +72,15 @@ func ReconcilePosition(
 		AsOf:             asOf,
 		Source:           source,
 	}
+	if !fallback.IsZero() && source == "plaid" && !anchored && !delta.IsZero() && !usedActivity {
+		obs.ReportKind = ReportKindHolding
+	}
 	if err := obsRepo.Insert(ctx, obs); err != nil {
 		return nil, fmt.Errorf("reconcile: record observation: %w", err)
 	}
 
-	delta := reported.Sub(fold)
 	if anchored || delta.IsZero() {
 		return nil, nil
-	}
-	date := asOf
-	if source == "plaid" {
-		rows, err := txRepo.ListByAccountAndAsset(ctx, userID, accountID, assetID)
-		if err != nil {
-			return nil, err
-		}
-		for _, row := range rows {
-			if !row.Pending && row.Source == "plaid" && row.PlaidTransactionID != nil && row.TransactionDate.Before(date) {
-				date = row.TransactionDate
-				break
-			}
-		}
 	}
 	desc := "Opening balance"
 	recTx := &model.Transaction{

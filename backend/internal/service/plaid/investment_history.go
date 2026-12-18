@@ -66,7 +66,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	defer zeroBytes(token)
 
 	start := investmentHistoryStart(item.CreatedAt)
-	end := time.Now().UTC()
+	end := s.nowUTC()
 	ids := slices.Clone(discovery.investmentAccountIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -270,13 +270,13 @@ func applyInvestmentHistory(
 		}
 	}
 
-	fresh := map[observedPositionKey][]string{}
+	fresh := map[observedPositionKey][]model.Transaction{}
 	changes := make(map[observedPositionKey]bool)
 	recordChange := func(row model.Transaction) {
 		key := observedPositionKey{row.AccountID, row.AssetID}
 		changes[key] = true
 		if row.PlaidTransactionID != nil && !row.DeletedAt.Valid {
-			fresh[key] = append(fresh[key], *row.PlaidTransactionID)
+			fresh[key] = append(fresh[key], row)
 		}
 	}
 	quotes := make(map[int64]int64, len(accounts))
@@ -316,8 +316,11 @@ func applyInvestmentHistory(
 			if row.ID == 0 || row.DeletedAt.Valid {
 				continue
 			}
+			if err := reverseInvestmentOpeningAbsorption(ctx, tx, userID, row); err != nil {
+				return result, err
+			}
 			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND id = ?", userID, key.accountID, row.ID).
-				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync}).Error; err != nil {
+				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync, "caused_by_observation_id": nil}).Error; err != nil {
 				return result, err
 			}
 			changes[observedPositionKey{row.AccountID, row.AssetID}] = true
@@ -469,10 +472,8 @@ func applyInvestmentHistory(
 			row.source.outcome("skipped", "no_ledger_effect")
 		}
 	}
-	for key, ids := range fresh {
-		if err := extendAutomaticOpening(ctx, tx, userID, key.accountID, key.assetID, ids, false); err != nil {
-			return result, err
-		}
+	if err := extendInvestmentOpenings(ctx, tx, userID, accounts, holdings, fresh); err != nil {
+		return result, err
 	}
 	if err := holdings.recordReports(ctx, tx, userID); err != nil {
 		return result, err

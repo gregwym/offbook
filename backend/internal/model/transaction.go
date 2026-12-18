@@ -91,8 +91,10 @@ type Transaction struct {
 	Notes                *string         `json:"notes,omitempty"`
 	// CausedByObservationID links an opening_balance/adjustment row to the
 	// account_balance_observations row that caused it (ADR-0017 §
-	// reconciliation; #370). Audit linkage only — nil on ordinary flow rows
-	// and on legacy reconciling rows written before this column existed.
+	// reconciliation; #370). It also marks investment activity absorbed into
+	// the automatic opening tied to that observation (#901). Audit linkage
+	// only — nil on ordinary flow rows and on legacy reconciling rows written
+	// before this column existed.
 	CausedByObservationID *int64 `json:"caused_by_observation_id,omitempty"`
 	// AcknowledgedAt/AcknowledgedNote let a user mark an adjustment reviewed
 	// (#370) without altering ledger fields. Only meaningful on kind=adjustment
