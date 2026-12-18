@@ -12,12 +12,13 @@ import {
   X,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
-import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
+import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { HouseholdJoinModal } from './HouseholdJoinModal'
 import { OffbookMark } from './OffbookMark'
 import { ReconnectBanner } from './ReconnectBanner'
 import { useAuthStore } from '../store/authStore'
 import { useScopeStore } from '../store/scopeStore'
+import { bookForPath, pathForBookSwitch, personalPathForHouseholdPath } from '../lib/bookRoutes'
 import { SCOPE_HOUSEHOLD, SCOPE_PERSONAL, type Scope } from '../types/scope'
 
 type NavItem = { to: string; label: string; icon: typeof LayoutDashboard }
@@ -52,10 +53,18 @@ const HOUSEHOLD_NAV: NavItem[] = [
 ]
 
 export function AppShell() {
-  const { active, available, hydrated, hydrate, setScope } = useScopeStore()
+  const { active, available, householdId, hydrated, hydrate, setScope, syncActive } = useScopeStore()
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
   const { pathname } = useLocation()
+
+  // The URL names the book this page belongs to. A household URL is usable
+  // only when /me/scope lists the household book AND gives its id; everyone
+  // else lands on the personal safe entry without mounting the household page.
+  const routeScope = bookForPath(pathname)
+  const householdAllowed = available.includes(SCOPE_HOUSEHOLD) && householdId != null
+  const householdUnavailable = routeScope === SCOPE_HOUSEHOLD && !householdAllowed
+  const effective: Scope = householdUnavailable ? SCOPE_PERSONAL : routeScope
 
   useLayoutEffect(() => {
     if (!window.location.hash) window.scrollTo(0, 0)
@@ -67,15 +76,14 @@ export function AppShell() {
     }
   }, [hydrated, hydrate])
 
-  const items = active === SCOPE_HOUSEHOLD ? HOUSEHOLD_NAV : PERSONAL_NAV
-  const canSwitch = available.includes(SCOPE_HOUSEHOLD)
-  const [joinOpen, setJoinOpen] = useState(false)
+  // Page hooks read scopeStore.active. Flip it only after the availability
+  // check above, before mounting the page, and never write /me/scope here.
+  useLayoutEffect(() => {
+    if (!hydrated || householdUnavailable) return
+    if (active !== effective) syncActive(effective)
+  }, [hydrated, householdUnavailable, active, effective, syncActive])
 
-  // Mobile drawer: below md (768px) the sidebar lives behind a hamburger
-  // toggle. md+ ignores this entirely — the sidebar stays in the static
-  // layout. The drawer closes itself when the user taps a nav link (each
-  // NavLink calls closeDrawer onClick) so we don't need a route-change
-  // effect — those are flagged by react-hooks/set-state-in-effect anyway.
+  const [joinOpen, setJoinOpen] = useState(false)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const closeDrawer = () => setDrawerOpen(false)
 
@@ -83,6 +91,31 @@ export function AppShell() {
     await signout()
     navigate('/signin', { replace: true })
   }
+
+  const handleSwitch = async (next: Scope) => {
+    if (next === effective) return
+    const view = await setScope(next)
+    if (!view || view.active === effective) return
+    navigate(pathForBookSwitch(view.active, pathname))
+  }
+
+  // Wait for /me/scope before committing to a book or rendering any page so
+  // a delayed scope response cannot flash or query the wrong book.
+  if (!hydrated) {
+    return (
+      <div className="flex h-screen w-screen items-center justify-center bg-gray-50 text-sm text-gray-400">
+        Loading…
+      </div>
+    )
+  }
+
+  if (householdUnavailable) {
+    return <Navigate to={personalPathForHouseholdPath(pathname)} replace />
+  }
+
+  const pageReady = active === effective
+  const items = effective === SCOPE_HOUSEHOLD ? HOUSEHOLD_NAV : PERSONAL_NAV
+  const canSwitch = available.includes(SCOPE_HOUSEHOLD)
 
   const sidebar = (
     <>
@@ -102,7 +135,7 @@ export function AppShell() {
         </button>
       </div>
       {canSwitch ? (
-        <ScopePicker active={active} onChange={setScope} />
+        <ScopePicker active={effective} onChange={(next) => void handleSwitch(next)} />
       ) : (
         hydrated && <JoinCTA onClick={() => setJoinOpen(true)} />
       )}
@@ -191,10 +224,20 @@ export function AppShell() {
         {/* Tighter horizontal padding on mobile so narrow viewports actually
             get usable width. The mx-auto + max-w-6xl still caps wide layouts. */}
         <div className="mx-auto max-w-6xl px-4 py-4 md:px-8 md:py-8">
-          {/* Plaid surfaces are personal-scope only (AGENTS.md), so the
-              reconnect prompt is too (#641). */}
-          {hydrated && active === SCOPE_PERSONAL && <ReconnectBanner />}
-          <Outlet />
+          {pageReady ? (
+            <>
+              {/* Plaid surfaces are personal-scope only (AGENTS.md), so the
+                  reconnect prompt is too (#641). */}
+              {effective === SCOPE_PERSONAL && <ReconnectBanner />}
+              {/* Keying by book remounts the page on a switch so an open
+                  form or late response from the previous book is dropped. */}
+              <Outlet key={effective} />
+            </>
+          ) : (
+            <div className="flex h-full min-h-[60vh] items-center justify-center text-sm text-gray-400">
+              Loading…
+            </div>
+          )}
         </div>
       </main>
       {joinOpen && <HouseholdJoinModal onClose={() => setJoinOpen(false)} />}
