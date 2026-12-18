@@ -44,6 +44,7 @@ export async function applyRules(scope?: ApplyScope, dryRun?: boolean, patterns?
   selected?: string[]
   choices?: Record<string, number>
   creates?: Record<string, PatternCategory>
+  classification_prompt?: string
   reanalyze?: boolean
   since?: string
 }): Promise<ApplyResult> {

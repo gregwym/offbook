@@ -80,7 +80,7 @@ function errorMessage(err: unknown): string {
 function consentCopy(key: AIUseCaseKey, target: string): string {
   switch (key) {
     case 'categorization':
-      return `When automatic categorization is on, merchant names, direction, counts and categories from authorized ledgers are sent to ${target}.`
+      return `When automatic categorization is on, daily processing sends merchant names, direction, counts and categories from authorized ledgers to ${target}. Explicit Organize analysis may also send sanitized transaction names, representative descriptions, bank category details, currency or asset hints, relevant prior choices and prior proposal summaries; identifiers, contacts, credentials, raw payloads and other users' data are never sent.`
     case 'statement_extraction':
       return `Only after you click Send & preview, the statement scope shown in the import dialog is sent to ${target}.`
     case 'personal_qa':
@@ -661,7 +661,7 @@ export function GlobalAISettingsSection() {
                     <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3">
                       <p className="text-xs text-gray-600">
                         {key === 'categorization'
-                          ? 'One categorization choice is shared by Organize, daily automatic categorization and re-analysis. Commerce data sent: merchant names, direction, counts and categories. Enabling or changing the target starts a fresh authorization for new transactions only; past transactions are never rescanned automatically.'
+                          ? 'One categorization choice is shared by Organize, daily automatic categorization and re-analysis. Daily sends merchant names, direction, counts and categories; explicit Organize analysis may also send sanitized transaction names, representative descriptions, bank category details, currency or asset hints, relevant prior choices and previous proposal summaries, never identifiers, contacts, credentials, raw payloads or other users’ data. Enabling or changing the target starts a fresh authorization for new transactions only; past transactions are never rescanned automatically.'
                           : key === 'statement_extraction'
                             ? 'Used by all statement import entry points after the user sees and explicitly confirms the destination and document scope.'
                             : key === 'personal_qa'

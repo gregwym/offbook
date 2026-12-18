@@ -55,7 +55,7 @@ var reasoningAllowance = map[string]int{
 
 // EstimatedPromptTokens covers the fixed instructions sent with every
 // categorization call.
-const EstimatedPromptTokens = 200
+const EstimatedPromptTokens = (len(DefaultSystemPrompt) + 3) / 4
 
 // EstimatedOutputPerPattern is the visible JSON per verdict.
 const EstimatedOutputPerPattern = 45

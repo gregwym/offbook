@@ -397,7 +397,7 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 				}
 				return coverageWant{
 					initialReview: []string{"OLD SKIP"},
-					reviewOnly:    []coverageReviewOnly{{merchant: "PENDING ROW", status: "Pending"}, {merchant: "SPLIT ROW", status: "Split"}},
+					reviewOnly:    []coverageReviewOnly{{merchant: "SPLIT ROW", status: "Split"}},
 					noSuggestion:  []string{"BROKEN AI"},
 				}
 			},

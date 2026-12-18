@@ -63,16 +63,18 @@ const (
 var activeAnalyses sync.Map
 
 type PatternCategory struct {
-	Name     string `json:"name"`
-	ParentID *int64 `json:"parent_id,omitempty"`
+	Name       string `json:"name"`
+	ParentID   *int64 `json:"parent_id,omitempty"`
+	ParentName string `json:"parent_name,omitempty"`
 }
 
 type PatternRequest struct {
-	Creates     map[string]PatternCategory `json:"creates"`
-	AnalysisKey string                     `json:"analysis_key"`
-	Analyze     bool                       `json:"analyze"`
-	Choices     map[string]int64           `json:"choices"`
-	Selected    []string                   `json:"selected"`
+	ClassificationPrompt string                     `json:"classification_prompt,omitempty"`
+	Creates              map[string]PatternCategory `json:"creates"`
+	AnalysisKey          string                     `json:"analysis_key"`
+	Analyze              bool                       `json:"analyze"`
+	Choices              map[string]int64           `json:"choices"`
+	Selected             []string                   `json:"selected"`
 	// Reanalyze asks the model again about every analyzable merchant,
 	// including categories the owner set (#954). Since is the start of that
 	// pass: verdicts saved before it are stale. The server sets it on the
@@ -96,6 +98,7 @@ type PatternGroup struct {
 	From            string          `json:"from"`
 	To              string          `json:"to"`
 	Parent          string          `json:"parent,omitempty"`
+	ParentNew       bool            `json:"parent_new,omitempty"`
 	Create          bool            `json:"create,omitempty"`
 	Reason          string          `json:"reason"`
 	Evidence        string          `json:"evidence,omitempty"`
@@ -104,6 +107,8 @@ type PatternGroup struct {
 	ReviewOnly      bool            `json:"review_only,omitempty"`
 	Status          string          `json:"status,omitempty"`
 	NoSuggestion    bool            `json:"no_suggestion,omitempty"`
+	Pending         bool            `json:"pending,omitempty"`
+	Limitation      string          `json:"limitation,omitempty"`
 	FromID          int64           `json:"from_id"`
 	ChangesCategory bool            `json:"changes_category"`
 	ChangesTags     bool            `json:"changes_tags"`
@@ -116,6 +121,7 @@ type PatternGroup struct {
 type patternRow struct {
 	before, after model.Transaction
 	changedRule   bool
+	src           repository.BankCategory
 }
 type pattern struct {
 	evidenceOnly bool
@@ -147,6 +153,12 @@ type pattern struct {
 	// review happened before its first linked posting while exact same-purpose
 	// manual history predates it. Explicit organizer decisions still win.
 	reviewedWhilePending bool
+	// Investment activity uses BankCategories Kind/Subtype evidence; paired
+	// trade legs are one proposal and can carry a report limitation.
+	isInvestment, investmentPair bool
+	investmentPairKey            string
+	newParent                    string
+	proposalConflict             bool
 }
 type repeatHistoryEntry struct {
 	id       int64
@@ -165,11 +177,12 @@ type analysisTask struct {
 }
 
 type patternBook struct {
-	groups  []*pattern
-	pending []*analysisTask
-	cats    map[int64]model.Category
-	slugs   map[string]int64
-	options []categorization.CategoryOption
+	prompt, namespace string
+	groups            []*pattern
+	pending           []*analysisTask
+	cats              map[int64]model.Category
+	slugs             map[string]int64
+	options           []categorization.CategoryOption
 	// The owner can also choose Transfer. The model cannot.
 	picks   []categorization.CategoryOption
 	cache   map[string]model.AICategorizationVerdict
@@ -185,6 +198,8 @@ type patternBook struct {
 	// repeatHistory holds reviewed ordinary expenses from the same scan,
 	// keyed like owner choices. Explicit organizer previews only.
 	repeatHistory map[merchantKey][]repeatHistoryEntry
+	// history is a small, deduplicated summary of prior manual choices.
+	history map[string]map[string]int
 }
 
 func digest(fields ...any) string {
@@ -208,7 +223,7 @@ func (b *patternBook) budget(id int64) string {
 }
 
 func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, since *time.Time, res *ApplyResult) (*patternBook, error) {
-	b := &patternBook{cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
+	b := &patternBook{prompt: res.ClassificationPrompt, cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
 	var settings *model.UserSettings
 	var err error
 	if s.globalSettings != nil {
@@ -263,6 +278,15 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	b.cache, err = repository.PatternVerdicts(ctx, s.db, uid)
 	if err != nil {
 		return nil, err
+	}
+	if b.prompt != "" {
+		b.namespace = "draft:" + digest(b.prompt)[:24] + ":"
+	}
+	for k := range b.cache {
+		key := strings.TrimPrefix(k, "skip:")
+		if (b.namespace != "" && !strings.HasPrefix(key, b.namespace)) || (b.namespace == "" && strings.HasPrefix(key, "draft:")) {
+			delete(b.cache, k)
+		}
 	}
 	if since != nil {
 		for k, v := range b.cache {
@@ -374,13 +398,17 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				}
 			}
 		}
+		pairRoots := pairRootsForRows(rows)
 		for i := range rows {
 			t := &rows[i]
 			if daily && (t.CreatedAt.Before(*settings.CategorizeSince) || t.TransactionDate.Format("2006-01-02") < settings.CategorizeSince.UTC().Format("2006-01-02")) {
 				continue
 			}
-			res.Scanned++
 			src := bank[t.ID]
+			if t.Kind == model.KindTradeLeg && (src.Product != "investment" || src.Kind == "" && src.Subtype == "" && src.Primary == "" && src.Detailed == "") {
+				continue
+			}
+			res.Scanned++
 			cat := value(t.CategoryID)
 			// The scope returns Transfer rows only while unreviewed. Their
 			// category already keeps them out of reports, so reviewing them
@@ -394,6 +422,15 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				m = b.slugs[investmentCategory(src.Subtype, t.Amount.IsNegative())]
 			}
 			transfer := filed || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
+			isInv := !daily && src.Product == "investment"
+			isInvTrade := isInv && t.Kind == model.KindTradeLeg
+			if since != nil && isInv && t.Kind == model.KindFlow && !filed && !t.IsTransfer && t.TransferPairID == nil && strings.EqualFold(src.Kind, "transfer") && strings.EqualFold(src.Subtype, "transfer") {
+				transfer = false
+			}
+			pendingName := strings.TrimSpace(value(t.MerchantName)) != "" || transactionClassificationName(t) != ""
+			if t.Pending && !daily && (b.config == nil || t.Kind != model.KindFlow || cat != 0 || value(t.CategorizationMethod) != "" || !pendingName) {
+				continue
+			}
 			if filed {
 				m = cat
 			} else if transfer {
@@ -406,6 +443,18 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				b.recordRepeatHistory(t, src, cat, transfer)
 			}
 			key := choiceKey(t, "")
+			txName := transactionClassificationName(t)
+			if key.name == "" && !daily && txName != "" {
+				key.name = strings.ToUpper(txName)
+			}
+			if !daily && t.ReviewedAt != nil && cat != 0 && b.cats[cat].ID != 0 &&
+				(manualCategory(t) || value(t.CategorizationMethod) == "history" || value(t.CategorizationMethod) == "manual") {
+				hk := categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean)
+				if hk == "" {
+					hk = strings.ToUpper(txName)
+				}
+				b.recordHistory(hk, b.cats[cat].Name)
+			}
 			manual := manualCategory(t)
 			if manual {
 				res.SkippedManual++
@@ -477,19 +526,30 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			// Reuse its pre-review verdict, but keep it out of any new request.
 			// A re-analysis reopens settled decisions as suggestions.
 			evidenceOnly := since == nil && settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
-			purpose := digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
-				value(t.CategorizationMethod), value(next.CategoryID), value(next.CategorizationRuleID),
-				t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
-			// A posting can reopen only its own review. Keep the provider
-			// cache keyed by purpose, but separate different review histories.
 			reopen := !daily && reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src)
-			groupKey := purpose
-			if reopen {
-				groupKey = "posted:" + purpose
-			} else if evidenceOnly {
-				groupKey = "settled:" + purpose
-			} else if reviewedWhilePending {
-				groupKey = "reviewed:" + purpose
+			var purpose, groupKey string
+			if isInvTrade {
+				pairKey := investmentPairKey(t, pairRoots)
+				invName := txName
+				if invName == "" {
+					invName = name
+				}
+				purpose = digest("investment", pairKey, t.AccountID, t.Source, src.Product, src.Kind, src.Subtype, src.Primary, src.Detailed,
+					invName, cat, value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID), fixed)
+				groupKey = "investment:" + pairKey
+				reopen, evidenceOnly, reviewedWhilePending = false, false, false
+			} else {
+				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
+					value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID),
+					t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
+				groupKey = purpose
+				if reopen {
+					groupKey = "posted:" + purpose
+				} else if evidenceOnly {
+					groupKey = "settled:" + purpose
+				} else if reviewedWhilePending {
+					groupKey = "reviewed:" + purpose
+				}
 			}
 			g := byKey[groupKey]
 			if g == nil {
@@ -510,23 +570,38 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 					exactHistory:         choice.count > 0 && choice.category != 0 && strings.TrimSpace(src.Detailed) != "",
 					reopenUncategorized:  reopen,
 					reviewedWhilePending: reviewedWhilePending,
+					isInvestment:         isInv,
+					investmentPair:       isInvTrade,
+					investmentPairKey:    groupKey,
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {
 					g.candidate.Bank = src.Detailed
 				}
-				// Never use the local description fallback on the wire. Unlinked
-				// Plaid rows lack the original evidence needed to exclude transfers.
+				// Unlinked Plaid bank rows lack original evidence needed to exclude
+				// transfers. Active organizer analysis may also use a sanitized
+				// transaction name and investment Kind/Subtype evidence.
 				knownBank := t.Source == "plaid" && src.Product == "bank" && src.Primary != "" && src.Primary != "LOAN_PAYMENTS"
+				knownInvestment := isInv && t.Source == "plaid" && (strings.TrimSpace(src.Kind) != "" || strings.TrimSpace(src.Subtype) != "" || strings.TrimSpace(src.Primary) != "")
 				owned := manual || ruled || choice.count > 0 || value(t.CategorizationMethod) == "history"
 				if !daily && knownBank && !owned && !transfer && (cat == 0 || cat == m) && details[m] > 1 && b.canParent(m) {
 					g.bankDetail = bankPurpose(src)
 				}
-				analyzable := strings.TrimSpace(value(t.MerchantName)) != "" && (t.Source == "manual" || knownBank)
-				g.eligible = !fixed && analyzable
+				hasName := strings.TrimSpace(value(t.MerchantName)) != "" || !daily && txName != ""
+				analyzable := hasName && (t.Source == "manual" || knownBank || knownInvestment)
+				g.eligible = !fixed && analyzable && (!isInv || !src.SecurityMovement || isInvTrade)
+				// A reviewed row that never received a category only belongs to
+				// active analysis when Organize itself acknowledged it earlier.
+				if t.ReviewedAt != nil && cat == 0 && value(t.CategorizationMethod) == "" && !reopen {
+					g.eligible = false
+				}
 				if since != nil {
-					// Transfers and security movements are never categorized.
-					g.eligible = analyzable && !transfer && !src.SecurityMovement
+					// Real transfers stay untouched. Investment activities stay
+					// proposals, including security movements with a report limit.
+					g.eligible = analyzable && !transfer
+					if !isInv {
+						g.eligible = g.eligible && !src.SecurityMovement
+					}
 				}
 				g.bankOnly = bankOnly && analyzable
 				g.cacheKey = purpose
@@ -534,9 +609,12 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				byKey[groupKey] = g
 				b.groups = append(b.groups, g)
 			}
-			g.rows = append(g.rows, patternRow{*t, next, changedRule})
+			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src})
 			g.Count++
 		}
+	}
+	for _, g := range b.groups {
+		b.populateCandidate(g)
 	}
 	for _, c := range cats {
 		if c.IsReconciliationCategory() {
@@ -586,9 +664,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		var state []any
 		for i := range g.rows {
 			r := &g.rows[i]
-			state = append(state, r.before.ID, r.before.UpdatedAt, r.after.Tags, value(r.after.CategorizationRuleID))
+			state = append(state, r.before.ID, r.before.UpdatedAt, r.before.Pending, r.after.Tags, value(r.after.CategorizationRuleID))
 		}
-		g.skipKey = "skip:" + digest(g.cacheKey, state)
+		g.cacheKey = b.namespace + g.cacheKey
+		g.skipKey = "skip:" + b.namespace + digest(g.cacheKey, state)
 		_, g.skipped = b.cache[g.skipKey]
 		// The owner dismissed this bank mapping before. In the organizer it
 		// becomes an open question again, so Analyze can weigh in.
@@ -600,11 +679,12 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				r.after.CategorizationRuleID, r.after.ReviewedAt = r.before.CategorizationRuleID, r.before.ReviewedAt
 			}
 		}
-		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !g.reopenUncategorized && !hit && (!daily || !g.skipped) {
+		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && (!daily || !g.skipped) {
 			pending = append(pending, g)
 		}
 	}
 	b.pending = buildAnalysisTasks(pending)
+	b.refreshPriorProposals()
 	res.PendingPatterns = len(b.pending)
 	if b.config != nil && !daily {
 		res.AnalysisKey = b.analysisKey()
@@ -617,6 +697,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 func analysisInputKey(c categorization.Candidate) string {
 	c.Ref = 0
 	c.Count = 0
+	c.PriorProposals = nil
 	return digest(c)
 }
 
@@ -628,12 +709,12 @@ func buildAnalysisTasks(groups []*pattern) []*analysisTask {
 	for _, g := range groups {
 		key := digest(g.cacheKey, analysisInputKey(g.candidate))
 		if task := byKey[key]; task != nil {
-			task.candidate.Count += g.Count
+			task.candidate.Count += g.analysisCount()
 			continue
 		}
 		c := g.candidate
 		c.Ref = 0
-		c.Count = g.Count
+		c.Count = g.analysisCount()
 		task := &analysisTask{cacheKey: g.cacheKey, candidate: c}
 		byKey[key] = task
 		tasks = append(tasks, task)
@@ -654,7 +735,7 @@ func (b *patternBook) analysisKey() string {
 		fields = append(fields, b.targetConnection, b.targetRevision)
 	}
 	if b.since != nil {
-		fields = append(fields, "reanalyze", b.since.UTC())
+		fields = append(fields, "reanalyze", b.since.UTC(), b.prompt)
 	}
 	return digest(fields...)
 }
@@ -691,7 +772,9 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		if s.globalSettings != nil && (p.ConnectionID != b.targetConnection || p.Revision != b.targetRevision) {
 			return ErrCategorizationSettings
 		}
-		cat, err := s.factory(p)
+		runtime := *p
+		runtime.ClassificationPrompt = b.prompt
+		cat, err := s.factory(&runtime)
 		if err != nil {
 			return err
 		}
@@ -726,7 +809,9 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			if partial && !ok {
 				continue
 			}
-			data, err := json.Marshal(v)
+			savedVerdict := v
+			savedVerdict.AnalyzedCount = task.candidate.Count
+			data, err := json.Marshal(savedVerdict)
 			if err != nil {
 				return err
 			}
@@ -739,11 +824,15 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			res.SavedPatterns++
 		}
 		// A saved verdict settles every pending task that shares its
-		// conclusion, wherever it sits in the remaining work set.
+		// conclusion, wherever it sits in the remaining work set. Refresh the
+		// cross-batch proposal summary before recomputing the next key so the
+		// server and the client agree on the exact remaining work.
+		b.refreshPriorProposals()
 		b.pending = slices.DeleteFunc(b.pending, func(task *analysisTask) bool {
 			_, saved := b.cache[task.cacheKey]
 			return saved
 		})
+		b.refreshPriorProposals()
 		if partial {
 			return AnalysisInvalid
 		}
@@ -798,7 +887,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		if g.mixed {
 			g.Reason = "Mixed uses · " + g.Reason
 		}
-	} else if b.since != nil && g.fixed && g.verdict != nil && from != 0 && id == from && !g.bank.SecurityMovement && !b.transfer(from) {
+	} else if b.since != nil && g.fixed && g.verdict != nil && from != 0 && id == from && (!g.bank.SecurityMovement || g.isInvestment) && !b.transfer(from) {
 		// Re-analysis: a settled category only gets a suggestion, which the
 		// owner has to pick (#954).
 		if ai := b.cache[g.cacheKey].CategoryID; b.cats[ai].ID != 0 && ai != from && !b.transfer(ai) && threshold > 0 && g.verdict.Confidence >= threshold {
@@ -905,6 +994,36 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.To = b.cats[id].Name
 		g.BudgetTo = b.budget(id)
 	}
+	if limit := b.investmentLimit(g, id, g.Create); limit != "" {
+		g.Limitation = limit
+		g.Review = true
+		g.Reliable = false
+		g.NoSuggestion = false
+		if !strings.Contains(g.Reason, limit) {
+			if g.Reason != "" {
+				g.Reason += " · "
+			}
+			g.Reason += limit
+		}
+	} else {
+		g.Limitation = ""
+	}
+	if g.proposalConflict {
+		g.Create = false
+		g.Review = true
+		g.Reliable = false
+		g.NoSuggestion = true
+		g.ChangesCategory = false
+		g.ChangesTags = false
+		g.To = g.From
+		g.BudgetTo = g.BudgetFrom
+		g.Reason = "Conflicting category proposals across groups · choose a category"
+		for i := range g.rows {
+			r := &g.rows[i]
+			r.after = r.before
+			r.changedRule = false
+		}
+	}
 	g.Count, g.Unreviewed = 0, 0
 	g.Amount = decimal.Zero
 	included := g.rows[:0]
@@ -924,7 +1043,16 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		}
 	}
 	g.rows = included
-	fields := []any{g.skipKey, id, g.To, g.Parent, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo}
+	if g.investmentPair && len(g.rows) > 0 {
+		g.Count = 1
+		for i := range g.rows {
+			if g.rows[i].src.Product == "investment" && !g.rows[i].src.SecurityMovement {
+				g.Amount = g.rows[i].before.Amount
+				break
+			}
+		}
+	}
+	fields := []any{g.skipKey, id, g.To, g.Parent, g.ParentNew, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo, g.Limitation}
 	if g.historySig != "" {
 		fields = append(fields, g.historySig)
 	}
@@ -1217,6 +1345,15 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		req.Since = nil
 	}
 	res := ApplyResult{DryRun: preview, ReanalyzeSince: req.Since}
+	if draft := strings.TrimSpace(req.ClassificationPrompt); draft != "" && draft != categorization.DefaultGuidance {
+		if req.Since == nil || daily || !req.Reanalyze || len(draft) > 8192 {
+			return res, ErrPatternChanged
+		}
+		res.ClassificationPrompt = draft
+	}
+	if req.Since != nil && preview {
+		res.DefaultPrompt = categorization.DefaultGuidance
+	}
 	b, err := s.patterns(ctx, uid, daily, req.Since, &res)
 	if err != nil || daily && b.config == nil {
 		return res, err
@@ -1272,9 +1409,20 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	if !daily {
 		b.discoverCategories(s.verdictThreshold)
 	}
+	// Capture the verdict for every participating row before the UI coalesces
+	// similar decisions and hides rows that need no change.
+	var evaluated map[int64]ScanRow
+	if preview && req.Since != nil && res.PendingPatterns == 0 && err == nil {
+		evaluated = b.evaluatedRows()
+	}
 	b.decisions(s.verdictThreshold, daily)
 	if !daily {
 		if err := s.addReviewOnlyGroups(ctx, uid, b); err != nil {
+			return res, err
+		}
+	}
+	if evaluated != nil {
+		if err := s.finishScan(ctx, uid, b, evaluated, &res); err != nil {
 			return res, err
 		}
 	}
@@ -1314,12 +1462,40 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					r.after.UpdatedAt = now
 				}
 			} else if draft, ok := req.Creates[g.Key]; ok {
-				if !g.Review || id != 0 || draft.ParentID != nil && !b.canParent(*draft.ParentID) {
+				name := strings.Join(strings.Fields(draft.Name), " ")
+				if !g.Review || id != 0 || name == "" || len([]rune(name)) > MaxCategoryName {
+					return res, ErrPatternChanged
+				}
+				if draft.ParentID != nil && draft.ParentName != "" {
 					return res, ErrPatternChanged
 				}
 				g.Create = true
-				g.To = strings.Join(strings.Fields(draft.Name), " ")
+				g.To = name
 				g.parentID = draft.ParentID
+				g.newParent = ""
+				g.ParentNew = false
+				if parentName := strings.Join(strings.Fields(draft.ParentName), " "); parentName != "" {
+					if len([]rune(parentName)) > MaxCategoryName || strings.EqualFold(parentName, name) {
+						return res, ErrPatternChanged
+					}
+					if pid, ok := b.findCategoryByName(parentName); ok {
+						if !b.canParent(pid) {
+							return res, ErrPatternChanged
+						}
+						g.parentID = &pid
+						g.Parent = b.cats[pid].Name
+					} else {
+						g.newParent = parentName
+						g.ParentNew = true
+						g.Parent = parentName
+					}
+				}
+				if g.parentID != nil && !b.canParent(*g.parentID) {
+					return res, ErrPatternChanged
+				}
+				if limit := b.investmentLimit(g, 0, true); limit != "" {
+					return res, ErrPatternChanged
+				}
 			} else if id != 0 {
 				if !g.Review || !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
 					return res, ErrPatternChanged
@@ -1338,6 +1514,14 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 						setCategory(&g.rows[i].after, id, "manual")
 					}
 				}
+			}
+			if !g.ReviewOnly && g.Review && !g.Create && id != 0 {
+				if limit := b.investmentLimit(g, id, false); limit != "" {
+					return res, ErrPatternChanged
+				}
+			}
+			if !g.ReviewOnly && g.Create && b.investmentLimit(g, 0, true) != "" {
+				return res, ErrPatternChanged
 			}
 			if !g.ReviewOnly && g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
 				return res, ErrPatternChanged
@@ -1369,13 +1553,34 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		var changes []model.RuleApplyChange
 		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
 		created := map[string]int64{}
+		createdRoots := map[string]int64{}
+		catSvc := NewCategoryService(repository.NewCategoryRepository(tx))
 		for _, g := range apply {
 			var id int64
 			if g.Create {
-				key := digest(strings.ToLower(g.To), g.parentID)
+				parentID := g.parentID
+				if g.newParent != "" {
+					rootKey := strings.ToLower(strings.Join(strings.Fields(g.newParent), " "))
+					rootID := createdRoots[rootKey]
+					if rootID == 0 {
+						c, err := catSvc.Create(ctx, uid, CreateCategoryInput{Name: g.newParent})
+						if err != nil {
+							return err
+						}
+						rootID = c.ID
+						createdRoots[rootKey] = rootID
+						run.CreatedCategories = append(run.CreatedCategories, rootID)
+					}
+					parentID = &rootID
+				}
+				parentKey := int64(0)
+				if parentID != nil {
+					parentKey = *parentID
+				}
+				key := digest(strings.ToLower(g.To), parentKey)
 				id = created[key]
 				if id == 0 {
-					c, err := NewCategoryService(repository.NewCategoryRepository(tx)).Create(ctx, uid, CreateCategoryInput{Name: g.To, ParentID: g.parentID})
+					c, err := catSvc.Create(ctx, uid, CreateCategoryInput{Name: g.To, ParentID: parentID})
 					if err != nil {
 						return err
 					}

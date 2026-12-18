@@ -14,8 +14,21 @@ type CategoryOption struct {
 	Count  int    `json:"count,omitempty"`
 }
 
-// Candidate is the wire projection of a group (ADR 0035). MerchantName
-// must come from the merchant field, never from the description.
+type ChoiceHistory struct {
+	Category string `json:"category"`
+	Count    int    `json:"count,omitempty"`
+}
+
+type ProposalSummary struct {
+	Category string `json:"category,omitempty"`
+	Name     string `json:"name,omitempty"`
+	Parent   string `json:"parent,omitempty"`
+	Count    int    `json:"count,omitempty"`
+}
+
+// Candidate is the wire projection of a group (ADR 0035). Optional fields
+// carry useful classification context; zero values stay off the wire so old
+// callers and saved snippets keep their exact shape.
 type Candidate struct {
 	// Ref is an opaque per-call index the categorizer must echo back in
 	// Verdict.Ref so the caller can rejoin verdicts to rows. It carries no
@@ -27,6 +40,19 @@ type Candidate struct {
 	Bank         string  `json:"bank,omitempty"`
 	// AmountSign is "debit" (money out) or "credit" (money in).
 	AmountSign string `json:"direction"`
+	// Optional classification context (issue #977). Never include local IDs,
+	// full source payloads, contact details or another user's data.
+	TransactionName string            `json:"transaction_name,omitempty"`
+	Descriptions    []string          `json:"descriptions,omitempty"`
+	BankPrimary     string            `json:"bank_primary,omitempty"`
+	BankKind        string            `json:"bank_kind,omitempty"`
+	BankSubtype     string            `json:"bank_subtype,omitempty"`
+	BankConfidence  string            `json:"bank_confidence,omitempty"`
+	Amounts         []string          `json:"amounts,omitempty"`
+	Currency        string            `json:"currency,omitempty"`
+	Asset           string            `json:"asset,omitempty"`
+	History         []ChoiceHistory   `json:"history,omitempty"`
+	PriorProposals  []ProposalSummary `json:"prior_proposals,omitempty"`
 }
 
 const (
@@ -43,6 +69,9 @@ type Verdict struct {
 	NewName      string  `json:"new_name,omitempty"`
 	Parent       string  `json:"parent,omitempty"`
 	Reason       string  `json:"reason,omitempty"`
+	// AnalyzedCount lets a later batch summarize earlier suggestions without
+	// storing a second copy of the ledger. Optional for old cached rows.
+	AnalyzedCount int `json:"analyzed_count,omitempty"`
 }
 
 // Categorizer is the AI transaction-categorization capability (ADR-0022),

@@ -63,7 +63,7 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
   clear_amount_max?: boolean
 }
 
-export type PatternCategory = { name: string, parent_id?: number }
+export type PatternCategory = { name: string, parent_id?: number, parent_name?: string }
 export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean, parent_id?: number }
 export type PatternGroup = {
   can_keep?: boolean
@@ -82,6 +82,7 @@ export type PatternGroup = {
   create?: boolean
   reliable?: boolean
   parent?: string
+  parent_new?: boolean
   reason: string
   evidence?: string
   review: boolean
@@ -89,6 +90,8 @@ export type PatternGroup = {
   review_only?: boolean
   status?: string
   no_suggestion?: boolean
+  pending?: boolean
+  limitation?: string
   from_id: number
   changes_category: boolean
   changes_tags: boolean
@@ -125,6 +128,18 @@ export type ApplyResult = {
   // nothing changed.
   run_id?: number
   // Start of a re-analysis (#954). Send it back with every later call.
+  scan_rows?: {
+    transaction_id: number
+    pair_id?: number
+    status: string
+    current?: string
+    proposed?: string
+    reason?: string
+    model?: string
+    model_reason?: string
+  }[]
+  default_prompt?: string
+  classification_prompt?: string
   reanalyze_since?: string
   estimate?: AnalysisEstimate
 }

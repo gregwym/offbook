@@ -23,10 +23,16 @@ func ordinaryFlows(q *gorm.DB) *gorm.DB {
 	return flows(q).Where("NOT txn_in_transfer_category(transactions.category_id)")
 }
 
-// The organizer also reviews unreviewed Transfer rows (#939). It keeps their
-// category, so the daily pass and learned choices still leave them out.
+// The organizer also covers pending purchases and paired investment legs for
+// explicit analysis (#977), plus unreviewed Transfer rows (#939). Daily,
+// imports and learned choices keep using ordinaryFlows, so none of these rows
+// leak into automatic processing.
 func organizableFlows(q *gorm.DB) *gorm.DB {
-	return flows(q).Where("(NOT txn_in_transfer_category(transactions.category_id) OR transactions.reviewed_at IS NULL)")
+	return q.Where("transactions.kind IN ? AND transactions.restored_after_user_delete_at IS NULL", []string{model.KindFlow, model.KindTradeLeg}).
+		Where("NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id)").
+		Where("transactions.hidden_at IS NULL").
+		Where("(transactions.pending = FALSE OR (transactions.kind = ? AND transactions.category_id IS NULL AND transactions.categorization_method IS NULL))", model.KindFlow).
+		Where("(NOT txn_in_transfer_category(transactions.category_id) OR transactions.reviewed_at IS NULL)")
 }
 
 func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transaction, error) {
@@ -43,7 +49,7 @@ func ManualChoices(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transac
 // explicit review wins even when it lands while a batch is running.
 func SaveOrganization(ctx context.Context, db *gorm.DB, t *model.Transaction, priorReview *time.Time) (bool, error) {
 	result := organizableFlows(db.WithContext(ctx).Model(t)).
-		Where("user_id=? AND updated_at=? AND reviewed_at IS NOT DISTINCT FROM ?", t.UserID, t.UpdatedAt, priorReview).
+		Where("user_id=? AND updated_at=? AND reviewed_at IS NOT DISTINCT FROM ? AND transactions.pending = ?", t.UserID, t.UpdatedAt, priorReview, t.Pending).
 		Select("category_id", "categorization_method", "categorization_rule_id", "tags", "auto_tags", "reviewed_at", "updated_at").
 		Updates(t)
 	return result.RowsAffected == 1, result.Error
@@ -56,7 +62,7 @@ func ReviewRows(ctx context.Context, db *gorm.DB, uid int64) ([]model.Transactio
 	var rows []model.Transaction
 	repo := transactionRepo{db: db}
 	err := repo.filtered(ctx, uid, TransactionFilter{Reviewed: new(false)}).
-		Select("id,user_id,account_id,asset_id,category_id,kind,amount,description_clean,merchant_name,transaction_date,source,categorization_method,categorization_rule_id,is_transfer,transfer_pair_id,reviewed_at,hidden_at,pending,tags,auto_tags,restored_after_user_delete_at,created_at,updated_at").
+		Select("id,user_id,account_id,asset_id,category_id,kind,amount,description,description_clean,merchant_name,transaction_date,source,categorization_method,categorization_rule_id,is_transfer,transfer_pair_id,reviewed_at,hidden_at,pending,tags,auto_tags,restored_after_user_delete_at,created_at,updated_at").
 		Order("id ASC").Find(&rows).Error
 	return rows, err
 }

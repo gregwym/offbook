@@ -244,11 +244,12 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 // "claude" — keeps the local single-tenant deploy working without anyone
 // visiting Settings.
 type ResolvedProvider struct {
-	Since    *time.Time
-	Provider string // "claude" | "ollama" | "openai"
-	Model    string // "" → provider default
-	Endpoint string // "" → provider default
-	Token    string // "" → env fallback (claude) or omitted bearer (openai)
+	ClassificationPrompt string `json:"-"` // per-request only
+	Since                *time.Time
+	Provider             string // "claude" | "ollama" | "openai"
+	Model                string // "" → provider default
+	Endpoint             string // "" → provider default
+	Token                string // "" → env fallback (claude) or omitted bearer (openai)
 	// Effort is the thinking depth to send, or "" when the model is not
 	// known to accept one (#954).
 	Effort string
