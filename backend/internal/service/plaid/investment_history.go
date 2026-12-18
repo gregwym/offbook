@@ -316,8 +316,11 @@ func applyInvestmentHistory(
 			if row.ID == 0 || row.DeletedAt.Valid {
 				continue
 			}
+			if err := reverseInvestmentOpeningAbsorption(ctx, tx, userID, row); err != nil {
+				return result, err
+			}
 			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND id = ?", userID, key.accountID, row.ID).
-				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync}).Error; err != nil {
+				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync, "caused_by_observation_id": nil}).Error; err != nil {
 				return result, err
 			}
 			changes[observedPositionKey{row.AccountID, row.AssetID}] = true

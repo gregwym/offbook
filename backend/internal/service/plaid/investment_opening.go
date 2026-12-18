@@ -184,8 +184,110 @@ func extendInvestmentOpenings(
 		if result.RowsAffected != 1 {
 			return errors.New("plaid: investment opening changed during sync")
 		}
+		ids := make([]int64, 0, len(eligible))
+		for _, row := range eligible {
+			ids = append(ids, row.ID)
+		}
+		if err := tx.WithContext(ctx).Model(&model.Transaction{}).
+			Where("user_id = ? AND account_id = ? AND asset_id = ? AND id IN ? AND deleted_at IS NULL AND caused_by_observation_id IS NULL",
+				userID, key.accountID, key.assetID, ids).
+			Update("caused_by_observation_id", state.report.ID).Error; err != nil {
+			return err
+		}
 	}
 	return nil
+}
+
+// reverseInvestmentOpeningAbsorption restores the portion of an automatic
+// opening that came from a transaction being withdrawn. The observation link
+// on an absorbed row records which opening contains it, so cancelling a trade
+// leg adds its signed amount back exactly once.
+func reverseInvestmentOpeningAbsorption(ctx context.Context, tx *gorm.DB, userID int64, row model.Transaction) error {
+	if row.ID == 0 || row.UserID != userID || row.DeletedAt.Valid || row.Source != "plaid" ||
+		row.CausedByObservationID == nil ||
+		(row.Kind != model.KindTradeLeg && row.Kind != model.KindFlow) {
+		return nil
+	}
+	reportID := *row.CausedByObservationID
+	var report model.AccountBalanceObservation
+	if err := tx.WithContext(ctx).
+		Where("id = ? AND user_id = ? AND account_id = ? AND asset_id = ? AND source = 'plaid'",
+			reportID, userID, row.AccountID, row.AssetID).
+		Take(&report).Error; errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	if report.ImportJobID != nil {
+		return nil
+	}
+	var entries []model.Transaction
+	if err := tx.Unscoped().
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ?", userID, row.AccountID, row.AssetID,
+			[]string{model.KindOpeningBalance, model.KindAdjustment}).
+		Order("id ASC").Find(&entries).Error; err != nil {
+		return err
+	}
+	if len(entries) != 1 || entries[0].Kind != model.KindOpeningBalance {
+		return nil
+	}
+	opening := entries[0]
+	if opening.Source != "system" || opening.ImportJobID != nil || opening.DeletedAt.Valid ||
+		opening.AcknowledgedAt != nil || opening.CausedByObservationID == nil ||
+		*opening.CausedByObservationID != report.ID {
+		return nil
+	}
+	if protected, err := investmentOpeningProtected(ctx, tx, userID, row.AccountID, opening.ID); err != nil || protected {
+		return err
+	}
+	var remaining []time.Time
+	if err := tx.WithContext(ctx).Model(&model.Transaction{}).
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND id <> ? AND deleted_at IS NULL AND caused_by_observation_id = ? AND kind IN ?",
+			userID, row.AccountID, row.AssetID, row.ID, report.ID,
+			[]string{model.KindTradeLeg, model.KindFlow}).
+		Order("transaction_date ASC").
+		Pluck("transaction_date", &remaining).Error; err != nil {
+		return err
+	}
+	date := reportLocalDay(report.AsOf)
+	for _, day := range remaining {
+		if day.Before(date) {
+			date = day
+		}
+	}
+	result := tx.WithContext(ctx).Model(&model.Transaction{}).
+		Where("id = ? AND user_id = ? AND account_id = ? AND asset_id = ? AND kind = ? AND source = 'system' AND deleted_at IS NULL AND acknowledged_at IS NULL",
+			opening.ID, userID, row.AccountID, row.AssetID, model.KindOpeningBalance).
+		Updates(map[string]any{
+			"amount":           gorm.Expr("amount + ?", row.Amount),
+			"transaction_date": date.UTC().Format(time.DateOnly),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != 1 {
+		return errors.New("plaid: investment opening changed during sync")
+	}
+	return nil
+}
+
+func investmentOpeningProtected(ctx context.Context, tx *gorm.DB, userID, accountID, openingID int64) (bool, error) {
+	var protected bool
+	if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
+		SELECT 1 FROM correction_receipts r
+		WHERE r.user_id = ? AND r.changes @> jsonb_build_array(
+			jsonb_build_object('action', 'opening', 'transaction_id', ?::bigint)))`,
+		userID, openingID).Scan(&protected).Error; err != nil || protected {
+		return protected, err
+	}
+	if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
+		SELECT 1 FROM ingestion_jobs j, jsonb_array_elements(coalesce(j.reconciliation->'changes', '[]'::jsonb)) AS change
+		WHERE j.user_id = ? AND j.account_id = ? AND j.undone_at IS NULL
+		  AND change->>'proof' IS NOT NULL AND change->>'id' = ?)`,
+		userID, accountID, fmt.Sprint(openingID)).Scan(&protected).Error; err != nil || protected {
+		return protected, err
+	}
+	return protected, nil
 }
 
 func loadInvestmentOpeningState(
@@ -221,22 +323,8 @@ func loadInvestmentOpeningState(
 		*opening.CausedByObservationID != report.ID {
 		return nil, nil
 	}
-	var protected bool
-	if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
-		SELECT 1 FROM correction_receipts r
-		WHERE r.user_id = ? AND r.changes @> jsonb_build_array(
-			jsonb_build_object('action', 'opening', 'transaction_id', ?::bigint)))`,
-		userID, opening.ID).Scan(&protected).Error; err != nil {
-		return nil, err
-	}
-	if protected {
-		return nil, nil
-	}
-	if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
-		SELECT 1 FROM ingestion_jobs j, jsonb_array_elements(coalesce(j.reconciliation->'changes', '[]'::jsonb)) AS change
-		WHERE j.user_id = ? AND j.account_id = ? AND j.undone_at IS NULL
-		  AND change->>'proof' IS NOT NULL AND change->>'id' = ?)`,
-		userID, accountID, fmt.Sprint(opening.ID)).Scan(&protected).Error; err != nil {
+	protected, err := investmentOpeningProtected(ctx, tx, userID, accountID, opening.ID)
+	if err != nil {
 		return nil, err
 	}
 	if protected {

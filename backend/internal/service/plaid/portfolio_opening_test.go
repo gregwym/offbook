@@ -542,6 +542,64 @@ func runPortfolioOpeningLateActivityCases(t *testing.T) {
 		}
 	})
 
+	t.Run("cancelled absorbed trade restores report positions and valuation", func(t *testing.T) {
+		now := time.Date(2026, 12, 14, 4, 0, 0, 0, time.UTC)
+		l := build(t, now, "2026-12-13", 100)
+		buyRow := buy(l, "2026-12-01", 2, 20)
+		l.f.setTransactions(buyRow)
+		if err := l.f.sync(now); err != nil {
+			t.Fatal(err)
+		}
+		assertExtended(t, l, "8", "120", "2026-12-01")
+
+		cancel := map[string]any{
+			"investment_transaction_id": l.f.prefix + "-cancel-late-buy",
+			"account_id":                l.f.accountID,
+			"security_id":               l.stockID,
+			"type":                      "cancel",
+			"subtype":                   "cancel",
+			"date":                      "2026-12-01",
+			"quantity":                  0,
+			"amount":                    0,
+			"name":                      "Late buy cancelled",
+			"iso_currency_code":         "USD",
+			"cancel_transaction_id":     buyRow["investment_transaction_id"],
+		}
+		l.f.setTransactions(cancel)
+		if err := l.f.sync(now); err != nil {
+			t.Fatal(err)
+		}
+		openings := openingRows(t, l.f.db, l.account.ID)
+		requireOpening(t, openings, l.stock, "2026-12-13", "10")
+		requireOpening(t, openings, l.cash, "2026-12-13", "100")
+		if openings[l.stock].ID != l.stockOpening || openings[l.cash].ID != l.cashOpening {
+			t.Fatalf("cancellation replaced the openings: stock %d->%d cash %d->%d",
+				l.stockOpening, openings[l.stock].ID, l.cashOpening, openings[l.cash].ID)
+		}
+		foldStock, err := repository.NewTransactionRepository(l.f.db).FoldQuantity(t.Context(), l.f.userID, l.account.ID, l.stock)
+		if err != nil {
+			t.Fatal(err)
+		}
+		foldCash, err := repository.NewTransactionRepository(l.f.db).FoldQuantity(t.Context(), l.f.userID, l.account.ID, l.cash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if foldStock.String() != "10" || foldCash.String() != "100" {
+			t.Fatalf("after cancellation ledger stock=%s cash=%s, want 10 and 100", foldStock, foldCash)
+		}
+		diffs := reconciliationDifferences(t, l.f.db, l.f.userID, l.account.ID)
+		if !diffs[l.stock].IsZero() || !diffs[l.cash].IsZero() {
+			t.Fatalf("after cancellation reconciliation differences stock=%s cash=%s, want zero", diffs[l.stock], diffs[l.cash])
+		}
+		view := currentAccountBalance(t, l.f.db, l.f.userID, l.account.ID)
+		if view.Balance.String() != "200" {
+			t.Fatalf("after cancellation valuation = %s, want report value 200", view.Balance)
+		}
+		if err := l.f.sync(now); err != nil {
+			t.Fatal(err)
+		}
+		requireOpening(t, openingRows(t, l.f.db, l.account.ID), l.stock, "2026-12-13", "10")
+	})
 	t.Run("batched late history deducts only newly booked rows", func(t *testing.T) {
 		now := time.Date(2026, 12, 14, 4, 0, 0, 0, time.UTC)
 		l := build(t, now, "2026-12-13", 100)

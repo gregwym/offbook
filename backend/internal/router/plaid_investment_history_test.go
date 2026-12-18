@@ -831,16 +831,16 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
 		t.Fatal("the later cancellation did not remove both legs or a retry resurrected them")
 	}
-	// Cancelling the covered purchase removes its legs while the openings stay
-	// 135 cash / 6 shares, leaving the real difference for review.
-	positions("140", "6")
+	// Cancelling the covered purchase reverses its absorption, so the ledger
+	// and valuation return to the report's 100 cash / 10 shares.
+	positions("100", "10")
 	setPhase("no cash snapshot")
 	post(path+"/sync", "", 204)
-	positions("140", "6")
+	positions("100", "10")
 	setPhase("missing portfolio snapshot")
 	post(path+"/sync", "", 502)
-	positions("140", "6")
-	t.Log("late cancellation removed both legs and survived retry; missing cash or holdings preserved the last real balances")
+	positions("100", "10")
+	t.Log("late cancellation removed both legs, reversed its absorption, and kept the report balances through retry")
 
 	setPhase("closed position, partial snapshot")
 	post(path+"/sync", "", 204)
@@ -853,7 +853,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	setPhase("complete snapshot, empty history")
 	post(path+"/sync", "", 204)
-	positions("150", "6")
+	positions("110", "10")
 	type positionAndLedger struct {
 		Quantity decimal.Decimal
 		Ledger   decimal.Decimal
@@ -869,9 +869,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		return row
 	}
 	closed := readLedger(account.ID, "SIMCLOSED")
-	if !closed.Quantity.IsZero() || !closed.Ledger.IsZero() || !closed.Opening.Equal(decimal.NewFromInt(1)) ||
-		count("plaid_transaction_id IN ?", []string{prefix + "-previous holding sold", prefix + "-previous holding sold:cash"}) != 2 {
-		t.Errorf("after a delayed complete snapshot, want a one-share opening and no current holding: %+v", closed)
+	closedHistory := count("plaid_transaction_id IN ?", []string{prefix + "-previous holding sold", prefix + "-previous holding sold:cash"})
+	if !closed.Quantity.IsZero() || !closed.Ledger.IsZero() || !closed.Opening.Equal(decimal.NewFromInt(1)) || closedHistory != 2 {
+		t.Errorf("after a delayed complete snapshot, want a one-share opening and no current holding: %+v history=%d", closed, closedHistory)
 	} else {
 		t.Log("late complete snapshot with no returned transactions: the existing sell has two legs, one opening share, and zero current shares")
 	}
@@ -932,9 +932,9 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		}
 		var dashboard struct{ Data service.DashboardSummary }
 		check(json.Unmarshal(request(http.MethodGet, "/dashboard/summary", "", 200).Body.Bytes(), &dashboard))
-		// Ledger includes the $270 brokerage, $100 withdrawal without a
+		// Ledger includes the $310 brokerage, $100 withdrawal without a
 		// cash report, and $105 owed on the linked card.
-		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(65)).String()
+		wantNetWorth := decimal.RequireFromString(total).Add(decimal.NewFromInt(105)).String()
 		if slices.ContainsFunc(dashboard.Data.NetWorthUnpriced, func(a service.UnpricedAsset) bool { return a.Symbol == "SIMFORMERCOIN" }) {
 			t.Error("net worth suggested pricing an unverified sale")
 		}
@@ -1128,14 +1128,14 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if len(requests()) == 0 {
 		t.Fatal("the original mixed item did not reuse its existing investment authorization")
 	}
-	positions("150", "6")
+	positions("110", "10")
 	setPhase("brokerage only")
 	check(db.Model(&item).Update("investment_transactions_enabled", false).Error)
 	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithPause(0).RunOnce(context.Background())
 	if run.Synced != 1 || run.Failed != 0 || len(requests()) == 0 {
 		t.Fatalf("scheduled sync did not reuse the existing grant: %+v", run)
 	}
-	positions("150", "6")
+	positions("110", "10")
 	setPhase("no grant")
 	run = plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithPause(0).RunOnce(context.Background())
 	if run.Skipped != 1 || run.Failed != 0 || len(requests()) != 0 {
@@ -1157,7 +1157,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			Data service.AccountResponse
 		}
 		check(json.Unmarshal(request(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &detail))
-		if !detail.Data.Balance.Equal(decimal.NewFromInt(350)) || detail.Data.Positions == nil {
+		if !detail.Data.Balance.Equal(decimal.NewFromInt(390)) || detail.Data.Positions == nil {
 			t.Fatalf("account balance after %s: %s", phase, detail.Data.Balance)
 		}
 		wantCoin := map[string]string{"coin legacy": "6", "coin corrected": "7", "coin late trade": "8"}[phase]
@@ -1210,7 +1210,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	post(path+"/sync", "", 204)
 	post(path+"/sync", "", 204)
 	positionsFor(model.AssetKindCrypto, "coin corrected")
-	t.Log("a referenced crypto asset blocked correction; after the collision cleared, the original ID, USD 350 account value, and new crypto holding were preserved on replay")
+	t.Log("a referenced crypto asset blocked correction; after the collision cleared, the original ID, USD 390 account value, and new crypto holding were preserved on replay")
 
 	for _, phase := range []string{"coin missing holding", "coin holding restored"} {
 		setPhase(phase)
@@ -1222,7 +1222,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	if fiatCoins != 0 {
 		t.Fatal("a late trade recreated the legacy cash asset")
 	}
-	t.Log("a stale cash label during a partial snapshot used the original asset ID; restoring the holding and replaying the trade kept one position and USD 350")
+	t.Log("a stale cash label during a partial snapshot used the original asset ID; restoring the holding and replaying the trade kept one position and USD 390")
 
 	duplicateFiat := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindFiat, Precision: 8}
 	check(db.Create(&duplicateFiat).Error)
@@ -1244,11 +1244,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	t.Run("partial fills stay distinct across pages and retries", func(t *testing.T) {
 		// The broker split one sale into executions 0 and 1. Execution 2
 		// belongs to another order. The feed carries no order identifier.
-		positions("120", "6")
+		positions("80", "10")
 		setPhase("partial fills")
 		for range 2 {
 			post(path+"/sync-investment-transactions", "", 200)
-			positions("159.6", "2")
+			positions("119.6", "6")
 		}
 		want := map[string]string{prefix + "-execution-0": "1", prefix + "-execution-1": "2", prefix + "-execution-2": "1"}
 		var quantity, proceeds, fees decimal.Decimal
