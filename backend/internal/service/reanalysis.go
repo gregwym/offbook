@@ -85,8 +85,8 @@ func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 	out.Calls = (len(b.pending) + batch - 1) / batch
 	options, _ := json.Marshal(b.options)
 	chars := 0
-	for _, g := range b.pending {
-		c, _ := json.Marshal(g.candidate)
+	for _, task := range b.pending {
+		c, _ := json.Marshal(task.candidate)
 		chars += len(c)
 	}
 	out.InputTokens = out.Calls*(categorization.EstimatedPromptTokens+len(options)/4) + chars/4

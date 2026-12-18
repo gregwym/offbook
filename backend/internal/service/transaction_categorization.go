@@ -153,9 +153,20 @@ type repeatHistoryEntry struct {
 	date     string
 	category int64
 }
+
+// analysisTask is one model request unit. Display groups stay separate
+// (reviewed:, posted:, ordinary), while groups that share one inference
+// purpose and the same model input except the row count are sent once with
+// the combined count of participating rows. The saved verdict is then reused
+// by each display group under the same cache key.
+type analysisTask struct {
+	cacheKey  string
+	candidate categorization.Candidate
+}
+
 type patternBook struct {
 	groups  []*pattern
-	pending []*pattern
+	pending []*analysisTask
 	cats    map[int64]model.Category
 	slugs   map[string]int64
 	options []categorization.CategoryOption
@@ -537,6 +548,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			b.options = append(b.options, option)
 		}
 	}
+	baseKeys := map[*pattern]string{}
+	variants := map[string]map[string]bool{}
 	for _, g := range b.groups {
 		g.candidate.Count = g.Count
 		g.mixed = !b.transfer(g.mapped) && (g.conflictingChoices || len(purposes[choiceKey(&g.rows[0].before, "")]) > 1)
@@ -553,6 +566,23 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		if b.config != nil {
 			g.cacheKey = digest(g.cacheKey, b.config.PreferredProvider, value(b.config.PreferredModel), value(b.config.APIEndpoint), b.sentEffort(), b.targetConnection)
 		}
+		baseKeys[g] = g.cacheKey
+		if variants[g.cacheKey] == nil {
+			variants[g.cacheKey] = map[string]bool{}
+		}
+		variants[g.cacheKey][analysisInputKey(g.candidate)] = true
+	}
+	// Groups with one cache key but different actual model inputs (for
+	// example a differently spelled raw merchant name) must not reuse each
+	// other's verdict. Give each input its own deterministic cache key only
+	// when such a collision exists; the usual path keeps the existing key.
+	for _, g := range b.groups {
+		if len(variants[baseKeys[g]]) > 1 {
+			g.cacheKey = digest(baseKeys[g], analysisInputKey(g.candidate))
+		}
+	}
+	var pending []*pattern
+	for _, g := range b.groups {
 		var state []any
 		for i := range g.rows {
 			r := &g.rows[i]
@@ -571,9 +601,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			}
 		}
 		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !g.reopenUncategorized && !hit && (!daily || !g.skipped) {
-			b.pending = append(b.pending, g)
+			pending = append(pending, g)
 		}
 	}
+	b.pending = buildAnalysisTasks(pending)
 	res.PendingPatterns = len(b.pending)
 	if b.config != nil && !daily {
 		res.AnalysisKey = b.analysisKey()
@@ -581,13 +612,42 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	return b, nil
 }
 
+// analysisInputKey identifies what the model actually receives for a group
+// apart from the aggregated participating row count.
+func analysisInputKey(c categorization.Candidate) string {
+	c.Ref = 0
+	c.Count = 0
+	return digest(c)
+}
+
+// buildAnalysisTasks collapses display groups that share one cache key and
+// model input into one task, summing the rows that actually participate.
+func buildAnalysisTasks(groups []*pattern) []*analysisTask {
+	tasks := make([]*analysisTask, 0, len(groups))
+	byKey := make(map[string]*analysisTask, len(groups))
+	for _, g := range groups {
+		key := digest(g.cacheKey, analysisInputKey(g.candidate))
+		if task := byKey[key]; task != nil {
+			task.candidate.Count += g.Count
+			continue
+		}
+		c := g.candidate
+		c.Ref = 0
+		c.Count = g.Count
+		task := &analysisTask{cacheKey: g.cacheKey, candidate: c}
+		byKey[key] = task
+		tasks = append(tasks, task)
+	}
+	return tasks
+}
+
 // Bind each preview to the exact remaining work, including the category
 // context sent with the candidates. A completed batch advances this key.
 func (b *patternBook) analysisKey() string {
 	settings := b.config
 	scope := make([]string, len(b.pending))
-	for i, g := range b.pending {
-		scope[i] = digest(g.cacheKey, g.candidate)
+	for i, task := range b.pending {
+		scope[i] = digest(task.cacheKey, task.candidate)
 	}
 	fields := []any{settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.effectiveEffort(), b.options, scope}
 	if b.targetConnection != 0 {
@@ -613,10 +673,8 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		return ErrCategorizationSettings
 	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
-	for batch := range slices.Chunk(b.pending, s.batchSize) {
-		if *budget <= 0 {
-			break
-		}
+	for *budget > 0 && len(b.pending) > 0 {
+		batch := b.pending[:min(s.batchSize, len(b.pending))]
 		var p *ResolvedProvider
 		var err error
 		if s.globalSettings != nil {
@@ -638,8 +696,8 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			return err
 		}
 		candidates := make([]categorization.Candidate, len(batch))
-		for i, g := range batch {
-			candidates[i] = g.candidate
+		for i, task := range batch {
+			candidates[i] = task.candidate
 			candidates[i].Ref = i
 		}
 		*budget--
@@ -663,7 +721,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			}
 			approved[v.Ref] = v
 		}
-		for i, g := range batch {
+		for i, task := range batch {
 			v, ok := approved[i]
 			if partial && !ok {
 				continue
@@ -672,22 +730,23 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			if err != nil {
 				return err
 			}
-			saved := model.AICategorizationVerdict{UserID: uid, MerchantKey: g.cacheKey, Pattern: new(string(data)), CategoryID: b.slugs[v.CategorySlug], Confidence: v.Confidence, Provider: cat.Name()}
+			saved := model.AICategorizationVerdict{UserID: uid, MerchantKey: task.cacheKey, Pattern: new(string(data)), CategoryID: b.slugs[v.CategorySlug], Confidence: v.Confidence, Provider: cat.Name()}
 			if err := repo.Upsert(ctx, &saved); err != nil {
 				return ErrAnalysisSave
 			}
-			b.cache[g.cacheKey] = saved
+			b.cache[task.cacheKey] = saved
 			res.PendingPatterns--
 			res.SavedPatterns++
 		}
+		// A saved verdict settles every pending task that shares its
+		// conclusion, wherever it sits in the remaining work set.
+		b.pending = slices.DeleteFunc(b.pending, func(task *analysisTask) bool {
+			_, saved := b.cache[task.cacheKey]
+			return saved
+		})
 		if partial {
-			b.pending = slices.DeleteFunc(b.pending, func(g *pattern) bool {
-				_, saved := b.cache[g.cacheKey]
-				return saved
-			})
 			return AnalysisInvalid
 		}
-		b.pending = b.pending[len(batch):]
 	}
 	return nil
 }
