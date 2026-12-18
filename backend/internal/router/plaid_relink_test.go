@@ -746,18 +746,44 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					return fmt.Errorf("date edit race preparation: recovery backend pid missing")
 				}
 
+				observationDeadline := trigger.at.Add(observationLimit)
+				preQueryCtx, cancelPreQuery := context.WithDeadline(context.Background(), observationDeadline)
+				var observerPID int
+				var recoveryPresent bool
+				preQueryErr := observer.QueryRowContext(preQueryCtx, `SELECT pg_backend_pid(), EXISTS (
+					SELECT FROM pg_stat_activity WHERE pid = $1
+				)`, trigger.pid).Scan(&observerPID, &recoveryPresent)
+				preQueryContextErr := preQueryCtx.Err()
+				cancelPreQuery()
+				if preQueryErr != nil {
+					if preQueryContextErr == context.DeadlineExceeded {
+						return fmt.Errorf("date edit race timeout in pre-observation: observer query exceeded %s observation window (preparation=%s)", observationLimit, preparation)
+					}
+					return fmt.Errorf("date edit race pre-observation observer query: %w", preQueryErr)
+				}
+				if !recoveryPresent {
+					return fmt.Errorf("date edit race pre-observation: recovery backend %d is not present in pg_stat_activity", trigger.pid)
+				}
+				if observerPID == 0 || observerPID == trigger.pid {
+					return fmt.Errorf("date edit race pre-observation: observer backend %d must differ from recovery backend %d", observerPID, trigger.pid)
+				}
+				preObservedAt := time.Now()
+
 				editCtx, stopEdit := context.WithDeadline(context.Background(), trigger.at.Add(editRequestLimit))
 				cancelEdit = stopEdit
 				edit := httptest.NewRequestWithContext(editCtx, "PATCH", "/api/v1"+editPath, strings.NewReader(editBody))
 				edit.Header.Set("Content-Type", "application/json")
 				edit.AddCookie(session)
+				editStartedAt := time.Now()
+				if !preObservedAt.Before(editStartedAt) {
+					return fmt.Errorf("date edit race pre-observation: recovery backend %d was observed after the edit request started", trigger.pid)
+				}
 				editStarted = true
 				go func() {
 					engine.ServeHTTP(result, edit)
 					editDone <- raceRequestResult{code: result.Code, body: result.Body.String(), at: time.Now()}
 				}()
 
-				observationDeadline := trigger.at.Add(observationLimit)
 				dispatchTimer := time.NewTimer(time.Until(observationDeadline))
 				var editReady editAtDatabase
 				select {
@@ -780,6 +806,9 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 				}
 				if editReady.pid == 0 || editReady.pid == trigger.pid {
 					return fmt.Errorf("date edit race request scheduling: unexpected edit backend pid %d for recovery backend %d", editReady.pid, trigger.pid)
+				}
+				if editReady.pid == observerPID {
+					return fmt.Errorf("date edit race request scheduling: observer backend %d must differ from edit backend %d", observerPID, editReady.pid)
 				}
 				requestScheduling := editReady.at.Sub(trigger.at)
 
@@ -819,6 +848,8 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 					}
 				}
 				blockedAt := time.Now()
+				t.Logf("date edit race observation: observer_backend=%d recovery_backend=%d edit_backend=%d pre_observed_before_patch=%s pre_observed_after_insert=%s waiter_blocked_by_recovery=true",
+					observerPID, trigger.pid, editReady.pid, editStartedAt.Sub(preObservedAt), preObservedAt.Sub(trigger.at))
 				t.Logf("date edit race phases: preparation=%s request_scheduling=%s database_wait_until_observed=%s total_to_observed_block=%s waiter_backend=%d blocker_backend=%d",
 					preparation, requestScheduling, blockedAt.Sub(editReady.at), blockedAt.Sub(trigger.at), editReady.pid, trigger.pid)
 
