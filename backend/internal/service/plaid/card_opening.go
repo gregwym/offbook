@@ -73,8 +73,10 @@ func reconcileCard(ctx context.Context, db *gorm.DB, a model.Account, report *de
 	return repository.NewPositionRepository(db).Upsert(ctx, &model.Position{UserID: a.UserID, AccountID: a.ID, AssetID: asset, Quantity: qty})
 }
 
-// Called inside the sync transaction. A match records a cutoff, not an
-// edited opening. Offset only history earlier than every matched statement.
+// Called inside the sync transaction for bank and credit card accounts.
+// Investment openings use extendInvestmentOpenings, which also checks both
+// trade legs and the original holdings report. A match records a cutoff, not
+// an edited opening. Offset only history earlier than every matched statement.
 func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset int64, fresh []string, card bool) error {
 	var h struct {
 		ReportID, OpeningID int64

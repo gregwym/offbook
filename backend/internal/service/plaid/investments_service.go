@@ -53,7 +53,7 @@ func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB
 	}
 	for _, p := range r.reports {
 		key := p.key
-		rec, err := service.ReconcilePosition(ctx, rows, obs, userID, key.accountID, key.assetID, p.quantity, p.asOf, "plaid")
+		rec, err := service.ReconcilePosition(ctx, rows, obs, userID, key.accountID, key.assetID, p.quantity, p.asOf, "plaid", reportLocalDay(p.asOf))
 		if err != nil {
 			return fmt.Errorf("plaid: reconcile holding: %w", err)
 		}
@@ -69,6 +69,13 @@ func (r *HoldingsReconcileResult) recordReports(ctx context.Context, tx *gorm.DB
 		}
 	}
 	return nil
+}
+
+// A DATE without an activity start follows the server's local calendar day
+// of the report instant. The observation keeps its original UTC timestamp.
+func reportLocalDay(at time.Time) time.Time {
+	year, month, day := at.In(time.Local).Date()
+	return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
 }
 
 type completePortfolio struct {
@@ -122,7 +129,7 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 	}
 	defer zeroBytes(tokenBytes)
 
-	started := time.Now().UTC()
+	started := s.nowUTC()
 	snapshot, err := s.client.FetchHoldings(ctx, string(tokenBytes))
 	if err != nil {
 		return HoldingsReconcileResult{}, err

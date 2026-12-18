@@ -66,7 +66,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	defer zeroBytes(token)
 
 	start := investmentHistoryStart(item.CreatedAt)
-	end := time.Now().UTC()
+	end := s.nowUTC()
 	ids := slices.Clone(discovery.investmentAccountIDs)
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
@@ -270,13 +270,13 @@ func applyInvestmentHistory(
 		}
 	}
 
-	fresh := map[observedPositionKey][]string{}
+	fresh := map[observedPositionKey][]model.Transaction{}
 	changes := make(map[observedPositionKey]bool)
 	recordChange := func(row model.Transaction) {
 		key := observedPositionKey{row.AccountID, row.AssetID}
 		changes[key] = true
 		if row.PlaidTransactionID != nil && !row.DeletedAt.Valid {
-			fresh[key] = append(fresh[key], *row.PlaidTransactionID)
+			fresh[key] = append(fresh[key], row)
 		}
 	}
 	quotes := make(map[int64]int64, len(accounts))
@@ -469,10 +469,8 @@ func applyInvestmentHistory(
 			row.source.outcome("skipped", "no_ledger_effect")
 		}
 	}
-	for key, ids := range fresh {
-		if err := extendAutomaticOpening(ctx, tx, userID, key.accountID, key.assetID, ids, false); err != nil {
-			return result, err
-		}
+	if err := extendInvestmentOpenings(ctx, tx, userID, accounts, holdings, fresh); err != nil {
+		return result, err
 	}
 	if err := holdings.recordReports(ctx, tx, userID); err != nil {
 		return result, err

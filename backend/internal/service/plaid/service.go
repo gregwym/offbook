@@ -139,6 +139,8 @@ type Service struct {
 	// notifier is alerted when an item's sync status flips to "error" (#360).
 	// Nil = no alerting wired; the status column is still updated either way.
 	notifier Notifier
+	// now is overridable in tests. Nil uses the wall clock.
+	now func() time.Time
 	// Set only on the scheduled attempt for an item whose last sync failed.
 	continuingSyncError bool
 	// db is a deliberate exception to the "services don't see *gorm.DB"
@@ -200,6 +202,19 @@ func (s *Service) WithRuleRepo(r repository.CategorizationRuleRepository) *Servi
 func (s *Service) WithNotifier(n Notifier) *Service {
 	s.notifier = n
 	return s
+}
+
+// SetClock overrides the clock used for report timestamps in tests.
+func (s *Service) SetClock(fn func() time.Time) *Service {
+	s.now = fn
+	return s
+}
+
+func (s *Service) nowUTC() time.Time {
+	if s.now != nil {
+		return s.now().UTC()
+	}
+	return time.Now().UTC()
 }
 
 // notifyItemError alerts the wired Notifier that a Plaid item's sync just

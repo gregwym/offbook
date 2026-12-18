@@ -25,6 +25,8 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	db := openTestDB(t)
 	now := time.Now().UTC()
+	localNow := now.In(time.Local)
+	stagedOpeningDay := time.Date(localNow.Year(), localNow.Month(), localNow.Day(), 0, 0, 0, 0, time.UTC)
 	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
 	recent := month.AddDate(0, -1, 3)
 	older := month.AddDate(0, -2, 3)
@@ -312,7 +314,7 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 						stockTraded = stockTraded.Add(row.Amount)
 					}
 				case model.KindOpeningBalance:
-					if _, exists := opening[row.AssetID]; exists || (!staged && !row.TransactionDate.Equal(older)) || (staged && !row.TransactionDate.Equal(now.Truncate(24*time.Hour))) || row.CausedByObservationID == nil || row.Source != "system" {
+					if _, exists := opening[row.AssetID]; exists || (!staged && !row.TransactionDate.Equal(older)) || (staged && !row.TransactionDate.Equal(stagedOpeningDay)) || row.CausedByObservationID == nil || row.Source != "system" {
 						t.Fatalf("unexpected opening balance: %+v", row)
 					}
 					opening[row.AssetID] = row.Amount
