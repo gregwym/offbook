@@ -89,7 +89,8 @@ func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 		c, _ := json.Marshal(task.candidate)
 		chars += len(c)
 	}
-	out.InputTokens = out.Calls*(categorization.EstimatedPromptTokens+len(options)/4) + chars/4
+	prompt := categorization.SystemPrompt(b.prompt)
+	out.InputTokens = out.Calls*((len(prompt)+3)/4+len(options)/4) + chars/4
 	out.OutputTokens = out.Patterns*categorization.EstimatedOutputPerPattern + out.Calls*categorization.ReasoningAllowance(out.Effort)
 	if p, ok := categorization.ModelPrice(provider, model); ok && b.officialTarget {
 		usd := float64(out.InputTokens)*p.InputPerMillion/1e6 + float64(out.OutputTokens)*p.OutputPerMillion/1e6

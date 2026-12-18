@@ -121,13 +121,22 @@ func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (m
 	}
 	var rows []source
 	err := db.WithContext(ctx).Raw(`
- SELECT DISTINCT ON (s.transaction_id) s.transaction_id,s.product,p.value,
+ SELECT DISTINCT ON (t.id) t.id AS transaction_id,s.product,p.value,
         s.product='investment' AND t.asset_id <> a.primary_quote_asset_id AS security_movement
- FROM plaid_source_rows s JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
- JOIN transactions t ON t.id=s.transaction_id AND t.user_id=s.user_id
+ FROM transactions t
  JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id
- WHERE s.user_id=? AND s.transaction_id IN ? AND s.outcome='booked' AND s.event<>'removed'
- ORDER BY s.transaction_id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
+ JOIN plaid_source_rows s ON s.user_id=t.user_id AND s.outcome='booked' AND s.event<>'removed'
+ JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+ WHERE t.user_id=? AND t.id IN ? AND t.deleted_at IS NULL
+   AND (s.transaction_id = t.id
+     OR (s.product='investment' AND t.transfer_pair_id IS NOT NULL AND EXISTS (
+       SELECT 1 FROM transactions partner
+       WHERE partner.user_id=t.user_id AND partner.account_id=t.account_id
+         AND partner.deleted_at IS NULL AND s.transaction_id=partner.id
+         AND (partner.id=t.transfer_pair_id OR partner.transfer_pair_id=t.transfer_pair_id AND partner.id<>t.id)))
+     OR (s.product='investment' AND t.plaid_transaction_id IS NOT NULL
+       AND (t.plaid_transaction_id=s.provider_id OR t.plaid_transaction_id=s.provider_id || ':cash')))
+ ORDER BY t.id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

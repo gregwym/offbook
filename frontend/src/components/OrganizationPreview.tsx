@@ -1,6 +1,6 @@
 import type { PatternGroup, PatternOption } from '../types/categorizationRule'
 import { addDecimal } from '../lib/decimal'
-import { field, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
+import { clean, field, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryPicker } from './CategoryPicker'
 
@@ -36,10 +36,18 @@ export function CategoryEditor({ proposal, options, onChange }: {
       <label className="block space-y-1"><span>Category name</span>
         <input className={field} value={draft.name} onChange={e => onChange({ ...draft, name: e.target.value })} /></label>
       <label className="block space-y-1"><span>Parent category</span>
-        <select className={field} value={draft.parent ?? ''} onChange={e => onChange({ ...draft, parent: Number(e.target.value) || undefined })}>
+        <select className={field} value={draft.newParent !== undefined ? '__new__' : (draft.parent ?? '')}
+          onChange={e => {
+            if (e.target.value === '__new__') onChange({ ...draft, parent: undefined, newParent: draft.newParent ?? '' })
+            else onChange({ ...draft, parent: Number(e.target.value) || undefined, newParent: undefined })
+          }}>
           <option value="">Top level</option>
           {options.filter(o => o.can_parent).map(o => <option key={o.id} value={o.id}>{o.name}</option>)}
+          <option value="__new__">{draft.newParent ? 'New top-level: ' + (clean(draft.newParent) || 'category') : 'New top-level category…'}</option>
         </select></label>
+      {draft.newParent !== undefined && <label className="block space-y-1"><span>New parent category</span>
+        <input className={field} maxLength={60} value={draft.newParent}
+          onChange={e => onChange({ ...draft, newParent: e.target.value })} /></label>}
     </>}
     {draft.mode === 'existing' && <div className="space-y-1"><span>Existing category</span>
       <CategoryPicker label="Existing category" value={String(draft.existing ?? '')} placeholder="Choose a category…"

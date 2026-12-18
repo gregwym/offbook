@@ -456,11 +456,13 @@ func TestOrganizeRepeatCategoryBoundaries(t *testing.T) {
 		if !g.Review || !g.NoSuggestion || g.ChangesCategory {
 			t.Fatalf("pending or split history leaked: %+v", g)
 		}
-		for _, name := range []string{"Pending Target", "Split Target"} {
-			g := repeatGroup(t, p, name)
-			if !g.ReviewOnly || !g.Review || g.ChangesCategory || !g.NoSuggestion {
-				t.Fatalf("%s should stay review-only: %+v", name, g)
-			}
+		pendingTarget := repeatGroup(t, p, "Pending Target")
+		if !pendingTarget.Review || !pendingTarget.NoSuggestion || pendingTarget.ChangesCategory || !pendingTarget.Pending {
+			t.Fatalf("pending target must not receive history proof: %+v", pendingTarget)
+		}
+		splitTargetGroup := repeatGroup(t, p, "Split Target")
+		if !splitTargetGroup.ReviewOnly || !splitTargetGroup.Review || splitTargetGroup.ChangesCategory || !splitTargetGroup.NoSuggestion {
+			t.Fatalf("Split Target should stay review-only: %+v", splitTargetGroup)
 		}
 	})
 

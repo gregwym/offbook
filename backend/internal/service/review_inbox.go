@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
@@ -54,6 +55,19 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 			continue
 		}
 		var states []string
+		excluded := splits[t.ID] || t.HiddenAt != nil || t.RestoredAfterUserDeleteAt != nil || !organizerSource(t.Source)
+		// Ordinary uncategorized pending purchases with a usable name are
+		// covered by the main organizer scan for explicit analysis. Other
+		// pending rows (categorized, unnamed, split, hidden, restored or
+		// unsupported) stay review-only as before.
+		hasName := strings.TrimSpace(value(t.MerchantName)) != ""
+		if !hasName {
+			hasName = transactionClassificationName(&t) != ""
+		}
+		mainPending := b.config != nil && t.Pending && t.Kind == model.KindFlow && t.CategoryID == nil && t.CategorizationMethod == nil && hasName
+		if !excluded && mainPending {
+			continue
+		}
 		if t.Pending {
 			states = append(states, "Pending")
 		}

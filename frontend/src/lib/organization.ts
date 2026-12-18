@@ -4,6 +4,7 @@ export type CategoryDraft = {
   mode: 'create' | 'existing' | 'decline'
   name: string
   parent?: number
+  newParent?: string
   existing?: number
 }
 export type Proposal = { key: string, groups: PatternGroup[], draft: CategoryDraft }
@@ -32,8 +33,12 @@ export function groupBy<T>(rows: T[], key: (item: T) => string) {
 export function proposalsFor(groups: PatternGroup[], options: PatternOption[], drafts: Record<string, CategoryDraft>): Proposal[] {
   return groupBy(groups.filter(g => g.create), proposalKey).map(([key, matching]) => {
     const first = matching[0]
-    const parent = options.find(o => o.can_parent && o.name === first.parent)
-    return { key, groups: matching, draft: drafts[key] ?? { mode: 'create', name: clean(first.to), parent: parent?.id } }
+    const parentName = clean(first.parent ?? '')
+    const parent = parentName ? options.find(o => o.can_parent && o.name.toLowerCase() === parentName.toLowerCase()) : undefined
+    const newParent = !parent && parentName ? parentName : undefined
+    return { key, groups: matching, draft: drafts[key] ?? {
+      mode: 'create', name: clean(first.to), ...(parent ? { parent: parent.id } : {}), ...(newParent ? { newParent } : {}),
+    } }
   })
 }
 
@@ -43,7 +48,8 @@ export const ownProposal = (name: string, parent?: number): Proposal =>
   ({ key: 'own:' + clean(name).toLowerCase(), groups: [], draft: { mode: 'create', name: clean(name), parent } })
 
 export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
-  const names = new Set(options.map(o => o.name.toLowerCase()))
+  const existing = new Set(options.map(o => o.name.toLowerCase()))
+  const names = new Set(existing)
   for (const { draft } of proposals) {
     if (draft.mode === 'decline') continue
     if (draft.mode === 'existing') {
@@ -53,6 +59,12 @@ export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
     const name = clean(draft.name)
     if (!name || Array.from(name).length > 60) return 'Category names must contain 1–60 characters.'
     if (names.has(name.toLowerCase())) return name + ' is already in use. Rename it or choose an existing category.'
+    if (draft.newParent !== undefined) {
+      const parent = clean(draft.newParent)
+      if (!parent || Array.from(parent).length > 60) return 'Parent category names must contain 1–60 characters.'
+      if (parent.toLowerCase() === name.toLowerCase()) return 'Choose a different name for the parent category.'
+      if (existing.has(parent.toLowerCase())) return parent + ' is already in use. Choose it as the parent category.'
+    }
     names.add(name.toLowerCase())
   }
   return ''
@@ -60,7 +72,8 @@ export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
 
 export function destination(draft: CategoryDraft, options: PatternOption[]) {
   const parent = options.find(o => o.id === draft.parent)
-  return (parent ? parent.name + ' / ' : '') + clean(draft.name)
+  const parentName = draft.newParent !== undefined ? clean(draft.newParent) : parent?.name
+  return (parentName ? parentName + ' / ' : '') + clean(draft.name)
 }
 
 // Resolve from the original group each time. Never write a draft name or
@@ -75,8 +88,13 @@ export function assign(g: PatternGroup, proposals: Proposal[], options: PatternO
   const ready = !g.review || !!(g.create && g.reliable && !override)
   if (draft?.mode === 'create') {
     const parent = options.find(o => o.id === draft.parent)
+    const creation: PatternCategory = {
+      name: clean(draft.name),
+      ...(draft.parent !== undefined ? { parent_id: draft.parent } : {}),
+      ...(draft.newParent !== undefined ? { parent_name: clean(draft.newParent) } : {}),
+    }
     return { ...g, ready, to: destination(draft, options), changes_category: true,
-      creation: { name: clean(draft.name), parent_id: draft.parent }, budget_to: parent?.budget ?? 'No active budget' }
+      creation, budget_to: parent?.budget ?? 'No active budget' }
   }
   const target = override ? Number(override) : draft?.mode === 'existing' ? draft.existing : undefined
   const keepByDefault = !override && !draft && g.no_suggestion

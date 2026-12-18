@@ -160,3 +160,53 @@ describe('OrganizeTransactions re-analysis retry', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 })
+
+it('edits an entire scan, refreshes the quote before starting, resumes and restores the default', async () => {
+  resetStores()
+  const custom = 'Give refunds their original expense category.'
+  const original = 'Consider evidence from transaction history.'
+  const paid: Record<string, unknown>[] = []
+  let n = 0
+  server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+    const body = await request.json() as Record<string, unknown>
+    const base = { dry_run: true, scanned: 4, updated: 0, skipped_manual: 0, model: 'openai / model' }
+    if (!body.reanalyze) return HttpResponse.json({ data: { ...base, pending_patterns: 4 } })
+    if (body.analyze) {
+      paid.push(body)
+      if (paid.length === 2) return HttpResponse.json({ code: 'ANALYSIS_TIMEOUT', pending_patterns: 2 }, { status: 502 })
+      return HttpResponse.json({ data: { ...base, calls: 1, analysis_key: 'continued', pending_patterns: paid.length === 1 ? 2 : 0,
+        scan_rows: paid.length === 1 ? [] : [{ transaction_id: 1 }, { transaction_id: 2 }]  } })
+    }
+    return HttpResponse.json({ data: { ...base, default_prompt: original,
+      classification_prompt: body.classification_prompt === original ? undefined : body.classification_prompt,
+      reanalyze_since: body.since ?? new Date(1700000000000 + ++n).toISOString(), analysis_key: body.since ? 'continued' : 'new',
+      pending_patterns: body.since ? 2 : 4, estimate: { patterns: body.since ? 2 : 4, calls: 2, input_tokens: 800, output_tokens: 420, effort: 'medium' } } })
+  }))
+  renderPage(<OrganizeTransactions onChange={() => {}} accountName={() => 'Checking'} />)
+  const click = async (name: string) => fireEvent.click(await screen.findByRole('button', { name }))
+  await click('Organize transactions')
+  await click('Re-analyze all merchants')
+  const field = () => screen.findByRole('textbox', { name: 'Classification prompt' })
+  expect(await field()).toHaveValue(original)
+  fireEvent.change(await field(), { target: { value: custom } })
+  expect(screen.queryByRole('button', { name: 'Start' })).toBeNull()
+  await click('Update estimate')
+  expect(paid).toHaveLength(0)
+  await click('Start')
+  await click('Try again')
+  expect(await field()).toHaveValue(custom)
+  expect(paid).toHaveLength(2)
+  await click('Start')
+  await click('Edit prompt and re-analyze')
+  expect(await field()).toHaveValue(custom)
+  expect(paid).toHaveLength(3)
+  for (const b of paid) expect(b).toMatchObject({ since: paid[0].since, classification_prompt: custom, dry_run: true })
+  await click('Restore default')
+  await click('Update estimate')
+  await click('Start')
+  await screen.findByRole('button', { name: 'Edit prompt and re-analyze' })
+  expect(await screen.findByRole('button', { name: 'Download 2 ledger rows (JSON)' })).toBeEnabled()
+  expect(paid).toHaveLength(4)
+  expect(paid[3].classification_prompt).toBeUndefined()
+  expect(paid[3].since).not.toEqual(paid[0].since)
+})

@@ -608,6 +608,41 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
   })
 
+  it('proposes a missing parent with its child and keeps report-limited suggestions visible', async () => {
+    const calls: Record<string, unknown>[] = []
+    const limit = 'Applying this category would change how this investment activity appears in reports; kept as a proposal with reports unchanged'
+    const base = { count: 2, unreviewed: 2, direction: 'debit', from: 'Uncategorized', from_id: 0,
+      amount: '-20', symbol: 'USD', create: true, reliable: true, review: true, changes_category: true,
+      parent: 'Investments', parent_new: true, budget_from: 'No active budget', budget_to: 'No active budget' }
+    const groups = [
+      { ...base, key: 'rewards', merchant: 'Rewards Activity', to: 'Rewards', reason: 'Regular rewards' },
+      { ...base, key: 'dividends', merchant: 'Dividend Activity', to: 'Dividends', reliable: false,
+        reason: 'AI 90% · dividend · ' + limit, limitation: limit },
+    ]
+    const options = [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' }]
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as { dry_run?: boolean }
+      calls.push(body)
+      return HttpResponse.json({ data: { scanned: 4, updated: body.dry_run ? 0 : 2, recategorized: body.dry_run ? 0 : 2,
+        dry_run: !!body.dry_run, run_id: body.dry_run ? undefined : 9, groups, options } })
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    expect(await screen.findByText('Confirm new categories')).toBeVisible()
+    expect(screen.getAllByLabelText('New parent category').map(el => (el as HTMLInputElement).value)).toEqual(['Investments', 'Investments'])
+    expect(screen.getByText(/Applying this category would change how this investment activity appears in reports/)).toBeVisible()
+    press('Continue')
+    expect(screen.getByText(/Needs your choice · 2 transactions/)).toBeVisible()
+    press('Continue')
+    expect(screen.getByText('New category · Investments / Rewards')).toBeVisible()
+    press('Apply to 2 transactions')
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(calls[1]).toEqual({
+      scope: 'organize', selected: ['rewards'], choices: {},
+      creates: { rewards: { name: 'Rewards', parent_name: 'Investments' } },
+    })
+  })
+
   it('applies only the redirected merchant when the rest of a shared proposal is unchecked', async () => {
     const calls: unknown[] = []
     const base = { count: 3, unreviewed: 3, direction: 'debit', from: 'Dining', from_id: 1, to: 'Coffee', parent: 'Dining',

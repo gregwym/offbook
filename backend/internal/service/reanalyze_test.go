@@ -308,7 +308,7 @@ func TestReanalyzeEligiblePatterns(t *testing.T) {
 		t.Fatalf("ordinary organizer %+v %v", normal, err)
 	}
 	start, err := svc.Organize(ctx, uid, true, service.PatternRequest{Reanalyze: true})
-	if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 5 || start.Estimate == nil || start.Estimate.Patterns != 5 {
+	if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 6 || start.Estimate == nil || start.Estimate.Patterns != 6 {
 		t.Fatalf("reanalysis start %+v %v", start, err)
 	}
 	since := start.ReanalyzeSince
@@ -324,8 +324,12 @@ func TestReanalyzeEligiblePatterns(t *testing.T) {
 	for _, s := range preview.Groups {
 		s := s
 		switch s.Merchant {
-		case "MOVE", "UNITS":
+		case "MOVE":
 			t.Fatalf("excluded pattern analyzed: %+v", s)
+		case "UNITS":
+			if !s.Review || !s.ChangesCategory || s.To != "Shopping" || s.Limitation == "" || !strings.Contains(s.Reason, "reports") {
+				t.Fatalf("security movement proposal must stay limited: %+v", s)
+			}
 		case "CAFE":
 			if s.Review || !s.ChangesCategory || s.To != "Groceries" {
 				t.Fatalf("ordinary confident suggestion %+v", s)

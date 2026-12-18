@@ -53,9 +53,10 @@ var reasoningAllowance = map[string]int{
 	EffortMax:     24000,
 }
 
-// EstimatedPromptTokens covers the fixed instructions sent with every
-// categorization call.
-const EstimatedPromptTokens = 200
+// EstimatedPromptTokens conservatively covers the fixed instructions sent
+// with an active Organize analysis. Daily processing and the synthetic sample
+// keep the shorter LegacySystemPrompt.
+const EstimatedPromptTokens = (len(DefaultSystemPrompt) + 3) / 4
 
 // EstimatedOutputPerPattern is the visible JSON per verdict.
 const EstimatedOutputPerPattern = 45

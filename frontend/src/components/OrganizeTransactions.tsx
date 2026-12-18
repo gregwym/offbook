@@ -52,24 +52,52 @@ const depths: Record<string, string> = { none: 'None', low: 'Low', medium: 'Medi
 
 // Re-analysis asks again about every merchant (#954). The owner sees the
 // size and a labeled cost estimate before anything is sent.
-function ReanalyzePanel({ model, estimate, busy, onStart, onCancel }: {
+function downloadScan(result: ApplyResult) {
+  const report = { since: result.reanalyze_since, model: result.model, classification_prompt: result.classification_prompt ?? result.default_prompt, scan_rows: result.scan_rows }
+  const url = URL.createObjectURL(new Blob([JSON.stringify(report)], { type: 'application/json' }))
+  const link = document.createElement('a')
+  link.download = 'offbook-scan-' + new Date().toISOString().replace(/[:.]/g, '-') + '.json'
+  link.href = url
+  link.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, original, onEstimate }: {
+  guidance?: string
+  original?: string
+  onEstimate: (text: string) => void
   model: string
   estimate: AnalysisEstimate
   busy: boolean
   onStart: () => void
   onCancel: () => void
 }) {
+  const [draft, setDraft] = useState(guidance ?? original ?? '')
+  const edited = draft.trim() !== (guidance ?? original ?? '')
+  const tooLong = new TextEncoder().encode(draft.trim()).length > 8192
   return <section aria-label="Re-analyze all merchants" className="space-y-3">
     <h3 className="text-xl font-semibold text-gray-900">Re-analyze all merchants</h3>
     <p>Asks {model} again about every merchant, including ones you categorized yourself, using your current categories. Your own categories only change if you pick a suggestion.</p>
-    {estimate.patterns ? <p className="rounded-xl bg-gray-50 p-4">
+    {original && <div className="space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <label htmlFor="scan-guidance" className="font-medium">Classification prompt</label>
+        <button type="button" className="min-h-10 text-sm text-indigo-700" disabled={busy || draft === original}
+          onClick={() => setDraft(original)}>Restore default</button>
+      </div>
+      <textarea id="scan-guidance" value={draft} rows={5} disabled={busy}
+        onChange={event => setDraft(event.target.value)} aria-describedby="scan-hint"
+        className="w-full rounded-lg border border-gray-300 p-3 text-sm focus:outline-indigo-600" />
+      <p id="scan-hint" className="text-sm text-gray-600">Only for this scan. Editing starts a new scan. Daily categorization stays the same.</p>
+      {tooLong && <p role="alert">Shorten the prompt to 8 KB or less.</p>}
+    </div>}
+    {edited ? <p>Update the estimate before starting. This won’t call the model.</p> : estimate.patterns ? <p className="rounded-xl bg-gray-50 p-4">
       Estimate: {number(estimate.patterns)} {estimate.patterns === 1 ? 'merchant' : 'merchants'} · {number(estimate.calls)} AI {estimate.calls === 1 ? 'call' : 'calls'} · about {tokens(estimate.input_tokens + estimate.output_tokens)} tokens · {dollars(estimate.usd)} (estimate)
       <span className="block text-xs text-gray-600">Thinking depth: {depths[estimate.effort] ?? estimate.effort}. Change it in Settings.</span>
     </p> : <p>No merchants to analyze.</p>}
     <div className="flex items-center justify-end gap-2">
       <button type="button" disabled={busy} className="min-h-11 px-2 text-indigo-700" onClick={onCancel}>Cancel</button>
-      <button type="button" disabled={busy || !estimate.patterns} onClick={onStart}
-        className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">Start</button>
+      <button type="button" disabled={busy || tooLong || (edited ? !draft.trim() : !estimate.patterns)} onClick={() => edited ? onEstimate(draft.trim()) : onStart()}
+        className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">{edited ? 'Update estimate' : 'Start'}</button>
     </div>
   </section>
 }
@@ -113,7 +141,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
   // First-screen choice when the confirmed model has pending merchants.
   const [choosing, setChoosing] = useState(false)
   const [errorKind, setErrorKind] = useState<'ordinary' | 'scan'>()
-  const scan = since ? { reanalyze: true, since } : {}
+  const [activePrompt, setActivePrompt] = useState<string>()
+  const scan = since ? { reanalyze: true, since, classification_prompt: activePrompt } : {}
   const groups = result?.groups ?? []
   const options = result?.options ?? []
   const proposals = proposalsFor(groups, options, drafts)
@@ -195,11 +224,13 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setResult(undefined)
     setOffer(undefined)
     setSince(undefined)
+    setActivePrompt(undefined)
     setChoosing(false)
   }
 
   async function cancelOffer() {
-    if (!since) {
+    if (!since || (result?.dry_run && !result.pending_patterns)) {
+      setError('')
       setOffer(undefined)
       return
     }
@@ -207,6 +238,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setError('')
     setErrorKind(undefined)
     setSince(undefined)
+    setActivePrompt(undefined)
     setChoosing(false)
     setBusy(true)
     try {
@@ -251,7 +283,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     return null
   }
 
-  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze') {
+  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt) {
     setBusy(true)
     if (action !== 'scan-retry') {
       setError('')
@@ -268,12 +300,17 @@ export function OrganizeTransactions({ onChange, accountName }: {
         return
       }
       if (action === 'offer') {
-        setOffer(await applyRules('organize', true, { reanalyze: true }))
+        const updated = await applyRules('organize', true, { reanalyze: true, classification_prompt: guidance })
+        if (!updated.estimate || (guidance && (updated.classification_prompt ?? updated.default_prompt) !== guidance)) {
+          setError('Could not confirm this prompt. Refresh the estimate before starting.')
+          return
+        }
+        setOffer(updated)
         return
       }
       if (action === 'scan-retry') {
         if (!since) return
-        const refreshed = await applyRules('organize', true, { reanalyze: true, since })
+        const refreshed = await applyRules('organize', true, scan)
         if (!refreshed.estimate) {
           setOffer(undefined)
           setError('Automatic categorization is off or not set up. Turn it on in Settings, then try again.')
@@ -287,7 +324,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       if (action === 'reanalyze') {
         if (!offer?.reanalyze_since) return
-        const pass = { reanalyze: true, since: offer.reanalyze_since }
+        const pass = { reanalyze: true, since: offer.reanalyze_since, classification_prompt: offer.classification_prompt }
+        setActivePrompt(pass.classification_prompt)
         setSince(pass.since)
         setOffer(undefined)
         setChoosing(false)
@@ -346,8 +384,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
     const keepLabel = 'Keep ' + g.from
     const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
     const markOnly = !!g.review_only
-    // An uncategorized pending expense is waiting for the bank, not for an
-    // analysis retry or a review tick. Its existing row editor is the manual path.
+    // An uncategorized pending expense is waiting for the bank, not for a
+    // review tick when it cannot be analyzed (split/hidden or unnamed). An
+    // analyzable pending group follows the normal analysis flow below.
     const pendingWaiting = markOnly && g.from_id === 0 && (g.status ?? '').split(' · ').includes('Pending')
     const showReason = g.review && !original.ready && (g.can_keep || !g.no_suggestion || g.from_id === 0)
     return <div key={g.key} className="space-y-2 py-3">
@@ -363,7 +402,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
           {(g.status ?? '').includes('Split') && <p>Its split details stay as they are.</p>}
         </div>
         : <p className="text-xs text-amber-800">{g.status} · Marks reviewed only. Keeps the current category and splits.</p>)
-        : showReason && <p className="text-xs text-amber-800">{g.reason}</p>}
+        : <>
+          {g.pending && <p className="text-xs text-amber-800">Pending · this purchase has not posted yet. You can analyze it now; its category choice carries over when it posts.</p>}
+          {showReason && <p className="text-xs text-amber-800">{g.reason}</p>}
+          {g.limitation && !g.reason?.includes(g.limitation) && <p className="text-xs text-amber-800">{g.limitation}</p>}
+        </>}
       {g.review && !markOnly && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
         placeholder="Choose a category…"
         extras={[
@@ -433,7 +476,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
           {message && <p role="status">{message}</p>}
           {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         </>}
-        {offer?.estimate && !progress && <ReanalyzePanel model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
+        {offer?.estimate && !progress && <ReanalyzePanel key={offer.reanalyze_since} original={offer.default_prompt}
+          guidance={offer.classification_prompt} onEstimate={text => void run('offer', text)} model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
           onStart={() => void run('reanalyze')} onCancel={() => void cancelOffer()} />}
         {choosingAnalysis && <section aria-label="Choose how to analyze" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2">
           <span className="text-gray-600">{groupCount(pending)} not analyzed yet. Nothing is sent to {modelName} until you choose.</span>
@@ -442,6 +486,12 @@ export function OrganizeTransactions({ onChange, accountName }: {
             <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void run('offer')}>Re-analyze all merchants</button>
           </div>
         </section>}
+        {since && preview?.model && !pending && !error && <div className="flex flex-wrap items-center gap-4">
+          <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700"
+            onClick={() => void run('offer')}>Edit prompt and re-analyze</button>
+          {!!preview.scan_rows?.length && <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700"
+            onClick={() => downloadScan(preview)}>Download {number(preview.scan_rows.length)} ledger rows (JSON)</button>}
+        </div>}
         {canReanalyze && <p className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2">
           <span className="text-gray-600">Changed models or categories?</span>
           <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void run('offer')}>Re-analyze all merchants</button>

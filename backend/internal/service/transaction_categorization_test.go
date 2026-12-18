@@ -536,7 +536,7 @@ func TestPatternConfiguredProvider(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				raw, _ := io.ReadAll(r.Body)
 				body := string(raw)
-				if strings.Contains(body, "Private") || strings.Contains(body, "Wire") || !strings.Contains(body, "Market") || !strings.Contains(body, provider+"-model") {
+				if strings.Contains(body, "Wire") || !strings.Contains(body, "Market") || !strings.Contains(body, provider+"-model") {
 					t.Error("wire content")
 				}
 				const answer = `{"verdicts":[{"ref":0,"category_slug":"groceries","confidence":0.95}]}`

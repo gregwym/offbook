@@ -45,6 +45,7 @@ func TestOrganizeReviewOnly(t *testing.T) {
 	pending := mkTxn(t, db, uid, account, merchant("Late Pending"), func(r *model.Transaction) {
 		r.Amount = decimal.NewFromInt(-31)
 		r.Pending = true
+		r.HiddenAt = new(time.Now().UTC())
 	})
 	split := mkTxn(t, db, uid, account, merchant("Split Cafe"), withPlaidDefaultCategory(groceries), func(r *model.Transaction) {
 		r.Amount = decimal.NewFromInt(-10)
@@ -141,7 +142,7 @@ func TestOrganizeReviewOnly(t *testing.T) {
 		}
 		return g
 	}
-	keyPending := checkGroup("LATE PENDING", "Pending", "Uncategorized", 0).Key
+	keyPending := checkGroup("LATE PENDING", "Pending · Hidden", "Uncategorized", 0).Key
 	keySplit := checkGroup("SPLIT CAFE", "Split", "Groceries", groceries).Key
 	keyBoth := checkGroup("BOTH PENDING SPLIT", "Pending · Split", "Uncategorized", 0).Key
 	if keyPending == "" || keySplit == "" || keyBoth == "" || keyPending == keySplit || keyPending == keyBoth || keySplit == keyBoth {
