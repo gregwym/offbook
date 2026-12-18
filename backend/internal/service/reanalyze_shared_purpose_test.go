@@ -632,4 +632,37 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			t.Fatal(err)
 		}
 	})
+
+	t.Run("daily processes more than one batch without skipping or panicking", func(t *testing.T) {
+		f := newMPFixture(t)
+		f.fake.respond = groceryAnswer
+		const merchants = 30
+		for i := range merchants {
+			row := mkTxn(t, f.db, f.uid, f.acct, merchant(fmt.Sprintf("Daily Batch Market %02d", i)))
+			sourceFor(t, f.db, row, "bank", mediumBank)
+			if err := f.db.Model(row).Update("created_at", time.Now().UTC()).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		budget := 5
+		daily, err := f.svc.Daily(ctx, f.uid, &budget)
+		if err != nil || daily.SavedPatterns != merchants {
+			t.Fatalf("daily: %+v err=%v", daily, err)
+		}
+		if f.fake.calls != 2 || len(f.fake.candidates) != 2 {
+			t.Fatalf("daily calls=%d batches=%d, want 2", f.fake.calls, len(f.fake.candidates))
+		}
+		seen := map[string]bool{}
+		for _, call := range f.fake.candidates {
+			for _, c := range call {
+				if c.MerchantName == nil || seen[*c.MerchantName] {
+					t.Fatalf("daily candidate missing or duplicated: %+v", c)
+				}
+				seen[*c.MerchantName] = true
+			}
+		}
+		if len(seen) != merchants {
+			t.Fatalf("daily candidates=%d, want %d", len(seen), merchants)
+		}
+	})
 }

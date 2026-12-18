@@ -673,10 +673,8 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		return ErrCategorizationSettings
 	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
-	for batch := range slices.Chunk(b.pending, s.batchSize) {
-		if *budget <= 0 {
-			break
-		}
+	for *budget > 0 && len(b.pending) > 0 {
+		batch := b.pending[:min(s.batchSize, len(b.pending))]
 		var p *ResolvedProvider
 		var err error
 		if s.globalSettings != nil {
