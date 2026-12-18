@@ -120,23 +120,61 @@ func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (m
 		SecurityMovement bool
 	}
 	var rows []source
+	// Split the three explicit source links before picking the latest
+	// revision. Keeping them in one OR made Postgres pair every requested
+	// transaction with every source row for the owner.
 	err := db.WithContext(ctx).Raw(`
- SELECT DISTINCT ON (t.id) t.id AS transaction_id,s.product,p.value,
-        s.product='investment' AND t.asset_id <> a.primary_quote_asset_id AS security_movement
- FROM transactions t
- JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id
- JOIN plaid_source_rows s ON s.user_id=t.user_id AND s.outcome='booked' AND s.event<>'removed'
- JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
- WHERE t.user_id=? AND t.id IN ? AND t.deleted_at IS NULL
-   AND (s.transaction_id = t.id
-     OR (s.product='investment' AND t.transfer_pair_id IS NOT NULL AND EXISTS (
-       SELECT 1 FROM transactions partner
-       WHERE partner.user_id=t.user_id AND partner.account_id=t.account_id
-         AND partner.deleted_at IS NULL AND s.transaction_id=partner.id
-         AND (partner.id=t.transfer_pair_id OR partner.transfer_pair_id=t.transfer_pair_id AND partner.id<>t.id)))
-     OR (s.product='investment' AND t.plaid_transaction_id IS NOT NULL
-       AND (t.plaid_transaction_id=s.provider_id OR t.plaid_transaction_id=s.provider_id || ':cash')))
- ORDER BY t.id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
+ WITH targets AS (
+   SELECT t.id, t.user_id, t.account_id, t.asset_id, t.transfer_pair_id,
+          t.plaid_transaction_id, a.primary_quote_asset_id
+   FROM transactions t
+   JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id
+   WHERE t.user_id=? AND t.id IN ? AND t.deleted_at IS NULL
+ ), target_providers AS (
+   SELECT id AS tid, plaid_transaction_id AS provider_id FROM targets WHERE plaid_transaction_id IS NOT NULL
+   UNION
+   SELECT id, left(plaid_transaction_id, length(plaid_transaction_id)-5) FROM targets
+   WHERE plaid_transaction_id IS NOT NULL AND right(plaid_transaction_id, 5)=':cash'
+ ), candidates AS (
+   SELECT tg.id AS tid, tg.asset_id, tg.primary_quote_asset_id, s.product, p.value,
+          COALESCE(s.replay_seen_at, s.first_seen_at) AS seen_at, s.id AS sid
+   FROM targets tg
+   JOIN plaid_source_rows s ON s.transaction_id=tg.id AND s.user_id=tg.user_id
+     AND s.outcome='booked' AND s.event<>'removed'
+   JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+   UNION ALL
+   SELECT tg.id, tg.asset_id, tg.primary_quote_asset_id, s.product, p.value,
+          COALESCE(s.replay_seen_at, s.first_seen_at), s.id
+   FROM targets tg
+   JOIN transactions partner ON partner.id=tg.transfer_pair_id
+     AND partner.user_id=tg.user_id AND partner.account_id=tg.account_id AND partner.deleted_at IS NULL
+   JOIN plaid_source_rows s ON s.transaction_id=partner.id AND s.user_id=tg.user_id AND s.product='investment'
+     AND s.outcome='booked' AND s.event<>'removed'
+   JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+   WHERE tg.transfer_pair_id IS NOT NULL
+   UNION ALL
+   SELECT tg.id, tg.asset_id, tg.primary_quote_asset_id, s.product, p.value,
+          COALESCE(s.replay_seen_at, s.first_seen_at), s.id
+   FROM targets tg
+   JOIN transactions partner ON partner.transfer_pair_id=tg.transfer_pair_id
+     AND partner.id<>tg.id AND partner.user_id=tg.user_id AND partner.account_id=tg.account_id AND partner.deleted_at IS NULL
+   JOIN plaid_source_rows s ON s.transaction_id=partner.id AND s.user_id=tg.user_id AND s.product='investment'
+     AND s.outcome='booked' AND s.event<>'removed'
+   JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+   WHERE tg.transfer_pair_id IS NOT NULL
+   UNION ALL
+   SELECT tg.id, tg.asset_id, tg.primary_quote_asset_id, s.product, p.value,
+          COALESCE(s.replay_seen_at, s.first_seen_at), s.id
+   FROM target_providers tp
+   JOIN targets tg ON tg.id=tp.tid
+   JOIN plaid_source_rows s ON s.user_id=tg.user_id AND s.product='investment'
+     AND s.provider_id=tp.provider_id AND s.outcome='booked' AND s.event<>'removed'
+   JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
+ )
+ SELECT DISTINCT ON (tid) tid AS transaction_id, product, value,
+        product='investment' AND asset_id<>primary_quote_asset_id AS security_movement
+ FROM candidates
+ ORDER BY tid, seen_at DESC, sid DESC`, uid, ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

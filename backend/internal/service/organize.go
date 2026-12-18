@@ -37,7 +37,7 @@ type Organizer struct {
 	manualEvidence map[merchantKey][]repeatHistoryEntry
 }
 
-func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64) (Organizer, error) {
+func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, bankCache *bankCategoryCache) (Organizer, error) {
 	o := Organizer{choices: map[merchantKey]merchantChoice{}, manualEvidence: map[merchantKey][]repeatHistoryEntry{}}
 	rows, err := repository.ManualChoices(ctx, db, uid)
 	if err != nil {
@@ -49,7 +49,10 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64) (Organizer, erro
 			ids = append(ids, t.ID)
 		}
 	}
-	bank, err := repository.BankCategories(ctx, db, uid, ids)
+	if bankCache == nil {
+		bankCache = newBankCategoryCache(ctx, db, uid)
+	}
+	bank, err := bankCache.load(ids)
 	if err != nil {
 		return Organizer{}, err
 	}
@@ -91,7 +94,7 @@ func ImportOrganizer(ctx context.Context, db *gorm.DB, uid int64) Organizer {
 	var o Organizer
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		o, err = loadOrganizer(ctx, tx, uid)
+		o, err = loadOrganizer(ctx, tx, uid, nil)
 		return err
 	})
 	if err != nil {

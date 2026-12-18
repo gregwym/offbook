@@ -375,7 +375,8 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 			liveRows = append(liveRows, row)
 		}
 	}
-	bank, err := repository.BankCategories(ctx, w.db, claim.UserID, func() []int64 {
+	bankCache := newBankCategoryCache(ctx, w.db, claim.UserID)
+	bank, err := bankCache.load(func() []int64 {
 		var ids []int64
 		for i := range liveRows {
 			if liveRows[i].Source == "plaid" {
@@ -389,7 +390,7 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 		return out, fmt.Errorf("db: %w", err)
 	}
 	account := loadClassificationAccount(ctx, w.db, claim.UserID, claim.AccountID)
-	history := loadAccountHistory(ctx, w.db, claim.UserID, claim.AccountID, time.Time{})
+	history := loadAccountHistory(ctx, w.db, claim.UserID, claim.AccountID, time.Time{}, bankCache)
 	book := &patternBook{
 		includePredictions: true,
 		ctx:                ctx, db: w.db, uid: claim.UserID,
