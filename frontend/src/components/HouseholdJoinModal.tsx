@@ -1,44 +1,94 @@
 import { useState } from 'react'
+import { useNavigate } from 'react-router-dom'
 import { Home, Mail, X } from 'lucide-react'
 import { acceptInvite, createHousehold } from '../api/households'
 import { useScopeStore } from '../store/scopeStore'
+import { SCOPE_HOUSEHOLD } from '../types/scope'
 
 type Mode = 'create' | 'join'
 
 // HouseholdJoinModal handles both "create a household" and "accept an
-// invite". On success it re-hydrates the scope store so the sidebar swaps
-// to household routes immediately, then closes itself.
+// invite". After the write succeeds it refreshes /me/scope only; once the
+// refreshed view includes the household book and its id, it closes and
+// opens household Insights. A failed refresh keeps the modal open so Retry
+// re-reads scope without repeating the write.
 export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
   const [mode, setMode] = useState<Mode>('create')
   const [name, setName] = useState('')
   const [token, setToken] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  // Set once the create/accept write succeeds. From then on only the read
+  // refresh may be retried; the original submit button is no longer shown.
+  const [savedMode, setSavedMode] = useState<Mode | null>(null)
+  const [refreshError, setRefreshError] = useState<string | null>(null)
   const hydrate = useScopeStore((s) => s.hydrate)
+  const navigate = useNavigate()
+
+  const refreshConfirmedHousehold = async (): Promise<boolean> => {
+    await hydrate()
+    const scope = useScopeStore.getState()
+    return (
+      scope.hydrated &&
+      scope.available.includes(SCOPE_HOUSEHOLD) &&
+      scope.householdId != null
+    )
+  }
+
+  const finishJoin = () => {
+    onClose()
+    navigate('/h/insights')
+  }
+
+  const refreshFailure = (saved: Mode) =>
+    `${saved === 'join' ? 'Invite accepted' : 'Household created'}, but we couldn't refresh your books. Retry to check again.`
 
   const submit = async () => {
+    if (submitting || savedMode) return
     setError(null)
+    if (mode === 'create' && !name.trim()) {
+      setError('Name is required')
+      return
+    }
+    if (mode === 'join' && !token.trim()) {
+      setError('Invite token is required')
+      return
+    }
+    const submittedMode = mode
     setSubmitting(true)
     try {
-      if (mode === 'create') {
-        if (!name.trim()) {
-          setError('Name is required')
-          return
-        }
+      if (submittedMode === 'create') {
         await createHousehold(name.trim())
       } else {
-        if (!token.trim()) {
-          setError('Invite token is required')
-          return
-        }
         await acceptInvite(token.trim())
       }
-      // Scope re-hydrate picks up the new membership + flips active to
-      // household. The sidebar swaps without a page reload.
-      await hydrate()
-      onClose()
     } catch (err) {
       setError(errMsg(err))
+      setSubmitting(false)
+      return
+    }
+    setSavedMode(submittedMode)
+    try {
+      if (await refreshConfirmedHousehold()) {
+        finishJoin()
+      } else {
+        setRefreshError(refreshFailure(submittedMode))
+      }
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const retryRefresh = async () => {
+    if (submitting || !savedMode) return
+    setRefreshError(null)
+    setSubmitting(true)
+    try {
+      if (await refreshConfirmedHousehold()) {
+        finishJoin()
+      } else {
+        setRefreshError(refreshFailure(savedMode))
+      }
     } finally {
       setSubmitting(false)
     }
@@ -71,8 +121,9 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={() => setMode('create')}
+            disabled={savedMode !== null}
             className={[
-              'flex-1 flex items-center justify-center gap-2 py-2 font-medium',
+              'flex-1 flex items-center justify-center gap-2 py-2 font-medium disabled:opacity-60',
               mode === 'create' ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-gray-500 hover:text-gray-700',
             ].join(' ')}
           >
@@ -81,8 +132,9 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
           <button
             type="button"
             onClick={() => setMode('join')}
+            disabled={savedMode !== null}
             className={[
-              'flex-1 flex items-center justify-center gap-2 py-2 font-medium',
+              'flex-1 flex items-center justify-center gap-2 py-2 font-medium disabled:opacity-60',
               mode === 'join' ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-gray-500 hover:text-gray-700',
             ].join(' ')}
           >
@@ -98,8 +150,9 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
+                disabled={savedMode !== null}
                 placeholder="Smith Household"
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-gray-50"
                 autoFocus
               />
               <p className="mt-1 text-xs text-gray-500">
@@ -116,8 +169,9 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
                 type="text"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
+                disabled={savedMode !== null}
                 placeholder="Paste the token your admin shared"
-                className="w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+                className="w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none disabled:bg-gray-50"
                 autoFocus
               />
               <p className="mt-1 text-xs text-gray-500">
@@ -127,8 +181,14 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
           )}
 
           {error && (
-            <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
               {error}
+            </div>
+          )}
+
+          {refreshError && (
+            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+              {refreshError}
             </div>
           )}
         </div>
@@ -141,14 +201,25 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
           >
             Cancel
           </button>
-          <button
-            type="button"
-            onClick={() => void submit()}
-            disabled={submitting || (mode === 'create' ? !name.trim() : !token.trim())}
-            className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
-          >
-            {submitting ? 'Joining…' : mode === 'create' ? 'Create household' : 'Accept invite'}
-          </button>
+          {refreshError ? (
+            <button
+              type="button"
+              onClick={() => void retryRefresh()}
+              disabled={submitting}
+              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+            >
+              {submitting ? 'Joining…' : 'Retry'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void submit()}
+              disabled={submitting || (mode === 'create' ? !name.trim() : !token.trim())}
+              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+            >
+              {submitting ? 'Joining…' : mode === 'create' ? 'Create household' : 'Accept invite'}
+            </button>
+          )}
         </div>
       </div>
     </div>

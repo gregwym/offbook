@@ -191,6 +191,15 @@ function clickScope(label: 'Personal' | 'Household') {
   fireEvent.click(within(aside).getByRole('button', { name: new RegExp(label) }))
 }
 
+function openJoinModal(): HTMLElement {
+  fireEvent.click(screen.getByRole('button', { name: /Create or join/i }))
+  return screen.getByRole('dialog')
+}
+
+function patchedPaths(): string[] {
+  return requests.filter((r) => r.startsWith('PATCH '))
+}
+
 beforeEach(() => {
   requests = []
   resetForRouteTest()
@@ -513,6 +522,259 @@ describe('book routes', () => {
     expectPersonalNav('/savings-goals', 'Goals')
     expect(requestedAnyHouseholdData()).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
+  })
+
+  it('InitialScopeRetry: /accounts recovers after failed scope loading without ledger requests or PATCH', async () => {
+    let scopeCalls = 0
+    let releasePending!: () => void
+    const pendingGate = new Promise<void>((resolve) => { releasePending = resolve })
+    installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
+    server.use(
+      http.get(`${API}/me/scope`, async () => {
+        scopeCalls += 1
+        if (scopeCalls === 1) {
+          return HttpResponse.json({ error: 'temporarily unavailable' }, { status: 503 })
+        }
+        if (scopeCalls === 2) {
+          await pendingGate
+          return HttpResponse.json({ error: 'temporarily unavailable' }, { status: 503 })
+        }
+        return item({ active: 'personal', available: ['personal'], household_id: null })
+      }),
+    )
+    renderAt('/accounts')
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't load/i)
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(path()).toBe('/accounts')
+    expect(document.querySelector('aside')).toBeNull()
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(requested('GET', '/accounts')).toBe(false)
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(countRequested('PATCH', '/me/scope')).toBe(0)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(scopeCalls).toBe(2))
+    expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull()
+    expect(countRequested('GET', '/me/scope')).toBe(2)
+    expect(requested('GET', '/accounts')).toBe(false)
+    expect(requestedAnyHouseholdData()).toBe(false)
+
+    releasePending()
+    expect(await screen.findByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(screen.getByRole('alert')).toBeInTheDocument()
+    expect(path()).toBe('/accounts')
+    expect(requested('GET', '/accounts')).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    expect(path()).toBe('/accounts')
+    expectPersonalNav('/accounts', 'Accounts')
+    expect(requested('GET', '/accounts')).toBe(true)
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(patchedPaths()).toEqual([])
+  })
+
+  it('InitialScopeRetry: /h/budgets recovers after a 503 and keeps the household deep link', async () => {
+    let scopeCalls = 0
+    installBookHandlers({ active: 'personal', available: ['personal', 'household'], householdId: 10 })
+    server.use(
+      http.get(`${API}/me/scope`, () => {
+        scopeCalls += 1
+        if (scopeCalls === 1) {
+          return HttpResponse.json({ error: 'temporarily unavailable' }, { status: 503 })
+        }
+        return item({ active: 'personal', available: ['personal', 'household'], household_id: 10 })
+      }),
+    )
+    renderAt('/h/budgets')
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(path()).toBe('/h/budgets')
+    expect(screen.queryByRole('heading')).toBeNull()
+    expect(screen.queryByRole('button', { name: /New budget|New shared budget/ })).toBeNull()
+    expect(requested('GET', '/budgets')).toBe(false)
+    expect(requestedAnyHouseholdData()).toBe(false)
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'New shared budget' })).toBeInTheDocument()
+    expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
+    expectHouseholdNav('/h/budgets', 'Budgets')
+    expect(path()).toBe('/h/budgets')
+    expect(requested('GET', '/households/10/shared-budgets')).toBe(true)
+    expect(requested('GET', '/budgets')).toBe(false)
+    expect(patchedPaths()).toEqual([])
+  })
+
+  it('CreateOrJoinRoute: creates and accepts from a personal page and enters /h/insights after confirmation', async () => {
+    let scopeView: { active: Scope; available: Scope[]; household_id: number | null } = {
+      active: 'personal',
+      available: ['personal'],
+      household_id: null,
+    }
+    installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
+    server.use(
+      http.get(`${API}/me/scope`, () => item(scopeView)),
+      http.post(`${API}/households`, () => {
+        scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
+        return item(fx.householdDetail.household)
+      }),
+      http.post(`${API}/invites/:token/accept`, () => {
+        scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
+        return item({})
+      }),
+    )
+
+    const created = renderAt('/budgets')
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    const createDialog = openJoinModal()
+    fireEvent.change(within(createDialog).getByRole('textbox'), { target: { value: 'Test House' } })
+    fireEvent.click(within(createDialog).getByRole('button', { name: 'Create household' }))
+
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(countRequested('POST', '/households')).toBe(1)
+    expect(countRequested('GET', '/me/scope')).toBe(2)
+    expect(requested('GET', '/h/dashboard')).toBe(true)
+    expect(patchedPaths()).toEqual([])
+    created.unmount()
+
+    requests = []
+    resetForRouteTest()
+    scopeView = { active: 'personal', available: ['personal'], household_id: null }
+    const accepted = renderAt('/accounts')
+    expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
+    const joinDialog = openJoinModal()
+    fireEvent.click(within(joinDialog).getAllByRole('button', { name: 'Accept invite' })[0])
+    fireEvent.change(within(joinDialog).getByRole('textbox'), { target: { value: 'synthetic-token' } })
+    fireEvent.click(within(joinDialog).getAllByRole('button', { name: 'Accept invite' })[1])
+
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
+    expect(countRequested('GET', '/me/scope')).toBe(2)
+    expect(requested('GET', '/h/dashboard')).toBe(true)
+    expect(patchedPaths()).toEqual([])
+    accepted.unmount()
+  })
+
+  it('CreateOrJoinRoute: failed write keeps the form and unconfirmed membership never mounts the household page', async () => {
+    let mode: 'fail' | 'unconfirmed' | 'confirmed' = 'fail'
+    let scopeView: { active: Scope; available: Scope[]; household_id: number | null } = {
+      active: 'personal',
+      available: ['personal'],
+      household_id: null,
+    }
+    installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
+    server.use(
+      http.get(`${API}/me/scope`, () => item(scopeView)),
+      http.post(`${API}/households`, () => {
+        if (mode === 'fail') {
+          return HttpResponse.json({ error: 'could not create household' }, { status: 400 })
+        }
+        if (mode === 'unconfirmed') {
+          scopeView = { active: 'personal', available: ['personal'], household_id: null }
+        } else {
+          scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
+        }
+        return item(fx.householdDetail.household)
+      }),
+    )
+    renderAt('/budgets')
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+
+    const failedDialog = openJoinModal()
+    fireEvent.change(within(failedDialog).getByRole('textbox'), { target: { value: 'Test House' } })
+    fireEvent.click(within(failedDialog).getByRole('button', { name: 'Create household' }))
+
+    expect(await within(failedDialog).findByRole('alert')).toHaveTextContent(/could not create household/i)
+    expect(path()).toBe('/budgets')
+    expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expect(within(failedDialog).getByRole('textbox')).toHaveValue('Test House')
+    expect(screen.queryByRole('navigation', { name: /Members/i })).toBeNull()
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(countRequested('POST', '/households')).toBe(1)
+    expect(countRequested('GET', '/me/scope')).toBe(1)
+
+    mode = 'unconfirmed'
+    fireEvent.click(within(failedDialog).getByRole('button', { name: 'Create household' }))
+    await waitFor(() => expect(countRequested('POST', '/households')).toBe(2))
+    expect(await within(failedDialog).findByRole('alert')).toHaveTextContent(/couldn't refresh your books/i)
+    expect(within(failedDialog).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    expect(within(failedDialog).queryByRole('button', { name: 'Create household' })).toBeNull()
+    expect(path()).toBe('/budgets')
+    expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Insights' })).toBeNull()
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(countRequested('GET', '/me/scope')).toBe(2)
+
+    mode = 'confirmed'
+    scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
+    fireEvent.click(within(failedDialog).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(countRequested('POST', '/households')).toBe(2)
+    expect(patchedPaths()).toEqual([])
+  })
+
+  it('MembershipRefreshRetry: a failed refresh after accepting an invite retries only the read and then enters the household', async () => {
+    let hasHousehold = false
+    let scopeCalls = 0
+    installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
+    server.use(
+      http.get(`${API}/me/scope`, () => {
+        scopeCalls += 1
+        if (!hasHousehold) {
+          return item({ active: 'personal', available: ['personal'], household_id: null })
+        }
+        if (scopeCalls === 2) {
+          return HttpResponse.json({ error: 'temporarily unavailable' }, { status: 503 })
+        }
+        return item({ active: 'household', available: ['personal', 'household'], household_id: 10 })
+      }),
+      http.post(`${API}/invites/:token/accept`, () => {
+        hasHousehold = true
+        return item({})
+      }),
+    )
+    renderAt('/budgets')
+    expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+
+    const dialog = openJoinModal()
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Accept invite' })[0])
+    fireEvent.change(within(dialog).getByRole('textbox'), { target: { value: 'synthetic-token' } })
+    fireEvent.click(within(dialog).getAllByRole('button', { name: 'Accept invite' })[1])
+
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent(/couldn't refresh your books/i)
+    expect(within(dialog).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
+    for (const button of within(dialog).getAllByRole('button', { name: 'Accept invite' })) {
+      expect(button).toBeDisabled()
+    }
+    expect(path()).toBe('/budgets')
+    expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
+    expect(requestedAnyHouseholdData()).toBe(false)
+    expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
+    expect(countRequested('GET', '/me/scope')).toBe(2)
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(path()).toBe('/h/insights'))
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expectHouseholdNav('/h/insights', 'Insights')
+    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
+    expect(countRequested('GET', '/me/scope')).toBe(3)
+    expect(patchedPaths()).toEqual([])
   })
 })
 

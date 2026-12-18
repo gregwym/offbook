@@ -53,7 +53,7 @@ const HOUSEHOLD_NAV: NavItem[] = [
 ]
 
 export function AppShell() {
-  const { active, available, householdId, hydrated, hydrate, setScope, syncActive } = useScopeStore()
+  const { active, available, householdId, hydrated, loading, error, hydrate, setScope, syncActive } = useScopeStore()
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -100,8 +100,29 @@ export function AppShell() {
   }
 
   // Wait for /me/scope before committing to a book or rendering any page so
-  // a delayed scope response cannot flash or query the wrong book.
+  // a delayed scope response cannot flash or query the wrong book. A failed
+  // first lookup stays on this gate with a manual Retry; nothing loads until
+  // the requested book can be verified.
   if (!hydrated) {
+    if (error && !loading) {
+      return (
+        <div className="flex h-screen w-screen items-center justify-center bg-gray-50 px-4">
+          <div role="alert" className="max-w-sm rounded-lg border border-gray-200 bg-white p-6 text-center">
+            <p className="text-sm font-medium text-gray-900">Couldn't load your books</p>
+            <p className="mt-1 text-xs text-gray-500">
+              We couldn't check which books are available. Try again.
+            </p>
+            <button
+              type="button"
+              onClick={() => void hydrate()}
+              className="mt-4 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+            >
+              Retry
+            </button>
+          </div>
+        </div>
+      )
+    }
     return (
       <div className="flex h-screen w-screen items-center justify-center bg-gray-50 text-sm text-gray-400">
         Loading…
