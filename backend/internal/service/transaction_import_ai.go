@@ -268,6 +268,9 @@ func (s *TransactionService) CommitJobWithChoices(ctx context.Context, userID, j
 		return nil, err
 	}
 	res.JobID = &jobID
+	if res.InsertedCount > 0 {
+		NotifyClassificationWork()
+	}
 	return res, nil
 }
 

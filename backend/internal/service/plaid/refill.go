@@ -17,6 +17,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 var ErrRefillChanged = errors.New("plaid originals changed since preview")
@@ -131,6 +132,9 @@ func (s *Service) RefillOriginals(ctx context.Context, userID, accountID int64, 
 	if err != nil {
 		return OriginalRefill{}, err
 	}
+	if out.Applied {
+		service.NotifyClassificationWork()
+	}
 	return out, nil
 }
 
@@ -181,9 +185,10 @@ func (s *Service) originalHistory(ctx context.Context, item *model.PlaidItem, ex
 }
 
 type refillTarget struct {
-	sourceID int64
-	row      *sourceCapture
-	text     string
+	sourceID      int64
+	transactionID int64
+	row           *sourceCapture
+	text          string
 }
 
 func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID int64, b refillBinding, rows []PlaidTransaction, preview string) error {
@@ -299,7 +304,7 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 			}
 			out.Descriptions++
 		}
-		changes = append(changes, refillTarget{old.ID, src, text})
+		changes = append(changes, refillTarget{sourceID: old.ID, transactionID: id, row: src, text: text})
 		if err := enc.Encode([]int64{id, old.ID}); err != nil {
 			return err
 		}
@@ -317,10 +322,14 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 	if preview != digest || len(changes) == 0 {
 		return ErrRefillChanged
 	}
+	var classIDs []int64
 	for _, change := range changes {
 		if change.sourceID == 0 {
 			if err := repo.Save(ctx, change.row.row, string(change.row.payload), ""); err != nil {
 				return err
+			}
+			if change.transactionID > 0 && !slices.Contains(classIDs, change.transactionID) {
+				classIDs = append(classIDs, change.transactionID)
 			}
 			continue
 		}
@@ -330,6 +339,14 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 		}
 		if !filled {
 			return ErrRefillChanged
+		}
+		if change.transactionID > 0 && !slices.Contains(classIDs, change.transactionID) {
+			classIDs = append(classIDs, change.transactionID)
+		}
+	}
+	if len(classIDs) > 0 {
+		if _, err := repository.EnqueueClassificationTransactions(ctx, tx, userID, classIDs, time.Now().UTC()); err != nil {
+			return err
 		}
 	}
 	out.Applied = true

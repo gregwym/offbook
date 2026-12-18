@@ -137,15 +137,10 @@ func main() {
 		},
 	})
 
-	// ai-transaction-categorization (#366, docs/ADR/0022): daily batch pass
-	// over every user who opted in via Settings (auto_categorize), scanning
-	// rows neither a rule nor the Plaid taxonomy could place. Runs
-	// regardless of whether Plaid is configured — manually-entered
-	// transactions are eligible too. Builds its own UserSettingsService
-	// instance (SecretBox derivation duplicated from router.go's
-	// newUserSettingsService) for the same reason the Plaid job builds its
-	// own service instances: the job runner must not share mutable state
-	// with the HTTP-facing services.
+	// Commit-driven automatic classification (#977): the old 24-hour daily
+	// classifier job is retired. Ledger/sync/import/manual write paths persist
+	// work items in the same transaction and wake this background worker;
+	// Plaid's hourly polling above remains unchanged.
 	aiCategorizeSum := sha256.Sum256([]byte(cfg.SessionSecret))
 	aiCategorizeBox, err := crypto.NewSecretBox(aiCategorizeSum[:])
 	if err != nil {
@@ -157,46 +152,16 @@ func main() {
 		repository.NewUserRepository(gormDB),
 		aiCategorizeBox,
 	).WithDB(gormDB)
-	aiCategorizeTxRepo := repository.NewTransactionRepository(gormDB)
-	aiCategorizeCatRepo := repository.NewCategoryRepository(gormDB)
-	patterns := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(gormDB), aiCategorizeCatRepo).WithBulkApply(aiCategorizeTxRepo, gormDB).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).WithGlobalPatterns(aiCategorizeGlobalSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
-
-	runner.Register(jobs.Job{
-		Name:         "ai-transaction-categorization",
-		Interval:     24 * time.Hour,
-		InitialDelay: 10 * time.Minute, // after plaid-transaction-sync's 3-minute delay
-		Run: func(ctx context.Context) (string, error) {
-			target, err := aiCategorizeGlobalSvc.ResolveCategorization(ctx)
-			if err != nil {
-				return "", err
-			}
-			if target == nil {
-				return "global categorization is off", nil
-			}
-			userIDs, err := repository.NewUserRepository(gormDB).ListIDs(ctx)
-			if err != nil {
-				return "", err
-			}
-			budget := cfg.AICategorizeDailyBudget
-			var scanned, categorized, aiCalls, usersRun int
-			for _, uid := range userIDs {
-				res, pErr := patterns.Daily(ctx, uid, &budget)
-				aiCalls += res.Calls
-				if pErr != nil {
-					log.Printf("[job] ai-transaction-categorization: user %d: %v", uid, pErr)
-					continue
-				}
-				usersRun++
-				scanned += res.Scanned
-				categorized += res.Updated
-				if budget <= 0 {
-					break // instance-wide daily budget exhausted (ADR-0022 §7)
-				}
-			}
-			return fmt.Sprintf("scanned %d, categorized %d, %d AI call(s) across %d/%d user(s)",
-				scanned, categorized, aiCalls, usersRun, len(userIDs)), nil
-		},
-	})
+	autoWorker := service.NewAutoClassificationWorker(
+		gormDB, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize,
+		cfg.AICategorizeDailyBudget, cfg.AICategorizeConfidenceThreshold,
+	).WithGlobalSettings(aiCategorizeGlobalSvc)
+	if recovered, rerr := autoWorker.Recover(context.Background()); rerr != nil {
+		log.Printf("[job] ai-auto-classification: recover: %v", rerr)
+	} else if recovered > 0 {
+		log.Printf("[job] ai-auto-classification: recovered %d unfinished item(s)", recovered)
+	}
+	go runAutoClassification(schedulerCtx, autoWorker, log.Printf)
 
 	// plaid-transaction-sync (#363, docs/ADR/0021): hourly polling
 	// pass over every active plaid_item, since a Tailscale-private host
@@ -322,5 +287,25 @@ func plaidSyncJob(plaidScheduler *plaidsvc.SyncScheduler) jobs.Job {
 			return fmt.Sprintf("synced %d, skipped %d, failed %d (accounts failed %d, holdings failed %d)",
 				res.Synced, res.Skipped, res.Failed, res.AccountsFailed, res.HoldingsFailed), nil
 		},
+	}
+}
+
+func runAutoClassification(ctx context.Context, worker *service.AutoClassificationWorker, logf func(string, ...any)) {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		res, err := worker.RunOnce(ctx)
+		if err != nil {
+			logf("[job] ai-auto-classification: %v", err)
+		} else if res.Accounts > 0 || res.Calls > 0 || res.Applied > 0 || res.Deferred > 0 {
+			logf("[job] ai-auto-classification: accounts=%d calls=%d applied=%d reviewed=%d deferred=%d pending=%d",
+				res.Accounts, res.Calls, res.Applied, res.Reviewed, res.Deferred, res.Pending)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-service.ClassificationWake():
+		case <-ticker.C:
+		}
 	}
 }

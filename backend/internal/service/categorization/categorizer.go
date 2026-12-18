@@ -15,8 +15,24 @@ type CategoryOption struct {
 }
 
 type ChoiceHistory struct {
-	Category string `json:"category"`
-	Count    int    `json:"count,omitempty"`
+	Category   string `json:"category"`
+	Count      int    `json:"count,omitempty"`
+	Source     string `json:"source,omitempty"`
+	Direction  string `json:"direction,omitempty"`
+	Correction bool   `json:"correction,omitempty"`
+}
+
+// HistoryExample is one account-scoped, sanitized prior transaction used as a
+// positive, negative or correction example. Model predictions can appear as
+// examples but are always labelled as predictions, never user confirmation.
+type HistoryExample struct {
+	Relation        string `json:"relation,omitempty"`
+	MerchantName    string `json:"merchant,omitempty"`
+	TransactionName string `json:"transaction_name,omitempty"`
+	Category        string `json:"category,omitempty"`
+	Direction       string `json:"direction,omitempty"`
+	Source          string `json:"source,omitempty"`
+	Correction      bool   `json:"correction,omitempty"`
 }
 
 type ProposalSummary struct {
@@ -42,6 +58,10 @@ type Candidate struct {
 	AmountSign string `json:"direction"`
 	// Optional classification context (issue #977). Never include local IDs,
 	// full source payloads, contact details or another user's data.
+	AccountID       int64             `json:"-"`
+	AccountType     string            `json:"account_type,omitempty"`
+	Institution     string            `json:"institution,omitempty"`
+	AccountCurrency string            `json:"account_currency,omitempty"`
 	TransactionName string            `json:"transaction_name,omitempty"`
 	Descriptions    []string          `json:"descriptions,omitempty"`
 	BankPrimary     string            `json:"bank_primary,omitempty"`
@@ -49,9 +69,13 @@ type Candidate struct {
 	BankSubtype     string            `json:"bank_subtype,omitempty"`
 	BankConfidence  string            `json:"bank_confidence,omitempty"`
 	Amounts         []string          `json:"amounts,omitempty"`
+	Dates           []string          `json:"dates,omitempty"`
 	Currency        string            `json:"currency,omitempty"`
 	Asset           string            `json:"asset,omitempty"`
+	Pending         bool              `json:"pending,omitempty"`
+	Kind            string            `json:"kind,omitempty"`
 	History         []ChoiceHistory   `json:"history,omitempty"`
+	Examples        []HistoryExample  `json:"examples,omitempty"`
 	PriorProposals  []ProposalSummary `json:"prior_proposals,omitempty"`
 }
 
@@ -72,6 +96,10 @@ type Verdict struct {
 	// AnalyzedCount lets a later batch summarize earlier suggestions without
 	// storing a second copy of the ledger. Optional for old cached rows.
 	AnalyzedCount int `json:"analyzed_count,omitempty"`
+	// GuidanceDigest identifies the effective guidance version. Guidance keeps
+	// the shared default or per-scan text traceable with the saved verdict.
+	GuidanceDigest string `json:"guidance_digest,omitempty"`
+	Guidance       string `json:"guidance,omitempty"`
 }
 
 // Categorizer is the AI transaction-categorization capability (ADR-0022),

@@ -128,6 +128,9 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			if res.RowsAffected != int64(len(receipt.Removed)) {
 				return ErrDifferenceChanged
 			}
+			if err := repository.RemoveClassificationTransactions(ctx, ts.db, uid, receipt.Removed); err != nil {
+				return err
+			}
 		}
 		for _, v := range changes {
 			if err := ts.writeRevision(ctx, a, v); err != nil {

@@ -20,7 +20,7 @@ type UserSettingsRepository interface {
 	// scheduler's pass order is deterministic.
 	ListAutoRefreshUserIDs(ctx context.Context) ([]int64, error)
 	// ListAutoCategorizeUserIDs returns the ids of every user who opted in to
-	// the daily AI categorization batch pass (#366, ADR-0022 §8). Ordered by
+	// legacy AI categorization opt-in (#366, ADR-0022 §8) retained for adoption. Ordered by
 	// user_id so the job's pass order is deterministic.
 	ListAutoCategorizeUserIDs(ctx context.Context) ([]int64, error)
 }

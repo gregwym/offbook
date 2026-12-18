@@ -283,6 +283,13 @@ func testMCPRefillOriginals(t *testing.T, binding string) {
 	if !call(account.ID, plan.Preview, false).Applied {
 		t.Fatal("not applied")
 	}
+	t.Cleanup(func() {
+		db.Unscoped().Where("user_id = ?", owner).Delete(&model.ClassificationWorkItem{})
+	})
+	var refillWork int64
+	if err := db.Model(&model.ClassificationWorkItem{}).Where("user_id = ? AND account_id = ?", owner, account.ID).Count(&refillWork).Error; err != nil || refillWork == 0 {
+		t.Fatalf("refill did not enqueue classification work: %d err=%v", refillWork, err)
+	}
 	call(account.ID, plan.Preview, true)
 	for _, m := range []string{"ok", "different"} {
 		mode.Store(m)

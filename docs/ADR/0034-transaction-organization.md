@@ -6,7 +6,7 @@ Accepted for [#815](https://github.com/gregwym/offbook/issues/815). Updates sect
 
 ## Context
 
-Bank and file imports left resolved transactions in the review inbox. The daily AI job cannot resolve the backlog for users who keep AI off. Replaying rules alone requires an existing rule and can also hide rows or rename merchants. Product reference: [Monarch transaction rules](https://help.monarch.com/hc/en-us/articles/360048393372-Transaction-Rules).
+Bank and file imports left resolved transactions in the review inbox. The retired daily AI job could not resolve the backlog for users who keep AI off. Replaying rules alone requires an existing rule and can also hide rows or rename merchants. Product reference: [Monarch transaction rules](https://help.monarch.com/hc/en-us/articles/360048393372-Transaction-Rules).
 
 ## Decision
 
@@ -16,4 +16,4 @@ Use the existing rule preview, apply log and undo for the explicit `organize` sc
 
 ## Consequences
 
-Import and organization make no provider calls for categorization. The opt-in daily job keeps its budget and skips reviewed flows and conflicting manual histories. A concurrent edit wins over a stale verdict. Old category clears without recorded provenance cannot be distinguished from missing assignments. The inbox groups by merchant before pagination. A large group may span pages. See `TestService_SyncTransactions_PostedAdoptsPendingFirstRule`, `TestOrganize_ManualClear`, `TestOrganize_ImportAndRepeat`, `TestOrganize_ExistingCorrectRepeatUndo`, `TestOrganize_DailyVerdictCannotOverwriteEdits` and `TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync`.
+Import and organization make no provider calls for categorization. The commit-driven automatic classification worker keeps the existing budget and respects reviewed flows, manual choices, rules and conflicting histories. A concurrent edit wins over a stale verdict. Old category clears without recorded provenance cannot be distinguished from missing assignments. The inbox groups by merchant before pagination. A large group may span pages. See `TestService_SyncTransactions_PostedAdoptsPendingFirstRule`, `TestOrganize_ManualClear`, `TestOrganize_ImportAndRepeat`, `TestOrganize_ExistingCorrectRepeatUndo`, `TestOrganize_DailyVerdictCannotOverwriteEdits` and `TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync`.

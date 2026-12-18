@@ -87,7 +87,7 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
       <textarea id="scan-guidance" value={draft} rows={5} disabled={busy}
         onChange={event => setDraft(event.target.value)} aria-describedby="scan-hint"
         className="w-full rounded-lg border border-gray-300 p-3 text-sm focus:outline-indigo-600" />
-      <p id="scan-hint" className="text-sm text-gray-600">Only for this scan. Editing starts a new scan. Daily categorization stays the same.</p>
+      <p id="scan-hint" className="text-sm text-gray-600">Only for this scan. Editing starts a new scan. Automatic classification keeps the shared default guidance.</p>
       {tooLong && <p role="alert">Shorten the prompt to 8 KB or less.</p>}
     </div>}
     {edited ? <p>Update the estimate before starting. This won’t call the model.</p> : estimate.patterns ? <p className="rounded-xl bg-gray-50 p-4">

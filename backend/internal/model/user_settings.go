@@ -21,10 +21,9 @@ type UserSettings struct {
 	// sends the user's held-symbol list upstream without a user action, so
 	// it must be explicitly enabled. Default false.
 	AutoPriceRefresh bool `gorm:"column:auto_price_refresh;not null;default:false" json:"auto_price_refresh"`
-	// AutoCategorize is the ADR-0022 §8 opt-in: the daily AI categorization
-	// batch pass sends uncategorized merchant strings to the user's configured
-	// AI provider without a per-import click, so it must be explicitly
-	// enabled. Default false, same shape as AutoPriceRefresh.
+	// AutoCategorize is the legacy ADR-0022 §8 opt-in retained for historical
+	// personal settings. Production now uses the commit-driven global worker;
+	// existing rows still carry their original consent start for adoption.
 	CategorizeSince *time.Time `json:"-"`
 	AutoCategorize  bool       `gorm:"column:auto_categorize;not null;default:false" json:"auto_categorize"`
 	// ReasoningEffort is the thinking depth for AI categorization (#954):

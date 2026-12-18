@@ -189,6 +189,9 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if err != nil {
 		return SyncInvestmentTransactionsResult{}, fmt.Errorf("plaid: apply investment history: %w", err)
 	}
+	if result.PairedInserted+result.CashInserted+result.SecurityInserted+result.Cancelled > 0 {
+		service.NotifyClassificationWork()
+	}
 	if reviewPending {
 		return result, ErrRelinkReview
 	}
@@ -285,6 +288,7 @@ func applyInvestmentHistory(
 	}
 	txRepo := repository.NewTransactionRepository(tx)
 	deletedAt := time.Now().UTC()
+	var removedClassIDs, createdClassIDs []int64
 	for key, date := range cancellations {
 		if err := service.WithdrawProviderEvidence(tx, userID, tx.Model(&model.Account{}).Select("id").Where("id=?", key.accountID), key.plaidID); err != nil {
 			return result, err
@@ -324,6 +328,7 @@ func applyInvestmentHistory(
 				return result, err
 			}
 			changes[observedPositionKey{row.AccountID, row.AssetID}] = true
+			removedClassIDs = append(removedClassIDs, row.ID)
 			removed = true
 		}
 		if removed {
@@ -437,6 +442,7 @@ func applyInvestmentHistory(
 			existing[key] = *plan.Security
 			recordChange(*plan.Security)
 			recordChange(*plan.Cash)
+			createdClassIDs = append(createdClassIDs, plan.Security.ID, plan.Cash.ID)
 			result.PairedInserted++
 			row.source.outcome("booked", "")
 		case ActionSingleCash, ActionSingleSecurity:
@@ -466,6 +472,7 @@ func applyInvestmentHistory(
 			}
 			existing[key] = *entry
 			recordChange(*entry)
+			createdClassIDs = append(createdClassIDs, entry.ID)
 			row.source.outcome("booked", "")
 		default:
 			result.Skipped++
@@ -480,6 +487,16 @@ func applyInvestmentHistory(
 	}
 	for key := range changes {
 		if err := refreshInvestmentPosition(ctx, tx, txRepo, userID, key); err != nil {
+			return result, err
+		}
+	}
+	if len(removedClassIDs) > 0 {
+		if err := repository.RemoveClassificationTransactions(ctx, tx, userID, removedClassIDs); err != nil {
+			return result, err
+		}
+	}
+	if len(createdClassIDs) > 0 {
+		if _, err := repository.EnqueueClassificationTransactions(ctx, tx, userID, createdClassIDs, time.Now().UTC()); err != nil {
 			return result, err
 		}
 	}

@@ -189,16 +189,32 @@ func (s *TransactionService) Create(ctx context.Context, userID int64, in Create
 	if err != nil {
 		return nil, err
 	}
+	enqueued := false
 	err = s.inTx(ctx, func(ts *TransactionService) error {
 		if err := ts.repo.Create(ctx, t); err != nil {
 			return fmt.Errorf("create transaction: %w", err)
+		}
+		if ts.db != nil && shouldAutoClassifyNew(t) {
+			n, qerr := repository.EnqueueClassificationTransactions(ctx, ts.db, userID, []int64{t.ID}, time.Now().UTC())
+			if qerr != nil {
+				return fmt.Errorf("enqueue classification: %w", qerr)
+			}
+			enqueued = n > 0
 		}
 		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
 	})
 	if err != nil {
 		return nil, err
 	}
+	if enqueued {
+		NotifyClassificationWork()
+	}
 	return t, nil
+}
+
+func shouldAutoClassifyNew(t *model.Transaction) bool {
+	method := strings.ToLower(value(t.CategorizationMethod))
+	return method == "" || method == "plaid_default"
 }
 
 // refreshPosition re-materializes the (account, asset) position from the
@@ -445,6 +461,11 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 			}
 			return fmt.Errorf("update transaction: %w", err)
 		}
+		if ts.db != nil && (in.CategoryID != nil || in.ClearCategory || in.Reviewed != nil || in.Hidden != nil) {
+			if err := repository.RemoveClassificationTransactions(ctx, ts.db, userID, []int64{id}); err != nil {
+				return fmt.Errorf("clear classification work: %w", err)
+			}
+		}
 		if in.Amount != nil {
 			if err := ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
 				return err
@@ -509,6 +530,9 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 			return nil, ErrTransactionNotFound
 		}
 		return nil, fmt.Errorf("replace splits: %w", err)
+	}
+	if len(splits) > 0 && s.db != nil {
+		_ = repository.RemoveClassificationTransactions(ctx, s.db, userID, []int64{id})
 	}
 	return s.Get(ctx, userID, id)
 }
@@ -638,6 +662,11 @@ func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) e
 				return ErrTransactionNotFound
 			}
 			return fmt.Errorf("soft delete transaction: %w", err)
+		}
+		if ts.db != nil {
+			if err := repository.RemoveClassificationTransactions(ctx, ts.db, userID, []int64{id}); err != nil {
+				return fmt.Errorf("clear classification work: %w", err)
+			}
 		}
 		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
 	})

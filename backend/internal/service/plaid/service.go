@@ -927,6 +927,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	// isolate individual failures — see SAVEPOINT helper below.
 	var reviewPending bool
 	var reviewWait error
+	var classificationEnqueued bool
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
 			return err
@@ -1007,6 +1008,15 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// clear the last pending row after that read, leaving a stale first report.
 		pendingCleared := make(map[int64]bool)
 		fresh := make(map[int64][]string)
+		classPlaid := map[int64][]string{}
+		markClassPlaid := func(accountID int64, plaidID string) {
+			if accountID == 0 || plaidID == "" {
+				return
+			}
+			if !slices.Contains(classPlaid[accountID], plaidID) {
+				classPlaid[accountID] = append(classPlaid[accountID], plaidID)
+			}
+		}
 		spIdx := 0
 
 		// withSavepoint wraps fn in a Postgres SAVEPOINT so a row-level
@@ -1140,6 +1150,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 						}
 						result.Modified++
 					}
+					markClassPlaid(ref.ID, pt.PlaidTransactionID)
 					if pt.source != nil {
 						pt.source.replaces = pt.PendingTransactionID
 					}
@@ -1171,6 +1182,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				return err
 			}
 			result.Inserted += n
+			if n > 0 {
+				markClassPlaid(ref.ID, pt.PlaidTransactionID)
+			}
 			if n > 0 && !row.Pending {
 				fresh[row.AccountID] = append(fresh[row.AccountID], pt.PlaidTransactionID)
 			}
@@ -1241,6 +1255,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				}
 				resurrectedIDs[ptxID] = struct{}{}
 				incoming.source.outcome("booked", "restored")
+				markClassPlaid(existing.AccountID, ptxID)
 				result.Resurrected++
 				diagnostic.imported(incoming, 1)
 			}
@@ -1313,6 +1328,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 					return err
 				}
 				pt.source.outcome("booked", "modified")
+				markClassPlaid(ref.ID, pt.PlaidTransactionID)
 				result.Modified++
 				diagnostic.imported(pt, 1)
 				return nil
@@ -1327,6 +1343,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		// Removals: soft-delete. ErrNotFound is benign (already deleted
 		// or never seen). A real DB error here is rare and almost always
 		// systemic — abort rather than DLQ a string ID with no payload.
+		var removedClassIDs []int64
 		var retiredAccountIDs []int64
 		for _, link := range state.accounts {
 			if link.Retired && link.AccountID != nil {
@@ -1383,6 +1400,12 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 				return fmt.Errorf("plaid: soft-delete removed: %w", err)
 			default:
 				result.Removed++
+				removedClassIDs = append(removedClassIDs, matching.ID)
+			}
+		}
+		if len(removedClassIDs) > 0 {
+			if err := repository.RemoveClassificationTransactions(ctx, tx, userID, removedClassIDs); err != nil {
+				return err
 			}
 		}
 
@@ -1427,6 +1450,18 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 			result.Inserted += recovered
 		}
 
+		if len(classPlaid) > 0 {
+			nowClass := time.Now().UTC()
+			for accountID, plaidIDs := range classPlaid {
+				n, err := repository.EnqueueClassificationPlaidTransactions(ctx, tx, userID, accountID, plaidIDs, nowClass)
+				if err != nil {
+					return err
+				}
+				if n > 0 {
+					classificationEnqueued = true
+				}
+			}
+		}
 		// Cursor advance — final write inside the same transaction. Always
 		// happens, even when result.Failed > 0: the whole point of the DLQ
 		// is to let good rows commit and let the cursor move past the
@@ -1441,6 +1476,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	if err != nil {
 		diagnostic.creditImported = 0 // The transaction rolled back.
 		return SyncTransactionsResult{}, err
+	}
+	if classificationEnqueued {
+		service.NotifyClassificationWork()
 	}
 	if reviewPending {
 		return SyncTransactionsResult{}, ErrRelinkReview

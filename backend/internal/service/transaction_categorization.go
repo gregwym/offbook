@@ -177,13 +177,19 @@ type analysisTask struct {
 }
 
 type patternBook struct {
-	prompt, namespace string
-	daily             bool
-	groups            []*pattern
-	pending           []*analysisTask
-	cats              map[int64]model.Category
-	slugs             map[string]int64
-	options           []categorization.CategoryOption
+	prompt, namespace  string
+	daily              bool
+	includePredictions bool
+	ctx                context.Context
+	db                 *gorm.DB
+	uid                int64
+	accountCache       map[int64]classificationAccount
+	historyCache       map[int64]accountHistorySnapshot
+	groups             []*pattern
+	pending            []*analysisTask
+	cats               map[int64]model.Category
+	slugs              map[string]int64
+	options            []categorization.CategoryOption
 	// The owner can also choose Transfer. The model cannot.
 	picks   []categorization.CategoryOption
 	cache   map[string]model.AICategorizationVerdict
@@ -224,7 +230,9 @@ func (b *patternBook) budget(id int64) string {
 }
 
 func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, since *time.Time, res *ApplyResult) (*patternBook, error) {
-	b := &patternBook{prompt: res.ClassificationPrompt, daily: daily, cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
+	b := &patternBook{prompt: res.ClassificationPrompt, daily: daily, ctx: ctx, db: s.db, uid: uid,
+		accountCache: map[int64]classificationAccount{}, historyCache: map[int64]accountHistorySnapshot{},
+		cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
 	var settings *model.UserSettings
 	var err error
 	if s.globalSettings != nil {
@@ -540,7 +548,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				groupKey = "investment:" + pairKey
 				reopen, evidenceOnly, reviewedWhilePending = false, false, false
 			} else {
-				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
+				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, classificationPurposeName(t), cat, src,
 					value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID),
 					t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
 				groupKey = purpose
@@ -652,10 +660,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		}
 		variants[g.cacheKey][analysisInputKey(g.candidate)] = true
 	}
-	// Groups with one cache key but different actual model inputs (for
-	// example a differently spelled raw merchant name) must not reuse each
-	// other's verdict. Give each input its own deterministic cache key only
-	// when such a collision exists; the usual path keeps the existing key.
+	// Groups with one base key but different actual model inputs (for example
+	// a differently spelled raw merchant name) must not reuse each other's
+	// verdict. Preserve the usual single-input key for old cache rows.
 	for _, g := range b.groups {
 		if len(variants[baseKeys[g]]) > 1 {
 			g.cacheKey = digest(baseKeys[g], analysisInputKey(g.candidate))
@@ -668,8 +675,12 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			r := &g.rows[i]
 			state = append(state, r.before.ID, r.before.UpdatedAt, r.after.Tags, value(r.after.CategorizationRuleID))
 		}
+		baseKey := b.namespace + baseKeys[g]
+		g.skipKey = "skip:" + b.namespace + digest(baseKey, state)
 		g.cacheKey = b.namespace + g.cacheKey
-		g.skipKey = "skip:" + b.namespace + digest(g.cacheKey, state)
+		if !daily && (len(g.candidate.History) > 0 || len(g.candidate.Examples) > 0) {
+			g.cacheKey = b.namespace + digest(g.cacheKey, g.candidate.History, g.candidate.Examples)
+		}
 		_, g.skipped = b.cache[g.skipKey]
 		// The owner dismissed this bank mapping before. In the organizer it
 		// becomes an open question again, so Analyze can weigh in.
@@ -753,13 +764,44 @@ func setCategory(t *model.Transaction, id int64, method string) {
 	}
 }
 
+// firstAccountBatch takes candidates from one account only, preserving order
+// and splitting on both the configured row count and compact prompt size.
+func firstAccountBatch(tasks []*analysisTask, options []categorization.CategoryOption, maxRows, maxChars int) []*analysisTask {
+	if len(tasks) == 0 {
+		return nil
+	}
+	if maxRows <= 0 {
+		maxRows = 1
+	}
+	if maxChars <= 0 {
+		maxChars = categorization.MaxCompactPromptChars
+	}
+	accountID := tasks[0].candidate.AccountID
+	var selected []*analysisTask
+	var candidates []categorization.Candidate
+	for _, task := range tasks {
+		if task.candidate.AccountID != accountID || len(selected) >= maxRows {
+			continue
+		}
+		candidate := task.candidate
+		candidate.Ref = len(candidates)
+		trial := append(append([]categorization.Candidate(nil), candidates...), candidate)
+		if len(selected) > 0 && len(categorization.BuildCompactPrompt(trial, options)) > maxChars {
+			break
+		}
+		selected = append(selected, task)
+		candidates = trial
+	}
+	return selected
+}
+
 func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, res *ApplyResult) error {
 	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
 		return ErrCategorizationSettings
 	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
 	for *budget > 0 && len(b.pending) > 0 {
-		batch := b.pending[:min(s.batchSize, len(b.pending))]
+		batch := firstAccountBatch(b.pending, b.options, s.batchSize, categorization.MaxCompactPromptChars)
 		var p *ResolvedProvider
 		var err error
 		if s.globalSettings != nil {
@@ -819,6 +861,13 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			}
 			savedVerdict := v
 			savedVerdict.AnalyzedCount = task.candidate.Count
+			savedVerdict.GuidanceDigest = digest(categorization.SystemPrompt(b.prompt))[:16]
+			if !b.daily {
+				savedVerdict.Guidance = categorization.DefaultGuidance
+				if b.prompt != "" {
+					savedVerdict.Guidance = b.prompt
+				}
+			}
 			data, err := json.Marshal(savedVerdict)
 			if err != nil {
 				return err

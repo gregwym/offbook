@@ -118,7 +118,7 @@ export function RulesPage() {
       if (undoErrorCode(err) === 'RULE_APPLY_NOT_UNDOABLE') {
         // Already undone (another tab) or a newer run exists: show what is
         // actually undoable now.
-        setUndoError('That re-apply can no longer be undone: only the latest re-apply can be undone, once.')
+        setUndoError('That change can no longer be undone: only the latest apply run can be undone, once.')
         getLatestApplyRun().then(setLastRun).catch(() => setLastRun(null))
       } else {
         setUndoError('Could not undo the last re-apply. Nothing was changed; try again.')
@@ -216,7 +216,7 @@ export function RulesPage() {
             className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
           >
             <Undo2 size={16} />
-            {undoing ? 'Undoing…' : 'Undo re-apply'}
+            {undoing ? 'Undoing…' : lastRun.scope === 'auto' ? 'Undo automatic changes' : 'Undo re-apply'}
           </button>
         </div>
       )}

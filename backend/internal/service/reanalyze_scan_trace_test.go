@@ -30,7 +30,7 @@ func (w *reanalyzeScanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 	if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
 		return nil, e
 	}
-	var p struct{ Patterns []categorization.Candidate }
+	var patterns []categorization.Candidate
 	for _, m := range body.Messages {
 		if m.Role == "system" {
 			w.systems = append(w.systems, m.Content)
@@ -39,12 +39,14 @@ func (w *reanalyzeScanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 			if strings.Contains(m.Content, "transaction_id") || strings.Contains(m.Content, "account_id") {
 				return nil, fmt.Errorf("internal fields sent")
 			}
-			if e := json.Unmarshal([]byte(m.Content), &p); e != nil {
+			parsed, _, e := categorization.ParseCompactPrompt(m.Content)
+			if e != nil {
 				return nil, e
 			}
+			patterns = parsed
 		}
 	}
-	if len(p.Patterns) == 0 {
+	if len(patterns) == 0 {
 		return nil, fmt.Errorf("empty request")
 	}
 	w.calls++
@@ -52,7 +54,7 @@ func (w *reanalyzeScanWire) RoundTrip(r *http.Request) (*http.Response, error) {
 		return &http.Response{StatusCode: 503, Header: http.Header{}, Body: io.NopCloser(strings.NewReader("{}"))}, nil
 	}
 	var vs []map[string]any
-	for _, c := range p.Patterns {
+	for _, c := range patterns {
 		if c.Ref != len(vs) {
 			return nil, fmt.Errorf("bad ref")
 		}
@@ -279,7 +281,7 @@ func TestReanalyzePromptCycle(t *testing.T) {
 			req.Analyze = true
 			req.AnalysisKey = r.AnalysisKey
 			r, err = svc.Organize(ctx, f.uid, true, req)
-			if err != nil || w.calls != n+1+i || r.PendingPatterns != 2-2*i || !strings.Contains(w.systems[w.calls-1], prompt) || strings.Contains(w.systems[w.calls-1], categorization.DefaultGuidance) || !strings.Contains(w.systems[w.calls-1], "Return JSON only") {
+			if err != nil || w.calls != n+1+i || r.PendingPatterns != 2-2*i || !strings.Contains(w.systems[w.calls-1], prompt) || strings.Contains(w.systems[w.calls-1], categorization.DefaultGuidance) || !strings.Contains(w.systems[w.calls-1], "Return compact CSV rows only") {
 				t.Fatal("wrong prompt or batch", err, r.PendingPatterns, w.calls)
 			}
 			r, err = svc.Organize(ctx, f.uid, true, pass)

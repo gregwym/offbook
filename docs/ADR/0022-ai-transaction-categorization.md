@@ -4,7 +4,7 @@ Per-user provider consent and opt-in are superseded by [ADR 0037](0037-global-ai
 
 
 ## Status
-[ADR 0035](0035-category-patterns.md) supersedes the provider, payload, consent, cache identity, eligibility and confidence policy. The daily job and configuration knobs remain.
+[ADR 0035](0035-category-patterns.md) supersedes the provider, payload, consent, cache identity, eligibility and confidence policy. Issue #977 retired the 24-hour daily classifier job in favor of a commit-driven background worker; the existing budget and batch configuration knobs remain.
 
 Accepted (M14 / #366). [ADR 0034](0034-transaction-organization.md) updates the order, timing of cache reads and review eligibility in sections 2, 3 and 5.
 
@@ -67,7 +67,7 @@ Enforced structurally, not by a priority field:
   adjustments have no merchant text and are out of scope for a spending
   categorizer).
 - **plaid_default** is what a row keeps if AI declines (no confident
-  verdict, no provider configured, or the daily budget is exhausted) — the
+  verdict, no provider configured, or the instance budget is exhausted) — the
   row is unchanged, so it keeps surfacing in "Needs review" exactly as
   before this feature shipped.
 - If the user later adds a **rule** that matches an AI-categorized row, the
@@ -75,38 +75,15 @@ Enforced structurally, not by a priority field:
   treats `categorization_method='ai'` the same as `'plaid_default'` (only
   `'manual'` is skipped), so rule-over-AI precedence needs no new code.
 
-### 3. Post-import batch pass, not an inline sync-path call
+### 3. Commit-driven background worker replaces the daily job
 
-A new in-app job (`internal/service/jobs`, ADR-0020), registered in
-`cmd/server/main.go` alongside `plaid-transaction-sync`, runs once daily
-(staggered `InitialDelay` so it operates on same-day-synced rows) over
-every user who has opted in (`user_settings.auto_categorize`). It does
-**not** touch the Plaid sync drain (`plaid/transaction_mapping.go`) or run
-inline with any request — keeping the sync path's existing transaction
-boundaries untouched and keeping AI latency off every import request.
+The 24-hour daily classifier job is retired. Plaid's hourly polling stays unchanged. Changed rows committed by automatic or manual sync, imports (including staged AI imports), manual entry and investment history persist a deduplicated queue item in the same database transaction; a background worker wakes after commit and can also resume from storage without a browser when a wake-up is lost or the process restarts. Work is claimed one account at a time, retried at a due time after failures, and leaves interrupted items recoverable. Each account turn sends at most one paid batch before the least recently served account gets the next turn; a disabled account keeps its pending items without blocking enabled accounts, and tight daily budgets are shared across accounts. Empty syncs, duplicate notifications and the worker's own writes create no new work. Upgrades do not enqueue old ledger rows, and model/install switches leave unfinished items pending rather than rescanning the ledger. The one-time legacy handoff uses the old opt-in scope and latest cached verdict as the available last-processing evidence to adopt only unreviewed ordinary flows first committed after both boundaries; a completion marker makes it idempotent, and without evidence or with the switch off it records completion without guessing or rescanning. The retired daily job did not keep a run log for no-call passes, so no broader backlog is inferred.
 
-`RunCategorizationPass` (`internal/service/transaction_categorization.go`)
-is the reusable per-user pass: it never imports `ai` directly (cycle, see
-§1) — the job in `main.go` resolves a `categorization.Categorizer` per user
-(mirroring `router.go`'s `extractorResolver`: Claude-only today, `nil` for
-Ollama/OpenAI users with a comment marking the fast-follow) and passes it
-in, exactly like the Plaid job builds its own service instances rather than
-sharing the HTTP-facing ones.
+The worker resolves the same global or legacy per-user target as Organize and calls the shared categorizer factory. A clear verdict for an existing non-transfer category at or above the configured threshold writes `category_id` and `categorization_method='ai'`, marks the row reviewed, and records the prior state in the existing undo run (`scope='auto'`) so the owner can correct the row or undo the latest run. Explicit manual decisions, rules, splits, hidden/restored rows, confirmed transfers and already-applied AI rows resolve locally without a model call. Ambiguous answers, omitted refs, transfer suggestions and new-category proposals leave the row unchanged for confirmation; no category is created automatically. A source/pending cancellation removes its queued work. A category rename, create or delete while a request is in flight invalidates that answer before it is cached or applied, and the next pass reclassifies under the latest taxonomy with a new cache key; apply also locks and verifies the target category snapshot. The worker records provenance and the guidance digest with saved verdicts.
 
-### 4. Payload minimization
+### 4. Compact, single-account payloads with shared context
 
-`categorization.Candidate` carries exactly three fields per row:
-`MerchantName`, `DescriptionClean`, `AmountSign` ("debit" | "credit" — the
-raw signed amount never leaves the process). No account ID, no date, no raw
-`Description`, no user identifier. `ClaudeCategorizer.Categorize` batches N
-candidates (`AI_CATEGORIZE_BATCH_SIZE`, default 20) plus the caller's
-`CategoryOption` list (id + slug) into one Messages call — "batch prompt
-sends N transactions per call, not one-per-call" is a cost requirement, not
-just a latency one. The PII ban is enforced the same way ADR-0003 enforces
-it everywhere else in this package: `noimport_test.go`'s import-graph walk
-already covers every file under `internal/service/ai`, including
-`claude_categorizer.go` — no `pii_repo` edge is reachable from this new
-file without failing that test.
+[ADR 0035](0035-category-patterns.md) and #977 supersede the original merchant-only candidate. Active Organize analysis and automatic processing send compact CSV tables to the provider, always within one account per batch, including the account's type, institution and currency, category tree, sanitized merchant and transaction names, representative descriptions, bank category details, direction, count, amount/date clues when available, and same-account statistics, confirmed examples, corrections and counter-examples. Same-account rows stay one account per batch but different uses of one merchant are kept separate by their transaction-name/description clue even when bank hints are identical or absent; only truly duplicate purposes collapse. Organize previews, full-reanalysis estimates, model requests, local scan rows and applied results all use that same separation. Earlier automatic predictions are labelled separately from user confirmation and never treated as confirmed answers. The worker uses the shared default guidance; full re-analysis may override guidance for that scan only. Local identifiers, account or transaction IDs, contact details, credentials, raw source payloads and another user's data never leave the server. The settings connectivity sample remains a fixed fictional check and never reads the ledger.
 
 ### 5. Confidence gate reuses the existing "Needs review" flow verbatim
 
@@ -129,7 +106,7 @@ uppercased, trimmed, `MerchantName` preferred over `DescriptionClean` (same
 priority the rule engine and `openRuleFromTxn`'s rule-seeding already use).
 Before calling the AI, the pass checks the cache first: a hit above
 threshold writes the row for free (no API call, doesn't count against the
-daily budget); a hit below threshold is skipped without a repeat API call
+instance budget); a hit below threshold is skipped without a repeat API call
 either (the merchant already has a known-poor verdict — retrying it daily
 would just burn budget for the same answer). Only a cache **miss** goes
 into an AI batch.
@@ -146,18 +123,7 @@ time (§2).
 
 ### 7. Per-instance daily AI-call budget
 
-`AI_CATEGORIZE_DAILY_BUDGET` (default 200 calls/day, config only — no DB
-row, no owner-facing knob yet) caps how many `Categorize` batch calls the
-job makes in one run, shared across every opted-in user in that run (a
-single in-memory counter, safe because the job runs single-goroutine —
-see `jobs.Runner.loop`, one goroutine per job). At `AI_CATEGORIZE_BATCH_SIZE`
-= 20 candidates/call, the default budget caps a day's AI categorization at
-4,000 transactions instance-wide — well beyond one household's daily
-transaction volume, bounding worst-case cost for a multi-tenant instance
-without needing a persistent counter table (the job's daily cadence *is*
-the reset). Rows that don't fit in the budget are simply left as they were
-— unprocessed, to be picked up by tomorrow's run — "stay uncategorized
-until tomorrow" per the acceptance criteria, no partial-row state to track.
+`AI_CATEGORIZE_DAILY_BUDGET` (default 200 calls/day) caps actual `Categorize` batch calls per UTC day across every user and the background worker. Counts are kept in the persistent `classification_budget_days` table and incremented atomically immediately before a request leaves the process, so a process restart does not reset the day's used budget and concurrent workers cannot overspend it. At `AI_CATEGORIZE_BATCH_SIZE` = 20 candidates/call, the default budget bounds a day's automatic calls; the batch splitter also respects the compact prompt size and keeps each batch within one account. Each account gets at most one paid batch per turn in least-recently-served order, so a small remaining budget reaches multiple accounts instead of one account's backlog; disabled accounts are skipped for the rest of that pass while keeping their pending work. When the budget is exhausted, unfinished queue items remain pending and the next budget window resumes only those pending items; it never triggers a new full rescan. Every new day starts a fresh budget row.
 
 ### 8. Opt-in, mirroring `auto_price_refresh`
 
@@ -196,7 +162,7 @@ Settings UI toggle mirrors `PriceSettingsSection` exactly.
   posture as `extractorResolver` for document extraction (ADR-0019 §6) —
   `nil` categorizer for those protocols, silently skipped by the batch
   pass (not an error).
-- The daily budget is a static config value, not a per-instance UI-editable
+- The instance budget is a static config value, not a per-instance UI-editable
   setting — acceptable for a first cut; if a self-hoster needs a different
   cap, `AI_CATEGORIZE_DAILY_BUDGET` is an env var like every other instance
   tuning knob in this codebase (`LOW_DISK_THRESHOLD_PCT`, etc.).

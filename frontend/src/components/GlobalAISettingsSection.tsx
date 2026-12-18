@@ -77,7 +77,7 @@ function errorMessage(err: unknown): string {
   return (err as { message?: string })?.message ?? 'Could not load AI settings.'
 }
 
-const classificationData = 'Organize and daily automatic categorization can send sanitized merchant and transaction names, representative descriptions, bank category details, currency, direction, counts and categories. Organize can also include asset hints, relevant prior choices and proposal summaries. Account and transaction IDs, contacts, credentials, raw records and other users’ data are excluded. More input can increase model costs. The re-analysis estimate covers that scan only.'
+const classificationData = 'Automatic categorization and Organize share the same classification guidance. After new or changed transactions are committed by sync, import or manual entry, automatic processing sends sanitized account context (type, institution, currency), merchant and transaction names, representative descriptions, bank category details, direction, counts, categories, same-account examples and corrections in compact batches kept within one account. Organize and full re-analysis can also include asset hints and earlier proposal summaries. Account and transaction IDs, contacts, credentials, raw records and other users’ data are excluded. More input can increase model costs. The re-analysis estimate covers that scan only.'
 
 function consentCopy(key: AIUseCaseKey, target: string): string {
   switch (key) {
@@ -663,7 +663,7 @@ export function GlobalAISettingsSection() {
                     <div className="space-y-3 border-t border-gray-100 bg-gray-50 px-3 py-3">
                       <p className="text-xs text-gray-600">
                         {key === 'categorization'
-                          ? `One categorization choice is shared by Organize, daily automatic categorization and re-analysis. ${classificationData} Enabling or changing the target starts a fresh authorization for new transactions only. Past transactions are never rescanned automatically.`
+                          ? `One categorization choice and guidance are shared by automatic post-sync processing, Organize and full re-analysis. ${classificationData} Enabling or changing the target starts a fresh authorization for new committed transactions only. Past transactions are never rescanned automatically.`
                           : key === 'statement_extraction'
                             ? 'Used by all statement import entry points after the user sees and explicitly confirms the destination and document scope.'
                             : key === 'personal_qa'

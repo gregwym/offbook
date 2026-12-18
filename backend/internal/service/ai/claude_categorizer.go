@@ -3,12 +3,14 @@ package ai
 import (
 	"bytes"
 	"context"
+	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -244,7 +246,11 @@ func (c *PatternCategorizer) requestBody(candidates []categorization.Candidate, 
 	userPrompt := buildCategorizeUserPrompt(candidates, options)
 	system := categorizeSystemPrompt
 	if c.scan {
+		userPrompt = categorization.BuildCompactPrompt(candidates, options)
 		system = categorization.SystemPrompt(c.guidance)
+		if c.provider == "ollama" {
+			system += "\nThis constrained endpoint must return the same fields inside the provided verdicts JSON schema."
+		}
 	}
 	maxTokens := DefaultCategorizeMaxTokens
 	if c.effort != "" {
@@ -358,9 +364,13 @@ func buildCategorizeUserPrompt(candidates []categorization.Candidate, options []
 func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]categorization.Verdict, error) {
 	s := strings.TrimSpace(text)
 	s = strings.TrimPrefix(s, "```json")
+	s = strings.TrimPrefix(s, "```csv")
 	s = strings.TrimPrefix(s, "```")
 	s = strings.TrimSuffix(s, "```")
 	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "{") {
+		return parseCompactVerdictCSV(s, count, slugs)
+	}
 	if start := strings.IndexByte(s, '{'); start > 0 {
 		if end := strings.LastIndexByte(s, '}'); end >= start {
 			s = s[start : end+1]
@@ -405,6 +415,78 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 		byRef[ref] = item.Verdict
 	}
 	out := make([]categorization.Verdict, 0, len(wire.Verdicts))
+	for _, v := range byRef {
+		if v.CategorySlug != "" {
+			out = append(out, v)
+		}
+	}
+	return out, failure
+}
+
+// parseCompactVerdictCSV parses the compact response table requested for
+// active Organize and automatic classification. Omitted refs are abstentions;
+// malformed rows and duplicates return AnalysisInvalid while preserving other
+// unambiguous rows for the caller's partial-preview policy.
+func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]categorization.Verdict, error) {
+	if strings.TrimSpace(s) == "" {
+		return nil, nil
+	}
+	reader := csv.NewReader(strings.NewReader(s))
+	reader.FieldsPerRecord = -1
+	rows, err := reader.ReadAll()
+	if err != nil {
+		return nil, service.AnalysisInvalid
+	}
+	var failure error
+	seen := make([]bool, count)
+	byRef := make([]categorization.Verdict, count)
+	first := true
+	for _, row := range rows {
+		if len(row) == 0 || (len(row) == 1 && strings.TrimSpace(row[0]) == "") {
+			continue
+		}
+		if first {
+			first = false
+			if strings.EqualFold(strings.TrimSpace(row[0]), "ref") && len(row) > 1 && strings.EqualFold(strings.TrimSpace(row[1]), "category_slug") {
+				continue
+			}
+		}
+		if len(row) < 3 {
+			failure = service.AnalysisInvalid
+			continue
+		}
+		ref, rerr := strconv.Atoi(strings.TrimSpace(row[0]))
+		if rerr != nil || ref < 0 || ref >= count {
+			failure = service.AnalysisInvalid
+			continue
+		}
+		if seen[ref] {
+			byRef[ref] = categorization.Verdict{}
+			seen[ref] = true
+			failure = service.AnalysisInvalid
+			continue
+		}
+		seen[ref] = true
+		confidence, cerr := strconv.ParseFloat(strings.TrimSpace(row[2]), 64)
+		slug := strings.TrimSpace(row[1])
+		_, known := slugs[slug]
+		if cerr != nil || confidence < 0 || confidence > 1 || confidence != confidence || slug == "" || !known {
+			failure = service.AnalysisInvalid
+			continue
+		}
+		v := categorization.Verdict{Ref: ref, CategorySlug: slug, Confidence: confidence}
+		if len(row) > 3 {
+			v.NewName = strings.TrimSpace(row[3])
+		}
+		if len(row) > 4 {
+			v.Parent = strings.TrimSpace(row[4])
+		}
+		if len(row) > 5 {
+			v.Reason = strings.TrimSpace(strings.Join(row[5:], ","))
+		}
+		byRef[ref] = v
+	}
+	out := make([]categorization.Verdict, 0, len(rows))
 	for _, v := range byRef {
 		if v.CategorySlug != "" {
 			out = append(out, v)
