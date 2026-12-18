@@ -614,10 +614,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			g.Count++
 		}
 	}
-	if !daily {
-		for _, g := range b.groups {
-			b.populateCandidate(g)
-		}
+	// Eligibility differs by trigger, but both paths need the same transaction evidence.
+	for _, g := range b.groups {
+		b.populateCandidate(g)
 	}
 	for _, c := range cats {
 		if c.IsReconciliationCategory() {

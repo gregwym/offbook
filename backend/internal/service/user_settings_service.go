@@ -246,8 +246,7 @@ func (s *UserSettingsService) Update(ctx context.Context, userID int64, in Updat
 type ResolvedProvider struct {
 	ClassificationPrompt string `json:"-"` // per-request only, active Organize scans only
 	// ScanAnalysis is true only for the owner's active Organize analysis;
-	// daily processing and the fixed classification sample keep the legacy
-	// request prompt and candidate shape.
+	// daily processing shares the transaction evidence but keeps a fixed prompt.
 	ScanAnalysis bool `json:"-"`
 	Since        *time.Time
 	Provider     string // "claude" | "ollama" | "openai"

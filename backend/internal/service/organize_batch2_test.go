@@ -609,10 +609,7 @@ func TestOrganizeInvestmentProposals(t *testing.T) {
 	}
 }
 
-// TestDailyRequestScopeUnchanged keeps daily categorization on its existing
-// narrower request. Only the owner's active Organize analysis may attach the
-// extended classification context approved for #977.
-func TestDailyRequestScopeUnchanged(t *testing.T) {
+func TestDailyClassificationContext(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
 	fake := &fakeCategorizer{respond: groceryAnswer}
 	svc, settings := patternsForTest(t, db, uid, fake)
@@ -622,7 +619,7 @@ func TestDailyRequestScopeUnchanged(t *testing.T) {
 		return fake, nil
 	}, 20)
 	const rawMerchant = "Orbit   Editor"
-	row := mkTxn(t, db, uid, acct, merchant(rawMerchant), withDescription("Orbit Editor Monthly"), func(r *model.Transaction) {
+	row := mkTxn(t, db, uid, acct, merchant(rawMerchant), withDescription("Orbit Editor Monthly contact@example.test"), func(r *model.Transaction) {
 		r.Amount = decimal.NewFromInt(-21)
 		r.TransactionDate = time.Now().UTC()
 	})
@@ -636,21 +633,24 @@ func TestDailyRequestScopeUnchanged(t *testing.T) {
 		t.Fatalf("daily runtime = %+v", runtimes)
 	}
 	cand := fake.candidates[0][0]
-	if cand.MerchantName == nil || *cand.MerchantName != rawMerchant {
-		t.Fatalf("daily merchant changed: %+v", cand)
-	}
-	if cand.TransactionName != "" || len(cand.Descriptions) != 0 || cand.BankPrimary != "" || cand.BankKind != "" ||
-		cand.BankSubtype != "" || cand.BankConfidence != "" || len(cand.Amounts) != 0 || cand.Currency != "" ||
-		cand.Asset != "" || len(cand.History) != 0 || len(cand.PriorProposals) != 0 {
-		t.Fatalf("daily request gained extended context: %+v", cand)
+	if cand.MerchantName == nil || *cand.MerchantName != "Orbit Editor" || cand.TransactionName != "Orbit Editor Monthly" ||
+		len(cand.Descriptions) != 1 || cand.Descriptions[0] != cand.TransactionName ||
+		cand.BankPrimary != "FOOD_AND_DRINK" || cand.Bank != "FOOD_AND_DRINK_GROCERIES" ||
+		cand.BankConfidence != "MEDIUM" || cand.Currency != "USD" {
+		t.Fatalf("missing or unsanitized daily evidence: %+v", cand)
 	}
 	raw, err := json.Marshal(cand)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, key := range []string{"transaction_name", "descriptions", "bank_primary", "bank_kind", "bank_subtype", "bank_confidence", "amounts", "currency", "asset", "history", "prior_proposals"} {
-		if strings.Contains(string(raw), `"`+key+`"`) {
-			t.Fatalf("daily candidate JSON has %q: %s", key, raw)
+	for _, key := range []string{"merchant", "transaction_name", "descriptions", "bank", "bank_primary", "bank_confidence", "currency"} {
+		if !strings.Contains(string(raw), `"`+key+`":`) {
+			t.Fatalf("missing daily field %q: %s", key, raw)
+		}
+	}
+	for _, forbidden := range []string{"contact@example.test", "account_id", "transaction_id", "user_id", "amounts", "asset", "history", "prior_proposals"} {
+		if strings.Contains(string(raw), forbidden) {
+			t.Fatalf("unexpected daily data %q: %s", forbidden, raw)
 		}
 	}
 }
