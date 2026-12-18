@@ -608,3 +608,49 @@ func TestOrganizeInvestmentProposals(t *testing.T) {
 		}
 	}
 }
+
+// TestDailyRequestScopeUnchanged keeps daily categorization on its existing
+// narrower request. Only the owner's active Organize analysis may attach the
+// extended classification context approved for #977.
+func TestDailyRequestScopeUnchanged(t *testing.T) {
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	fake := &fakeCategorizer{respond: groceryAnswer}
+	svc, settings := patternsForTest(t, db, uid, fake)
+	var runtimes []service.ResolvedProvider
+	svc.WithPatterns(settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+		runtimes = append(runtimes, *p)
+		return fake, nil
+	}, 20)
+	const rawMerchant = "Orbit   Editor"
+	row := mkTxn(t, db, uid, acct, merchant(rawMerchant), withDescription("Orbit Editor Monthly"), func(r *model.Transaction) {
+		r.Amount = decimal.NewFromInt(-21)
+		r.TransactionDate = time.Now().UTC()
+	})
+	sourceFor(t, db, row, "bank", mediumBank)
+	budget := 5
+	res, err := svc.Daily(t.Context(), uid, &budget)
+	if err != nil || res.Calls != 1 || len(fake.candidates) != 1 || len(fake.candidates[0]) != 1 {
+		t.Fatalf("daily res=%+v calls=%d candidates=%+v err=%v", res, fake.calls, fake.candidates, err)
+	}
+	if len(runtimes) != 1 || runtimes[0].ScanAnalysis || runtimes[0].ClassificationPrompt != "" {
+		t.Fatalf("daily runtime = %+v", runtimes)
+	}
+	cand := fake.candidates[0][0]
+	if cand.MerchantName == nil || *cand.MerchantName != rawMerchant {
+		t.Fatalf("daily merchant changed: %+v", cand)
+	}
+	if cand.TransactionName != "" || len(cand.Descriptions) != 0 || cand.BankPrimary != "" || cand.BankKind != "" ||
+		cand.BankSubtype != "" || cand.BankConfidence != "" || len(cand.Amounts) != 0 || cand.Currency != "" ||
+		cand.Asset != "" || len(cand.History) != 0 || len(cand.PriorProposals) != 0 {
+		t.Fatalf("daily request gained extended context: %+v", cand)
+	}
+	raw, err := json.Marshal(cand)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, key := range []string{"transaction_name", "descriptions", "bank_primary", "bank_kind", "bank_subtype", "bank_confidence", "amounts", "currency", "asset", "history", "prior_proposals"} {
+		if strings.Contains(string(raw), `"`+key+`"`) {
+			t.Fatalf("daily candidate JSON has %q: %s", key, raw)
+		}
+	}
+}

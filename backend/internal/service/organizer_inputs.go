@@ -235,6 +235,9 @@ func (b *patternBook) priorProposalSummary() []categorization.ProposalSummary {
 }
 
 func (b *patternBook) refreshPriorProposals() {
+	if b.daily {
+		return
+	}
 	summary := b.priorProposalSummary()
 	for _, task := range b.pending {
 		if len(summary) == 0 {

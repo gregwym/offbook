@@ -20,10 +20,11 @@ import (
 // Deeper thinking raises the cap (categorization.MaxTokens).
 const DefaultCategorizeMaxTokens = 2048
 
-const categorizeSystemPrompt = categorization.DefaultSystemPrompt
+const categorizeSystemPrompt = categorization.LegacySystemPrompt
 
 type PatternCategorizer struct {
 	guidance                          string
+	scan                              bool
 	provider, apiKey, endpoint, model string
 	// effort is the saved, validated explicit level; empty means Model
 	// default and leaves every thinking field absent.
@@ -100,7 +101,7 @@ func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport h
 		return nil, service.ErrCategorizationSettings
 	}
 	effort := p.Effort
-	c := &PatternCategorizer{guidance: p.ClassificationPrompt, provider: p.Provider, apiKey: p.Token, endpoint: p.Endpoint, model: p.Model, effort: effort, http: &http.Client{Timeout: categorizeTimeout(effort), Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	c := &PatternCategorizer{guidance: p.ClassificationPrompt, scan: p.ScanAnalysis, provider: p.Provider, apiKey: p.Token, endpoint: p.Endpoint, model: p.Model, effort: effort, http: &http.Client{Timeout: categorizeTimeout(effort), Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 	switch p.Provider {
 	case "openai":
 		if c.endpoint == "" {
@@ -241,7 +242,10 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 // max output token cap (including reasoning when the effort enables it).
 func (c *PatternCategorizer) requestBody(candidates []categorization.Candidate, options []categorization.CategoryOption) (any, int) {
 	userPrompt := buildCategorizeUserPrompt(candidates, options)
-	system := categorization.SystemPrompt(c.guidance)
+	system := categorizeSystemPrompt
+	if c.scan {
+		system = categorization.SystemPrompt(c.guidance)
+	}
 	maxTokens := DefaultCategorizeMaxTokens
 	if c.effort != "" {
 		maxTokens = categorization.MaxTokens(c.effort)
@@ -322,7 +326,7 @@ func CategorizeRequestBound(p *service.ResolvedProvider, candidates []categoriza
 	if p == nil || p.Model == "" {
 		return 0, 0, service.ErrCategorizationSettings
 	}
-	c := &PatternCategorizer{guidance: p.ClassificationPrompt, provider: p.Provider, model: p.Model, effort: p.Effort}
+	c := &PatternCategorizer{guidance: p.ClassificationPrompt, scan: p.ScanAnalysis, provider: p.Provider, model: p.Model, effort: p.Effort}
 	reqBody, maxTokens := c.requestBody(candidates, options)
 	raw, err := json.Marshal(reqBody)
 	if err != nil {

@@ -178,6 +178,7 @@ type analysisTask struct {
 
 type patternBook struct {
 	prompt, namespace string
+	daily             bool
 	groups            []*pattern
 	pending           []*analysisTask
 	cats              map[int64]model.Category
@@ -223,7 +224,7 @@ func (b *patternBook) budget(id int64) string {
 }
 
 func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, since *time.Time, res *ApplyResult) (*patternBook, error) {
-	b := &patternBook{prompt: res.ClassificationPrompt, cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
+	b := &patternBook{prompt: res.ClassificationPrompt, daily: daily, cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
 	var settings *model.UserSettings
 	var err error
 	if s.globalSettings != nil {
@@ -592,7 +593,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				g.eligible = !fixed && analyzable && (!isInv || !src.SecurityMovement || isInvTrade)
 				// A reviewed row that never received a category only belongs to
 				// active analysis when Organize itself acknowledged it earlier.
-				if t.ReviewedAt != nil && cat == 0 && value(t.CategorizationMethod) == "" && !reopen {
+				if !daily && t.ReviewedAt != nil && cat == 0 && value(t.CategorizationMethod) == "" && !reopen {
 					g.eligible = false
 				}
 				if since != nil {
@@ -613,8 +614,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			g.Count++
 		}
 	}
-	for _, g := range b.groups {
-		b.populateCandidate(g)
+	if !daily {
+		for _, g := range b.groups {
+			b.populateCandidate(g)
+		}
 	}
 	for _, c := range cats {
 		if c.IsReconciliationCategory() {
@@ -664,7 +667,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		var state []any
 		for i := range g.rows {
 			r := &g.rows[i]
-			state = append(state, r.before.ID, r.before.UpdatedAt, r.before.Pending, r.after.Tags, value(r.after.CategorizationRuleID))
+			state = append(state, r.before.ID, r.before.UpdatedAt, r.after.Tags, value(r.after.CategorizationRuleID))
 		}
 		g.cacheKey = b.namespace + g.cacheKey
 		g.skipKey = "skip:" + b.namespace + digest(g.cacheKey, state)
@@ -684,7 +687,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		}
 	}
 	b.pending = buildAnalysisTasks(pending)
-	b.refreshPriorProposals()
+	if !daily {
+		b.refreshPriorProposals()
+	}
 	res.PendingPatterns = len(b.pending)
 	if b.config != nil && !daily {
 		res.AnalysisKey = b.analysisKey()
@@ -773,7 +778,11 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			return ErrCategorizationSettings
 		}
 		runtime := *p
-		runtime.ClassificationPrompt = b.prompt
+		runtime.ClassificationPrompt = ""
+		runtime.ScanAnalysis = !b.daily
+		if !b.daily {
+			runtime.ClassificationPrompt = b.prompt
+		}
 		cat, err := s.factory(&runtime)
 		if err != nil {
 			return err
@@ -827,12 +836,13 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		// conclusion, wherever it sits in the remaining work set. Refresh the
 		// cross-batch proposal summary before recomputing the next key so the
 		// server and the client agree on the exact remaining work.
-		b.refreshPriorProposals()
 		b.pending = slices.DeleteFunc(b.pending, func(task *analysisTask) bool {
 			_, saved := b.cache[task.cacheKey]
 			return saved
 		})
-		b.refreshPriorProposals()
+		if !b.daily {
+			b.refreshPriorProposals()
+		}
 		if partial {
 			return AnalysisInvalid
 		}
@@ -1055,6 +1065,13 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	fields := []any{g.skipKey, id, g.To, g.Parent, g.ParentNew, g.Create, g.Reliable, g.Review, g.NoSuggestion, g.BudgetFrom, g.BudgetTo, g.Limitation}
 	if g.historySig != "" {
 		fields = append(fields, g.historySig)
+	}
+	if !b.daily {
+		pending := make([]bool, len(g.rows))
+		for i := range g.rows {
+			pending[i] = g.rows[i].before.Pending
+		}
+		fields = append(fields, pending)
 	}
 	g.Key = digest(fields...)
 	return g.Count > 0
