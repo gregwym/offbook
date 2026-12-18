@@ -66,7 +66,7 @@ type Config struct {
 	// AI transaction categorization (#366, ADR-0022 §7). Static instance-wide
 	// tuning knobs — no owner UI yet, just env vars like every other instance
 	// cap in this table.
-	AICategorizeDailyBudget         int     // AI_CATEGORIZE_DAILY_BUDGET — max Categorize() batch calls per day, instance-wide. Default 200.
+	AICategorizeDailyBudget         int     // AI_CATEGORIZE_DAILY_BUDGET — max actual Categorize() batch calls per persistent UTC day, instance-wide. Default 200.
 	AICategorizeBatchSize           int     // AI_CATEGORIZE_BATCH_SIZE — candidates per Categorize() call. Default 20.
 	AICategorizeConfidenceThreshold float64 // AI_CATEGORIZE_CONFIDENCE_THRESHOLD — verdicts below this are not committed. Default 0.6.
 

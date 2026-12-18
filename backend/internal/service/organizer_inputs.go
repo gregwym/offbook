@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
@@ -72,55 +73,28 @@ func (b *patternBook) recordHistory(key, category string) {
 	b.history[key][category]++
 }
 
-func (b *patternBook) historyFor(g *pattern) []categorization.ChoiceHistory {
-	if len(b.history) == 0 {
-		return nil
-	}
-	key := g.rows[0].candidateHistoryKey()
-	if key == "" {
-		key = strings.ToUpper(strings.TrimSpace(g.Merchant))
-	}
-	counts := b.history[key]
-	if len(counts) == 0 {
-		return nil
-	}
-	out := make([]categorization.ChoiceHistory, 0, len(counts))
-	for name, count := range counts {
-		out = append(out, categorization.ChoiceHistory{Category: name, Count: count})
-	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Count != out[j].Count {
-			return out[i].Count > out[j].Count
-		}
-		return out[i].Category < out[j].Category
-	})
-	if len(out) > 5 {
-		out = out[:5]
-	}
-	return out
-}
-
-func (r *patternRow) candidateHistoryKey() string {
-	t := &r.before
-	name := categorization.NormalizeMerchantKey(t.MerchantName, t.DescriptionClean)
-	if name == "" {
-		name = strings.ToUpper(transactionClassificationName(t))
-	}
-	return name
-}
-
 // populateCandidate fills optional classification context from the group. It
 // never adds local identifiers, contact data or raw provider payloads.
 func (b *patternBook) populateCandidate(g *pattern) {
 	if len(g.rows) == 0 {
 		return
 	}
-	var descriptions []string
+	var descriptions, dates, amounts []string
 	seenDesc := map[string]bool{}
+	seenDate := map[string]bool{}
+	seenAmount := map[string]bool{}
 	allPending := true
 	for i := range g.rows {
 		r := &g.rows[i]
 		t := &r.before
+		if day := t.TransactionDate.UTC().Format("2006-01-02"); day != "" && !seenDate[day] && len(dates) < 3 {
+			seenDate[day] = true
+			dates = append(dates, day)
+		}
+		if amount := t.Amount.String(); amount != "" && !seenAmount[amount] && len(amounts) < 3 {
+			seenAmount[amount] = true
+			amounts = append(amounts, amount)
+		}
 		if !t.Pending {
 			allPending = false
 		}
@@ -177,7 +151,30 @@ func (b *patternBook) populateCandidate(g *pattern) {
 	if g.isInvestment {
 		g.candidate.Asset = g.Symbol
 	}
-	g.candidate.History = b.historyFor(g)
+	g.candidate.Kind = g.rows[0].before.Kind
+	g.candidate.Pending = allPending && len(g.rows) > 0
+	accountID := g.rows[0].before.AccountID
+	if b.accountCache == nil {
+		b.accountCache = map[int64]classificationAccount{}
+	}
+	account, ok := b.accountCache[accountID]
+	if !ok {
+		account = loadClassificationAccount(b.ctx, b.db, b.uid, accountID)
+		b.accountCache[accountID] = account
+	}
+	g.candidate.AccountID = accountID
+	g.candidate.AccountType = account.AccountType
+	g.candidate.Institution = account.Institution
+	g.candidate.AccountCurrency = account.Currency
+	if b.historyCache == nil {
+		b.historyCache = map[int64]accountHistorySnapshot{}
+	}
+	history, ok := b.historyCache[accountID]
+	if !ok {
+		history = loadAccountHistory(b.ctx, b.db, b.uid, accountID, time.Time{})
+		b.historyCache[accountID] = history
+	}
+	g.candidate.History, g.candidate.Examples = candidateHistory(history, g, b.includePredictions)
 	g.Pending = allPending && len(g.rows) > 0
 }
 

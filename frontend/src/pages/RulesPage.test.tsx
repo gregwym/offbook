@@ -153,7 +153,7 @@ describe('RulesPage smoke', () => {
     renderPage(<RulesPage />)
     expect(await screen.findByText(/Last re-apply changed 1 transaction\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo re-apply' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('only the latest re-apply can be undone, once')
+    expect(await screen.findByRole('alert')).toHaveTextContent('only the latest apply run can be undone, once')
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo re-apply' })).toBeNull())
   })
 
@@ -601,4 +601,22 @@ describe('RulesPage empty state (#627)', () => {
     expect(screen.queryByRole('button', { name: /re-apply to all transactions/i })).toBeNull()
     expect(await screen.findByRole('dialog', { name: 'New rule' })).toBeTruthy()
   })
+  it('offers undo for the latest automatic classification batch', async () => {
+    const undone: string[] = []
+    server.use(
+      http.get(`${API}/categorization-rules/apply-runs/latest`, () =>
+        HttpResponse.json({ data: { id: 44, scope: 'auto', rows_changed: 2, created_at: '2026-12-18T08:00:00Z' } }),
+      ),
+      http.post(`${API}/categorization-rules/apply-runs/:id/undo`, ({ params }) => {
+        undone.push(String(params.id))
+        return HttpResponse.json({ data: { id: 44, scope: 'auto', rows_changed: 2, created_at: '2026-12-18T08:00:00Z', undone_at: '2026-12-18T08:01:00Z', rows_restored: 2, rows_kept: 0 } })
+      }),
+    )
+    renderPage(<RulesPage />)
+    expect(await screen.findByText(/Last automatic classification changed 2 transactions\./)).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo automatic changes' }))
+    await waitFor(() => expect(undone).toEqual(['44']))
+    expect(await screen.findByText(/Undone: 2 transactions are back as they were/)).toBeTruthy()
+  })
+
 })

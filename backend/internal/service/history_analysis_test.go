@@ -38,18 +38,18 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 			t.Error("wrong request")
 			return
 		}
-		var user struct{ Patterns []categorization.Candidate }
-		if json.Unmarshal([]byte(req.Messages[1].Content), &user) != nil {
-			t.Error("bad prompt")
+		patterns, _, perr := categorization.ParseCompactPrompt(req.Messages[1].Content)
+		if perr != nil {
+			t.Error("bad prompt", perr)
 			return
 		}
 		n := calls.Add(1)
-		t.Logf("call %d: %d groups, effort=%q", n, len(user.Patterns), req.Effort)
+		t.Logf("call %d: %d groups, effort=%q", n, len(patterns), req.Effort)
 		if req.Effort != "none" {
 			fmt.Fprint(w, `{"choices":[{"finish_reason":"length","message":{"content":""}}]}`)
 			return
 		}
-		if (n == 1 && len(user.Patterns) != 20) || (n > 1 && n < 5 && len(user.Patterns) != 2) {
+		if (n == 1 && len(patterns) != 20) || (n > 1 && n < 5 && len(patterns) != 2) {
 			t.Error("repeated groups")
 			return
 		}
@@ -63,13 +63,13 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 			return
 		}
 		if n == 4 {
-			pending.Store(*user.Patterns[0].MerchantName)
+			pending.Store(*patterns[0].MerchantName)
 			const mixed = `{"verdicts":[{"ref":0,"category_slug":"unknown-shop","confidence":0.8},{"ref":1,"category_slug":"groceries","confidence":0.9}]}`
 			fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, mixed)
 			return
 		}
 		if n == 5 {
-			if len(user.Patterns) != 1 || *user.Patterns[0].MerchantName != pending.Load() {
+			if len(patterns) != 1 || *patterns[0].MerchantName != pending.Load() {
 				t.Error("retry sent a saved group or lost the invalid group")
 			}
 			fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"verdicts\":[]}"}}]}`)

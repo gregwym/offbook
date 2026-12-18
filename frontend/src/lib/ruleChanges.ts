@@ -96,5 +96,8 @@ export function formatUndoResult(run: RuleApplyRun): string {
 
 // "Last re-apply changed 12 transactions." — the undo offer's lead (#565).
 export function describeApplyRun(run: RuleApplyRun): string {
+  if (run.scope === 'auto') {
+    return `Last automatic classification changed ${plural(run.rows_changed, 'transaction', 'transactions')}.`
+  }
   return `Last re-apply changed ${plural(run.rows_changed, 'transaction', 'transactions')}.`
 }

@@ -197,6 +197,9 @@ func (s *TransactionService) ImportDocumentWithChoices(
 	}
 	res.DuplicateOf = prior
 	res.JobID = &job.ID
+	if res.InsertedCount > 0 {
+		NotifyClassificationWork()
+	}
 	return res, nil
 }
 
@@ -254,6 +257,14 @@ func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, 
 	n, err := s.repo.SoftDeleteByImportJob(ctx, userID, jobID)
 	if err != nil {
 		return nil, err
+	}
+	if s.db != nil {
+		_ = repository.RemoveClassificationTransactions(ctx, s.db, userID, func() []int64 {
+			var ids []int64
+			_ = s.db.WithContext(ctx).Unscoped().Model(&model.Transaction{}).
+				Where("user_id = ? AND import_job_id = ?", userID, jobID).Pluck("id", &ids).Error
+			return ids
+		}())
 	}
 	now, count := time.Now(), int(n)
 	job.UndoneAt, job.RowsUndone = &now, &count

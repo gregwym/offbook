@@ -1,8 +1,8 @@
 package service
 
 import (
-	"encoding/json"
 	"net/url"
+	"slices"
 	"strings"
 
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
@@ -82,15 +82,27 @@ func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 	}
 	provider, model := b.config.PreferredProvider, value(b.config.PreferredModel)
 	out.Effort = b.effectiveEffort()
-	out.Calls = (len(b.pending) + batch - 1) / batch
-	options, _ := json.Marshal(b.options)
-	chars := 0
-	for _, task := range b.pending {
-		c, _ := json.Marshal(task.candidate)
-		chars += len(c)
-	}
 	prompt := categorization.SystemPrompt(b.prompt)
-	out.InputTokens = out.Calls*((len(prompt)+3)/4+len(options)/4) + chars/4
+	remaining := slices.Clone(b.pending)
+	totalInput := 0
+	for len(remaining) > 0 {
+		selected := firstAccountBatch(remaining, b.options, batch, categorization.MaxCompactPromptChars)
+		if len(selected) == 0 {
+			break
+		}
+		candidates := make([]categorization.Candidate, len(selected))
+		for i, task := range selected {
+			candidates[i] = task.candidate
+			candidates[i].Ref = i
+		}
+		out.Calls++
+		user := categorization.BuildCompactPrompt(candidates, b.options)
+		totalInput += (len(prompt)+3)/4 + (len(user)+3)/4
+		remaining = slices.DeleteFunc(remaining, func(task *analysisTask) bool {
+			return slices.Contains(selected, task)
+		})
+	}
+	out.InputTokens = totalInput
 	out.OutputTokens = out.Patterns*categorization.EstimatedOutputPerPattern + out.Calls*categorization.ReasoningAllowance(out.Effort)
 	if p, ok := categorization.ModelPrice(provider, model); ok && b.officialTarget {
 		usd := float64(out.InputTokens)*p.InputPerMillion/1e6 + float64(out.OutputTokens)*p.OutputPerMillion/1e6

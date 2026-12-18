@@ -168,7 +168,7 @@ export type RuleApplyRun = {
   retained_categories?: number
 }
 
-export type ApplyScope = 'organize' | 'all' | 'uncategorized' | 'plaid_default'
+export type ApplyScope = 'organize' | 'auto' | 'all' | 'uncategorized' | 'plaid_default'
 
 // Mirrors service.DraftPreview — POST /categorization-rules/preview.
 export type DraftPreview = {

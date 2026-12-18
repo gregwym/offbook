@@ -3,6 +3,7 @@ package ai
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -97,5 +98,23 @@ func TestSystemPromptIsolatedToActiveOrganize(t *testing.T) {
 				t.Fatalf("request bound %d does not cover payload %d", bound, len(gotBody))
 			}
 		})
+	}
+}
+
+func TestCompactVerdictCSVValidation(t *testing.T) {
+	slugs := map[string]struct{}{"groceries": {}, "shopping": {}}
+	text := "ref,category_slug,confidence,new_name,parent,reason\n2,shopping,0.93,Buy,Investments,\"quoted, reason\nline\"\n9,groceries,0.9,,,out of range\n0,unknown,0.9,,,bad slug\n"
+	verdicts, err := parseCategorizeJSON(text, 3, slugs)
+	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 {
+		t.Fatalf("compact parse verdicts=%+v err=%v", verdicts, err)
+	}
+	v := verdicts[0]
+	if v.Ref != 2 || v.CategorySlug != "shopping" || v.Confidence != .93 || v.NewName != "Buy" || v.Parent != "Investments" || v.Reason != "quoted, reason\nline" {
+		t.Fatalf("compact verdict=%+v", v)
+	}
+	// Duplicate ref invalidates both answers while another valid row survives.
+	verdicts, err = parseCategorizeJSON("0,groceries,0.9,,,one\n0,shopping,0.9,,,two\n1,groceries,0.8,,,ok\n", 2, slugs)
+	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 || verdicts[0].Ref != 1 {
+		t.Fatalf("duplicate parse verdicts=%+v err=%v", verdicts, err)
 	}
 }

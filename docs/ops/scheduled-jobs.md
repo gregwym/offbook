@@ -16,6 +16,8 @@ must survive an app crash.
 | `plaid-transaction-sync` | hourly, starting 3 minutes after boot | Checks active connections for accounts, bank transactions, holdings and investment transactions under the [existing product rules](plaid-production.md#connecting-an-institution). Skips busy connections and those awaiting reauthorization. Retries temporary failures on the next pass. See [ADR 0033](../ADR/0033-hourly-plaid-sync.md). |
 | `disk-space-check` | every 6h | Alerts when free disk space on `DISK_CHECK_PATH` (default `/`) drops below `LOW_DISK_THRESHOLD_PCT` (default 10%). |
 
+Automatic transaction classification is not a scheduled daily job. Changed rows committed by sync, imports, manual entry and investment history persist work in `classification_work_items`; the background worker wakes after commit, recovers unfinished items at startup and retries due items without depending on a browser. The instance request budget and UTC-day counter persist in `classification_budget_days`. See [ADR 0022](../ADR/0022-ai-transaction-categorization.md) and [ADR 0035](../ADR/0035-category-patterns.md).
+
 When Plaid is configured, look for `[job] plaid-transaction-sync: registered interval=1h0m0s initial_delay=3m0s` at startup. This confirms the schedule. The outcome below is logged separately after each run.
 
 ## How to see when a job last ran
