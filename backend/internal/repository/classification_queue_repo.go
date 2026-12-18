@@ -18,12 +18,17 @@ type ClassificationAccountClaim struct {
 	OldestID  int64
 }
 
+type ClassificationAccountKey struct {
+	UserID    int64
+	AccountID int64
+}
+
 type ClassificationQueueRepository interface {
 	EnqueueTransactions(ctx context.Context, userID int64, ids []int64, now time.Time) (int, error)
 	EnqueuePlaidTransactions(ctx context.Context, userID, accountID int64, plaidIDs []string, now time.Time) (int, error)
 	RemoveTransactions(ctx context.Context, userID int64, ids []int64) error
 	RemovePlaidTransactions(ctx context.Context, userID, accountID int64, plaidIDs []string) error
-	NextDueAccount(ctx context.Context, now time.Time) (*ClassificationAccountClaim, error)
+	NextDueAccount(ctx context.Context, now time.Time, exclude []ClassificationAccountKey) (*ClassificationAccountClaim, error)
 	ClaimAccount(ctx context.Context, userID, accountID int64, now time.Time, lease time.Duration, limit int) ([]model.ClassificationWorkItem, error)
 	RecordGuidance(ctx context.Context, items []model.ClassificationWorkItem, guidance, digest string, now time.Time) error
 	Complete(ctx context.Context, items []model.ClassificationWorkItem) (int, error)
@@ -35,6 +40,8 @@ type ClassificationQueueRepository interface {
 	ReserveCall(ctx context.Context, day string, limit int, now time.Time) (bool, error)
 	RemainingCalls(ctx context.Context, day string, limit int) (int, error)
 	PendingCount(ctx context.Context, now time.Time) (int64, error)
+	LegacyHandoffCandidates(ctx context.Context) ([]int64, error)
+	AdoptLegacyUser(ctx context.Context, userID int64, since *time.Time, now time.Time) (int64, error)
 }
 
 type classificationQueueRepo struct {
@@ -186,20 +193,27 @@ func (r *classificationQueueRepo) RemovePlaidTransactions(ctx context.Context, u
 	return nil
 }
 
-func (r *classificationQueueRepo) NextDueAccount(ctx context.Context, now time.Time) (*ClassificationAccountClaim, error) {
+func (r *classificationQueueRepo) NextDueAccount(ctx context.Context, now time.Time, exclude []ClassificationAccountKey) (*ClassificationAccountClaim, error) {
 	var row struct {
 		UserID    int64
 		AccountID int64
 		OldestID  int64
 	}
-	err := r.db.WithContext(ctx).Raw(`
+	query := `
 		SELECT w.user_id, w.account_id, MIN(w.id) AS oldest_id
 		FROM classification_work_items w
 		JOIN transactions t ON t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
-		WHERE w.state = 'pending' AND w.available_at <= ?
+		WHERE w.state = 'pending' AND w.available_at <= ?`
+	args := []any{now}
+	for _, key := range exclude {
+		query += " AND NOT (w.user_id = ? AND w.account_id = ?)"
+		args = append(args, key.UserID, key.AccountID)
+	}
+	query += `
 		GROUP BY w.user_id, w.account_id
-		ORDER BY MIN(w.available_at), MIN(w.id)
-		LIMIT 1`, now).Scan(&row).Error
+		ORDER BY MAX(w.updated_at), MIN(w.available_at), MIN(w.id)
+		LIMIT 1`
+	err := r.db.WithContext(ctx).Raw(query, args...).Scan(&row).Error
 	if err != nil {
 		return nil, err
 	}
@@ -400,6 +414,89 @@ func (r *classificationQueueRepo) PendingCount(ctx context.Context, now time.Tim
 		JOIN transactions t ON t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
 		WHERE w.state = 'pending' AND w.available_at <= ?`, now).Scan(&n).Error
 	return n, err
+}
+
+// LegacyHandoffCandidates returns users whose old cached classification
+// result is evidence that the retired daily pass ran for them. Users already
+// handed off, or with no old verdict evidence, are never scanned.
+func (r *classificationQueueRepo) LegacyHandoffCandidates(ctx context.Context) ([]int64, error) {
+	var ids []int64
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT DISTINCT v.user_id
+		FROM ai_categorization_verdicts v
+		WHERE v.pattern IS NOT NULL
+		  AND v.merchant_key NOT LIKE 'draft:%'
+		  AND v.merchant_key NOT LIKE 'skip:%'
+		  AND NOT EXISTS (
+		      SELECT 1 FROM classification_legacy_handoffs h WHERE h.user_id = v.user_id
+		  )
+		ORDER BY v.user_id`).Scan(&ids).Error
+	return ids, err
+}
+
+// AdoptLegacyUser performs the one-time handoff from the retired daily pass.
+// The old job kept no run log, so its latest cached verdict update is the
+// available "last processing" boundary. Only unreviewed ordinary flows first
+// committed after both that boundary and the user's effective old enable
+// start, and before this handoff, are queued. A nil since (or missing
+// evidence) records the handoff without selecting anything. The marker makes
+// restarts and later enable/model changes idempotent and never rescans the
+// old ledger.
+func (r *classificationQueueRepo) AdoptLegacyUser(ctx context.Context, userID int64, since *time.Time, now time.Time) (int64, error) {
+	var inserted int64
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		marker := tx.Exec(`
+			INSERT INTO classification_legacy_handoffs (user_id, completed_at)
+			VALUES (?, ?)
+			ON CONFLICT (user_id) DO NOTHING`, userID, now)
+		if marker.Error != nil {
+			return marker.Error
+		}
+		if marker.RowsAffected == 0 || since == nil {
+			return nil
+		}
+		res := tx.Exec(`
+			WITH evidence AS (
+			    SELECT MAX(v.updated_at) AS processed_at
+			    FROM ai_categorization_verdicts v
+			    WHERE v.user_id = ? AND v.pattern IS NOT NULL
+			      AND v.merchant_key NOT LIKE 'draft:%'
+			      AND v.merchant_key NOT LIKE 'skip:%'
+			)
+			INSERT INTO classification_work_items
+			    (user_id, account_id, transaction_id, transaction_updated_at, state,
+			     available_at, locked_until, attempts, guidance, guidance_digest,
+			     last_error, created_at, updated_at)
+			SELECT t.user_id, t.account_id, t.id, t.updated_at, 'pending',
+			       ?, NULL, 0, NULL, NULL, NULL, ?, ?
+			FROM transactions t
+			CROSS JOIN evidence e
+			WHERE t.user_id = ?
+			  AND e.processed_at IS NOT NULL
+			  AND t.deleted_at IS NULL
+			  AND t.created_at >= ?
+			  AND t.transaction_date >= (?::timestamptz AT TIME ZONE 'UTC')::date
+			  AND t.created_at > e.processed_at
+			  AND t.kind = 'flow'
+			  AND t.restored_after_user_delete_at IS NULL
+			  AND NOT EXISTS (
+			      SELECT 1 FROM transaction_splits sp WHERE sp.transaction_id = t.id
+			  )
+			  AND t.pending = FALSE
+			  AND t.hidden_at IS NULL
+			  AND NOT txn_in_transfer_category(t.category_id)
+			  AND t.reviewed_at IS NULL
+			  AND ((t.category_id IS NULL AND t.categorization_method IS NULL)
+			       OR t.categorization_method = 'plaid_default')
+			ON CONFLICT (user_id, transaction_id) DO NOTHING`,
+			userID, now, now, now, userID, *since, *since)
+		if res.Error != nil {
+			return res.Error
+		}
+		inserted = res.RowsAffected
+		return nil
+	})
+	return inserted, err
 }
 
 // slicesChunk is a tiny local chunker that avoids importing slices just for

@@ -423,6 +423,18 @@ Schema version: `000074` (golang-migrate head)
 - `classification_budget_days_calls_check`: `CHECK ((calls >= 0))`
 - `classification_budget_days_pkey`: `PRIMARY KEY (day)`
 
+## classification_legacy_handoffs
+
+| Column | Type | Null | Default |
+| --- | --- | --- | --- |
+| `user_id` | `bigint` | NOT NULL |  |
+| `completed_at` | `timestamp with time zone` | NOT NULL | `now()` |
+
+**Constraints**
+
+- `classification_legacy_handoffs_pkey`: `PRIMARY KEY (user_id)`
+- `classification_legacy_handoffs_user_id_fkey`: `FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE`
+
 ## classification_work_items
 
 | Column | Type | Null | Default |

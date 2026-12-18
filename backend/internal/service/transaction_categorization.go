@@ -548,7 +548,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				groupKey = "investment:" + pairKey
 				reopen, evidenceOnly, reviewedWhilePending = false, false, false
 			} else {
-				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, cat, src,
+				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, classificationPurposeName(t), cat, src,
 					value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID),
 					t.MerchantName != nil, t.ReviewedAt != nil && !evidenceOnly, fixed, !slices.Equal(t.Tags, next.Tags))
 				groupKey = purpose

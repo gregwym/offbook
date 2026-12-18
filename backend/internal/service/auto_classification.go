@@ -89,11 +89,45 @@ func (w *AutoClassificationWorker) now() time.Time { return w.clock().UTC() }
 // RecoverAll resets processing rows at process startup. It is also exposed for
 // deterministic restart tests; the worker itself never assumes memory state.
 func (w *AutoClassificationWorker) Recover(ctx context.Context) (int64, error) {
-	n, err := repository.NewClassificationQueueRepository(w.db).RecoverAll(ctx, w.now())
-	if err == nil {
-		_, _ = repository.NewClassificationQueueRepository(w.db).CleanupOrphans(ctx)
+	now := w.now()
+	queue := repository.NewClassificationQueueRepository(w.db)
+	n, err := queue.RecoverAll(ctx, now)
+	if err != nil {
+		return n, err
 	}
-	return n, err
+	_, _ = queue.CleanupOrphans(ctx)
+	if err := w.adoptLegacyWork(ctx, queue, now); err != nil {
+		return n, err
+	}
+	return n, nil
+}
+
+// adoptLegacyWork hands off only the small slice of work the retired daily
+// pass took responsibility for but had not processed when the upgrade
+// happened. It records completion even when adoption is unsafe or empty, so a
+// later restart, model switch or re-enable never rescans old ledger rows.
+func (w *AutoClassificationWorker) adoptLegacyWork(ctx context.Context, queue repository.ClassificationQueueRepository, now time.Time) error {
+	if w.settings == nil && w.globalSettings == nil {
+		return nil
+	}
+	candidates, err := queue.LegacyHandoffCandidates(ctx)
+	if err != nil {
+		return err
+	}
+	for _, uid := range candidates {
+		p, err := w.resolveTarget(ctx, uid)
+		if err != nil {
+			return err
+		}
+		var since *time.Time
+		if p != nil {
+			since = p.Since
+		}
+		if _, err := queue.AdoptLegacyUser(ctx, uid, since, now); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // classificationWake is a best-effort in-process wake-up for the worker in
@@ -190,6 +224,7 @@ func (w *AutoClassificationWorker) RunOnce(ctx context.Context) (AutoClassificat
 		return res, err
 	}
 	runs := &autoRunTracker{}
+	var excluded []repository.ClassificationAccountKey
 	for iterations := 0; iterations < 2000; iterations++ {
 		if w.maxCalls <= 0 {
 			break
@@ -205,7 +240,7 @@ func (w *AutoClassificationWorker) RunOnce(ctx context.Context) (AutoClassificat
 		if ctx.Err() != nil {
 			break
 		}
-		claim, err := queue.NextDueAccount(ctx, w.now())
+		claim, err := queue.NextDueAccount(ctx, w.now(), excluded)
 		if errors.Is(err, repository.ErrNoClassificationWork) {
 			break
 		}
@@ -230,7 +265,13 @@ func (w *AutoClassificationWorker) RunOnce(ctx context.Context) (AutoClassificat
 			break
 		}
 		if outcome.progress == 0 {
-			// Nothing could be resolved and the next due row would just spin.
+			if outcome.Calls == 0 && outcome.Failed == 0 {
+				// A disabled or not-yet-ready account leaves its work pending;
+				// skip it for the rest of this pass so enabled accounts behind it
+				// still get their turn. A later pass retries it once enabled.
+				excluded = append(excluded, repository.ClassificationAccountKey{UserID: claim.UserID, AccountID: claim.AccountID})
+				continue
+			}
 			break
 		}
 	}
@@ -304,6 +345,7 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 		deferAll(now.Add(w.retryDelay), "categories_unavailable")
 		return out, fmt.Errorf("db: %w", err)
 	}
+	categorySignature := digest(options)
 	rules, err := w.loadRules(ctx, claim.UserID)
 	if err != nil {
 		deferAll(now.Add(w.retryDelay), "rules_unavailable")
@@ -541,6 +583,18 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 			out.stop = true
 			return out, nil
 		}
+		_, _, liveOptions, lerr := w.loadCategories(ctx, claim.UserID)
+		if lerr != nil {
+			w.deferTasks(ctx, queue, remaining, w.now().Add(w.retryDelay), "categories_unavailable")
+			out.Deferred += taskItemCount(remaining)
+			return out, fmt.Errorf("db: %w", lerr)
+		}
+		if digest(liveOptions) != categorySignature {
+			w.deferTasks(ctx, queue, remaining, w.now(), "categories_changed")
+			out.Deferred += taskItemCount(remaining)
+			out.stop = true
+			return out, nil
+		}
 		for i := range remaining {
 			remaining[i].cacheKey = autoCacheKey(claim.AccountID, pNow, options, remaining[i].candidate)
 		}
@@ -652,6 +706,21 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 			out.stop = true
 			return out, nil
 		}
+		_, _, afterOptions, oerr := w.loadCategories(ctx, claim.UserID)
+		if oerr != nil {
+			w.deferTasks(ctx, queue, remaining, w.now().Add(w.retryDelay), "categories_unavailable")
+			out.Deferred += taskItemCount(remaining)
+			return out, fmt.Errorf("db: %w", oerr)
+		}
+		if digest(afterOptions) != categorySignature {
+			// A rename, create or delete changed the category table while the
+			// request was in flight. Do not cache or apply an answer about the
+			// old taxonomy; retry under the latest one.
+			w.deferTasks(ctx, queue, remaining, w.now(), "categories_changed")
+			out.Deferred += taskItemCount(remaining)
+			out.stop = true
+			return out, nil
+		}
 		if cerr != nil {
 			code := autoFailureCode(cerr)
 			if ctx.Err() != nil {
@@ -709,6 +778,13 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 			processed[task] = true
 		}
 		remaining = slices.DeleteFunc(remaining, func(task *autoTask) bool { return processed[task] })
+		if len(remaining) > 0 {
+			// One paid batch per account turn keeps tight budgets fair across
+			// accounts: the next call goes to the least recently served account.
+			w.deferTasks(ctx, queue, remaining, w.now(), "account_rotation")
+			out.Deferred += taskItemCount(remaining)
+		}
+		return out, nil
 	}
 	return out, nil
 }
@@ -849,7 +925,7 @@ func autoPurposeKey(row model.Transaction, src repository.BankCategory, cats map
 		name = strings.ToUpper(transactionClassificationName(&row))
 	}
 	debit := row.Amount.IsNegative()
-	base := []any{row.AccountID, row.AssetID, debit, name, src.Primary, src.Detailed, src.Product, src.Kind, src.Subtype, row.Kind, row.Source}
+	base := []any{row.AccountID, row.AssetID, debit, name, classificationPurposeName(&row), src.Primary, src.Detailed, src.Product, src.Kind, src.Subtype, row.Kind, row.Source}
 	if row.Kind == model.KindTradeLeg && row.TransferPairID != nil {
 		base = []any{row.AccountID, row.Kind, "investment-pair", src.Primary, src.Detailed, src.Kind, src.Subtype}
 	}
@@ -932,7 +1008,7 @@ func (w *AutoClassificationWorker) finishVerdictTask(ctx context.Context, queue 
 		return nil
 	}
 	now := w.now()
-	changed, stale, err := w.applyTask(ctx, uid, task, target, now, runs)
+	changed, stale, err := w.applyTask(ctx, uid, task, target, cats[target], now, runs)
 	if err != nil {
 		return fmt.Errorf("db: %w", err)
 	}
@@ -954,7 +1030,7 @@ func (w *AutoClassificationWorker) finishVerdictTask(ctx context.Context, queue 
 // applyTask locks every target row, verifies the snapshot the model saw is
 // still current, and writes both legs/rows plus the undoable run in one DB
 // transaction. A changed row returns stale=true without writing anything.
-func (w *AutoClassificationWorker) applyTask(ctx context.Context, uid int64, task *autoTask, target int64, now time.Time, runs *autoRunTracker) (changed int, stale bool, err error) {
+func (w *AutoClassificationWorker) applyTask(ctx context.Context, uid int64, task *autoTask, target int64, expectedCategory model.Category, now time.Time, runs *autoRunTracker) (changed int, stale bool, err error) {
 	var usedRunID int64
 	err = w.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		ids := make([]int64, 0, len(task.rows))
@@ -985,12 +1061,17 @@ func (w *AutoClassificationWorker) applyTask(ctx context.Context, uid int64, tas
 			}
 		}
 		var cat model.Category
-		if err := tx.Where("id = ? AND deleted_at IS NULL AND (user_id IS NULL OR user_id = ?)", target, uid).First(&cat).Error; err != nil {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			Where("id = ? AND deleted_at IS NULL AND (user_id IS NULL OR user_id = ?)", target, uid).First(&cat).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				stale = true
 				return nil
 			}
 			return err
+		}
+		if cat.Name != expectedCategory.Name || cat.Slug != expectedCategory.Slug || value(cat.ParentID) != value(expectedCategory.ParentID) || !cat.UpdatedAt.Equal(expectedCategory.UpdatedAt) {
+			stale = true
+			return nil
 		}
 		runRepo := repository.NewRuleApplyRunRepository(tx)
 		txRepo := repository.NewTransactionRepository(tx)

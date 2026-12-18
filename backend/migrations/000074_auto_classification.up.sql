@@ -32,3 +32,11 @@ CREATE TABLE classification_budget_days (
     calls      INTEGER NOT NULL DEFAULT 0 CHECK (calls >= 0),
     updated_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
+
+-- One row per user records completion of the one-time legacy handoff. It
+-- prevents restarts or later enable/model changes from rescanning old ledger
+-- rows as if they were new automatic work.
+CREATE TABLE classification_legacy_handoffs (
+    user_id      BIGINT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    completed_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);

@@ -45,8 +45,12 @@ func newAutoFixture(t *testing.T) *autoFixture {
 	// fixtures before starting this isolated worker pass.
 	db.Exec("DELETE FROM classification_work_items")
 	db.Exec("DELETE FROM classification_budget_days")
+	// Only this fixture user takes part in legacy handoff checks.
+	db.Exec("INSERT INTO classification_legacy_handoffs (user_id, completed_at) SELECT id, NOW() FROM users WHERE id <> ? ON CONFLICT DO NOTHING", uid)
+	db.Exec("DELETE FROM classification_legacy_handoffs WHERE user_id = ?", uid)
 	t.Cleanup(func() {
 		db.Exec("DELETE FROM classification_budget_days")
+		db.Exec("DELETE FROM classification_legacy_handoffs WHERE user_id = ?", uid)
 		db.Exec("DELETE FROM rule_apply_changes WHERE run_id IN (SELECT id FROM rule_apply_runs WHERE user_id = ?)", uid)
 		db.Unscoped().Where("user_id = ?", uid).Delete(&model.ClassificationWorkItem{})
 		db.Unscoped().Where("user_id = ?", uid).Delete(&model.RuleApplyRun{})
@@ -367,6 +371,10 @@ func valueStr(v *string) string {
 
 var _ = fmt.Sprintf
 
+func (f *autoFixture) newFakeFactory() service.CategorizerFactory {
+	return func(*service.ResolvedProvider) (categorization.Categorizer, error) { return f.fake, nil }
+}
+
 func (f *autoFixture) newWorker(factory service.CategorizerFactory, batch, budget int) *service.AutoClassificationWorker {
 	w := service.NewAutoClassificationWorker(f.db, factory, batch, budget, .6).WithSettings(f.settings).WithRetryDelay(0)
 	w.WithClock(f.clock)
@@ -389,7 +397,7 @@ func TestAutoClassificationResume(t *testing.T) {
 		}
 		// Simulate a crash after claiming the item by leaving it processing.
 		queue := repository.NewClassificationQueueRepository(f.db)
-		claim, err := queue.NextDueAccount(ctx, time.Now().UTC().Add(time.Hour))
+		claim, err := queue.NextDueAccount(ctx, time.Now().UTC().Add(time.Hour), nil)
 		if err != nil || claim == nil {
 			t.Fatalf("claim lookup: %+v %v", claim, err)
 		}
@@ -621,6 +629,336 @@ func TestAutoClassificationResume(t *testing.T) {
 		}
 	})
 
+	t.Run("legacy daily handoff adopts only waiting new activity", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := context.Background()
+		now := time.Now().UTC().Truncate(time.Second)
+		since := now.Add(-10 * 24 * time.Hour)
+		lastProcessed := now.Add(-8 * 24 * time.Hour)
+		oldCreated := now.Add(-9 * 24 * time.Hour)
+		waitingCreated := now.Add(-7 * 24 * time.Hour)
+		if err := f.db.Model(&model.UserSettings{}).Where("user_id = ?", f.uid).Update("categorize_since", since).Error; err != nil {
+			t.Fatal(err)
+		}
+		verdict := &model.AICategorizationVerdict{
+			UserID: f.uid, MerchantKey: "legacy-daily-pattern",
+			Pattern:    new(`{"category_slug":"groceries","confidence":0.9}`),
+			CategoryID: f.categoryID(t, "groceries"), Confidence: .9, Provider: "fixture",
+		}
+		if err := f.db.Create(verdict).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Exec("UPDATE ai_categorization_verdicts SET created_at = ?, updated_at = ? WHERE id = ?", lastProcessed, lastProcessed, verdict.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		setTimes := func(id int64, created time.Time) {
+			t.Helper()
+			if err := f.db.Exec("UPDATE transactions SET created_at = ?, updated_at = ? WHERE id = ?", created, created, id).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		oldBacklog := mkTxn(t, f.db, f.uid, f.acct, merchant("Legacy Backlog Market"), withDescription("Legacy Backlog Market"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-71)
+			r.TransactionDate = oldCreated
+		})
+		setTimes(oldBacklog.ID, oldCreated)
+		waiting := mkTxn(t, f.db, f.uid, f.acct, merchant("Legacy Waiting Market"), withDescription("Legacy Waiting Market"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-72)
+			r.TransactionDate = waitingCreated
+		})
+		setTimes(waiting.ID, waitingCreated)
+		reviewedAt := waitingCreated.Add(time.Minute)
+		decided := mkTxn(t, f.db, f.uid, f.acct, merchant("Legacy Decided Market"), withDescription("Legacy Decided Market"), withManualCategory(f.categoryID(t, "shopping")), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-73)
+			r.TransactionDate = waitingCreated
+			r.ReviewedAt = &reviewedAt
+		})
+		setTimes(decided.ID, waitingCreated)
+		pendingRow := mkTxn(t, f.db, f.uid, f.acct, merchant("Legacy Pending Market"), withDescription("Legacy Pending Market"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-74)
+			r.TransactionDate = waitingCreated
+			r.Pending = true
+		})
+		setTimes(pendingRow.ID, waitingCreated)
+		if err := f.db.Exec("DELETE FROM classification_work_items WHERE user_id = ?", f.uid).Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.worker.Recover(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if f.queueCount(t) != 1 {
+			t.Fatalf("handoff queue=%d want 1", f.queueCount(t))
+		}
+		var work model.ClassificationWorkItem
+		if err := f.db.Where("user_id = ?", f.uid).First(&work).Error; err != nil || work.TransactionID != waiting.ID || work.State != "pending" || work.Attempts != 0 {
+			t.Fatalf("handoff work=%+v err=%v waiting=%d", work, err, waiting.ID)
+		}
+		if _, err := f.worker.Recover(ctx); err != nil || f.queueCount(t) != 1 {
+			t.Fatalf("second recover err=%v queue=%d", err, f.queueCount(t))
+		}
+		res := f.run(t)
+		if res.Calls != 1 || res.Applied != 1 || f.fake.calls != 1 || f.queueCount(t) != 0 {
+			t.Fatalf("handoff pass=%+v calls=%d queue=%d", res, f.fake.calls, f.queueCount(t))
+		}
+		got := f.reload(t, waiting.ID)
+		if got.CategoryID == nil || *got.CategoryID != f.categoryID(t, "groceries") || got.ReviewedAt == nil || valueStr(got.CategorizationMethod) != "ai" {
+			t.Fatalf("waiting legacy row not classified: %+v", got)
+		}
+		for _, id := range []int64{oldBacklog.ID, pendingRow.ID} {
+			still := f.reload(t, id)
+			if still.CategoryID != nil || still.ReviewedAt != nil || valueStr(still.CategorizationMethod) != "" {
+				t.Fatalf("old or out-of-scope legacy row rewritten: %+v", still)
+			}
+		}
+		kept := f.reload(t, decided.ID)
+		if kept.CategoryID == nil || *kept.CategoryID != f.categoryID(t, "shopping") || valueStr(kept.CategorizationMethod) != "manual" || kept.ReviewedAt == nil {
+			t.Fatalf("decided legacy row changed: %+v", kept)
+		}
+		if res = f.run(t); res.Calls != 0 || res.Applied != 0 || f.fake.calls != 1 {
+			t.Fatalf("handoff repeated=%+v calls=%d", res, f.fake.calls)
+		}
+	})
+
+	t.Run("category rename invalidates stale response and cache", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := context.Background()
+		catSvc := service.NewCategoryService(repository.NewCategoryRepository(f.db))
+		created, err := catSvc.Create(ctx, f.uid, service.CreateCategoryInput{Name: "Nebula Custom"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		started := make(chan struct{})
+		release := make(chan struct{})
+		f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+			close(started)
+			<-release
+			return []categorization.Verdict{{Ref: in[0].Ref, CategorySlug: created.Slug, Confidence: .97, Reason: "stale old category name"}}
+		}
+		row := mkTxn(t, f.db, f.uid, f.acct, merchant("Rename Market"), withDescription("Rename Market"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-76)
+			r.TransactionDate = f.now
+			r.CategoryID = nil
+			r.ReviewedAt = nil
+		})
+		if _, err := repository.EnqueueClassificationTransactions(ctx, f.db, f.uid, []int64{row.ID}, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() {
+			_, runErr := f.worker.RunOnce(ctx)
+			done <- runErr
+		}()
+		<-started
+		if _, err := catSvc.Rename(ctx, f.uid, created.ID, "Nebula Renamed"); err != nil {
+			t.Fatal(err)
+		}
+		close(release)
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		got := f.reload(t, row.ID)
+		if got.CategoryID != nil || got.ReviewedAt != nil || valueStr(got.CategorizationMethod) != "" {
+			t.Fatalf("stale rename response applied: %+v", got)
+		}
+		if f.queueCount(t) != 1 {
+			t.Fatalf("rename response lost work: queue=%d", f.queueCount(t))
+		}
+		var staleCache int64
+		if err := f.db.Model(&model.AICategorizationVerdict{}).Where("user_id = ?", f.uid).Count(&staleCache).Error; err != nil || staleCache != 0 {
+			t.Fatalf("stale taxonomy verdict cached: %d err=%v", staleCache, err)
+		}
+		f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+			return []categorization.Verdict{{Ref: in[0].Ref, CategorySlug: created.Slug, Confidence: .97, Reason: "latest category name"}}
+		}
+		res := f.run(t)
+		if res.Calls != 1 || res.Applied != 1 || f.queueCount(t) != 0 {
+			t.Fatalf("rename retry=%+v queue=%d", res, f.queueCount(t))
+		}
+		got = f.reload(t, row.ID)
+		if got.CategoryID == nil || *got.CategoryID != created.ID || got.ReviewedAt == nil || valueStr(got.CategorizationMethod) != "ai" {
+			t.Fatalf("renamed category not applied on retry: %+v", got)
+		}
+		foundRenamed := false
+		for _, opt := range f.fake.options {
+			if opt.Slug == created.Slug && opt.Name == "Nebula Renamed" {
+				foundRenamed = true
+			}
+			if opt.Slug == created.Slug && opt.Name == "Nebula Custom" {
+				t.Fatalf("retry used old category name: %+v", opt)
+			}
+		}
+		if !foundRenamed {
+			t.Fatalf("retry options missing renamed category: %+v", f.fake.options)
+		}
+		run, err := f.organizer.LatestApplyRun(ctx, f.uid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.organizer.UndoApply(ctx, f.uid, run.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := catSvc.Rename(ctx, f.uid, created.ID, "Nebula Final"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := repository.EnqueueClassificationTransactions(ctx, f.db, f.uid, []int64{row.ID}, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		f.fake.calls = 0
+		f.fake.options = nil
+		res = f.run(t)
+		if res.Calls != 1 || res.Applied != 1 || f.fake.calls != 1 || f.queueCount(t) != 0 {
+			t.Fatalf("renamed cache path=%+v calls=%d queue=%d", res, f.fake.calls, f.queueCount(t))
+		}
+		foundFinal := false
+		for _, opt := range f.fake.options {
+			if opt.Slug == created.Slug && opt.Name == "Nebula Final" {
+				foundFinal = true
+			}
+		}
+		if !foundFinal {
+			t.Fatalf("cache path did not rejudge under final name: %+v", f.fake.options)
+		}
+	})
+
+	t.Run("tight budget rotates accounts and resumes remaining", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := context.Background()
+		account1, err := repository.NewAccountRepository(f.db).GetByID(ctx, f.uid, f.acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		second := &model.Account{UserID: f.uid, Name: "Rotation Savings", InstitutionSlug: "rotate-bank", AccountType: "savings", PrimaryQuoteAssetID: account1.PrimaryQuoteAssetID, IsActive: true}
+		if err := f.db.Create(second).Error; err != nil {
+			t.Fatal(err)
+		}
+		rowA1, err := f.txSvc.Create(ctx, f.uid, service.CreateTransactionInput{AccountID: f.acct, Amount: decimal.NewFromInt(-81), MerchantName: new("Rotate Alpha One"), Description: new("Rotate Alpha One"), TransactionDate: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rowA2, err := f.txSvc.Create(ctx, f.uid, service.CreateTransactionInput{AccountID: f.acct, Amount: decimal.NewFromInt(-82), MerchantName: new("Rotate Alpha Two"), Description: new("Rotate Alpha Two"), TransactionDate: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rowB, err := f.txSvc.Create(ctx, f.uid, service.CreateTransactionInput{AccountID: second.ID, Amount: decimal.NewFromInt(-83), MerchantName: new("Rotate Beta One"), Description: new("Rotate Beta One"), TransactionDate: time.Now().UTC()})
+		if err != nil {
+			t.Fatal(err)
+		}
+		base := time.Now().UTC().Add(-time.Minute)
+		setWork := func(txID int64, at time.Time) {
+			t.Helper()
+			if err := f.db.Exec("UPDATE classification_work_items SET created_at = ?, updated_at = ?, available_at = ? WHERE user_id = ? AND transaction_id = ?", at, at, at, f.uid, txID).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		setWork(rowA1.ID, base)
+		setWork(rowA2.ID, base.Add(time.Second))
+		setWork(rowB.ID, base.Add(2*time.Second))
+		f.now = time.Now().UTC()
+		worker := f.newWorker(f.newFakeFactory(), 1, 2)
+		res, err := worker.RunOnce(ctx)
+		if err != nil || res.Calls != 2 || res.Applied != 2 || res.Accounts != 2 || f.queueCount(t) != 1 {
+			t.Fatalf("rotation pass=%+v err=%v queue=%d", res, err, f.queueCount(t))
+		}
+		gotA1, gotA2, gotB := f.reload(t, rowA1.ID), f.reload(t, rowA2.ID), f.reload(t, rowB.ID)
+		if gotB.CategoryID == nil || gotB.ReviewedAt == nil {
+			t.Fatalf("second account got no batch: %+v", gotB)
+		}
+		appliedA := 0
+		if gotA1.CategoryID != nil {
+			appliedA++
+		}
+		if gotA2.CategoryID != nil {
+			appliedA++
+		}
+		if appliedA != 1 {
+			t.Fatalf("first account did not share budget once: %+v %+v", gotA1, gotA2)
+		}
+		if res, err = worker.RunOnce(ctx); err != nil || res.Calls != 0 || res.Applied != 0 || f.queueCount(t) != 1 || f.fake.calls != 2 {
+			t.Fatalf("same-day repeat=%+v err=%v queue=%d calls=%d", res, err, f.queueCount(t), f.fake.calls)
+		}
+		f.now = time.Now().UTC().Add(24 * time.Hour)
+		next := f.newWorker(f.newFakeFactory(), 1, 2)
+		res, err = next.RunOnce(ctx)
+		if err != nil || res.Calls != 1 || res.Applied != 1 || f.queueCount(t) != 0 || f.fake.calls != 3 {
+			t.Fatalf("rotation resume=%+v err=%v queue=%d calls=%d", res, err, f.queueCount(t), f.fake.calls)
+		}
+		gotA1, gotA2 = f.reload(t, rowA1.ID), f.reload(t, rowA2.ID)
+		if gotA1.CategoryID == nil || gotA2.CategoryID == nil {
+			t.Fatalf("remaining first-account row not resumed: %+v %+v", gotA1, gotA2)
+		}
+	})
+
+	t.Run("disabled account keeps work and does not block enabled account", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := context.Background()
+		rowA := mkTxn(t, f.db, f.uid, f.acct, merchant("Disabled Origin Market"), withDescription("Disabled Origin Market"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-84)
+			r.TransactionDate = time.Now().UTC()
+			r.CategoryID = nil
+			r.ReviewedAt = nil
+		})
+		if _, err := repository.EnqueueClassificationTransactions(ctx, f.db, f.uid, []int64{rowA.ID}, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.settings.Update(ctx, f.uid, service.UpdateUserSettingsInput{AutoCategorize: new(false)}); err != nil {
+			t.Fatal(err)
+		}
+		user2 := seedTestUser(t, f.db)
+		account1, err := repository.NewAccountRepository(f.db).GetByID(ctx, f.uid, f.acct)
+		if err != nil {
+			t.Fatal(err)
+		}
+		account2 := &model.Account{UserID: user2, Name: "Enabled Neighbor", InstitutionSlug: "neighbor-bank", AccountType: "checking", PrimaryQuoteAssetID: account1.PrimaryQuoteAssetID, IsActive: true}
+		if err := f.db.Create(account2).Error; err != nil {
+			t.Fatal(err)
+		}
+		patternsForTest(t, f.db, user2, f.fake)
+		rowB := mkTxn(t, f.db, user2, account2.ID, merchant("Enabled Neighbor Market"), withDescription("Enabled Neighbor Market"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-85)
+			r.TransactionDate = time.Now().UTC()
+		})
+		if _, err := repository.EnqueueClassificationTransactions(ctx, f.db, user2, []int64{rowB.ID}, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		base := time.Now().UTC().Add(-time.Minute)
+		if err := f.db.Exec("UPDATE classification_work_items SET created_at = ?, updated_at = ?, available_at = ? WHERE user_id = ? AND transaction_id = ?", base, base, base, f.uid, rowA.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Exec("UPDATE classification_work_items SET created_at = ?, updated_at = ?, available_at = ? WHERE user_id = ? AND transaction_id = ?", base.Add(time.Second), base.Add(time.Second), base.Add(time.Second), user2, rowB.ID).Error; err != nil {
+			t.Fatal(err)
+		}
+		res := f.run(t)
+		if res.Calls != 1 || res.Applied != 1 || f.queueCount(t) != 1 {
+			t.Fatalf("disabled rotation pass=%+v queue=%d", res, f.queueCount(t))
+		}
+		gotA := f.reload(t, rowA.ID)
+		gotB, err := repository.NewTransactionRepository(f.db).GetByID(ctx, user2, rowB.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if gotA.CategoryID != nil || gotA.ReviewedAt != nil {
+			t.Fatalf("disabled account changed: %+v", gotA)
+		}
+		if gotB.CategoryID == nil || gotB.ReviewedAt == nil {
+			t.Fatalf("enabled account blocked by disabled account: %+v", gotB)
+		}
+		var neighborWork int64
+		if err := f.db.Model(&model.ClassificationWorkItem{}).Where("user_id = ?", user2).Count(&neighborWork).Error; err != nil || neighborWork != 0 {
+			t.Fatalf("enabled neighbor queue=%d err=%v", neighborWork, err)
+		}
+		if _, err := f.settings.Update(ctx, f.uid, service.UpdateUserSettingsInput{PreferredModel: new("fixture-model"), AutoCategorize: new(true), ConfirmCategorization: true}); err != nil {
+			t.Fatal(err)
+		}
+		res = f.run(t)
+		if res.Calls != 1 || res.Applied != 1 || f.queueCount(t) != 0 {
+			t.Fatalf("reenabled account resume=%+v queue=%d", res, f.queueCount(t))
+		}
+		gotA = f.reload(t, rowA.ID)
+		if gotA.CategoryID == nil || gotA.ReviewedAt == nil {
+			t.Fatalf("reenabled account not classified: %+v", gotA)
+		}
+	})
+
 }
 
 type autoWireRequest struct {
@@ -833,6 +1171,157 @@ func TestClassificationAccountBatches(t *testing.T) {
 		}
 		if !strings.Contains(*saved.Pattern, `"guidance_digest"`) || !strings.Contains(*saved.Pattern, "reason, with comma") {
 			t.Fatalf("verdict provenance missing: %s", *saved.Pattern)
+		}
+	})
+
+	t.Run("same store descriptions without bank hints stay separate in automatic writeback", func(t *testing.T) {
+		f := newAutoFixture(t)
+		rowA, err := f.txSvc.Create(ctx, f.uid, service.CreateTransactionInput{AccountID: f.acct, Amount: decimal.NewFromInt(-61), MerchantName: new("Orbit Market"), Description: new("Orbit Market Pharmacy"), TransactionDate: f.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rowB, err := f.txSvc.Create(ctx, f.uid, service.CreateTransactionInput{AccountID: f.acct, Amount: decimal.NewFromInt(-62), MerchantName: new("Orbit Market"), Description: new("Orbit Market Groceries"), TransactionDate: f.now})
+		if err != nil {
+			t.Fatal(err)
+		}
+		w := &autoWire{respond: func(req autoWireRequest) string {
+			var b strings.Builder
+			cw := csv.NewWriter(&b)
+			_ = cw.Write([]string{"ref", "category_slug", "confidence", "new_name", "parent", "reason"})
+			for _, c := range req.candidates {
+				slug := "groceries"
+				if strings.Contains(c.TransactionName, "Pharmacy") {
+					slug = "shopping"
+				}
+				_ = cw.Write([]string{strconv.Itoa(c.Ref), slug, "0.96", "", "", "description purpose"})
+			}
+			cw.Flush()
+			return b.String()
+		}}
+		worker := f.wireWorker(w, 20, 50)
+		res, err := worker.RunOnce(ctx)
+		if err != nil || res.Calls != 1 || res.Applied != 2 || w.calls != 1 {
+			t.Fatalf("description purposes=%+v err=%v calls=%d", res, err, w.calls)
+		}
+		if len(w.requests) != 1 || len(w.requests[0].candidates) != 2 {
+			t.Fatalf("same store descriptions merged: %+v", w.requests)
+		}
+		seenNames := map[string]bool{}
+		for _, c := range w.requests[0].candidates {
+			seenNames[c.TransactionName] = true
+			if c.BankPrimary != "" || c.Bank != "" {
+				t.Fatalf("test expected empty bank hint: %+v", c)
+			}
+			if c.MerchantName == nil || *c.MerchantName != "Orbit Market" || c.Count != 1 {
+				t.Fatalf("wrong automatic candidate: %+v", c)
+			}
+		}
+		if !seenNames["Orbit Market Pharmacy"] || !seenNames["Orbit Market Groceries"] {
+			t.Fatalf("description clues missing: %v", seenNames)
+		}
+		gotA, _ := repository.NewTransactionRepository(f.db).GetByID(ctx, f.uid, rowA.ID)
+		gotB, _ := repository.NewTransactionRepository(f.db).GetByID(ctx, f.uid, rowB.ID)
+		if gotA.CategoryID == nil || *gotA.CategoryID != f.categoryID(t, "shopping") || gotA.ReviewedAt == nil || valueStr(gotA.CategorizationMethod) != "ai" {
+			t.Fatalf("pharmacy writeback wrong: %+v", gotA)
+		}
+		if gotB.CategoryID == nil || *gotB.CategoryID != f.categoryID(t, "groceries") || gotB.ReviewedAt == nil || valueStr(gotB.CategorizationMethod) != "ai" {
+			t.Fatalf("groceries writeback wrong: %+v", gotB)
+		}
+	})
+
+	t.Run("same store descriptions separate in organize preview estimate export and apply", func(t *testing.T) {
+		f := newAutoFixture(t)
+		day := time.Now().UTC()
+		rowA := mkTxn(t, f.db, f.uid, f.acct, merchant("Orbit Market"), withDescription("Orbit Market Pharmacy"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-63)
+			r.TransactionDate = day
+			r.CategoryID = nil
+			r.ReviewedAt = nil
+		})
+		rowB := mkTxn(t, f.db, f.uid, f.acct, merchant("Orbit Market"), withDescription("Orbit Market Groceries"), func(r *model.Transaction) {
+			r.Amount = decimal.NewFromInt(-64)
+			r.TransactionDate = day
+			r.CategoryID = nil
+			r.ReviewedAt = nil
+		})
+		w := &autoWire{respond: func(req autoWireRequest) string {
+			var b strings.Builder
+			cw := csv.NewWriter(&b)
+			_ = cw.Write([]string{"ref", "category_slug", "confidence", "new_name", "parent", "reason"})
+			for _, c := range req.candidates {
+				slug := "groceries"
+				if strings.Contains(c.TransactionName, "Pharmacy") {
+					slug = "shopping"
+				}
+				_ = cw.Write([]string{strconv.Itoa(c.Ref), slug, "0.96", "", "", "organize description purpose"})
+			}
+			cw.Flush()
+			return b.String()
+		}}
+		f.organizer.WithPatterns(f.settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+			return ai.NewPatternCategorizerWithTransport(p, w)
+		}, 20)
+		preview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil || preview.PendingPatterns != 2 || len(preview.Groups) != 2 || w.calls != 0 {
+			t.Fatalf("organize preview=%+v err=%v calls=%d", preview, err, w.calls)
+		}
+		seenKeys := map[string]bool{}
+		for _, g := range preview.Groups {
+			if g.Count != 1 {
+				t.Fatalf("same store different descriptions grouped in preview: %+v", g)
+			}
+			seenKeys[g.Key] = true
+		}
+		if len(seenKeys) != 2 {
+			t.Fatalf("preview keys not distinct: %+v", preview.Groups)
+		}
+		start, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
+		if err != nil || start.PendingPatterns != 2 || start.Estimate == nil || start.Estimate.Patterns != 2 || start.Estimate.Calls != 1 || start.ReanalyzeSince == nil || w.calls != 0 {
+			t.Fatalf("organize estimate=%+v err=%v calls=%d", start, err, w.calls)
+		}
+		analyzed, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: start.AnalysisKey})
+		if err != nil || analyzed.PendingPatterns != 0 || analyzed.SavedPatterns != 2 || w.calls != 1 || start.Estimate.Calls != w.calls {
+			t.Fatalf("organize analyze=%+v err=%v calls=%d estimate=%+v", analyzed, err, w.calls, start.Estimate)
+		}
+		if len(w.requests) != 1 || len(w.requests[0].candidates) != 2 {
+			t.Fatalf("organize request candidates=%+v", w.requests)
+		}
+		seenNames := map[string]bool{}
+		for _, c := range w.requests[0].candidates {
+			seenNames[c.TransactionName] = true
+			if c.BankPrimary != "" || c.Bank != "" {
+				t.Fatalf("organize test expected empty bank hint: %+v", c)
+			}
+		}
+		if !seenNames["Orbit Market Pharmacy"] || !seenNames["Orbit Market Groceries"] {
+			t.Fatalf("organize description clues missing: %v", seenNames)
+		}
+		final, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
+		if err != nil || final.PendingPatterns != 0 || len(final.Groups) != 2 || len(final.ScanRows) != 2 || w.calls != 1 {
+			t.Fatalf("organize export=%+v err=%v calls=%d", final, err, w.calls)
+		}
+		var shoppingName, groceriesName string
+		if err := f.db.Model(&model.Category{}).Where("slug = ?", "shopping").Select("name").Scan(&shoppingName).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := f.db.Model(&model.Category{}).Where("slug = ?", "groceries").Select("name").Scan(&groceriesName).Error; err != nil {
+			t.Fatal(err)
+		}
+		exported := map[int64]service.ScanRow{}
+		for _, row := range final.ScanRows {
+			exported[row.ID] = row
+		}
+		if exported[rowA.ID].Proposed != shoppingName || exported[rowB.ID].Proposed != groceriesName {
+			t.Fatalf("export proposals wrong: pharmacy=%+v groceries=%+v want %q/%q", exported[rowA.ID], exported[rowB.ID], shoppingName, groceriesName)
+		}
+		applied, err := f.organizer.Organize(ctx, f.uid, false, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
+		if err != nil {
+			t.Fatalf("organize apply err=%v result=%+v", err, applied)
+		}
+		gotA, _ := repository.NewTransactionRepository(f.db).GetByID(ctx, f.uid, rowA.ID)
+		gotB, _ := repository.NewTransactionRepository(f.db).GetByID(ctx, f.uid, rowB.ID)
+		if gotA.CategoryID == nil || *gotA.CategoryID != f.categoryID(t, "shopping") || gotB.CategoryID == nil || *gotB.CategoryID != f.categoryID(t, "groceries") {
+			t.Fatalf("organize writeback wrong: %+v %+v", gotA, gotB)
 		}
 	})
 

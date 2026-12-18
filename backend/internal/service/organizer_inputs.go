@@ -53,6 +53,14 @@ func transactionClassificationName(t *model.Transaction) string {
 	return ""
 }
 
+// classificationPurposeName is the local, normalized transaction-name clue
+// used to keep distinct uses of one merchant separate. It is never sent by
+// itself; the sanitized transaction name reaches the model through the shared
+// candidate payload.
+func classificationPurposeName(t *model.Transaction) string {
+	return strings.ToUpper(strings.Join(strings.Fields(transactionClassificationName(t)), " "))
+}
+
 func (g *pattern) analysisCount() int {
 	if g.investmentPair {
 		return 1
