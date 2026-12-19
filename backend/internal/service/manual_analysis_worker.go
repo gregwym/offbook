@@ -12,6 +12,14 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
+// analysisAttempts bounds how often one batch is sent when the provider is
+// temporarily unreachable, so a single slow reply does not stop a long job.
+const analysisAttempts = 3
+
+func temporaryAnalysisFailure(err error) bool {
+	return errors.Is(err, AnalysisTimeout) || errors.Is(err, AnalysisLimited) || errors.Is(err, AnalysisUnavailable)
+}
+
 func analysisJobErrorCode(err error) string {
 	switch {
 	case errors.Is(err, ErrPatternChanged):
@@ -85,6 +93,7 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			deferred[*items[i].TaskID] = true
 		}
 	}
+	attempts, secondPass := 0, false
 	for iteration := 0; iteration < 10000; iteration++ {
 		if ctx.Err() != nil {
 			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
@@ -112,6 +121,13 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
 			}
 			return true, nil
+		}
+		// A long job outlives ordinary syncs, so it follows the current ledger.
+		// Only AI settings confirmed after the start end it.
+		if res.AnalysisKey != job.AnalysisKey && !b.config.CategorizeSince.After(job.CreatedAt) {
+			job.AnalysisKey = res.AnalysisKey
+			job.RemainingTasks = len(b.pending)
+			job.TotalTasks = job.CompletedTasks + job.RemainingTasks
 		}
 		if res.AnalysisKey != job.AnalysisKey {
 			remaining := len(b.pending)
@@ -146,6 +162,12 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 						finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches)
 				}
 				return true, nil
+			}
+			// Unusable rows get one more try after everything else is done.
+			if !secondPass {
+				secondPass = true
+				clear(deferred)
+				continue
 			}
 			completed := job.TotalTasks - len(b.pending)
 			if completed < 0 {
@@ -200,6 +222,18 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 				_ = queue.SetAnalysisJobWaiting(context.WithoutCancel(ctx), job.ID, "ANALYSIS_BUDGET", w.now())
 				return false, nil
 			}
+			if attempts++; temporaryAnalysisFailure(aerr) && attempts < analysisAttempts {
+				delay := time.Duration(attempts) * w.retryDelay
+				until := w.now().Add(delay + lease)
+				if _, err := queue.UpdateAnalysisJobProgress(context.WithoutCancel(ctx), job.ID, job.AnalysisKey, job.CompletedTasks, job.RemainingTasks, job.FailedTasks, job.Batches, w.now(), &until); err != nil {
+					return true, err
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(delay):
+				}
+				continue
+			}
 			code := analysisJobErrorCode(aerr)
 			var completedIDs, failedIDs []string
 			for _, task := range batch {
@@ -235,6 +269,7 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			}
 			return true, nil
 		}
+		attempts = 0
 		var completedIDs, failedIDs []string
 		for _, task := range batch {
 			if _, saved := b.cache[task.cacheKey]; saved {

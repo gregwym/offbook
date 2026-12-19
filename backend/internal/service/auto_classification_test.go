@@ -1700,6 +1700,32 @@ func TestClassificationHistoryReplay(t *testing.T) {
 	}
 }
 
+// A proposed missing category waits for the owner: automatic classification
+// neither files the row nor asks again about the same purchase.
+func TestAutoClassificationLeavesMissingCategoryToOwner(t *testing.T) {
+	f := newAutoFixture(t)
+	f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+		out := make([]categorization.Verdict, 0, len(in))
+		for _, c := range in {
+			out = append(out, categorization.Verdict{Ref: c.Ref, NewName: "Stock Purchases", Parent: "Investments", Confidence: .99})
+		}
+		return out
+	}
+	row := mkTxn(t, f.db, f.uid, f.acct, merchant("Synthetic Broker"))
+	if _, err := repository.EnqueueClassificationTransactions(t.Context(), f.db, f.uid, []int64{row.ID}, time.Now().UTC()); err != nil {
+		t.Fatal(err)
+	}
+	if res := f.run(t); res.Calls != 1 || res.Applied != 0 {
+		t.Fatalf("result=%+v", res)
+	}
+	if got := f.reload(t, row.ID); got.CategoryID != nil || got.ReviewedAt != nil {
+		t.Fatalf("proposal was filed automatically: %+v", got)
+	}
+	if res := f.run(t); res.Calls != 0 || f.fake.calls != 1 || f.queueCount(t) != 0 {
+		t.Fatalf("proposal was asked again: %+v calls=%d queue=%d", res, f.fake.calls, f.queueCount(t))
+	}
+}
+
 func TestAutoClassificationPassUndo(t *testing.T) {
 	ctx := context.Background()
 	f := newAutoFixture(t)

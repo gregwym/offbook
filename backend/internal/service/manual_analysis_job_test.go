@@ -2,6 +2,10 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -12,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
@@ -251,9 +256,10 @@ func TestManualAnalysisBackgroundPartialInvalidRetriesOnlyRemaining(t *testing.T
 			}
 		}
 		sent = append(sent, names)
-		if call == 1 {
+		// The unusable row fails again when the job returns to it at the end.
+		if call == 1 || call == 3 {
 			fake.err = service.AnalysisInvalid
-			return groceryAnswer(in)[:1]
+			return groceryAnswer(in)[:len(in)-1]
 		}
 		fake.err = nil
 		return groceryAnswer(in)
@@ -264,7 +270,7 @@ func TestManualAnalysisBackgroundPartialInvalidRetriesOnlyRemaining(t *testing.T
 	}
 	failed := jobFromDB(t, g, uid)
 	if failed.State != "failed" || failed.LastError == nil || *failed.LastError != string(service.AnalysisInvalid) ||
-		failed.CompletedTasks != 2 || failed.RemainingTasks != 1 || failed.FailedTasks != 1 || fake.calls != 2 || len(sent) != 2 {
+		failed.CompletedTasks != 2 || failed.RemainingTasks != 1 || failed.FailedTasks != 1 || fake.calls != 3 || len(sent) != 3 {
 		t.Fatalf("partial invalid job=%+v calls=%d sent=%v", failed, fake.calls, sent)
 	}
 	if retried, err := svc.ResumeAnalysisJob(t.Context(), uid, true); err != nil || retried == nil || retried.State != "running" || retried.FailedGroups != 0 {
@@ -275,10 +281,10 @@ func TestManualAnalysisBackgroundPartialInvalidRetriesOnlyRemaining(t *testing.T
 		t.Fatalf("retry worker: %v", err)
 	}
 	completed := jobFromDB(t, g, uid)
-	if completed.State != "completed" || completed.CompletedTasks != 3 || completed.RemainingTasks != 0 || completed.FailedTasks != 0 || fake.calls != 3 || len(sent) != 3 {
+	if completed.State != "completed" || completed.CompletedTasks != 3 || completed.RemainingTasks != 0 || completed.FailedTasks != 0 || fake.calls != 4 || len(sent) != 4 {
 		t.Fatalf("completed after retry=%+v calls=%d sent=%v", completed, fake.calls, sent)
 	}
-	if len(sent[2]) != 1 || len(sent[0]) != 2 || sent[2][0] == sent[0][0] || strings.Contains(strings.Join(sent[2], ","), sent[0][0]) {
+	if len(sent[3]) != 1 || len(sent[0]) != 2 || sent[3][0] != sent[0][1] || sent[2][0] != sent[0][1] {
 		t.Fatalf("retry resent a saved task: %v", sent)
 	}
 }
@@ -300,7 +306,7 @@ func TestManualAnalysisBackgroundProviderTimeoutRetriesOnlyRemaining(t *testing.
 			}
 		}
 		sent = append(sent, names)
-		if call == 2 {
+		if call >= 2 && call <= 4 {
 			fake.err = service.AnalysisTimeout
 			return nil
 		}
@@ -313,7 +319,7 @@ func TestManualAnalysisBackgroundProviderTimeoutRetriesOnlyRemaining(t *testing.
 	}
 	failed := jobFromDB(t, g, uid)
 	if failed.State != "failed" || failed.LastError == nil || *failed.LastError != string(service.AnalysisTimeout) ||
-		failed.CompletedTasks != 1 || failed.RemainingTasks != 2 || fake.calls != 2 {
+		failed.CompletedTasks != 1 || failed.RemainingTasks != 2 || fake.calls != 4 {
 		t.Fatalf("timeout job=%+v calls=%d sent=%v", failed, fake.calls, sent)
 	}
 	savedFirst := sent[0][0]
@@ -325,10 +331,10 @@ func TestManualAnalysisBackgroundProviderTimeoutRetriesOnlyRemaining(t *testing.
 		t.Fatalf("retry worker: %v", err)
 	}
 	completed := jobFromDB(t, g, uid)
-	if completed.State != "completed" || completed.CompletedTasks != 3 || completed.RemainingTasks != 0 || fake.calls != 4 || len(sent) != 4 {
+	if completed.State != "completed" || completed.CompletedTasks != 3 || completed.RemainingTasks != 0 || fake.calls != 6 || len(sent) != 6 {
 		t.Fatalf("timeout retry completed=%+v calls=%d sent=%v", completed, fake.calls, sent)
 	}
-	for _, names := range sent[2:] {
+	for _, names := range sent[4:] {
 		for _, name := range names {
 			if name == savedFirst {
 				t.Fatalf("retry resent saved task %q: %v", savedFirst, sent)
@@ -373,19 +379,157 @@ func TestManualAnalysisBackgroundUsesPersistentBudget(t *testing.T) {
 	}
 }
 
-func TestManualAnalysisBackgroundStaleChangeFailsClosed(t *testing.T) {
+func TestManualAnalysisBackgroundFollowsLedgerChanges(t *testing.T) {
 	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
-	mkTxn(t, g, uid, acct, merchant("Stale Market"))
-	mkTxn(t, g, uid, acct, merchant("Stale Cafe"))
+	mkTxn(t, g, uid, acct, merchant("Ledger Market"))
+	mkTxn(t, g, uid, acct, merchant("Ledger Cafe"))
 	startOrdinaryJob(t, svc, uid)
-	mkTxn(t, g, uid, acct, merchant("Stale Extra"))
-	worker := manualWorkerFor(g, fake, settings, svc, 10)
-	if _, err := worker.RunOnce(t.Context()); err != nil {
-		t.Fatalf("stale worker: %v", err)
+	// A sync adds a merchant before the first batch and another one during it.
+	mkTxn(t, g, uid, acct, merchant("Ledger Extra"))
+	added := false
+	fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+		if !added {
+			added = true
+			mkTxn(t, g, uid, acct, merchant("Ledger Late"))
+		}
+		return groceryAnswer(in)
+	}
+	if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
+		t.Fatalf("worker: %v", err)
+	}
+	job := jobFromDB(t, g, uid)
+	if job.State != "completed" || job.TotalTasks != 4 || job.CompletedTasks != 4 || job.RemainingTasks != 0 || fake.calls != 4 {
+		t.Fatalf("job=%+v calls=%d", job, fake.calls)
+	}
+}
+
+func TestManualAnalysisBackgroundStopsAfterSettingsChange(t *testing.T) {
+	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
+	mkTxn(t, g, uid, acct, merchant("Settings Market"))
+	startOrdinaryJob(t, svc, uid)
+	if _, err := settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredModel: new("other-model"), AutoCategorize: new(true), ConfirmCategorization: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
+		t.Fatalf("worker: %v", err)
 	}
 	job := jobFromDB(t, g, uid)
 	if job.State != "failed" || job.LastError == nil || *job.LastError != "PATTERN_CHANGED" || fake.calls != 0 {
-		t.Fatalf("stale job=%+v calls=%d", job, fake.calls)
+		t.Fatalf("job=%+v calls=%d", job, fake.calls)
+	}
+}
+
+func TestManualAnalysisBackgroundRecoversWithoutOwner(t *testing.T) {
+	for _, failure := range []service.AnalysisFailure{service.AnalysisTimeout, service.AnalysisLimited, service.AnalysisUnavailable, service.AnalysisInvalid} {
+		t.Run(string(failure), func(t *testing.T) {
+			g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
+			for _, name := range []string{"Recover Market", "Recover Cafe", "Recover Books"} {
+				mkTxn(t, g, uid, acct, merchant(name))
+			}
+			startOrdinaryJob(t, svc, uid)
+			call := 0
+			fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+				call++
+				fake.err = nil
+				if call == 2 {
+					fake.err = failure
+					return nil
+				}
+				return groceryAnswer(in)
+			}
+			if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
+				t.Fatalf("worker: %v", err)
+			}
+			job := jobFromDB(t, g, uid)
+			if job.State != "completed" || job.CompletedTasks != 3 || job.RemainingTasks != 0 || job.FailedTasks != 0 || fake.calls != 4 {
+				t.Fatalf("job=%+v calls=%d", job, fake.calls)
+			}
+		})
+	}
+}
+
+// The model names categories that are not in the list, with and without a
+// new_name. Every trade group must end with a usable proposal to confirm.
+func TestManualAnalysisBackgroundProposesMissingTradeCategories(t *testing.T) {
+	for name, row := range map[string]string{
+		"blank slug with new name":     "%d,,0.95,Investment %s,Investments,trade",
+		"unlisted slug with new name":  "%d,investments,0.95,Investment %s,Investments,trade",
+		"unlisted slug without a name": "%d,investment-%s,0.95,,Investments,trade",
+		"new top-level category":       "%d,,0.95,Investment %s,,trade",
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newMPFixture(t)
+			cleanup := func() {
+				f.db.Exec("DELETE FROM classification_budget_days")
+				f.db.Exec("DELETE FROM classification_work_items WHERE user_id = ?", f.uid)
+				f.db.Exec("DELETE FROM classification_analysis_jobs WHERE user_id = ?", f.uid)
+			}
+			cleanup()
+			t.Cleanup(cleanup)
+			assets := repository.NewAssetRepository(f.db)
+			security, err := assets.EnsureBySymbolKind(t.Context(), "SYNTRADE", model.AssetKindCrypto, "Synthetic trade")
+			if err != nil {
+				t.Fatal(err)
+			}
+			usd, err := assets.EnsureBySymbolKind(t.Context(), "USD", model.AssetKindFiat, "US Dollar")
+			if err != nil {
+				t.Fatal(err)
+			}
+			for i := range int64(2) {
+				investmentCoveragePair(t, f.db, f.uid, f.acct, security.ID, usd.ID, fmt.Sprintf("Bought lot %d", i), "buy", "buy", 1+i, -100-i)
+				investmentCoveragePair(t, f.db, f.uid, f.acct, security.ID, usd.ID, fmt.Sprintf("Sold lot %d", i), "sell", "sell", -1-i, 100+i)
+			}
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var req struct{ Messages []struct{ Content string } }
+				if json.NewDecoder(r.Body).Decode(&req) != nil || len(req.Messages) != 2 {
+					t.Error("bad request")
+					return
+				}
+				patterns, _, err := categorization.ParseCompactPrompt(req.Messages[1].Content)
+				if err != nil {
+					t.Error(err)
+				}
+				var lines []string
+				for i, p := range patterns {
+					kind := "Buy"
+					if p.MerchantName != nil && strings.Contains(*p.MerchantName, "Sold") || strings.Contains(p.TransactionName, "Sold") {
+						kind = "Sell"
+					}
+					lines = append(lines, fmt.Sprintf(row, i, kind))
+				}
+				_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": strings.Join(lines, "\n")}}}})
+			}))
+			defer srv.Close()
+			factory := func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+				q := *p
+				q.Endpoint = srv.URL
+				return ai.NewPatternCategorizer(&q)
+			}
+			_, settings := patternsForTest(t, f.db, f.uid, f.fake)
+			f.svc.WithPatterns(settings, factory, 3)
+			startOrdinaryJob(t, f.svc, f.uid)
+			worker := service.NewAutoClassificationWorker(f.db, factory, 20, 10, .6).WithSettings(settings).WithAnalysisRules(f.svc).WithRetryDelay(0)
+			if _, err := worker.RunOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			job := jobFromDB(t, f.db, f.uid)
+			if job.State != "completed" || job.RemainingTasks != 0 || job.FailedTasks != 0 {
+				t.Fatalf("job=%+v", job)
+			}
+			preview, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			proposed := map[string]int{}
+			for _, group := range preview.Groups {
+				if group.Create {
+					proposed[group.To]++
+				}
+			}
+			if len(proposed) != 2 || proposed["Investment Buy"] == 0 || proposed["Investment Sell"] == 0 {
+				t.Fatalf("proposals=%v groups=%+v", proposed, preview.Groups)
+			}
+		})
 	}
 }
 
@@ -445,7 +589,7 @@ func TestManualAnalysisBackgroundReanalyzeFreshStartRetriesOnlyRemaining(t *test
 				sent = append(sent, *c.MerchantName)
 			}
 		}
-		if call == 2 {
+		if call >= 2 && call <= 4 {
 			fake.err = service.AnalysisTimeout
 			return nil
 		}
@@ -463,13 +607,13 @@ func TestManualAnalysisBackgroundReanalyzeFreshStartRetriesOnlyRemaining(t *test
 		t.Fatalf("worker: %v", err)
 	}
 	failed := jobFromDB(t, g, uid)
-	if failed.State != "failed" || failed.LastError == nil || *failed.LastError != string(service.AnalysisTimeout) || failed.CompletedTasks != 1 || failed.RemainingTasks != 1 || fake.calls != 2 {
+	if failed.State != "failed" || failed.LastError == nil || *failed.LastError != string(service.AnalysisTimeout) || failed.CompletedTasks != 1 || failed.RemainingTasks != 1 || fake.calls != 4 {
 		t.Fatalf("failed job=%+v calls=%d sent=%v", failed, fake.calls, sent)
 	}
 	// A fresh re-analysis preview after failure offers only the remaining task;
 	// confirming Start creates a new job discarding the old failed queue rows.
 	fresh, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
-	if err != nil || fresh.PendingPatterns != 1 || fresh.AnalysisKey == "" || fake.calls != 2 {
+	if err != nil || fresh.PendingPatterns != 1 || fresh.AnalysisKey == "" || fake.calls != 4 {
 		t.Fatalf("fresh=%+v err=%v calls=%d", fresh, err, fake.calls)
 	}
 	next, err := svc.StartAnalysisJob(t.Context(), uid, service.PatternRequest{
@@ -488,10 +632,10 @@ func TestManualAnalysisBackgroundReanalyzeFreshStartRetriesOnlyRemaining(t *test
 		t.Fatalf("worker2: %v", err)
 	}
 	completed := jobFromDB(t, g, uid)
-	if completed.State != "completed" || completed.ID != next.AnalysisJob.ID || completed.CompletedTasks != 1 || completed.RemainingTasks != 0 || fake.calls != 3 {
+	if completed.State != "completed" || completed.ID != next.AnalysisJob.ID || completed.CompletedTasks != 1 || completed.RemainingTasks != 0 || fake.calls != 5 {
 		t.Fatalf("completed=%+v calls=%d sent=%v", completed, fake.calls, sent)
 	}
-	if len(sent) != 3 || sent[2] == sent[0] {
+	if len(sent) != 5 || sent[4] == sent[0] {
 		t.Fatalf("retry sent %v; want unfinished task only (first=%q)", sent, sent[0])
 	}
 }

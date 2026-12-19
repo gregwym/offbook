@@ -211,7 +211,7 @@ func TestPatternProviderFailures(t *testing.T) {
 
 func TestPatternMalformedVerdictPreservesOtherRefs(t *testing.T) {
 	for _, bad := range []string{
-		`{"ref":1,"category_slug":"not-a-real-slug","confidence":0.99}`,
+		`{"ref":1,"category_slug":"--","confidence":0.99}`,
 		`{"category_slug":"food","confidence":1}`,
 		`{"ref":1,"category_slug":"food"}`,
 		`{"ref":2,"category_slug":"food","confidence":0.8}`,
@@ -225,6 +225,45 @@ func TestPatternMalformedVerdictPreservesOtherRefs(t *testing.T) {
 		if err != service.AnalysisInvalid || len(got) != 1 || got[0].Ref != 0 || got[0].CategorySlug != "food" {
 			t.Fatal(bad, got, err)
 		}
+	}
+}
+
+func TestUnlistedCategoryBecomesProposal(t *testing.T) {
+	slugs := map[string]struct{}{"groceries": {}, "fees": {}}
+	options := []categorization.CategoryOption{{ID: 1, Slug: "groceries", Name: "Groceries"}, {ID: 2, Slug: "fees", Name: "Fees & Charges"}}
+	for _, tc := range []struct {
+		name, slug, newName, parent string
+		want                        *categorization.Verdict
+	}{
+		{"listed", "groceries", "", "", &categorization.Verdict{CategorySlug: "groceries"}},
+		{"blank slug", "", "Stock Purchases", "Investments", &categorization.Verdict{NewName: "Stock Purchases", Parent: "Investments"}},
+		{"unlisted slug and name", "investment", "Stock Purchases", "Investments", &categorization.Verdict{NewName: "Stock Purchases", Parent: "Investments"}},
+		{"unlisted slug only", "investment-buys", "", "", &categorization.Verdict{NewName: "Investment Buys"}},
+		{"listed name", "", "fees & charges", "", &categorization.Verdict{CategorySlug: "fees"}},
+		{"listed name as slug", "Groceries", "", "", &categorization.Verdict{CategorySlug: "groceries"}},
+		{"explicitly unsure", "uncategorized", "", "", nil},
+		{"all blank", "", "", "", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			object, _ := json.Marshal(map[string]any{"ref": 0, "category_slug": tc.slug, "confidence": .9, "new_name": tc.newName, "parent": tc.parent})
+			for _, text := range []string{
+				`{"verdicts":[` + string(object) + `]}`,
+				"0," + tc.slug + ",0.9," + tc.newName + "," + tc.parent + ",",
+			} {
+				got, err := parseCategorizeJSON(text, 1, slugs)
+				useExistingNames(got, options)
+				if err != nil || tc.want == nil && len(got) != 0 || tc.want != nil && len(got) != 1 {
+					t.Fatalf("%s: verdicts=%+v err=%v", text, got, err)
+				}
+				if tc.want != nil {
+					want := *tc.want
+					want.Confidence = .9
+					if got[0] != want {
+						t.Fatalf("%s: verdict=%+v want %+v", text, got[0], want)
+					}
+				}
+			}
+		})
 	}
 }
 

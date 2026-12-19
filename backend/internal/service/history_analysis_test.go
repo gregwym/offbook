@@ -72,7 +72,7 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 		}
 		if n == 4 {
 			pending.Store(*patterns[0].MerchantName)
-			const mixed = `{"verdicts":[{"ref":0,"category_slug":"unknown-shop","confidence":0.8},{"ref":1,"category_slug":"groceries","confidence":0.9}]}`
+			const mixed = `{"verdicts":[{"ref":0,"category_slug":"groceries"},{"ref":1,"category_slug":"groceries","confidence":0.9}]}`
 			fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"content":%q}}]}`, mixed)
 			return
 		}
@@ -194,22 +194,9 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 	if _, err := worker.RunOnce(t.Context()); err != nil {
 		t.Fatalf("second worker: %v", err)
 	}
-	invalid := getJob()
-	if invalid == nil || invalid.State != "failed" || invalid.ErrorCode != string(service.AnalysisInvalid) ||
-		invalid.CompletedGroups != 20 || invalid.RemainingGroups != 2 || invalid.FailedGroups != 2 || calls.Load() != 3 {
-		t.Fatalf("invalid=%+v calls=%d", invalid, calls.Load())
-	}
-	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 {
-		t.Fatal("lost progress or cached incomplete batch", len(cache), err)
-	}
-	// The next retry reports a mixed reply: one valid row is saved, the
-	// invalid ref stays pending and is the only group sent on the final retry.
-	if retried, _ := doAction(`{"action":"retry"}`, http.StatusOK); retried == nil || retried.State != "running" {
-		t.Fatalf("retry after invalid=%+v", retried)
-	}
-	if _, err := worker.RunOnce(t.Context()); err != nil {
-		t.Fatalf("third worker: %v", err)
-	}
+	// The unreadable reply (call 3) is tried once more within the same run. That
+	// reply is mixed: one valid row is saved, the invalid ref stays pending and
+	// is the only group sent on the final retry.
 	partialJob := getJob()
 	if partialJob == nil || partialJob.State != "failed" || partialJob.ErrorCode != string(service.AnalysisInvalid) ||
 		partialJob.CompletedGroups != 21 || partialJob.RemainingGroups != 1 || partialJob.FailedGroups != 1 || calls.Load() != 4 {

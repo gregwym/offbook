@@ -14,6 +14,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
+
+	"golang.org/x/text/cases"
+	"golang.org/x/text/language"
 
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
@@ -242,6 +246,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		text = reply.text()
 	}
 	verdicts, report, err := parseCategorizeJSONReport(text, len(candidates), validSlugs)
+	useExistingNames(verdicts, options)
 	if err != nil {
 		return verdicts, logCategorizeReject(ctx, c.provider, "parse_error", report.parseError, finishReason, len(verdicts), report.invalidLines)
 	}
@@ -395,6 +400,56 @@ func (r *verdictParseReport) reject(kind string) {
 	r.invalidLines++
 }
 
+// settleVerdict reads the category a row names. A category outside the list is
+// the model's proposal for a missing one, so it becomes a new-category verdict
+// without a slug instead of an unusable row. answered is false for an explicit
+// "no category"; ok is false only when the row cannot be understood.
+func settleVerdict(v *categorization.Verdict, slugs map[string]struct{}) (answered, ok bool) {
+	slug := strings.TrimSpace(v.CategorySlug)
+	v.NewName = strings.TrimSpace(v.NewName)
+	if _, known := slugs[slug]; known && slug != "" {
+		v.CategorySlug = slug
+		return true, true
+	}
+	v.CategorySlug = ""
+	if v.NewName != "" {
+		return true, true
+	}
+	switch strings.ToLower(slug) {
+	case "", "none", "null", "n/a", "unknown", "uncertain", "uncategorized":
+		return false, true
+	}
+	words := strings.Join(strings.Fields(strings.NewReplacer("-", " ", "_", " ").Replace(slug)), " ")
+	if words == "" || utf8.RuneCountInString(words) > service.MaxCategoryName {
+		return false, false
+	}
+	v.NewName = cases.Title(language.English, cases.NoLower).String(words)
+	return true, true
+}
+
+// useExistingNames turns a proposal that repeats a listed category's name into
+// a verdict for that category.
+func useExistingNames(verdicts []categorization.Verdict, options []categorization.CategoryOption) {
+	slugByName := make(map[string]string, len(options))
+	for _, o := range options {
+		name := strings.ToLower(o.Name)
+		if _, dup := slugByName[name]; dup {
+			slugByName[name] = ""
+			continue
+		}
+		slugByName[name] = o.Slug
+	}
+	for i := range verdicts {
+		v := &verdicts[i]
+		if v.CategorySlug != "" {
+			continue
+		}
+		if slug := slugByName[strings.ToLower(v.NewName)]; slug != "" {
+			v.CategorySlug, v.NewName, v.Parent = slug, "", ""
+		}
+	}
+}
+
 func parseCategorizeJSONReport(text string, count int, slugs map[string]struct{}) ([]categorization.Verdict, verdictParseReport, error) {
 	var report verdictParseReport
 	s := strings.TrimSpace(text)
@@ -420,7 +475,7 @@ func parseCategorizeJSONReport(text string, count int, slugs map[string]struct{}
 	}
 	var failure error
 	seen := make([]bool, count)
-	byRef := make([]categorization.Verdict, count)
+	byRef := make([]*categorization.Verdict, count)
 	for _, raw := range wire.Verdicts {
 		var key struct {
 			Ref *int `json:"ref"`
@@ -433,7 +488,7 @@ func parseCategorizeJSONReport(text string, count int, slugs map[string]struct{}
 		ref := *key.Ref
 		if seen[ref] {
 			// A duplicate invalidates both answers, regardless of their order.
-			byRef[ref] = categorization.Verdict{}
+			byRef[ref] = nil
 			failure = service.AnalysisInvalid
 			report.reject("duplicate_ref")
 			continue
@@ -444,25 +499,30 @@ func parseCategorizeJSONReport(text string, count int, slugs map[string]struct{}
 			Confidence *float64 `json:"confidence"`
 		}
 		err := json.Unmarshal(raw, &item)
-		_, known := slugs[item.CategorySlug]
-		if err != nil || !known || item.CategorySlug == "" || item.Confidence == nil || *item.Confidence < 0 || *item.Confidence > 1 {
+		if err != nil || item.Confidence == nil || *item.Confidence < 0 || *item.Confidence > 1 {
 			failure = service.AnalysisInvalid
 			if err != nil {
 				report.reject("bad_row")
-			} else if item.CategorySlug == "" || !known {
-				report.reject("unknown_category")
 			} else {
 				report.reject("bad_confidence")
 			}
 			continue
 		}
-		item.Verdict.Confidence = *item.Confidence
-		byRef[ref] = item.Verdict
+		answered, ok := settleVerdict(&item.Verdict, slugs)
+		if !ok {
+			failure = service.AnalysisInvalid
+			report.reject("unknown_category")
+			continue
+		}
+		if answered {
+			item.Verdict.Confidence = *item.Confidence
+			byRef[ref] = &item.Verdict
+		}
 	}
 	out := make([]categorization.Verdict, 0, len(wire.Verdicts))
 	for _, v := range byRef {
-		if v.CategorySlug != "" {
-			out = append(out, v)
+		if v != nil {
+			out = append(out, *v)
 		}
 	}
 	return out, report, failure
@@ -496,7 +556,7 @@ func parseCompactVerdictCSVReport(s string, count int, slugs map[string]struct{}
 		rows = append(rows, row)
 	}
 	seen := make([]bool, count)
-	byRef := make([]categorization.Verdict, count)
+	byRef := make([]*categorization.Verdict, count)
 	first := true
 	for _, row := range rows {
 		if len(row) == 0 || (len(row) == 1 && strings.TrimSpace(row[0]) == "") {
@@ -520,26 +580,19 @@ func parseCompactVerdictCSVReport(s string, count int, slugs map[string]struct{}
 			continue
 		}
 		if seen[ref] {
-			byRef[ref] = categorization.Verdict{}
-			seen[ref] = true
+			byRef[ref] = nil
 			failure = service.AnalysisInvalid
 			report.reject("duplicate_ref")
 			continue
 		}
 		seen[ref] = true
 		confidence, cerr := strconv.ParseFloat(strings.TrimSpace(row[2]), 64)
-		slug := strings.TrimSpace(row[1])
-		_, known := slugs[slug]
-		if cerr != nil || confidence < 0 || confidence > 1 || confidence != confidence || slug == "" || !known {
+		if cerr != nil || confidence < 0 || confidence > 1 || confidence != confidence {
 			failure = service.AnalysisInvalid
-			if cerr != nil || confidence < 0 || confidence > 1 || confidence != confidence {
-				report.reject("bad_confidence")
-			} else {
-				report.reject("unknown_category")
-			}
+			report.reject("bad_confidence")
 			continue
 		}
-		v := categorization.Verdict{Ref: ref, CategorySlug: slug, Confidence: confidence}
+		v := categorization.Verdict{Ref: ref, CategorySlug: row[1], Confidence: confidence}
 		if len(row) > 3 {
 			v.NewName = strings.TrimSpace(row[3])
 		}
@@ -549,12 +602,20 @@ func parseCompactVerdictCSVReport(s string, count int, slugs map[string]struct{}
 		if len(row) > 5 {
 			v.Reason = strings.TrimSpace(strings.Join(row[5:], ","))
 		}
-		byRef[ref] = v
+		answered, ok := settleVerdict(&v, slugs)
+		if !ok {
+			failure = service.AnalysisInvalid
+			report.reject("unknown_category")
+			continue
+		}
+		if answered {
+			byRef[ref] = &v
+		}
 	}
 	out := make([]categorization.Verdict, 0, len(rows))
 	for _, v := range byRef {
-		if v.CategorySlug != "" {
-			out = append(out, v)
+		if v != nil {
+			out = append(out, *v)
 		}
 	}
 	return out, report, failure

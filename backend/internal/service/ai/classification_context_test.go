@@ -105,7 +105,7 @@ func TestSystemPromptIsolatedToActiveOrganize(t *testing.T) {
 
 func TestCompactVerdictCSVValidation(t *testing.T) {
 	slugs := map[string]struct{}{"groceries": {}, "shopping": {}}
-	text := "ref,category_slug,confidence,new_name,parent,reason\n2,shopping,0.93,Buy,Investments,\"quoted, reason\nline\"\n9,groceries,0.9,,,out of range\n0,unknown,0.9,,,bad slug\n"
+	text := "ref,category_slug,confidence,new_name,parent,reason\n2,shopping,0.93,Buy,Investments,\"quoted, reason\nline\"\n9,groceries,0.9,,,out of range\n0,groceries,high,,,bad confidence\n"
 	verdicts, err := parseCategorizeJSON(text, 3, slugs)
 	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 {
 		t.Fatalf("compact parse verdicts=%+v err=%v", verdicts, err)

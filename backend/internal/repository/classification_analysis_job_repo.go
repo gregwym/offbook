@@ -246,7 +246,7 @@ func (r *classificationQueueRepo) UpdateAnalysisJobProgress(ctx context.Context,
 	if err := r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
 		Where("id = ? AND state IN ('running', 'paused')", id).
 		Updates(map[string]any{
-			"analysis_key": analysisKey, "completed_tasks": completed, "remaining_tasks": remaining,
+			"analysis_key": analysisKey, "total_tasks": completed + remaining, "completed_tasks": completed, "remaining_tasks": remaining,
 			"failed_tasks": failed, "batches": batches, "locked_until": leaseUntil, "last_error": nil, "updated_at": now,
 		}).Error; err != nil {
 		return nil, err
@@ -268,7 +268,7 @@ func (r *classificationQueueRepo) ReleaseAnalysisJobLease(ctx context.Context, i
 
 func (r *classificationQueueRepo) FinishAnalysisJob(ctx context.Context, id int64, state, lastError, analysisKey string, completed, remaining, failed, batches int, now time.Time) (*model.ClassificationAnalysisJob, error) {
 	updates := map[string]any{
-		"state": state, "last_error": nil, "analysis_key": analysisKey,
+		"state": state, "last_error": nil, "analysis_key": analysisKey, "total_tasks": completed + remaining,
 		"completed_tasks": completed, "remaining_tasks": remaining,
 		"failed_tasks": failed, "batches": batches, "locked_until": nil,
 		"updated_at": now, "finished_at": now,
@@ -353,7 +353,7 @@ func (r *classificationQueueRepo) RecoverAnalysisJobs(ctx context.Context, now t
 	jobs := r.db.WithContext(ctx).Exec(`
 		UPDATE classification_analysis_jobs
 		SET locked_until = NULL
-		WHERE state = 'running' AND locked_until IS NOT NULL`, now)
+		WHERE state = 'running' AND locked_until IS NOT NULL`)
 	if jobs.Error != nil {
 		return 0, jobs.Error
 	}
