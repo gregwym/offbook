@@ -341,36 +341,36 @@ func investmentIncomeWord(token string) bool {
 	return investmentCategory(token, false) == "income"
 }
 
-// investmentIncomeContradicted rejects descriptions that describe principal
-// movement, fees, reversals, refunds or an explicit negated income clue rather
-// than earned investment income. When the provider cash type itself already
-// identifies income, ordinary labels such as "Dividend payment" or
-// "Interest payment" are not contradictions, but hard reversal, refund, fee,
-// transfer and negation wording still is.
+// Only conflicting evidence can veto a provider income subtype. When the
+// description is the only evidence, movement or uncertain wording makes
+// an income word insufficient on its own.
 func investmentIncomeContradicted(tokens []string, explicitSourceIncome bool) bool {
 	for i, token := range tokens {
-		if explicitSourceIncome && (token == "payment" || token == "payments") {
-			continue
-		}
 		switch token {
+		case "non":
+			if i+1 < len(tokens) && investmentIncomeWord(tokens[i+1]) {
+				return true
+			}
 		case "no", "not", "never", "without",
 			"transfer", "transfers", "transferred", "transferring",
-			"deposit", "deposits", "deposited", "withdrawal", "withdrawals", "withdraw", "withdrawn",
-			"contribution", "contributions", "contributed", "redeem", "redeemed", "redemption", "redemptions",
-			"buy", "buys", "sell", "sells", "sold", "sale", "sales", "trade", "trades", "trading", "purchase", "purchases", "purchased", "exchange", "exchanged", "rollover", "rollovers",
-			"payment", "payments", "repayment", "repayments", "repay", "loan", "loans", "advance", "advances", "financing",
-			"fee", "fees", "charge", "charges", "charged", "commission", "commissions", "expense", "expenses", "cost", "costs",
-			"refund", "refunds", "refunded", "rebate", "rebates", "reimburse", "reimbursed", "reimbursement", "claim", "claims",
+			"fee", "fees", "charge", "charges", "charged", "commission", "commissions", "expense", "expenses",
+			"refund", "refunds", "refunded", "rebate", "rebates", "reimburse", "reimbursed", "reimbursement",
 			"return", "returns", "returned", "reversal", "reversals", "reversed", "reverse", "chargeback", "chargebacks", "clawback", "clawbacks",
 			"cancel", "cancelled", "canceled", "cancellation", "void", "voided", "declined", "failed", "failure", "rejected", "reject",
 			"correction", "corrections", "corrected", "adjustment", "adjustments", "adjusted", "reclassified", "reclassification",
 			"negative", "minus", "loss", "losses", "deduct", "deducted", "deduction", "deductions", "withheld", "withholding",
+			"reinvest", "reinvested", "reinvestment", "reinvestments":
+			return true
+		case "deposit", "deposits", "deposited", "withdrawal", "withdrawals", "withdraw", "withdrawn",
+			"contribution", "contributions", "contributed", "redeem", "redeemed", "redemption", "redemptions",
+			"buy", "buys", "sell", "sells", "sold", "sale", "sales", "trade", "trades", "trading", "purchase", "purchases", "purchased", "exchange", "exchanged", "rollover", "rollovers",
+			"payment", "payments", "repayment", "repayments", "repay", "loan", "loans", "advance", "advances", "financing",
+			"cost", "costs", "claim", "claims",
 			"ambiguous", "unknown", "unclear", "maybe", "possible", "possibly", "estimated", "estimate",
-			"reinvest", "reinvested", "reinvestment", "reinvestments", "pending", "hold", "holds", "debit", "debits":
-			return true
-		}
-		if token == "non" && i+1 < len(tokens) && investmentIncomeWord(tokens[i+1]) {
-			return true
+			"pending", "hold", "holds", "debit", "debits":
+			if !explicitSourceIncome {
+				return true
+			}
 		}
 	}
 	return false

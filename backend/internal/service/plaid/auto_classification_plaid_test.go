@@ -376,6 +376,11 @@ func TestPlaidInvestmentAutoClassificationExplicitIncome(t *testing.T) {
 			"type": "cash", "subtype": "interest", "date": next.Format(time.DateOnly), "quantity": 0,
 			"amount": -7, "price": 0, "fees": 0, "name": "Interest payment", "iso_currency_code": "USD",
 		},
+		map[string]any{
+			"investment_transaction_id": prefix + "-deposit", "account_id": f.accountID, "security_id": stockSec,
+			"type": "cash", "subtype": "dividend", "date": next.Format(time.DateOnly), "quantity": 0,
+			"amount": -3, "price": 0, "fees": 0, "name": "Dividend deposit", "iso_currency_code": "USD",
+		},
 	)
 	if err := f.sync(next); err != nil {
 		t.Fatalf("investment income sync: %v", err)
@@ -384,8 +389,8 @@ func TestPlaidInvestmentAutoClassificationExplicitIncome(t *testing.T) {
 	if err := db.Where("user_id = ? AND plaid_transaction_id LIKE ?", uid, prefix+"-%").Order("id").Find(&rows).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(rows) != 2 {
-		t.Fatalf("synced explicit income rows=%d want 2", len(rows))
+	if len(rows) != 3 {
+		t.Fatalf("synced explicit income rows=%d want 3", len(rows))
 	}
 	for _, row := range rows {
 		if row.CategoryID != nil || valueStr(row.CategorizationMethod) != "" || row.Kind != model.KindFlow || !row.Amount.IsPositive() {
@@ -393,7 +398,7 @@ func TestPlaidInvestmentAutoClassificationExplicitIncome(t *testing.T) {
 		}
 	}
 	res, err := worker.RunOnce(ctx)
-	if err != nil || res.Calls != 1 || res.Applied != 2 || fake.calls != 1 {
+	if err != nil || res.Calls != 1 || res.Applied != 3 || fake.calls != 1 {
 		t.Fatalf("explicit income auto=%+v err=%v calls=%d", res, err, fake.calls)
 	}
 	var income model.Category

@@ -251,7 +251,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		}
 	})
 
-	t.Run("explicit provider income accepts payment labels", func(t *testing.T) {
+	t.Run("explicit provider income distinguishes neutral labels from contradictions", func(t *testing.T) {
 		f := newAutoFixture(t)
 		ctx := t.Context()
 		asset, err := repository.NewAssetRepository(f.db).EnsureBySymbolKind(ctx, "PAYINV", model.AssetKindCrypto, "Synthetic income labels")
@@ -271,8 +271,18 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			{"Dividend payment", "cash", "dividend"},
 			{"Interest payment", "cash", "interest"},
 			{"Capital gain payment", "cash", "long-term capital gain"},
+			{"Dividend deposit", "cash", "dividend"},
+			{"Interest on deposits", "cash", "interest"},
+			{"Capital gain on sale", "cash", "short-term capital gain"},
 		}
 		protected := []spec{
+			{"Dividend deposit reversal", "cash", "dividend"},
+			{"Interest payment cancelled", "cash", "interest"},
+			{"Dividend fee", "cash", "dividend"},
+			{"No interest", "cash", "interest"},
+			{"Dividend correction", "cash", "dividend"},
+			{"Dividend deposit", "transfer", "transfer"},
+			{"Interest payment", "transfer", "transfer"},
 			{"Dividend reversal", "cash", "dividend"},
 			{"Interest refund", "cash", "interest"},
 			{"Dividend reinvestment", "cash", "dividend"},
@@ -340,9 +350,13 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		incomeID := categorySlugID(t, f.db, "income")
 		shoppingID := categorySlugID(t, f.db, "shopping")
 		reviewedAt := time.Date(2026, time.December, 18, 11, 30, 0, 0, time.UTC)
-		seed := func(desc string, cat int64) *model.Transaction {
+		asset, err := repository.NewAssetRepository(f.db).EnsureBySymbolKind(ctx, "SECINV", model.AssetKindCrypto, "Synthetic security")
+		if err != nil {
+			t.Fatal(err)
+		}
+		seed := func(desc string, cat, assetID int64) *model.Transaction {
 			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(desc), repeatAmount(25), func(r *model.Transaction) {
-				r.AssetID = account.PrimaryQuoteAssetID
+				r.AssetID = assetID
 				r.CategoryID = &cat
 				r.CategorizationMethod = new("manual")
 				r.ReviewedAt = &reviewedAt
@@ -350,8 +364,9 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			sourceFor(t, f.db, row, "investment", `{"type":"transfer","subtype":"transfer"}`)
 			return row
 		}
-		alreadyIncome := seed("Wallet transfer", incomeID)
-		moveToIncome := seed("Reward transfer", shoppingID)
+		alreadyIncome := seed("Wallet transfer", incomeID, account.PrimaryQuoteAssetID)
+		moveToIncome := seed("Reward transfer", shoppingID, account.PrimaryQuoteAssetID)
+		security := seed("Security reward", shoppingID, asset.ID)
 
 		ordinary, err := f.svc.Preview(ctx, f.uid, "organize")
 		if err != nil {
@@ -398,11 +413,21 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		if target.To != "Income" || !target.Review || target.Limitation != "" {
 			t.Fatalf("explicitly choosing Income on categorized investment inflow is blocked: %+v", target)
 		}
+		movement := investmentCoverageGroup(t, preview.Groups, "SECURITY REWARD")
+		if movement.To != "Income" || !movement.Review || movement.Limitation != "" {
+			t.Fatalf("security movement must require a choice and allow Income: %+v", movement)
+		}
+		if got := repeatReload(t, f.db, f.uid, security.ID); got.CategoryID == nil || *got.CategoryID != shoppingID {
+			t.Fatal("preview changed the owner's security category")
+		}
 		applied, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{
-			Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{target.Key},
+			Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{target.Key, movement.Key},
 		})
 		if err != nil || applied.RunID == nil {
 			t.Fatalf("apply explicit Income choice: %+v err=%v", applied, err)
+		}
+		if got := repeatReload(t, f.db, f.uid, security.ID); got.CategoryID == nil || *got.CategoryID != incomeID || valueStr(got.CategorizationMethod) != "manual" {
+			t.Fatalf("explicit security Income choice not applied: %+v", got)
 		}
 		if got := repeatReload(t, f.db, f.uid, moveToIncome.ID); got.CategoryID == nil || *got.CategoryID != incomeID || valueStr(got.CategorizationMethod) != "manual" {
 			t.Fatalf("explicit Income choice not applied: %+v", got)
