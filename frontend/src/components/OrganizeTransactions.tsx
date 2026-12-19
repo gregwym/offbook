@@ -195,20 +195,29 @@ export function OrganizeTransactions({ onChange, accountName }: {
     let key = preview.analysis_key
     let remaining = preview.pending_patterns ?? 0
     const all = remaining
+    // Groups whose reply was unusable stay pending; skip them for the rest
+    // of this run so one bad batch cannot stop the others.
+    let deferred: string[] = []
     try {
-      while (remaining > 0) {
-        setProgress([all - remaining, all])
-        const next = await applyRules('organize', true, { ...pass, analyze: true, analysis_key: key })
+      while (remaining > deferred.length) {
+        setProgress([all - remaining + deferred.length, all])
+        const next = await applyRules('organize', true, { ...pass, analyze: true, analysis_key: key, ...(deferred.length ? { deferred } : {}) })
         const pending = next.pending_patterns ?? 0
-        if (!next.dry_run || pending >= remaining || (!next.calls && pending)) {
+        const failed = next.failed_tasks ?? []
+        if (!next.dry_run || (pending >= remaining && !failed.length) || (!next.calls && pending)) {
           setResult(undefined)
           setError('Analysis stopped. ' + groupCount(remaining) + ' not analyzed.')
           setErrorKind(pass.reanalyze ? 'scan' : 'ordinary')
           return
         }
+        deferred = [...deferred, ...failed]
         remaining = pending
         key = next.analysis_key
         showResult(next)
+      }
+      if (deferred.length) {
+        setErrorKind(pass.reanalyze ? 'scan' : 'ordinary')
+        setError(analysisErrors.get('ANALYSIS_INVALID') + ' ' + groupCount(deferred.length) + ' not analyzed.')
       }
     } catch (err) {
       const data = isAxiosError<{ code?: string, pending_patterns?: number, data?: ApplyResult }>(err) ? err.response?.data : undefined
