@@ -2050,8 +2050,8 @@ describe('TransactionsPage re-analysis (#954)', () => {
     expect(screen.getByText('3 groups not analyzed yet. Nothing is sent to gpt-6-luna until you choose.')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Re-analyze all merchants' })).toBeVisible()
     expect(screen.queryByText('Nothing to organize.')).toBeNull()
-    expect(screen.queryByText('Review transactions')).toBeNull()
-    expect(screen.queryByRole('button', { name: /Continue|Apply/ })).toBeNull()
+    // Existing ordinary groups stay visible and selectable while analysis is pending.
+    expect(screen.getByText('Review transactions')).toBeVisible()
     expect(bodies).toEqual([{ scope: 'organize', dry_run: true }])
 
     fireEvent.click(screen.getByRole('button', { name: 'Re-analyze all merchants' }))

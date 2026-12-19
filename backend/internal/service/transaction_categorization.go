@@ -124,6 +124,9 @@ type patternRow struct {
 	src           repository.BankCategory
 	pairKey       string
 	fixed         bool
+	// ordinaryTrade marks a reviewed or unreviewed uncategorized trade leg
+	// considered by ordinary Organize for a display group.
+	ordinaryTrade bool
 }
 type pattern struct {
 	evidenceOnly bool
@@ -158,7 +161,6 @@ type pattern struct {
 	// Investment activity uses BankCategories Kind/Subtype evidence; paired
 	// trade legs are one proposal and can carry a report limitation.
 	isInvestment, investmentPair bool
-	investmentPairKey            string
 	newParent                    string
 	proposalConflict             bool
 }
@@ -542,8 +544,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			evidenceOnly := since == nil && settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
 			reopen := !daily && (reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src) || reopenInvestment)
 			var purpose, groupKey, pairKey string
+			ordinaryTrade := false
 			if isInvTrade {
 				pairKey = investmentPairKey(t, pairRoots)
+				ordinaryTrade = !daily && since == nil && uncategorizedInvestmentTrade(t, src)
 				invName := txName
 				if invName == "" {
 					invName = name
@@ -593,7 +597,6 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 					reviewedWhilePending: reviewedWhilePending,
 					isInvestment:         isInv,
 					investmentPair:       isInvTrade,
-					investmentPairKey:    groupKey,
 				}
 				g.candidate = categorization.Candidate{MerchantName: t.MerchantName, AmountSign: direction, Current: b.cats[cat].Slug}
 				if m != 0 {
@@ -635,12 +638,9 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				byKey[groupKey] = g
 				b.groups = append(b.groups, g)
 			}
-			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src, pairKey: pairKey, fixed: fixed})
+			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src, pairKey: pairKey, fixed: fixed, ordinaryTrade: ordinaryTrade})
 			g.Count++
 		}
-	}
-	if !daily && since == nil {
-		b.groups = mergeOrdinaryInvestmentPairs(b.groups)
 	}
 	// Eligibility differs by trigger, but both paths need the same transaction evidence.
 	for _, g := range b.groups {
@@ -727,12 +727,13 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	return b, nil
 }
 
-// mergeOrdinaryInvestmentPairs groups complete, reviewed but uncategorized
-// trade pairs in ordinary Organize when they share the same account, source,
-// original type/subtype, normalized name and decision conditions. pairKey
-// keeps the two legs of each trade together and checks completeness; it is not
-// part of the merged purpose. Full re-analysis, paid analysis and automatic
-// classification keep their per-pair groups and inputs.
+// mergeOrdinaryInvestmentPairs groups complete uncategorized trade pairs in
+// ordinary Organize when they share the same account, source, original
+// kind/subtype, normalized name and compatible decision. Both reviewed and
+// unreviewed pairs qualify; pair-level analysis evidence keeps its own cache
+// keys and pending tasks, while conflicting suggestions stay separate. Full
+// re-analysis, paid analysis and automatic classification keep their per-pair
+// groups and inputs.
 func mergeOrdinaryInvestmentPairs(groups []*pattern) []*pattern {
 	merged := make(map[string]*pattern)
 	out := make([]*pattern, 0, len(groups))
@@ -745,12 +746,30 @@ func mergeOrdinaryInvestmentPairs(groups []*pattern) []*pattern {
 		if prior := merged[key]; prior != nil {
 			prior.rows = append(prior.rows, g.rows...)
 			prior.Count += g.Count
+			prior.Unreviewed += g.Unreviewed
+			prior.Amount = prior.Amount.Add(g.Amount)
+			prior.MarksReviewed = prior.MarksReviewed || g.MarksReviewed
+			prior.skipped = prior.skipped || g.skipped
+			prior.Key = digest(prior.Key, g.Key)
+			if prior.verdict == nil {
+				prior.verdict = g.verdict
+			}
 			continue
 		}
-		g.cacheKey = key
-		g.investmentPairKey = key
 		merged[key] = g
 		out = append(out, g)
+	}
+	// Never describe a group that contains an unreviewed pair as reviewed.
+	for _, g := range out {
+		if !g.isInvestment || !g.investmentPair || !strings.Contains(g.Reason, "Reviewed investment activity") {
+			continue
+		}
+		for i := range g.rows {
+			if g.rows[i].before.ReviewedAt == nil {
+				g.Reason = "No reliable match"
+				break
+			}
+		}
 	}
 	return out
 }
@@ -769,11 +788,19 @@ func normalizedInvestmentTradeName(t *model.Transaction) string {
 	return strings.ToUpper(strings.Join(strings.Fields(name), " "))
 }
 
+func verdictMergeKey(v *categorization.Verdict) string {
+	if v == nil {
+		return ""
+	}
+	return digest(v.CategorySlug, v.NewName, v.Parent)
+}
+
 // ordinaryInvestmentPairMergeKey returns a merge key only for a complete
-// two-leg reviewed uncategorized trade pair whose legs agree on identity,
-// normalized name and decision conditions.
+// two-leg uncategorized trade pair (reviewed or unreviewed) whose legs agree
+// on identity, normalized name and decision conditions, and whose final
+// decision agrees with other pairs in the display group.
 func ordinaryInvestmentPairMergeKey(g *pattern) (string, bool) {
-	if !g.isInvestment || !g.investmentPair || !g.reopenUncategorized || len(g.rows) != 2 {
+	if !g.isInvestment || !g.investmentPair || len(g.rows) != 2 {
 		return "", false
 	}
 	first, second := &g.rows[0], &g.rows[1]
@@ -781,7 +808,7 @@ func ordinaryInvestmentPairMergeKey(g *pattern) (string, bool) {
 		return "", false
 	}
 	for _, r := range g.rows {
-		if !reviewedInvestmentUncategorized(&r.before, r.src) || r.src.Product != "investment" {
+		if !uncategorizedInvestmentTrade(&r.before, r.src) || r.src.Product != "investment" {
 			return "", false
 		}
 	}
@@ -796,14 +823,24 @@ func ordinaryInvestmentPairMergeKey(g *pattern) (string, bool) {
 	}
 	conditions := func(r *patternRow) string {
 		return digest(value(r.before.CategoryID), value(r.before.CategorizationMethod),
-			value(r.after.CategoryID), value(r.before.CategorizationRuleID), r.fixed)
+			value(r.after.CategoryID), value(r.after.CategorizationMethod),
+			value(r.before.CategorizationRuleID), value(r.after.CategorizationRuleID),
+			r.fixed, r.changedRule)
 	}
 	cond := conditions(first)
 	if cond != conditions(second) {
 		return "", false
 	}
+	decision := digest(
+		g.From, g.FromID, g.To, g.Parent, g.ParentNew, value(g.parentID),
+		g.Create, g.Reliable, g.Review, g.ReviewOnly, g.NoSuggestion,
+		g.ChangesCategory, g.ChangesTags, g.Limitation, g.BudgetFrom, g.BudgetTo,
+		g.Purpose, g.fixed, g.mixed, g.conflictingChoices, g.skipped,
+		g.evidenceOnly, g.bankOnly, g.proposalConflict, g.mapped,
+		g.historySig, g.verdict != nil, verdictMergeKey(g.verdict),
+	)
 	return digest("investment-ordinary", first.before.AccountID, first.before.Source, first.src.Product,
-		first.src.Kind, first.src.Subtype, name, cond), true
+		first.src.Kind, first.src.Subtype, name, cond, decision), true
 }
 
 // analysisInputKey identifies what the model actually receives for a group
@@ -1189,7 +1226,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	included := g.rows[:0]
 	for i := range g.rows {
 		r := &g.rows[i]
-		if g.Create || r.changed() || g.Review && (r.before.ReviewedAt == nil || g.reopenUncategorized) {
+		if g.Create || r.changed() || g.Review && (r.before.ReviewedAt == nil || g.reopenUncategorized || r.ordinaryTrade) {
 			included = append(included, *r)
 
 			if g.Count == 0 {
@@ -1612,6 +1649,11 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	if !daily {
 		if err := s.addReviewOnlyGroups(ctx, uid, b); err != nil {
 			return res, err
+		}
+		if b.since == nil {
+			// Ordinary preview and apply recompute the same display groups;
+			// per-pair analysis tasks and cached model inputs stay unchanged.
+			b.groups = mergeOrdinaryInvestmentPairs(b.groups)
 		}
 	}
 	if evaluated != nil {
