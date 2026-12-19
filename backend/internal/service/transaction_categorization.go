@@ -549,7 +549,14 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				purpose = digest("investment", pairKey, t.AccountID, t.Source, src.Product, src.Kind, src.Subtype, src.Primary, src.Detailed,
 					invName, cat, value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID), fixed)
 				groupKey = "investment:" + pairKey
-				reopen, evidenceOnly, reviewedWhilePending = false, false, false
+				// A reviewed but uncategorized trade pair stays visible in
+				// ordinary Organize for an explicit choice, counted once and
+				// never added to a paid analysis batch. Full re-analysis keeps
+				// its existing proposal flow.
+				if since != nil {
+					reopen = false
+				}
+				evidenceOnly, reviewedWhilePending = false, false
 			} else {
 				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, classificationPurposeName(t), cat, src,
 					value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID),
