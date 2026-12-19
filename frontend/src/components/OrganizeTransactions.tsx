@@ -173,6 +173,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
   accountName: (id: number) => string | undefined
 }) {
   const [result, setResult] = useState<ApplyResult>()
+  // Keeps the last applied run's Undo available after discarding the rest of
+  // the round refreshes the preview.
+  const [undoRunId, setUndoRunId] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<AnalysisJob>()
   const [message, setMessage] = useState('')
@@ -472,6 +475,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setActivePrompt(undefined)
     setChoosing(false)
     setJob(undefined)
+    setUndoRunId(undefined)
   }
 
   async function cancelOffer() {
@@ -540,9 +544,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
       : '')
     try {
       if (action === 'undo') {
-        if (!result?.run_id) return
-        const undo = await undoApplyRun(result.run_id)
+        const runId = result?.run_id ?? undoRunId
+        if (!runId) return
+        const undo = await undoApplyRun(runId)
         setMessage(formatUndoResult(undo) + (undo.retained_categories ? ' Categories still in use were kept.' : ''))
+        setUndoRunId(undefined)
         setResult(undefined)
         onChange()
         return
@@ -611,6 +617,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         return
       }
       const next = await applyRules('organize', false, groups.length ? { ...applySelection(selected), ...scan } : since ? scan : undefined)
+      if (next.run_id) setUndoRunId(next.run_id)
       setResult(next)
       setMessage((changes(next) || 'Nothing changed') + '.' + (left === undefined ? '' : ' ' + stillToReview(left) + '.'))
       onChange()
@@ -771,9 +778,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
           <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{result.discard_note}</p>}
         {!activeJob && !failedJob && result?.dry_run && !!result.category_suggestions?.length &&
           <CategorySuggestionList suggestions={result.category_suggestions} />}
-        {!activeJob && !result?.dry_run && <>
-          {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
-        </>}
+        {!activeJob && (result?.run_id ?? undoRunId) && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         {offer?.estimate && !activeJob && <ReanalyzePanel key={offer.reanalyze_since} original={offer.default_prompt}
           guidance={offer.classification_prompt} onEstimate={text => void run('offer', text)} model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
           onStart={() => void run('reanalyze')} onCancel={() => void cancelOffer()} />}

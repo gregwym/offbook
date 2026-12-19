@@ -975,9 +975,10 @@ describe('OrganizeTransactions background progress', () => {
     expect(starts).toEqual([])
   })
 
-  it('keeps Discard available after a partial apply', async () => {
+  it('keeps Discard and Undo available after a partial apply', async () => {
     const actions: Record<string, unknown>[] = []
     const starts: Record<string, unknown>[] = []
+    const undone: number[] = []
     let applied = false
     let discarded = false
     const round = () => jobView({ id: 34, state: discarded ? 'discarded' : 'completed', reanalyze: false, since: undefined,
@@ -1002,6 +1003,11 @@ describe('OrganizeTransactions background progress', () => {
         discarded = true
         return HttpResponse.json({ data: round() })
       }),
+      http.post(`${API}/categorization-rules/apply-runs/:id/undo`, ({ params }) => {
+        undone.push(Number(params.id))
+        return HttpResponse.json({ data: { id: 44, scope: 'organize', rows_changed: 1, rows_restored: 1,
+          created_at: '2026-12-19T23:13:00Z', undone_at: '2026-12-19T23:14:00Z' } })
+      }),
     )
     renderOrganizer()
     fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
@@ -1014,6 +1020,11 @@ describe('OrganizeTransactions background progress', () => {
     await waitFor(() => expect(actions).toEqual([{ action: 'discard', job_id: 34 }]))
     expect(await screen.findByText('Analysis discarded.')).toBeVisible()
     expect(starts).toEqual([])
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    await waitFor(() => expect(undone).toEqual([44]))
+    expect(await screen.findByText(/Undone: 1 transaction is back as it was/)).toBeVisible()
+    expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull()
   })
 
   it('clears an old tab when its job was discarded elsewhere and does not finish or restart it', async () => {

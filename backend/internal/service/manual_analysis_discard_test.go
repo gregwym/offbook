@@ -459,6 +459,12 @@ func TestManualAnalysisDiscard(t *testing.T) {
 		if err := g.Model(&model.ClassificationAnalysisJob{}).Where("id = ?", job.ID).Update("round_tracked", false).Error; err != nil {
 			t.Fatal(err)
 		}
+		// The old page previewed the shared suggestion before discard.
+		before, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{})
+		if err != nil || len(before.Groups) == 0 {
+			t.Fatalf("legacy preview before discard=%+v err=%v", before, err)
+		}
+		oldKey := before.Groups[0].Key
 		discarded := discardAnalysis(t, svc, uid, job.ID)
 		note, _ := discarded["discard_note"].(string)
 		if note == "" {
@@ -467,6 +473,20 @@ func TestManualAnalysisDiscard(t *testing.T) {
 		if countRows(t, g, `SELECT COUNT(*) FROM ai_categorization_verdicts WHERE user_id = ? AND merchant_key = ?`, uid, owned.MerchantKey) != 1 {
 			t.Fatal("legacy discard deleted unowned shared suggestion")
 		}
+		// A stale page cannot apply the pre-discard selection key; the
+		// retained unowned suggestion needs a fresh explicit choice.
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/categorization-rules/apply",
+			strings.NewReader(fmt.Sprintf(`{"scope":"organize","dry_run":false,"selected":[%q],"choices":{}}`, oldKey)))
+		req.Header.Set("Content-Type", "application/json")
+		analysisRouter(svc, uid).ServeHTTP(w, req)
+		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"PATTERN_CHANGED"`) {
+			t.Fatalf("old legacy page apply status=%d body=%s want 409 PATTERN_CHANGED", w.Code, w.Body)
+		}
+		if countRows(t, g, `SELECT COUNT(*) FROM rule_apply_runs WHERE user_id = ?`, uid) != 0 ||
+			countRows(t, g, `SELECT COUNT(*) FROM transactions WHERE user_id = ? AND category_id IS NOT NULL`, uid) != 0 {
+			t.Fatal("stale legacy page apply changed ledger rows or created an undo run")
+		}
 		preview, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{})
 		if err != nil || len(preview.Groups) == 0 {
 			t.Fatalf("legacy preview after discard=%+v err=%v", preview, err)
@@ -474,6 +494,13 @@ func TestManualAnalysisDiscard(t *testing.T) {
 		raw := organizeHTTP(t, svc, uid, `{"scope":"organize","dry_run":true}`)
 		if note2, _ := raw["discard_note"].(string); note2 == "" {
 			t.Fatalf("reopened legacy preview missing explanation: %+v", raw)
+		}
+		if preview.Groups[0].Key == oldKey {
+			t.Fatal("refreshed legacy preview reused the stale selection key")
+		}
+		applied, err := svc.Organize(t.Context(), uid, false, service.PatternRequest{Selected: []string{preview.Groups[0].Key}})
+		if err != nil || applied.Recategorized != 1 {
+			t.Fatalf("explicit refreshed legacy apply=%+v err=%v", applied, err)
 		}
 	})
 

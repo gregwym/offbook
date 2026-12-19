@@ -1451,6 +1451,12 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 			pending[i] = g.rows[i].before.Pending
 		}
 		fields = append(fields, pending)
+		if b.discardedRound != 0 {
+			// A stale page cannot apply a selection from before a discard.
+			// The refreshed preview recomputes fresh keys, including for
+			// unowned legacy suggestions that were deliberately retained.
+			fields = append(fields, "discarded-round", b.discardedRound)
+		}
 	}
 	g.Key = digest(fields...)
 	return g.Count > 0
