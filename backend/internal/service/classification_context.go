@@ -30,6 +30,9 @@ type accountHistoryRecord struct {
 	Category        string
 	Source          string
 	Correction      bool
+	// tokens is the lower-case relevance set derived from the sanitized text,
+	// computed once per history row rather than once per candidate group.
+	tokens map[string]bool
 }
 
 type accountHistorySnapshot struct {
@@ -54,11 +57,64 @@ func loadClassificationAccount(ctx context.Context, db *gorm.DB, uid, accountID 
 	return out
 }
 
+// bankCategoryCache keeps the latest source projection for one user within
+// one request or claim. The main scan, organizer choices and history all read
+// the same rows, so a single request must not project them again per page or
+// per account. It is never shared across requests.
+type bankCategoryCache struct {
+	ctx    context.Context
+	db     *gorm.DB
+	uid    int64
+	loaded map[int64]bool
+	values map[int64]repository.BankCategory
+}
+
+func newBankCategoryCache(ctx context.Context, db *gorm.DB, uid int64) *bankCategoryCache {
+	return &bankCategoryCache{ctx: ctx, db: db, uid: uid, loaded: map[int64]bool{}, values: map[int64]repository.BankCategory{}}
+}
+
+func (c *bankCategoryCache) load(ids []int64) (map[int64]repository.BankCategory, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var missing []int64
+	seen := map[int64]bool{}
+	for _, id := range ids {
+		if id <= 0 || c.loaded[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		missing = append(missing, id)
+	}
+	for start := 0; start < len(missing); start += 1000 {
+		end := min(start+1000, len(missing))
+		got, err := repository.BankCategories(c.ctx, c.db, c.uid, missing[start:end])
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range missing[start:end] {
+			c.loaded[id] = true
+		}
+		for id, bc := range got {
+			c.values[id] = bc
+		}
+	}
+	// Return only the requested projection so each caller keeps the same
+	// row set it would have received from a direct query.
+	out := make(map[int64]repository.BankCategory, len(ids))
+	for _, id := range ids {
+		if bc, ok := c.values[id]; ok {
+			out[id] = bc
+		}
+	}
+	return out, nil
+}
+
 // loadAccountHistory reads only this account's live categorized history. It
 // is called once per account batch and filtered by each candidate's own date
 // before rendering, so a chronological replay never sees future rows or rows
 // from another account.
-func loadAccountHistory(ctx context.Context, db *gorm.DB, uid, accountID int64, until time.Time) accountHistorySnapshot {
+func loadAccountHistory(ctx context.Context, db *gorm.DB, uid, accountID int64, until time.Time, bankCache *bankCategoryCache) accountHistorySnapshot {
 	var out accountHistorySnapshot
 	if db == nil || uid <= 0 || accountID <= 0 {
 		return out
@@ -87,7 +143,10 @@ func loadAccountHistory(ctx context.Context, db *gorm.DB, uid, accountID int64, 
 			plaidIDs = append(plaidIDs, rows[i].ID)
 		}
 	}
-	bank, _ := repository.BankCategories(ctx, db, uid, plaidIDs)
+	if bankCache == nil {
+		bankCache = newBankCategoryCache(ctx, db, uid)
+	}
+	bank, _ := bankCache.load(plaidIDs)
 	ids := make([]int64, 0, len(rows))
 	for i := range rows {
 		ids = append(ids, rows[i].ID)
@@ -144,6 +203,7 @@ func loadAccountHistory(ctx context.Context, db *gorm.DB, uid, accountID int64, 
 		if t.Amount.IsNegative() {
 			rec.Direction = categorization.AmountSignDebit
 		}
+		rec.tokens = historyTokens(rec.Merchant, rec.TransactionName, rec.Bank)
 		out.records = append(out.records, rec)
 	}
 	return out
@@ -200,6 +260,7 @@ func candidateHistory(snapshot accountHistorySnapshot, g *pattern, includePredic
 		return nil, nil
 	}
 	var related []accountHistoryRecord
+	detail := sanitizeClassificationText(g.bank.Detailed)
 	for _, rec := range snapshot.records {
 		if rec.Date > cutoffDay || rec.Date == cutoffDay && rec.ID >= cutoffID {
 			continue
@@ -209,8 +270,8 @@ func candidateHistory(snapshot accountHistorySnapshot, g *pattern, includePredic
 		}
 		sameMerchant := merchant != "" && strings.EqualFold(merchant, rec.Merchant)
 		sameName := txName != "" && strings.EqualFold(txName, rec.TransactionName)
-		sameBank := g.bank.Detailed != "" && strings.EqualFold(sanitizeClassificationText(g.bank.Detailed), rec.Bank)
-		if sameMerchant || sameName || sameBank || overlapCount(targetTokens, historyTokens(rec.Merchant, rec.TransactionName, rec.Bank)) >= 2 {
+		sameBank := g.bank.Detailed != "" && strings.EqualFold(detail, rec.Bank)
+		if sameMerchant || sameName || sameBank || overlapCount(targetTokens, rec.tokens) >= 2 {
 			related = append(related, rec)
 		}
 	}

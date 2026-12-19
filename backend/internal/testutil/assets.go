@@ -12,7 +12,7 @@ import (
 //
 // Migration 13 seeds USD/EUR/GBP/JPY/CNY/CAD/AUD/CHF/HKD/SGD as 'fiat'
 // and BTC/ETH as 'crypto'. Anything else must be created explicitly.
-func LookupAssetID(t *testing.T, g *gorm.DB, symbol, kind string) int64 {
+func LookupAssetID(t testing.TB, g *gorm.DB, symbol, kind string) int64 {
 	t.Helper()
 	var id int64
 	if err := g.Raw(`SELECT id FROM assets WHERE symbol = ? AND kind = ?`, symbol, kind).Scan(&id).Error; err != nil {
@@ -25,6 +25,6 @@ func LookupAssetID(t *testing.T, g *gorm.DB, symbol, kind string) int64 {
 }
 
 // LookupUSDAssetID is shorthand for the most common case.
-func LookupUSDAssetID(t *testing.T, g *gorm.DB) int64 {
+func LookupUSDAssetID(t testing.TB, g *gorm.DB) int64 {
 	return LookupAssetID(t, g, "USD", "fiat")
 }

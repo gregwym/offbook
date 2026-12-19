@@ -38,6 +38,19 @@ const analysisErrors = new Map([
 // These leave the preview out of date, so the list stays hidden until a retry.
 const stale = ['PATTERN_CHANGED', 'ANALYSIS_BUSY', 'ANALYSIS_SAVE']
 
+// Preparation failures happen before any paid batch. Only a known server code
+// gets a specific hint; a missing response is a connection failure and an
+// unexplained response is a server failure.
+function preparationError(err: unknown, task: 'prepare the re-analysis' | 'finish organizing') {
+  const data = isAxiosError<{ code?: string }>(err) ? err.response?.data : undefined
+  const code = data?.code ?? ''
+  if (code && analysisErrors.has(code)) return analysisErrors.get(code)!
+  if (!isAxiosError(err) || !err.response) {
+    return `Could not reach the server to ${task}. Check your connection and try again.`
+  }
+  return `The server could not ${task}. Try again.`
+}
+
 const changes = (r: ApplyResult) => describeRuleChanges({
   category: r.recategorized ?? 0, renamed: r.renamed ?? 0, hidden: r.hidden ?? 0,
   reviewed: r.marked_reviewed ?? 0, tagged: r.tagged ?? 0,
@@ -99,6 +112,7 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
       <button type="button" disabled={busy || tooLong || (edited ? !draft.trim() : !estimate.patterns)} onClick={() => edited ? onEstimate(draft.trim()) : onStart()}
         className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">{edited ? 'Update estimate' : 'Start'}</button>
     </div>
+    <p className="text-xs text-gray-600">This page sends each batch. Keep it open while the analysis runs; closing the page stops the remaining batches. Nothing is charged automatically.</p>
   </section>
 }
 
@@ -140,8 +154,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const [since, setSince] = useState<string>()
   // First-screen choice when the confirmed model has pending merchants.
   const [choosing, setChoosing] = useState(false)
-  const [errorKind, setErrorKind] = useState<'ordinary' | 'scan'>()
+  const [errorKind, setErrorKind] = useState<'ordinary' | 'scan' | 'offer' | 'preview'>()
   const [activePrompt, setActivePrompt] = useState<string>()
+  const [retryOfferPrompt, setRetryOfferPrompt] = useState<string>()
+  const [working, setWorking] = useState('')
   const scan = since ? { reanalyze: true, since, classification_prompt: activePrompt } : {}
   const groups = result?.groups ?? []
   const options = result?.options ?? []
@@ -285,11 +301,13 @@ export function OrganizeTransactions({ onChange, accountName }: {
 
   async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt) {
     setBusy(true)
-    if (action !== 'scan-retry') {
-      setError('')
-      setErrorKind(undefined)
-    }
+    setError('')
+    setErrorKind(undefined)
     setMessage('')
+    setWorking(action === 'offer' ? 'Preparing the re-analysis estimate. This won’t call the model.'
+      : action === 'scan-retry' ? 'Refreshing the estimate for the remaining work. This won’t call the model.'
+      : action === 'preview' || action === 'retry-ordinary' ? 'Checking transactions and building choices…'
+      : '')
     try {
       if (action === 'undo') {
         if (!result?.run_id) return
@@ -300,9 +318,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
         return
       }
       if (action === 'offer') {
+        setRetryOfferPrompt(guidance)
         const updated = await applyRules('organize', true, { reanalyze: true, classification_prompt: guidance })
-        if (!updated.estimate || (guidance && (updated.classification_prompt ?? updated.default_prompt) !== guidance)) {
+        if (!updated.estimate) {
+          setError('Automatic categorization is off or not set up. Turn it on in Settings, then try again.')
+          setErrorKind('offer')
+          return
+        }
+        if (guidance && (updated.classification_prompt ?? updated.default_prompt) !== guidance) {
           setError('Could not confirm this prompt. Refresh the estimate before starting.')
+          setErrorKind('offer')
           return
         }
         setOffer(updated)
@@ -359,15 +384,22 @@ export function OrganizeTransactions({ onChange, accountName }: {
     } catch (err) {
       if (action === 'offer' || action === 'scan-retry') {
         const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code ?? '' : ''
-        setError(analysisErrors.get(code) ?? 'Could not prepare the re-analysis.')
-        if (action === 'scan-retry') setErrorKind('scan')
+        setError(analysisErrors.get(code) ?? preparationError(err, 'prepare the re-analysis'))
+        setErrorKind(action === 'scan-retry' ? 'scan' : 'offer')
         return
       }
-      setErrorKind(action === 'retry-ordinary' || action === 'analyze-new' ? 'ordinary' : undefined)
+      if (action === 'preview' || action === 'retry-ordinary') {
+        setError(preparationError(err, 'finish organizing'))
+        setErrorKind(action === 'retry-ordinary' ? 'ordinary' : 'preview')
+        setResult(undefined)
+        return
+      }
+      setErrorKind(action === 'analyze-new' ? 'ordinary' : undefined)
       setError(action === 'undo' ? 'Could not undo. Check the latest run in Rules.' : 'Could not finish organizing.')
       setResult(undefined)
-      if (action !== 'preview') onChange()
+      onChange()
     } finally {
+      setWorking('')
       setBusy(false)
     }
   }
@@ -375,6 +407,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   function retry() {
     if (errorKind === 'scan') void run('scan-retry')
     else if (errorKind === 'ordinary') void run('retry-ordinary')
+    else if (errorKind === 'offer') void run('offer', retryOfferPrompt)
     else void run('preview')
   }
 
@@ -448,7 +481,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
       {busy && !result ? 'Checking…' : 'Organize transactions'}
     </button>
-    {(result || offer || message || error || progress) && <ModalShell size="2xl" fullscreen aria-label="Organize transactions">
+    {(result || offer || message || error || progress || (busy && working)) && <ModalShell size="2xl" fullscreen aria-label="Organize transactions">
       <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold">Organize transactions</h2>
@@ -467,7 +500,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
           <div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={progress[1]} aria-valuenow={progress[0]} className="h-2 overflow-hidden rounded-full bg-gray-200">
             <div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${Math.max(5, progress[0] / Math.max(1, progress[1]) * 100)}%` }} />
           </div>
+          <p className="text-sm text-gray-600">This page sends each batch. Keep it open; closing the page stops the remaining batches. Nothing is charged automatically.</p>
         </div>}
+        {busy && working && !progress && <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{working}</p>}
         {!progress && error && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
           <p>{error}</p>
           <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={retry}>Try again</button>

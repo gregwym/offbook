@@ -52,7 +52,7 @@ func (f *fakeCategorizer) Categorize(_ context.Context, candidates []categorizat
 
 func (f *fakeCategorizer) Name() string { return "fake" }
 
-func categorySlugID(t *testing.T, g *gorm.DB, slug string) int64 {
+func categorySlugID(t testing.TB, g *gorm.DB, slug string) int64 {
 	t.Helper()
 	var c model.Category
 	if err := g.Where("slug = ?", slug).First(&c).Error; err != nil {
@@ -61,7 +61,7 @@ func categorySlugID(t *testing.T, g *gorm.DB, slug string) int64 {
 	return c.ID
 }
 
-func patternsForTest(t *testing.T, g *gorm.DB, uid int64, fake *fakeCategorizer) (*service.CategorizationRuleService, *service.UserSettingsService) {
+func patternsForTest(t testing.TB, g *gorm.DB, uid int64, fake *fakeCategorizer) (*service.CategorizationRuleService, *service.UserSettingsService) {
 	t.Helper()
 	box, err := crypto.NewSecretBox(make([]byte, 32))
 	if err != nil {

@@ -15,7 +15,7 @@ import (
 // cleanup cascades by user_id over every table that carries it — keeps
 // integration tests independent regardless of whether the test itself
 // remembered to scrub its rows.
-func seedTestUser(t *testing.T, g *gorm.DB) int64 {
+func seedTestUser(t testing.TB, g *gorm.DB) int64 {
 	t.Helper()
 	u := &model.User{
 		Email:                  fmt.Sprintf("svc-test-%d-%d@example.test", time.Now().UnixNano(), len(t.Name())),

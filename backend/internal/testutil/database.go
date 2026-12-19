@@ -67,7 +67,7 @@ func databaseURL() string {
 }
 
 // BaseDatabaseURL supplies the server for migration tests and local tests.
-func BaseDatabaseURL(t *testing.T) string {
+func BaseDatabaseURL(t testing.TB) string {
 	t.Helper()
 	if os.Getenv("GITHUB_ACTIONS") == "true" {
 		return ciDatabaseURL().String()
@@ -80,7 +80,7 @@ func BaseDatabaseURL(t *testing.T) string {
 	return ""
 }
 
-func OpenTestDB(t *testing.T) *gorm.DB {
+func OpenTestDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	dsn := packageURL
 	if dsn == "" {

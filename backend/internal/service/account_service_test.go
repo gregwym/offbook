@@ -22,7 +22,7 @@ func TestMain(m *testing.M) {
 	os.Exit(testutil.RunWithTestDB(m))
 }
 
-func openTestDB(t *testing.T) *gorm.DB {
+func openTestDB(t testing.TB) *gorm.DB {
 	t.Helper()
 	return testutil.OpenTestDB(t)
 }

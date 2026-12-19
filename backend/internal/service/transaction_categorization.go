@@ -185,6 +185,7 @@ type patternBook struct {
 	uid                int64
 	accountCache       map[int64]classificationAccount
 	historyCache       map[int64]accountHistorySnapshot
+	bankCache          *bankCategoryCache
 	groups             []*pattern
 	pending            []*analysisTask
 	cats               map[int64]model.Category
@@ -232,7 +233,8 @@ func (b *patternBook) budget(id int64) string {
 func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, daily bool, since *time.Time, res *ApplyResult) (*patternBook, error) {
 	b := &patternBook{prompt: res.ClassificationPrompt, daily: daily, ctx: ctx, db: s.db, uid: uid,
 		accountCache: map[int64]classificationAccount{}, historyCache: map[int64]accountHistorySnapshot{},
-		cats: map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
+		bankCache: newBankCategoryCache(ctx, s.db, uid),
+		cats:      map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
 	var settings *model.UserSettings
 	var err error
 	if s.globalSettings != nil {
@@ -341,7 +343,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		return nil, err
 	}
 	rules := categorization.Compile(stored)
-	o, err := loadOrganizer(ctx, s.db, uid)
+	o, err := loadOrganizer(ctx, s.db, uid, b.bankCache)
 	if err != nil {
 		return nil, err
 	}
@@ -380,7 +382,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				ids = append(ids, rows[i].ID)
 			}
 		}
-		bank, err := repository.BankCategories(ctx, s.db, uid, ids)
+		bank, err := b.bankCache.load(ids)
 		if err != nil {
 			return nil, err
 		}

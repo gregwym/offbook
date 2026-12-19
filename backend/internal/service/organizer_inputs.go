@@ -179,7 +179,7 @@ func (b *patternBook) populateCandidate(g *pattern) {
 	}
 	history, ok := b.historyCache[accountID]
 	if !ok {
-		history = loadAccountHistory(b.ctx, b.db, b.uid, accountID, time.Time{})
+		history = loadAccountHistory(b.ctx, b.db, b.uid, accountID, time.Time{}, b.bankCache)
 		b.historyCache[accountID] = history
 	}
 	g.candidate.History, g.candidate.Examples = candidateHistory(history, g, b.includePredictions)
