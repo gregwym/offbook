@@ -414,6 +414,10 @@ type ApplyResult struct {
 	Estimate       *AnalysisEstimate `json:"estimate,omitempty"`
 	// AnalysisJob describes an unfinished server-side manual analysis job.
 	AnalysisJob *AnalysisJobView `json:"analysis_job,omitempty"`
+	// CategorySuggestions are read-only recommendations for existing categories
+	// produced by a completed global analysis summary. Applying transactions
+	// never changes categories from these suggestions.
+	CategorySuggestions []CategorySuggestion `json:"category_suggestions,omitempty"`
 }
 
 // count adds the actions d takes on t to the per-action counters. Call it

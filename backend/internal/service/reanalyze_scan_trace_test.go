@@ -266,7 +266,7 @@ func TestReanalyzePromptCycle(t *testing.T) {
 		w.seen = map[string]bool{}
 		pass := service.PatternRequest{Reanalyze: true, Since: since, ClassificationPrompt: prompt}
 		r, err := svc.Organize(ctx, f.uid, true, pass)
-		if err != nil || r.PendingPatterns != 4 || r.ClassificationPrompt != prompt || r.Estimate.InputTokens != base.Estimate.InputTokens+r.Estimate.Calls*((len(categorization.SystemPrompt(prompt))+3)/4-categorization.EstimatedPromptTokens) {
+		if err != nil || r.PendingPatterns != 4 || r.ClassificationPrompt != prompt || r.Estimate.InputTokens != base.Estimate.InputTokens+(r.Estimate.Calls-1)*((len(categorization.SystemPrompt(prompt))+3)/4-categorization.EstimatedPromptTokens) {
 			t.Fatal("new estimate", r.PendingPatterns, r.ClassificationPrompt, err)
 		}
 		stale := pass

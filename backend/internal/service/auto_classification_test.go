@@ -1276,11 +1276,11 @@ func TestClassificationAccountBatches(t *testing.T) {
 			t.Fatalf("preview keys not distinct: %+v", preview.Groups)
 		}
 		start, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-		if err != nil || start.PendingPatterns != 2 || start.Estimate == nil || start.Estimate.Patterns != 2 || start.Estimate.Calls != 1 || start.ReanalyzeSince == nil || w.calls != 0 {
+		if err != nil || start.PendingPatterns != 2 || start.Estimate == nil || start.Estimate.Patterns != 2 || start.Estimate.Calls != 2 || start.ReanalyzeSince == nil || w.calls != 0 {
 			t.Fatalf("organize estimate=%+v err=%v calls=%d", start, err, w.calls)
 		}
 		analyzed, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: start.AnalysisKey})
-		if err != nil || analyzed.PendingPatterns != 0 || analyzed.SavedPatterns != 2 || w.calls != 1 || start.Estimate.Calls != w.calls {
+		if err != nil || analyzed.PendingPatterns != 0 || analyzed.SavedPatterns != 2 || w.calls != 1 || start.Estimate.Calls != w.calls+1 {
 			t.Fatalf("organize analyze=%+v err=%v calls=%d estimate=%+v", analyzed, err, w.calls, start.Estimate)
 		}
 		if len(w.requests) != 1 || len(w.requests[0].candidates) != 2 {
@@ -1436,7 +1436,7 @@ func TestClassificationAccountBatches(t *testing.T) {
 		if err != nil || start.PendingPatterns != 140 || start.Estimate == nil || start.Estimate.Calls < 2 {
 			t.Fatalf("full estimate start=%+v err=%v calls=%d", start, err, w.calls)
 		}
-		wantCalls := start.Estimate.Calls
+		wantCalls := start.Estimate.Calls - 1
 		res := start
 		for res.PendingPatterns > 0 {
 			req := service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: res.AnalysisKey}

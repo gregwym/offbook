@@ -75,9 +75,39 @@ export type AnalysisJob = {
   remaining_groups: number
   failed_groups: number
   batches?: number
+  summary_state?: 'pending' | 'running' | 'completed' | 'failed'
+  summary_error?: string
   error_code?: string
   created_at: string
   updated_at: string
+}
+
+export type CategorySuggestionUsage = {
+  transactions: number
+  splits: number
+  rules: number
+  budgets: number
+  subcategories: number
+}
+
+export type CategorySuggestion = {
+  action: 'rename' | 'merge' | 'move'
+  category_id: number
+  category_slug: string
+  category: string
+  parent_id?: number
+  parent?: string
+  proposed_name?: string
+  proposed_parent_id?: number
+  proposed_parent?: string
+  target_id?: number
+  target?: string
+  before: string
+  after: string
+  reason: string
+  examples?: string[]
+  usage: CategorySuggestionUsage
+  confidence: number
 }
 
 export type PatternCategory = { name: string, parent_id?: number, parent_name?: string }
@@ -161,6 +191,7 @@ export type ApplyResult = {
   reanalyze_since?: string
   estimate?: AnalysisEstimate
   analysis_job?: AnalysisJob
+  category_suggestions?: CategorySuggestion[]
 }
 
 // Labeled guess shown before a re-analysis. usd is absent when the model

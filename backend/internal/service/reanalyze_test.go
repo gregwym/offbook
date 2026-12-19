@@ -69,7 +69,7 @@ func TestReanalyzeSuggestsForOwnCategories(t *testing.T) {
 	if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 2 {
 		t.Fatal(start, err)
 	}
-	if e := start.Estimate; e == nil || e.Patterns != 2 || e.Calls != 1 || e.Effort != categorization.EffortNone || e.InputTokens <= categorization.EstimatedPromptTokens || e.OutputTokens != 2*categorization.EstimatedOutputPerPattern || e.USD != nil {
+	if e := start.Estimate; e == nil || e.Patterns != 2 || e.Calls != 2 || e.Effort != categorization.EffortNone || e.InputTokens <= categorization.EstimatedPromptTokens || e.OutputTokens != 2*categorization.EstimatedOutputPerPattern+categorization.EstimatedCategoryReviewOutput || e.USD != nil {
 		t.Fatalf("estimate %+v", start.Estimate)
 	}
 	since := start.ReanalyzeSince
@@ -148,7 +148,7 @@ func TestReanalyzeEstimateUsesThinkingDepth(t *testing.T) {
 
 	res, err := svc.Organize(ctx, uid, true, service.PatternRequest{Reanalyze: true})
 	e := res.Estimate
-	if err != nil || e == nil || e.Effort != "high" || e.Calls != 1 || e.OutputTokens != categorization.EstimatedOutputPerPattern+categorization.ReasoningAllowance("high") || e.USD == nil || *e.USD <= 0 {
+	if err != nil || e == nil || e.Effort != "high" || e.Calls != 2 || e.OutputTokens != categorization.EstimatedOutputPerPattern+2*categorization.ReasoningAllowance("high")+categorization.EstimatedCategoryReviewOutput || e.USD == nil || *e.USD <= 0 {
 		t.Fatalf("estimate %+v %v", e, err)
 	}
 

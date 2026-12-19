@@ -1924,6 +1924,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			if job, jobErr := repository.NewClassificationQueueRepository(s.db).ActiveAnalysisJob(ctx, uid); jobErr == nil && job != nil {
 				res.AnalysisJob = analysisJobView(job)
 			}
+			if res.AnalysisJob == nil {
+				res.CategorySuggestions = s.previewCategorySuggestions(ctx, uid, req)
+			}
 		}
 		return res, err
 	}

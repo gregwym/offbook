@@ -50,13 +50,17 @@ func (r *classificationQueueRepo) CreateAnalysisJob(ctx context.Context, userID 
 		if err := tx.Exec("DELETE FROM classification_work_items WHERE user_id = ? AND kind = 'manual'", userID).Error; err != nil {
 			return err
 		}
+		summaryState := ""
+		if spec.Reanalyze {
+			summaryState = "pending"
+		}
 		job = model.ClassificationAnalysisJob{
 			UserID: userID, State: "running", Reanalyze: spec.Reanalyze,
 			Since: spec.Since, ClassificationPrompt: spec.ClassificationPrompt,
 			AnalysisKey: spec.AnalysisKey, TotalTasks: len(tasks), RemainingTasks: len(tasks),
-			CreatedAt: now, UpdatedAt: now,
+			SummaryState: summaryState, CreatedAt: now, UpdatedAt: now,
 		}
-		if len(tasks) == 0 {
+		if len(tasks) == 0 && !spec.Reanalyze {
 			job.State = "completed"
 			job.FinishedAt = &now
 		}
@@ -171,6 +175,12 @@ func (r *classificationQueueRepo) ResumeAnalysisJob(ctx context.Context, userID 
 			"state": "running", "last_error": nil, "locked_until": nil,
 			"finished_at": nil, "updated_at": now,
 		}
+		if job.State == "failed" && job.SummaryState == "failed" {
+			// A failed global summary keeps all completed group analysis and
+			// only retries the summary request.
+			updates["summary_state"] = "pending"
+			updates["summary_error"] = nil
+		}
 		if retry && job.State == "failed" {
 			updates["failed_tasks"] = 0
 			if err := tx.Model(&model.ClassificationWorkItem{}).
@@ -213,6 +223,7 @@ func (r *classificationQueueRepo) ClaimAnalysisJob(ctx context.Context, now time
 		if err := tx.Raw(`
 			SELECT id, user_id, state, reanalyze, since, classification_prompt, analysis_key,
 			       total_tasks, completed_tasks, remaining_tasks, failed_tasks, batches,
+			       summary_state, summary_result, summary_error,
 			       last_error, locked_until, created_at, updated_at, finished_at
 			FROM classification_analysis_jobs
 			WHERE state = 'running' AND (locked_until IS NULL OR locked_until < ?)
@@ -350,6 +361,53 @@ func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, userID,
 	}).CreateInBatches(items, 500).Error
 }
 
+func (r *classificationQueueRepo) BeginAnalysisJobSummary(ctx context.Context, id int64, now time.Time, lease time.Duration) (*model.ClassificationAnalysisJob, error) {
+	if lease <= 0 {
+		lease = time.Minute
+	}
+	until := now.Add(lease)
+	res := r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
+		Where("id = ? AND state = 'running' AND summary_state IN ('', 'pending', 'failed')", id).
+		Updates(map[string]any{"summary_state": "running", "summary_error": nil, "locked_until": until, "updated_at": now})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, nil
+	}
+	return r.GetAnalysisJob(ctx, id)
+}
+
+func (r *classificationQueueRepo) SetAnalysisJobSummaryWaiting(ctx context.Context, id int64, code string, now time.Time) error {
+	return r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
+		Where("id = ? AND state = 'running'", id).
+		Updates(map[string]any{"summary_state": "pending", "last_error": code, "locked_until": nil, "updated_at": now}).Error
+}
+
+func (r *classificationQueueRepo) CompleteAnalysisJobSummary(ctx context.Context, id int64, result string, batches int, now time.Time) (*model.ClassificationAnalysisJob, error) {
+	if err := r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
+		Where("id = ? AND state IN ('running', 'paused')", id).
+		Updates(map[string]any{
+			"summary_state": "completed", "summary_result": result, "summary_error": nil,
+			"batches": batches, "locked_until": nil, "updated_at": now,
+		}).Error; err != nil {
+		return nil, err
+	}
+	return r.GetAnalysisJob(ctx, id)
+}
+
+func (r *classificationQueueRepo) FailAnalysisJobSummary(ctx context.Context, id int64, code string, batches int, now time.Time) (*model.ClassificationAnalysisJob, error) {
+	if err := r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
+		Where("id = ? AND state = 'running'", id).
+		Updates(map[string]any{
+			"summary_state": "failed", "summary_error": code,
+			"batches": batches, "locked_until": nil, "updated_at": now,
+		}).Error; err != nil {
+		return nil, err
+	}
+	return r.GetAnalysisJob(ctx, id)
+}
+
 // RecoverAnalysisJobs resets unfinished manual work after a process restart.
 // Running jobs stay running and are claimed again from their persisted row.
 func (r *classificationQueueRepo) RecoverAnalysisJobs(ctx context.Context, now time.Time) (int64, error) {
@@ -362,8 +420,9 @@ func (r *classificationQueueRepo) RecoverAnalysisJobs(ctx context.Context, now t
 	}
 	jobs := r.db.WithContext(ctx).Exec(`
 		UPDATE classification_analysis_jobs
-		SET locked_until = NULL
-		WHERE state = 'running' AND locked_until IS NOT NULL`)
+		SET locked_until = NULL,
+		    summary_state = CASE WHEN summary_state = 'running' THEN 'pending' ELSE summary_state END
+		WHERE state = 'running' AND (locked_until IS NOT NULL OR summary_state = 'running')`)
 	if jobs.Error != nil {
 		return 0, jobs.Error
 	}

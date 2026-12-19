@@ -18,6 +18,9 @@ type ClassificationAnalysisJob struct {
 	RemainingTasks       int        `gorm:"not null;default:0"`
 	FailedTasks          int        `gorm:"not null;default:0"`
 	Batches              int        `gorm:"not null;default:0"`
+	SummaryState         string     `gorm:"not null;default:''"`
+	SummaryResult        *string    `gorm:"type:jsonb"`
+	SummaryError         *string
 	LastError            *string
 	LockedUntil          *time.Time
 	CreatedAt            time.Time

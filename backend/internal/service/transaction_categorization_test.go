@@ -38,6 +38,11 @@ type fakeCategorizer struct {
 	// verdicts, if set, is returned verbatim for every call (ignoring the
 	// candidates); callers can index by Ref.
 	respond func(candidates []categorization.Candidate) []categorization.Verdict
+	// Optional global category summary double. It uses its own counter so
+	// existing candidate-call assertions stay focused on Categorize.
+	reviewCalls int
+	review      func(categorization.CategoryReviewInput) ([]categorization.CategoryReviewSuggestion, error)
+	reviewErr   error
 }
 
 func (f *fakeCategorizer) Categorize(_ context.Context, candidates []categorization.Candidate, options []categorization.CategoryOption) ([]categorization.Verdict, error) {
@@ -51,6 +56,14 @@ func (f *fakeCategorizer) Categorize(_ context.Context, candidates []categorizat
 }
 
 func (f *fakeCategorizer) Name() string { return "fake" }
+
+func (f *fakeCategorizer) ReviewCategories(_ context.Context, input categorization.CategoryReviewInput) ([]categorization.CategoryReviewSuggestion, error) {
+	f.reviewCalls++
+	if f.review != nil {
+		return f.review(input)
+	}
+	return nil, f.reviewErr
+}
 
 func categorySlugID(t testing.TB, g *gorm.DB, slug string) int64 {
 	t.Helper()
