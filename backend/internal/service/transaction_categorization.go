@@ -225,6 +225,9 @@ type patternBook struct {
 	repeatHistory map[merchantKey][]repeatHistoryEntry
 	// history is a small, deduplicated summary of prior manual choices.
 	history map[string]map[string]int
+	// discardedRound advances previews past an abandoned round so an old tab
+	// cannot start another paid pass with its stale confirmation.
+	discardedRound int64
 }
 
 func digest(fields ...any) string {
@@ -306,6 +309,13 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	b.cache, err = repository.PatternVerdicts(ctx, s.db, uid)
 	if err != nil {
 		return nil, err
+	}
+	if !daily && s.db != nil {
+		if err := s.db.WithContext(ctx).Raw(`
+			SELECT COALESCE(MAX(id), 0) FROM classification_analysis_jobs
+			WHERE user_id = ? AND state = 'discarded'`, uid).Scan(&b.discardedRound).Error; err != nil {
+			return nil, err
+		}
 	}
 	if b.prompt != "" {
 		b.namespace = "draft:" + digest(b.prompt)[:24] + ":"
@@ -986,6 +996,9 @@ func (b *patternBook) analysisKey() string {
 	if b.since != nil {
 		fields = append(fields, "reanalyze", b.since.UTC(), b.prompt)
 	}
+	if b.discardedRound != 0 {
+		fields = append(fields, "discarded-round", b.discardedRound)
+	}
 	return digest(fields...)
 }
 
@@ -1150,7 +1163,18 @@ func (s *CategorizationRuleService) analyzeWithHook(ctx context.Context, uid int
 				return err
 			}
 			saved := model.AICategorizationVerdict{UserID: uid, MerchantKey: task.cacheKey, Pattern: new(string(data)), CategoryID: b.slugs[v.CategorySlug], Confidence: v.Confidence, Provider: cat.Name()}
-			if err := repo.Upsert(ctx, &saved); err != nil {
+			if batchInfo.JobID > 0 {
+				err = repository.NewClassificationQueueRepository(s.db).UpsertAnalysisVerdict(ctx, batchInfo.JobID, uid, &model.ClassificationAnalysisVerdict{
+					JobID: batchInfo.JobID, UserID: uid, MerchantKey: task.cacheKey, Pattern: saved.Pattern,
+					CategoryID: saved.CategoryID, Confidence: saved.Confidence, Provider: saved.Provider,
+				})
+				if errors.Is(err, repository.ErrAnalysisJobInactive) || errors.Is(err, repository.ErrAnalysisJobNotFound) {
+					return repository.ErrAnalysisJobInactive
+				}
+			} else {
+				err = repo.Upsert(ctx, &saved)
+			}
+			if err != nil {
 				return ErrAnalysisSave
 			}
 			b.cache[task.cacheKey] = saved
@@ -1927,6 +1951,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			if res.AnalysisJob == nil {
 				res.CategorySuggestions = s.previewCategorySuggestions(ctx, uid, req)
 			}
+			s.attachAnalysisRound(ctx, uid, &res)
 		}
 		return res, err
 	}
@@ -1934,6 +1959,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		return res, ErrPatternChanged
 	}
 	if len(apply) == 0 {
+		if !daily {
+			s.attachAnalysisRound(ctx, uid, &res)
+		}
 		return res, nil
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -2031,5 +2059,8 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		res.RunID = &run.ID
 		return repo.AddChanges(ctx, run.ID, changes)
 	})
+	if err == nil && !daily {
+		s.attachAnalysisRound(ctx, uid, &res)
+	}
 	return res, err
 }

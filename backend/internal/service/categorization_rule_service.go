@@ -36,6 +36,8 @@ var (
 	// ErrRuleApplyNotUndoable: the run was already undone, or a newer run
 	// exists and must be undone first (#565).
 	ErrRuleApplyNotUndoable = errors.New("only your latest rules run can be undone, once")
+	// ErrAnalysisJobNotFound: no such manual analysis job for this owner.
+	ErrAnalysisJobNotFound = errors.New("analysis job not found")
 )
 
 // maxRenameMerchant bounds a rule's merchant rename; merchant names are
@@ -414,6 +416,11 @@ type ApplyResult struct {
 	Estimate       *AnalysisEstimate `json:"estimate,omitempty"`
 	// AnalysisJob describes an unfinished server-side manual analysis job.
 	AnalysisJob *AnalysisJobView `json:"analysis_job,omitempty"`
+	// AnalysisRound identifies the latest non-discarded manual analysis round
+	// so Organize can discard its unapplied results with owner-safe identity.
+	AnalysisRound *AnalysisJobView `json:"analysis_round,omitempty"`
+	// DiscardNote explains why older unowned cached suggestions were retained.
+	DiscardNote string `json:"discard_note,omitempty"`
 	// CategorySuggestions are read-only recommendations for existing categories
 	// produced by a completed global analysis summary. Applying transactions
 	// never changes categories from these suggestions.

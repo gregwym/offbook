@@ -63,7 +63,7 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
   clear_amount_max?: boolean
 }
 
-export type AnalysisJobState = 'running' | 'paused' | 'completed' | 'failed'
+export type AnalysisJobState = 'running' | 'paused' | 'completed' | 'failed' | 'discarded'
 export type AnalysisJob = {
   id: number
   state: AnalysisJobState
@@ -77,6 +77,8 @@ export type AnalysisJob = {
   batches?: number
   summary_state?: 'pending' | 'running' | 'completed' | 'failed'
   summary_error?: string
+  discarded_at?: string
+  discard_note?: string
   error_code?: string
   created_at: string
   updated_at: string
@@ -191,6 +193,8 @@ export type ApplyResult = {
   reanalyze_since?: string
   estimate?: AnalysisEstimate
   analysis_job?: AnalysisJob
+  analysis_round?: AnalysisJob
+  discard_note?: string
   category_suggestions?: CategorySuggestion[]
 }
 

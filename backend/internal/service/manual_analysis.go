@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -25,6 +26,8 @@ type AnalysisJobView struct {
 	Batches              int        `json:"batches,omitempty"`
 	SummaryState         string     `json:"summary_state,omitempty"`
 	SummaryError         string     `json:"summary_error,omitempty"`
+	DiscardedAt          *time.Time `json:"discarded_at,omitempty"`
+	DiscardNote          string     `json:"discard_note,omitempty"`
 	ErrorCode            string     `json:"error_code,omitempty"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
@@ -40,7 +43,11 @@ func analysisJobView(job *model.ClassificationAnalysisJob) *AnalysisJobView {
 		TotalGroups:          job.TotalTasks, CompletedGroups: job.CompletedTasks,
 		RemainingGroups: job.RemainingTasks, FailedGroups: job.FailedTasks,
 		Batches: job.Batches, SummaryState: job.SummaryState,
-		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt,
+		DiscardedAt: job.DiscardedAt,
+		CreatedAt:   job.CreatedAt, UpdatedAt: job.UpdatedAt,
+	}
+	if job.DiscardNote != nil {
+		view.DiscardNote = *job.DiscardNote
 	}
 	if job.SummaryError != nil {
 		view.SummaryError = *job.SummaryError
@@ -79,6 +86,46 @@ func (s *CategorizationRuleService) ResumeAnalysisJob(ctx context.Context, uid i
 		NotifyClassificationWork()
 	}
 	return analysisJobView(job), nil
+}
+
+// DiscardAnalysisJob abandons one owner-identified manual analysis round:
+// future batches stop, only that round's queue and owned cached answers are
+// removed, and applied decisions, undo history, budget usage and automatic
+// classification stay untouched. Legacy rows without round ownership keep
+// shared cached suggestions and carry an explanation.
+func (s *CategorizationRuleService) DiscardAnalysisJob(ctx context.Context, uid, jobID int64) (*AnalysisJobView, error) {
+	if s.db == nil || jobID <= 0 {
+		return nil, ErrAnalysisJobNotFound
+	}
+	repo := repository.NewClassificationQueueRepository(s.db)
+	job, err := repo.DiscardAnalysisJob(ctx, uid, jobID, time.Now().UTC())
+	if err != nil {
+		if errors.Is(err, repository.ErrAnalysisJobNotFound) {
+			return nil, ErrAnalysisJobNotFound
+		}
+		return nil, err
+	}
+	return analysisJobView(job), nil
+}
+
+// attachAnalysisRound exposes the latest round identity/status for Organize's
+// in-place Discard control. A discarded legacy round still surfaces its note
+// when old unowned suggestions remain visible.
+func (s *CategorizationRuleService) attachAnalysisRound(ctx context.Context, uid int64, res *ApplyResult) {
+	if res == nil || s.db == nil {
+		return
+	}
+	latest, err := repository.NewClassificationQueueRepository(s.db).LatestAnalysisJob(ctx, uid)
+	if err != nil || latest == nil {
+		return
+	}
+	if latest.State == "discarded" {
+		if latest.DiscardNote != nil {
+			res.DiscardNote = *latest.DiscardNote
+		}
+		return
+	}
+	res.AnalysisRound = analysisJobView(latest)
 }
 
 // StartAnalysisJob validates a confirmed Organize analysis preview once,

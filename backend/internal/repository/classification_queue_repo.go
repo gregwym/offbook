@@ -49,6 +49,8 @@ type ClassificationQueueRepository interface {
 	GetAnalysisJob(ctx context.Context, id int64) (*model.ClassificationAnalysisJob, error)
 	PauseAnalysisJob(ctx context.Context, userID int64, now time.Time) (*model.ClassificationAnalysisJob, error)
 	ResumeAnalysisJob(ctx context.Context, userID int64, retry bool, now time.Time) (*model.ClassificationAnalysisJob, error)
+	DiscardAnalysisJob(ctx context.Context, userID, jobID int64, now time.Time) (*model.ClassificationAnalysisJob, error)
+	UpsertAnalysisVerdict(ctx context.Context, jobID, userID int64, verdict *model.ClassificationAnalysisVerdict) error
 	ClaimAnalysisJob(ctx context.Context, now time.Time, lease time.Duration) (*model.ClassificationAnalysisJob, error)
 	UpdateAnalysisJobProgress(ctx context.Context, id int64, analysisKey string, completed, remaining, failed, batches int, now time.Time, leaseUntil *time.Time) (*model.ClassificationAnalysisJob, error)
 	SetAnalysisJobWaiting(ctx context.Context, id int64, code string, now time.Time) error

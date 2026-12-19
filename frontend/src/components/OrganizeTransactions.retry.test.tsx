@@ -855,4 +855,209 @@ describe('OrganizeTransactions background progress', () => {
     expect(screen.queryByRole('region', { name: 'Suggested category changes' })).toBeNull()
   })
 
+  it('discards a running job, clears stale progress, and refreshes without auto-starting', async () => {
+    const applies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
+    const actions: Record<string, unknown>[] = []
+    let discarded = false
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        applies.push(body)
+        return HttpResponse.json({ data: { dry_run: true, scanned: 2, updated: 0, skipped_manual: 0, model: 'openai / demo',
+          analysis_key: 'k0', pending_patterns: 2,
+          ...(discarded ? {} : { groups: [savedGroup] }) } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') {
+          starts.push(body)
+          return HttpResponse.json({ data: jobView({ id: 31, reanalyze: false, since: undefined,
+            total_groups: 2, completed_groups: 0, remaining_groups: 2, failed_groups: 0 }) })
+        }
+        actions.push(body)
+        discarded = true
+        return HttpResponse.json({ data: jobView({ id: 31, reanalyze: false, since: undefined, state: 'discarded',
+          discarded_at: '2026-12-19T23:10:00Z', total_groups: 2, completed_groups: 1, remaining_groups: 0, failed_groups: 0 }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => HttpResponse.json({ data: jobView({
+        id: 31, reanalyze: false, since: undefined, state: discarded ? 'discarded' : 'running',
+        total_groups: 2, completed_groups: 0, remaining_groups: 2, failed_groups: 0 }) })),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    fireEvent.click(await screen.findByText('Analyze new merchants'))
+    expect(await screen.findByText('Completed 0 groups · Remaining 2 · Failed 0')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(actions).toEqual([{ action: 'discard', job_id: 31 }]))
+    expect(await screen.findByText('Analysis discarded.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByText(/Completed 0 groups/)).toBeNull())
+    expect(screen.queryByText('Ready · 1 transaction')).toBeNull()
+    expect(screen.getByRole('button', { name: 'Analyze new merchants' })).toBeVisible()
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'k0' }])
+    expect(applies.at(-1)).toEqual({ scope: 'organize', dry_run: true })
+    expect(applies.some(b => Boolean(b.analyze) || Boolean(b.reanalyze))).toBe(false)
+  })
+
+  it('discards a failed job from its alert without retrying', async () => {
+    const starts: Record<string, unknown>[] = []
+    const actions: Record<string, unknown>[] = []
+    let previews = 0
+    let discarded = false
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async () => {
+        previews++
+        const base = { dry_run: true, scanned: 1, updated: 0, skipped_manual: 0, model: 'openai / demo', pending_patterns: 1 }
+        if (previews === 1) return HttpResponse.json({ data: { ...base, analysis_key: 'k0' } })
+        return HttpResponse.json({ data: { ...base, analysis_key: 'k0', ...(discarded ? {} : { groups: [savedGroup] }) } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') {
+          starts.push(body)
+          return HttpResponse.json({ data: jobView({ id: 32, reanalyze: false, since: undefined,
+            total_groups: 1, completed_groups: 0, remaining_groups: 1, failed_groups: 0 }) })
+        }
+        actions.push(body)
+        discarded = true
+        return HttpResponse.json({ data: jobView({ id: 32, reanalyze: false, since: undefined, state: 'discarded',
+          discarded_at: '2026-12-19T23:11:00Z', total_groups: 1, completed_groups: 0, remaining_groups: 0, failed_groups: 0 }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => HttpResponse.json({ data: jobView({
+        id: 32, reanalyze: false, since: undefined, state: 'failed', error_code: 'ANALYSIS_TIMEOUT',
+        total_groups: 1, completed_groups: 0, remaining_groups: 1, failed_groups: 1 }) })),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    fireEvent.click(await screen.findByText('Analyze new merchants'))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The AI provider timed out. 1 group not analyzed.')
+    fireEvent.click(within(alert).getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(actions).toEqual([{ action: 'discard', job_id: 32 }]))
+    expect(await screen.findByText('Analysis discarded.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(screen.queryByText('Ready · 1 transaction')).toBeNull()
+    expect(starts).toHaveLength(1)
+    expect(actions.some(a => a.action === 'retry' || a.action === 'resume')).toBe(false)
+  })
+
+  it('shows Discard for an unapplied completed round from the preview and removes stale suggestions', async () => {
+    const actions: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
+    let discarded = false
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (!body.dry_run) return HttpResponse.json({ data: { dry_run: false, scanned: 1, updated: 0, skipped_manual: 0 } })
+        return HttpResponse.json({ data: { dry_run: true, scanned: 1, updated: 0, skipped_manual: 0, model: 'openai / demo',
+          pending_patterns: discarded ? 1 : 0, groups: discarded ? [] : [savedGroup],
+          analysis_round: jobView({ id: 33, state: discarded ? 'discarded' : 'completed', reanalyze: false, since: undefined,
+            discarded_at: discarded ? '2026-12-19T23:12:00Z' : undefined,
+            total_groups: 1, completed_groups: 1, remaining_groups: 0, failed_groups: 0 }) } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') starts.push(body)
+        actions.push(body)
+        discarded = true
+        return HttpResponse.json({ data: jobView({ id: 33, state: 'discarded', reanalyze: false, since: undefined,
+          discarded_at: '2026-12-19T23:12:00Z', total_groups: 1, completed_groups: 1, remaining_groups: 0, failed_groups: 0 }) })
+      }),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByText('Ready · 1 transaction')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(actions).toEqual([{ action: 'discard', job_id: 33 }]))
+    expect(await screen.findByText('Analysis discarded.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByText('Ready · 1 transaction')).toBeNull())
+    expect(screen.getByRole('button', { name: 'Analyze new merchants' })).toBeVisible()
+    expect(starts).toEqual([])
+  })
+
+  it('keeps Discard available after a partial apply', async () => {
+    const actions: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
+    let applied = false
+    let discarded = false
+    const round = () => jobView({ id: 34, state: discarded ? 'discarded' : 'completed', reanalyze: false, since: undefined,
+      discarded_at: discarded ? '2026-12-19T23:13:00Z' : undefined,
+      total_groups: 2, completed_groups: 2, remaining_groups: 0, failed_groups: 0 })
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (!body.dry_run) {
+          applied = true
+          return HttpResponse.json({ data: { dry_run: false, scanned: 2, updated: 1, recategorized: 1, skipped_manual: 0,
+            run_id: 44, analysis_round: round() } })
+        }
+        return HttpResponse.json({ data: { dry_run: true, scanned: 2, updated: 0, skipped_manual: 0, model: 'openai / demo',
+          pending_patterns: applied ? 1 : 0, groups: applied ? [] : [savedGroup],
+          options: [{ id: 1, name: 'Groceries', budget: 'No active budget' }], analysis_round: round() } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') starts.push(body)
+        actions.push(body)
+        discarded = true
+        return HttpResponse.json({ data: round() })
+      }),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Apply to 1 transaction' }))
+    expect(await screen.findByText('1 changed category.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Discard' }))
+    await waitFor(() => expect(actions).toEqual([{ action: 'discard', job_id: 34 }]))
+    expect(await screen.findByText('Analysis discarded.')).toBeVisible()
+    expect(starts).toEqual([])
+  })
+
+  it('clears an old tab when its job was discarded elsewhere and does not finish or restart it', async () => {
+    const applies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
+    let polled = false
+    let refreshed = false
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        applies.push(body)
+        if (refreshed) {
+          return HttpResponse.json({ data: { dry_run: true, scanned: 1, updated: 0, skipped_manual: 0, model: 'openai / demo',
+            pending_patterns: 1, groups: [] } })
+        }
+        return HttpResponse.json({ data: { dry_run: true, scanned: 1, updated: 0, skipped_manual: 0, model: 'openai / demo',
+          analysis_key: 'k0', pending_patterns: 1, groups: [savedGroup] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') {
+          starts.push(body)
+          return HttpResponse.json({ data: jobView({ id: 35, reanalyze: false, since: undefined,
+            total_groups: 1, completed_groups: 0, remaining_groups: 1, failed_groups: 0 }) })
+        }
+        return HttpResponse.json({ data: jobView({ id: 35, reanalyze: false, since: undefined, state: 'discarded',
+          discarded_at: '2026-12-19T23:14:00Z' }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => {
+        polled = true
+        refreshed = true
+        return HttpResponse.json({ data: jobView({ id: 35, reanalyze: false, since: undefined, state: 'discarded',
+          discarded_at: '2026-12-19T23:14:00Z', discard_note: 'Older cached suggestions were kept.' }) })
+      }),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    fireEvent.click(await screen.findByText('Analyze new merchants'))
+    await waitFor(() => expect(polled).toBe(true))
+    expect(await screen.findByText('Older cached suggestions were kept.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByText('Ready · 1 transaction')).toBeNull())
+    expect(starts).toHaveLength(1)
+    expect(applies.at(-1)).toEqual({ scope: 'organize', dry_run: true })
+    expect(applies.some(b => Boolean(b.analyze) || Boolean(b.reanalyze))).toBe(false)
+  })
+
 })
