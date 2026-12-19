@@ -173,6 +173,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
   accountName: (id: number) => string | undefined
 }) {
   const [result, setResult] = useState<ApplyResult>()
+  // Keeps the last applied run's Undo available after discarding the rest of
+  // the round refreshes the preview.
+  const [undoRunId, setUndoRunId] = useState<number>()
   const [busy, setBusy] = useState(false)
   const [job, setJob] = useState<AnalysisJob>()
   const [message, setMessage] = useState('')
@@ -277,7 +280,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
         const next = await getAnalysisJob()
         if (cancelled) return
         if (!next || next.id !== job!.id) {
-          schedule(300)
+          await refreshAfterDiscard('This analysis is no longer current.')
+          return
+        }
+        if (next.state === 'discarded') {
+          await refreshAfterDiscard(next.discard_note || 'This analysis was discarded.')
           return
         }
         if (next.state === 'completed') {
@@ -330,6 +337,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
         setJob(undefined)
         return
       }
+      if (next.state === 'discarded') {
+        await refreshAfterDiscard(next.discard_note || 'This analysis was discarded.')
+        return
+      }
       setJob(next)
       if (next.state === 'completed') await finishJob(next)
       else if (next.state === 'failed') await failJob(next)
@@ -348,6 +359,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
     try {
       const next = await analysisAction(job.state === 'paused' ? 'resume' : 'pause')
       if (!next) return
+      if (next.state === 'discarded') {
+        await refreshAfterDiscard(next.discard_note || 'This analysis was discarded.')
+        return
+      }
       setJob(next)
       if (next.state === 'completed') await finishJob(next)
       else if (next.state === 'failed') await failJob(next)
@@ -362,6 +377,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
     try {
       const started = await startAnalysis(pass)
       if (!started) throw new Error('missing analysis job')
+      if (started.state === 'discarded') {
+        await refreshAfterDiscard(started.discard_note || 'This analysis was discarded.')
+        return
+      }
       setJob(started)
       if (started.state === 'completed') await finishJob(started)
       else if (started.state === 'failed') await failJob(started)
@@ -396,6 +415,56 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setResult(next)
   }
 
+  function clearRoundState() {
+    setJob(undefined)
+    setResult(undefined)
+    setOffer(undefined)
+    setSince(undefined)
+    setActivePrompt(undefined)
+    setRetryOfferPrompt(undefined)
+    setChoosing(false)
+    setError('')
+    setErrorKind(undefined)
+    setDrafts({})
+    setChoices({})
+    setPicks({})
+    setOwn([])
+    setAdding(undefined)
+    setStep(0)
+  }
+
+  async function refreshAfterDiscard(note: string) {
+    clearRoundState()
+    setMessage(note)
+    try {
+      const next = await applyRules('organize', true)
+      reset(next)
+      setChoosing(!!next.model && (next.pending_patterns ?? 0) > 0)
+      adoptPreviewJob(next)
+    } catch (err) {
+      setMessage('')
+      setError(preparationError(err, 'finish organizing'))
+      setErrorKind('preview')
+    }
+  }
+
+  async function discardRound(target: AnalysisJob) {
+    setBusy(true)
+    setError('')
+    setErrorKind(undefined)
+    setMessage('')
+    try {
+      const discarded = await analysisAction('discard', target.id)
+      await refreshAfterDiscard(discarded?.discard_note || 'Analysis discarded.')
+    } catch (err) {
+      const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code ?? '' : ''
+      setError(analysisErrors.get(code) ?? preparationError(err, 'finish organizing'))
+      setErrorKind('preview')
+    } finally {
+      setBusy(false)
+    }
+  }
+
   function close() {
     setMessage('')
     setError('')
@@ -406,6 +475,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setActivePrompt(undefined)
     setChoosing(false)
     setJob(undefined)
+    setUndoRunId(undefined)
   }
 
   async function cancelOffer() {
@@ -474,9 +544,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
       : '')
     try {
       if (action === 'undo') {
-        if (!result?.run_id) return
-        const undo = await undoApplyRun(result.run_id)
+        const runId = result?.run_id ?? undoRunId
+        if (!runId) return
+        const undo = await undoApplyRun(runId)
         setMessage(formatUndoResult(undo) + (undo.retained_categories ? ' Categories still in use were kept.' : ''))
+        setUndoRunId(undefined)
         setResult(undefined)
         onChange()
         return
@@ -545,6 +617,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         return
       }
       const next = await applyRules('organize', false, groups.length ? { ...applySelection(selected), ...scan } : since ? scan : undefined)
+      if (next.run_id) setUndoRunId(next.run_id)
       setResult(next)
       setMessage((changes(next) || 'Nothing changed') + '.' + (left === undefined ? '' : ' ' + stillToReview(left) + '.'))
       onChange()
@@ -638,6 +711,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const shown = steps.map((title, n) => [title, n + 1] as const).filter(([, n]) => n >= first)
   const activeJob = job && (job.state === 'running' || job.state === 'paused') ? job : undefined
   const failedJob = job && job.state === 'failed' ? job : undefined
+  const discardTarget = activeJob ?? failedJob ?? (!offer ? result?.analysis_round : undefined)
   const preview = result?.dry_run && !activeJob && !offer ? result : undefined
   const pending = preview?.pending_patterns ?? 0
   const choosingAnalysis = choosing && !!preview?.model && pending > 0 && !since
@@ -677,6 +751,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
             <button type="button" disabled={busy} className="min-h-10 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-800 disabled:text-gray-400" onClick={() => void toggleJob()}>
               {activeJob.state === 'paused' ? 'Continue' : 'Pause'}
             </button>
+            <button type="button" disabled={busy} className="min-h-10 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-800 disabled:text-gray-400" onClick={() => void discardRound(activeJob)}>
+              Discard
+            </button>
           </div>
         </div>}
         {busy && working && !activeJob && <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{working}</p>}
@@ -687,14 +764,21 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {!activeJob && failedJob && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
           <p>{jobFailureMessage(failedJob)}</p>
           <p className="text-xs">Completed {failedJob.completed_groups} {failedJob.completed_groups === 1 ? 'group' : 'groups'} · Remaining {failedJob.remaining_groups} · Failed {failedJob.failed_groups}. {failedJob.summary_state === 'failed' && failedJob.remaining_groups === 0 ? 'Analyzed groups are saved below; Try again only retries the existing category suggestions.' : 'Saved suggestions stay available below; Try again only retries unfinished groups.'}</p>
-          <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void retryFailedJob(failedJob)}>Try again</button>
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void retryFailedJob(failedJob)}>Try again</button>
+            <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void discardRound(failedJob)}>Discard</button>
+          </div>
         </div>}
+        {!activeJob && !failedJob && discardTarget && !offer && <p className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2">
+          <span className="text-gray-600">Unapplied suggestions from this analysis round.</span>
+          <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void discardRound(discardTarget)}>Discard</button>
+        </p>}
+        {!activeJob && !failedJob && message && <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{message}</p>}
+        {!activeJob && !failedJob && result?.discard_note && result.discard_note !== message &&
+          <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{result.discard_note}</p>}
         {!activeJob && !failedJob && result?.dry_run && !!result.category_suggestions?.length &&
           <CategorySuggestionList suggestions={result.category_suggestions} />}
-        {!activeJob && !result?.dry_run && <>
-          {message && <p role="status">{message}</p>}
-          {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
-        </>}
+        {!activeJob && (result?.run_id ?? undoRunId) && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         {offer?.estimate && !activeJob && <ReanalyzePanel key={offer.reanalyze_since} original={offer.default_prompt}
           guidance={offer.classification_prompt} onEstimate={text => void run('offer', text)} model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
           onStart={() => void run('reanalyze')} onCancel={() => void cancelOffer()} />}

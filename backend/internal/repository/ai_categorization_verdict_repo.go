@@ -2,7 +2,9 @@ package repository
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"time"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -73,5 +75,41 @@ func PatternVerdicts(ctx context.Context, db *gorm.DB, uid int64) (map[string]mo
 	for _, v := range rows {
 		out[v.MerchantKey] = v
 	}
-	return out, err
+	if err != nil {
+		return out, err
+	}
+	var roundRows []struct {
+		JobID       int64
+		MerchantKey string
+		Pattern     *string
+		CategoryID  sql.NullInt64
+		Confidence  float64
+		Provider    string
+		UpdatedAt   time.Time
+	}
+	err = db.WithContext(ctx).Raw(`
+		SELECT DISTINCT ON (v.merchant_key)
+		       v.job_id, v.merchant_key, v.pattern, v.category_id,
+		       v.confidence, v.provider, v.updated_at
+		FROM classification_analysis_verdicts v
+		JOIN classification_analysis_jobs j
+		  ON j.id = v.job_id AND j.user_id = v.user_id
+		WHERE v.user_id = ? AND j.state <> 'discarded'
+		ORDER BY v.merchant_key, v.updated_at DESC, v.id DESC`, uid).Scan(&roundRows).Error
+	if err != nil {
+		return out, err
+	}
+	for _, row := range roundRows {
+		candidate := model.AICategorizationVerdict{
+			UserID: uid, MerchantKey: row.MerchantKey, Pattern: row.Pattern,
+			Confidence: row.Confidence, Provider: row.Provider, UpdatedAt: row.UpdatedAt,
+		}
+		if row.CategoryID.Valid {
+			candidate.CategoryID = row.CategoryID.Int64
+		}
+		if existing, ok := out[row.MerchantKey]; !ok || !row.UpdatedAt.Before(existing.UpdatedAt) {
+			out[row.MerchantKey] = candidate
+		}
+	}
+	return out, nil
 }

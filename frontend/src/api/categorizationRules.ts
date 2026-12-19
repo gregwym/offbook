@@ -101,7 +101,8 @@ export async function getAnalysisJob(): Promise<AnalysisJob | null> {
   return res.data.data
 }
 
-export async function analysisAction(action: 'pause' | 'resume' | 'retry'): Promise<AnalysisJob> {
-  const res = await apiClient.post<ApiItem<AnalysisJob>>('/categorization-rules/analysis', { action })
+export async function analysisAction(action: 'pause' | 'resume' | 'retry' | 'discard', jobId?: number): Promise<AnalysisJob> {
+  const body = action === 'discard' ? { action, job_id: jobId } : { action }
+  const res = await apiClient.post<ApiItem<AnalysisJob>>('/categorization-rules/analysis', body)
   return res.data.data
 }

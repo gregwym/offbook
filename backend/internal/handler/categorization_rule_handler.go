@@ -163,15 +163,16 @@ func (h *CategorizationRuleHandler) AnalysisStatus(c *gin.Context) {
 
 type analysisActionRequest struct {
 	Action               string     `json:"action"`
+	JobID                int64      `json:"job_id"`
 	Reanalyze            bool       `json:"reanalyze"`
 	Since                *time.Time `json:"since"`
 	AnalysisKey          string     `json:"analysis_key"`
 	ClassificationPrompt string     `json:"classification_prompt"`
 }
 
-// AnalysisAction starts, pauses, resumes or retries the owner's persisted
-// manual analysis job. Starting never waits for a provider batch in the HTTP
-// request; the background worker does the paid calls.
+// AnalysisAction starts, pauses, resumes, retries or discards the owner's
+// persisted manual analysis job. Starting never waits for a provider batch in
+// the HTTP request; the background worker does the paid calls.
 func (h *CategorizationRuleHandler) AnalysisAction(c *gin.Context) {
 	var req analysisActionRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -211,6 +212,17 @@ func (h *CategorizationRuleHandler) AnalysisAction(c *gin.Context) {
 		c.JSON(http.StatusOK, gin.H{"data": view})
 	case "retry":
 		view, err := h.svc.ResumeAnalysisJob(ctx, uid, true)
+		if err != nil {
+			h.writeServiceError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": view})
+	case "discard":
+		if req.JobID <= 0 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "job_id is required", "code": "INVALID_REQUEST"})
+			return
+		}
+		view, err := h.svc.DiscardAnalysisJob(ctx, uid, req.JobID)
 		if err != nil {
 			h.writeServiceError(c, err)
 			return
@@ -464,6 +476,8 @@ func (h *CategorizationRuleHandler) writeServiceError(c *gin.Context, err error)
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "RULE_HAS_NO_ACTION"})
 	case errors.Is(err, service.ErrRuleApplyRunNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "RULE_APPLY_RUN_NOT_FOUND"})
+	case errors.Is(err, service.ErrAnalysisJobNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "ANALYSIS_JOB_NOT_FOUND"})
 	case errors.Is(err, service.ErrRuleApplyNotUndoable):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "RULE_APPLY_NOT_UNDOABLE"})
 	case errors.Is(err, service.ErrInvalidApplyScope):

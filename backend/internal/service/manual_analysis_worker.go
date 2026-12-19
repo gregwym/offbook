@@ -216,6 +216,9 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		now := w.now()
 		leaseUntil := now.Add(lease)
 		if err := queue.MarkAnalysisTasksProcessing(ctx, job.ID, batchIDs, now, lease); err != nil {
+			if errors.Is(err, repository.ErrAnalysisJobInactive) {
+				return true, nil
+			}
 			return true, err
 		}
 		deferred := make(map[string]bool, len(b.pending)-len(open))
@@ -229,6 +232,13 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		resBatch := *res
 		ctxBatch := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: job.Batches + 1})
 		reserve := func(callCtx context.Context) error {
+			fresh, ferr := queue.GetAnalysisJob(callCtx, job.ID)
+			if ferr != nil {
+				return ferr
+			}
+			if fresh == nil || fresh.State != "running" {
+				return repository.ErrAnalysisJobInactive
+			}
 			ok, rerr := queue.ReserveCall(callCtx, w.now().Format("2006-01-02"), w.maxCalls, w.now())
 			if rerr != nil {
 				return rerr
@@ -240,6 +250,9 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		}
 		aerr := w.analysisRules.analyzeWithHook(ctxBatch, job.UserID, b, &budget, deferred, &resBatch, reserve)
 		if aerr != nil {
+			if errors.Is(aerr, repository.ErrAnalysisJobInactive) {
+				return true, nil
+			}
 			if ctx.Err() != nil {
 				_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
 				return false, nil
@@ -279,7 +292,12 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			}
 			newKey := b.analysisKey()
 			_, _ = queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now())
-			_ = queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, code, w.now())
+			if ferr := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, code, w.now()); ferr != nil {
+				if errors.Is(ferr, repository.ErrAnalysisJobInactive) {
+					return true, nil
+				}
+				return true, ferr
+			}
 			remaining := len(b.pending)
 			completed := job.TotalTasks - remaining
 			if completed < 0 {
@@ -312,6 +330,9 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			return true, err
 		}
 		if err := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, failure, w.now()); err != nil {
+			if errors.Is(err, repository.ErrAnalysisJobInactive) {
+				return true, nil
+			}
 			return true, err
 		}
 		newKey := b.analysisKey()
@@ -360,6 +381,13 @@ func (w *AutoClassificationWorker) runAnalysisSummary(ctx context.Context, queue
 	batches := job.Batches
 	summaryCtx := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: batches + 1})
 	reserve := func(callCtx context.Context) error {
+		fresh, ferr := queue.GetAnalysisJob(callCtx, job.ID)
+		if ferr != nil {
+			return ferr
+		}
+		if fresh == nil || fresh.State != "running" {
+			return repository.ErrAnalysisJobInactive
+		}
 		ok, rerr := queue.ReserveCall(callCtx, w.now().Format("2006-01-02"), w.maxCalls, w.now())
 		if rerr != nil {
 			return rerr
@@ -371,6 +399,9 @@ func (w *AutoClassificationWorker) runAnalysisSummary(ctx context.Context, queue
 	}
 	suggestions, err := w.analysisRules.reviewGlobalCategories(summaryCtx, job.UserID, b, reserve)
 	if err != nil {
+		if errors.Is(err, repository.ErrAnalysisJobInactive) {
+			return true, nil
+		}
 		if ctx.Err() != nil {
 			_ = queue.SetAnalysisJobSummaryWaiting(context.WithoutCancel(ctx), job.ID, "", w.now())
 			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
@@ -417,7 +448,7 @@ func (w *AutoClassificationWorker) runAnalysisSummary(ctx context.Context, queue
 	if err != nil {
 		return true, err
 	}
-	if completed != nil && completed.State == "paused" {
+	if completed != nil && (completed.State == "paused" || completed.State == "discarded") {
 		return true, nil
 	}
 	finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "completed", "", job.AnalysisKey,
