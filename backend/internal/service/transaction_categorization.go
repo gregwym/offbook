@@ -1112,7 +1112,7 @@ func (s *CategorizationRuleService) analyzeWithHook(ctx context.Context, uid int
 		rejected := map[int]bool{}
 		for _, v := range verdicts {
 			_, dup := approved[v.Ref]
-			if dup || rejected[v.Ref] || v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
+			if dup || rejected[v.Ref] || v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || v.CategorySlug != "" && b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
 				if !tolerant {
 					log.Printf("categorization: analysis batch failed user=%d job=%d batch=%d failure=%s rows=%d", uid, batchInfo.JobID, batchInfo.Sequence, AnalysisInvalid, len(batch))
 					return AnalysisInvalid

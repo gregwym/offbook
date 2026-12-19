@@ -12,6 +12,26 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
+// analysisAttempts bounds how often one batch is sent when the provider is
+// temporarily unreachable, so a single slow reply does not stop a long job.
+const analysisAttempts = 3
+
+// analysisResent marks a queued task whose automatic resend was unusable too.
+// It is stored with the task, so a pause, a restart or a new budget day does not
+// add tries; only the owner's Try again clears it.
+const analysisResent = "ANALYSIS_INVALID_RESENT"
+
+func queueTask(task *analysisTask) repository.AnalysisJobTask {
+	return repository.AnalysisJobTask{
+		TaskID: task.id(), AccountID: task.candidate.AccountID,
+		TransactionID: task.representativeID, TransactionUpdatedAt: task.representativeUpdatedAt,
+	}
+}
+
+func temporaryAnalysisFailure(err error) bool {
+	return errors.Is(err, AnalysisTimeout) || errors.Is(err, AnalysisLimited) || errors.Is(err, AnalysisUnavailable)
+}
+
 func analysisJobErrorCode(err error) string {
 	switch {
 	case errors.Is(err, ErrPatternChanged):
@@ -75,16 +95,24 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		return true, nil
 	}
 	defer activeAnalyses.Delete(job.UserID)
-	deferred := map[string]bool{}
+	unusable, resent := map[string]bool{}, map[string]bool{}
 	items, err := queue.LoadAnalysisJobItems(ctx, job.ID, job.UserID)
 	if err != nil {
 		return true, err
 	}
 	for i := range items {
-		if items[i].TaskID != nil && items[i].State == "pending" && items[i].LastError != nil && *items[i].LastError != "" {
-			deferred[*items[i].TaskID] = true
+		if items[i].TaskID == nil || items[i].LastError == nil {
+			continue
+		}
+		switch *items[i].LastError {
+		case analysisResent:
+			resent[*items[i].TaskID] = true
+			fallthrough
+		case string(AnalysisInvalid):
+			unusable[*items[i].TaskID] = true
 		}
 	}
+	attempts := 0
 	for iteration := 0; iteration < 10000; iteration++ {
 		if ctx.Err() != nil {
 			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
@@ -113,6 +141,13 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			}
 			return true, nil
 		}
+		// A long job outlives ordinary syncs, so it follows the current ledger.
+		// Only AI settings confirmed after the start end it.
+		if res.AnalysisKey != job.AnalysisKey && !b.config.CategorizeSince.After(job.CreatedAt) {
+			job.AnalysisKey = res.AnalysisKey
+			job.RemainingTasks = len(b.pending)
+			job.TotalTasks = job.CompletedTasks + job.RemainingTasks
+		}
 		if res.AnalysisKey != job.AnalysisKey {
 			remaining := len(b.pending)
 			completed := job.TotalTasks - remaining
@@ -130,9 +165,12 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			}
 			return true, nil
 		}
-		open := b.pending
-		if len(deferred) > 0 {
-			open = slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return deferred[task.id()] })
+		// Unusable rows get one more try after everything else is done.
+		failure := string(AnalysisInvalid)
+		open := slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return unusable[task.id()] })
+		if len(open) == 0 {
+			failure = analysisResent
+			open = slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return resent[task.id()] })
 		}
 		if len(open) == 0 {
 			if len(b.pending) == 0 {
@@ -177,6 +215,13 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		if err := queue.MarkAnalysisTasksProcessing(ctx, job.ID, batchIDs, now, lease); err != nil {
 			return true, err
 		}
+		deferred := make(map[string]bool, len(b.pending)-len(open))
+		for _, task := range b.pending {
+			deferred[task.id()] = true
+		}
+		for _, task := range open {
+			delete(deferred, task.id())
+		}
 		budget := 1
 		resBatch := *res
 		ctxBatch := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: job.Batches + 1})
@@ -200,13 +245,26 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 				_ = queue.SetAnalysisJobWaiting(context.WithoutCancel(ctx), job.ID, "ANALYSIS_BUDGET", w.now())
 				return false, nil
 			}
+			if attempts++; temporaryAnalysisFailure(aerr) && attempts < analysisAttempts {
+				delay := time.Duration(attempts) * w.retryDelay
+				until := w.now().Add(delay + lease)
+				if _, err := queue.UpdateAnalysisJobProgress(context.WithoutCancel(ctx), job.ID, job.AnalysisKey, job.CompletedTasks, job.RemainingTasks, job.FailedTasks, job.Batches, w.now(), &until); err != nil {
+					return true, err
+				}
+				select {
+				case <-ctx.Done():
+				case <-time.After(delay):
+				}
+				continue
+			}
 			code := analysisJobErrorCode(aerr)
-			var completedIDs, failedIDs []string
+			var completedIDs []string
+			var failedTasks []repository.AnalysisJobTask
 			for _, task := range batch {
 				if _, saved := b.cache[task.cacheKey]; saved {
 					completedIDs = append(completedIDs, task.id())
 				} else {
-					failedIDs = append(failedIDs, task.id())
+					failedTasks = append(failedTasks, queueTask(task))
 				}
 			}
 			b.pending = slices.DeleteFunc(b.pending, func(task *analysisTask) bool {
@@ -218,7 +276,7 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			}
 			newKey := b.analysisKey()
 			_, _ = queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now())
-			_ = queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.ID, failedIDs, code, w.now())
+			_ = queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, code, w.now())
 			remaining := len(b.pending)
 			completed := job.TotalTasks - remaining
 			if completed < 0 {
@@ -235,19 +293,22 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			}
 			return true, nil
 		}
-		var completedIDs, failedIDs []string
+		attempts = 0
+		var completedIDs []string
+		var failedTasks []repository.AnalysisJobTask
 		for _, task := range batch {
 			if _, saved := b.cache[task.cacheKey]; saved {
 				completedIDs = append(completedIDs, task.id())
 			} else {
-				failedIDs = append(failedIDs, task.id())
-				deferred[task.id()] = true
+				failedTasks = append(failedTasks, queueTask(task))
+				unusable[task.id()] = true
+				resent[task.id()] = failure == analysisResent
 			}
 		}
 		if _, err := queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now()); err != nil {
 			return true, err
 		}
-		if err := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.ID, failedIDs, string(AnalysisInvalid), w.now()); err != nil {
+		if err := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, failure, w.now()); err != nil {
 			return true, err
 		}
 		newKey := b.analysisKey()
@@ -258,7 +319,7 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		}
 		failedCount := 0
 		for _, task := range b.pending {
-			if deferred[task.id()] {
+			if unusable[task.id()] {
 				failedCount++
 			}
 		}

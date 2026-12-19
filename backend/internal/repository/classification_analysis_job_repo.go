@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -246,7 +247,7 @@ func (r *classificationQueueRepo) UpdateAnalysisJobProgress(ctx context.Context,
 	if err := r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
 		Where("id = ? AND state IN ('running', 'paused')", id).
 		Updates(map[string]any{
-			"analysis_key": analysisKey, "completed_tasks": completed, "remaining_tasks": remaining,
+			"analysis_key": analysisKey, "total_tasks": completed + remaining, "completed_tasks": completed, "remaining_tasks": remaining,
 			"failed_tasks": failed, "batches": batches, "locked_until": leaseUntil, "last_error": nil, "updated_at": now,
 		}).Error; err != nil {
 		return nil, err
@@ -268,7 +269,7 @@ func (r *classificationQueueRepo) ReleaseAnalysisJobLease(ctx context.Context, i
 
 func (r *classificationQueueRepo) FinishAnalysisJob(ctx context.Context, id int64, state, lastError, analysisKey string, completed, remaining, failed, batches int, now time.Time) (*model.ClassificationAnalysisJob, error) {
 	updates := map[string]any{
-		"state": state, "last_error": nil, "analysis_key": analysisKey,
+		"state": state, "last_error": nil, "analysis_key": analysisKey, "total_tasks": completed + remaining,
 		"completed_tasks": completed, "remaining_tasks": remaining,
 		"failed_tasks": failed, "batches": batches, "locked_until": nil,
 		"updated_at": now, "finished_at": now,
@@ -326,18 +327,27 @@ func (r *classificationQueueRepo) CompleteAnalysisTasks(ctx context.Context, job
 	return total, nil
 }
 
-func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, code string, now time.Time) error {
-	if len(taskIDs) == 0 {
+// FailAnalysisTasks keeps tasks pending with their failure. Tasks that joined
+// the job after it started have no row yet and get one here.
+func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, userID, jobID int64, tasks []AnalysisJobTask, code string, now time.Time) error {
+	if len(tasks) == 0 {
 		return nil
 	}
-	for _, chunk := range slicesChunk(taskIDs, 500) {
-		if err := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
-			Where("job_id = ? AND kind = 'manual' AND task_id IN ?", jobID, chunk).
-			Updates(map[string]any{"state": "pending", "locked_until": nil, "last_error": code, "updated_at": now}).Error; err != nil {
-			return err
+	items := make([]model.ClassificationWorkItem, len(tasks))
+	for i, task := range tasks {
+		items[i] = model.ClassificationWorkItem{
+			UserID: userID, Kind: "manual", JobID: &jobID, TaskID: &task.TaskID,
+			AccountID: task.AccountID, TransactionID: task.TransactionID, TransactionUpdatedAt: task.TransactionUpdatedAt,
+			State: "pending", AvailableAt: now, Attempts: 1, LastError: &code, CreatedAt: now, UpdatedAt: now,
 		}
 	}
-	return nil
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:     []clause.Column{{Name: "job_id"}, {Name: "task_id"}},
+		TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "kind = 'manual'"}}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"state": "pending", "locked_until": nil, "last_error": code, "updated_at": now,
+		}),
+	}).CreateInBatches(items, 500).Error
 }
 
 // RecoverAnalysisJobs resets unfinished manual work after a process restart.
@@ -353,7 +363,7 @@ func (r *classificationQueueRepo) RecoverAnalysisJobs(ctx context.Context, now t
 	jobs := r.db.WithContext(ctx).Exec(`
 		UPDATE classification_analysis_jobs
 		SET locked_until = NULL
-		WHERE state = 'running' AND locked_until IS NOT NULL`, now)
+		WHERE state = 'running' AND locked_until IS NOT NULL`)
 	if jobs.Error != nil {
 		return 0, jobs.Error
 	}

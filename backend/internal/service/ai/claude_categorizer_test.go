@@ -211,7 +211,7 @@ func TestPatternProviderFailures(t *testing.T) {
 
 func TestPatternMalformedVerdictPreservesOtherRefs(t *testing.T) {
 	for _, bad := range []string{
-		`{"ref":1,"category_slug":"not-a-real-slug","confidence":0.99}`,
+		`{"ref":1,"category_slug":"--","confidence":0.99}`,
 		`{"category_slug":"food","confidence":1}`,
 		`{"ref":1,"category_slug":"food"}`,
 		`{"ref":2,"category_slug":"food","confidence":0.8}`,
@@ -224,6 +224,60 @@ func TestPatternMalformedVerdictPreservesOtherRefs(t *testing.T) {
 		got, err := parseCategorizeJSON(text, 2, map[string]struct{}{"food": {}})
 		if err != service.AnalysisInvalid || len(got) != 1 || got[0].Ref != 0 || got[0].CategorySlug != "food" {
 			t.Fatal(bad, got, err)
+		}
+	}
+}
+
+func TestUnlistedCategoryBecomesProposal(t *testing.T) {
+	slugs := map[string]struct{}{"groceries": {}, "fees": {}}
+	options := []categorization.CategoryOption{
+		{ID: 1, Slug: "groceries", Name: "Groceries"}, {ID: 2, Slug: "fees", Name: "Fees & Charges"},
+		{ID: 3, Slug: "shopping", Name: "Shopping & Retail"}, {ID: 4, Slug: "shopping.books", Name: "Books", Parent: "shopping"},
+	}
+	for _, tc := range []struct {
+		name, slug, newName, parent string
+		want                        categorization.Verdict
+	}{
+		{"listed", "groceries", "", "", categorization.Verdict{CategorySlug: "groceries", Confidence: .9}},
+		{"blank slug", "", "Stock Purchases", "Investments", categorization.Verdict{NewName: "Stock Purchases", Parent: "Investments", Confidence: .9}},
+		{"unlisted slug and name", "investment", "Stock Purchases", "Investments", categorization.Verdict{NewName: "Stock Purchases", Parent: "Investments", Confidence: .9}},
+		{"unlisted slug only", "investment-buys", "", "", categorization.Verdict{NewName: "Investment Buys", Confidence: .9}},
+		{"listed name", "", "fees & charges", "", categorization.Verdict{CategorySlug: "fees", Confidence: .9}},
+		{"listed name as slug", "Groceries", "", "", categorization.Verdict{CategorySlug: "groceries", Confidence: .9}},
+		{"listed child by parent slug", "", "Books", "shopping", categorization.Verdict{CategorySlug: "shopping.books", Confidence: .9}},
+		{"listed child by parent name", "", "books", "shopping & retail", categorization.Verdict{CategorySlug: "shopping.books", Confidence: .9}},
+		// The same name in another place is the owner's decision.
+		{"child named like a listed root", "", "Groceries", "shopping", categorization.Verdict{NewName: "Groceries", Parent: "shopping", Confidence: .9}},
+		{"root named like a listed child", "", "Books", "", categorization.Verdict{NewName: "Books", Confidence: .9}},
+		{"explicitly unsure", "uncategorized", "", "", categorization.Verdict{}},
+		{"all blank", "", "", "", categorization.Verdict{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			object, _ := json.Marshal(map[string]any{"ref": 0, "category_slug": tc.slug, "confidence": .9, "new_name": tc.newName, "parent": tc.parent})
+			for _, text := range []string{
+				`{"verdicts":[` + string(object) + `]}`,
+				"0," + tc.slug + ",0.9," + tc.newName + "," + tc.parent + ",",
+			} {
+				got, err := parseCategorizeJSON(text, 1, slugs)
+				useExistingNames(got, options)
+				if err != nil || len(got) != 1 || got[0] != tc.want {
+					t.Fatalf("%s: verdicts=%+v err=%v want %+v", text, got, err, tc.want)
+				}
+			}
+		})
+	}
+}
+
+// An explicit "no category" stays an answer next to an unusable row, so only
+// the unusable one is sent again.
+func TestExplicitNoCategoryIsAnAnswer(t *testing.T) {
+	for _, text := range []string{
+		"0,food,0.9,,,ok\n1,none,0.2,,,unclear\n2,food,7,,,bad",
+		`{"verdicts":[{"ref":0,"category_slug":"food","confidence":0.9,"reason":"ok"},{"ref":1,"category_slug":"none","confidence":0.2},{"ref":2,"category_slug":"food","confidence":7}]}`,
+	} {
+		got, err := parseCategorizeJSON(text, 3, map[string]struct{}{"food": {}})
+		if err != service.AnalysisInvalid || len(got) != 2 || got[0].CategorySlug != "food" || got[1] != (categorization.Verdict{Ref: 1}) {
+			t.Fatalf("%s: verdicts=%+v err=%v", text, got, err)
 		}
 	}
 }

@@ -57,7 +57,7 @@ type ClassificationQueueRepository interface {
 	LoadAnalysisJobItems(ctx context.Context, jobID, userID int64) ([]model.ClassificationWorkItem, error)
 	MarkAnalysisTasksProcessing(ctx context.Context, jobID int64, taskIDs []string, now time.Time, lease time.Duration) error
 	CompleteAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, now time.Time) (int64, error)
-	FailAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, code string, now time.Time) error
+	FailAnalysisTasks(ctx context.Context, userID, jobID int64, tasks []AnalysisJobTask, code string, now time.Time) error
 	RecoverAnalysisJobs(ctx context.Context, now time.Time) (int64, error)
 }
 

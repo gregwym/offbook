@@ -67,9 +67,10 @@ func (b *patternBook) missingCategory(g *pattern, threshold float64) (string, in
 	if v == nil || threshold <= 0 || v.Confidence < threshold {
 		return "", 0, ""
 	}
+	// Zero means no listed category fits and the model only named a missing one.
 	id := b.cache[g.cacheKey].CategoryID
 	from := value(g.rows[0].before.CategoryID)
-	if b.cats[id].ID == 0 {
+	if id != 0 && b.cats[id].ID == 0 {
 		return "", 0, ""
 	}
 	if b.since == nil && !g.isInvestment && !g.rows[0].before.Pending {
@@ -82,6 +83,9 @@ func (b *patternBook) missingCategory(g *pattern, threshold float64) (string, in
 		return "", 0, ""
 	}
 	if g.bankDetail != "" {
+		if id == 0 {
+			return "", 0, ""
+		}
 		parent := b.slugs[strings.TrimSpace(v.Parent)]
 		if g.bank.Confidence != "MEDIUM" || name != "" && (parent != id || !strings.EqualFold(name, g.bankDetail)) {
 			return "", 0, ""
@@ -114,10 +118,7 @@ func (b *patternBook) missingCategory(g *pattern, threshold float64) (string, in
 	// Ordinary analysis keeps the closest-category relation. Full
 	// re-analysis and investment proposals may use any existing root or a
 	// missing root proposed together with its child.
-	if b.since == nil && !g.isInvestment && newParent == "" && parentRaw != "" && (parent != id && parent != value(b.cats[id].ParentID)) {
-		return "", 0, ""
-	}
-	if newParent == "" && parentRaw == "" && id == 0 {
+	if b.since == nil && !g.isInvestment && id != 0 && newParent == "" && parentRaw != "" && (parent != id && parent != value(b.cats[id].ParentID)) {
 		return "", 0, ""
 	}
 	return name, parent, newParent
