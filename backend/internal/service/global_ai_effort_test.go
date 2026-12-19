@@ -220,7 +220,7 @@ func TestGlobalAIReanalysisEstimateUsesSavedEffort(t *testing.T) {
 		t.Fatalf("organize start = %+v, err=%v", start, err)
 	}
 	e := start.Estimate
-	if e.Effort != level || e.Calls != 1 || e.OutputTokens != categorization.EstimatedOutputPerPattern+categorization.ReasoningAllowance(level) || e.USD == nil || *e.USD <= 0 {
+	if e.Effort != level || e.Calls != 2 || e.OutputTokens != categorization.EstimatedOutputPerPattern+2*categorization.ReasoningAllowance(level)+categorization.EstimatedCategoryReviewOutput || e.USD == nil || *e.USD <= 0 {
 		t.Fatalf("estimate = %+v, want effort %s and priced allowance", e, level)
 	}
 	run, err := svc.Organize(ctx, uid, true, service.PatternRequest{

@@ -662,12 +662,12 @@ func TestManualAnalysisBackgroundReanalyzePreservesScanPromptAndSince(t *testing
 		t.Fatalf("worker: %v", err)
 	}
 	job := jobFromDB(t, g, uid)
-	if job.State != "completed" || job.CompletedTasks != offer.Estimate.Patterns || job.RemainingTasks != 0 || fake.calls != offer.Estimate.Calls ||
-		promptSeen != custom || !scanSeen {
+	if job.State != "completed" || job.CompletedTasks != offer.Estimate.Patterns || job.RemainingTasks != 0 || fake.calls != offer.Estimate.Calls-1 ||
+		fake.reviewCalls != 1 || job.Batches != offer.Estimate.Calls || promptSeen != custom || !scanSeen {
 		t.Fatalf("job=%+v err= calls=%d prompt=%q scan=%v estimate=%+v", job, fake.calls, promptSeen, scanSeen, offer.Estimate)
 	}
 	final, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince, ClassificationPrompt: custom})
-	if err != nil || final.PendingPatterns != 0 || len(final.ScanRows) == 0 || final.ClassificationPrompt != custom || fake.calls != offer.Estimate.Calls {
+	if err != nil || final.PendingPatterns != 0 || len(final.ScanRows) == 0 || final.ClassificationPrompt != custom || fake.calls != offer.Estimate.Calls-1 {
 		t.Fatalf("final preview=%+v err=%v calls=%d", final, err, fake.calls)
 	}
 }

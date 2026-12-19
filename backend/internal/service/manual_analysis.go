@@ -23,6 +23,8 @@ type AnalysisJobView struct {
 	RemainingGroups      int        `json:"remaining_groups"`
 	FailedGroups         int        `json:"failed_groups"`
 	Batches              int        `json:"batches,omitempty"`
+	SummaryState         string     `json:"summary_state,omitempty"`
+	SummaryError         string     `json:"summary_error,omitempty"`
 	ErrorCode            string     `json:"error_code,omitempty"`
 	CreatedAt            time.Time  `json:"created_at"`
 	UpdatedAt            time.Time  `json:"updated_at"`
@@ -37,7 +39,11 @@ func analysisJobView(job *model.ClassificationAnalysisJob) *AnalysisJobView {
 		ClassificationPrompt: job.ClassificationPrompt,
 		TotalGroups:          job.TotalTasks, CompletedGroups: job.CompletedTasks,
 		RemainingGroups: job.RemainingTasks, FailedGroups: job.FailedTasks,
-		Batches: job.Batches, CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt,
+		Batches: job.Batches, SummaryState: job.SummaryState,
+		CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt,
+	}
+	if job.SummaryError != nil {
+		view.SummaryError = *job.SummaryError
 	}
 	if job.LastError != nil {
 		view.ErrorCode = *job.LastError

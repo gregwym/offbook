@@ -174,6 +174,9 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		}
 		if len(open) == 0 {
 			if len(b.pending) == 0 {
+				if job.Reanalyze && job.SummaryState != "completed" {
+					return w.runAnalysisSummary(ctx, queue, job, b, lease)
+				}
 				finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "completed", "", job.AnalysisKey,
 					job.TotalTasks, 0, 0, job.Batches, w.now())
 				if ferr != nil {
@@ -338,6 +341,93 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			return true, nil
 		}
 		job = updated
+	}
+	return true, nil
+}
+
+// runAnalysisSummary makes the one additional global category review request
+// for a completed re-analysis. Candidate results stay saved if it fails, and
+// an owner retry runs only this summary step.
+func (w *AutoClassificationWorker) runAnalysisSummary(ctx context.Context, queue repository.ClassificationQueueRepository, job *model.ClassificationAnalysisJob, b *patternBook, lease time.Duration) (bool, error) {
+	begun, err := queue.BeginAnalysisJobSummary(ctx, job.ID, w.now(), lease)
+	if err != nil {
+		return true, err
+	}
+	if begun == nil {
+		return true, nil
+	}
+	job = begun
+	batches := job.Batches
+	summaryCtx := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: batches + 1})
+	reserve := func(callCtx context.Context) error {
+		ok, rerr := queue.ReserveCall(callCtx, w.now().Format("2006-01-02"), w.maxCalls, w.now())
+		if rerr != nil {
+			return rerr
+		}
+		if !ok {
+			return errAnalysisBudget
+		}
+		return nil
+	}
+	suggestions, err := w.analysisRules.reviewGlobalCategories(summaryCtx, job.UserID, b, reserve)
+	if err != nil {
+		if ctx.Err() != nil {
+			_ = queue.SetAnalysisJobSummaryWaiting(context.WithoutCancel(ctx), job.ID, "", w.now())
+			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
+			return false, nil
+		}
+		if errors.Is(err, errAnalysisBudget) {
+			_ = queue.SetAnalysisJobSummaryWaiting(context.WithoutCancel(ctx), job.ID, "ANALYSIS_BUDGET", w.now())
+			return false, nil
+		}
+		code := analysisJobErrorCode(err)
+		var failure AnalysisFailure
+		attempted := errors.As(err, &failure)
+		if attempted {
+			batches++
+		}
+		if _, ferr := queue.FailAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, code, batches, w.now()); ferr != nil {
+			return true, ferr
+		}
+		finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, job.AnalysisKey,
+			job.TotalTasks, 0, 0, batches, w.now())
+		if ferr != nil {
+			return true, ferr
+		}
+		if finished != nil {
+			log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s summary=failed",
+				finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
+		}
+		return true, nil
+	}
+	batches++
+	encoded, err := encodeCategorySuggestions(suggestions)
+	if err != nil {
+		code := "ANALYSIS_SAVE"
+		_, _ = queue.FailAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, code, batches, w.now())
+		finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, job.AnalysisKey,
+			job.TotalTasks, 0, 0, batches, w.now())
+		if ferr != nil {
+			return true, ferr
+		}
+		_ = finished
+		return true, nil
+	}
+	completed, err := queue.CompleteAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, encoded, batches, w.now())
+	if err != nil {
+		return true, err
+	}
+	if completed != nil && completed.State == "paused" {
+		return true, nil
+	}
+	finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "completed", "", job.AnalysisKey,
+		job.TotalTasks, 0, 0, batches, w.now())
+	if ferr != nil {
+		return true, ferr
+	}
+	if finished != nil {
+		log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d suggestions=%d summary=completed",
+			finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, len(suggestions))
 	}
 	return true, nil
 }

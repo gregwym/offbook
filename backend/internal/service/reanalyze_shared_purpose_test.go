@@ -113,7 +113,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			t.Fatal("fixture")
 		}
 		start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-		if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 13 || start.Estimate == nil || start.Estimate.Patterns != 13 || start.Estimate.Calls != 1 {
+		if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 13 || start.Estimate == nil || start.Estimate.Patterns != 13 || start.Estimate.Calls != 2 {
 			t.Fatalf("start %+v err=%v", start, err)
 		}
 		analyzed, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
@@ -166,7 +166,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 		addSharedPlainRow(t, f, "Shared Full Market", 3, -19, base.Add(time.Minute))
 
 		start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-		if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 567 || start.Estimate == nil || start.Estimate.Patterns != 567 || start.Estimate.Calls != 29 {
+		if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != 567 || start.Estimate == nil || start.Estimate.Patterns != 567 || start.Estimate.Calls != 30 {
 			t.Fatalf("start pending=%d estimate=%+v err=%v", start.PendingPatterns, start.Estimate, err)
 		}
 		key := start.AnalysisKey
@@ -181,7 +181,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			key = res.AnalysisKey
 		}
 		preview, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
-		if err != nil || preview.PendingPatterns != 487 || preview.AnalysisKey != key || preview.Estimate == nil || preview.Estimate.Patterns != 487 || preview.Estimate.Calls != 25 {
+		if err != nil || preview.PendingPatterns != 487 || preview.AnalysisKey != key || preview.Estimate == nil || preview.Estimate.Patterns != 487 || preview.Estimate.Calls != 26 {
 			t.Fatalf("preview pending=%d estimate=%+v err=%v", preview.PendingPatterns, preview.Estimate, err)
 		}
 		calls := 4
@@ -243,7 +243,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 					addSharedPair(t, f, "Shared Order Market", 2, 3, 2, false)
 				}
 				start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-				if err != nil || start.PendingPatterns != 22 || start.Estimate == nil || start.Estimate.Patterns != 22 || start.Estimate.Calls != 2 {
+				if err != nil || start.PendingPatterns != 22 || start.Estimate == nil || start.Estimate.Patterns != 22 || start.Estimate.Calls != 3 {
 					t.Fatalf("start %+v err=%v", start, err)
 				}
 				key := start.AnalysisKey
@@ -288,7 +288,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 		addSharedPair(t, f, "Shared Retry Market", 1, 1, 2, true)
 		addSharedFillers(t, f, "Retry Filler", 19, 43)
 		start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-		if err != nil || start.PendingPatterns != 45 || start.Estimate == nil || start.Estimate.Calls != 3 {
+		if err != nil || start.PendingPatterns != 45 || start.Estimate == nil || start.Estimate.Calls != 4 {
 			t.Fatalf("start %+v err=%v", start, err)
 		}
 		first, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
@@ -306,7 +306,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 		}
 		f.fake.err = nil
 		refreshed, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
-		if err != nil || refreshed.PendingPatterns != 25 || refreshed.Estimate == nil || refreshed.Estimate.Patterns != 25 || refreshed.Estimate.Calls != 2 {
+		if err != nil || refreshed.PendingPatterns != 25 || refreshed.Estimate == nil || refreshed.Estimate.Patterns != 25 || refreshed.Estimate.Calls != 3 {
 			t.Fatalf("refreshed %+v err=%v", refreshed, err)
 		}
 		if refreshed.AnalysisKey != first.AnalysisKey {
@@ -520,7 +520,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 		addSharedPlainRow(t, f, "Case Shared Market", 2, -20, sharedReviewedAt())
 		addSharedReviewedRow(t, f, "CASE SHARED MARKET", 3, -40, sharedReviewedAt().Add(time.Minute))
 		start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-		if err != nil || start.PendingPatterns != 2 || start.Estimate == nil || start.Estimate.Patterns != 2 || start.Estimate.Calls != 1 {
+		if err != nil || start.PendingPatterns != 2 || start.Estimate == nil || start.Estimate.Patterns != 2 || start.Estimate.Calls != 2 {
 			t.Fatalf("start pending=%d estimate=%+v err=%v", start.PendingPatterns, start.Estimate, err)
 		}
 		analyzed, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{

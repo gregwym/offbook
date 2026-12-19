@@ -2,7 +2,7 @@ import { isAxiosError } from 'axios'
 import { useEffect, useState, type ReactNode } from 'react'
 import { analysisAction, applyRules, getAnalysisJob, startAnalysis, undoApplyRun, type StartAnalysisInput } from '../api/categorizationRules'
 import { describeRuleChanges, formatUndoResult } from '../lib/ruleChanges'
-import type { AnalysisEstimate, AnalysisJob, ApplyResult } from '../types/categorizationRule'
+import type { AnalysisEstimate, AnalysisJob, ApplyResult, CategorySuggestion } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryEditor, Impact } from './OrganizationPreview'
@@ -114,6 +114,35 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
         className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">{edited ? 'Update estimate' : 'Start'}</button>
     </div>
     <p className="text-xs text-gray-600">Analysis runs on the server after you start. You can close this page or switch devices and it keeps going. Nothing is applied automatically.</p>
+  </section>
+}
+
+const suggestionActions: Record<string, string> = { rename: 'Rename', merge: 'Merge', move: 'Move' }
+
+function suggestionImpact(usage: CategorySuggestion['usage']) {
+  const count = (n: number, one: string, many: string) => number(n) + ' ' + (n === 1 ? one : many)
+  const parts = [count(usage.transactions, 'transaction', 'transactions')]
+  if (usage.splits) parts.push(count(usage.splits, 'split', 'splits'))
+  if (usage.rules) parts.push(count(usage.rules, 'rule', 'rules'))
+  if (usage.budgets) parts.push(count(usage.budgets, 'budget', 'budgets'))
+  if (usage.subcategories) parts.push(count(usage.subcategories, 'subcategory', 'subcategories'))
+  return parts.join(' · ')
+}
+
+function CategorySuggestionList({ suggestions }: { suggestions: CategorySuggestion[] }) {
+  if (!suggestions.length) return null
+  return <section aria-label="Suggested category changes" className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
+    <h3 className="text-base font-semibold text-gray-900">Suggested category changes</h3>
+    <p className="text-xs text-gray-600">Suggestions only. Applying transactions below does not change existing categories.</p>
+    <div className="space-y-2">
+      {suggestions.map((s, i) => <article key={s.action + ':' + s.category_id + ':' + i} className="space-y-1 rounded-lg bg-white p-3">
+        <p className="font-medium">{suggestionActions[s.action] ?? s.action} · {s.category}</p>
+        <p><span className="text-gray-500">Before:</span> {s.before} <span aria-hidden="true">→</span> <span className="text-gray-500">After:</span> {s.after}</p>
+        <p>{s.reason}</p>
+        {!!s.examples?.length && <p className="text-xs text-gray-600">Examples: {s.examples.join(' · ')}</p>}
+        <p className="text-xs text-gray-600">Impact: {suggestionImpact(s.usage)}</p>
+      </article>)}
+    </div>
   </section>
 }
 
@@ -273,12 +302,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
 
   function jobFailureMessage(job: AnalysisJob) {
     const base = analysisErrors.get(job.error_code ?? 'ANALYSIS_UNAVAILABLE') ?? 'Analysis stopped.'
+    if (job.summary_state === 'failed' && job.remaining_groups === 0) {
+      return base + ' Existing category suggestions could not be completed.'
+    }
     return base + ' ' + groupCount(job.remaining_groups) + ' not analyzed.'
   }
 
   async function retryFailedJob(target: AnalysisJob) {
     const code = target.error_code ?? ''
-    if (target.reanalyze || code === 'PATTERN_CHANGED' || code === 'ANALYSIS_SAVE' || code === 'ANALYSIS_BUSY' || code === 'ANALYSIS_SETTINGS') {
+    if (target.summary_state !== 'failed' &&
+      (target.reanalyze || code === 'PATTERN_CHANGED' || code === 'ANALYSIS_SAVE' || code === 'ANALYSIS_BUSY' || code === 'ANALYSIS_SETTINGS')) {
       setJob(undefined)
       if (target.reanalyze) await run('scan-retry')
       else await run('retry-ordinary')
@@ -648,9 +681,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </div>}
         {!activeJob && failedJob && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
           <p>{jobFailureMessage(failedJob)}</p>
-          <p className="text-xs">Completed {failedJob.completed_groups} {failedJob.completed_groups === 1 ? 'group' : 'groups'} · Remaining {failedJob.remaining_groups} · Failed {failedJob.failed_groups}. Saved suggestions stay available below; Try again only retries unfinished groups.</p>
+          <p className="text-xs">Completed {failedJob.completed_groups} {failedJob.completed_groups === 1 ? 'group' : 'groups'} · Remaining {failedJob.remaining_groups} · Failed {failedJob.failed_groups}. {failedJob.summary_state === 'failed' && failedJob.remaining_groups === 0 ? 'Analyzed groups are saved below; Try again only retries the existing category suggestions.' : 'Saved suggestions stay available below; Try again only retries unfinished groups.'}</p>
           <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void retryFailedJob(failedJob)}>Try again</button>
         </div>}
+        {!activeJob && !failedJob && result?.dry_run && !!result.category_suggestions?.length &&
+          <CategorySuggestionList suggestions={result.category_suggestions} />}
         {!activeJob && !result?.dry_run && <>
           {message && <p role="status">{message}</p>}
           {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}

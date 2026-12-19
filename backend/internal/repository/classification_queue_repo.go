@@ -54,6 +54,10 @@ type ClassificationQueueRepository interface {
 	SetAnalysisJobWaiting(ctx context.Context, id int64, code string, now time.Time) error
 	ReleaseAnalysisJobLease(ctx context.Context, id int64, now time.Time) error
 	FinishAnalysisJob(ctx context.Context, id int64, state, lastError, analysisKey string, completed, remaining, failed, batches int, now time.Time) (*model.ClassificationAnalysisJob, error)
+	BeginAnalysisJobSummary(ctx context.Context, id int64, now time.Time, lease time.Duration) (*model.ClassificationAnalysisJob, error)
+	SetAnalysisJobSummaryWaiting(ctx context.Context, id int64, code string, now time.Time) error
+	CompleteAnalysisJobSummary(ctx context.Context, id int64, result string, batches int, now time.Time) (*model.ClassificationAnalysisJob, error)
+	FailAnalysisJobSummary(ctx context.Context, id int64, code string, batches int, now time.Time) (*model.ClassificationAnalysisJob, error)
 	LoadAnalysisJobItems(ctx context.Context, jobID, userID int64) ([]model.ClassificationWorkItem, error)
 	MarkAnalysisTasksProcessing(ctx context.Context, jobID int64, taskIDs []string, now time.Time, lease time.Duration) error
 	CompleteAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, now time.Time) (int64, error)

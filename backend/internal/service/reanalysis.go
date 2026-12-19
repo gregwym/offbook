@@ -77,33 +77,42 @@ func (b *patternBook) sentEffort() string {
 // estimate sizes the remaining requests exactly as analyze sends them.
 func (b *patternBook) estimate(batch int) *AnalysisEstimate {
 	out := &AnalysisEstimate{Patterns: len(b.pending), Effort: categorization.EffortNone}
-	if batch <= 0 || len(b.pending) == 0 {
+	if b.config == nil {
 		return out
 	}
 	provider, model := b.config.PreferredProvider, value(b.config.PreferredModel)
 	out.Effort = b.effectiveEffort()
-	prompt := categorization.SystemPrompt(b.prompt)
-	remaining := slices.Clone(b.pending)
 	totalInput := 0
-	for len(remaining) > 0 {
-		selected := firstAccountBatch(remaining, b.options, batch, categorization.MaxCompactPromptChars)
-		if len(selected) == 0 {
-			break
+	if batch > 0 {
+		prompt := categorization.SystemPrompt(b.prompt)
+		remaining := slices.Clone(b.pending)
+		for len(remaining) > 0 {
+			selected := firstAccountBatch(remaining, b.options, batch, categorization.MaxCompactPromptChars)
+			if len(selected) == 0 {
+				break
+			}
+			candidates := make([]categorization.Candidate, len(selected))
+			for i, task := range selected {
+				candidates[i] = task.candidate
+				candidates[i].Ref = i
+			}
+			out.Calls++
+			user := categorization.BuildCompactPrompt(candidates, b.options)
+			totalInput += (len(prompt)+3)/4 + (len(user)+3)/4
+			remaining = slices.DeleteFunc(remaining, func(task *analysisTask) bool {
+				return slices.Contains(selected, task)
+			})
 		}
-		candidates := make([]categorization.Candidate, len(selected))
-		for i, task := range selected {
-			candidates[i] = task.candidate
-			candidates[i].Ref = i
+	}
+	if b.since != nil {
+		if reviewTokens, ok := b.estimateCategoryReviewTokens(); ok {
+			out.Calls++
+			totalInput += reviewTokens
+			out.OutputTokens += categorization.EstimatedCategoryReviewOutput
 		}
-		out.Calls++
-		user := categorization.BuildCompactPrompt(candidates, b.options)
-		totalInput += (len(prompt)+3)/4 + (len(user)+3)/4
-		remaining = slices.DeleteFunc(remaining, func(task *analysisTask) bool {
-			return slices.Contains(selected, task)
-		})
 	}
 	out.InputTokens = totalInput
-	out.OutputTokens = out.Patterns*categorization.EstimatedOutputPerPattern + out.Calls*categorization.ReasoningAllowance(out.Effort)
+	out.OutputTokens += out.Patterns*categorization.EstimatedOutputPerPattern + out.Calls*categorization.ReasoningAllowance(out.Effort)
 	if p, ok := categorization.ModelPrice(provider, model); ok && b.officialTarget {
 		usd := float64(out.InputTokens)*p.InputPerMillion/1e6 + float64(out.OutputTokens)*p.OutputPerMillion/1e6
 		out.USD = &usd
