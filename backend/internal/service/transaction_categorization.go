@@ -432,10 +432,11 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				}
 				m = b.slugs[investmentCategory(src.Subtype, t.Amount.IsNegative())]
 			}
-			transfer := filed || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
 			isInv := !daily && src.Product == "investment"
 			isInvTrade := isInv && t.Kind == model.KindTradeLeg
-			if since != nil && isInv && t.Kind == model.KindFlow && !filed && !t.IsTransfer && t.TransferPairID == nil && strings.EqualFold(src.Kind, "transfer") && strings.EqualFold(src.Subtype, "transfer") {
+			reopenInvestment := !daily && reviewedInvestmentUncategorized(t, src)
+			transfer := filed || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
+			if (since != nil || reopenInvestment) && isInv && t.Kind == model.KindFlow && !filed && !t.IsTransfer && t.TransferPairID == nil && strings.EqualFold(src.Kind, "transfer") && strings.EqualFold(src.Subtype, "transfer") {
 				transfer = false
 			}
 			pendingName := strings.TrimSpace(value(t.MerchantName)) != "" || transactionClassificationName(t) != ""
@@ -537,7 +538,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			// Reuse its pre-review verdict, but keep it out of any new request.
 			// A re-analysis reopens settled decisions as suggestions.
 			evidenceOnly := since == nil && settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
-			reopen := !daily && reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src)
+			reopen := !daily && (reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src) || reopenInvestment)
 			var purpose, groupKey string
 			if isInvTrade {
 				pairKey := investmentPairKey(t, pairRoots)
@@ -613,6 +614,11 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 					if !isInv {
 						g.eligible = g.eligible && !src.SecurityMovement
 					}
+				}
+				// Reopened reviewed history is visible for an explicit choice, not
+				// a new paid batch on the ordinary preview.
+				if reopenInvestment && since == nil {
+					g.eligible = false
 				}
 				g.bankOnly = bankOnly && analyzable
 				g.cacheKey = purpose
@@ -963,6 +969,9 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.Reason = "No reliable match"
 		if g.reopenUncategorized {
 			g.Reason = "Posted · choose a category"
+			if g.isInvestment {
+				g.Reason = "Reviewed investment activity · choose a category"
+			}
 		}
 		method := "plaid_default"
 		if v := g.verdict; v != nil {

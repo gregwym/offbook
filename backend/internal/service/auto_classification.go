@@ -145,12 +145,14 @@ func NotifyClassificationWork() {
 func ClassificationWake() <-chan struct{} { return classificationWake }
 
 type autoTask struct {
-	candidate     categorization.Candidate
-	items         []model.ClassificationWorkItem
-	rows          []model.Transaction
-	accountID     int64
-	cacheKey      string
-	reportLimited bool
+	candidate       categorization.Candidate
+	items           []model.ClassificationWorkItem
+	rows            []model.Transaction
+	accountID       int64
+	cacheKey        string
+	reportLimited   bool
+	investment      bool
+	incomeSupported bool
 }
 
 func (w *AutoClassificationWorker) resolveTarget(ctx context.Context, uid int64) (*ResolvedProvider, error) {
@@ -558,6 +560,14 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 			g.candidate.Count = len(task.rows)
 		}
 		task.candidate = g.candidate
+		task.investment = g.isInvestment
+		task.incomeSupported = len(task.rows) > 0
+		for j := range task.rows {
+			if !supportedInvestmentIncome(&task.rows[j], bank[task.rows[j].ID]) {
+				task.incomeSupported = false
+				break
+			}
+		}
 		activeTasks = append(activeTasks, task)
 	}
 	if len(completed) > 0 {
@@ -994,9 +1004,17 @@ func (w *AutoClassificationWorker) finishVerdictTask(ctx context.Context, queue 
 		}
 		return nil
 	}
+	income := strings.EqualFold(cats[target].Slug, "income")
 	limited := task.reportLimited
+	if task.investment && income {
+		if task.reportLimited && task.incomeSupported {
+			limited = false
+		} else if !task.incomeSupported {
+			limited = true
+		}
+	}
 	for _, row := range task.rows {
-		if row.Kind == model.KindFlow && row.Amount.IsPositive() && !strings.EqualFold(cats[target].Slug, "income") {
+		if row.Kind == model.KindFlow && row.Amount.IsPositive() && !income {
 			limited = true
 		}
 	}
