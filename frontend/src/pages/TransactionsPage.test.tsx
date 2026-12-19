@@ -320,6 +320,39 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.getByRole('button', { name: 'Apply to 2 transactions' })).toBeEnabled()
   })
 
+  it('skips an unusable batch, analyzes the rest and retries only the skipped groups', async () => {
+    const bodies: Record<string, unknown>[] = []
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>
+      bodies.push(body)
+      const base = { dry_run: true, scanned: 5, updated: 0, skipped_manual: 0, model: 'openai / demo' }
+      switch (bodies.length) {
+        case 1: return HttpResponse.json({ data: { ...base, analysis_key: 'k0', pending_patterns: 5 } })
+        case 2: return HttpResponse.json({ data: { ...base, analysis_key: 'k1', saved_patterns: 2, pending_patterns: 3, calls: 1, failed_tasks: ['bad'] } })
+        case 3: return HttpResponse.json({ data: { ...base, analysis_key: 'k2', saved_patterns: 2, pending_patterns: 1, calls: 1 } })
+        case 4: return HttpResponse.json({ data: { ...base, analysis_key: 'k3', pending_patterns: 1 } })
+        default: return HttpResponse.json({ data: { ...base, saved_patterns: 1, pending_patterns: 0, calls: 1 } })
+      }
+    }))
+    renderPage(<TransactionsPage />)
+    await open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Analyze new merchants' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('The model returned unusable suggestions. 1 group not analyzed.')
+    expect(bodies).toEqual([
+      { scope: 'organize', dry_run: true },
+      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k0' },
+      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k1', deferred: ['bad'] },
+    ])
+    fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
+    await screen.findByText('Nothing to organize.')
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(bodies.slice(3)).toEqual([
+      { scope: 'organize', dry_run: true },
+      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k3' },
+    ])
+  })
+
   it('confirms a proposed category, then applies only the groups chosen', async () => {
     const calls: unknown[] = []
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {

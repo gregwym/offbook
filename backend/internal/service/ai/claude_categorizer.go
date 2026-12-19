@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"strconv"
@@ -200,14 +201,14 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			}
 		}
 		if json.Unmarshal(body, &reply) != nil || len(reply.Choices) != 1 {
-			return nil, service.AnalysisInvalid
+			return nil, rejectReply(c.provider, "envelope")
 		}
 		choice := reply.Choices[0]
 		if choice.FinishReason == "length" {
 			return nil, service.AnalysisTruncated
 		}
 		if choice.FinishReason != "stop" {
-			return nil, service.AnalysisInvalid
+			return nil, rejectReply(c.provider, "finish_reason="+choice.FinishReason)
 		}
 		text = choice.Message.Content
 	case "ollama":
@@ -218,7 +219,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			Error      string
 		}
 		if json.Unmarshal(body, &reply) != nil || !reply.Done || reply.Error != "" {
-			return nil, service.AnalysisInvalid
+			return nil, rejectReply(c.provider, "envelope")
 		}
 		if reply.DoneReason == "length" {
 			return nil, service.AnalysisTruncated
@@ -227,17 +228,28 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 	default:
 		var reply claudeExtractResponse
 		if json.Unmarshal(body, &reply) != nil {
-			return nil, service.AnalysisInvalid
+			return nil, rejectReply(c.provider, "envelope")
 		}
 		if reply.StopReason == "max_tokens" {
 			return nil, service.AnalysisTruncated
 		}
 		if reply.StopReason != "end_turn" {
-			return nil, service.AnalysisInvalid
+			return nil, rejectReply(c.provider, "stop_reason="+reply.StopReason)
 		}
 		text = reply.text()
 	}
-	return parseCategorizeJSON(text, len(candidates), validSlugs)
+	verdicts, err := parseCategorizeJSON(text, len(candidates), validSlugs)
+	if err != nil {
+		log.Printf("ai: categorize reply rejected provider=%s reason=rows rows=%d usable=%d", c.provider, len(candidates), len(verdicts))
+	}
+	return verdicts, err
+}
+
+// rejectReply logs why a provider reply was unusable without logging its
+// content, so a failed batch can be traced from server logs alone.
+func rejectReply(provider, reason string) error {
+	log.Printf("ai: categorize reply rejected provider=%s reason=%s", provider, reason)
+	return service.AnalysisInvalid
 }
 
 // requestBody builds the provider payload Categorize sends and returns its
@@ -433,11 +445,21 @@ func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]c
 	}
 	reader := csv.NewReader(strings.NewReader(s))
 	reader.FieldsPerRecord = -1
-	rows, err := reader.ReadAll()
-	if err != nil {
-		return nil, service.AnalysisInvalid
-	}
+	// Keep every complete record before a malformed one. A broken quote
+	// swallows the rest of the reply, so nothing after it is trusted.
+	var rows [][]string
 	var failure error
+	for {
+		row, err := reader.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			failure = service.AnalysisInvalid
+			break
+		}
+		rows = append(rows, row)
+	}
 	seen := make([]bool, count)
 	byRef := make([]categorization.Verdict, count)
 	first := true

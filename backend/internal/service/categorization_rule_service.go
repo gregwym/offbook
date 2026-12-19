@@ -377,20 +377,23 @@ func (s *CategorizationRuleService) Reorder(ctx context.Context, userID int64, i
 
 // ApplyResult summarizes a bulk-apply run.
 type ApplyResult struct {
-	ScanRows             []ScanRow       `json:"scan_rows,omitempty"`
-	DefaultPrompt        string          `json:"default_prompt,omitempty"`
-	ClassificationPrompt string          `json:"classification_prompt,omitempty"`
-	Inbox                *ReviewInbox    `json:"inbox,omitempty"`
-	Model                string          `json:"model,omitempty"`
-	AnalysisKey          string          `json:"analysis_key,omitempty"`
-	SavedPatterns        int             `json:"saved_patterns,omitempty"`
-	PendingPatterns      int             `json:"pending_patterns,omitempty"`
-	Calls                int             `json:"calls,omitempty"`
-	Groups               []PatternGroup  `json:"groups,omitempty"`
-	Options              []PatternOption `json:"options,omitempty"`
-	Scanned              int             `json:"scanned"`
-	Updated              int             `json:"updated"`
-	SkippedManual        int             `json:"skipped_manual"`
+	ScanRows             []ScanRow    `json:"scan_rows,omitempty"`
+	DefaultPrompt        string       `json:"default_prompt,omitempty"`
+	ClassificationPrompt string       `json:"classification_prompt,omitempty"`
+	Inbox                *ReviewInbox `json:"inbox,omitempty"`
+	Model                string       `json:"model,omitempty"`
+	AnalysisKey          string       `json:"analysis_key,omitempty"`
+	SavedPatterns        int          `json:"saved_patterns,omitempty"`
+	PendingPatterns      int          `json:"pending_patterns,omitempty"`
+	Calls                int          `json:"calls,omitempty"`
+	// FailedTasks are pending tasks whose batch reply was unusable in this
+	// call; the client defers them for the rest of its run.
+	FailedTasks   []string        `json:"failed_tasks,omitempty"`
+	Groups        []PatternGroup  `json:"groups,omitempty"`
+	Options       []PatternOption `json:"options,omitempty"`
+	Scanned       int             `json:"scanned"`
+	Updated       int             `json:"updated"`
+	SkippedManual int             `json:"skipped_manual"`
 	// Per-action subsets of Updated (#552), so the UI can say what changed
 	// rather than calling every update a re-categorization. A row counts
 	// once per action it gets; a row whose only change is the rule

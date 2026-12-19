@@ -378,8 +378,16 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 		partial, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
 			Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: start.AnalysisKey,
 		})
-		if !errors.Is(err, service.AnalysisInvalid) || !partial.DryRun || partial.SavedPatterns != 3 || partial.PendingPatterns != 8 || partial.AnalysisKey == "" || f.fake.calls != 1 {
+		if err != nil || !partial.DryRun || partial.SavedPatterns != 3 || partial.PendingPatterns != 8 || len(partial.FailedTasks) != 8 || partial.AnalysisKey == "" || f.fake.calls != 1 {
 			t.Fatalf("partial %+v calls=%d err=%v", partial, f.fake.calls, err)
+		}
+		// The same run skips tasks whose reply was unusable instead of
+		// resending them, so a bad batch cannot block the rest.
+		skipped, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
+			Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: partial.AnalysisKey, Deferred: partial.FailedTasks,
+		})
+		if err != nil || skipped.Calls != 0 || skipped.PendingPatterns != 8 || f.fake.calls != 1 {
+			t.Fatalf("deferred %+v calls=%d err=%v", skipped, f.fake.calls, err)
 		}
 		if rows := repeatCacheRows(t, f.db, f.uid); len(rows) != 3 {
 			t.Fatalf("cache rows after partial = %d, want 3", len(rows))

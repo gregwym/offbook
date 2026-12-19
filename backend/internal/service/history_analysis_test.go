@@ -129,17 +129,20 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 		t.Fatal(first.PendingPatterns)
 	}
 	post(p.AnalysisKey, 409, "PATTERN_CHANGED")
-	for _, code := range []string{"ANALYSIS_TRUNCATED", "ANALYSIS_INVALID"} {
-		post(first.AnalysisKey, 502, code)
-		cache, err := repository.PatternVerdicts(t.Context(), db, uid)
-		if err != nil || len(cache) != 20 || post("", 200, "").PendingPatterns != 2 {
-			t.Fatal("lost progress or cached incomplete batch", len(cache), err)
-		}
+	post(first.AnalysisKey, 502, "ANALYSIS_TRUNCATED")
+	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 || post("", 200, "").PendingPatterns != 2 {
+		t.Fatal("lost progress or cached truncated batch", len(cache), err)
 	}
-	partial := post(first.AnalysisKey, 502, "ANALYSIS_INVALID")
+	// An unusable reply leaves its tasks pending and names them, so the
+	// client can move on and retry only those later.
+	failed := post(first.AnalysisKey, 200, "")
+	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 || len(failed.FailedTasks) != 2 || failed.SavedPatterns != 0 || failed.PendingPatterns != 2 || post("", 200, "").PendingPatterns != 2 {
+		t.Fatal("lost progress or cached incomplete batch", len(cache), err)
+	}
+	partial := post(first.AnalysisKey, 200, "")
 	fresh := post("", 200, "")
 	cache, err := repository.PatternVerdicts(t.Context(), db, uid)
-	if err != nil || len(cache) != 21 || partial.SavedPatterns != 1 || partial.PendingPatterns != 1 ||
+	if err != nil || len(cache) != 21 || partial.SavedPatterns != 1 || partial.PendingPatterns != 1 || len(partial.FailedTasks) != 1 ||
 		!partial.DryRun || len(partial.Groups) == 0 || partial.AnalysisKey != fresh.AnalysisKey || fresh.PendingPatterns != 1 || calls.Load() != 4 {
 		t.Fatal("lost partial progress", len(cache), partial.SavedPatterns, fresh.PendingPatterns, err)
 	}

@@ -117,4 +117,9 @@ func TestCompactVerdictCSVValidation(t *testing.T) {
 	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 || verdicts[0].Ref != 1 {
 		t.Fatalf("duplicate parse verdicts=%+v err=%v", verdicts, err)
 	}
+	// A broken quote keeps the complete rows before it and trusts nothing after.
+	verdicts, err = parseCategorizeJSON("0,groceries,0.9,,,ok\n1,shopping,0.8,,,\"unclosed\n2,groceries,0.9,,,after\n", 3, slugs)
+	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 || verdicts[0].Ref != 0 || verdicts[0].CategorySlug != "groceries" {
+		t.Fatalf("broken quote verdicts=%+v err=%v", verdicts, err)
+	}
 }

@@ -110,6 +110,7 @@ export type ApplyResult = {
   pending_patterns?: number
   saved_patterns?: number
   calls?: number
+  failed_tasks?: string[]
   groups?: PatternGroup[]
   options?: PatternOption[]
   scanned: number

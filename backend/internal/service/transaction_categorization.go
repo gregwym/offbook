@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"slices"
 	"strings"
 	"sync"
@@ -81,6 +82,10 @@ type PatternRequest struct {
 	// first preview; the client sends it back on every later call.
 	Reanalyze bool       `json:"reanalyze"`
 	Since     *time.Time `json:"since"`
+	// Deferred lists analysis tasks whose batch already came back unusable
+	// in this client run. They stay pending; the server sends other work
+	// first so one bad reply cannot stall the rest of the analysis.
+	Deferred []string `json:"deferred"`
 }
 
 type PatternGroup struct {
@@ -179,6 +184,9 @@ type analysisTask struct {
 	cacheKey  string
 	candidate categorization.Candidate
 }
+
+// id identifies a pending task to the client without exposing its key.
+func (t *analysisTask) id() string { return digest(t.cacheKey) }
 
 type patternBook struct {
 	prompt, namespace  string
@@ -931,13 +939,23 @@ func firstAccountBatch(tasks []*analysisTask, options []categorization.CategoryO
 	return selected
 }
 
-func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, res *ApplyResult) error {
+func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, deferred map[string]bool, res *ApplyResult) error {
 	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
 		return ErrCategorizationSettings
 	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
-	for *budget > 0 && len(b.pending) > 0 {
-		batch := firstAccountBatch(b.pending, b.options, s.batchSize, categorization.MaxCompactPromptChars)
+	// Manual previews keep usable rows from a bad reply and move on; the
+	// unanswered tasks stay pending for a retry. Daily runs keep failing closed.
+	tolerant := res.DryRun && !b.daily
+	for *budget > 0 {
+		open := b.pending
+		if len(deferred) > 0 {
+			open = slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return deferred[task.id()] })
+		}
+		if len(open) == 0 {
+			break
+		}
+		batch := firstAccountBatch(open, b.options, s.batchSize, categorization.MaxCompactPromptChars)
 		var p *ResolvedProvider
 		var err error
 		if s.globalSettings != nil {
@@ -972,8 +990,8 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		*budget--
 		res.Calls++
 		verdicts, err := cat.Categorize(ctx, candidates, b.options)
-		partial := res.DryRun && errors.Is(err, AnalysisInvalid) && len(verdicts) > 0
-		if err != nil && !partial {
+		failed := tolerant && errors.Is(err, AnalysisInvalid)
+		if err != nil && !failed {
 			var failure AnalysisFailure
 			if errors.As(err, &failure) {
 				return failure
@@ -981,18 +999,28 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			return AnalysisUnavailable
 		}
 		approved := map[int]categorization.Verdict{}
+		rejected := map[int]bool{}
 		for _, v := range verdicts {
-			if v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
-				return AnalysisInvalid
-			}
-			if _, dup := approved[v.Ref]; dup {
-				return AnalysisInvalid
+			_, dup := approved[v.Ref]
+			if dup || rejected[v.Ref] || v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
+				if !tolerant {
+					return AnalysisInvalid
+				}
+				delete(approved, v.Ref)
+				rejected[v.Ref] = true
+				failed = true
+				continue
 			}
 			approved[v.Ref] = v
 		}
 		for i, task := range batch {
 			v, ok := approved[i]
-			if partial && !ok {
+			if failed && !ok {
+				res.FailedTasks = append(res.FailedTasks, task.id())
+				if deferred == nil {
+					deferred = map[string]bool{}
+				}
+				deferred[task.id()] = true
 				continue
 			}
 			savedVerdict := v
@@ -1016,6 +1044,9 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			res.PendingPatterns--
 			res.SavedPatterns++
 		}
+		if failed {
+			log.Printf("categorization: analysis batch unusable user=%d rows=%d saved=%d", uid, len(batch), len(approved))
+		}
 		// A saved verdict settles every pending task that shares its
 		// conclusion, wherever it sits in the remaining work set. Refresh the
 		// cross-batch proposal summary before recomputing the next key so the
@@ -1026,9 +1057,6 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		})
 		if !b.daily {
 			b.refreshPriorProposals()
-		}
-		if partial {
-			return AnalysisInvalid
 		}
 	}
 	return nil
@@ -1598,11 +1626,14 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			}
 			budget = new(1)
 		}
-		err = s.analyze(ctx, uid, b, budget, &res)
-		// A partial preview must carry both the refreshed key and the error:
-		// the error stops the client from automatically resending bad groups.
-		partialPreview := preview && res.SavedPatterns > 0 && errors.Is(err, AnalysisInvalid)
-		if err != nil && !partialPreview {
+		var deferred map[string]bool
+		for _, id := range req.Deferred {
+			if deferred == nil {
+				deferred = map[string]bool{}
+			}
+			deferred[id] = true
+		}
+		if err := s.analyze(ctx, uid, b, budget, deferred, &res); err != nil {
 			return res, err
 		}
 		if !daily {
