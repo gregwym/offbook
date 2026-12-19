@@ -79,8 +79,16 @@ func BuildCompactPrompt(candidates []Candidate, options []CategoryOption) string
 
 	section("PRIOR")
 	priorRows := [][]string{{"ref", "category", "name", "parent", "count"}}
+	// Every pending candidate in a batch shares the same cross-batch summary;
+	// write each distinct proposal once instead of repeating it per candidate.
+	seenPrior := map[string]bool{}
 	for _, c := range candidates {
 		for _, p := range c.PriorProposals {
+			key := strings.Join([]string{p.Category, p.Name, p.Parent, strconv.Itoa(p.Count)}, "\x00")
+			if seenPrior[key] {
+				continue
+			}
+			seenPrior[key] = true
 			priorRows = append(priorRows, []string{
 				strconv.Itoa(c.Ref), cleanCSV(p.Category), cleanCSV(p.Name),
 				cleanCSV(p.Parent), strconv.Itoa(p.Count),

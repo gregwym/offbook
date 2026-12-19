@@ -124,35 +124,372 @@ func (b *patternBook) missingCategory(g *pattern, threshold float64) (string, in
 	return name, parent, newParent
 }
 
+// proposalChoice is one missing or existing category decision derived from
+// current evidence rather than from a model-supplied name alone.
+type proposalChoice struct {
+	name      string
+	parent    int64
+	newParent string
+	existing  int64
+}
+
+type proposalEntry struct {
+	g      *pattern
+	choice proposalChoice
+}
+
+// proposalPool keeps candidate proposals that share one evidence-based
+// purpose, so different model spellings or guessed parents for that purpose
+// can be resolved to one consistent recommendation.
+type proposalPool struct {
+	purpose  string
+	entries  []proposalEntry
+	existing bool
+}
+
+type proposalVote struct {
+	groups int
+	count  int
+}
+
+func voteTotal(g *pattern) int {
+	if g == nil || g.mixed {
+		return 0
+	}
+	return g.analysisCount()
+}
+
+func betterProposalVote(groups, count int, key string, best proposalVote, bestKey string) bool {
+	if groups != best.groups {
+		return groups > best.groups
+	}
+	if count != best.count {
+		return count > best.count
+	}
+	return bestKey == "" || key < bestKey
+}
+
+// proposalPurposeKey identifies equivalent purposes from transaction evidence
+// already used to group the organizer: direction, original provider kind and
+// subtype for investment activity, and merchant plus normalized purpose text
+// for ordinary activity. It never looks at the model's proposed category name,
+// so synonym spellings cannot split one purpose and distinct purposes cannot
+// be merged merely because they share a guessed name.
+func proposalPurposeKey(g *pattern) string {
+	if g == nil {
+		return ""
+	}
+	if g.isInvestment {
+		kind := proposalEvidenceToken(g.bank.Kind)
+		subtype := proposalEvidenceToken(g.bank.Subtype)
+		if kind == "" && subtype == "" && len(g.rows) > 0 {
+			name := normalizeInvestmentTradePurpose(transactionClassificationName(&g.rows[0].before))
+			return digest("investment-evidence", g.Direction, g.bank.Product, name)
+		}
+		return digest("investment-evidence", g.Direction, g.bank.Product, kind, subtype)
+	}
+	if len(g.rows) == 0 {
+		return digest("ordinary-evidence", g.Direction, g.Merchant, g.bank.Product, g.bank.Primary, g.bank.Detailed, g.bank.Kind, g.bank.Subtype)
+	}
+	first := &g.rows[0].before
+	name := categorization.NormalizeMerchantKey(first.MerchantName, first.DescriptionClean)
+	purpose := classificationPurposeName(first)
+	if purpose == "" {
+		purpose = strings.ToUpper(strings.Join(strings.Fields(transactionClassificationName(first)), " "))
+	}
+	if name == "" && purpose == "" {
+		return digest("ordinary-evidence", g.Direction, g.Key)
+	}
+	return digest("ordinary-evidence", g.Direction, name, purpose,
+		proposalEvidenceToken(g.bank.Product), proposalEvidenceToken(g.bank.Primary), proposalEvidenceToken(g.bank.Detailed),
+		proposalEvidenceToken(g.bank.Kind), proposalEvidenceToken(g.bank.Subtype))
+}
+
+func proposalEvidenceToken(s string) string {
+	s = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "_", " "))
+	return strings.Join(strings.Fields(s), " ")
+}
+
+func (b *patternBook) matchingExistingCategory(name string, parent int64, newParent string) (int64, bool) {
+	if strings.TrimSpace(newParent) != "" {
+		return 0, false
+	}
+	key := slugify(name)
+	var found int64
+	for id, c := range b.cats {
+		if id == 0 || c.ID == 0 || c.IsReconciliationCategory() {
+			continue
+		}
+		if c.Slug != key && slugify(c.Name) != key {
+			continue
+		}
+		if parent == 0 {
+			if c.ParentID != nil {
+				continue
+			}
+		} else if c.ParentID == nil || *c.ParentID != parent {
+			continue
+		}
+		if found != 0 && found != id {
+			return 0, false
+		}
+		found = id
+	}
+	return found, found != 0
+}
+
+func (b *patternBook) adoptExistingProposal(g *pattern, id int64) {
+	if g == nil || id == 0 || b.cats[id].ID == 0 {
+		return
+	}
+	c := b.cats[id]
+	g.Create = false
+	g.ParentNew = false
+	g.newParent = ""
+	g.parentID = nil
+	g.Parent = ""
+	if g.verdict != nil {
+		g.verdict.CategorySlug = c.Slug
+		g.verdict.NewName = ""
+		g.verdict.Parent = ""
+	}
+	if cached, ok := b.cache[g.cacheKey]; ok {
+		cached.CategoryID = id
+		b.cache[g.cacheKey] = cached
+	}
+}
+
+func (b *patternBook) canonicalProposal(pool *proposalPool) (proposalChoice, bool) {
+	// An existing category proposed for this purpose wins over inventing a new
+	// one, so every group with the same evidence reuses the owner's taxonomy.
+	if pool.existing {
+		type existingStat struct {
+			groups int
+			count  int
+		}
+		byID := map[int64]*existingStat{}
+		for _, entry := range pool.entries {
+			if entry.choice.existing == 0 {
+				continue
+			}
+			st := byID[entry.choice.existing]
+			if st == nil {
+				st = &existingStat{}
+				byID[entry.choice.existing] = st
+			}
+			st.groups++
+			st.count += voteTotal(entry.g)
+		}
+		if len(byID) == 0 {
+			return proposalChoice{}, false
+		}
+		if len(byID) > 1 {
+			// Conflicting saved existing-category suggestions keep their own
+			// decisions instead of being averaged into one.
+			return proposalChoice{existing: -1}, true
+		}
+		bestID := int64(0)
+		bestKey := ""
+		var best proposalVote
+		for id, st := range byID {
+			key := strings.ToLower(b.cats[id].Name)
+			if betterProposalVote(st.groups, st.count, key, best, bestKey) {
+				best = proposalVote{groups: st.groups, count: st.count}
+				bestKey = key
+				bestID = id
+			}
+		}
+		return proposalChoice{name: b.cats[bestID].Name, existing: bestID}, true
+	}
+	// Choose the most supported proposed name for this purpose first, then
+	// the most supported parent for that name. Ties are lexical, never map
+	// order, so reopening stored results is deterministic.
+	type stat struct {
+		groups int
+		count  int
+		raw    string
+	}
+	nameVotes := map[string]*stat{}
+	for _, entry := range pool.entries {
+		c := entry.choice
+		key := strings.ToLower(strings.Join(strings.Fields(c.name), " "))
+		st := nameVotes[key]
+		if st == nil {
+			st = &stat{raw: c.name}
+			nameVotes[key] = st
+		}
+		st.groups++
+		st.count += voteTotal(entry.g)
+	}
+	bestNameKey := ""
+	var bestName proposalVote
+	for key, st := range nameVotes {
+		if betterProposalVote(st.groups, st.count, key, proposalVote{groups: bestName.groups, count: bestName.count}, bestNameKey) {
+			bestName = proposalVote{groups: st.groups, count: st.count}
+			bestNameKey = key
+		}
+	}
+	if bestNameKey == "" {
+		return proposalChoice{}, false
+	}
+	type parentChoice struct {
+		parent    int64
+		newParent string
+	}
+	parentVotes := map[string]*stat{}
+	parentValues := map[string]parentChoice{}
+	for _, entry := range pool.entries {
+		c := entry.choice
+		if strings.ToLower(strings.Join(strings.Fields(c.name), " ")) != bestNameKey {
+			continue
+		}
+		key := digest(c.parent, strings.ToLower(strings.Join(strings.Fields(c.newParent), " ")))
+		st := parentVotes[key]
+		if st == nil {
+			st = &stat{raw: key}
+			parentVotes[key] = st
+			parentValues[key] = parentChoice{parent: c.parent, newParent: c.newParent}
+		}
+		st.groups++
+		st.count += voteTotal(entry.g)
+	}
+	bestParentKey := ""
+	var bestParent proposalVote
+	for key, st := range parentVotes {
+		if betterProposalVote(st.groups, st.count, key, proposalVote{groups: bestParent.groups, count: bestParent.count}, bestParentKey) {
+			bestParent = proposalVote{groups: st.groups, count: st.count}
+			bestParentKey = key
+		}
+	}
+	choice := proposalChoice{name: nameVotes[bestNameKey].raw}
+	if parent, ok := parentValues[bestParentKey]; ok {
+		choice.parent = parent.parent
+		choice.newParent = parent.newParent
+	}
+	return choice, choice.name != ""
+}
+
 // Count purchases before filtering unchanged rows. Mixed merchants can be
 // reviewed alongside a supported purpose, but cannot establish one alone.
 func (b *patternBook) discoverCategories(threshold float64) {
-	proposals := map[string]*categoryProposal{}
+	pools := map[string]*proposalPool{}
+	order := []string{}
+	add := func(g *pattern, choice proposalChoice, existing bool) {
+		key := proposalPurposeKey(g)
+		if key == "" {
+			return
+		}
+		pool := pools[key]
+		if pool == nil {
+			pool = &proposalPool{purpose: key}
+			pools[key] = pool
+			order = append(order, key)
+		}
+		if existing {
+			pool.existing = true
+		}
+		pool.entries = append(pool.entries, proposalEntry{g: g, choice: choice})
+	}
 	for _, g := range b.groups {
-		name, parent, newParent := b.missingCategory(g, threshold)
-		if name == "" || utf8.RuneCountInString(name) > MaxCategoryName {
+		if g == nil {
 			continue
 		}
-		key := slugify(name)
-		prop := proposals[key]
-		if prop == nil {
-			prop = &categoryProposal{name: name, parent: parent, newParent: newParent}
-			proposals[key] = prop
+		name, parent, newParent := b.missingCategory(g, threshold)
+		if name != "" && utf8.RuneCountInString(name) <= MaxCategoryName {
+			add(g, proposalChoice{name: name, parent: parent, newParent: newParent}, false)
+			continue
 		}
-		if prop.parent != parent || prop.newParent != newParent {
-			prop.conflict = true
+		if g.verdict == nil || threshold <= 0 || g.verdict.Confidence < threshold || g.verdict.NewName != "" || g.evidenceOnly {
+			continue
 		}
-		if !g.mixed {
-			prop.count += g.analysisCount()
+		if g.fixed && !b.suggestOnly(g) {
+			continue
 		}
-		prop.groups = append(prop.groups, g)
+		slug := strings.TrimSpace(g.verdict.CategorySlug)
+		if slug == "" || slug == "transfer" {
+			continue
+		}
+		if id := b.slugs[slug]; id != 0 {
+			add(g, proposalChoice{name: b.cats[id].Name, existing: id}, true)
+		}
 	}
-	for key, prop := range proposals {
-		if prop.conflict {
-			for _, g := range prop.groups {
-				g.proposalConflict = true
+
+	type canonicalPool struct {
+		pool   *proposalPool
+		choice proposalChoice
+	}
+	var missing []canonicalPool
+	for _, key := range order {
+		pool := pools[key]
+		choice, ok := b.canonicalProposal(pool)
+		if !ok {
+			continue
+		}
+		if pool.existing {
+			if choice.existing <= 0 {
+				continue
+			}
+			for _, entry := range pool.entries {
+				b.adoptExistingProposal(entry.g, choice.existing)
 			}
 			continue
+		}
+		if id, ok := b.matchingExistingCategory(choice.name, choice.parent, choice.newParent); ok {
+			for _, entry := range pool.entries {
+				b.adoptExistingProposal(entry.g, id)
+			}
+			continue
+		}
+		missing = append(missing, canonicalPool{pool: pool, choice: choice})
+	}
+
+	// Combine proposals only after each purpose has one canonical name and
+	// parent. Distinct purposes that land on the same name need the same
+	// hierarchy, direction and shared support to become one new category;
+	// otherwise the ambiguity stays an explicit conflict. Existing categories
+	// already adopted above are shared normally and never conflict.
+	byName := map[string][]canonicalPool{}
+	nameOrder := []string{}
+	for _, result := range missing {
+		key := slugify(result.choice.name)
+		if _, ok := byName[key]; !ok {
+			nameOrder = append(nameOrder, key)
+		}
+		byName[key] = append(byName[key], result)
+	}
+	for _, nameKey := range nameOrder {
+		results := byName[nameKey]
+		first := results[0].choice
+		compatible := true
+		directions := map[string]bool{}
+		for _, result := range results {
+			if result.choice.parent != first.parent || !strings.EqualFold(strings.TrimSpace(result.choice.newParent), strings.TrimSpace(first.newParent)) {
+				compatible = false
+			}
+			for _, entry := range result.pool.entries {
+				directions[entry.g.Direction] = true
+			}
+		}
+		if len(directions) > 1 {
+			compatible = false
+		}
+		if !compatible {
+			for _, result := range results {
+				for _, entry := range result.pool.entries {
+					entry.g.proposalConflict = true
+				}
+			}
+			continue
+		}
+		prop := &categoryProposal{name: first.name, parent: first.parent, newParent: first.newParent}
+		for _, result := range results {
+			for _, entry := range result.pool.entries {
+				g := entry.g
+				if !g.mixed {
+					prop.count += g.analysisCount()
+				}
+				prop.groups = append(prop.groups, g)
+			}
 		}
 		minCount := 2
 		invest := prop.newParent != "" || b.since != nil
@@ -167,8 +504,12 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		if invest {
 			minCount = 1
 		}
-		if prop.count < minCount || prop.conflict || b.hasPurpose(key) {
+		if prop.count < minCount || prop.conflict || b.hasPurpose(nameKey) {
 			continue
+		}
+		verdictParent := prop.newParent
+		if verdictParent == "" && prop.parent != 0 {
+			verdictParent = b.cats[prop.parent].Slug
 		}
 		for _, g := range prop.groups {
 			g.Create = true
@@ -185,6 +526,14 @@ func (b *patternBook) discoverCategories(threshold float64) {
 			} else if prop.parent != 0 {
 				g.Parent = b.cats[prop.parent].Name
 				g.parentID = &prop.parent
+			} else {
+				g.Parent = ""
+				g.parentID = nil
+			}
+			if g.verdict != nil {
+				g.verdict.NewName = prop.name
+				g.verdict.Parent = verdictParent
+				g.verdict.CategorySlug = ""
 			}
 		}
 	}
