@@ -270,6 +270,12 @@ func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) s
 		supported := true
 		for i := range g.rows {
 			r := &g.rows[i]
+			// A row that already has a category or a recorded decision is not
+			// an uncategorized inflow being guessed into Income. Confirming an
+			// existing category, or explicitly choosing Income, keeps working.
+			if r.before.CategoryID != nil || value(r.before.CategorizationMethod) != "" {
+				continue
+			}
 			if !supportedInvestmentIncome(&r.before, r.src) {
 				supported = false
 				break
@@ -337,9 +343,15 @@ func investmentIncomeWord(token string) bool {
 
 // investmentIncomeContradicted rejects descriptions that describe principal
 // movement, fees, reversals, refunds or an explicit negated income clue rather
-// than earned investment income.
-func investmentIncomeContradicted(tokens []string) bool {
+// than earned investment income. When the provider cash type itself already
+// identifies income, ordinary labels such as "Dividend payment" or
+// "Interest payment" are not contradictions, but hard reversal, refund, fee,
+// transfer and negation wording still is.
+func investmentIncomeContradicted(tokens []string, explicitSourceIncome bool) bool {
 	for i, token := range tokens {
+		if explicitSourceIncome && (token == "payment" || token == "payments") {
+			continue
+		}
 		switch token {
 		case "no", "not", "never", "without",
 			"transfer", "transfers", "transferred", "transferring",
@@ -397,10 +409,6 @@ func supportedInvestmentIncome(t *model.Transaction, src repository.BankCategory
 	if src.Product != "investment" || strings.TrimSpace(src.Kind+src.Subtype+src.Primary+src.Detailed) == "" {
 		return false
 	}
-	tokens := investmentDescriptionTokens(transactionClassificationName(t))
-	if len(tokens) > 0 && investmentIncomeContradicted(tokens) {
-		return false
-	}
 	if strings.EqualFold(strings.TrimSpace(src.Kind), "buy") || strings.EqualFold(strings.TrimSpace(src.Kind), "sell") || strings.EqualFold(strings.TrimSpace(src.Kind), "fee") {
 		return false
 	}
@@ -409,7 +417,12 @@ func supportedInvestmentIncome(t *model.Transaction, src repository.BankCategory
 	case "fees-and-charges", "transfer":
 		return false
 	}
-	if investmentSourceIncome(src) {
+	explicitSourceIncome := investmentSourceIncome(src)
+	tokens := investmentDescriptionTokens(transactionClassificationName(t))
+	if len(tokens) > 0 && investmentIncomeContradicted(tokens, explicitSourceIncome) {
+		return false
+	}
+	if explicitSourceIncome {
 		return true
 	}
 	for _, token := range tokens {

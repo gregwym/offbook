@@ -251,6 +251,167 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		}
 	})
 
+	t.Run("explicit provider income accepts payment labels", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := t.Context()
+		asset, err := repository.NewAssetRepository(f.db).EnsureBySymbolKind(ctx, "PAYINV", model.AssetKindCrypto, "Synthetic income labels")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+			out := make([]categorization.Verdict, 0, len(in))
+			for _, c := range in {
+				out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: "income", Confidence: .98, Reason: "synthetic income evidence"})
+			}
+			return out
+		}
+		reviewedAt := time.Date(2026, time.December, 18, 10, 30, 0, 0, time.UTC)
+		type spec struct{ desc, kind, subtype string }
+		supported := []spec{
+			{"Dividend payment", "cash", "dividend"},
+			{"Interest payment", "cash", "interest"},
+			{"Capital gain payment", "cash", "long-term capital gain"},
+		}
+		protected := []spec{
+			{"Dividend reversal", "cash", "dividend"},
+			{"Interest refund", "cash", "interest"},
+			{"Dividend reinvestment", "cash", "dividend"},
+		}
+		var ids []int64
+		var supportedIDs, protectedIDs []int64
+		for i, s := range supported {
+			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(s.desc), repeatAmount(int64(20+i)), func(r *model.Transaction) {
+				r.AssetID = asset.ID
+				r.ReviewedAt = &reviewedAt
+			})
+			sourceFor(t, f.db, row, "investment", fmt.Sprintf(`{"type":%q,"subtype":%q}`, s.kind, s.subtype))
+			ids = append(ids, row.ID)
+			supportedIDs = append(supportedIDs, row.ID)
+		}
+		for i, s := range protected {
+			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(s.desc), repeatAmount(int64(40+i)), func(r *model.Transaction) {
+				r.AssetID = asset.ID
+				r.ReviewedAt = &reviewedAt
+			})
+			sourceFor(t, f.db, row, "investment", fmt.Sprintf(`{"type":%q,"subtype":%q}`, s.kind, s.subtype))
+			ids = append(ids, row.ID)
+			protectedIDs = append(protectedIDs, row.ID)
+		}
+		ledger := investmentCoverageLedger(t, f.db, ids)
+		if _, err := repository.EnqueueClassificationTransactions(ctx, f.db, f.uid, ids, time.Now().UTC()); err != nil {
+			t.Fatal(err)
+		}
+		res := f.run(t)
+		if res.Calls != 1 || res.Applied != len(supported) || f.fake.calls != 1 {
+			t.Fatalf("explicit provider income result=%+v calls=%d", res, f.fake.calls)
+		}
+		incomeID := f.categoryID(t, "income")
+		for _, id := range supportedIDs {
+			got := f.reload(t, id)
+			if got.CategoryID == nil || *got.CategoryID != incomeID || valueStr(got.CategorizationMethod) != "ai" {
+				t.Fatalf("explicit provider income %q not classified: %+v", valueStr(got.Description), got)
+			}
+		}
+		for _, id := range protectedIDs {
+			got := f.reload(t, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" {
+				t.Fatalf("protected provider income %q was guessed: %+v", valueStr(got.Description), got)
+			}
+		}
+		if after := investmentCoverageLedger(t, f.db, ids); after != ledger {
+			t.Fatalf("explicit provider income changed cash flow or holdings")
+		}
+	})
+
+	t.Run("already categorized investment inflow keeps income choice", func(t *testing.T) {
+		f := newMPFixture(t)
+		ctx := t.Context()
+		var account model.Account
+		if err := f.db.First(&account, f.acct).Error; err != nil {
+			t.Fatal(err)
+		}
+		f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+			out := make([]categorization.Verdict, 0, len(in))
+			for _, c := range in {
+				out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: "income", Confidence: .98, Reason: "synthetic income evidence"})
+			}
+			return out
+		}
+		incomeID := categorySlugID(t, f.db, "income")
+		shoppingID := categorySlugID(t, f.db, "shopping")
+		reviewedAt := time.Date(2026, time.December, 18, 11, 30, 0, 0, time.UTC)
+		seed := func(desc string, cat int64) *model.Transaction {
+			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(desc), repeatAmount(25), func(r *model.Transaction) {
+				r.AssetID = account.PrimaryQuoteAssetID
+				r.CategoryID = &cat
+				r.CategorizationMethod = new("manual")
+				r.ReviewedAt = &reviewedAt
+			})
+			sourceFor(t, f.db, row, "investment", `{"type":"transfer","subtype":"transfer"}`)
+			return row
+		}
+		alreadyIncome := seed("Wallet transfer", incomeID)
+		moveToIncome := seed("Reward transfer", shoppingID)
+
+		ordinary, err := f.svc.Preview(ctx, f.uid, "organize")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range ordinary.Groups {
+			if strings.EqualFold(g.Merchant, "WALLET TRANSFER") && (g.Limitation != "" || g.Review) {
+				t.Fatalf("already Income investment row got limited in ordinary preview: %+v", g)
+			}
+		}
+
+		start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
+		if err != nil || start.ReanalyzeSince == nil || f.fake.calls != 0 {
+			t.Fatalf("reanalyze start: %+v err=%v calls=%d", start, err, f.fake.calls)
+		}
+		key := start.AnalysisKey
+		for {
+			step, stepErr := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
+				Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: key,
+			})
+			if stepErr != nil {
+				t.Fatalf("reanalyze analyze: %+v err=%v", step, stepErr)
+			}
+			key = step.AnalysisKey
+			if step.PendingPatterns == 0 {
+				break
+			}
+			if step.Calls == 0 {
+				t.Fatalf("reanalyze stalled: %+v", step)
+			}
+		}
+		preview, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, g := range preview.Groups {
+			if strings.EqualFold(g.Merchant, "WALLET TRANSFER") {
+				if g.Limitation != "" || g.Review || g.To != "Income" {
+					t.Fatalf("already Income investment row got limited in re-analysis: %+v", g)
+				}
+			}
+		}
+		target := investmentCoverageGroup(t, preview.Groups, "REWARD TRANSFER")
+		if target.To != "Income" || !target.Review || target.Limitation != "" {
+			t.Fatalf("explicitly choosing Income on categorized investment inflow is blocked: %+v", target)
+		}
+		applied, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{
+			Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{target.Key},
+		})
+		if err != nil || applied.RunID == nil {
+			t.Fatalf("apply explicit Income choice: %+v err=%v", applied, err)
+		}
+		if got := repeatReload(t, f.db, f.uid, moveToIncome.ID); got.CategoryID == nil || *got.CategoryID != incomeID || valueStr(got.CategorizationMethod) != "manual" {
+			t.Fatalf("explicit Income choice not applied: %+v", got)
+		}
+		if got := repeatReload(t, f.db, f.uid, alreadyIncome.ID); got.CategoryID == nil || *got.CategoryID != incomeID || valueStr(got.CategorizationMethod) != "manual" {
+			t.Fatalf("already Income row changed unexpectedly: %+v", got)
+		}
+	})
+
 	t.Run("historic preview apply undo", func(t *testing.T) {
 		f := newMPFixture(t)
 		ctx := t.Context()

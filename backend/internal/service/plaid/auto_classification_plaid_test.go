@@ -340,6 +340,89 @@ func TestPlaidInvestmentAutoClassificationIncome(t *testing.T) {
 	}
 }
 
+// Provider-clear cash income named with ordinary "payment" labels stays
+// automatically classifiable as Income after the evidence check.
+func TestPlaidInvestmentAutoClassificationExplicitIncome(t *testing.T) {
+	ctx := context.Background()
+	db := openPlaidTestDB(t)
+	uid := seedPlaidTestUser(t, db)
+	prefix := fmt.Sprintf("auto-invest-payment-%d", time.Now().UnixNano())
+	now := time.Date(2026, time.December, 18, 13, 0, 0, 0, time.UTC)
+	stockSec, cashSec := prefix+"-stock", prefix+"-cash"
+	stockSym := prefix + "-S"
+	securities := []map[string]any{
+		portfolioSecurity(stockSec, stockSym, "equity"),
+		portfolioSecurity(cashSec, "USD", "cash"),
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, prefix, now, securities, []map[string]any{
+		portfolioHolding(prefix+"-account", stockSec, 10, 10, 100),
+		portfolioHolding(prefix+"-account", cashSec, 100, 1, 100),
+	})
+	if err := f.sync(now); err != nil {
+		t.Fatalf("initial investment sync: %v", err)
+	}
+	fake := &plaidAutoFake{categorySlug: "income"}
+	worker := configurePlaidAutoFor(t, db, uid, fake)
+	next := now.Add(24 * time.Hour)
+	f.setNow(next)
+	f.setTransactions(
+		map[string]any{
+			"investment_transaction_id": prefix + "-dividend", "account_id": f.accountID, "security_id": stockSec,
+			"type": "cash", "subtype": "dividend", "date": next.Format(time.DateOnly), "quantity": 0,
+			"amount": -5, "price": 0, "fees": 0, "name": "Dividend payment", "iso_currency_code": "USD",
+		},
+		map[string]any{
+			"investment_transaction_id": prefix + "-interest", "account_id": f.accountID, "security_id": stockSec,
+			"type": "cash", "subtype": "interest", "date": next.Format(time.DateOnly), "quantity": 0,
+			"amount": -7, "price": 0, "fees": 0, "name": "Interest payment", "iso_currency_code": "USD",
+		},
+	)
+	if err := f.sync(next); err != nil {
+		t.Fatalf("investment income sync: %v", err)
+	}
+	var rows []model.Transaction
+	if err := db.Where("user_id = ? AND plaid_transaction_id LIKE ?", uid, prefix+"-%").Order("id").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("synced explicit income rows=%d want 2", len(rows))
+	}
+	for _, row := range rows {
+		if row.CategoryID != nil || valueStr(row.CategorizationMethod) != "" || row.Kind != model.KindFlow || !row.Amount.IsPositive() {
+			t.Fatalf("synced income row should be open and uncategorized: %+v", row)
+		}
+	}
+	res, err := worker.RunOnce(ctx)
+	if err != nil || res.Calls != 1 || res.Applied != 2 || fake.calls != 1 {
+		t.Fatalf("explicit income auto=%+v err=%v calls=%d", res, err, fake.calls)
+	}
+	var income model.Category
+	if err := db.Where("slug = ? AND user_id IS NULL", "income").First(&income).Error; err != nil {
+		t.Fatal(err)
+	}
+	txs := repository.NewTransactionRepository(db)
+	for _, row := range rows {
+		got, err := txs.GetByID(ctx, uid, row.ID)
+		if err != nil || got.CategoryID == nil || *got.CategoryID != income.ID || valueStr(got.CategorizationMethod) != "ai" {
+			t.Fatalf("synced %q not classified as income: %+v err=%v", valueStr(row.Description), got, err)
+		}
+	}
+	organizer := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(db), repository.NewCategoryRepository(db)).WithBulkApply(txs, db)
+	run, err := organizer.LatestApplyRun(ctx, uid)
+	if err != nil || run.Scope != "auto" {
+		t.Fatalf("run=%+v err=%v", run, err)
+	}
+	if _, err := organizer.UndoApply(ctx, uid, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		got, err := txs.GetByID(ctx, uid, row.ID)
+		if err != nil || got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" {
+			t.Fatalf("explicit income undo failed for %q: %+v err=%v", valueStr(row.Description), got, err)
+		}
+	}
+}
+
 func valueStr(v *string) string {
 	if v == nil {
 		return ""
