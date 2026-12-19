@@ -16,14 +16,19 @@ import (
 )
 
 type plaidAutoFake struct {
-	calls int
+	calls        int
+	categorySlug string
 }
 
 func (f *plaidAutoFake) Categorize(_ context.Context, candidates []categorization.Candidate, _ []categorization.CategoryOption) ([]categorization.Verdict, error) {
 	f.calls++
+	slug := f.categorySlug
+	if slug == "" {
+		slug = "groceries"
+	}
 	out := make([]categorization.Verdict, 0, len(candidates))
 	for _, c := range candidates {
-		out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: "groceries", Confidence: .96, Reason: "synthetic plaid auto"})
+		out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: slug, Confidence: .96, Reason: "synthetic plaid auto"})
 	}
 	return out, nil
 }
@@ -255,6 +260,170 @@ func TestPlaidInvestmentAutoClassification(t *testing.T) {
 		got, err := repository.NewTransactionRepository(db).GetByID(ctx, uid, id)
 		if err != nil || got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" {
 			t.Fatalf("leg %d not restored: %+v err=%v", id, got, err)
+		}
+	}
+}
+
+// A provider transfer/transfer security movement whose name says reward is
+// synced reviewed but uncategorized; the worker applies the report-safe
+// top-level Income category and the run undoes back to uncategorized.
+func TestPlaidInvestmentAutoClassificationIncome(t *testing.T) {
+	ctx := context.Background()
+	db := openPlaidTestDB(t)
+	uid := seedPlaidTestUser(t, db)
+	prefix := fmt.Sprintf("auto-invest-income-%d", time.Now().UnixNano())
+	now := time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC)
+	stockSec, cashSec := prefix+"-stock", prefix+"-cash"
+	stockSym := prefix + "-S"
+	securities := []map[string]any{
+		portfolioSecurity(stockSec, stockSym, "equity"),
+		portfolioSecurity(cashSec, "USD", "cash"),
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, prefix, now, securities, []map[string]any{
+		portfolioHolding(prefix+"-account", stockSec, 10, 10, 100),
+		portfolioHolding(prefix+"-account", cashSec, 100, 1, 100),
+	})
+	if err := f.sync(now); err != nil {
+		t.Fatalf("initial investment sync: %v", err)
+	}
+	fake := &plaidAutoFake{categorySlug: "income"}
+	worker := configurePlaidAutoFor(t, db, uid, fake)
+	next := now.Add(24 * time.Hour)
+	f.setNow(next)
+	f.setTransactions(map[string]any{
+		"investment_transaction_id": prefix + "-reward", "account_id": f.accountID, "security_id": stockSec,
+		"type": "transfer", "subtype": "transfer", "date": next.Format(time.DateOnly), "quantity": 2,
+		"amount": 0, "price": 10, "fees": 0, "name": "Membership reward", "iso_currency_code": "USD",
+	})
+	if err := f.sync(next); err != nil {
+		t.Fatalf("investment reward sync: %v", err)
+	}
+	var account model.Account
+	if err := db.Where("user_id = ? AND plaid_account_id = ?", uid, f.accountID).First(&account).Error; err != nil {
+		t.Fatal(err)
+	}
+	var row model.Transaction
+	if err := db.Where("user_id = ? AND plaid_transaction_id = ?", uid, prefix+"-reward").First(&row).Error; err != nil {
+		t.Fatal(err)
+	}
+	if row.ReviewedAt == nil || row.CategoryID != nil || valueStr(row.CategorizationMethod) != "" || row.Kind != model.KindFlow || !row.Amount.IsPositive() {
+		t.Fatalf("synced reward should be reviewed but uncategorized: %+v", row)
+	}
+	var work int64
+	if err := db.Model(&model.ClassificationWorkItem{}).Where("user_id = ? AND account_id = ? AND transaction_id = ?", uid, account.ID, row.ID).Count(&work).Error; err != nil || work != 1 {
+		t.Fatalf("investment reward work=%d err=%v", work, err)
+	}
+	res, err := worker.RunOnce(ctx)
+	if err != nil || res.Calls != 1 || res.Applied != 1 || fake.calls != 1 {
+		t.Fatalf("investment reward auto=%+v err=%v calls=%d", res, err, fake.calls)
+	}
+	got := repository.NewTransactionRepository(db)
+	var income model.Category
+	if err := db.Where("slug = ? AND user_id IS NULL", "income").First(&income).Error; err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := got.GetByID(ctx, uid, row.ID)
+	if err != nil || loaded.CategoryID == nil || *loaded.CategoryID != income.ID || valueStr(loaded.CategorizationMethod) != "ai" || loaded.ReviewedAt == nil {
+		t.Fatalf("synced reward not classified: %+v err=%v", loaded, err)
+	}
+	organizer := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(db), repository.NewCategoryRepository(db)).WithBulkApply(got, db)
+	run, err := organizer.LatestApplyRun(ctx, uid)
+	if err != nil || run.Scope != "auto" {
+		t.Fatalf("run=%+v err=%v", run, err)
+	}
+	if _, err := organizer.UndoApply(ctx, uid, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := got.GetByID(ctx, uid, row.ID)
+	if err != nil || restored.CategoryID != nil || valueStr(restored.CategorizationMethod) != "" || restored.ReviewedAt == nil {
+		t.Fatalf("reward undo failed: %+v err=%v", restored, err)
+	}
+}
+
+// Provider-clear cash income named with ordinary "payment" labels stays
+// automatically classifiable as Income after the evidence check.
+func TestPlaidInvestmentAutoClassificationExplicitIncome(t *testing.T) {
+	ctx := context.Background()
+	db := openPlaidTestDB(t)
+	uid := seedPlaidTestUser(t, db)
+	prefix := fmt.Sprintf("auto-invest-payment-%d", time.Now().UnixNano())
+	now := time.Date(2026, time.December, 18, 13, 0, 0, 0, time.UTC)
+	stockSec, cashSec := prefix+"-stock", prefix+"-cash"
+	stockSym := prefix + "-S"
+	securities := []map[string]any{
+		portfolioSecurity(stockSec, stockSym, "equity"),
+		portfolioSecurity(cashSec, "USD", "cash"),
+	}
+	f := newPortfolioOpeningFixture(t, db, uid, prefix, now, securities, []map[string]any{
+		portfolioHolding(prefix+"-account", stockSec, 10, 10, 100),
+		portfolioHolding(prefix+"-account", cashSec, 100, 1, 100),
+	})
+	if err := f.sync(now); err != nil {
+		t.Fatalf("initial investment sync: %v", err)
+	}
+	fake := &plaidAutoFake{categorySlug: "income"}
+	worker := configurePlaidAutoFor(t, db, uid, fake)
+	next := now.Add(24 * time.Hour)
+	f.setNow(next)
+	f.setTransactions(
+		map[string]any{
+			"investment_transaction_id": prefix + "-dividend", "account_id": f.accountID, "security_id": stockSec,
+			"type": "cash", "subtype": "dividend", "date": next.Format(time.DateOnly), "quantity": 0,
+			"amount": -5, "price": 0, "fees": 0, "name": "Dividend payment", "iso_currency_code": "USD",
+		},
+		map[string]any{
+			"investment_transaction_id": prefix + "-interest", "account_id": f.accountID, "security_id": stockSec,
+			"type": "cash", "subtype": "interest", "date": next.Format(time.DateOnly), "quantity": 0,
+			"amount": -7, "price": 0, "fees": 0, "name": "Interest payment", "iso_currency_code": "USD",
+		},
+		map[string]any{
+			"investment_transaction_id": prefix + "-deposit", "account_id": f.accountID, "security_id": stockSec,
+			"type": "cash", "subtype": "dividend", "date": next.Format(time.DateOnly), "quantity": 0,
+			"amount": -3, "price": 0, "fees": 0, "name": "Dividend deposit", "iso_currency_code": "USD",
+		},
+	)
+	if err := f.sync(next); err != nil {
+		t.Fatalf("investment income sync: %v", err)
+	}
+	var rows []model.Transaction
+	if err := db.Where("user_id = ? AND plaid_transaction_id LIKE ?", uid, prefix+"-%").Order("id").Find(&rows).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 3 {
+		t.Fatalf("synced explicit income rows=%d want 3", len(rows))
+	}
+	for _, row := range rows {
+		if row.CategoryID != nil || valueStr(row.CategorizationMethod) != "" || row.Kind != model.KindFlow || !row.Amount.IsPositive() {
+			t.Fatalf("synced income row should be open and uncategorized: %+v", row)
+		}
+	}
+	res, err := worker.RunOnce(ctx)
+	if err != nil || res.Calls != 1 || res.Applied != 3 || fake.calls != 1 {
+		t.Fatalf("explicit income auto=%+v err=%v calls=%d", res, err, fake.calls)
+	}
+	var income model.Category
+	if err := db.Where("slug = ? AND user_id IS NULL", "income").First(&income).Error; err != nil {
+		t.Fatal(err)
+	}
+	txs := repository.NewTransactionRepository(db)
+	for _, row := range rows {
+		got, err := txs.GetByID(ctx, uid, row.ID)
+		if err != nil || got.CategoryID == nil || *got.CategoryID != income.ID || valueStr(got.CategorizationMethod) != "ai" {
+			t.Fatalf("synced %q not classified as income: %+v err=%v", valueStr(row.Description), got, err)
+		}
+	}
+	organizer := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(db), repository.NewCategoryRepository(db)).WithBulkApply(txs, db)
+	run, err := organizer.LatestApplyRun(ctx, uid)
+	if err != nil || run.Scope != "auto" {
+		t.Fatalf("run=%+v err=%v", run, err)
+	}
+	if _, err := organizer.UndoApply(ctx, uid, run.ID); err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range rows {
+		got, err := txs.GetByID(ctx, uid, row.ID)
+		if err != nil || got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" {
+			t.Fatalf("explicit income undo failed for %q: %+v err=%v", valueStr(row.Description), got, err)
 		}
 	}
 }

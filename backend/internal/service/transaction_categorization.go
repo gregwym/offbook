@@ -122,6 +122,8 @@ type patternRow struct {
 	before, after model.Transaction
 	changedRule   bool
 	src           repository.BankCategory
+	pairKey       string
+	fixed         bool
 }
 type pattern struct {
 	evidenceOnly bool
@@ -432,10 +434,11 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				}
 				m = b.slugs[investmentCategory(src.Subtype, t.Amount.IsNegative())]
 			}
-			transfer := filed || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
 			isInv := !daily && src.Product == "investment"
 			isInvTrade := isInv && t.Kind == model.KindTradeLeg
-			if since != nil && isInv && t.Kind == model.KindFlow && !filed && !t.IsTransfer && t.TransferPairID == nil && strings.EqualFold(src.Kind, "transfer") && strings.EqualFold(src.Subtype, "transfer") {
+			reopenInvestment := !daily && reviewedInvestmentUncategorized(t, src)
+			transfer := filed || bankTransfer(src.Primary, src.Detailed) || strings.EqualFold(src.Kind, "transfer") || strings.EqualFold(src.Subtype, "transfer") || b.cats[m].Slug == "transfer"
+			if (since != nil || reopenInvestment) && isInv && t.Kind == model.KindFlow && !filed && !t.IsTransfer && t.TransferPairID == nil && strings.EqualFold(src.Kind, "transfer") && strings.EqualFold(src.Subtype, "transfer") {
 				transfer = false
 			}
 			pendingName := strings.TrimSpace(value(t.MerchantName)) != "" || transactionClassificationName(t) != ""
@@ -537,10 +540,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			// Reuse its pre-review verdict, but keep it out of any new request.
 			// A re-analysis reopens settled decisions as suggestions.
 			evidenceOnly := since == nil && settled[t.ID] && !changedRule && slices.Equal(t.Tags, next.Tags)
-			reopen := !daily && reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src)
-			var purpose, groupKey string
+			reopen := !daily && (reviewOnlyAcknowledged[t.ID] && reviewedUncategorized(t, src) || reopenInvestment)
+			var purpose, groupKey, pairKey string
 			if isInvTrade {
-				pairKey := investmentPairKey(t, pairRoots)
+				pairKey = investmentPairKey(t, pairRoots)
 				invName := txName
 				if invName == "" {
 					invName = name
@@ -548,7 +551,14 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				purpose = digest("investment", pairKey, t.AccountID, t.Source, src.Product, src.Kind, src.Subtype, src.Primary, src.Detailed,
 					invName, cat, value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID), fixed)
 				groupKey = "investment:" + pairKey
-				reopen, evidenceOnly, reviewedWhilePending = false, false, false
+				// A reviewed but uncategorized trade pair stays visible in
+				// ordinary Organize for an explicit choice, counted once and
+				// never added to a paid analysis batch. Full re-analysis keeps
+				// its existing proposal flow.
+				if since != nil {
+					reopen = false
+				}
+				evidenceOnly, reviewedWhilePending = false, false
 			} else {
 				purpose = digest(t.Source, t.AccountID, t.AssetID, direction, name, classificationPurposeName(t), cat, src,
 					value(t.CategorizationMethod), value(next.CategoryID), value(t.CategorizationRuleID),
@@ -614,15 +624,23 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 						g.eligible = g.eligible && !src.SecurityMovement
 					}
 				}
+				// Reopened reviewed history is visible for an explicit choice, not
+				// a new paid batch on the ordinary preview.
+				if reopenInvestment && since == nil {
+					g.eligible = false
+				}
 				g.bankOnly = bankOnly && analyzable
 				g.cacheKey = purpose
 				g.evidenceOnly = evidenceOnly
 				byKey[groupKey] = g
 				b.groups = append(b.groups, g)
 			}
-			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src})
+			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src, pairKey: pairKey, fixed: fixed})
 			g.Count++
 		}
+	}
+	if !daily && since == nil {
+		b.groups = mergeOrdinaryInvestmentPairs(b.groups)
 	}
 	// Eligibility differs by trigger, but both paths need the same transaction evidence.
 	for _, g := range b.groups {
@@ -707,6 +725,85 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		res.AnalysisKey = b.analysisKey()
 	}
 	return b, nil
+}
+
+// mergeOrdinaryInvestmentPairs groups complete, reviewed but uncategorized
+// trade pairs in ordinary Organize when they share the same account, source,
+// original type/subtype, normalized name and decision conditions. pairKey
+// keeps the two legs of each trade together and checks completeness; it is not
+// part of the merged purpose. Full re-analysis, paid analysis and automatic
+// classification keep their per-pair groups and inputs.
+func mergeOrdinaryInvestmentPairs(groups []*pattern) []*pattern {
+	merged := make(map[string]*pattern)
+	out := make([]*pattern, 0, len(groups))
+	for _, g := range groups {
+		key, ok := ordinaryInvestmentPairMergeKey(g)
+		if !ok {
+			out = append(out, g)
+			continue
+		}
+		if prior := merged[key]; prior != nil {
+			prior.rows = append(prior.rows, g.rows...)
+			prior.Count += g.Count
+			continue
+		}
+		g.cacheKey = key
+		g.investmentPairKey = key
+		merged[key] = g
+		out = append(out, g)
+	}
+	return out
+}
+
+func normalizedInvestmentTradeName(t *model.Transaction) string {
+	name := transactionClassificationName(t)
+	if name == "" {
+		key := choiceKey(t, "")
+		if key.name != "" {
+			name = key.name
+		}
+	}
+	if name == "" {
+		name = fmt.Sprintf("Unidentified #%d", t.ID)
+	}
+	return strings.ToUpper(strings.Join(strings.Fields(name), " "))
+}
+
+// ordinaryInvestmentPairMergeKey returns a merge key only for a complete
+// two-leg reviewed uncategorized trade pair whose legs agree on identity,
+// normalized name and decision conditions.
+func ordinaryInvestmentPairMergeKey(g *pattern) (string, bool) {
+	if !g.isInvestment || !g.investmentPair || !g.reopenUncategorized || len(g.rows) != 2 {
+		return "", false
+	}
+	first, second := &g.rows[0], &g.rows[1]
+	if first.pairKey == "" || first.pairKey != second.pairKey {
+		return "", false
+	}
+	for _, r := range g.rows {
+		if !reviewedInvestmentUncategorized(&r.before, r.src) || r.src.Product != "investment" {
+			return "", false
+		}
+	}
+	if first.before.AccountID == 0 || first.before.AccountID != second.before.AccountID ||
+		first.before.Source != second.before.Source ||
+		first.src.Product != second.src.Product || first.src.Kind != second.src.Kind || first.src.Subtype != second.src.Subtype {
+		return "", false
+	}
+	name := normalizedInvestmentTradeName(&first.before)
+	if name == "" || name != normalizedInvestmentTradeName(&second.before) {
+		return "", false
+	}
+	conditions := func(r *patternRow) string {
+		return digest(value(r.before.CategoryID), value(r.before.CategorizationMethod),
+			value(r.after.CategoryID), value(r.before.CategorizationRuleID), r.fixed)
+	}
+	cond := conditions(first)
+	if cond != conditions(second) {
+		return "", false
+	}
+	return digest("investment-ordinary", first.before.AccountID, first.before.Source, first.src.Product,
+		first.src.Kind, first.src.Subtype, name, cond), true
 }
 
 // analysisInputKey identifies what the model actually receives for a group
@@ -963,6 +1060,9 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.Reason = "No reliable match"
 		if g.reopenUncategorized {
 			g.Reason = "Posted · choose a category"
+			if g.isInvestment {
+				g.Reason = "Reviewed investment activity · choose a category"
+			}
 		}
 		method := "plaid_default"
 		if v := g.verdict; v != nil {
@@ -1104,11 +1204,37 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	}
 	g.rows = included
 	if g.investmentPair && len(g.rows) > 0 {
-		g.Count = 1
+		type pairAmount struct {
+			hasCash bool
+			cash    decimal.Decimal
+			sum     decimal.Decimal
+		}
+		pairs := make(map[string]*pairAmount)
+		order := make([]string, 0, len(g.rows)/2)
 		for i := range g.rows {
-			if g.rows[i].src.Product == "investment" && !g.rows[i].src.SecurityMovement {
-				g.Amount = g.rows[i].before.Amount
-				break
+			r := &g.rows[i]
+			key := r.pairKey
+			if key == "" {
+				key = fmt.Sprintf("row:%d", r.before.ID)
+			}
+			p := pairs[key]
+			if p == nil {
+				p = &pairAmount{}
+				pairs[key] = p
+				order = append(order, key)
+			}
+			p.sum = p.sum.Add(r.before.Amount)
+			if !p.hasCash && r.src.Product == "investment" && !r.src.SecurityMovement {
+				p.hasCash, p.cash = true, r.before.Amount
+			}
+		}
+		g.Count = len(order)
+		g.Amount = decimal.Zero
+		for _, key := range order {
+			if p := pairs[key]; p.hasCash {
+				g.Amount = g.Amount.Add(p.cash)
+			} else {
+				g.Amount = g.Amount.Add(p.sum)
 			}
 		}
 	}

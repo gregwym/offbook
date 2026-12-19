@@ -9,10 +9,12 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 const investmentReportLimitReason = "Applying this category would change how this investment activity appears in reports; kept as a proposal with reports unchanged"
+const investmentIncomeEvidenceReason = "Income evidence is unclear; kept as a proposal until you choose a category"
 
 var (
 	classificationEmailRE = regexp.MustCompile(`(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}`)
@@ -260,7 +262,31 @@ func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) s
 	if !g.isInvestment || g.ReviewOnly {
 		return ""
 	}
-	if b.since != nil && strings.EqualFold(g.bank.Kind, "transfer") && strings.EqualFold(g.bank.Subtype, "transfer") && !b.transfer(g.FromID) && (creating || target != g.FromID) {
+	// A positive uncategorized investment inflow and the existing top-level
+	// Income category have the same income, spending and refund treatment.
+	// Allow that report-safe move only when every row has consistent income
+	// evidence; ambiguous transfers and reversals keep the report limitation.
+	if !creating && target != 0 && strings.EqualFold(b.cats[target].Slug, "income") && len(g.rows) > 0 {
+		supported := true
+		for i := range g.rows {
+			r := &g.rows[i]
+			// A row that already has a category or a recorded decision is not
+			// an uncategorized inflow being guessed into Income. Confirming an
+			// existing category, or explicitly choosing Income, keeps working.
+			if r.before.CategoryID != nil || value(r.before.CategorizationMethod) != "" {
+				continue
+			}
+			if !supportedInvestmentIncome(&r.before, r.src) {
+				supported = false
+				break
+			}
+		}
+		if supported {
+			return ""
+		}
+		return investmentIncomeEvidenceReason
+	}
+	if strings.EqualFold(g.bank.Kind, "transfer") && strings.EqualFold(g.bank.Subtype, "transfer") && !b.transfer(g.FromID) && (creating || target != g.FromID) && !b.transfer(target) {
 		return investmentReportLimitReason
 	}
 	if creating {
@@ -290,6 +316,136 @@ func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) s
 		}
 	}
 	return ""
+}
+
+// investmentDescriptionTokens normalizes a sanitized transaction name into
+// plain words, including provider forms such as staking_reward or
+// non-qualified.
+func investmentDescriptionTokens(s string) []string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(s) {
+		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte(' ')
+		}
+	}
+	return strings.Fields(b.String())
+}
+
+func investmentIncomeWord(token string) bool {
+	switch token {
+	case "reward", "rewards", "yield", "coupon", "coupons", "distribution", "distributions", "gain", "gains", "earnings":
+		return true
+	}
+	return investmentCategory(token, false) == "income"
+}
+
+// Only conflicting evidence can veto a provider income subtype. When the
+// description is the only evidence, movement or uncertain wording makes
+// an income word insufficient on its own.
+func investmentIncomeContradicted(tokens []string, explicitSourceIncome bool) bool {
+	for i, token := range tokens {
+		switch token {
+		case "non":
+			if i+1 < len(tokens) && investmentIncomeWord(tokens[i+1]) {
+				return true
+			}
+		case "no", "not", "never", "without",
+			"transfer", "transfers", "transferred", "transferring",
+			"fee", "fees", "charge", "charges", "charged", "commission", "commissions", "expense", "expenses",
+			"refund", "refunds", "refunded", "rebate", "rebates", "reimburse", "reimbursed", "reimbursement",
+			"return", "returns", "returned", "reversal", "reversals", "reversed", "reverse", "chargeback", "chargebacks", "clawback", "clawbacks",
+			"cancel", "cancelled", "canceled", "cancellation", "void", "voided", "declined", "failed", "failure", "rejected", "reject",
+			"correction", "corrections", "corrected", "adjustment", "adjustments", "adjusted", "reclassified", "reclassification",
+			"negative", "minus", "loss", "losses", "deduct", "deducted", "deduction", "deductions", "withheld", "withholding",
+			"reinvest", "reinvested", "reinvestment", "reinvestments":
+			return true
+		case "deposit", "deposits", "deposited", "withdrawal", "withdrawals", "withdraw", "withdrawn",
+			"contribution", "contributions", "contributed", "redeem", "redeemed", "redemption", "redemptions",
+			"buy", "buys", "sell", "sells", "sold", "sale", "sales", "trade", "trades", "trading", "purchase", "purchases", "purchased", "exchange", "exchanged", "rollover", "rollovers",
+			"payment", "payments", "repayment", "repayments", "repay", "loan", "loans", "advance", "advances", "financing",
+			"cost", "costs", "claim", "claims",
+			"ambiguous", "unknown", "unclear", "maybe", "possible", "possibly", "estimated", "estimate",
+			"pending", "hold", "holds", "debit", "debits":
+			if !explicitSourceIncome {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// investmentSourceIncome reports whether the provider's own investment cash
+// type identifies income. Buy, sell, fee and explicit contribution/withdrawal
+// subtypes stay outside this path.
+func investmentSourceIncome(src repository.BankCategory) bool {
+	kind := strings.ToLower(strings.TrimSpace(src.Kind))
+	if kind == "buy" || kind == "sell" || kind == "fee" {
+		return false
+	}
+	subtype := strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(src.Subtype, "_", " ")), " "))
+	switch investmentCategory(subtype, false) {
+	case "income":
+		return true
+	case "fees-and-charges", "transfer":
+		return false
+	}
+	return subtype == "staking reward" || subtype == "staking rewards"
+}
+
+// supportedInvestmentIncome is the shared, row-level judgement used by the
+// automatic worker and Organize. Moving a positive uncategorized investment
+// inflow to top-level Income is report-safe only when the row is still an
+// open flow and the sanitized description (or the provider cash type) gives
+// income evidence without a contradicting transfer, fee, refund, reversal or
+// negation clue. Direction or an already reviewed timestamp is never enough.
+func supportedInvestmentIncome(t *model.Transaction, src repository.BankCategory) bool {
+	if t == nil || t.Kind != model.KindFlow || t.CategoryID != nil || value(t.CategorizationMethod) != "" ||
+		t.Pending || t.HiddenAt != nil || t.RestoredAfterUserDeleteAt != nil || t.IsTransfer || t.TransferPairID != nil ||
+		!t.Amount.IsPositive() {
+		return false
+	}
+	if src.Product != "investment" || strings.TrimSpace(src.Kind+src.Subtype+src.Primary+src.Detailed) == "" {
+		return false
+	}
+	if strings.EqualFold(strings.TrimSpace(src.Kind), "buy") || strings.EqualFold(strings.TrimSpace(src.Kind), "sell") || strings.EqualFold(strings.TrimSpace(src.Kind), "fee") {
+		return false
+	}
+	subtype := strings.ToLower(strings.Join(strings.Fields(strings.ReplaceAll(src.Subtype, "_", " ")), " "))
+	switch investmentCategory(subtype, false) {
+	case "fees-and-charges", "transfer":
+		return false
+	}
+	explicitSourceIncome := investmentSourceIncome(src)
+	tokens := investmentDescriptionTokens(transactionClassificationName(t))
+	if len(tokens) > 0 && investmentIncomeContradicted(tokens, explicitSourceIncome) {
+		return false
+	}
+	if explicitSourceIncome {
+		return true
+	}
+	for _, token := range tokens {
+		if investmentIncomeWord(token) {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewedInvestmentUncategorized recognizes an investment activity that
+// sync or an earlier review left reviewed without any category or manual
+// choice. It belongs to the existing Organize preview so the owner can see a
+// proposal or choose a category; preview itself writes nothing.
+func reviewedInvestmentUncategorized(t *model.Transaction, src repository.BankCategory) bool {
+	if t == nil || t.Source != "plaid" || t.ReviewedAt == nil || t.CategoryID != nil || value(t.CategorizationMethod) != "" ||
+		t.Pending || t.HiddenAt != nil || t.RestoredAfterUserDeleteAt != nil || t.IsTransfer || src.Product != "investment" {
+		return false
+	}
+	if t.Kind != "" && t.Kind != model.KindFlow && t.Kind != model.KindTradeLeg {
+		return false
+	}
+	return t.Kind == model.KindTradeLeg || t.TransferPairID == nil
 }
 
 // pairRootsForRows connects paired trade legs and shared provider IDs without
