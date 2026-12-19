@@ -420,6 +420,38 @@ func TestManualAnalysisBackgroundResendsUnusableRowOnce(t *testing.T) {
 	}
 }
 
+// Version 0.55.0 counted every dispatch, including timeouts, in attempts. A job
+// it left paused still gets the one automatic resend of its unusable rows.
+func TestManualAnalysisBackgroundResendsRowsPausedByEarlierVersion(t *testing.T) {
+	for _, usable := range []bool{true, false} {
+		t.Run(fmt.Sprintf("usable=%v", usable), func(t *testing.T) {
+			g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
+			mkTxn(t, g, uid, acct, merchant("Upgrade Market"))
+			startOrdinaryJob(t, svc, uid)
+			if _, err := svc.PauseAnalysisJob(t.Context(), uid); err != nil {
+				t.Fatal(err)
+			}
+			if err := g.Exec("UPDATE classification_work_items SET attempts = 3, last_error = ? WHERE user_id = ? AND kind = 'manual'", string(service.AnalysisInvalid), uid).Error; err != nil {
+				t.Fatal(err)
+			}
+			state := "completed"
+			if !usable {
+				state = "failed"
+				fake.respond, fake.err = nil, service.AnalysisInvalid
+			}
+			if _, err := svc.ResumeAnalysisJob(t.Context(), uid, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if job := jobFromDB(t, g, uid); job.State != state || fake.calls != 1 {
+				t.Fatalf("job=%+v calls=%d", job, fake.calls)
+			}
+		})
+	}
+}
+
 // One usable answer, one explicit "no suggestion" and one unusable row: only
 // the unusable row is sent again.
 func TestManualAnalysisBackgroundKeepsExplicitNoSuggestion(t *testing.T) {

@@ -16,9 +16,10 @@ import (
 // temporarily unreachable, so a single slow reply does not stop a long job.
 const analysisAttempts = 3
 
-// analysisUnusableLimit is how many unusable replies one task may get before it
-// waits for the owner's Try again: the first, and one resend at the end.
-const analysisUnusableLimit = 2
+// analysisResent marks a queued task whose automatic resend was unusable too.
+// It is stored with the task, so a pause, a restart or a new budget day does not
+// add tries; only the owner's Try again clears it.
+const analysisResent = "ANALYSIS_INVALID_RESENT"
 
 func queueTask(task *analysisTask) repository.AnalysisJobTask {
 	return repository.AnalysisJobTask{
@@ -94,14 +95,21 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		return true, nil
 	}
 	defer activeAnalyses.Delete(job.UserID)
-	unusable := map[string]int{}
+	unusable, resent := map[string]bool{}, map[string]bool{}
 	items, err := queue.LoadAnalysisJobItems(ctx, job.ID, job.UserID)
 	if err != nil {
 		return true, err
 	}
 	for i := range items {
-		if items[i].TaskID != nil && items[i].LastError != nil && *items[i].LastError == string(AnalysisInvalid) {
-			unusable[*items[i].TaskID] = max(items[i].Attempts, 1)
+		if items[i].TaskID == nil || items[i].LastError == nil {
+			continue
+		}
+		switch *items[i].LastError {
+		case analysisResent:
+			resent[*items[i].TaskID] = true
+			fallthrough
+		case string(AnalysisInvalid):
+			unusable[*items[i].TaskID] = true
 		}
 	}
 	attempts := 0
@@ -158,9 +166,11 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			return true, nil
 		}
 		// Unusable rows get one more try after everything else is done.
-		var open []*analysisTask
-		for limit := 1; limit <= analysisUnusableLimit && len(open) == 0; limit++ {
-			open = slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return unusable[task.id()] >= limit })
+		failure := string(AnalysisInvalid)
+		open := slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return unusable[task.id()] })
+		if len(open) == 0 {
+			failure = analysisResent
+			open = slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return resent[task.id()] })
 		}
 		if len(open) == 0 {
 			if len(b.pending) == 0 {
@@ -291,13 +301,14 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 				completedIDs = append(completedIDs, task.id())
 			} else {
 				failedTasks = append(failedTasks, queueTask(task))
-				unusable[task.id()]++
+				unusable[task.id()] = true
+				resent[task.id()] = failure == analysisResent
 			}
 		}
 		if _, err := queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now()); err != nil {
 			return true, err
 		}
-		if err := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, string(AnalysisInvalid), w.now()); err != nil {
+		if err := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, failure, w.now()); err != nil {
 			return true, err
 		}
 		newKey := b.analysisKey()
@@ -308,7 +319,7 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		}
 		failedCount := 0
 		for _, task := range b.pending {
-			if unusable[task.id()] > 0 {
+			if unusable[task.id()] {
 				failedCount++
 			}
 		}

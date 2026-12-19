@@ -303,7 +303,7 @@ func (r *classificationQueueRepo) MarkAnalysisTasksProcessing(ctx context.Contex
 	for _, chunk := range slicesChunk(taskIDs, 500) {
 		if err := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
 			Where("job_id = ? AND kind = 'manual' AND task_id IN ?", jobID, chunk).
-			Updates(map[string]any{"state": "processing", "locked_until": until, "updated_at": now}).Error; err != nil {
+			Updates(map[string]any{"state": "processing", "locked_until": until, "attempts": gorm.Expr("attempts + 1"), "updated_at": now}).Error; err != nil {
 			return err
 		}
 	}
@@ -327,10 +327,8 @@ func (r *classificationQueueRepo) CompleteAnalysisTasks(ctx context.Context, job
 	return total, nil
 }
 
-// FailAnalysisTasks keeps tasks pending with their failure. attempts counts
-// consecutive failures with the same code, so the number of automatic resends
-// survives a pause, a restart and a new budget day. Tasks that joined the job
-// after it started have no row yet and get one here.
+// FailAnalysisTasks keeps tasks pending with their failure. Tasks that joined
+// the job after it started have no row yet and get one here.
 func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, userID, jobID int64, tasks []AnalysisJobTask, code string, now time.Time) error {
 	if len(tasks) == 0 {
 		return nil
@@ -348,7 +346,6 @@ func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, userID,
 		TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "kind = 'manual'"}}},
 		DoUpdates: clause.Assignments(map[string]any{
 			"state": "pending", "locked_until": nil, "last_error": code, "updated_at": now,
-			"attempts": gorm.Expr("CASE WHEN classification_work_items.last_error = ? THEN classification_work_items.attempts + 1 ELSE 1 END", code),
 		}),
 	}).CreateInBatches(items, 500).Error
 }
