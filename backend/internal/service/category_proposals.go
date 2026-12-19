@@ -259,47 +259,73 @@ func (b *patternBook) adoptExistingProposal(g *pattern, id int64) {
 	}
 }
 
+type proposalSupport struct {
+	groups int
+	count  int
+}
+
+func (b *patternBook) chooseExistingProposal(byID map[int64]*proposalSupport) (proposalChoice, bool) {
+	if len(byID) == 0 {
+		return proposalChoice{}, false
+	}
+	if len(byID) > 1 {
+		// Conflicting saved existing-category suggestions keep their own
+		// decisions instead of being averaged into one.
+		return proposalChoice{existing: -1}, true
+	}
+	bestID := int64(0)
+	bestKey := ""
+	var best proposalVote
+	for id, st := range byID {
+		key := strings.ToLower(b.cats[id].Name)
+		if betterProposalVote(st.groups, st.count, key, best, bestKey) {
+			best = proposalVote{groups: st.groups, count: st.count}
+			bestKey = key
+			bestID = id
+		}
+	}
+	return proposalChoice{name: b.cats[bestID].Name, existing: bestID}, true
+}
+
 func (b *patternBook) canonicalProposal(pool *proposalPool) (proposalChoice, bool) {
 	// An existing category proposed for this purpose wins over inventing a new
 	// one, so every group with the same evidence reuses the owner's taxonomy.
 	if pool.existing {
-		type existingStat struct {
-			groups int
-			count  int
-		}
-		byID := map[int64]*existingStat{}
+		byID := map[int64]*proposalSupport{}
 		for _, entry := range pool.entries {
 			if entry.choice.existing == 0 {
 				continue
 			}
 			st := byID[entry.choice.existing]
 			if st == nil {
-				st = &existingStat{}
+				st = &proposalSupport{}
 				byID[entry.choice.existing] = st
 			}
 			st.groups++
 			st.count += voteTotal(entry.g)
 		}
-		if len(byID) == 0 {
-			return proposalChoice{}, false
+		return b.chooseExistingProposal(byID)
+	}
+	// A missing proposal may already match an existing category under the same
+	// hierarchy while another group with the same purpose invented a new name.
+	// Prefer that reusable existing category before voting between names.
+	existingMatches := map[int64]*proposalSupport{}
+	for _, entry := range pool.entries {
+		c := entry.choice
+		id, ok := b.matchingExistingCategory(c.name, c.parent, c.newParent)
+		if !ok {
+			continue
 		}
-		if len(byID) > 1 {
-			// Conflicting saved existing-category suggestions keep their own
-			// decisions instead of being averaged into one.
-			return proposalChoice{existing: -1}, true
+		st := existingMatches[id]
+		if st == nil {
+			st = &proposalSupport{}
+			existingMatches[id] = st
 		}
-		bestID := int64(0)
-		bestKey := ""
-		var best proposalVote
-		for id, st := range byID {
-			key := strings.ToLower(b.cats[id].Name)
-			if betterProposalVote(st.groups, st.count, key, best, bestKey) {
-				best = proposalVote{groups: st.groups, count: st.count}
-				bestKey = key
-				bestID = id
-			}
-		}
-		return proposalChoice{name: b.cats[bestID].Name, existing: bestID}, true
+		st.groups++
+		st.count += voteTotal(entry.g)
+	}
+	if len(existingMatches) > 0 {
+		return b.chooseExistingProposal(existingMatches)
 	}
 	// Choose the most supported proposed name for this purpose first, then
 	// the most supported parent for that name. Ties are lexical, never map
@@ -425,8 +451,8 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		if !ok {
 			continue
 		}
-		if pool.existing {
-			if choice.existing <= 0 {
+		if choice.existing != 0 {
+			if choice.existing < 0 {
 				continue
 			}
 			for _, entry := range pool.entries {

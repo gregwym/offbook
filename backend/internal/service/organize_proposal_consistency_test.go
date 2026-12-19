@@ -478,8 +478,12 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		}
 		fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
 			out := make([]categorization.Verdict, 0, len(in))
-			for _, c := range in {
-				out = append(out, categorization.Verdict{Ref: c.Ref, Confidence: .95, Reason: "synthetic existing match", NewName: "Synthetic Buys", Parent: " synthetic holdings "})
+			for i, c := range in {
+				name := "Synthetic Buys"
+				if i > 0 {
+					name = "Alternate Equity Purchases"
+				}
+				out = append(out, categorization.Verdict{Ref: c.Ref, Confidence: .95, Reason: "synthetic existing match", NewName: name, Parent: " synthetic holdings "})
 			}
 			return out
 		}}
@@ -535,6 +539,10 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		db.Model(&model.Category{}).Where("user_id = ? AND name = ?", uid, "Synthetic Buys").Count(&count)
 		if count != 1 {
 			t.Fatalf("existing category count=%d", count)
+		}
+		db.Model(&model.Category{}).Where("user_id = ? AND name = ?", uid, "Alternate Equity Purchases").Count(&count)
+		if count != 0 {
+			t.Fatalf("unexpected alternate category count=%d", count)
 		}
 	})
 }
