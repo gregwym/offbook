@@ -448,6 +448,18 @@ func reviewedInvestmentUncategorized(t *model.Transaction, src repository.BankCa
 	return t.Kind == model.KindTradeLeg || t.TransferPairID == nil
 }
 
+// uncategorizedInvestmentTrade recognizes a complete trade leg that can join
+// an ordinary Organize display group. Review state is deliberately not part of
+// eligibility: both reviewed and unreviewed legs qualify while their original
+// category, review state and provenance stay untouched until explicit apply.
+func uncategorizedInvestmentTrade(t *model.Transaction, src repository.BankCategory) bool {
+	if t == nil || t.Source != "plaid" || t.CategoryID != nil || value(t.CategorizationMethod) != "" ||
+		t.Pending || t.HiddenAt != nil || t.RestoredAfterUserDeleteAt != nil || t.IsTransfer || src.Product != "investment" {
+		return false
+	}
+	return t.Kind == model.KindTradeLeg
+}
+
 // pairRootsForRows connects paired trade legs and shared provider IDs without
 // relying on a particular leg being the source-linked one.
 func pairRootsForRows(rows []model.Transaction) map[int64]int64 {

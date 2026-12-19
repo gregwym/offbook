@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -1130,6 +1131,426 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		}
 		if buyGroups != 2 || len(buyByAccount) != 2 || buyByAccount[f.acct] != 24 || buyByAccount[secondAccount] != 1 {
 			t.Fatalf("cross-account ordinary buys mixed: groups=%d counts=%v all=%+v", buyGroups, buyByAccount, crossPreview.Groups)
+		}
+	})
+
+	t.Run("ordinary preview groups unreviewed trades with pending analysis", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := t.Context()
+		var account model.Account
+		if err := f.db.First(&account, f.acct).Error; err != nil {
+			t.Fatal(err)
+		}
+		crypto, err := repository.NewAssetRepository(f.db).EnsureBySymbolKind(ctx, "ORDUNREV", model.AssetKindCrypto, "Synthetic unreviewed ordinary investment unit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+			out := make([]categorization.Verdict, 0, len(in))
+			for _, c := range in {
+				slug, reason := "transportation", "synthetic extra merchant"
+				switch strings.ToLower(c.BankKind) {
+				case "buy":
+					slug, reason = "groceries", "synthetic buy"
+				case "sell":
+					slug, reason = "shopping", "synthetic sell"
+				}
+				out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: slug, Confidence: .95, Reason: reason})
+			}
+			return out
+		}
+		txs := repository.NewTransactionRepository(f.db)
+		day := time.Date(2026, time.May, 12, 0, 0, 0, 0, time.UTC)
+		reviewedAt := time.Date(2026, time.December, 18, 12, 0, 0, 0, time.UTC)
+		base := fmt.Sprintf("ord-unrev-%d", time.Now().UnixNano())
+		type pair struct{ sec, cash *model.Transaction }
+		makePair := func(acct int64, name, desc, typ, subtype string, secAmount, cashAmount int64, d time.Time) pair {
+			t.Helper()
+			id := base + "-" + name
+			sec := &model.Transaction{
+				UserID: f.uid, AccountID: acct, AssetID: crypto.ID, Kind: model.KindTradeLeg,
+				Amount: decimal.NewFromInt(secAmount), Description: new(desc), TransactionDate: d,
+				Source: "plaid", ExternalID: new(id + ":sec"), PlaidTransactionID: new(id),
+			}
+			cash := &model.Transaction{
+				UserID: f.uid, AccountID: acct, AssetID: account.PrimaryQuoteAssetID, Kind: model.KindTradeLeg,
+				Amount: decimal.NewFromInt(cashAmount), Description: new(desc), TransactionDate: d,
+				Source: "plaid", ExternalID: new(id + ":cash"), PlaidTransactionID: new(id + ":cash"),
+			}
+			if err := txs.CreateTradePair(ctx, sec, cash); err != nil {
+				t.Fatalf("create unreviewed trade pair %s: %v", name, err)
+			}
+			sourceFor(t, f.db, sec, "investment", fmt.Sprintf(`{"type":%q,"subtype":%q}`, typ, subtype))
+			return pair{sec: sec, cash: cash}
+		}
+		var ids []int64
+		var buys, sells []pair
+		for i := range 48 {
+			typ, desc, n := "buy", "DEBIT", int64(1)
+			if i >= 24 {
+				typ, desc, n = "sell", "CREDIT", int64(-1)
+			}
+			p := makePair(f.acct, fmt.Sprintf("%d", i), desc, typ, typ, n, -32*n, day.AddDate(0, 0, -(i%400)))
+			ids = append(ids, p.sec.ID, p.cash.ID)
+			if i < 24 {
+				buys = append(buys, p)
+			} else {
+				sells = append(sells, p)
+			}
+		}
+		// A separate unreviewed bank merchant keeps ordinary pending analysis
+		// non-empty and must stay out of the trade groups.
+		extra := mkTxn(t, f.db, f.uid, f.acct, withDescription("Synthetic Extra Merchant"), func(r *model.Transaction) {
+			r.MerchantName = new("Synthetic Extra Merchant")
+			r.Amount = decimal.NewFromInt(-12)
+			r.AssetID = account.PrimaryQuoteAssetID
+		})
+		sourceFor(t, f.db, extra, "bank", weakBank)
+		ids = append(ids, extra.ID)
+		for _, p := range append(append([]pair(nil), buys...), sells...) {
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.ReviewedAt != nil || got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" {
+					t.Fatalf("seeded unreviewed leg lost its state: %+v", got)
+				}
+			}
+		}
+		var beforeCategories int64
+		if err := f.db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", f.uid, []string{"Investments", "Buy", "Sell"}).Count(&beforeCategories).Error; err != nil || beforeCategories != 0 {
+			t.Fatalf("prebuilt investment categories: count=%d err=%v", beforeCategories, err)
+		}
+		state := investmentCoverageState(t, f.db, ids)
+		ordinary, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil {
+			t.Fatalf("unreviewed ordinary preview: %v", err)
+		}
+		if f.fake.calls != 0 || ordinary.Calls != 0 || ordinary.PendingPatterns != 49 || ordinary.SavedPatterns != 0 {
+			t.Fatalf("unreviewed ordinary preview called model or changed pending: fake=%d result=%+v", f.fake.calls, ordinary)
+		}
+		if after := investmentCoverageState(t, f.db, ids); after != state {
+			t.Fatalf("unreviewed ordinary preview wrote rows:\nbefore=%s\nafter=%s", state, after)
+		}
+		collectTrades := func(groups []service.PatternGroup) (buyKeys, sellKeys, flowKeys []string, tradeTotal, flowTotal int) {
+			t.Helper()
+			for _, g := range groups {
+				switch g.Evidence {
+				case "buy buy":
+					if g.Count != 24 || g.Amount.String() != "-768" || !g.Review || g.ReviewOnly || g.FromID != 0 || g.To != "Uncategorized" || g.Create || g.Unreviewed != 48 || strings.Contains(g.Reason, "Reviewed") {
+						t.Fatalf("unreviewed buy proposal wrong: %+v", g)
+					}
+					buyKeys = append(buyKeys, g.Key)
+					tradeTotal += g.Count
+				case "sell sell":
+					if g.Count != 24 || g.Amount.String() != "768" || !g.Review || g.ReviewOnly || g.FromID != 0 || g.To != "Uncategorized" || g.Create || g.Unreviewed != 48 || strings.Contains(g.Reason, "Reviewed") {
+						t.Fatalf("unreviewed sell proposal wrong: %+v", g)
+					}
+					sellKeys = append(sellKeys, g.Key)
+					tradeTotal += g.Count
+				case "transfer transfer":
+					if g.Count != 4 || g.ReviewOnly {
+						t.Fatalf("ordinary ambiguous flow group wrong: %+v", g)
+					}
+					flowKeys = append(flowKeys, g.Key)
+					flowTotal += g.Count
+				default:
+					if g.Merchant != "Synthetic Extra Merchant" && g.Count != 1 {
+						t.Fatalf("unexpected ordinary group: %+v", g)
+					}
+				}
+			}
+			return
+		}
+		buyKeys, sellKeys, flowKeys, tradeTotal, flowTotal := collectTrades(ordinary.Groups)
+		if len(ordinary.Groups) != 3 || len(buyKeys) != 1 || len(sellKeys) != 1 || tradeTotal != 48 || len(flowKeys) != 0 || flowTotal != 0 {
+			t.Fatalf("unreviewed ordinary groups=%d buys=%d sells=%d tradeTotal=%d flows=%d flowTotal=%d", len(ordinary.Groups), len(buyKeys), len(sellKeys), tradeTotal, len(flowKeys), flowTotal)
+		}
+		// Same-name ambiguous reviewed flows stay separate from the unreviewed trades.
+		var flowIDs []int64
+		for i := range 8 {
+			desc, n := "DEBIT", int64(-1)
+			if i >= 4 {
+				desc, n = "CREDIT", int64(1)
+			}
+			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(desc), func(r *model.Transaction) {
+				r.Amount = decimal.NewFromInt(n)
+				r.AssetID = crypto.ID
+				r.ReviewedAt = &reviewedAt
+			})
+			sourceFor(t, f.db, row, "investment", `{"type":"transfer","subtype":"transfer"}`)
+			flowIDs = append(flowIDs, row.ID)
+		}
+		ids = append(ids, flowIDs...)
+		allLedger := investmentCoverageLedger(t, f.db, ids)
+		allState := investmentCoverageState(t, f.db, ids)
+		mixed, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil {
+			t.Fatalf("mixed unreviewed ordinary preview: %v", err)
+		}
+		if f.fake.calls != 0 || mixed.Calls != 0 || mixed.PendingPatterns != 49 || mixed.SavedPatterns != 0 {
+			t.Fatalf("mixed unreviewed ordinary preview called model: fake=%d result=%+v", f.fake.calls, mixed)
+		}
+		if after := investmentCoverageState(t, f.db, ids); after != allState {
+			t.Fatalf("mixed unreviewed ordinary preview wrote rows")
+		}
+		buyKeys, sellKeys, flowKeys, tradeTotal, flowTotal = collectTrades(mixed.Groups)
+		if len(mixed.Groups) != 5 || len(buyKeys) != 1 || len(sellKeys) != 1 || tradeTotal != 48 || len(flowKeys) != 2 || flowTotal != 8 {
+			t.Fatalf("mixed unreviewed ordinary groups=%d buys=%d sells=%d tradeTotal=%d flows=%d flowTotal=%d", len(mixed.Groups), len(buyKeys), len(sellKeys), tradeTotal, len(flowKeys), flowTotal)
+		}
+		checkUnreviewedPair := func(p pair, want int64, desc string) {
+			t.Helper()
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.CategoryID == nil || *got.CategoryID != want || valueStr(got.CategorizationMethod) != "manual" || got.ReviewedAt == nil {
+					t.Fatalf("%s leg %d wrong: %+v", desc, row.ID, got)
+				}
+				if got.TransferPairID == nil || (row == p.sec && *got.TransferPairID != p.cash.ID) || (row == p.cash && *got.TransferPairID != p.sec.ID) {
+					t.Fatalf("%s pair link changed: %+v", desc, got)
+				}
+			}
+		}
+		// One ordinary selection covers all 24 unreviewed buy pairs (48 legs)
+		// without sending an analyze request or touching unselected rows.
+		buyOnly, err := f.organizer.Organize(ctx, f.uid, false, service.PatternRequest{
+			Selected: []string{buyKeys[0]},
+			Creates:  map[string]service.PatternCategory{buyKeys[0]: {Name: "Buy", ParentName: "Investments"}},
+		})
+		if err != nil || buyOnly.RunID == nil || buyOnly.Updated != 48 || f.fake.calls != 0 {
+			t.Fatalf("unreviewed ordinary buy-only apply: %+v err=%v calls=%d", buyOnly, err, f.fake.calls)
+		}
+		var buyOnlyParent, buyOnlyCat model.Category
+		if err := f.db.Where("user_id = ? AND name = ?", f.uid, "Investments").First(&buyOnlyParent).Error; err != nil || buyOnlyParent.ParentID != nil {
+			t.Fatalf("buy-only parent category: %+v err=%v", buyOnlyParent, err)
+		}
+		if err := f.db.Where("user_id = ? AND name = ? AND parent_id = ?", f.uid, "Buy", buyOnlyParent.ID).First(&buyOnlyCat).Error; err != nil {
+			t.Fatal(err)
+		}
+		var buyOnlyParents, buyOnlyBuys, buyOnlySells int64
+		f.db.Model(&model.Category{}).Where("user_id = ? AND name = ?", f.uid, "Investments").Count(&buyOnlyParents)
+		f.db.Model(&model.Category{}).Where("user_id = ? AND name = ?", f.uid, "Buy").Count(&buyOnlyBuys)
+		f.db.Model(&model.Category{}).Where("user_id = ? AND name = ?", f.uid, "Sell").Count(&buyOnlySells)
+		if buyOnlyParents != 1 || buyOnlyBuys != 1 || buyOnlySells != 0 {
+			t.Fatalf("unreviewed buy-only categories wrong: parent=%d buy=%d sell=%d", buyOnlyParents, buyOnlyBuys, buyOnlySells)
+		}
+		for i, p := range buys {
+			checkUnreviewedPair(p, buyOnlyCat.ID, fmt.Sprintf("unreviewed-buy-only-%d", i))
+		}
+		for i, p := range sells {
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+					t.Fatalf("unselected unreviewed sell-%d leg changed by buy-only apply: %+v", i, got)
+				}
+			}
+		}
+		for _, id := range flowIDs {
+			got := repeatReload(t, f.db, f.uid, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt == nil || !got.ReviewedAt.Equal(reviewedAt) {
+				t.Fatalf("unselected ambiguous flow changed by buy-only apply: %+v", got)
+			}
+		}
+		if got := repeatReload(t, f.db, f.uid, extra.ID); got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+			t.Fatalf("unselected pending merchant changed by buy-only apply: %+v", got)
+		}
+		if after := investmentCoverageLedger(t, f.db, ids); after != allLedger {
+			t.Fatalf("unreviewed buy-only apply changed cash flow or holdings")
+		}
+		if _, err := f.organizer.UndoApply(ctx, f.uid, *buyOnly.RunID); err != nil {
+			t.Fatal(err)
+		}
+		for i, p := range buys {
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+					t.Fatalf("unreviewed buy-only undo left buy-%d leg changed: %+v", i, got)
+				}
+				if got.TransferPairID == nil || (row == p.sec && *got.TransferPairID != p.cash.ID) || (row == p.cash && *got.TransferPairID != p.sec.ID) {
+					t.Fatalf("unreviewed buy-only undo changed pair link: %+v", got)
+				}
+			}
+		}
+		for i, p := range sells {
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+					t.Fatalf("unreviewed buy-only undo left sell-%d leg changed: %+v", i, got)
+				}
+			}
+		}
+		for _, id := range flowIDs {
+			got := repeatReload(t, f.db, f.uid, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt == nil || !got.ReviewedAt.Equal(reviewedAt) {
+				t.Fatalf("unreviewed buy-only undo left flow changed: %+v", got)
+			}
+		}
+		if got := repeatReload(t, f.db, f.uid, extra.ID); got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+			t.Fatalf("unreviewed buy-only undo left extra merchant changed: %+v", got)
+		}
+		if after := investmentCoverageLedger(t, f.db, ids); after != allLedger {
+			t.Fatalf("unreviewed buy-only undo changed cash flow or holdings")
+		}
+		if err := f.db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", f.uid, []string{"Investments", "Buy", "Sell"}).Count(&beforeCategories).Error; err != nil || beforeCategories != 0 {
+			t.Fatalf("unreviewed buy-only undo kept categories: count=%d err=%v", beforeCategories, err)
+		}
+		stateAfterUndo := investmentCoverageState(t, f.db, ids)
+		staleCreates := map[string]service.PatternCategory{
+			buyKeys[0]:  {Name: "Buy", ParentName: "Investments"},
+			sellKeys[0]: {Name: "Sell", ParentName: "Investments"},
+		}
+		if _, err := f.organizer.Organize(ctx, f.uid, false, service.PatternRequest{
+			Selected: []string{buyKeys[0], sellKeys[0]}, Creates: staleCreates,
+		}); !errors.Is(err, service.ErrPatternChanged) || f.fake.calls != 0 {
+			t.Fatalf("stale unreviewed ordinary keys after undo: err=%v calls=%d", err, f.fake.calls)
+		}
+		if after := investmentCoverageState(t, f.db, ids); after != stateAfterUndo {
+			t.Fatalf("stale unreviewed ordinary apply wrote rows")
+		}
+		// A fresh preview reuses any existing groups and keeps zero writes.
+		refreshed, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil || f.fake.calls != 0 || refreshed.Calls != 0 || refreshed.PendingPatterns != 49 {
+			t.Fatalf("refreshed unreviewed ordinary preview: %+v err=%v calls=%d", refreshed, err, f.fake.calls)
+		}
+		if after := investmentCoverageState(t, f.db, ids); after != stateAfterUndo {
+			t.Fatalf("refreshed unreviewed ordinary preview wrote rows")
+		}
+		buyKeys, sellKeys, flowKeys, tradeTotal, flowTotal = collectTrades(refreshed.Groups)
+		if len(refreshed.Groups) != 5 || len(buyKeys) != 1 || len(sellKeys) != 1 || tradeTotal != 48 || len(flowKeys) != 2 || flowTotal != 8 {
+			t.Fatalf("refreshed unreviewed ordinary groups=%d buys=%d sells=%d tradeTotal=%d flows=%d flowTotal=%d", len(refreshed.Groups), len(buyKeys), len(sellKeys), tradeTotal, len(flowKeys), flowTotal)
+		}
+		// Ordinary Analyze still uses the per-pair analysis evidence; cached
+		// suggestions merge only while compatible and split when they conflict.
+		analyzed := refreshed
+		for analyzed.PendingPatterns > 0 {
+			beforeCalls := f.fake.calls
+			next, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Analyze: true, AnalysisKey: analyzed.AnalysisKey})
+			if err != nil || f.fake.calls != beforeCalls+1 || next.Calls != 1 || next.PendingPatterns >= analyzed.PendingPatterns {
+				t.Fatalf("ordinary analyze batch: next=%+v err=%v fake=%d before=%d", next, err, f.fake.calls, beforeCalls)
+			}
+			analyzed = next
+		}
+		if analyzed.PendingPatterns != 0 || f.fake.calls != 3 || len(f.fake.candidates) != 3 {
+			t.Fatalf("ordinary analyze did not preserve per-pair analysis tasks: calls=%d batches=%d result=%+v", f.fake.calls, len(f.fake.candidates), analyzed)
+		}
+		inputCounts := map[string]int{}
+		totalInput := 0
+		for _, batch := range f.fake.candidates {
+			for _, c := range batch {
+				totalInput++
+				if c.Count != 1 {
+					t.Fatalf("analysis candidate merged trade pairs: count=%d candidate=%+v", c.Count, c)
+				}
+				kind := strings.ToLower(c.BankKind)
+				if kind != "buy" && kind != "sell" {
+					kind = "other"
+				}
+				inputCounts[kind]++
+			}
+		}
+		if totalInput != 49 || inputCounts["buy"] != 24 || inputCounts["sell"] != 24 || inputCounts["other"] != 1 {
+			t.Fatalf("analysis model inputs changed: total=%d kinds=%v", totalInput, inputCounts)
+		}
+		if after := investmentCoverageState(t, f.db, ids); after != stateAfterUndo {
+			t.Fatalf("ordinary analyze preview wrote transaction rows")
+		}
+		collectCached := func(groups []service.PatternGroup) map[string]service.PatternGroup {
+			t.Helper()
+			out := map[string]service.PatternGroup{}
+			for _, g := range groups {
+				if g.Evidence == "buy buy" || g.Evidence == "sell sell" {
+					out[g.Evidence+"|"+g.To] = g
+				}
+			}
+			return out
+		}
+		cachedGroups := collectCached(analyzed.Groups)
+		buySuggestion, buyOK := cachedGroups["buy buy|Groceries"]
+		sellSuggestion, sellOK := cachedGroups["sell sell|Shopping"]
+		if !buyOK || !sellOK || buySuggestion.Count != 24 || buySuggestion.Amount.String() != "-768" || sellSuggestion.Count != 24 || sellSuggestion.Amount.String() != "768" || buySuggestion.Review || sellSuggestion.Review {
+			t.Fatalf("cached trade suggestions wrong: buy=%+v sell=%+v all=%+v", buySuggestion, sellSuggestion, analyzed.Groups)
+		}
+		beforeCacheCalls := f.fake.calls
+		reused, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil || f.fake.calls != beforeCacheCalls || reused.Calls != 0 || reused.PendingPatterns != 0 {
+			t.Fatalf("cached ordinary preview was not reused: calls=%d want=%d result=%+v err=%v", f.fake.calls, beforeCacheCalls, reused, err)
+		}
+		var verdict model.AICategorizationVerdict
+		groceriesID := categorySlugID(t, f.db, "groceries")
+		if err := f.db.Where("user_id = ? AND category_id = ?", f.uid, groceriesID).First(&verdict).Error; err != nil {
+			t.Fatalf("find cached buy verdict: %v", err)
+		}
+		var verdictPattern categorization.Verdict
+		if verdict.Pattern == nil || json.Unmarshal([]byte(*verdict.Pattern), &verdictPattern) != nil {
+			t.Fatalf("decode cached buy verdict: %+v", verdict)
+		}
+		verdictPattern.CategorySlug = "shopping"
+		encoded, err := json.Marshal(verdictPattern)
+		if err != nil {
+			t.Fatal(err)
+		}
+		shoppingID := categorySlugID(t, f.db, "shopping")
+		if err := f.db.Model(&model.AICategorizationVerdict{}).Where("id = ?", verdict.ID).Updates(map[string]any{
+			"category_id": shoppingID, "pattern": string(encoded),
+		}).Error; err != nil {
+			t.Fatal(err)
+		}
+		conflicted, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil || f.fake.calls != beforeCacheCalls || conflicted.Calls != 0 || conflicted.PendingPatterns != 0 {
+			t.Fatalf("conflicting cached ordinary preview called model: calls=%d result=%+v err=%v", f.fake.calls, conflicted, err)
+		}
+		var buyOne, buyRest *service.PatternGroup
+		for i := range conflicted.Groups {
+			g := &conflicted.Groups[i]
+			if g.Evidence != "buy buy" {
+				continue
+			}
+			switch g.To {
+			case "Shopping":
+				buyOne = g
+			case "Groceries":
+				buyRest = g
+			default:
+				t.Fatalf("unexpected conflicted buy suggestion: %+v", g)
+			}
+		}
+		if buyOne == nil || buyRest == nil || buyOne.Count != 1 || buyOne.Amount.String() != "-32" || buyRest.Count != 23 || buyRest.Amount.String() != "-736" {
+			t.Fatalf("conflicting trade suggestions were not kept separate: one=%+v rest=%+v all=%+v", buyOne, buyRest, conflicted.Groups)
+		}
+		// Reinvest, another account and an existing manual decision stay separate.
+		makePair(f.acct, "unreviewed-reinvest", "DEBIT", "buy", "dividend reinvestment", 2, -64, day)
+		secondAccount := investmentCoverageAddAccount(t, f.db, f.uid, account.PrimaryQuoteAssetID)
+		makePair(secondAccount, "unreviewed-other-account", "DEBIT", "buy", "buy", 1, -32, day)
+		decided := makePair(f.acct, "existing-decision", "DEBIT", "buy", "buy", 1, -32, day)
+		groceriesCat := categorySlugID(t, f.db, "groceries")
+		for _, row := range []*model.Transaction{decided.sec, decided.cash} {
+			if err := f.db.Model(&model.Transaction{}).Where("id = ?", row.ID).Updates(map[string]any{
+				"category_id": groceriesCat, "categorization_method": "manual", "reviewed_at": reviewedAt,
+			}).Error; err != nil {
+				t.Fatal(err)
+			}
+		}
+		beforeSeparatedCalls := f.fake.calls
+		separated, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil || f.fake.calls != beforeSeparatedCalls || separated.Calls != 0 {
+			t.Fatalf("separated unreviewed preview called model: calls=%d want=%d result=%+v err=%v", f.fake.calls, beforeSeparatedCalls, separated, err)
+		}
+		var reinvestGroup, otherGroup *service.PatternGroup
+		buyCount, buyAmount := 0, decimal.Zero
+		for i := range separated.Groups {
+			g := &separated.Groups[i]
+			switch {
+			case g.Evidence == "buy dividend reinvestment":
+				reinvestGroup = g
+			case g.Evidence == "buy buy" && g.AccountID == secondAccount:
+				otherGroup = g
+			case g.Evidence == "buy buy":
+				buyCount += g.Count
+				buyAmount = buyAmount.Add(g.Amount)
+			}
+		}
+		if reinvestGroup == nil || reinvestGroup.Count != 1 || reinvestGroup.AccountID != f.acct ||
+			otherGroup == nil || otherGroup.Count != 1 || otherGroup.AccountID != secondAccount ||
+			buyCount != 24 || buyAmount.String() != "-768" || separated.PendingPatterns != 2 {
+			t.Fatalf("unreviewed separation wrong: reinvest=%+v other=%+v buys=%d amount=%s pending=%d all=%+v",
+				reinvestGroup, otherGroup, buyCount, buyAmount, separated.PendingPatterns, separated.Groups)
 		}
 	})
 

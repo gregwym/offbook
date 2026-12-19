@@ -472,7 +472,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const preview = result?.dry_run && !progress && !offer ? result : undefined
   const pending = preview?.pending_patterns ?? 0
   const choosingAnalysis = choosing && !!preview?.model && pending > 0 && !since
-  const work = !!preview && !choosingAnalysis && (groups.length > 0 || preview.updated > 0)
+  const work = !!preview && (groups.length > 0 || !choosingAnalysis && preview.updated > 0)
   const modelName = preview?.model?.split(' / ').pop() ?? 'the model'
   // Offered on the first screen, once per pass, when a model is set up.
   const canReanalyze = !!preview?.model && !since && !choosingAnalysis && (!work || current === first)
