@@ -22,6 +22,14 @@ import (
 
 func TestPatternHistory_AnalysisResume(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
+	db.Exec("DELETE FROM classification_budget_days")
+	db.Exec("DELETE FROM classification_work_items WHERE user_id = ?", uid)
+	db.Exec("DELETE FROM classification_analysis_jobs WHERE user_id = ?", uid)
+	t.Cleanup(func() {
+		db.Exec("DELETE FROM classification_budget_days")
+		db.Exec("DELETE FROM classification_work_items WHERE user_id = ?", uid)
+		db.Exec("DELETE FROM classification_analysis_jobs WHERE user_id = ?", uid)
+	})
 	svc, settings := patternsForTest(t, db, uid, nil)
 	for i := range 21 {
 		mkTxn(t, db, uid, acct, merchant(fmt.Sprintf("Shop %d", i)))
@@ -93,66 +101,145 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 	r := gin.New()
 	api := r.Group("/api/v1", func(c *gin.Context) { c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), uid)) })
 	handler.NewCategorizationRuleHandler(svc).Register(api)
-	post := func(key string, want int, code string) service.ApplyResult {
+	post := func(body string, want int) service.ApplyResult {
 		t.Helper()
-		body := fmt.Sprintf(`{"scope":"organize","dry_run":true,"analyze":%t,"analysis_key":%q}`, key != "", key)
 		w := httptest.NewRecorder()
-		r.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/v1/categorization-rules/apply", strings.NewReader(body)))
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/categorization-rules/apply", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("apply status=%d want=%d body=%s", w.Code, want, w.Body)
+		}
 		var reply struct {
-			Pending int `json:"pending_patterns"`
-			Data    service.ApplyResult
-			Code    string
+			Data service.ApplyResult `json:"data"`
+			Code string              `json:"code"`
 		}
-		if json.Unmarshal(w.Body.Bytes(), &reply) != nil || w.Code != want || reply.Code != code {
-			t.Fatalf("HTTP %d (%d bytes), code=%s", w.Code, w.Body.Len(), reply.Code)
-		}
-		if want == 502 && reply.Pending != 2-reply.Data.SavedPatterns {
-			t.Fatal("wrong progress", reply.Pending)
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+			t.Fatalf("apply reply: %s", w.Body)
 		}
 		return reply.Data
 	}
-	p := post("", 200, "")
+	doAction := func(body string, want int) (*service.AnalysisJobView, string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/categorization-rules/analysis", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("action status=%d want=%d body=%s", w.Code, want, w.Body)
+		}
+		var reply struct {
+			Data *service.AnalysisJobView `json:"data"`
+			Code string                   `json:"code"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+			t.Fatalf("action reply: %s", w.Body)
+		}
+		return reply.Data, reply.Code
+	}
+	getJob := func() *service.AnalysisJobView {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/categorization-rules/analysis", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body)
+		}
+		var reply struct {
+			Data *service.AnalysisJobView `json:"data"`
+		}
+		if json.Unmarshal(w.Body.Bytes(), &reply) != nil {
+			t.Fatalf("status reply: %s", w.Body)
+		}
+		return reply.Data
+	}
+	worker := manualWorkerFor(db, &fakeCategorizer{}, settings, svc, 10)
+	p := post(`{"scope":"organize","dry_run":true}`, http.StatusOK)
 	if p.PendingPatterns != 21 || p.AnalysisKey == "" {
 		t.Fatal(p.PendingPatterns)
 	}
 	mkTxn(t, db, uid, acct, merchant("New shop"))
-	post(p.AnalysisKey, 409, "PATTERN_CHANGED")
-	p = post("", 200, "")
+	if _, code := doAction(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, p.AnalysisKey), http.StatusConflict); code != "PATTERN_CHANGED" {
+		t.Fatalf("stale start code=%s", code)
+	}
+	p = post(`{"scope":"organize","dry_run":true}`, http.StatusOK)
 	if p.PendingPatterns != 22 {
 		t.Fatal(p.PendingPatterns)
 	}
 	if calls.Load() != 0 {
 		t.Fatal("stale preview sent")
 	}
-	first := post(p.AnalysisKey, 200, "")
-	if first.PendingPatterns != 2 || first.SavedPatterns != 20 {
-		t.Fatal(first.PendingPatterns)
+	first, _ := doAction(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, p.AnalysisKey), http.StatusOK)
+	if first == nil || first.State != "running" || first.TotalGroups != 22 || first.RemainingGroups != 22 {
+		t.Fatalf("started=%+v", first)
 	}
-	post(p.AnalysisKey, 409, "PATTERN_CHANGED")
-	post(first.AnalysisKey, 502, "ANALYSIS_TRUNCATED")
-	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 || post("", 200, "").PendingPatterns != 2 {
+	if _, err := worker.RunOnce(t.Context()); err != nil {
+		t.Fatalf("first worker: %v", err)
+	}
+	// call1 saved 20 tasks; call2 was truncated, so the job failed closed with
+	// the two remaining groups still pending.
+	truncated := getJob()
+	if truncated == nil || truncated.State != "failed" || truncated.ErrorCode != string(service.AnalysisTruncated) ||
+		truncated.CompletedGroups != 20 || truncated.RemainingGroups != 2 || truncated.FailedGroups != 2 || calls.Load() != 2 {
+		t.Fatalf("truncated=%+v calls=%d", truncated, calls.Load())
+	}
+	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 || post(`{"scope":"organize","dry_run":true}`, http.StatusOK).PendingPatterns != 2 {
 		t.Fatal("lost progress or cached truncated batch", len(cache), err)
 	}
-	// An unusable reply leaves its tasks pending and names them, so the
-	// client can move on and retry only those later.
-	failed := post(first.AnalysisKey, 200, "")
-	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 || len(failed.FailedTasks) != 2 || failed.SavedPatterns != 0 || failed.PendingPatterns != 2 || post("", 200, "").PendingPatterns != 2 {
+	if _, code := doAction(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, p.AnalysisKey), http.StatusConflict); code != "PATTERN_CHANGED" {
+		t.Fatalf("old preview start code=%s", code)
+	}
+	if retried, _ := doAction(`{"action":"retry"}`, http.StatusOK); retried == nil || retried.State != "running" || retried.FailedGroups != 0 || retried.RemainingGroups != 2 {
+		t.Fatalf("retry after truncated=%+v", retried)
+	}
+	if _, err := worker.RunOnce(t.Context()); err != nil {
+		t.Fatalf("second worker: %v", err)
+	}
+	invalid := getJob()
+	if invalid == nil || invalid.State != "failed" || invalid.ErrorCode != string(service.AnalysisInvalid) ||
+		invalid.CompletedGroups != 20 || invalid.RemainingGroups != 2 || invalid.FailedGroups != 2 || calls.Load() != 3 {
+		t.Fatalf("invalid=%+v calls=%d", invalid, calls.Load())
+	}
+	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 20 {
 		t.Fatal("lost progress or cached incomplete batch", len(cache), err)
 	}
-	partial := post(first.AnalysisKey, 200, "")
-	fresh := post("", 200, "")
-	cache, err := repository.PatternVerdicts(t.Context(), db, uid)
-	if err != nil || len(cache) != 21 || partial.SavedPatterns != 1 || partial.PendingPatterns != 1 || len(partial.FailedTasks) != 1 ||
-		!partial.DryRun || len(partial.Groups) == 0 || partial.AnalysisKey != fresh.AnalysisKey || fresh.PendingPatterns != 1 || calls.Load() != 4 {
-		t.Fatal("lost partial progress", len(cache), partial.SavedPatterns, fresh.PendingPatterns, err)
+	// The next retry reports a mixed reply: one valid row is saved, the
+	// invalid ref stays pending and is the only group sent on the final retry.
+	if retried, _ := doAction(`{"action":"retry"}`, http.StatusOK); retried == nil || retried.State != "running" {
+		t.Fatalf("retry after invalid=%+v", retried)
 	}
-	post(first.AnalysisKey, 409, "PATTERN_CHANGED")
-	last := post(partial.AnalysisKey, 200, "")
-	if last.PendingPatterns != 0 || last.SavedPatterns != 1 {
-		t.Fatal(last.PendingPatterns)
+	if _, err := worker.RunOnce(t.Context()); err != nil {
+		t.Fatalf("third worker: %v", err)
 	}
-	if got := post(last.AnalysisKey, 200, ""); got.Calls != 0 || calls.Load() != 5 {
+	partialJob := getJob()
+	if partialJob == nil || partialJob.State != "failed" || partialJob.ErrorCode != string(service.AnalysisInvalid) ||
+		partialJob.CompletedGroups != 21 || partialJob.RemainingGroups != 1 || partialJob.FailedGroups != 1 || calls.Load() != 4 {
+		t.Fatalf("partial job=%+v calls=%d", partialJob, calls.Load())
+	}
+	fresh := post(`{"scope":"organize","dry_run":true}`, http.StatusOK)
+	if fresh.PendingPatterns != 1 || len(fresh.Groups) == 0 {
+		t.Fatalf("fresh preview=%+v", fresh)
+	}
+	if _, code := doAction(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, p.AnalysisKey), http.StatusConflict); code != "PATTERN_CHANGED" {
+		t.Fatalf("stale key after partial code=%s", code)
+	}
+	if retried, _ := doAction(`{"action":"retry"}`, http.StatusOK); retried == nil || retried.State != "running" || retried.RemainingGroups != 1 {
+		t.Fatalf("final retry=%+v", retried)
+	}
+	if _, err := worker.RunOnce(t.Context()); err != nil {
+		t.Fatalf("final worker: %v", err)
+	}
+	completed := getJob()
+	if completed == nil || completed.State != "completed" || completed.CompletedGroups != 22 || completed.RemainingGroups != 0 || completed.FailedGroups != 0 || calls.Load() != 5 {
+		t.Fatalf("completed=%+v calls=%d", completed, calls.Load())
+	}
+	if cache, err := repository.PatternVerdicts(t.Context(), db, uid); err != nil || len(cache) != 22 {
+		t.Fatal("lost final abstention", len(cache), err)
+	}
+	if got := post(`{"scope":"organize","dry_run":true}`, http.StatusOK); got.PendingPatterns != 0 || calls.Load() != 5 {
 		t.Fatal("replayed")
+	}
+	if _, code := doAction(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, p.AnalysisKey), http.StatusConflict); code != "PATTERN_CHANGED" || calls.Load() != 5 {
+		t.Fatalf("replayed start code=%s calls=%d", code, calls.Load())
 	}
 	var changed int64
 	if err := db.Model(&model.Transaction{}).Where("user_id=? AND (category_id IS NOT NULL OR reviewed_at IS NOT NULL)", uid).Count(&changed).Error; err != nil || changed != 0 {

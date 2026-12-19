@@ -42,6 +42,7 @@ func (s *CategorizationRuleService) WithGlobalPatterns(settings *GlobalAISetting
 var ErrPatternChanged = errors.New("patterns changed; preview again")
 var ErrAnalysisBusy = errors.New("analysis already running")
 var ErrAnalysisSave = errors.New("could not save analysis")
+var errAnalysisBudget = errors.New("analysis budget exhausted")
 
 // Only these fixed classifications cross the provider boundary.
 type AnalysisFailure string
@@ -183,6 +184,10 @@ type repeatHistoryEntry struct {
 type analysisTask struct {
 	cacheKey  string
 	candidate categorization.Candidate
+	// representativeID anchors a persisted manual queue row to a live ledger
+	// row of the participant group. It is never sent to the model.
+	representativeID        int64
+	representativeUpdatedAt time.Time
 }
 
 // id identifies a pending task to the client without exposing its key.
@@ -791,9 +796,90 @@ func normalizedInvestmentTradeName(t *model.Transaction) string {
 		}
 	}
 	if name == "" {
-		name = fmt.Sprintf("Unidentified #%d", t.ID)
+		return strings.ToUpper(fmt.Sprintf("Unidentified #%d", t.ID))
 	}
-	return strings.ToUpper(strings.Join(strings.Fields(name), " "))
+	return normalizeInvestmentTradePurpose(name)
+}
+
+// normalizeInvestmentTradePurpose strips broker execution quantities and
+// prices (for sample "BOT 3 AQTX @ 102.50" -> "BOT AQTX") so ordinary trade
+// grouping uses the stable account/direction/purpose identity instead of
+// varying share counts or fill prices. Non-trade names stay unchanged.
+func normalizeInvestmentTradePurpose(name string) string {
+	replaced := strings.ReplaceAll(strings.ToUpper(name), "@", " @ ")
+	fields := strings.Fields(replaced)
+	if len(fields) == 0 {
+		return ""
+	}
+	hasPrice := false
+	for _, f := range fields {
+		if strings.Trim(f, "(),;:") == "@" {
+			hasPrice = true
+			break
+		}
+	}
+	first := strings.Trim(strings.Trim(fields[0], "(),;:"), "\"")
+	tradeAction := map[string]bool{
+		"BOT": true, "BUY": true, "BOUGHT": true, "SLD": true, "SELL": true, "SOLD": true,
+		"DRIP": true, "REINVEST": true, "REINVESTED": true,
+	}
+	trade := hasPrice || tradeAction[first]
+	if !trade {
+		return strings.Join(fields, " ")
+	}
+	out := make([]string, 0, len(fields))
+	for _, field := range fields {
+		token := strings.Trim(field, "(),;:")
+		if token == "" || token == "@" {
+			continue
+		}
+		if trade && (tradeNumberToken(token) || tradeCurrencyToken(token)) {
+			continue
+		}
+		out = append(out, token)
+	}
+	if len(out) == 0 {
+		return strings.Join(fields, " ")
+	}
+	return strings.Join(out, " ")
+}
+
+func tradeNumberToken(token string) bool {
+	s := strings.TrimSpace(strings.Trim(token, "(),;:"))
+	s = strings.TrimPrefix(s, "US$")
+	s = strings.TrimPrefix(s, "$")
+	s = strings.TrimPrefix(s, "€")
+	s = strings.TrimPrefix(s, "£")
+	for _, suffix := range []string{"USD", "EUR", "CAD", "GBP", "JPY", "CHF", "AUD", "NZD", "HKD", "SGD"} {
+		if len(s) > len(suffix) && strings.HasSuffix(s, suffix) {
+			s = strings.TrimSuffix(s, suffix)
+			break
+		}
+	}
+	if s == "" {
+		return false
+	}
+	digit, dot := false, false
+	for i, r := range s {
+		switch {
+		case r >= '0' && r <= '9':
+			digit = true
+		case (r == '.' || r == ',') && !dot:
+			dot = true
+		case (r == '+' || r == '-') && i == 0:
+		default:
+			return false
+		}
+	}
+	return digit
+}
+
+func tradeCurrencyToken(token string) bool {
+	switch strings.Trim(token, "(),;:") {
+	case "USD", "EUR", "CAD", "GBP", "JPY", "CHF", "AUD", "NZD", "HKD", "SGD", "US$":
+		return true
+	}
+	return false
 }
 
 func verdictMergeKey(v *categorization.Verdict) string {
@@ -848,7 +934,7 @@ func ordinaryInvestmentPairMergeKey(g *pattern) (string, bool) {
 		g.historySig, g.verdict != nil, verdictMergeKey(g.verdict),
 	)
 	return digest("investment-ordinary", first.before.AccountID, first.before.Source, first.src.Product,
-		first.src.Kind, first.src.Subtype, name, cond, decision), true
+		first.src.Kind, first.src.Subtype, g.Direction, name, cond, decision), true
 }
 
 // analysisInputKey identifies what the model actually receives for a group
@@ -875,6 +961,10 @@ func buildAnalysisTasks(groups []*pattern) []*analysisTask {
 		c.Ref = 0
 		c.Count = g.analysisCount()
 		task := &analysisTask{cacheKey: g.cacheKey, candidate: c}
+		if len(g.rows) > 0 {
+			task.representativeID = g.rows[0].before.ID
+			task.representativeUpdatedAt = g.rows[0].before.UpdatedAt
+		}
 		byKey[key] = task
 		tasks = append(tasks, task)
 	}
@@ -940,6 +1030,10 @@ func firstAccountBatch(tasks []*analysisTask, options []categorization.CategoryO
 }
 
 func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *patternBook, budget *int, deferred map[string]bool, res *ApplyResult) error {
+	return s.analyzeWithHook(ctx, uid, b, budget, deferred, res, nil)
+}
+
+func (s *CategorizationRuleService) analyzeWithHook(ctx context.Context, uid int64, b *patternBook, budget *int, deferred map[string]bool, res *ApplyResult, beforeCall func(context.Context) error) error {
 	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
 		return ErrCategorizationSettings
 	}
@@ -947,6 +1041,10 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 	// Manual previews keep usable rows from a bad reply and move on; the
 	// unanswered tasks stay pending for a retry. Daily runs keep failing closed.
 	tolerant := res.DryRun && !b.daily
+	batchInfo := categorization.AnalysisBatch(ctx)
+	if batchInfo.Sequence <= 0 {
+		batchInfo.Sequence = 1
+	}
 	for *budget > 0 {
 		open := b.pending
 		if len(deferred) > 0 {
@@ -987,16 +1085,28 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			candidates[i] = task.candidate
 			candidates[i].Ref = i
 		}
+		callCtx := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: batchInfo.JobID, Sequence: batchInfo.Sequence})
+		if beforeCall != nil {
+			if err := beforeCall(callCtx); err != nil {
+				return err
+			}
+		}
 		*budget--
 		res.Calls++
-		verdicts, err := cat.Categorize(ctx, candidates, b.options)
-		failed := tolerant && errors.Is(err, AnalysisInvalid)
-		if err != nil && !failed {
+		verdicts, err := cat.Categorize(callCtx, candidates, b.options)
+		if err != nil && !errors.Is(err, AnalysisInvalid) {
 			var failure AnalysisFailure
 			if errors.As(err, &failure) {
+				log.Printf("categorization: analysis batch failed user=%d job=%d batch=%d failure=%s rows=%d", uid, batchInfo.JobID, batchInfo.Sequence, failure, len(batch))
 				return failure
 			}
+			log.Printf("categorization: analysis batch failed user=%d job=%d batch=%d failure=%s rows=%d", uid, batchInfo.JobID, batchInfo.Sequence, AnalysisUnavailable, len(batch))
 			return AnalysisUnavailable
+		}
+		failed := tolerant && errors.Is(err, AnalysisInvalid)
+		if errors.Is(err, AnalysisInvalid) && !failed {
+			log.Printf("categorization: analysis batch failed user=%d job=%d batch=%d failure=%s rows=%d", uid, batchInfo.JobID, batchInfo.Sequence, AnalysisInvalid, len(batch))
+			return AnalysisInvalid
 		}
 		approved := map[int]categorization.Verdict{}
 		rejected := map[int]bool{}
@@ -1004,6 +1114,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			_, dup := approved[v.Ref]
 			if dup || rejected[v.Ref] || v.Ref < 0 || v.Ref >= len(batch) || v.Confidence < 0 || v.Confidence > 1 || b.slugs[v.CategorySlug] == 0 || v.CategorySlug == "transfer" {
 				if !tolerant {
+					log.Printf("categorization: analysis batch failed user=%d job=%d batch=%d failure=%s rows=%d", uid, batchInfo.JobID, batchInfo.Sequence, AnalysisInvalid, len(batch))
 					return AnalysisInvalid
 				}
 				delete(approved, v.Ref)
@@ -1013,6 +1124,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			}
 			approved[v.Ref] = v
 		}
+		failedNow := 0
 		for i, task := range batch {
 			v, ok := approved[i]
 			if failed && !ok {
@@ -1021,6 +1133,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 					deferred = map[string]bool{}
 				}
 				deferred[task.id()] = true
+				failedNow++
 				continue
 			}
 			savedVerdict := v
@@ -1045,7 +1158,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 			res.SavedPatterns++
 		}
 		if failed {
-			log.Printf("categorization: analysis batch unusable user=%d rows=%d saved=%d", uid, len(batch), len(approved))
+			log.Printf("categorization: analysis batch unusable user=%d job=%d batch=%d failure=%s rows=%d saved=%d failed=%d", uid, batchInfo.JobID, batchInfo.Sequence, AnalysisInvalid, len(batch), len(approved), failedNow)
 		}
 		// A saved verdict settles every pending task that shares its
 		// conclusion, wherever it sits in the remaining work set. Refresh the
@@ -1058,6 +1171,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 		if !b.daily {
 			b.refreshPriorProposals()
 		}
+		batchInfo.Sequence++
 	}
 	return nil
 }
@@ -1805,6 +1919,11 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		res.Inbox = inbox
 		for _, o := range b.picks {
 			res.Options = append(res.Options, PatternOption{ID: o.ID, Name: o.Name, Budget: b.budget(o.ID), CanParent: b.canParent(o.ID), ParentID: b.cats[o.ID].ParentID})
+		}
+		if !daily && s.db != nil {
+			if job, jobErr := repository.NewClassificationQueueRepository(s.db).ActiveAnalysisJob(ctx, uid); jobErr == nil && job != nil {
+				res.AnalysisJob = analysisJobView(job)
+			}
 		}
 		return res, err
 	}

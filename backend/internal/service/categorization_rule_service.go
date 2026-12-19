@@ -412,6 +412,8 @@ type ApplyResult struct {
 	// ReanalyzeSince and Estimate describe a re-analysis (#954).
 	ReanalyzeSince *time.Time        `json:"reanalyze_since,omitempty"`
 	Estimate       *AnalysisEstimate `json:"estimate,omitempty"`
+	// AnalysisJob describes an unfinished server-side manual analysis job.
+	AnalysisJob *AnalysisJobView `json:"analysis_job,omitempty"`
 }
 
 // count adds the actions d takes on t to the per-action counters. Call it

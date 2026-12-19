@@ -43,6 +43,7 @@ type AutoClassificationWorker struct {
 	clock          func() time.Time
 	retryDelay     time.Duration
 	lease          time.Duration
+	analysisRules  *CategorizationRuleService
 }
 
 func NewAutoClassificationWorker(db *gorm.DB, factory CategorizerFactory, batchSize, maxCalls int, threshold float64) *AutoClassificationWorker {
@@ -84,6 +85,14 @@ func (w *AutoClassificationWorker) WithLease(d time.Duration) *AutoClassificatio
 	return w
 }
 
+// WithAnalysisRules attaches the Organize service used to run persisted
+// manual analysis jobs. The same worker loop, queue recovery and UTC-day
+// budget counter serve automatic and manual classification work.
+func (w *AutoClassificationWorker) WithAnalysisRules(s *CategorizationRuleService) *AutoClassificationWorker {
+	w.analysisRules = s
+	return w
+}
+
 func (w *AutoClassificationWorker) now() time.Time { return w.clock().UTC() }
 
 // RecoverAll resets processing rows at process startup. It is also exposed for
@@ -94,6 +103,9 @@ func (w *AutoClassificationWorker) Recover(ctx context.Context) (int64, error) {
 	n, err := queue.RecoverAll(ctx, now)
 	if err != nil {
 		return n, err
+	}
+	if manual, merr := queue.RecoverAnalysisJobs(ctx, now); merr == nil {
+		n += manual
 	}
 	_, _ = queue.CleanupOrphans(ctx)
 	if err := w.adoptLegacyWork(ctx, queue, now); err != nil {
@@ -224,6 +236,14 @@ func (w *AutoClassificationWorker) RunOnce(ctx context.Context) (AutoClassificat
 	}
 	if _, err := queue.ResetExpired(ctx, now); err != nil {
 		return res, err
+	}
+	if w.analysisRules != nil {
+		if err := w.runAnalysisJobs(ctx, queue); err != nil {
+			return res, err
+		}
+		if ctx.Err() != nil {
+			return res, nil
+		}
 	}
 	runs := &autoRunTracker{}
 	var excluded []repository.ClassificationAccountKey

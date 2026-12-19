@@ -191,7 +191,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 	default:
 		return nil, service.AnalysisUnavailable
 	}
-	var text string
+	var text, finishReason string
 	switch c.provider {
 	case "openai":
 		var reply struct {
@@ -201,14 +201,15 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			}
 		}
 		if json.Unmarshal(body, &reply) != nil || len(reply.Choices) != 1 {
-			return nil, rejectReply(c.provider, "envelope")
+			return nil, logCategorizeReject(ctx, c.provider, "envelope", "envelope_json", "", 0, 0)
 		}
 		choice := reply.Choices[0]
+		finishReason = choice.FinishReason
 		if choice.FinishReason == "length" {
 			return nil, service.AnalysisTruncated
 		}
 		if choice.FinishReason != "stop" {
-			return nil, rejectReply(c.provider, "finish_reason="+choice.FinishReason)
+			return nil, logCategorizeReject(ctx, c.provider, "unexpected_finish_reason", "", finishReason, 0, 0)
 		}
 		text = choice.Message.Content
 	case "ollama":
@@ -216,11 +217,12 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 			Message    ollamaMessage
 			Done       bool
 			DoneReason string `json:"done_reason"`
-			Error      string
+			Error      string `json:"error"`
 		}
 		if json.Unmarshal(body, &reply) != nil || !reply.Done || reply.Error != "" {
-			return nil, rejectReply(c.provider, "envelope")
+			return nil, logCategorizeReject(ctx, c.provider, "envelope", "envelope_json", "", 0, 0)
 		}
+		finishReason = reply.DoneReason
 		if reply.DoneReason == "length" {
 			return nil, service.AnalysisTruncated
 		}
@@ -228,27 +230,30 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 	default:
 		var reply claudeExtractResponse
 		if json.Unmarshal(body, &reply) != nil {
-			return nil, rejectReply(c.provider, "envelope")
+			return nil, logCategorizeReject(ctx, c.provider, "envelope", "envelope_json", "", 0, 0)
 		}
+		finishReason = reply.StopReason
 		if reply.StopReason == "max_tokens" {
 			return nil, service.AnalysisTruncated
 		}
 		if reply.StopReason != "end_turn" {
-			return nil, rejectReply(c.provider, "stop_reason="+reply.StopReason)
+			return nil, logCategorizeReject(ctx, c.provider, "unexpected_finish_reason", "", finishReason, 0, 0)
 		}
 		text = reply.text()
 	}
-	verdicts, err := parseCategorizeJSON(text, len(candidates), validSlugs)
+	verdicts, report, err := parseCategorizeJSONReport(text, len(candidates), validSlugs)
 	if err != nil {
-		log.Printf("ai: categorize reply rejected provider=%s reason=rows rows=%d usable=%d", c.provider, len(candidates), len(verdicts))
+		return verdicts, logCategorizeReject(ctx, c.provider, "parse_error", report.parseError, finishReason, len(verdicts), report.invalidLines)
 	}
-	return verdicts, err
+	return verdicts, nil
 }
 
-// rejectReply logs why a provider reply was unusable without logging its
-// content, so a failed batch can be traced from server logs alone.
-func rejectReply(provider, reason string) error {
-	log.Printf("ai: categorize reply rejected provider=%s reason=%s", provider, reason)
+// logCategorizeReject logs why a provider reply was unusable without logging
+// its content, so a failed batch can be traced from server logs alone.
+func logCategorizeReject(ctx context.Context, provider, reason, parseError, finishReason string, validLines, invalidLines int) error {
+	batch := categorization.AnalysisBatch(ctx)
+	log.Printf("ai: categorize reply rejected provider=%s job=%d batch=%d failure=%s reason=%s parse_error=%s finish_reason=%s valid_lines=%d invalid_lines=%d",
+		provider, batch.JobID, batch.Sequence, service.AnalysisInvalid, reason, parseError, finishReason, validLines, invalidLines)
 	return service.AnalysisInvalid
 }
 
@@ -374,6 +379,24 @@ func buildCategorizeUserPrompt(candidates []categorization.Candidate, options []
 // prose by extracting the outermost {...} object before unmarshaling — same
 // tolerant approach as parseExtractionJSON.
 func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]categorization.Verdict, error) {
+	verdicts, _, err := parseCategorizeJSONReport(text, count, slugs)
+	return verdicts, err
+}
+
+type verdictParseReport struct {
+	parseError   string
+	invalidLines int
+}
+
+func (r *verdictParseReport) reject(kind string) {
+	if r.parseError == "" {
+		r.parseError = kind
+	}
+	r.invalidLines++
+}
+
+func parseCategorizeJSONReport(text string, count int, slugs map[string]struct{}) ([]categorization.Verdict, verdictParseReport, error) {
+	var report verdictParseReport
 	s := strings.TrimSpace(text)
 	s = strings.TrimPrefix(s, "```json")
 	s = strings.TrimPrefix(s, "```csv")
@@ -381,7 +404,7 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 	s = strings.TrimSuffix(s, "```")
 	s = strings.TrimSpace(s)
 	if !strings.HasPrefix(s, "{") {
-		return parseCompactVerdictCSV(s, count, slugs)
+		return parseCompactVerdictCSVReport(s, count, slugs)
 	}
 	if start := strings.IndexByte(s, '{'); start > 0 {
 		if end := strings.LastIndexByte(s, '}'); end >= start {
@@ -392,7 +415,8 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 		Verdicts []json.RawMessage `json:"verdicts"`
 	}
 	if json.Unmarshal([]byte(s), &wire) != nil || wire.Verdicts == nil {
-		return nil, service.AnalysisInvalid
+		report.reject("json_envelope")
+		return nil, report, service.AnalysisInvalid
 	}
 	var failure error
 	seen := make([]bool, count)
@@ -403,6 +427,7 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 		}
 		if json.Unmarshal(raw, &key) != nil || key.Ref == nil || *key.Ref < 0 || *key.Ref >= count {
 			failure = service.AnalysisInvalid
+			report.reject("bad_ref")
 			continue
 		}
 		ref := *key.Ref
@@ -410,6 +435,7 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 			// A duplicate invalidates both answers, regardless of their order.
 			byRef[ref] = categorization.Verdict{}
 			failure = service.AnalysisInvalid
+			report.reject("duplicate_ref")
 			continue
 		}
 		seen[ref] = true
@@ -421,6 +447,13 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 		_, known := slugs[item.CategorySlug]
 		if err != nil || !known || item.CategorySlug == "" || item.Confidence == nil || *item.Confidence < 0 || *item.Confidence > 1 {
 			failure = service.AnalysisInvalid
+			if err != nil {
+				report.reject("bad_row")
+			} else if item.CategorySlug == "" || !known {
+				report.reject("unknown_category")
+			} else {
+				report.reject("bad_confidence")
+			}
 			continue
 		}
 		item.Verdict.Confidence = *item.Confidence
@@ -432,16 +465,17 @@ func parseCategorizeJSON(text string, count int, slugs map[string]struct{}) ([]c
 			out = append(out, v)
 		}
 	}
-	return out, failure
+	return out, report, failure
 }
 
-// parseCompactVerdictCSV parses the compact response table requested for
-// active Organize and automatic classification. Omitted refs are abstentions;
+// parseCompactVerdictCSVReport parses the compact response table requested
+// for active Organize and automatic classification. Omitted refs are abstentions;
 // malformed rows and duplicates return AnalysisInvalid while preserving other
 // unambiguous rows for the caller's partial-preview policy.
-func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]categorization.Verdict, error) {
+func parseCompactVerdictCSVReport(s string, count int, slugs map[string]struct{}) ([]categorization.Verdict, verdictParseReport, error) {
+	var report verdictParseReport
 	if strings.TrimSpace(s) == "" {
-		return nil, nil
+		return nil, report, nil
 	}
 	reader := csv.NewReader(strings.NewReader(s))
 	reader.FieldsPerRecord = -1
@@ -456,6 +490,7 @@ func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]c
 		}
 		if err != nil {
 			failure = service.AnalysisInvalid
+			report.reject("csv_parse")
 			break
 		}
 		rows = append(rows, row)
@@ -475,17 +510,20 @@ func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]c
 		}
 		if len(row) < 3 {
 			failure = service.AnalysisInvalid
+			report.reject("csv_fields")
 			continue
 		}
 		ref, rerr := strconv.Atoi(strings.TrimSpace(row[0]))
 		if rerr != nil || ref < 0 || ref >= count {
 			failure = service.AnalysisInvalid
+			report.reject("bad_ref")
 			continue
 		}
 		if seen[ref] {
 			byRef[ref] = categorization.Verdict{}
 			seen[ref] = true
 			failure = service.AnalysisInvalid
+			report.reject("duplicate_ref")
 			continue
 		}
 		seen[ref] = true
@@ -494,6 +532,11 @@ func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]c
 		_, known := slugs[slug]
 		if cerr != nil || confidence < 0 || confidence > 1 || confidence != confidence || slug == "" || !known {
 			failure = service.AnalysisInvalid
+			if cerr != nil || confidence < 0 || confidence > 1 || confidence != confidence {
+				report.reject("bad_confidence")
+			} else {
+				report.reject("unknown_category")
+			}
 			continue
 		}
 		v := categorization.Verdict{Ref: ref, CategorySlug: slug, Confidence: confidence}
@@ -514,5 +557,5 @@ func parseCompactVerdictCSV(s string, count int, slugs map[string]struct{}) ([]c
 			out = append(out, v)
 		}
 	}
-	return out, failure
+	return out, report, failure
 }

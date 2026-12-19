@@ -1693,4 +1693,134 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("A row changed by B: %+v", got)
 		}
 	})
+
+	t.Run("ordinary preview groups broker quantities and prices by purpose", func(t *testing.T) {
+		f := newAutoFixture(t)
+		ctx := t.Context()
+		var account model.Account
+		if err := f.db.First(&account, f.acct).Error; err != nil {
+			t.Fatal(err)
+		}
+		asset, err := repository.NewAssetRepository(f.db).EnsureBySymbolKind(ctx, "BROKERQ", model.AssetKindCrypto, "Synthetic broker quantity asset")
+		if err != nil {
+			t.Fatal(err)
+		}
+		txs := repository.NewTransactionRepository(f.db)
+		day := time.Date(2026, time.May, 12, 0, 0, 0, 0, time.UTC)
+		base := fmt.Sprintf("broker-qty-%d", time.Now().UnixNano())
+		type pair struct{ sec, cash *model.Transaction }
+		makePair := func(key, desc, typ string, secAmount, cashAmount int64, d time.Time) pair {
+			t.Helper()
+			id := base + "-" + key
+			sec := &model.Transaction{
+				UserID: f.uid, AccountID: f.acct, AssetID: asset.ID, Kind: model.KindTradeLeg,
+				Amount: decimal.NewFromInt(secAmount), Description: new(desc), TransactionDate: d,
+				Source: "plaid", ExternalID: new(id + ":sec"), PlaidTransactionID: new(id),
+			}
+			cash := &model.Transaction{
+				UserID: f.uid, AccountID: f.acct, AssetID: account.PrimaryQuoteAssetID, Kind: model.KindTradeLeg,
+				Amount: decimal.NewFromInt(cashAmount), Description: new(desc), TransactionDate: d,
+				Source: "plaid", ExternalID: new(id + ":cash"), PlaidTransactionID: new(id + ":cash"),
+			}
+			if err := txs.CreateTradePair(ctx, sec, cash); err != nil {
+				t.Fatalf("create broker pair %s: %v", key, err)
+			}
+			sourceFor(t, f.db, sec, "investment", fmt.Sprintf(`{"type":%q,"subtype":%q}`, typ, typ))
+			return pair{sec: sec, cash: cash}
+		}
+		var buys, sells, other []pair
+		var ids []int64
+		for i := 0; i < 12; i++ {
+			desc := fmt.Sprintf("BOT %d AQTX @ %d.%02d", i+1, 100+i, (i*7)%100)
+			p := makePair(fmt.Sprintf("buy-%d", i), desc, "buy", 1, -32, day.AddDate(0, 0, -i))
+			buys = append(buys, p)
+			ids = append(ids, p.sec.ID, p.cash.ID)
+		}
+		for i := 0; i < 6; i++ {
+			desc := fmt.Sprintf("SLD %d AQTX @ %d.50", i+1, 200+i)
+			p := makePair(fmt.Sprintf("sell-%d", i), desc, "sell", -1, 32, day.AddDate(0, 0, -(i+1)))
+			sells = append(sells, p)
+			ids = append(ids, p.sec.ID, p.cash.ID)
+		}
+		for i := 0; i < 3; i++ {
+			desc := fmt.Sprintf("BOT %d ORBT @ %d.25", i+2, 50+i)
+			p := makePair(fmt.Sprintf("other-%d", i), desc, "buy", 1, -32, day.AddDate(0, 0, -(i+2)))
+			other = append(other, p)
+			ids = append(ids, p.sec.ID, p.cash.ID)
+		}
+		before := investmentCoverageState(t, f.db, ids)
+		ledgerBefore := investmentCoverageLedger(t, f.db, ids)
+		preview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
+		if err != nil {
+			t.Fatalf("broker ordinary preview: %v", err)
+		}
+		if f.fake.calls != 0 || preview.Calls != 0 || preview.SavedPatterns != 0 {
+			t.Fatalf("broker ordinary preview called model: fake=%d result=%+v", f.fake.calls, preview)
+		}
+		if after := investmentCoverageState(t, f.db, ids); after != before {
+			t.Fatalf("broker ordinary preview wrote rows: before=%s after=%s", before, after)
+		}
+		var buyGroup, sellGroup, otherGroup *service.PatternGroup
+		for i := range preview.Groups {
+			g := &preview.Groups[i]
+			switch {
+			case g.Evidence == "buy buy" && g.Count == 12 && g.Amount.String() == "-384":
+				buyGroup = g
+			case g.Evidence == "sell sell" && g.Count == 6 && g.Amount.String() == "192":
+				sellGroup = g
+			case g.Evidence == "buy buy" && g.Count == 3 && g.Amount.String() == "-96":
+				otherGroup = g
+			default:
+				t.Fatalf("unexpected broker ordinary group: %+v", g)
+			}
+		}
+		if len(preview.Groups) != 3 || buyGroup == nil || sellGroup == nil || otherGroup == nil {
+			t.Fatalf("broker ordinary groups=%d buy=%+v sell=%+v other=%+v", len(preview.Groups), buyGroup, sellGroup, otherGroup)
+		}
+		if buyGroup.Key == otherGroup.Key || buyGroup.Key == sellGroup.Key {
+			t.Fatalf("broker purposes shared keys: buy=%s other=%s sell=%s", buyGroup.Key, otherGroup.Key, sellGroup.Key)
+		}
+		applied, err := f.organizer.Organize(ctx, f.uid, false, service.PatternRequest{
+			Selected: []string{buyGroup.Key},
+			Creates:  map[string]service.PatternCategory{buyGroup.Key: {Name: "Buy", ParentName: "Investments"}},
+		})
+		if err != nil || applied.RunID == nil || applied.Updated != 24 || f.fake.calls != 0 {
+			t.Fatalf("broker buy apply=%+v err=%v calls=%d", applied, err, f.fake.calls)
+		}
+		var buyParent, buyCat model.Category
+		if err := f.db.Where("user_id = ? AND name = ?", f.uid, "Investments").First(&buyParent).Error; err != nil {
+			t.Fatalf("buy parent: %v", err)
+		}
+		if err := f.db.Where("user_id = ? AND name = ? AND parent_id = ?", f.uid, "Buy", buyParent.ID).First(&buyCat).Error; err != nil {
+			t.Fatalf("buy category: %v", err)
+		}
+		for i, p := range buys {
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.CategoryID == nil || *got.CategoryID != buyCat.ID || valueStr(got.CategorizationMethod) != "manual" || got.ReviewedAt == nil {
+					t.Fatalf("broker buy %d leg wrong: %+v", i, got)
+				}
+			}
+		}
+		for _, p := range append(sells, other...) {
+			for _, row := range []*model.Transaction{p.sec, p.cash} {
+				got := repeatReload(t, f.db, f.uid, row.ID)
+				if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+					t.Fatalf("unselected broker leg changed: %+v", got)
+				}
+			}
+		}
+		if _, err := f.organizer.UndoApply(ctx, f.uid, *applied.RunID); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			got := repeatReload(t, f.db, f.uid, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+				t.Fatalf("broker undo left row changed: %+v", got)
+			}
+		}
+		if after := investmentCoverageLedger(t, f.db, ids); after != ledgerBefore {
+			t.Fatalf("broker apply/undo changed cash flow or holdings")
+		}
+	})
 }

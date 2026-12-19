@@ -1,0 +1,168 @@
+package service
+
+import (
+	"context"
+	"strings"
+	"time"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
+)
+
+// AnalysisJobView is the browser-safe progress view of a persisted manual
+// analysis job. Group counts track analysis tasks, not ledger rows.
+type AnalysisJobView struct {
+	ID                   int64      `json:"id"`
+	State                string     `json:"state"`
+	Reanalyze            bool       `json:"reanalyze,omitempty"`
+	Since                *time.Time `json:"since,omitempty"`
+	ClassificationPrompt string     `json:"classification_prompt,omitempty"`
+	TotalGroups          int        `json:"total_groups"`
+	CompletedGroups      int        `json:"completed_groups"`
+	RemainingGroups      int        `json:"remaining_groups"`
+	FailedGroups         int        `json:"failed_groups"`
+	Batches              int        `json:"batches,omitempty"`
+	ErrorCode            string     `json:"error_code,omitempty"`
+	CreatedAt            time.Time  `json:"created_at"`
+	UpdatedAt            time.Time  `json:"updated_at"`
+}
+
+func analysisJobView(job *model.ClassificationAnalysisJob) *AnalysisJobView {
+	if job == nil {
+		return nil
+	}
+	view := &AnalysisJobView{
+		ID: job.ID, State: job.State, Reanalyze: job.Reanalyze, Since: job.Since,
+		ClassificationPrompt: job.ClassificationPrompt,
+		TotalGroups:          job.TotalTasks, CompletedGroups: job.CompletedTasks,
+		RemainingGroups: job.RemainingTasks, FailedGroups: job.FailedTasks,
+		Batches: job.Batches, CreatedAt: job.CreatedAt, UpdatedAt: job.UpdatedAt,
+	}
+	if job.LastError != nil {
+		view.ErrorCode = *job.LastError
+	}
+	return view
+}
+
+func (s *CategorizationRuleService) LatestAnalysisJob(ctx context.Context, uid int64) (*AnalysisJobView, error) {
+	repo := repository.NewClassificationQueueRepository(s.db)
+	job, err := repo.LatestAnalysisJob(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	return analysisJobView(job), nil
+}
+
+func (s *CategorizationRuleService) PauseAnalysisJob(ctx context.Context, uid int64) (*AnalysisJobView, error) {
+	repo := repository.NewClassificationQueueRepository(s.db)
+	job, err := repo.PauseAnalysisJob(ctx, uid, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	return analysisJobView(job), nil
+}
+
+func (s *CategorizationRuleService) ResumeAnalysisJob(ctx context.Context, uid int64, retry bool) (*AnalysisJobView, error) {
+	repo := repository.NewClassificationQueueRepository(s.db)
+	job, err := repo.ResumeAnalysisJob(ctx, uid, retry, time.Now().UTC())
+	if err != nil {
+		return nil, err
+	}
+	if job != nil && job.State == "running" {
+		NotifyClassificationWork()
+	}
+	return analysisJobView(job), nil
+}
+
+// StartAnalysisJob validates a confirmed Organize analysis preview once,
+// persists its pending tasks in the classification queue and wakes the
+// background worker. Repeating the start while a job is active returns the
+// existing job without adding tasks or paid calls.
+func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid int64, req PatternRequest) (ApplyResult, error) {
+	res := ApplyResult{DryRun: true, ReanalyzeSince: req.Since}
+	if s.db == nil {
+		return res, ErrPatternChanged
+	}
+	repo := repository.NewClassificationQueueRepository(s.db)
+	if active, err := repo.ActiveAnalysisJob(ctx, uid); err != nil {
+		return res, err
+	} else if active != nil {
+		res.AnalysisJob = analysisJobView(active)
+		res.AnalysisKey = active.AnalysisKey
+		res.ReanalyzeSince = active.Since
+		res.ClassificationPrompt = active.ClassificationPrompt
+		res.PendingPatterns = active.RemainingTasks
+		return res, nil
+	}
+	if !req.Reanalyze {
+		req.Since = nil
+	} else if req.Since == nil {
+		return res, ErrPatternChanged
+	} else if req.Since.IsZero() || req.Since.After(time.Now().UTC()) {
+		return res, ErrPatternChanged
+	}
+	res.ReanalyzeSince = req.Since
+	if draft := strings.TrimSpace(req.ClassificationPrompt); draft != "" && draft != categorization.DefaultGuidance {
+		if req.Since == nil || !req.Reanalyze || len(draft) > 8192 {
+			return res, ErrPatternChanged
+		}
+		res.ClassificationPrompt = draft
+	}
+	b, err := s.patterns(ctx, uid, false, req.Since, &res)
+	if err != nil {
+		return res, err
+	}
+	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
+		return res, ErrCategorizationSettings
+	}
+	res.AnalysisKey = b.analysisKey()
+	if req.AnalysisKey == "" || req.AnalysisKey != res.AnalysisKey {
+		return res, ErrPatternChanged
+	}
+	res.PendingPatterns = len(b.pending)
+	if b.since != nil && b.config != nil {
+		res.Estimate = b.estimate(s.batchSize)
+	}
+	tasks := make([]repository.AnalysisJobTask, 0, len(b.pending))
+	for _, task := range b.pending {
+		tasks = append(tasks, repository.AnalysisJobTask{
+			TaskID: task.id(), AccountID: task.candidate.AccountID,
+			TransactionID: task.representativeID, TransactionUpdatedAt: task.representativeUpdatedAt,
+		})
+	}
+	spec := repository.AnalysisJobSpec{
+		Reanalyze: req.Reanalyze, Since: req.Since,
+		ClassificationPrompt: res.ClassificationPrompt, AnalysisKey: res.AnalysisKey,
+	}
+	job, created, err := repo.CreateAnalysisJob(ctx, uid, spec, tasks, time.Now().UTC())
+	if err != nil {
+		return res, err
+	}
+	res.AnalysisJob = analysisJobView(job)
+	res.AnalysisKey = job.AnalysisKey
+	if job.State == "completed" {
+		res.PendingPatterns = 0
+	}
+	if created && job.State == "running" {
+		NotifyClassificationWork()
+	}
+	return res, nil
+}
+
+func (s *CategorizationRuleService) analysisJobBook(ctx context.Context, uid int64, job *model.ClassificationAnalysisJob) (*patternBook, *ApplyResult, error) {
+	res := &ApplyResult{DryRun: true, ReanalyzeSince: job.Since}
+	if draft := strings.TrimSpace(job.ClassificationPrompt); draft != "" && draft != categorization.DefaultGuidance {
+		res.ClassificationPrompt = draft
+	}
+	b, err := s.patterns(ctx, uid, false, job.Since, res)
+	if err != nil {
+		return nil, res, err
+	}
+	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
+		return nil, res, ErrCategorizationSettings
+	}
+	res.AnalysisKey = b.analysisKey()
+	res.PendingPatterns = len(b.pending)
+	return b, res, nil
+}
