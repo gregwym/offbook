@@ -109,8 +109,9 @@ type Verdict struct {
 type Categorizer interface {
 	// Categorize proposes a category for each candidate it can. A CategorySlug
 	// is always one of options; an empty one means no listed category fits and
-	// NewName (with an optional Parent) names the missing category. A partial result with AnalysisInvalid contains
-	// only verified suggestions. Omitted refs then remain pending.
+	// NewName (with an optional Parent) names the missing category. With neither,
+	// the categorizer answered that it has no suggestion. A partial result with
+	// AnalysisInvalid contains only verified answers; omitted refs stay pending.
 	// A Candidate with no confident guess may be omitted from the result
 	// entirely; callers must not assume len(result) == len(candidates).
 	Categorize(ctx context.Context, candidates []Candidate, options []CategoryOption) ([]Verdict, error)

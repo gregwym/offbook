@@ -126,10 +126,7 @@ func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid in
 	}
 	tasks := make([]repository.AnalysisJobTask, 0, len(b.pending))
 	for _, task := range b.pending {
-		tasks = append(tasks, repository.AnalysisJobTask{
-			TaskID: task.id(), AccountID: task.candidate.AccountID,
-			TransactionID: task.representativeID, TransactionUpdatedAt: task.representativeUpdatedAt,
-		})
+		tasks = append(tasks, queueTask(task))
 	}
 	spec := repository.AnalysisJobSpec{
 		Reanalyze: req.Reanalyze, Since: req.Since,

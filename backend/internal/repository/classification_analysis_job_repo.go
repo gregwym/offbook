@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -302,7 +303,7 @@ func (r *classificationQueueRepo) MarkAnalysisTasksProcessing(ctx context.Contex
 	for _, chunk := range slicesChunk(taskIDs, 500) {
 		if err := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
 			Where("job_id = ? AND kind = 'manual' AND task_id IN ?", jobID, chunk).
-			Updates(map[string]any{"state": "processing", "locked_until": until, "attempts": gorm.Expr("attempts + 1"), "updated_at": now}).Error; err != nil {
+			Updates(map[string]any{"state": "processing", "locked_until": until, "updated_at": now}).Error; err != nil {
 			return err
 		}
 	}
@@ -326,18 +327,30 @@ func (r *classificationQueueRepo) CompleteAnalysisTasks(ctx context.Context, job
 	return total, nil
 }
 
-func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, code string, now time.Time) error {
-	if len(taskIDs) == 0 {
+// FailAnalysisTasks keeps tasks pending with their failure. attempts counts
+// consecutive failures with the same code, so the number of automatic resends
+// survives a pause, a restart and a new budget day. Tasks that joined the job
+// after it started have no row yet and get one here.
+func (r *classificationQueueRepo) FailAnalysisTasks(ctx context.Context, userID, jobID int64, tasks []AnalysisJobTask, code string, now time.Time) error {
+	if len(tasks) == 0 {
 		return nil
 	}
-	for _, chunk := range slicesChunk(taskIDs, 500) {
-		if err := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
-			Where("job_id = ? AND kind = 'manual' AND task_id IN ?", jobID, chunk).
-			Updates(map[string]any{"state": "pending", "locked_until": nil, "last_error": code, "updated_at": now}).Error; err != nil {
-			return err
+	items := make([]model.ClassificationWorkItem, len(tasks))
+	for i, task := range tasks {
+		items[i] = model.ClassificationWorkItem{
+			UserID: userID, Kind: "manual", JobID: &jobID, TaskID: &task.TaskID,
+			AccountID: task.AccountID, TransactionID: task.TransactionID, TransactionUpdatedAt: task.TransactionUpdatedAt,
+			State: "pending", AvailableAt: now, Attempts: 1, LastError: &code, CreatedAt: now, UpdatedAt: now,
 		}
 	}
-	return nil
+	return r.db.WithContext(ctx).Clauses(clause.OnConflict{
+		Columns:     []clause.Column{{Name: "job_id"}, {Name: "task_id"}},
+		TargetWhere: clause.Where{Exprs: []clause.Expression{clause.Expr{SQL: "kind = 'manual'"}}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"state": "pending", "locked_until": nil, "last_error": code, "updated_at": now,
+			"attempts": gorm.Expr("CASE WHEN classification_work_items.last_error = ? THEN classification_work_items.attempts + 1 ELSE 1 END", code),
+		}),
+	}).CreateInBatches(items, 500).Error
 }
 
 // RecoverAnalysisJobs resets unfinished manual work after a process restart.

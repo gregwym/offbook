@@ -379,6 +379,74 @@ func TestManualAnalysisBackgroundUsesPersistentBudget(t *testing.T) {
 	}
 }
 
+// The number of resends belongs to the task, not to one worker run: neither a
+// new budget day nor a restart gives an unusable row extra automatic tries.
+func TestManualAnalysisBackgroundResendsUnusableRowOnce(t *testing.T) {
+	for _, joined := range []bool{false, true} {
+		t.Run(fmt.Sprintf("joined after start=%v", joined), func(t *testing.T) {
+			g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
+			mkTxn(t, g, uid, acct, merchant("Unusable Market"))
+			startOrdinaryJob(t, svc, uid)
+			want := 2
+			if joined {
+				mkTxn(t, g, uid, acct, merchant("Unusable Cafe"))
+				want = 4
+			}
+			fake.respond = func([]categorization.Candidate) []categorization.Verdict { return nil }
+			fake.err = service.AnalysisInvalid
+			now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+			for day := range want + 1 {
+				clock := func() time.Time { return now.Add(time.Duration(day) * 24 * time.Hour) }
+				if _, err := manualWorkerFor(g, fake, settings, svc, 1).WithClock(clock).RunOnce(t.Context()); err != nil {
+					t.Fatalf("day %d: %v", day, err)
+				}
+			}
+			job := jobFromDB(t, g, uid)
+			if job.State != "failed" || job.FailedTasks != want/2 || job.LastError == nil || *job.LastError != string(service.AnalysisInvalid) || fake.calls != want {
+				t.Fatalf("job=%+v calls=%d want %d", job, fake.calls, want)
+			}
+			// The owner's Try again starts over for the same task.
+			fake.respond, fake.err = groceryAnswer, nil
+			if _, err := svc.ResumeAnalysisJob(t.Context(), uid, true); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manualWorkerFor(g, fake, settings, svc, 100).RunOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			if job = jobFromDB(t, g, uid); job.State != "completed" || job.RemainingTasks != 0 {
+				t.Fatalf("after retry: %+v", job)
+			}
+		})
+	}
+}
+
+// One usable answer, one explicit "no suggestion" and one unusable row: only
+// the unusable row is sent again.
+func TestManualAnalysisBackgroundKeepsExplicitNoSuggestion(t *testing.T) {
+	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 3)
+	for _, name := range []string{"Mixed Market", "Mixed Cafe", "Mixed Books"} {
+		mkTxn(t, g, uid, acct, merchant(name))
+	}
+	startOrdinaryJob(t, svc, uid)
+	var sent []int
+	fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+		sent = append(sent, len(in))
+		if len(sent) == 1 {
+			fake.err = service.AnalysisInvalid
+			return append(groceryAnswer(in[:1]), categorization.Verdict{Ref: 1})
+		}
+		fake.err = nil
+		return groceryAnswer(in)
+	}
+	if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
+		t.Fatalf("worker: %v", err)
+	}
+	job := jobFromDB(t, g, uid)
+	if job.State != "completed" || job.CompletedTasks != 3 || len(sent) != 2 || sent[0] != 3 || sent[1] != 1 {
+		t.Fatalf("job=%+v sent=%v", job, sent)
+	}
+}
+
 func TestManualAnalysisBackgroundFollowsLedgerChanges(t *testing.T) {
 	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
 	mkTxn(t, g, uid, acct, merchant("Ledger Market"))

@@ -402,50 +402,51 @@ func (r *verdictParseReport) reject(kind string) {
 
 // settleVerdict reads the category a row names. A category outside the list is
 // the model's proposal for a missing one, so it becomes a new-category verdict
-// without a slug instead of an unusable row. answered is false for an explicit
-// "no category"; ok is false only when the row cannot be understood.
-func settleVerdict(v *categorization.Verdict, slugs map[string]struct{}) (answered, ok bool) {
+// without a slug instead of an unusable row. An explicit "no category" is an
+// answer too: it names nothing. It reports false only for a row it cannot read.
+func settleVerdict(v *categorization.Verdict, slugs map[string]struct{}) bool {
 	slug := strings.TrimSpace(v.CategorySlug)
 	v.NewName = strings.TrimSpace(v.NewName)
 	if _, known := slugs[slug]; known && slug != "" {
 		v.CategorySlug = slug
-		return true, true
+		return true
 	}
 	v.CategorySlug = ""
 	if v.NewName != "" {
-		return true, true
+		return true
 	}
 	switch strings.ToLower(slug) {
 	case "", "none", "null", "n/a", "unknown", "uncertain", "uncategorized":
-		return false, true
+		*v = categorization.Verdict{Ref: v.Ref}
+		return true
 	}
 	words := strings.Join(strings.Fields(strings.NewReplacer("-", " ", "_", " ").Replace(slug)), " ")
 	if words == "" || utf8.RuneCountInString(words) > service.MaxCategoryName {
-		return false, false
+		return false
 	}
 	v.NewName = cases.Title(language.English, cases.NoLower).String(words)
-	return true, true
+	return true
 }
 
-// useExistingNames turns a proposal that repeats a listed category's name into
-// a verdict for that category.
+// useExistingNames turns a proposal for a category that is already listed into
+// a verdict for that category. The parent has to match as well: the same name
+// in another place is a different category, and creating it is the owner's call.
 func useExistingNames(verdicts []categorization.Verdict, options []categorization.CategoryOption) {
-	slugByName := make(map[string]string, len(options))
+	names := make(map[string]string, len(options))
 	for _, o := range options {
-		name := strings.ToLower(o.Name)
-		if _, dup := slugByName[name]; dup {
-			slugByName[name] = ""
-			continue
-		}
-		slugByName[name] = o.Slug
+		names[o.Slug] = o.Name
 	}
 	for i := range verdicts {
 		v := &verdicts[i]
-		if v.CategorySlug != "" {
+		if v.CategorySlug != "" || v.NewName == "" {
 			continue
 		}
-		if slug := slugByName[strings.ToLower(v.NewName)]; slug != "" {
-			v.CategorySlug, v.NewName, v.Parent = slug, "", ""
+		parent := strings.TrimSpace(v.Parent)
+		for _, o := range options {
+			if strings.EqualFold(o.Name, v.NewName) && (parent == o.Parent || o.Parent != "" && strings.EqualFold(parent, names[o.Parent])) {
+				v.CategorySlug, v.NewName, v.Parent = o.Slug, "", ""
+				break
+			}
 		}
 	}
 }
@@ -508,16 +509,13 @@ func parseCategorizeJSONReport(text string, count int, slugs map[string]struct{}
 			}
 			continue
 		}
-		answered, ok := settleVerdict(&item.Verdict, slugs)
-		if !ok {
+		item.Verdict.Confidence = *item.Confidence
+		if !settleVerdict(&item.Verdict, slugs) {
 			failure = service.AnalysisInvalid
 			report.reject("unknown_category")
 			continue
 		}
-		if answered {
-			item.Verdict.Confidence = *item.Confidence
-			byRef[ref] = &item.Verdict
-		}
+		byRef[ref] = &item.Verdict
 	}
 	out := make([]categorization.Verdict, 0, len(wire.Verdicts))
 	for _, v := range byRef {
@@ -602,15 +600,12 @@ func parseCompactVerdictCSVReport(s string, count int, slugs map[string]struct{}
 		if len(row) > 5 {
 			v.Reason = strings.TrimSpace(strings.Join(row[5:], ","))
 		}
-		answered, ok := settleVerdict(&v, slugs)
-		if !ok {
+		if !settleVerdict(&v, slugs) {
 			failure = service.AnalysisInvalid
 			report.reject("unknown_category")
 			continue
 		}
-		if answered {
-			byRef[ref] = &v
-		}
+		byRef[ref] = &v
 	}
 	out := make([]categorization.Verdict, 0, len(rows))
 	for _, v := range byRef {
