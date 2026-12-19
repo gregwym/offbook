@@ -192,9 +192,19 @@ func (b *patternBook) populateCandidate(g *pattern) {
 // older cached suggestions) into a small deduplicated cross-batch context.
 func (b *patternBook) priorProposalSummary() []categorization.ProposalSummary {
 	type key struct{ category, name, parent string }
+	// Only cached verdicts for analyzable groups in the current scan belong to
+	// this pass. Older model/effort rows, removed groups and stale history keys
+	// stay out of the cross-batch summary instead of steering new proposals.
+	relevant := make(map[string]bool, len(b.groups))
+	for _, g := range b.groups {
+		if g == nil || g.evidenceOnly || !g.eligible || g.cacheKey == "" {
+			continue
+		}
+		relevant[g.cacheKey] = true
+	}
 	counts := map[key]int{}
 	for k, cached := range b.cache {
-		if strings.HasPrefix(k, "skip:") || cached.Pattern == nil || *cached.Pattern == "" {
+		if !relevant[k] || strings.HasPrefix(k, "skip:") || cached.Pattern == nil || *cached.Pattern == "" {
 			continue
 		}
 		var v categorization.Verdict
