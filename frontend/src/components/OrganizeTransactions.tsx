@@ -89,9 +89,13 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
   const [draft, setDraft] = useState(guidance ?? original ?? '')
   const edited = draft.trim() !== (guidance ?? original ?? '')
   const tooLong = new TextEncoder().encode(draft.trim()).length > 8192
+  const hasEstimate = estimate.patterns > 0 || estimate.calls > 0
+  const summaryOnly = estimate.patterns === 0 && estimate.calls > 0
   return <section aria-label="Re-analyze all merchants" className="space-y-3">
     <h3 className="text-xl font-semibold text-gray-900">Re-analyze all merchants</h3>
-    <p>Asks {model} again about every merchant, including ones you categorized yourself, using your current categories. Your own categories only change if you pick a suggestion.</p>
+    <p>{summaryOnly
+      ? `Reviews your existing categories and their transactions with ${model} for read-only rename, merge or move suggestions. Completed merchant analysis is kept.`
+      : `Asks ${model} again about every merchant, including ones you categorized yourself, using your current categories. Your own categories only change if you pick a suggestion.`}</p>
     {original && <div className="space-y-2">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <label htmlFor="scan-guidance" className="font-medium">Classification prompt</label>
@@ -104,13 +108,14 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
       <p id="scan-hint" className="text-sm text-gray-600">Only for this scan. Editing starts a new scan. Automatic classification keeps the shared default guidance.</p>
       {tooLong && <p role="alert">Shorten the prompt to 8 KB or less.</p>}
     </div>}
-    {edited ? <p>Update the estimate before starting. This won’t call the model.</p> : estimate.patterns ? <p className="rounded-xl bg-gray-50 p-4">
+    {edited ? <p>Update the estimate before starting. This won’t call the model.</p> : hasEstimate ? <p className="rounded-xl bg-gray-50 p-4">
       Estimate: {number(estimate.patterns)} {estimate.patterns === 1 ? 'merchant' : 'merchants'} · {number(estimate.calls)} AI {estimate.calls === 1 ? 'call' : 'calls'} · about {tokens(estimate.input_tokens + estimate.output_tokens)} tokens · {dollars(estimate.usd)} (estimate)
       <span className="block text-xs text-gray-600">Thinking depth: {depths[estimate.effort] ?? estimate.effort}. Change it in Settings.</span>
+      {summaryOnly && <span className="block text-xs text-gray-600">Only the existing-category review remains. Saved merchant analysis will not be sent again.</span>}
     </p> : <p>No merchants to analyze.</p>}
     <div className="flex items-center justify-end gap-2">
       <button type="button" disabled={busy} className="min-h-11 px-2 text-indigo-700" onClick={onCancel}>Cancel</button>
-      <button type="button" disabled={busy || tooLong || (edited ? !draft.trim() : !estimate.patterns)} onClick={() => edited ? onEstimate(draft.trim()) : onStart()}
+      <button type="button" disabled={busy || tooLong || (edited ? !draft.trim() : !hasEstimate)} onClick={() => edited ? onEstimate(draft.trim()) : onStart()}
         className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">{edited ? 'Update estimate' : 'Start'}</button>
     </div>
     <p className="text-xs text-gray-600">Analysis runs on the server after you start. You can close this page or switch devices and it keeps going. Nothing is applied automatically.</p>
@@ -515,7 +520,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         setOffer(undefined)
         setChoosing(false)
         reset(offer)
-        if (offer.model && offer.pending_patterns) await startBackgroundJob(pass, offer.pending_patterns)
+        if (offer.model && (offer.pending_patterns || offer.estimate?.calls)) await startBackgroundJob(pass, offer.pending_patterns ?? 0)
         return
       }
       if (action === 'analyze-new') {

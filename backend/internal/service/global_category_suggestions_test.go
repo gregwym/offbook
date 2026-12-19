@@ -322,8 +322,9 @@ func TestGlobalCategorySuggestions(t *testing.T) {
 			t.Fatalf("waiting summary=%+v reviews=%d calls=%d", waiting, f.fake.reviewCalls, f.fake.calls)
 		}
 		preview, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
-		if err != nil || preview.PendingPatterns != 0 || len(preview.Groups) == 0 || len(preview.CategorySuggestions) != 0 {
-			t.Fatalf("waiting preview=%+v err=%v", preview, err)
+		if err != nil || preview.PendingPatterns != 0 || preview.Estimate == nil || preview.Estimate.Patterns != 0 ||
+			preview.Estimate.Calls != 1 || len(preview.Groups) == 0 || len(preview.CategorySuggestions) != 0 {
+			t.Fatalf("waiting preview=%+v estimate=%+v err=%v", preview, preview.Estimate, err)
 		}
 		now = now.Add(24 * time.Hour)
 		if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 1).WithClock(func() time.Time { return now }).RunOnce(t.Context()); err != nil {
@@ -340,6 +341,33 @@ func TestGlobalCategorySuggestions(t *testing.T) {
 		final, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
 		if err != nil || len(final.CategorySuggestions) != 3 {
 			t.Fatalf("final suggestions=%+v err=%v", final.CategorySuggestions, err)
+		}
+	})
+
+	t.Run("legacy running reanalysis with no summary state completes its summary", func(t *testing.T) {
+		f := newGlobalSuggestionFixture(t)
+		f.fake.review = f.categorySuggestionReview
+		_, _ = f.startGlobal(t)
+		now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
+		// Finish the candidate batch but leave the summary waiting on budget.
+		if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 1).WithClock(func() time.Time { return now }).RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		waiting := jobFromDB(t, f.db, f.uid)
+		if waiting.State != "running" || waiting.SummaryState != "pending" || waiting.LastError == nil || *waiting.LastError != "ANALYSIS_BUDGET" {
+			t.Fatalf("waiting summary=%+v", waiting)
+		}
+		// Simulate a job row created before migration 000076, whose summary
+		// columns were added with the empty default.
+		if err := f.db.Model(&model.ClassificationAnalysisJob{}).Where("id = ?", waiting.ID).Update("summary_state", "").Error; err != nil {
+			t.Fatal(err)
+		}
+		if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 10).WithClock(func() time.Time { return now.Add(24 * time.Hour) }).RunOnce(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		completed := jobFromDB(t, f.db, f.uid)
+		if completed.State != "completed" || completed.SummaryState != "completed" || f.fake.calls != 1 || f.fake.reviewCalls != 1 {
+			t.Fatalf("legacy completed=%+v candidate calls=%d reviews=%d", completed, f.fake.calls, f.fake.reviewCalls)
 		}
 	})
 

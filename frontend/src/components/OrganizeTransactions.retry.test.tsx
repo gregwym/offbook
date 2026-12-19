@@ -785,6 +785,44 @@ describe('OrganizeTransactions background progress', () => {
     expect(applyBodies.some(b => Boolean(b.analyze))).toBe(false)
   })
 
+  it('shows a summary-only estimate and starts the existing category review', async () => {
+    const starts: Record<string, unknown>[] = []
+    const since = '2026-12-15T20:00:00.123456Z'
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        const base = { dry_run: true, scanned: 3, updated: 0, skipped_manual: 0, model: 'openai / demo' }
+        if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 0 } })
+        if (!body.since) {
+          return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'summary-only', pending_patterns: 0,
+            estimate: { patterns: 0, calls: 1, input_tokens: 1200, output_tokens: 240, effort: 'none' } } })
+        }
+        return HttpResponse.json({ data: { ...base, reanalyze_since: since, pending_patterns: 0, groups: [savedGroup] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        starts.push(body)
+        return HttpResponse.json({ data: jobView({ id: 23, reanalyze: true, since, state: 'running', summary_state: 'pending',
+          total_groups: 0, completed_groups: 0, remaining_groups: 0, failed_groups: 0 }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => HttpResponse.json({ data: jobView({ id: 23, reanalyze: true, since,
+        state: 'completed', summary_state: 'completed', total_groups: 0, completed_groups: 0, remaining_groups: 0, failed_groups: 0 }) })),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-analyze all merchants' }))
+    const panel = await screen.findByRole('region', { name: 'Re-analyze all merchants' })
+    expect(panel).not.toHaveTextContent('No merchants to analyze.')
+    expect(panel).toHaveTextContent('Estimate: 0 merchants · 1 AI call · about 1k tokens')
+    const start = within(panel).getByRole('button', { name: 'Start' })
+    expect(start).toBeEnabled()
+    fireEvent.click(start)
+    await waitFor(() => expect(starts).toEqual([
+      { action: 'start', reanalyze: true, since, analysis_key: 'summary-only' },
+    ]))
+    expect(await screen.findByText('Review transactions')).toBeVisible()
+  })
+
   it('hides the category suggestions section when the summary is empty', async () => {
     const since = '2026-12-15T20:00:00.123456Z'
     server.use(

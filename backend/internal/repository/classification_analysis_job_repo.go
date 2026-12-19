@@ -367,7 +367,7 @@ func (r *classificationQueueRepo) BeginAnalysisJobSummary(ctx context.Context, i
 	}
 	until := now.Add(lease)
 	res := r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
-		Where("id = ? AND state = 'running' AND summary_state IN ('pending', 'failed')", id).
+		Where("id = ? AND state = 'running' AND summary_state IN ('', 'pending', 'failed')", id).
 		Updates(map[string]any{"summary_state": "running", "summary_error": nil, "locked_until": until, "updated_at": now})
 	if res.Error != nil {
 		return nil, res.Error
