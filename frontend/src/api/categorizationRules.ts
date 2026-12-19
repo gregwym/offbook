@@ -1,5 +1,6 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
+  AnalysisJob,
   ApplyResult,
   ApplyScope,
   PatternCategory,
@@ -78,5 +79,29 @@ export async function previewDraftRule(
     { ...input, ...(ruleId ? { rule_id: ruleId } : {}) },
     { signal },
   )
+  return res.data.data
+}
+
+export type StartAnalysisInput = {
+  reanalyze?: boolean
+  since?: string
+  analysis_key?: string
+  classification_prompt?: string
+}
+
+// Starts (or returns the active) persisted manual analysis job. The server
+// performs the paid batches in the background.
+export async function startAnalysis(input: StartAnalysisInput): Promise<AnalysisJob> {
+  const res = await apiClient.post<ApiItem<AnalysisJob>>('/categorization-rules/analysis', { action: 'start', ...input })
+  return res.data.data
+}
+
+export async function getAnalysisJob(): Promise<AnalysisJob | null> {
+  const res = await apiClient.get<ApiItem<AnalysisJob | null>>('/categorization-rules/analysis')
+  return res.data.data
+}
+
+export async function analysisAction(action: 'pause' | 'resume' | 'retry'): Promise<AnalysisJob> {
+  const res = await apiClient.post<ApiItem<AnalysisJob>>('/categorization-rules/analysis', { action })
   return res.data.data
 }

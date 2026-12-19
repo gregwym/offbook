@@ -9,10 +9,13 @@ import "time"
 type ClassificationWorkItem struct {
 	ID                   int64     `gorm:"primaryKey"`
 	UserID               int64     `gorm:"not null"`
+	Kind                 string    `gorm:"not null;default:auto"`
 	AccountID            int64     `gorm:"not null"`
 	TransactionID        int64     `gorm:"not null"`
 	TransactionUpdatedAt time.Time `gorm:"not null"`
 	State                string    `gorm:"not null;default:pending"`
+	JobID                *int64
+	TaskID               *string
 	AvailableAt          time.Time `gorm:"not null"`
 	LockedUntil          *time.Time
 	Attempts             int `gorm:"not null;default:0"`

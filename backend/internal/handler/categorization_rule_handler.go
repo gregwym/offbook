@@ -3,6 +3,7 @@ package handler
 import (
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
@@ -26,6 +27,8 @@ func (h *CategorizationRuleHandler) Register(g *gin.RouterGroup) {
 	g.PATCH("/categorization-rules/:id", h.Update)
 	g.DELETE("/categorization-rules/:id", h.Delete)
 	g.POST("/categorization-rules/apply", h.Apply)
+	g.GET("/categorization-rules/analysis", h.AnalysisStatus)
+	g.POST("/categorization-rules/analysis", h.AnalysisAction)
 	g.POST("/categorization-rules/preview", h.PreviewDraft)
 	g.POST("/categorization-rules/reorder", h.Reorder)
 	g.GET("/categorization-rules/apply-runs/latest", h.LatestApplyRun)
@@ -99,7 +102,14 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 		}
 	}
 	if req.Scope == "organize" {
-		result, err := h.svc.Organize(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.DryRun, req.PatternRequest)
+		var result service.ApplyResult
+		var err error
+		if req.DryRun && req.Analyze {
+			// Manual Organize analysis runs as a persisted background job.
+			result, err = h.svc.StartAnalysisJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.PatternRequest)
+		} else {
+			result, err = h.svc.Organize(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.DryRun, req.PatternRequest)
+		}
 		if err != nil {
 			var failure service.AnalysisFailure
 			switch {
@@ -137,6 +147,100 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": result})
+}
+
+// AnalysisStatus returns the latest persisted manual Organize analysis job so
+// a page refresh, another device or restart can resume progress without
+// depending on the original request.
+func (h *CategorizationRuleHandler) AnalysisStatus(c *gin.Context) {
+	view, err := h.svc.LatestAnalysisJob(c.Request.Context(), auth.MustUserID(c.Request.Context()))
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": view})
+}
+
+type analysisActionRequest struct {
+	Action               string     `json:"action"`
+	Reanalyze            bool       `json:"reanalyze"`
+	Since                *time.Time `json:"since"`
+	AnalysisKey          string     `json:"analysis_key"`
+	ClassificationPrompt string     `json:"classification_prompt"`
+}
+
+// AnalysisAction starts, pauses, resumes or retries the owner's persisted
+// manual analysis job. Starting never waits for a provider batch in the HTTP
+// request; the background worker does the paid calls.
+func (h *CategorizationRuleHandler) AnalysisAction(c *gin.Context) {
+	var req analysisActionRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
+		return
+	}
+	if req.Action == "" {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unknown analysis action", "code": "INVALID_REQUEST"})
+		return
+	}
+	ctx := c.Request.Context()
+	uid := auth.MustUserID(ctx)
+	switch req.Action {
+	case "start":
+		result, err := h.svc.StartAnalysisJob(ctx, uid, service.PatternRequest{
+			Analyze: true, Reanalyze: req.Reanalyze, Since: req.Since,
+			AnalysisKey: req.AnalysisKey, ClassificationPrompt: req.ClassificationPrompt,
+		})
+		if err != nil {
+			h.writeAnalysisError(c, result, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": result.AnalysisJob})
+	case "pause":
+		view, err := h.svc.PauseAnalysisJob(ctx, uid)
+		if err != nil {
+			h.writeServiceError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": view})
+	case "resume":
+		view, err := h.svc.ResumeAnalysisJob(ctx, uid, false)
+		if err != nil {
+			h.writeServiceError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": view})
+	case "retry":
+		view, err := h.svc.ResumeAnalysisJob(ctx, uid, true)
+		if err != nil {
+			h.writeServiceError(c, err)
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"data": view})
+	default:
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unknown analysis action", "code": "INVALID_REQUEST"})
+	}
+}
+
+func (h *CategorizationRuleHandler) writeAnalysisError(c *gin.Context, result service.ApplyResult, err error) {
+	var failure service.AnalysisFailure
+	switch {
+	case errors.Is(err, service.ErrPatternChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": service.ErrPatternChanged.Error(), "code": "PATTERN_CHANGED", "pending_patterns": result.PendingPatterns})
+	case errors.Is(err, service.ErrCategorizationSettings):
+		c.JSON(http.StatusConflict, gin.H{"error": service.ErrCategorizationSettings.Error(), "code": "ANALYSIS_SETTINGS"})
+	case errors.Is(err, service.ErrAnalysisBusy):
+		c.JSON(http.StatusConflict, gin.H{"error": service.ErrAnalysisBusy.Error(), "code": "ANALYSIS_BUSY"})
+	case errors.As(err, &failure):
+		body := gin.H{"error": "Provider analysis failed", "code": failure, "pending_patterns": result.PendingPatterns}
+		if result.SavedPatterns > 0 {
+			body["data"] = result
+		}
+		c.JSON(http.StatusBadGateway, body)
+	case errors.Is(err, service.ErrAnalysisSave):
+		c.JSON(http.StatusInternalServerError, gin.H{"error": service.ErrAnalysisSave.Error(), "code": "ANALYSIS_SAVE", "saved_patterns": result.SavedPatterns, "pending_patterns": result.PendingPatterns})
+	default:
+		h.writeServiceError(c, err)
+	}
 }
 
 type previewDraftRequest struct {

@@ -63,6 +63,23 @@ export type UpdateRuleInput = Partial<CreateRuleInput> & {
   clear_amount_max?: boolean
 }
 
+export type AnalysisJobState = 'running' | 'paused' | 'completed' | 'failed'
+export type AnalysisJob = {
+  id: number
+  state: AnalysisJobState
+  reanalyze?: boolean
+  since?: string
+  classification_prompt?: string
+  total_groups: number
+  completed_groups: number
+  remaining_groups: number
+  failed_groups: number
+  batches?: number
+  error_code?: string
+  created_at: string
+  updated_at: string
+}
+
 export type PatternCategory = { name: string, parent_id?: number, parent_name?: string }
 export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean, parent_id?: number }
 export type PatternGroup = {
@@ -143,6 +160,7 @@ export type ApplyResult = {
   classification_prompt?: string
   reanalyze_since?: string
   estimate?: AnalysisEstimate
+  analysis_job?: AnalysisJob
 }
 
 // Labeled guess shown before a re-analysis. usd is absent when the model

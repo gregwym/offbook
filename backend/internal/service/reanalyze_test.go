@@ -350,12 +350,20 @@ func TestReanalyzeEligiblePatterns(t *testing.T) {
 	}
 }
 
-// The organizer HTTP handler must pass reanalyze and since through unchanged
-// to preview, analyze and apply (#954).
+// The organizer HTTP handler binds reanalyze/since/prompt to a persisted
+// background job instead of running a paid batch inside the request (#977).
 func TestReanalyzeHandlerBindsSince(t *testing.T) {
 	_, uid, acct, _, g := newRuleApplySvc(t)
+	g.Exec("DELETE FROM classification_budget_days")
+	g.Exec("DELETE FROM classification_work_items WHERE user_id = ?", uid)
+	g.Exec("DELETE FROM classification_analysis_jobs WHERE user_id = ?", uid)
+	t.Cleanup(func() {
+		g.Exec("DELETE FROM classification_budget_days")
+		g.Exec("DELETE FROM classification_work_items WHERE user_id = ?", uid)
+		g.Exec("DELETE FROM classification_analysis_jobs WHERE user_id = ?", uid)
+	})
 	f := &fakeCategorizer{respond: groceryAnswer}
-	svc, _ := patternsForTest(t, g, uid, f)
+	svc, settings := patternsForTest(t, g, uid, f)
 	mkTxn(t, g, uid, acct, merchant("Cafe"))
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -382,15 +390,112 @@ func TestReanalyzeHandlerBindsSince(t *testing.T) {
 		}
 		return reply.Data
 	}
+	getStatus := func() *service.AnalysisJobView {
+		t.Helper()
+		w := httptest.NewRecorder()
+		r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/categorization-rules/analysis", nil))
+		if w.Code != http.StatusOK {
+			t.Fatalf("status=%d body=%s", w.Code, w.Body)
+		}
+		var reply struct {
+			Data *service.AnalysisJobView `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply.Data
+	}
 	start := post(`{"scope":"organize","dry_run":true,"reanalyze":true}`, http.StatusOK)
 	if start.ReanalyzeSince == nil || start.ReanalyzeSince.Nanosecond()%1000 != 0 || start.PendingPatterns != 1 || start.Estimate == nil || start.AnalysisKey == "" {
 		t.Fatalf("start %+v", start)
 	}
 	since := start.ReanalyzeSince.UTC().Format(time.RFC3339Nano)
+	// The old synchronous route now persists a job and returns immediately.
 	analyzed := post(fmt.Sprintf(`{"scope":"organize","dry_run":true,"reanalyze":true,"since":%q,"analyze":true,"analysis_key":%q}`, since, start.AnalysisKey), http.StatusOK)
-	if analyzed.Calls != 1 || analyzed.PendingPatterns != 0 || f.calls != 1 {
-		t.Fatalf("analyzed %+v calls=%d", analyzed, f.calls)
+	if analyzed.AnalysisJob == nil || analyzed.AnalysisJob.State != "running" || !analyzed.AnalysisJob.Reanalyze ||
+		analyzed.AnalysisJob.Since == nil || !analyzed.AnalysisJob.Since.Equal(*start.ReanalyzeSince) ||
+		analyzed.AnalysisJob.TotalGroups != 1 || analyzed.AnalysisJob.RemainingGroups != 1 || f.calls != 0 {
+		t.Fatalf("started job=%+v calls=%d", analyzed.AnalysisJob, f.calls)
+	}
+	status := getStatus()
+	if status == nil || status.ID != analyzed.AnalysisJob.ID || status.State != "running" || status.TotalGroups != 1 {
+		t.Fatalf("status=%+v", status)
+	}
+	worker := manualWorkerFor(g, f, settings, svc, 10)
+	if _, err := worker.RunOnce(t.Context()); err != nil {
+		t.Fatalf("worker: %v", err)
+	}
+	status = getStatus()
+	if status == nil || status.State != "completed" || status.CompletedGroups != 1 || status.RemainingGroups != 0 || status.FailedGroups != 0 || f.calls != 1 {
+		t.Fatalf("completed status=%+v calls=%d", status, f.calls)
 	}
 	post(fmt.Sprintf(`{"scope":"organize","reanalyze":true,"since":%q}`, since), http.StatusOK)
 	post(fmt.Sprintf(`{"scope":"organize","dry_run":true,"reanalyze":true,"since":%q,"analyze":true,"analysis_key":%q}`, since, start.AnalysisKey), http.StatusConflict)
+}
+
+func TestManualAnalysisHandlerActions(t *testing.T) {
+	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
+	mkTxn(t, g, uid, acct, merchant("Handler Market"))
+	mkTxn(t, g, uid, acct, merchant("Handler Cafe"))
+	preview, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	gin.SetMode(gin.TestMode)
+	r := gin.New()
+	api := r.Group("/api/v1", func(c *gin.Context) {
+		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), uid))
+		c.Next()
+	})
+	handler.NewCategorizationRuleHandler(svc).Register(api)
+	postJob := func(body string, want int) *service.AnalysisJobView {
+		t.Helper()
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/v1/categorization-rules/analysis", strings.NewReader(body))
+		req.Header.Set("Content-Type", "application/json")
+		r.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("status=%d want=%d body=%s", w.Code, want, w.Body)
+		}
+		var reply struct {
+			Data *service.AnalysisJobView `json:"data"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil {
+			t.Fatal(err)
+		}
+		return reply.Data
+	}
+	started := postJob(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, preview.AnalysisKey), http.StatusOK)
+	if started == nil || started.State != "running" || started.Reanalyze || started.TotalGroups != 2 || fake.calls != 0 {
+		t.Fatalf("started=%+v calls=%d", started, fake.calls)
+	}
+	dup := postJob(fmt.Sprintf(`{"action":"start","analysis_key":%q}`, preview.AnalysisKey), http.StatusOK)
+	if dup == nil || dup.ID != started.ID || fake.calls != 0 {
+		t.Fatalf("duplicate=%+v", dup)
+	}
+	paused := postJob(`{"action":"pause"}`, http.StatusOK)
+	if paused == nil || paused.ID != started.ID || paused.State != "paused" {
+		t.Fatalf("paused=%+v", paused)
+	}
+	// A paused job is not claimed until Continue.
+	worker := manualWorkerFor(g, fake, settings, svc, 10)
+	if _, err := worker.RunOnce(t.Context()); err != nil || fake.calls != 0 {
+		t.Fatalf("paused worker err=%v calls=%d", err, fake.calls)
+	}
+	resumed := postJob(`{"action":"resume"}`, http.StatusOK)
+	if resumed == nil || resumed.ID != started.ID || resumed.State != "running" {
+		t.Fatalf("resumed=%+v", resumed)
+	}
+	if _, err := worker.RunOnce(t.Context()); err != nil {
+		t.Fatalf("worker: %v", err)
+	}
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/categorization-rules/analysis", nil))
+	var reply struct {
+		Data *service.AnalysisJobView `json:"data"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &reply); err != nil || w.Code != http.StatusOK || reply.Data == nil || reply.Data.State != "completed" || reply.Data.CompletedGroups != 2 || fake.calls != 2 {
+		t.Fatalf("status=%d data=%+v err=%v calls=%d", w.Code, reply.Data, err, fake.calls)
+	}
+	postJob(`{"action":"unknown"}`, http.StatusBadRequest)
 }

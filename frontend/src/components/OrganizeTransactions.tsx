@@ -1,8 +1,8 @@
 import { isAxiosError } from 'axios'
-import { useState, type ReactNode } from 'react'
-import { applyRules, undoApplyRun } from '../api/categorizationRules'
+import { useEffect, useState, type ReactNode } from 'react'
+import { analysisAction, applyRules, getAnalysisJob, startAnalysis, undoApplyRun, type StartAnalysisInput } from '../api/categorizationRules'
 import { describeRuleChanges, formatUndoResult } from '../lib/ruleChanges'
-import type { AnalysisEstimate, ApplyResult } from '../types/categorizationRule'
+import type { AnalysisEstimate, AnalysisJob, ApplyResult } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryEditor, Impact } from './OrganizationPreview'
@@ -34,6 +34,7 @@ const analysisErrors = new Map([
   ['ANALYSIS_INVALID', 'The model returned unusable suggestions.'],
   ['ANALYSIS_UNAVAILABLE', 'Could not reach the AI provider.'],
   ['ANALYSIS_SAVE', 'Could not save the analysis.'],
+  ['ANALYSIS_BUDGET', 'The daily AI analysis budget is used up.'],
 ])
 // These leave the preview out of date, so the list stays hidden until a retry.
 const stale = ['PATTERN_CHANGED', 'ANALYSIS_BUSY', 'ANALYSIS_SAVE']
@@ -112,7 +113,7 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
       <button type="button" disabled={busy || tooLong || (edited ? !draft.trim() : !estimate.patterns)} onClick={() => edited ? onEstimate(draft.trim()) : onStart()}
         className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">{edited ? 'Update estimate' : 'Start'}</button>
     </div>
-    <p className="text-xs text-gray-600">This page sends each batch. Keep it open while the analysis runs; closing the page stops the remaining batches. Nothing is charged automatically.</p>
+    <p className="text-xs text-gray-600">Analysis runs on the server after you start. You can close this page or switch devices and it keeps going. Nothing is applied automatically.</p>
   </section>
 }
 
@@ -139,7 +140,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
 }) {
   const [result, setResult] = useState<ApplyResult>()
   const [busy, setBusy] = useState(false)
-  const [progress, setProgress] = useState<[number, number]>()
+  const [job, setJob] = useState<AnalysisJob>()
   const [message, setMessage] = useState('')
   const [error, setError] = useState('')
   const [picks, setPicks] = useState<Record<string, boolean>>({})
@@ -188,53 +189,168 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setPicks(next)
   }
 
-  // Runs every analysis the preview still needs, one batch at a time, and
-  // refreshes the list after each saved batch.
-  async function analyze(preview: ApplyResult, pass: { reanalyze?: boolean, since?: string } = scan) {
-    setErrorKind(undefined)
-    let key = preview.analysis_key
-    let remaining = preview.pending_patterns ?? 0
-    const all = remaining
-    // Groups whose reply was unusable stay pending; skip them for the rest
-    // of this run so one bad batch cannot stop the others.
-    let deferred: string[] = []
+  const passForJob = (job: AnalysisJob) => job.reanalyze && job.since
+    ? { reanalyze: true, since: job.since, ...(job.classification_prompt ? { classification_prompt: job.classification_prompt } : {}) }
+    : undefined
+
+  async function previewForJob(job: AnalysisJob) {
+    return applyRules('organize', true, passForJob(job))
+  }
+
+  async function finishJob(job: AnalysisJob) {
     try {
-      while (remaining > deferred.length) {
-        setProgress([all - remaining + deferred.length, all])
-        const next = await applyRules('organize', true, { ...pass, analyze: true, analysis_key: key, ...(deferred.length ? { deferred } : {}) })
-        const pending = next.pending_patterns ?? 0
-        const failed = next.failed_tasks ?? []
-        if (!next.dry_run || (pending >= remaining && !failed.length) || (!next.calls && pending)) {
-          setResult(undefined)
-          setError('Analysis stopped. ' + groupCount(remaining) + ' not analyzed.')
-          setErrorKind(pass.reanalyze ? 'scan' : 'ordinary')
+      const next = await previewForJob(job)
+      if (job.reanalyze && job.since) {
+        setSince(job.since)
+        setActivePrompt(job.classification_prompt)
+      }
+      setJob(undefined)
+      setChoosing(false)
+      setError('')
+      setErrorKind(undefined)
+      reset(next)
+    } catch (err) {
+      setJob(undefined)
+      setError(preparationError(err, 'finish organizing'))
+      setErrorKind(job.reanalyze ? 'scan' : 'ordinary')
+    }
+  }
+
+  async function failJob(job: AnalysisJob) {
+    setJob(job)
+    setError('')
+    setErrorKind(undefined)
+    if (job.reanalyze && job.since) {
+      setSince(job.since)
+      setActivePrompt(job.classification_prompt)
+    }
+    try {
+      const next = await previewForJob(job)
+      if (stale.includes(job.error_code ?? '')) setResult(undefined)
+      else reset(next)
+      setChoosing(false)
+    } catch {
+      setResult(undefined)
+    }
+  }
+
+  useEffect(() => {
+    if (!job || (job.state !== 'running' && job.state !== 'paused')) return
+    let cancelled = false
+    let timer: number | undefined
+    async function poll() {
+      try {
+        const next = await getAnalysisJob()
+        if (cancelled) return
+        if (!next || next.id !== job!.id) {
+          schedule(300)
           return
         }
-        deferred = [...deferred, ...failed]
-        remaining = pending
-        key = next.analysis_key
-        showResult(next)
+        if (next.state === 'completed') {
+          await finishJob(next)
+          return
+        }
+        if (next.state === 'failed') {
+          await failJob(next)
+          return
+        }
+        setJob(next)
+        schedule(next.state === 'paused' ? 750 : 250)
+      } catch {
+        if (!cancelled) schedule(1000)
       }
-      if (deferred.length) {
-        setErrorKind(pass.reanalyze ? 'scan' : 'ordinary')
-        setError(analysisErrors.get('ANALYSIS_INVALID') + ' ' + groupCount(deferred.length) + ' not analyzed.')
+    }
+    function schedule(delay: number) {
+      timer = window.setTimeout(() => { void poll() }, delay)
+    }
+    schedule(150)
+    return () => {
+      cancelled = true
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job?.id, job?.state])
+
+  function jobFailureMessage(job: AnalysisJob) {
+    const base = analysisErrors.get(job.error_code ?? 'ANALYSIS_UNAVAILABLE') ?? 'Analysis stopped.'
+    return base + ' ' + groupCount(job.remaining_groups) + ' not analyzed.'
+  }
+
+  async function retryFailedJob(target: AnalysisJob) {
+    const code = target.error_code ?? ''
+    if (target.reanalyze || code === 'PATTERN_CHANGED' || code === 'ANALYSIS_SAVE' || code === 'ANALYSIS_BUSY' || code === 'ANALYSIS_SETTINGS') {
+      setJob(undefined)
+      if (target.reanalyze) await run('scan-retry')
+      else await run('retry-ordinary')
+      return
+    }
+    setBusy(true)
+    setError('')
+    try {
+      const next = await analysisAction('retry')
+      if (!next) {
+        setJob(undefined)
+        return
       }
+      setJob(next)
+      if (next.state === 'completed') await finishJob(next)
+      else if (next.state === 'failed') await failJob(next)
     } catch (err) {
-      const data = isAxiosError<{ code?: string, pending_patterns?: number, data?: ApplyResult }>(err) ? err.response?.data : undefined
+      const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code ?? '' : ''
+      setJob(undefined)
+      setError(analysisErrors.get(code) ?? preparationError(err, 'finish organizing'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function toggleJob() {
+    if (!job) return
+    setBusy(true)
+    try {
+      const next = await analysisAction(job.state === 'paused' ? 'resume' : 'pause')
+      if (!next) return
+      setJob(next)
+      if (next.state === 'completed') await finishJob(next)
+      else if (next.state === 'failed') await failJob(next)
+    } catch {
+      // Keep the job visible; the next status poll retries.
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function startBackgroundJob(pass: StartAnalysisInput, pendingCount: number) {
+    try {
+      const started = await startAnalysis(pass)
+      if (!started) throw new Error('missing analysis job')
+      setJob(started)
+      if (started.state === 'completed') await finishJob(started)
+      else if (started.state === 'failed') await failJob(started)
+    } catch (err) {
+      const data = isAxiosError<{ code?: string; pending_patterns?: number }>(err) ? err.response?.data : undefined
       const code = data?.code ?? ''
-      const partial = data?.data
-      if (code === 'ANALYSIS_INVALID' && partial?.dry_run) {
-        showResult(partial)
-        remaining = partial.pending_patterns ?? remaining
-      } else if (!analysisErrors.has(code) || stale.includes(code)) {
-        setResult(undefined)
+      if (code && analysisErrors.has(code)) {
+        setError(analysisErrors.get(code)! + ' ' + groupCount(data?.pending_patterns ?? pendingCount) + ' not analyzed.')
+      } else if (pass.reanalyze) {
+        setError(preparationError(err, 'prepare the re-analysis'))
+      } else {
+        setError(preparationError(err, 'finish organizing'))
       }
       setErrorKind(pass.reanalyze ? 'scan' : 'ordinary')
-      setError((analysisErrors.get(code) ?? 'Analysis stopped.') + ' ' +
-        groupCount(data?.pending_patterns ?? remaining) + ' not analyzed.')
-    } finally {
-      setProgress(undefined)
     }
+  }
+
+  function adoptPreviewJob(next: ApplyResult) {
+    if (!next.analysis_job) return false
+    const active = next.analysis_job
+    setJob(active)
+    setChoosing(false)
+    if (active.reanalyze && active.since) {
+      setSince(active.since)
+      setActivePrompt(active.classification_prompt)
+    }
+    return true
   }
 
   function showResult(next: ApplyResult) {
@@ -251,6 +367,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setSince(undefined)
     setActivePrompt(undefined)
     setChoosing(false)
+    setJob(undefined)
   }
 
   async function cancelOffer() {
@@ -351,6 +468,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
           setErrorKind('scan')
           return
         }
+        setJob(undefined)
         setOffer(refreshed)
         setError('')
         setErrorKind(undefined)
@@ -358,32 +476,34 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       if (action === 'reanalyze') {
         if (!offer?.reanalyze_since) return
-        const pass = { reanalyze: true, since: offer.reanalyze_since, classification_prompt: offer.classification_prompt }
+        const pass = { reanalyze: true, since: offer.reanalyze_since, classification_prompt: offer.classification_prompt, analysis_key: offer.analysis_key }
         setActivePrompt(pass.classification_prompt)
         setSince(pass.since)
         setOffer(undefined)
         setChoosing(false)
         reset(offer)
-        if (offer.model && offer.pending_patterns) await analyze(offer, pass)
+        if (offer.model && offer.pending_patterns) await startBackgroundJob(pass, offer.pending_patterns)
         return
       }
       if (action === 'analyze-new') {
         if (!result?.model || !result.pending_patterns) return
         setChoosing(false)
-        await analyze(result)
+        await startBackgroundJob({ analysis_key: result.analysis_key }, result.pending_patterns)
         return
       }
       if (action === 'retry-ordinary') {
         const next = await applyRules('organize', true)
         reset(next)
         setChoosing(false)
-        if (next.model && next.pending_patterns) await analyze(next)
+        if (adoptPreviewJob(next)) return
+        if (next.model && next.pending_patterns) await startBackgroundJob({ analysis_key: next.analysis_key }, next.pending_patterns)
         return
       }
       if (action === 'preview') {
         const next = await applyRules('organize', true, since ? scan : undefined)
         reset(next)
         setChoosing(!since && !!next.model && (next.pending_patterns ?? 0) > 0)
+        adoptPreviewJob(next)
         return
       }
       const next = await applyRules('organize', false, groups.length ? { ...applySelection(selected), ...scan } : since ? scan : undefined)
@@ -478,7 +598,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const applyLabel = groups.length ? 'Apply to ' + transactions(count) : 'Apply'
   const nextLabel = current === 2 && !count ? 'Nothing selected' : current === 3 ? applyLabel : 'Continue'
   const shown = steps.map((title, n) => [title, n + 1] as const).filter(([, n]) => n >= first)
-  const preview = result?.dry_run && !progress && !offer ? result : undefined
+  const activeJob = job && (job.state === 'running' || job.state === 'paused') ? job : undefined
+  const failedJob = job && job.state === 'failed' ? job : undefined
+  const preview = result?.dry_run && !activeJob && !offer ? result : undefined
   const pending = preview?.pending_patterns ?? 0
   const choosingAnalysis = choosing && !!preview?.model && pending > 0 && !since
   const work = !!preview && (groups.length > 0 || !choosingAnalysis && preview.updated > 0)
@@ -490,7 +612,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
       {busy && !result ? 'Checking…' : 'Organize transactions'}
     </button>
-    {(result || offer || message || error || progress || (busy && working)) && <ModalShell size="2xl" fullscreen aria-label="Organize transactions">
+    {(result || offer || message || error || job || (busy && working)) && <ModalShell size="2xl" fullscreen aria-label="Organize transactions">
       <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold">Organize transactions</h2>
@@ -504,23 +626,36 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </ol>}
       </header>
       <div key={work ? current : 'status'} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm text-gray-700">
-        {progress && <div role="status" className="space-y-3 pt-8 text-center">
+        {activeJob && <div role="status" className="space-y-3 pt-8 text-center">
           <h3 className="text-xl font-semibold text-gray-900">Analyzing transactions</h3>
-          <div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={progress[1]} aria-valuenow={progress[0]} className="h-2 overflow-hidden rounded-full bg-gray-200">
-            <div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${Math.max(5, progress[0] / Math.max(1, progress[1]) * 100)}%` }} />
+          <div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={Math.max(1, activeJob.total_groups)} aria-valuenow={activeJob.completed_groups} className="h-2 overflow-hidden rounded-full bg-gray-200">
+            <div className="h-full rounded-full bg-indigo-600 transition-all" style={{ width: `${Math.max(5, activeJob.completed_groups / Math.max(1, activeJob.total_groups) * 100)}%` }} />
           </div>
-          <p className="text-sm text-gray-600">This page sends each batch. Keep it open; closing the page stops the remaining batches. Nothing is charged automatically.</p>
+          <p className="text-sm text-gray-600">Completed {activeJob.completed_groups} {activeJob.completed_groups === 1 ? 'group' : 'groups'} · Remaining {activeJob.remaining_groups} · Failed {activeJob.failed_groups}</p>
+          <p className="text-xs text-gray-600">Analysis runs on the server. You can close this page or switch devices; it keeps going. Nothing is applied automatically.</p>
+          {activeJob.state === 'paused' && <p className="text-sm text-amber-800">Paused. Continue when you are ready.</p>}
+          {activeJob.state === 'running' && activeJob.error_code === 'ANALYSIS_BUDGET' && <p className="text-sm text-amber-800">Waiting for the daily AI analysis budget to reset.</p>}
+          <div className="flex justify-center gap-2">
+            <button type="button" disabled={busy} className="min-h-10 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-800 disabled:text-gray-400" onClick={() => void toggleJob()}>
+              {activeJob.state === 'paused' ? 'Continue' : 'Pause'}
+            </button>
+          </div>
         </div>}
-        {busy && working && !progress && <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{working}</p>}
-        {!progress && error && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
+        {busy && working && !activeJob && <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{working}</p>}
+        {!activeJob && !failedJob && error && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
           <p>{error}</p>
           <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={retry}>Try again</button>
         </div>}
-        {!progress && !result?.dry_run && <>
+        {!activeJob && failedJob && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
+          <p>{jobFailureMessage(failedJob)}</p>
+          <p className="text-xs">Completed {failedJob.completed_groups} {failedJob.completed_groups === 1 ? 'group' : 'groups'} · Remaining {failedJob.remaining_groups} · Failed {failedJob.failed_groups}. Saved suggestions stay available below; Try again only retries unfinished groups.</p>
+          <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void retryFailedJob(failedJob)}>Try again</button>
+        </div>}
+        {!activeJob && !result?.dry_run && <>
           {message && <p role="status">{message}</p>}
           {result?.run_id && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         </>}
-        {offer?.estimate && !progress && <ReanalyzePanel key={offer.reanalyze_since} original={offer.default_prompt}
+        {offer?.estimate && !activeJob && <ReanalyzePanel key={offer.reanalyze_since} original={offer.default_prompt}
           guidance={offer.classification_prompt} onEstimate={text => void run('offer', text)} model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
           onStart={() => void run('reanalyze')} onCancel={() => void cancelOffer()} />}
         {choosingAnalysis && <section aria-label="Choose how to analyze" className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2">

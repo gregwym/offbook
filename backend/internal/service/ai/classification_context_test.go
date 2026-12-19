@@ -1,10 +1,12 @@
 package ai
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -121,5 +123,67 @@ func TestCompactVerdictCSVValidation(t *testing.T) {
 	verdicts, err = parseCategorizeJSON("0,groceries,0.9,,,ok\n1,shopping,0.8,,,\"unclosed\n2,groceries,0.9,,,after\n", 3, slugs)
 	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 || verdicts[0].Ref != 0 || verdicts[0].CategorySlug != "groceries" {
 		t.Fatalf("broken quote verdicts=%+v err=%v", verdicts, err)
+	}
+}
+
+func TestCategorizeRejectionLogsRedactedBatchDiagnostics(t *testing.T) {
+	var buf bytes.Buffer
+	old := log.Writer()
+	log.SetOutput(&buf)
+	t.Cleanup(func() { log.SetOutput(old) })
+
+	text := "0,groceries,0.9,,,secret-valid-reason\n1,shopping,0.8,,,\"secret-unclosed-quote"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+			"finish_reason": "stop", "message": openAIMessage{Role: "assistant", Content: text},
+		}}})
+	}))
+	defer srv.Close()
+	cat, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "openai", Model: "fixture", Token: "fixture", Endpoint: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := categorization.WithAnalysisBatch(t.Context(), categorization.AnalysisBatchInfo{JobID: 7, Sequence: 3})
+	verdicts, err := cat.Categorize(ctx,
+		[]categorization.Candidate{{Ref: 0, MerchantName: strp("nebula-tools.example"), Count: 1}, {Ref: 1, MerchantName: strp("orbit.example"), Count: 1}},
+		[]categorization.CategoryOption{{ID: 1, Slug: "groceries", Name: "Groceries"}, {ID: 2, Slug: "shopping", Name: "Shopping"}})
+	if !errors.Is(err, service.AnalysisInvalid) || len(verdicts) != 1 {
+		t.Fatalf("verdicts=%+v err=%v", verdicts, err)
+	}
+	line := buf.String()
+	for _, want := range []string{"job=7", "batch=3", "failure=ANALYSIS_INVALID", "parse_error=csv_parse", "finish_reason=stop", "valid_lines=1", "invalid_lines=1"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("log missing %q: %s", want, line)
+		}
+	}
+	for _, secret := range []string{"secret-valid", "secret-unclosed", "nebula-tools", "orbit.example", "groceries"} {
+		if strings.Contains(line, secret) {
+			t.Fatalf("log leaked content %q: %s", secret, line)
+		}
+	}
+
+	// An unexpected provider finish reason is diagnostic without body text.
+	buf.Reset()
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{
+			"finish_reason": "content_filter", "message": openAIMessage{Role: "assistant", Content: "secret-provider-body"},
+		}}})
+	}))
+	defer srv2.Close()
+	cat2, err := NewPatternCategorizer(&service.ResolvedProvider{Since: new(time.Now()), Provider: "openai", Model: "fixture", Token: "fixture", Endpoint: srv2.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cat2.Categorize(ctx, []categorization.Candidate{{Ref: 0, Count: 1}}, []categorization.CategoryOption{{ID: 1, Slug: "groceries", Name: "Groceries"}}); !errors.Is(err, service.AnalysisInvalid) {
+		t.Fatalf("unexpected finish err=%v", err)
+	}
+	line = buf.String()
+	for _, want := range []string{"job=7", "batch=3", "failure=ANALYSIS_INVALID", "reason=unexpected_finish_reason", "finish_reason=content_filter"} {
+		if !strings.Contains(line, want) {
+			t.Fatalf("log missing %q: %s", want, line)
+		}
+	}
+	if strings.Contains(line, "secret-provider-body") {
+		t.Fatalf("log leaked provider body: %s", line)
 	}
 }

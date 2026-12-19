@@ -1,0 +1,282 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"log"
+	"slices"
+	"time"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
+)
+
+func analysisJobErrorCode(err error) string {
+	switch {
+	case errors.Is(err, ErrPatternChanged):
+		return "PATTERN_CHANGED"
+	case errors.Is(err, ErrCategorizationSettings):
+		return "ANALYSIS_SETTINGS"
+	case errors.Is(err, ErrAnalysisSave):
+		return "ANALYSIS_SAVE"
+	case errors.Is(err, errAnalysisBudget):
+		return "ANALYSIS_BUDGET"
+	}
+	var failure AnalysisFailure
+	if errors.As(err, &failure) {
+		return string(failure)
+	}
+	return "ANALYSIS_UNAVAILABLE"
+}
+
+func (w *AutoClassificationWorker) runAnalysisJobs(ctx context.Context, queue repository.ClassificationQueueRepository) error {
+	for i := 0; i < 1000; i++ {
+		if ctx.Err() != nil {
+			return nil
+		}
+		if w.maxCalls > 0 {
+			remaining, err := queue.RemainingCalls(ctx, w.now().Format("2006-01-02"), w.maxCalls)
+			if err != nil {
+				return err
+			}
+			if remaining <= 0 {
+				return nil
+			}
+		}
+		lease := 15 * time.Minute
+		if w.lease > lease {
+			lease = w.lease
+		}
+		job, err := queue.ClaimAnalysisJob(ctx, w.now(), lease)
+		if errors.Is(err, repository.ErrNoAnalysisJob) {
+			return nil
+		}
+		if err != nil {
+			return err
+		}
+		cont, err := w.runAnalysisJob(ctx, queue, job, lease)
+		if err != nil {
+			return err
+		}
+		if !cont {
+			return nil
+		}
+	}
+	return nil
+}
+
+// runAnalysisJob executes persisted batches for one confirmed manual job.
+// Every batch re-reads the persisted job and task state, so pause, retry,
+// restart and budget exhaustion converge on the same stored progress.
+func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue repository.ClassificationQueueRepository, job *model.ClassificationAnalysisJob, lease time.Duration) (bool, error) {
+	if _, busy := activeAnalyses.LoadOrStore(job.UserID, struct{}{}); busy {
+		_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
+		return true, nil
+	}
+	defer activeAnalyses.Delete(job.UserID)
+	deferred := map[string]bool{}
+	items, err := queue.LoadAnalysisJobItems(ctx, job.ID, job.UserID)
+	if err != nil {
+		return true, err
+	}
+	for i := range items {
+		if items[i].TaskID != nil && items[i].State == "pending" && items[i].LastError != nil && *items[i].LastError != "" {
+			deferred[*items[i].TaskID] = true
+		}
+	}
+	for iteration := 0; iteration < 10000; iteration++ {
+		if ctx.Err() != nil {
+			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
+			return false, nil
+		}
+		fresh, err := queue.GetAnalysisJob(ctx, job.ID)
+		if err != nil {
+			return true, err
+		}
+		if fresh == nil || fresh.State != "running" {
+			return true, nil
+		}
+		job = fresh
+		b, res, berr := w.analysisRules.analysisJobBook(ctx, job.UserID, job)
+		if berr != nil {
+			code := analysisJobErrorCode(berr)
+			remaining := job.RemainingTasks
+			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, job.AnalysisKey,
+				job.CompletedTasks, remaining, remaining, job.Batches, w.now())
+			if ferr != nil {
+				return true, ferr
+			}
+			if finished != nil {
+				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s",
+					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
+			}
+			return true, nil
+		}
+		if res.AnalysisKey != job.AnalysisKey {
+			remaining := len(b.pending)
+			completed := job.TotalTasks - remaining
+			if completed < 0 {
+				completed = job.CompletedTasks
+			}
+			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", "PATTERN_CHANGED", job.AnalysisKey,
+				completed, remaining, remaining, job.Batches, w.now())
+			if ferr != nil {
+				return true, ferr
+			}
+			if finished != nil {
+				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=PATTERN_CHANGED",
+					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches)
+			}
+			return true, nil
+		}
+		open := b.pending
+		if len(deferred) > 0 {
+			open = slices.DeleteFunc(slices.Clone(b.pending), func(task *analysisTask) bool { return deferred[task.id()] })
+		}
+		if len(open) == 0 {
+			if len(b.pending) == 0 {
+				finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "completed", "", job.AnalysisKey,
+					job.TotalTasks, 0, 0, job.Batches, w.now())
+				if ferr != nil {
+					return true, ferr
+				}
+				if finished != nil {
+					log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d",
+						finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches)
+				}
+				return true, nil
+			}
+			completed := job.TotalTasks - len(b.pending)
+			if completed < 0 {
+				completed = job.CompletedTasks
+			}
+			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", string(AnalysisInvalid), job.AnalysisKey,
+				completed, len(b.pending), len(b.pending), job.Batches, w.now())
+			if ferr != nil {
+				return true, ferr
+			}
+			if finished != nil {
+				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s",
+					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, AnalysisInvalid)
+			}
+			return true, nil
+		}
+		batch := firstAccountBatch(open, b.options, w.analysisRules.batchSize, categorization.MaxCompactPromptChars)
+		if len(batch) == 0 {
+			_, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", "ANALYSIS_SETTINGS", job.AnalysisKey,
+				job.CompletedTasks, job.RemainingTasks, job.RemainingTasks, job.Batches, w.now())
+			return true, ferr
+		}
+		batchIDs := make([]string, len(batch))
+		for i, task := range batch {
+			batchIDs[i] = task.id()
+		}
+		now := w.now()
+		leaseUntil := now.Add(lease)
+		if err := queue.MarkAnalysisTasksProcessing(ctx, job.ID, batchIDs, now, lease); err != nil {
+			return true, err
+		}
+		budget := 1
+		resBatch := *res
+		ctxBatch := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: job.Batches + 1})
+		reserve := func(callCtx context.Context) error {
+			ok, rerr := queue.ReserveCall(callCtx, w.now().Format("2006-01-02"), w.maxCalls, w.now())
+			if rerr != nil {
+				return rerr
+			}
+			if !ok {
+				return errAnalysisBudget
+			}
+			return nil
+		}
+		aerr := w.analysisRules.analyzeWithHook(ctxBatch, job.UserID, b, &budget, deferred, &resBatch, reserve)
+		if aerr != nil {
+			if ctx.Err() != nil {
+				_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
+				return false, nil
+			}
+			if errors.Is(aerr, errAnalysisBudget) {
+				_ = queue.SetAnalysisJobWaiting(context.WithoutCancel(ctx), job.ID, "ANALYSIS_BUDGET", w.now())
+				return false, nil
+			}
+			code := analysisJobErrorCode(aerr)
+			var completedIDs, failedIDs []string
+			for _, task := range batch {
+				if _, saved := b.cache[task.cacheKey]; saved {
+					completedIDs = append(completedIDs, task.id())
+				} else {
+					failedIDs = append(failedIDs, task.id())
+				}
+			}
+			b.pending = slices.DeleteFunc(b.pending, func(task *analysisTask) bool {
+				_, saved := b.cache[task.cacheKey]
+				return saved
+			})
+			if !b.daily {
+				b.refreshPriorProposals()
+			}
+			newKey := b.analysisKey()
+			_, _ = queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now())
+			_ = queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.ID, failedIDs, code, w.now())
+			remaining := len(b.pending)
+			completed := job.TotalTasks - remaining
+			if completed < 0 {
+				completed = job.CompletedTasks
+			}
+			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, newKey,
+				completed, remaining, remaining, job.Batches, w.now())
+			if ferr != nil {
+				return true, ferr
+			}
+			if finished != nil {
+				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s",
+					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
+			}
+			return true, nil
+		}
+		var completedIDs, failedIDs []string
+		for _, task := range batch {
+			if _, saved := b.cache[task.cacheKey]; saved {
+				completedIDs = append(completedIDs, task.id())
+			} else {
+				failedIDs = append(failedIDs, task.id())
+				deferred[task.id()] = true
+			}
+		}
+		if _, err := queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now()); err != nil {
+			return true, err
+		}
+		if err := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.ID, failedIDs, string(AnalysisInvalid), w.now()); err != nil {
+			return true, err
+		}
+		newKey := b.analysisKey()
+		remaining := len(b.pending)
+		completed := job.TotalTasks - remaining
+		if completed < 0 {
+			completed = job.CompletedTasks + len(completedIDs)
+		}
+		failedCount := 0
+		for _, task := range b.pending {
+			if deferred[task.id()] {
+				failedCount++
+			}
+		}
+		updated, uerr := queue.UpdateAnalysisJobProgress(context.WithoutCancel(ctx), job.ID, newKey, completed, remaining, failedCount, job.Batches+1, w.now(), &leaseUntil)
+		if uerr != nil {
+			return true, uerr
+		}
+		if updated == nil {
+			return true, nil
+		}
+		if updated.State == "paused" {
+			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
+			return true, nil
+		}
+		if updated.State != "running" {
+			return true, nil
+		}
+		job = updated
+	}
+	return true, nil
+}

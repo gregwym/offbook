@@ -42,6 +42,23 @@ type ClassificationQueueRepository interface {
 	PendingCount(ctx context.Context, now time.Time) (int64, error)
 	LegacyHandoffCandidates(ctx context.Context) ([]int64, error)
 	AdoptLegacyUser(ctx context.Context, userID int64, since *time.Time, now time.Time) (int64, error)
+
+	CreateAnalysisJob(ctx context.Context, userID int64, spec AnalysisJobSpec, tasks []AnalysisJobTask, now time.Time) (*model.ClassificationAnalysisJob, bool, error)
+	LatestAnalysisJob(ctx context.Context, userID int64) (*model.ClassificationAnalysisJob, error)
+	ActiveAnalysisJob(ctx context.Context, userID int64) (*model.ClassificationAnalysisJob, error)
+	GetAnalysisJob(ctx context.Context, id int64) (*model.ClassificationAnalysisJob, error)
+	PauseAnalysisJob(ctx context.Context, userID int64, now time.Time) (*model.ClassificationAnalysisJob, error)
+	ResumeAnalysisJob(ctx context.Context, userID int64, retry bool, now time.Time) (*model.ClassificationAnalysisJob, error)
+	ClaimAnalysisJob(ctx context.Context, now time.Time, lease time.Duration) (*model.ClassificationAnalysisJob, error)
+	UpdateAnalysisJobProgress(ctx context.Context, id int64, analysisKey string, completed, remaining, failed, batches int, now time.Time, leaseUntil *time.Time) (*model.ClassificationAnalysisJob, error)
+	SetAnalysisJobWaiting(ctx context.Context, id int64, code string, now time.Time) error
+	ReleaseAnalysisJobLease(ctx context.Context, id int64, now time.Time) error
+	FinishAnalysisJob(ctx context.Context, id int64, state, lastError, analysisKey string, completed, remaining, failed, batches int, now time.Time) (*model.ClassificationAnalysisJob, error)
+	LoadAnalysisJobItems(ctx context.Context, jobID, userID int64) ([]model.ClassificationWorkItem, error)
+	MarkAnalysisTasksProcessing(ctx context.Context, jobID int64, taskIDs []string, now time.Time, lease time.Duration) error
+	CompleteAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, now time.Time) (int64, error)
+	FailAnalysisTasks(ctx context.Context, jobID int64, taskIDs []string, code string, now time.Time) error
+	RecoverAnalysisJobs(ctx context.Context, now time.Time) (int64, error)
 }
 
 type classificationQueueRepo struct {
@@ -95,7 +112,7 @@ func (r *classificationQueueRepo) EnqueueTransactions(ctx context.Context, userI
 					INSERT INTO classification_work_items
 						(user_id, account_id, transaction_id, transaction_updated_at, state, available_at, locked_until, attempts, guidance, guidance_digest, last_error, created_at, updated_at)
 					VALUES (?, ?, ?, ?, 'pending', ?, NULL, 0, NULL, NULL, NULL, ?, ?)
-					ON CONFLICT (user_id, transaction_id) DO UPDATE SET
+					ON CONFLICT (user_id, transaction_id) WHERE kind = 'auto' DO UPDATE SET
 						account_id = EXCLUDED.account_id,
 						transaction_updated_at = EXCLUDED.transaction_updated_at,
 						state = 'pending',
@@ -140,7 +157,7 @@ func (r *classificationQueueRepo) EnqueuePlaidTransactions(ctx context.Context, 
 				SELECT t.user_id, t.account_id, t.id, t.updated_at, 'pending', ?, NULL, 0, NULL, NULL, NULL, ?, ?
 				FROM transactions t
 				WHERE t.user_id = ? AND t.account_id = ? AND t.deleted_at IS NULL AND t.id IN ?
-				ON CONFLICT (user_id, transaction_id) DO UPDATE SET
+				ON CONFLICT (user_id, transaction_id) WHERE kind = 'auto' DO UPDATE SET
 					account_id = EXCLUDED.account_id,
 					transaction_updated_at = EXCLUDED.transaction_updated_at,
 					state = 'pending',
@@ -168,7 +185,7 @@ func (r *classificationQueueRepo) RemoveTransactions(ctx context.Context, userID
 	}
 	for _, chunk := range slicesChunk(ids, 1000) {
 		if err := r.db.WithContext(ctx).
-			Where("user_id = ? AND transaction_id IN ?", userID, chunk).
+			Where("user_id = ? AND transaction_id IN ? AND kind = 'auto'", userID, chunk).
 			Delete(&model.ClassificationWorkItem{}).Error; err != nil {
 			return err
 		}
@@ -203,7 +220,7 @@ func (r *classificationQueueRepo) NextDueAccount(ctx context.Context, now time.T
 		SELECT w.user_id, w.account_id, MIN(w.id) AS oldest_id
 		FROM classification_work_items w
 		JOIN transactions t ON t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
-		WHERE w.state = 'pending' AND w.available_at <= ?`
+		WHERE w.kind = 'auto' AND w.state = 'pending' AND w.available_at <= ?`
 	args := []any{now}
 	for _, key := range exclude {
 		query += " AND NOT (w.user_id = ? AND w.account_id = ?)"
@@ -240,7 +257,7 @@ func (r *classificationQueueRepo) ClaimAccount(ctx context.Context, userID, acco
 			       w.created_at, w.updated_at
 			FROM classification_work_items w
 			JOIN transactions t ON t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
-			WHERE w.user_id = ? AND w.account_id = ? AND w.state = 'pending' AND w.available_at <= ?
+			WHERE w.kind = 'auto' AND w.user_id = ? AND w.account_id = ? AND w.state = 'pending' AND w.available_at <= ?
 			ORDER BY t.transaction_date DESC, t.id DESC, w.id DESC
 			LIMIT ?
 			FOR UPDATE OF w SKIP LOCKED`, userID, accountID, now, limit).Scan(&rows).Error; err != nil {
@@ -282,7 +299,7 @@ func (r *classificationQueueRepo) RecordGuidance(ctx context.Context, items []mo
 	}
 	for i := range items {
 		if err := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
-			Where("id = ? AND user_id = ? AND state = 'processing' AND transaction_updated_at = ?",
+			Where("id = ? AND user_id = ? AND kind = 'auto' AND state = 'processing' AND transaction_updated_at = ?",
 				items[i].ID, items[i].UserID, items[i].TransactionUpdatedAt).
 			Updates(map[string]any{
 				"guidance":        guidance,
@@ -302,7 +319,7 @@ func (r *classificationQueueRepo) Complete(ctx context.Context, items []model.Cl
 	var total int64
 	for i := range items {
 		res := r.db.WithContext(ctx).
-			Where("id = ? AND user_id = ? AND state = 'processing' AND transaction_updated_at = ?",
+			Where("id = ? AND user_id = ? AND kind = 'auto' AND state = 'processing' AND transaction_updated_at = ?",
 				items[i].ID, items[i].UserID, items[i].TransactionUpdatedAt).
 			Delete(&model.ClassificationWorkItem{})
 		if res.Error != nil {
@@ -326,7 +343,7 @@ func (r *classificationQueueRepo) Defer(ctx context.Context, items []model.Class
 			"updated_at":   now,
 		}
 		if err := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
-			Where("id = ? AND user_id = ? AND state = 'processing' AND transaction_updated_at = ?",
+			Where("id = ? AND user_id = ? AND kind = 'auto' AND state = 'processing' AND transaction_updated_at = ?",
 				items[i].ID, items[i].UserID, items[i].TransactionUpdatedAt).
 			Updates(updates).Error; err != nil {
 			return err
@@ -351,14 +368,14 @@ func (r *classificationQueueRepo) LoadTransactions(ctx context.Context, userID, 
 
 func (r *classificationQueueRepo) RecoverAll(ctx context.Context, now time.Time) (int64, error) {
 	res := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
-		Where("state = 'processing'").
+		Where("kind = 'auto' AND state = 'processing'").
 		Updates(map[string]any{"state": "pending", "locked_until": nil, "updated_at": now})
 	return res.RowsAffected, res.Error
 }
 
 func (r *classificationQueueRepo) ResetExpired(ctx context.Context, now time.Time) (int64, error) {
 	res := r.db.WithContext(ctx).Model(&model.ClassificationWorkItem{}).
-		Where("state = 'processing' AND (locked_until IS NULL OR locked_until < ?)", now).
+		Where("kind = 'auto' AND state = 'processing' AND (locked_until IS NULL OR locked_until < ?)", now).
 		Updates(map[string]any{"state": "pending", "locked_until": nil, "updated_at": now})
 	return res.RowsAffected, res.Error
 }
@@ -366,7 +383,7 @@ func (r *classificationQueueRepo) ResetExpired(ctx context.Context, now time.Tim
 func (r *classificationQueueRepo) CleanupOrphans(ctx context.Context) (int64, error) {
 	res := r.db.WithContext(ctx).Exec(`
 		DELETE FROM classification_work_items w
-		WHERE NOT EXISTS (
+		WHERE w.kind = 'auto' AND NOT EXISTS (
 			SELECT 1 FROM transactions t
 			WHERE t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
 		)`)
@@ -412,7 +429,7 @@ func (r *classificationQueueRepo) PendingCount(ctx context.Context, now time.Tim
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT COUNT(*) FROM classification_work_items w
 		JOIN transactions t ON t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
-		WHERE w.state = 'pending' AND w.available_at <= ?`, now).Scan(&n).Error
+		WHERE w.kind = 'auto' AND w.state = 'pending' AND w.available_at <= ?`, now).Scan(&n).Error
 	return n, err
 }
 
@@ -488,7 +505,7 @@ func (r *classificationQueueRepo) AdoptLegacyUser(ctx context.Context, userID in
 			  AND t.reviewed_at IS NULL
 			  AND ((t.category_id IS NULL AND t.categorization_method IS NULL)
 			       OR t.categorization_method = 'plaid_default')
-			ON CONFLICT (user_id, transaction_id) DO NOTHING`,
+			ON CONFLICT (user_id, transaction_id) WHERE kind = 'auto' DO NOTHING`,
 			userID, now, now, now, userID, *since, *since)
 		if res.Error != nil {
 			return res.Error

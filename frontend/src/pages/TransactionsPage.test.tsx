@@ -10,6 +10,15 @@ import { TransactionsPage } from './TransactionsPage'
 
 const API = '/api/v1'
 
+function analysisJob(overrides: Record<string, unknown> = {}) {
+  return {
+    id: 1, state: 'running', reanalyze: false,
+    total_groups: 1, completed_groups: 0, remaining_groups: 1, failed_groups: 0,
+    batches: 0, created_at: '2026-12-15T20:00:00Z', updated_at: '2026-12-15T20:00:00Z',
+    ...overrides,
+  }
+}
+
 // A row the bank named and nobody renamed: the raw string is its name.
 const bankRow = { ...fx.transaction1, merchant_name: null, description_clean: null }
 
@@ -236,19 +245,38 @@ describe('TransactionsPage review inbox (#424)', () => {
 
   it('offers Analyze new merchants on open and resumes after a provider stop on Try again', async () => {
     const bodies: Record<string, unknown>[] = []
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      expect(body.dry_run).toBe(true)
-      bodies.push(body)
-      const base = { dry_run: true, scanned: 21, updated: 0, skipped_manual: 0, model: 'openai / demo' }
-      switch (bodies.length) {
-        case 1: return HttpResponse.json({ data: { ...base, analysis_key: 'k0', pending_patterns: 21 } })
-        case 2: return HttpResponse.json({ data: { ...base, analysis_key: 'k1', saved_patterns: 20, pending_patterns: 1, calls: 1 } })
-        case 3: return HttpResponse.json({ code: 'ANALYSIS_TRUNCATED', error: 'private provider text', pending_patterns: 1 }, { status: 502 })
-        case 4: return HttpResponse.json({ data: { ...base, analysis_key: 'k2', pending_patterns: 1 } })
-        default: return HttpResponse.json({ data: { ...base, saved_patterns: 1, pending_patterns: 0, calls: 1 } })
-      }
-    }))
+    const starts: Record<string, unknown>[] = []
+    const actions: string[] = []
+    let previews = 0
+    let retried = false
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        expect(body.dry_run).toBe(true)
+        previews++
+        const base = { dry_run: true, scanned: 21, updated: 0, skipped_manual: 0, model: 'openai / demo' }
+        if (previews === 1) return HttpResponse.json({ data: { ...base, analysis_key: 'k0', pending_patterns: 21 } })
+        if (previews === 2) return HttpResponse.json({ data: { ...base, pending_patterns: 1 } })
+        return HttpResponse.json({ data: { ...base, pending_patterns: 0 } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') {
+          starts.push(body)
+          return HttpResponse.json({ data: analysisJob({ id: 1, total_groups: 21, completed_groups: 20, remaining_groups: 1 }) })
+        }
+        actions.push(String(body.action))
+        if (body.action === 'retry') {
+          retried = true
+          return HttpResponse.json({ data: analysisJob({ id: 1, total_groups: 21, completed_groups: 20, remaining_groups: 1 }) })
+        }
+        return HttpResponse.json({ data: analysisJob({ id: 1, state: 'failed', error_code: 'ANALYSIS_TRUNCATED' }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => HttpResponse.json({ data: analysisJob(retried
+        ? { id: 1, state: 'completed', total_groups: 21, completed_groups: 21, remaining_groups: 0, failed_groups: 0 }
+        : { id: 1, state: 'failed', error_code: 'ANALYSIS_TRUNCATED', total_groups: 21, completed_groups: 20, remaining_groups: 1, failed_groups: 1 }) })),
+    )
     renderPage(<TransactionsPage />)
     await open()
     expect(await screen.findByRole('button', { name: 'Analyze new merchants' })).toBeVisible()
@@ -260,22 +288,14 @@ describe('TransactionsPage review inbox (#424)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The model hit its output limit. Try another model in Settings. 1 group not analyzed.')
     expect(alert).not.toHaveTextContent(/private/)
-    expect(bodies).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k0' },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k1' },
-    ])
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'k0' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await screen.findByText('Nothing to organize.')
-    expect(screen.queryByRole('button', { name: 'Analyze' })).toBeNull()
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(bodies).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k0' },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k1' },
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k2' },
-    ])
+    expect(await screen.findByText('Nothing to organize.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(actions).toEqual(['retry'])
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'k0' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
   })
 
   it('sends nothing on open when no model is confirmed in Settings', async () => {
@@ -296,25 +316,34 @@ describe('TransactionsPage review inbox (#424)', () => {
 
   it('keeps saved suggestions when the model returns unusable ones', async () => {
     const bodies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
     const preview = { dry_run: true, scanned: 23, updated: 0, skipped_manual: 0, model: 'openai / demo' }
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      bodies.push(body)
-      if (!body.analyze) return HttpResponse.json({ data: { ...preview, analysis_key: 'start', pending_patterns: 3 } })
-      return HttpResponse.json({ code: 'ANALYSIS_INVALID', error: 'private provider text', pending_patterns: 1,
-        data: { ...preview, analysis_key: 'partial', saved_patterns: 2, pending_patterns: 1, calls: 1,
+    let previews = 0
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        previews++
+        if (previews === 1) return HttpResponse.json({ data: { ...preview, analysis_key: 'start', pending_patterns: 3 } })
+        return HttpResponse.json({ data: { ...preview, pending_patterns: 1,
           groups: [{ key: 'saved', merchant: 'Shop', from: 'Dining', to: 'Shopping', count: 2, unreviewed: 2,
-            review: false, changes_category: true, marks_reviewed: true }] } }, { status: 502 })
-    }))
+            review: false, changes_category: true, marks_reviewed: true }] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        starts.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: analysisJob({ id: 1, total_groups: 2, completed_groups: 1, remaining_groups: 1 }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => HttpResponse.json({ data: analysisJob({
+        id: 1, state: 'failed', error_code: 'ANALYSIS_INVALID', total_groups: 2, completed_groups: 1, remaining_groups: 1, failed_groups: 1,
+      }) })),
+    )
     renderPage(<TransactionsPage />)
     await open()
     fireEvent.click(await screen.findByRole('button', { name: 'Analyze new merchants' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The model returned unusable suggestions. 1 group not analyzed.')
-    expect(screen.getByText('Ready · 2 transactions')).toBeVisible()
-    expect(bodies).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'start' },
-    ])
+    expect(await screen.findByText('Ready · 2 transactions')).toBeVisible()
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'start' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
     press('Continue')
     expect(screen.getByText('Dining → Shopping')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Apply to 2 transactions' })).toBeEnabled()
@@ -322,54 +351,85 @@ describe('TransactionsPage review inbox (#424)', () => {
 
   it('skips an unusable batch, analyzes the rest and retries only the skipped groups', async () => {
     const bodies: Record<string, unknown>[] = []
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      bodies.push(body)
-      const base = { dry_run: true, scanned: 5, updated: 0, skipped_manual: 0, model: 'openai / demo' }
-      switch (bodies.length) {
-        case 1: return HttpResponse.json({ data: { ...base, analysis_key: 'k0', pending_patterns: 5 } })
-        case 2: return HttpResponse.json({ data: { ...base, analysis_key: 'k1', saved_patterns: 2, pending_patterns: 3, calls: 1, failed_tasks: ['bad'] } })
-        case 3: return HttpResponse.json({ data: { ...base, analysis_key: 'k2', saved_patterns: 2, pending_patterns: 1, calls: 1 } })
-        case 4: return HttpResponse.json({ data: { ...base, analysis_key: 'k3', pending_patterns: 1 } })
-        default: return HttpResponse.json({ data: { ...base, saved_patterns: 1, pending_patterns: 0, calls: 1 } })
-      }
-    }))
+    const starts: Record<string, unknown>[] = []
+    const actions: string[] = []
+    let previews = 0
+    let current = analysisJob({ id: 1, total_groups: 5, completed_groups: 4, remaining_groups: 1 })
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        previews++
+        const base = { dry_run: true, scanned: 5, updated: 0, skipped_manual: 0, model: 'openai / demo' }
+        if (previews === 1) return HttpResponse.json({ data: { ...base, analysis_key: 'k0', pending_patterns: 5 } })
+        if (previews === 2) return HttpResponse.json({ data: { ...base, pending_patterns: 1 } })
+        return HttpResponse.json({ data: { ...base, pending_patterns: 0 } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        if (body.action === 'start') {
+          starts.push(body)
+          return HttpResponse.json({ data: current })
+        }
+        actions.push(String(body.action))
+        if (body.action === 'retry') {
+          current = analysisJob({ id: 1, total_groups: 5, completed_groups: 4, remaining_groups: 1, failed_groups: 0 })
+          return HttpResponse.json({ data: current })
+        }
+        return HttpResponse.json({ data: analysisJob({ id: 1, state: 'failed', error_code: 'ANALYSIS_INVALID', total_groups: 5, completed_groups: 4, remaining_groups: 1, failed_groups: 1 }) })
+      }),
+      http.get(`${API}/categorization-rules/analysis`, () => HttpResponse.json({ data: actions.includes('retry')
+        ? analysisJob({ id: 1, state: 'completed', total_groups: 5, completed_groups: 5, remaining_groups: 0, failed_groups: 0 })
+        : analysisJob({ id: 1, state: 'failed', error_code: 'ANALYSIS_INVALID', total_groups: 5, completed_groups: 4, remaining_groups: 1, failed_groups: 1 }) })),
+    )
     renderPage(<TransactionsPage />)
     await open()
     fireEvent.click(await screen.findByRole('button', { name: 'Analyze new merchants' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The model returned unusable suggestions. 1 group not analyzed.')
-    expect(bodies).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k0' },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k1', deferred: ['bad'] },
-    ])
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'k0' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
-    await screen.findByText('Nothing to organize.')
-    expect(screen.queryByRole('alert')).toBeNull()
-    expect(bodies.slice(3)).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'k3' },
-    ])
+    expect(await screen.findByText('Nothing to organize.')).toBeVisible()
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+    expect(actions).toEqual(['retry'])
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'k0' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
   })
 
   it('confirms a proposed category, then applies only the groups chosen', async () => {
-    const calls: unknown[] = []
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as { dry_run?: boolean, analyze?: boolean }
-      calls.push(body)
-      const group = { key: 'cafe', merchant: 'Cafe', count: 3, unreviewed: 3, account_id: 1, source: 'plaid',
-        direction: 'debit', amount: '-108', symbol: 'USD', from: 'Dining', to: 'Coffee', create: true,
-        parent: 'Dining', review: true, changes_category: true, budget_from: 'Dining', budget_to: 'Dining', sample: 'sample', reason: 'Recurring' }
-      return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: 3, recategorized: body.dry_run ? 0 : 3, dry_run: !!body.dry_run,
-        model: 'openai / demo', analysis_key: 'consent', pending_patterns: body.analyze ? 0 : 2, calls: body.analyze ? 1 : 0,
-        options: [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' }],
-        groups: body.analyze ? [group, { ...group, key: 'store', merchant: 'Store', count: 1, unreviewed: 1, create: false }] : [] } })
-    }))
+    const bodies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
+    let previews = 0
+    const group = { key: 'cafe', merchant: 'Cafe', count: 3, unreviewed: 3, account_id: 1, source: 'plaid',
+      direction: 'debit', amount: '-108', symbol: 'USD', from: 'Dining', to: 'Coffee', create: true,
+      parent: 'Dining', review: true, changes_category: true, budget_from: 'Dining', budget_to: 'Dining', sample: 'sample', reason: 'Recurring' }
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        if (!body.dry_run) {
+          return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: 3, recategorized: 3, dry_run: false, run_id: 9 } })
+        }
+        previews++
+        if (previews === 1) {
+          return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: 0, recategorized: 0, dry_run: true,
+            model: 'openai / demo', analysis_key: 'consent', pending_patterns: 2 } })
+        }
+        return HttpResponse.json({ data: { scanned: 4, skipped_manual: 0, updated: 0, recategorized: 0, dry_run: true,
+          model: 'openai / demo', pending_patterns: 0,
+          options: [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' }],
+          groups: [group, { ...group, key: 'store', merchant: 'Store', count: 1, unreviewed: 1, create: false }] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        starts.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: analysisJob({ id: 1, state: 'completed', total_groups: 2, completed_groups: 2, remaining_groups: 0 }) })
+      }),
+    )
     renderPage(<TransactionsPage />)
     await open()
     const analyzeNew = await screen.findByRole('button', { name: 'Analyze new merchants' })
-    expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
+    expect(bodies).toEqual([{ scope: 'organize', dry_run: true }])
     fireEvent.click(analyzeNew)
     expect(await screen.findByText('Confirm new categories')).toBeVisible()
     expect(screen.queryByText(/API charges|without sending|Optional AI/)).toBeNull()
@@ -385,10 +445,11 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.getByText('New category · Dining / Coffee')).toBeVisible()
     press('Apply to 3 transactions')
     await screen.findByText('3 changed category.')
-    expect(calls.slice(1)).toEqual([
-      { scope: 'organize', dry_run: true, analyze: true, analysis_key: 'consent' },
+    expect(starts).toEqual([{ action: 'start', analysis_key: 'consent' }])
+    expect(bodies.slice(-1)).toEqual([
       { scope: 'organize', selected: ['cafe'], choices: {}, creates: { cafe: { name: 'Coffee', parent_id: 1 } } },
     ])
+    expect(bodies.some(b => b.analyze)).toBe(false)
   })
 
   it('shows review-only pending and split rows unchecked without a category picker and submits only review', async () => {
@@ -1998,25 +2059,30 @@ describe('TransactionsPage re-analysis (#954)', () => {
 
   it('confirms the estimate, re-analyzes, and leaves an owner category unselected', async () => {
     const bodies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
     const since = '2026-12-15T20:00:00Z'
     const base = { scanned: 3, updated: 0, skipped_manual: 1, model: 'openai / gpt-6-luna',
       options: [{ id: 1, name: 'Dining', budget: 'Dining' }, { id: 2, name: 'Groceries', budget: 'No active budget' }] }
     const store = { key: 'store', merchant: 'STORE', count: 4, unreviewed: 0, account_id: 1, source: 'manual', direction: 'debit',
       amount: '-40', symbol: 'USD', from: 'Dining', from_id: 1, to: 'Groceries', review: true, changes_category: true,
       budget_from: 'Dining', budget_to: 'No active budget', sample: 'sample', reason: 'AI suggests Groceries instead of Dining · 91% · weekly food' }
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      bodies.push(body)
-      if (!body.reanalyze) return HttpResponse.json({ data: { ...base, dry_run: true } })
-      if (body.dry_run && !body.analyze) {
-        return HttpResponse.json({ data: { ...base, dry_run: true, reanalyze_since: since, analysis_key: 'r0', pending_patterns: 2,
-          estimate: { patterns: 2, calls: 1, input_tokens: 900, output_tokens: 90, effort: 'none', usd: 0.0002 } } })
-      }
-      if (body.analyze) {
-        return HttpResponse.json({ data: { ...base, dry_run: true, reanalyze_since: since, analysis_key: 'r1', saved_patterns: 2, pending_patterns: 0, calls: 1, groups: [store] } })
-      }
-      return HttpResponse.json({ data: { ...base, dry_run: false, updated: 4, recategorized: 4, run_id: 9 } })
-    }))
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        if (!body.reanalyze) return HttpResponse.json({ data: { ...base, dry_run: true } })
+        if (!body.dry_run) return HttpResponse.json({ data: { ...base, dry_run: false, updated: 4, recategorized: 4, run_id: 9 } })
+        if (!body.since) {
+          return HttpResponse.json({ data: { ...base, dry_run: true, reanalyze_since: since, analysis_key: 'r0', pending_patterns: 2,
+            estimate: { patterns: 2, calls: 1, input_tokens: 900, output_tokens: 90, effort: 'none', usd: 0.0002 } } })
+        }
+        return HttpResponse.json({ data: { ...base, dry_run: true, reanalyze_since: since, pending_patterns: 0, groups: [store] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        starts.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: analysisJob({ id: 1, state: 'completed', reanalyze: true, since, total_groups: 2, completed_groups: 2, remaining_groups: 0 }) })
+      }),
+    )
     renderPage(<TransactionsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
     await screen.findByText('Nothing to organize.')
@@ -2038,8 +2104,11 @@ describe('TransactionsPage re-analysis (#954)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
     fireEvent.click(screen.getByRole('button', { name: 'Apply to 4 transactions' }))
     await screen.findByText('4 changed category.')
-    expect(bodies.slice(2)).toEqual([
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
+    expect(starts).toEqual([{ action: 'start', reanalyze: true, since, analysis_key: 'r0' }])
+    expect(bodies).toEqual([
+      { scope: 'organize', dry_run: true },
+      { scope: 'organize', dry_run: true, reanalyze: true },
+      { scope: 'organize', dry_run: true, reanalyze: true, since },
       { scope: 'organize', reanalyze: true, since, selected: ['store'], choices: {} },
     ])
   })
@@ -2116,26 +2185,39 @@ describe('TransactionsPage re-analysis (#954)', () => {
 
   it('refreshes the estimate after a stale re-analysis key and needs a fresh Start', async () => {
     const bodies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
     const since = '2026-12-15T20:00:00.123456Z'
-    let analyses = 0
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      bodies.push(body)
-      const base = { dry_run: true, scanned: 2, updated: 0, skipped_manual: 0, model: 'openai / gpt-6-luna' }
-      if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 2 } })
-      if (!body.analyze) {
-        const refreshed = bodies.filter(b => b.reanalyze && !b.analyze).length > 1
-        return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: refreshed ? 'r1' : 'r0', pending_patterns: 2,
-          estimate: { patterns: 2, calls: 1, input_tokens: 900, output_tokens: refreshed ? 345 : 90, effort: refreshed ? 'medium' : 'high', usd: 0.0003 } } })
-      }
-      analyses++
-      if (analyses === 1) return HttpResponse.json({ code: 'PATTERN_CHANGED', error: 'patterns changed; preview again' }, { status: 409 })
-      return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r2', saved_patterns: 2, pending_patterns: 0, calls: 1,
-        options: [{ id: 1, name: 'Groceries', budget: 'No active budget' }],
-        groups: [{ key: 'cafe', merchant: 'CAFE', count: 1, unreviewed: 1, account_id: 1, source: 'manual', direction: 'debit',
-          amount: '-5', symbol: 'USD', from: 'Uncategorized', from_id: 0, to: 'Groceries', review: false,
-          changes_category: true, budget_from: 'No active budget', budget_to: 'No active budget', sample: 'sample', reason: 'AI 91% · cafe' }] } })
-    }))
+    const group = { key: 'cafe', merchant: 'CAFE', count: 1, unreviewed: 1, account_id: 1, source: 'manual', direction: 'debit',
+      amount: '-5', symbol: 'USD', from: 'Uncategorized', from_id: 0, to: 'Groceries', review: false,
+      changes_category: true, budget_from: 'No active budget', budget_to: 'No active budget', sample: 'sample', reason: 'AI 91% · cafe' }
+    let offerCalls = 0
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        const base = { dry_run: true, scanned: 2, updated: 0, skipped_manual: 0, model: 'openai / gpt-6-luna' }
+        if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 2 } })
+        offerCalls++
+        if (!body.since) {
+          return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r0', pending_patterns: 2,
+            estimate: { patterns: 2, calls: 1, input_tokens: 900, output_tokens: 90, effort: 'high', usd: 0.0003 } } })
+        }
+        if (offerCalls === 2) {
+          return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r1', pending_patterns: 2,
+            estimate: { patterns: 2, calls: 1, input_tokens: 900, output_tokens: 345, effort: 'medium', usd: 0.0003 } } })
+        }
+        return HttpResponse.json({ data: { ...base, reanalyze_since: since, pending_patterns: 0, groups: [group],
+          options: [{ id: 1, name: 'Groceries', budget: 'No active budget' }] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        starts.push(body)
+        if (body.analysis_key === 'r0' && starts.filter(b => b.analysis_key === 'r0').length === 1) {
+          return HttpResponse.json({ code: 'PATTERN_CHANGED', error: 'patterns changed; preview again', pending_patterns: 2 }, { status: 409 })
+        }
+        return HttpResponse.json({ data: analysisJob({ id: 2, state: 'completed', reanalyze: true, since, total_groups: 2, completed_groups: 2, remaining_groups: 0 }) })
+      }),
+    )
     renderPage(<TransactionsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Re-analyze all merchants' }))
@@ -2144,11 +2226,8 @@ describe('TransactionsPage re-analysis (#954)', () => {
     fireEvent.click(within(panel).getByRole('button', { name: 'Start' }))
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Transactions changed during the analysis. 2 groups not analyzed.')
-    expect(bodies).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
-    ])
+    expect(starts).toEqual([{ action: 'start', reanalyze: true, since, analysis_key: 'r0' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     panel = await screen.findByRole('region', { name: 'Re-analyze all merchants' })
@@ -2158,45 +2237,62 @@ describe('TransactionsPage re-analysis (#954)', () => {
     expect(bodies).toEqual([
       { scope: 'organize', dry_run: true },
       { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
       { scope: 'organize', dry_run: true, reanalyze: true, since },
     ])
-    expect(bodies.filter(b => b.analyze)).toHaveLength(1)
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Start' }))
     expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(starts).toEqual([
+      { action: 'start', reanalyze: true, since, analysis_key: 'r0' },
+      { action: 'start', reanalyze: true, since, analysis_key: 'r1' },
+    ])
     expect(bodies).toEqual([
       { scope: 'organize', dry_run: true },
       { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
       { scope: 'organize', dry_run: true, reanalyze: true, since },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r1' },
+      { scope: 'organize', dry_run: true, reanalyze: true, since },
     ])
+    expect(bodies.some(b => b.analyze)).toBe(false)
   })
 
   it('refreshes the remaining estimate after a stopped re-analysis without resuming directly', async () => {
     const bodies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
     const since = '2026-12-15T20:00:00.123456Z'
-    let analyses = 0
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      bodies.push(body)
-      const base = { dry_run: true, scanned: 3, updated: 0, skipped_manual: 0, model: 'claude / claude-haiku-5-5' }
-      if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 3 } })
-      if (!body.analyze) {
-        const refreshed = bodies.filter(b => b.reanalyze && !b.analyze).length > 1
-        return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: refreshed ? 'fresh' : 'r0',
-          pending_patterns: refreshed ? 1 : 3,
-          estimate: { patterns: refreshed ? 1 : 3, calls: 1, input_tokens: 500, output_tokens: refreshed ? 115 : 345, effort: refreshed ? 'none' : 'medium' } } })
-      }
-      analyses++
-      if (analyses === 1) return HttpResponse.json({ code: 'ANALYSIS_TIMEOUT', error: 'private provider text', pending_patterns: 1 }, { status: 502 })
-      if (analyses === 2) return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r2', saved_patterns: 1, pending_patterns: 0, calls: 1,
-        groups: [{ key: 'saved', merchant: 'CAFE', count: 1, unreviewed: 1, account_id: 1, source: 'manual', direction: 'debit',
-          amount: '-5', symbol: 'USD', from: 'Uncategorized', from_id: 0, to: 'Groceries', review: false,
-          changes_category: true, budget_from: 'No active budget', budget_to: 'No active budget', sample: 'sample', reason: 'AI 91% · cafe' }] } })
-      return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r3', saved_patterns: 1, pending_patterns: 0, calls: 1, groups: [] } })
-    }))
+    let sinceCalls = 0
+    const saved = { key: 'saved', merchant: 'CAFE', count: 1, unreviewed: 1, account_id: 1, source: 'manual', direction: 'debit',
+      amount: '-5', symbol: 'USD', from: 'Uncategorized', from_id: 0, to: 'Groceries', review: false,
+      changes_category: true, budget_from: 'No active budget', budget_to: 'No active budget', sample: 'sample', reason: 'AI 91% · cafe' }
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        const base = { dry_run: true, scanned: 3, updated: 0, skipped_manual: 0, model: 'claude / claude-haiku-5-5' }
+        if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 3 } })
+        if (!body.since) {
+          return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r0', pending_patterns: 3,
+            estimate: { patterns: 3, calls: 1, input_tokens: 500, output_tokens: 345, effort: 'medium' } } })
+        }
+        sinceCalls++
+        if (sinceCalls === 1) {
+          return HttpResponse.json({ data: { ...base, reanalyze_since: since, pending_patterns: 1 } })
+        }
+        if (sinceCalls === 2) {
+          return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'fresh', pending_patterns: 1,
+            estimate: { patterns: 1, calls: 1, input_tokens: 500, output_tokens: 115, effort: 'none' } } })
+        }
+        return HttpResponse.json({ data: { ...base, reanalyze_since: since, pending_patterns: 0, groups: [saved] } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        starts.push(body)
+        if (starts.length === 1) {
+          return HttpResponse.json({ data: analysisJob({ id: 1, state: 'failed', reanalyze: true, since, error_code: 'ANALYSIS_TIMEOUT',
+            total_groups: 3, completed_groups: 2, remaining_groups: 1, failed_groups: 1 }) })
+        }
+        return HttpResponse.json({ data: analysisJob({ id: 2, state: 'completed', reanalyze: true, since, total_groups: 1, completed_groups: 1, remaining_groups: 0 }) })
+      }),
+    )
     renderPage(<TransactionsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Re-analyze all merchants' }))
@@ -2206,11 +2302,8 @@ describe('TransactionsPage re-analysis (#954)', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The AI provider timed out. 1 group not analyzed.')
     expect(alert).not.toHaveTextContent(/private/)
-    expect(bodies).toEqual([
-      { scope: 'organize', dry_run: true },
-      { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
-    ])
+    expect(starts).toEqual([{ action: 'start', reanalyze: true, since, analysis_key: 'r0' }])
+    expect(bodies.some(b => b.analyze)).toBe(false)
 
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     panel = await screen.findByRole('region', { name: 'Re-analyze all merchants' })
@@ -2219,40 +2312,52 @@ describe('TransactionsPage re-analysis (#954)', () => {
     expect(bodies).toEqual([
       { scope: 'organize', dry_run: true },
       { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
+      { scope: 'organize', dry_run: true, reanalyze: true, since },
       { scope: 'organize', dry_run: true, reanalyze: true, since },
     ])
-    expect(bodies.filter(b => b.analyze)).toHaveLength(1)
+    expect(starts).toHaveLength(1)
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Start' }))
     expect(await screen.findByText('Review transactions')).toBeVisible()
+    expect(starts).toEqual([
+      { action: 'start', reanalyze: true, since, analysis_key: 'r0' },
+      { action: 'start', reanalyze: true, since, analysis_key: 'fresh' },
+    ])
     expect(bodies).toEqual([
       { scope: 'organize', dry_run: true },
       { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r0' },
       { scope: 'organize', dry_run: true, reanalyze: true, since },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'fresh' },
+      { scope: 'organize', dry_run: true, reanalyze: true, since },
+      { scope: 'organize', dry_run: true, reanalyze: true, since },
     ])
+    expect(bodies.some(b => b.analyze)).toBe(false)
   })
 
   it('cancels a refreshed estimate back to the first-screen choice without paid analysis', async () => {
     const bodies: Record<string, unknown>[] = []
+    const starts: Record<string, unknown>[] = []
     const since = '2026-12-15T20:00:00.123456Z'
-    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
-      const body = await request.json() as Record<string, unknown>
-      bodies.push(body)
-      const base = { dry_run: true, scanned: 2, updated: 0, skipped_manual: 0, model: 'openai / gpt-6-luna' }
-      if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 1 } })
-      if (!body.analyze) return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r1', pending_patterns: 1,
-        estimate: { patterns: 1, calls: 1, input_tokens: 300, output_tokens: 145, effort: 'low' } } })
-      return HttpResponse.json({ code: 'PATTERN_CHANGED', error: 'patterns changed; preview again' }, { status: 409 })
-    }))
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        const base = { dry_run: true, scanned: 2, updated: 0, skipped_manual: 0, model: 'openai / gpt-6-luna' }
+        if (!body.reanalyze) return HttpResponse.json({ data: { ...base, analysis_key: 'base', pending_patterns: 1 } })
+        return HttpResponse.json({ data: { ...base, reanalyze_since: since, analysis_key: 'r1', pending_patterns: 1,
+          estimate: { patterns: 1, calls: 1, input_tokens: 300, output_tokens: 145, effort: 'low' } } })
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        starts.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ code: 'PATTERN_CHANGED', error: 'patterns changed; preview again', pending_patterns: 1 }, { status: 409 })
+      }),
+    )
     renderPage(<TransactionsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
     fireEvent.click(await screen.findByRole('button', { name: 'Re-analyze all merchants' }))
     let panel = await screen.findByRole('region', { name: 'Re-analyze all merchants' })
     fireEvent.click(within(panel).getByRole('button', { name: 'Start' }))
     const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Transactions changed during the analysis. 1 group not analyzed.')
     fireEvent.click(within(alert).getByRole('button', { name: 'Try again' }))
     panel = await screen.findByRole('region', { name: 'Re-analyze all merchants' })
     fireEvent.click(within(panel).getByRole('button', { name: 'Cancel' }))
@@ -2260,13 +2365,14 @@ describe('TransactionsPage re-analysis (#954)', () => {
     expect(screen.getByRole('button', { name: 'Re-analyze all merchants' })).toBeVisible()
     expect(screen.queryByRole('region', { name: 'Re-analyze all merchants' })).toBeNull()
     expect(screen.queryByRole('alert')).toBeNull()
+    expect(starts).toEqual([{ action: 'start', reanalyze: true, since, analysis_key: 'r1' }])
     expect(bodies).toEqual([
       { scope: 'organize', dry_run: true },
       { scope: 'organize', dry_run: true, reanalyze: true },
-      { scope: 'organize', dry_run: true, reanalyze: true, since, analyze: true, analysis_key: 'r1' },
       { scope: 'organize', dry_run: true, reanalyze: true, since },
       { scope: 'organize', dry_run: true },
     ])
-    expect(bodies.filter(b => b.analyze)).toHaveLength(1)
+    expect(bodies.some(b => b.analyze)).toBe(false)
   })
+
 })
