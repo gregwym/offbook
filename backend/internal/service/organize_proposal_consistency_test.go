@@ -400,7 +400,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		}
 	})
 
-	t.Run("generic buy with reinvestment description stays separate", func(t *testing.T) {
+	t.Run("generic buy with mixed reinvestment descriptions shares one reinvestment proposal", func(t *testing.T) {
 		ctx := t.Context()
 		_, uid, acct, _, db := newRuleApplySvc(t)
 		crypto, err := repository.NewAssetRepository(db).EnsureBySymbolKind(ctx, "SYNTHDESCREINV", model.AssetKindCrypto, "Synthetic described reinvestment unit")
@@ -433,16 +433,18 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		}
 		reSec, reCash := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
 			"DIVIDEND REINVESTMENT", "buy", "buy", 2, -64)
-		ids = append(ids, reSec.ID, reCash.ID)
+		re2Sec, re2Cash := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
+			"REINVEST 2 SYNTHDESCREINV @ 32", "buy", "buy", 2, -32)
+		ids = append(ids, reSec.ID, reCash.ID, re2Sec.ID, re2Cash.ID)
 		stateBefore := investmentCoverageState(t, db, ids)
 		ledgerBefore := investmentCoverageLedger(t, db, ids)
 
 		start, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
-		if err != nil || start.PendingPatterns != 3 || start.Calls != 0 || fake.calls != 0 {
+		if err != nil || start.PendingPatterns != 4 || start.Calls != 0 || fake.calls != 0 {
 			t.Fatalf("described preview: %+v calls=%d err=%v", start, fake.calls, err)
 		}
 		analyzed, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: start.AnalysisKey})
-		if err != nil || analyzed.Calls != 1 || analyzed.SavedPatterns != 3 || analyzed.PendingPatterns != 0 || fake.calls != 1 {
+		if err != nil || analyzed.Calls != 1 || analyzed.SavedPatterns != 4 || analyzed.PendingPatterns != 0 || fake.calls != 1 {
 			t.Fatalf("described analysis: %+v calls=%d err=%v", analyzed, fake.calls, err)
 		}
 		reopened, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
@@ -470,7 +472,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 				}
 			}
 		}
-		if !reflect.DeepEqual(counts, map[string]int{"Investment Purchases": 2, "Dividend Reinvestment": 1}) {
+		if !reflect.DeepEqual(counts, map[string]int{"Investment Purchases": 2, "Dividend Reinvestment": 2}) {
 			t.Fatalf("described proposal pair counts=%v all=%+v", counts, reopened.Groups)
 		}
 		buyKeys := proposalKeys(reopened.Groups, func(g service.PatternGroup) bool {
@@ -479,8 +481,13 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		reinvestKeys := proposalKeys(reopened.Groups, func(g service.PatternGroup) bool {
 			return g.Create && g.To == "Dividend Reinvestment"
 		})
-		if len(buyKeys) != 1 || len(reinvestKeys) != 1 || buyKeys[0] == reinvestKeys[0] {
-			t.Fatalf("described keys overlap: buy=%v reinvest=%v groups=%+v", buyKeys, reinvestKeys, reopened.Groups)
+		if len(buyKeys) != 1 || len(reinvestKeys) == 0 {
+			t.Fatalf("described proposal cards missing: buy=%v reinvest=%v groups=%+v", buyKeys, reinvestKeys, reopened.Groups)
+		}
+		for _, key := range reinvestKeys {
+			if key == buyKeys[0] {
+				t.Fatalf("described keys overlap: buy=%v reinvest=%v groups=%+v", buyKeys, reinvestKeys, reopened.Groups)
+			}
 		}
 		applied, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: buyKeys})
 		if err != nil || applied.RunID == nil || applied.Updated != 4 || fake.calls != 1 {
@@ -494,7 +501,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			t.Fatal(err)
 		}
 		var reinvestCats int64
-		db.Model(&model.Category{}).Where("user_id = ? AND name = ?", uid, "Dividend Reinvestment").Count(&reinvestCats)
+		db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", uid, []string{"Dividend Reinvestment", "Reinvestment"}).Count(&reinvestCats)
 		if reinvestCats != 0 {
 			t.Fatalf("unselected described reinvestment created category: %d", reinvestCats)
 		}
@@ -506,7 +513,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 				}
 			}
 		}
-		for _, row := range []*model.Transaction{reSec, reCash} {
+		for _, row := range []*model.Transaction{reSec, reCash, re2Sec, re2Cash} {
 			got := repeatReload(t, db, uid, row.ID)
 			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
 				t.Fatalf("unselected described reinvestment leg changed: %+v", got)
@@ -525,9 +532,55 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			t.Fatalf("described apply/undo changed cash flow or holdings")
 		}
 		var left int64
-		db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", uid, []string{"Investments", "Investment Purchases"}).Count(&left)
+		db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", uid, []string{"Investments", "Investment Purchases", "Dividend Reinvestment", "Reinvestment"}).Count(&left)
 		if left != 0 {
 			t.Fatalf("described undo kept unused categories: %d", left)
+		}
+
+		// Selecting the single reinvestment card once applies both mixed
+		// reinvestment pairs and leaves ordinary buys untouched.
+		appliedReinvest, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: reinvestKeys})
+		if err != nil || appliedReinvest.RunID == nil || appliedReinvest.Updated != 4 || fake.calls != 1 {
+			t.Fatalf("apply described reinvestment: %+v calls=%d err=%v", appliedReinvest, fake.calls, err)
+		}
+		var reinvestParent, reinvestChild model.Category
+		if err := db.Where("user_id = ? AND name = ?", uid, "Investments").First(&reinvestParent).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Where("user_id = ? AND name = ? AND parent_id = ?", uid, "Dividend Reinvestment", reinvestParent.ID).First(&reinvestChild).Error; err != nil {
+			t.Fatal(err)
+		}
+		for _, pair := range [][2]*model.Transaction{{reSec, reCash}, {re2Sec, re2Cash}} {
+			for _, row := range pair {
+				got := repeatReload(t, db, uid, row.ID)
+				if got.CategoryID == nil || *got.CategoryID != reinvestChild.ID || valueStr(got.CategorizationMethod) != "manual" {
+					t.Fatalf("described reinvestment leg not applied: %+v", got)
+				}
+			}
+		}
+		for _, pair := range buyPairs {
+			for _, row := range pair {
+				got := repeatReload(t, db, uid, row.ID)
+				if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+					t.Fatalf("unselected described buy leg changed: %+v", got)
+				}
+			}
+		}
+		if _, err := svc.UndoApply(ctx, uid, *appliedReinvest.RunID); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			got := repeatReload(t, db, uid, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+				t.Fatalf("described reinvestment undo left row changed: %+v", got)
+			}
+		}
+		if after := investmentCoverageLedger(t, db, ids); after != ledgerBefore {
+			t.Fatalf("described reinvestment apply/undo changed cash flow or holdings")
+		}
+		db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", uid, []string{"Investments", "Investment Purchases", "Dividend Reinvestment", "Reinvestment"}).Count(&left)
+		if left != 0 {
+			t.Fatalf("described reinvestment undo kept unused categories: %d", left)
 		}
 	})
 

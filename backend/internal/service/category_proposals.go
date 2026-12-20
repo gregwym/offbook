@@ -181,8 +181,8 @@ func proposalPurposeKey(g *pattern) string {
 		return ""
 	}
 	if g.isInvestment {
-		if label, ok := proposalReinvestmentName(g); ok {
-			return digest("investment-evidence", g.Direction, g.bank.Product, "reinvestment", strings.ToLower(label))
+		if _, ok := proposalReinvestmentName(g); ok {
+			return digest("investment-evidence", g.Direction, g.bank.Product, "reinvestment")
 		}
 		kind := proposalEvidenceToken(g.bank.Kind)
 		subtype := proposalEvidenceToken(g.bank.Subtype)
