@@ -39,18 +39,22 @@ const analysisErrors = new Map([
 ])
 // These leave the preview out of date, so the list stays hidden until a retry.
 const stale = ['PATTERN_CHANGED', 'ANALYSIS_BUSY', 'ANALYSIS_SAVE']
+const staleApplyNotice = 'Transactions changed since the preview. Refreshing…'
 
 // Preparation failures happen before any paid batch. Only a known server code
 // gets a specific hint; a missing response is a connection failure and an
 // unexplained response is a server failure.
-function preparationError(err: unknown, task: 'prepare the re-analysis' | 'finish organizing') {
-  const data = isAxiosError<{ code?: string }>(err) ? err.response?.data : undefined
+function preparationError(err: unknown, task: 'prepare the re-analysis' | 'finish organizing' | 'undo the last run') {
+  const data = isAxiosError<{ code?: string; error?: string }>(err) ? err.response?.data : undefined
   const code = data?.code ?? ''
   if (code && analysisErrors.has(code)) return analysisErrors.get(code)!
   if (!isAxiosError(err) || !err.response) {
     return `Could not reach the server to ${task}. Check your connection and try again.`
   }
-  return `The server could not ${task}. Try again.`
+  const detail = task !== 'prepare the re-analysis' && typeof data?.error === 'string'
+    ? data.error.trim().slice(0, 200)
+    : ''
+  return detail ? `The server could not ${task}. ${detail}` : `The server could not ${task}. Try again.`
 }
 
 const changes = (r: ApplyResult) => describeRuleChanges({
@@ -210,7 +214,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const picked = (g: Assignment) => picks[g.key] ?? byKey.get(g.key)!.ready
   const selected = assigned.filter(g => !g.blocked && picked(g))
   const count = total(selected)
-  const left = result?.inbox && result.inbox.total - selected.reduce((n, g) => n + (g.unreviewed ?? 0), 0)
+  const left = result?.inbox && Math.max(0, result.inbox.total - selected.reduce((n, g) => n + (g.unreviewed ?? 0), 0))
   const first = proposals.length ? 1 : groups.length ? 2 : 3
   const current = Math.max(step, first)
 
@@ -497,20 +501,30 @@ export function OrganizeTransactions({ onChange, accountName }: {
       const next = await applyRules('organize', true)
       reset(next)
       setChoosing(!!next.model && (next.pending_patterns ?? 0) > 0)
-    } catch {
-      setError('Could not finish organizing.')
+    } catch (err) {
+      setError(preparationError(err, 'finish organizing'))
     } finally {
       setBusy(false)
     }
   }
 
-  function reset(next: ApplyResult) {
+  type Restore = {
+    picks: Record<string, boolean>
+    choices: Record<string, string>
+    drafts: Record<string, CategoryDraft>
+    own: Proposal[]
+  }
+
+  function reset(next: ApplyResult, restore?: Restore) {
+    const keys = new Set((next.groups ?? []).map(g => g.key))
+    const keptChoices = Object.fromEntries(Object.entries(restore?.choices ?? {}).filter(([key]) => keys.has(key)))
+    const keptOwnKeys = new Set(Object.values(keptChoices))
     showResult(next)
     setStep(0)
-    setDrafts({})
-    setChoices({})
-    setPicks({})
-    setOwn([])
+    setDrafts(restore?.drafts ?? {})
+    setChoices(keptChoices)
+    setPicks(Object.fromEntries(Object.entries(restore?.picks ?? {}).filter(([key]) => keys.has(key))))
+    setOwn((restore?.own ?? []).filter(p => keptOwnKeys.has(p.key)))
   }
 
   function choose(key: string, value: string) {
@@ -536,13 +550,14 @@ export function OrganizeTransactions({ onChange, accountName }: {
     return null
   }
 
-  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt) {
+  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, restore?: Restore): Promise<boolean | undefined> {
     setBusy(true)
     setError('')
     setErrorKind(undefined)
     setMessage('')
     setWorking(action === 'offer' ? 'Preparing the re-analysis estimate. This won’t call the model.'
       : action === 'scan-retry' ? 'Refreshing the estimate for the remaining work. This won’t call the model.'
+      : action === 'preview' && restore ? staleApplyNotice
       : action === 'preview' || action === 'retry-ordinary' ? 'Checking transactions and building choices…'
       : '')
     try {
@@ -614,10 +629,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       if (action === 'preview') {
         const next = await applyRules('organize', true, since ? scan : undefined)
-        reset(next)
+        reset(next, restore)
         setChoosing(!since && !!next.model && (next.pending_patterns ?? 0) > 0)
         adoptPreviewJob(next)
-        return
+        return true
       }
       const next = await applyRules('organize', false, groups.length ? { ...applySelection(selected), ...scan } : since ? scan : undefined)
       if (next.run_id) setUndoRunId(next.run_id)
@@ -629,18 +644,37 @@ export function OrganizeTransactions({ onChange, accountName }: {
         const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code ?? '' : ''
         setError(analysisErrors.get(code) ?? preparationError(err, 'prepare the re-analysis'))
         setErrorKind(action === 'scan-retry' ? 'scan' : 'offer')
-        return
+        return false
       }
       if (action === 'preview' || action === 'retry-ordinary') {
         setError(preparationError(err, 'finish organizing'))
         setErrorKind(action === 'retry-ordinary' ? 'ordinary' : 'preview')
         setResult(undefined)
-        return
+        return false
+      }
+      const responseData = isAxiosError<{ code?: string; error?: string }>(err) ? err.response?.data : undefined
+      if (action === 'apply' && responseData?.code === 'PATTERN_CHANGED') {
+        const refreshed = await run('preview', undefined, { picks, choices, drafts, own })
+        if (refreshed) setMessage(staleApplyNotice)
+        return refreshed
+      }
+      if (action === 'apply' && responseData?.code === 'ORGANIZE_SELECTION_INVALID') {
+        const reason = typeof responseData.error === 'string' ? responseData.error.trim() : ''
+        setError(reason || 'Check the selection and try again.')
+        return false
+      }
+      if (action === 'undo') {
+        setErrorKind(undefined)
+        setError(preparationError(err, 'undo the last run'))
+        setResult(undefined)
+        onChange()
+        return false
       }
       setErrorKind(action === 'analyze-new' ? 'ordinary' : undefined)
-      setError(action === 'undo' ? 'Could not undo. Check the latest run in Rules.' : 'Could not finish organizing.')
+      setError(preparationError(err, 'finish organizing'))
       setResult(undefined)
       onChange()
+      return false
     } finally {
       setWorking('')
       setBusy(false)

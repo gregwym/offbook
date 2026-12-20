@@ -135,6 +135,7 @@ func (s *CategorizationRuleService) attachAnalysisRound(ctx context.Context, uid
 func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid int64, req PatternRequest) (ApplyResult, error) {
 	res := ApplyResult{DryRun: true, ReanalyzeSince: req.Since}
 	if s.db == nil {
+		logPatternChanged(uid, "analysis_missing_database", "selected", 0)
 		return res, ErrPatternChanged
 	}
 	repo := repository.NewClassificationQueueRepository(s.db)
@@ -151,13 +152,19 @@ func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid in
 	if !req.Reanalyze {
 		req.Since = nil
 	} else if req.Since == nil {
+		logPatternChanged(uid, "analysis_missing_since", "selected", 0)
 		return res, ErrPatternChanged
-	} else if req.Since.IsZero() || req.Since.After(time.Now().UTC()) {
+	} else if req.Since.IsZero() {
+		logPatternChanged(uid, "analysis_since_zero", "selected", 0)
+		return res, ErrPatternChanged
+	} else if req.Since.After(time.Now().UTC()) {
+		logPatternChanged(uid, "analysis_since_future", "selected", 0)
 		return res, ErrPatternChanged
 	}
 	res.ReanalyzeSince = req.Since
 	if draft := strings.TrimSpace(req.ClassificationPrompt); draft != "" && draft != categorization.DefaultGuidance {
 		if req.Since == nil || !req.Reanalyze || len(draft) > 8192 {
+			logPatternChanged(uid, "analysis_prompt_invalid", "prompt_bytes", len(draft), "selected", 0)
 			return res, ErrPatternChanged
 		}
 		res.ClassificationPrompt = draft
@@ -171,6 +178,7 @@ func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid in
 	}
 	res.AnalysisKey = b.analysisKey()
 	if req.AnalysisKey == "" || req.AnalysisKey != res.AnalysisKey {
+		logPatternChanged(uid, "analysis_key_mismatch", "pending_patterns", len(b.pending), "selected", 0)
 		return res, ErrPatternChanged
 	}
 	res.PendingPatterns = len(b.pending)

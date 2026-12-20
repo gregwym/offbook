@@ -160,7 +160,7 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 				return true, ferr
 			}
 			if finished != nil {
-				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=PATTERN_CHANGED",
+				log.Printf("categorization: analysis job id=%d user=%d check=analysis_key_mismatch state=%s completed=%d remaining=%d failed=%d batches=%d error=PATTERN_CHANGED",
 					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches)
 			}
 			return true, nil

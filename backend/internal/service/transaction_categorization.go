@@ -40,6 +40,41 @@ func (s *CategorizationRuleService) WithGlobalPatterns(settings *GlobalAISetting
 }
 
 var ErrPatternChanged = errors.New("patterns changed; preview again")
+
+// OrganizeSelectionError refuses an invalid Organize request without treating
+// it as a stale preview. The message names the group and reason in English,
+// without transaction details.
+type OrganizeSelectionError struct {
+	Group  string
+	Reason string
+}
+
+func (e *OrganizeSelectionError) Error() string {
+	return fmt.Sprintf("group %q: %s", e.Group, e.Reason)
+}
+
+func selectionInvalid(g *pattern, reason string) error {
+	label := strings.TrimSpace(g.Merchant)
+	if label == "" || strings.HasPrefix(label, "Unidentified #") {
+		label = "unidentified " + g.Direction + " group"
+	}
+	return &OrganizeSelectionError{Group: label, Reason: reason}
+}
+
+// logPatternChanged records why a request still needs a fresh preview without
+// logging transaction details, keys, or amounts.
+func logPatternChanged(uid int64, check string, fields ...any) {
+	parts := make([]string, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		parts = append(parts, fmt.Sprintf("%s=%v", fields[i], fields[i+1]))
+	}
+	line := fmt.Sprintf("categorization: pattern changed user=%d check=%s", uid, check)
+	if len(parts) > 0 {
+		line += " " + strings.Join(parts, " ")
+	}
+	log.Print(line)
+}
+
 var ErrAnalysisBusy = errors.New("analysis already running")
 var ErrAnalysisSave = errors.New("could not save analysis")
 var errAnalysisBudget = errors.New("analysis budget exhausted")
@@ -228,6 +263,9 @@ type patternBook struct {
 	// discardedRound advances previews past an abandoned round so an old tab
 	// cannot start another paid pass with its stale confirmation.
 	discardedRound int64
+	// reviewIDs is the Needs review set (ReviewRows). Only these rows count
+	// toward PatternGroup.Unreviewed.
+	reviewIDs map[int64]bool
 }
 
 func digest(fields ...any) string {
@@ -315,6 +353,14 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			SELECT COALESCE(MAX(id), 0) FROM classification_analysis_jobs
 			WHERE user_id = ? AND state = 'discarded'`, uid).Scan(&b.discardedRound).Error; err != nil {
 			return nil, err
+		}
+		reviewRows, err := repository.ReviewRows(ctx, s.db, uid)
+		if err != nil {
+			return nil, err
+		}
+		b.reviewIDs = make(map[int64]bool, len(reviewRows))
+		for i := range reviewRows {
+			b.reviewIDs[reviewRows[i].ID] = true
 		}
 	}
 	if b.prompt != "" {
@@ -1390,6 +1436,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	g.Count, g.Unreviewed = 0, 0
 	g.Amount = decimal.Zero
 	included := g.rows[:0]
+	seenReview := map[int64]bool{}
 	for i := range g.rows {
 		r := &g.rows[i]
 		if g.Create || r.changed() || g.Review && (r.before.ReviewedAt == nil || g.reopenUncategorized || r.ordinaryTrade) {
@@ -1399,7 +1446,8 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 				g.Sample = r.before.TransactionDate.Format("2006-01-02") + " · " + r.before.Amount.String() + " " + g.Symbol
 			}
 			g.Count++
-			if r.before.ReviewedAt == nil {
+			if b.reviewIDs[r.before.ID] && !seenReview[r.before.ID] {
+				seenReview[r.before.ID] = true
 				g.Unreviewed++
 			}
 			g.Amount = g.Amount.Add(r.before.Amount)
@@ -1715,6 +1763,7 @@ func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget
 
 func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, preview bool, req PatternRequest) (ApplyResult, error) {
 	if req.Analyze && !preview {
+		logPatternChanged(uid, "analyze_without_preview", "selected", 0)
 		return ApplyResult{}, ErrPatternChanged
 	}
 	if !req.Reanalyze {
@@ -1723,13 +1772,22 @@ func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, pre
 		// Only the first preview starts a pass. Analyzing or applying
 		// without its start would silently restart it.
 		if req.Analyze || !preview {
+			check := "apply_without_reanalysis_since"
+			if req.Analyze {
+				check = "analysis_without_reanalysis_since"
+			}
+			logPatternChanged(uid, check, "selected", 0)
 			return ApplyResult{}, ErrPatternChanged
 		}
 		// Postgres timestamptz keeps microseconds; matching that precision
 		// makes a verdict saved before this instant stale even within one
 		// second.
 		req.Since = new(time.Now().UTC().Truncate(time.Microsecond))
-	} else if req.Since.IsZero() || req.Since.After(time.Now()) {
+	} else if req.Since.IsZero() {
+		logPatternChanged(uid, "reanalysis_since_zero", "selected", 0)
+		return ApplyResult{}, ErrPatternChanged
+	} else if req.Since.After(time.Now()) {
+		logPatternChanged(uid, "reanalysis_since_future", "selected", 0)
 		return ApplyResult{}, ErrPatternChanged
 	}
 	return s.organize(ctx, uid, preview, req, nil)
@@ -1749,6 +1807,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	res := ApplyResult{DryRun: preview, ReanalyzeSince: req.Since}
 	if draft := strings.TrimSpace(req.ClassificationPrompt); draft != "" && draft != categorization.DefaultGuidance {
 		if req.Since == nil || daily || !req.Reanalyze || len(draft) > 8192 {
+			logPatternChanged(uid, "classification_prompt_invalid", "prompt_bytes", len(draft), "selected", 0)
 			return res, ErrPatternChanged
 		}
 		res.ClassificationPrompt = draft
@@ -1766,6 +1825,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	if req.Analyze {
 		if budget == nil {
 			if req.AnalysisKey == "" || req.AnalysisKey != res.AnalysisKey {
+				logPatternChanged(uid, "analysis_key_mismatch", "pending_patterns", len(b.pending), "selected", 0)
 				return res, ErrPatternChanged
 			}
 			budget = new(1)
@@ -1788,6 +1848,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	for _, k := range req.Selected {
 		selected[k] = true
 	}
+	selectedTotal := len(selected)
 	b.groups = slices.DeleteFunc(b.groups, func(g *pattern) bool {
 		if daily && g.skipped {
 			return true
@@ -1859,10 +1920,10 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				// Review-only groups mark rows reviewed and never change their
 				// category, so any category draft or choice is refused.
 				if _, ok := req.Creates[g.Key]; ok {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "review-only groups cannot create a category")
 				}
 				if _, ok := req.Choices[g.Key]; ok {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "review-only groups cannot choose a category")
 				}
 				now := time.Now().UTC().Truncate(time.Microsecond)
 				for i := range g.rows {
@@ -1873,11 +1934,20 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				}
 			} else if draft, ok := req.Creates[g.Key]; ok {
 				name := strings.Join(strings.Fields(draft.Name), " ")
-				if !g.Review || id != 0 || name == "" || len([]rune(name)) > MaxCategoryName {
-					return res, ErrPatternChanged
+				if !g.Review {
+					return res, selectionInvalid(g, "this group does not accept a new category")
+				}
+				if id != 0 {
+					return res, selectionInvalid(g, "choose a category or a new category, not both")
+				}
+				if name == "" {
+					return res, selectionInvalid(g, "new category name is required")
+				}
+				if len([]rune(name)) > MaxCategoryName {
+					return res, selectionInvalid(g, "new category name is too long")
 				}
 				if draft.ParentID != nil && draft.ParentName != "" {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "new category parent is ambiguous")
 				}
 				g.Create = true
 				g.To = name
@@ -1885,12 +1955,15 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				g.newParent = ""
 				g.ParentNew = false
 				if parentName := strings.Join(strings.Fields(draft.ParentName), " "); parentName != "" {
-					if len([]rune(parentName)) > MaxCategoryName || strings.EqualFold(parentName, name) {
-						return res, ErrPatternChanged
+					if len([]rune(parentName)) > MaxCategoryName {
+						return res, selectionInvalid(g, "parent category name is too long")
+					}
+					if strings.EqualFold(parentName, name) {
+						return res, selectionInvalid(g, "parent category must differ from the new category")
 					}
 					if pid, ok := b.findCategoryByName(parentName); ok {
 						if !b.canParent(pid) {
-							return res, ErrPatternChanged
+							return res, selectionInvalid(g, "parent category cannot be used as a parent")
 						}
 						g.parentID = &pid
 						g.Parent = b.cats[pid].Name
@@ -1901,14 +1974,17 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					}
 				}
 				if g.parentID != nil && !b.canParent(*g.parentID) {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "chosen parent category cannot be used as a parent")
 				}
 				if limit := b.investmentLimit(g, 0, true); limit != "" {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, limit)
 				}
 			} else if id != 0 {
-				if !g.Review || !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
-					return res, ErrPatternChanged
+				if !g.Review {
+					return res, selectionInvalid(g, "this group does not accept a category choice")
+				}
+				if !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
+					return res, selectionInvalid(g, "chosen category is not available")
 				}
 				g.Create = false
 				if g.CanKeep && id == g.FromID {
@@ -1927,14 +2003,19 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			}
 			if !g.ReviewOnly && g.Review && !g.Create && id != 0 {
 				if limit := b.investmentLimit(g, id, false); limit != "" {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, limit)
 				}
 			}
-			if !g.ReviewOnly && g.Create && b.investmentLimit(g, 0, true) != "" {
-				return res, ErrPatternChanged
+			if !g.ReviewOnly && g.Create {
+				if limit := b.investmentLimit(g, 0, true); limit != "" {
+					return res, selectionInvalid(g, limit)
+				}
 			}
 			if !g.ReviewOnly && g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
-				return res, ErrPatternChanged
+				if g.rows[0].after.CategoryID == nil {
+					return res, selectionInvalid(g, "choose a category for this group")
+				}
+				return res, selectionInvalid(g, "no category suggestion is available for this group")
 			}
 		} else if req.Selected != nil || g.Review {
 			continue
@@ -1961,7 +2042,8 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		return res, err
 	}
-	if len(selected) != 0 {
+	if remaining := len(selected); remaining != 0 {
+		logPatternChanged(uid, "selected_keys_missing", "missing", remaining, "total_selected", selectedTotal)
 		return res, ErrPatternChanged
 	}
 	if len(apply) == 0 {
@@ -1976,6 +2058,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
 		created := map[string]int64{}
 		createdRoots := map[string]int64{}
+		attempted, saved := 0, 0
 		catSvc := NewCategoryService(repository.NewCategoryRepository(tx)).WithUsers(repository.NewUserRepository(tx))
 		for _, g := range apply {
 			var id int64
@@ -2021,9 +2104,12 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					if err != nil {
 						return err
 					}
+					attempted++
 					if !ok {
+						logPatternChanged(uid, "review_only_row_changed", "attempted", attempted, "saved", saved)
 						return ErrPatternChanged
 					}
+					saved++
 					r.count(&res)
 					change := model.ChangeFromTransaction(&r.before)
 					change.AppliedUpdatedAt = r.after.UpdatedAt
@@ -2042,12 +2128,15 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				if err != nil {
 					return err
 				}
+				attempted++
 				if !ok {
 					if daily {
 						continue
 					}
+					logPatternChanged(uid, "row_changed_since_preview", "attempted", attempted, "saved", saved)
 					return ErrPatternChanged
 				}
+				saved++
 				r.count(&res)
 				if !daily {
 					change := model.ChangeFromTransaction(&r.before)

@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -112,9 +113,12 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 		}
 		if err != nil {
 			var failure service.AnalysisFailure
+			var selection *service.OrganizeSelectionError
 			switch {
 			case errors.Is(err, service.ErrPatternChanged):
 				c.JSON(http.StatusConflict, gin.H{"error": service.ErrPatternChanged.Error(), "code": "PATTERN_CHANGED"})
+			case errors.As(err, &selection):
+				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": selection.Error(), "code": "ORGANIZE_SELECTION_INVALID"})
 			case errors.Is(err, service.ErrCategorizationSettings):
 				c.JSON(http.StatusConflict, gin.H{"error": service.ErrCategorizationSettings.Error(), "code": "ANALYSIS_SETTINGS"})
 			case errors.Is(err, service.ErrAnalysisBusy):
@@ -130,7 +134,8 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 			case req.Analyze:
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "History analysis failed", "code": "ANALYSIS_FAILED"})
 			default:
-				h.writeServiceError(c, err)
+				log.Printf("categorization: organize failed user=%d error=%v", auth.MustUserID(c.Request.Context()), err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error", "code": "INTERNAL"})
 			}
 			return
 		}

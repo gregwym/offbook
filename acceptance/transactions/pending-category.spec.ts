@@ -47,7 +47,11 @@ async function mockBase(page: Page, rows: Record<string, unknown>[], onApply: (b
     if (path === '/transactions/tags') return json(route, { data: [], total: 0 })
     if (path === '/categorization-verdicts') return json(route, { data: [], total: 0 })
     if (path === '/categorization-rules/apply-runs/latest') return json(route, { data: null })
-    if (path === '/transactions' && req.method() === 'GET') return json(route, { data: rows, total: rows.length })
+    if (path === '/transactions' && req.method() === 'GET') {
+      const params = new URL(req.url()).searchParams
+      const shown = params.get('reviewed') === 'false' ? rows.filter(r => !r.reviewed_at) : rows
+      return json(route, { data: params.get('limit') === '1' ? shown.slice(0, 1) : shown, total: shown.length })
+    }
     if (path.startsWith('/transactions/') && req.method() === 'PATCH') {
       const id = Number(path.split('/').pop())
       const body = JSON.parse(req.postData() || '{}') as { category_id?: number }
@@ -144,6 +148,7 @@ test.describe('organize pending category (#977)', () => {
         return json(route, { data: { scanned: 3, updated: 1, recategorized: 1, marked_reviewed: 1, skipped_manual: 0,
           dry_run: true, inbox: { total: 3 }, pending_patterns: 0, groups, options } })
       }
+      rows[0].reviewed_at = '2026-05-03T12:00:00Z'
       return json(route, { data: { scanned: 3, updated: 1, recategorized: 1, marked_reviewed: 1, skipped_manual: 0, dry_run: false, run_id: 21 } })
     })
     page.on('request', request => {
@@ -192,6 +197,9 @@ test.describe('organize pending category (#977)', () => {
 
     // The existing transaction row editor stays the manual category path while pending.
     await dialog.getByRole('button', { name: 'Close' }).click()
+    // #1031: the remaining count from the Organize preview matches the Needs
+    // review page count after the selected group has settled its review.
+    await expect(page.getByRole('button', { name: /Needs review/ }).first()).toContainText('· 2')
     const rowPicker = page.getByRole('button', { name: 'Category for ALDER FERRY' }).locator('visible=true')
     await expect(rowPicker).toBeVisible()
     await rowPicker.click()
