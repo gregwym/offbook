@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
 import { renderPage, resetStores, setHouseholdScope } from '../test/testUtils'
+import { useAuthStore } from '../store/authStore'
 import { BudgetsPage } from './BudgetsPage'
 
 const API = '/api/v1'
@@ -136,7 +137,7 @@ describe('Budgets page nested category picker (#959)', () => {
     expect(budgets[0]).toMatchObject({ category_id: PETS.id, amount: '75' })
   })
 
-  it('limits a household budget to built-in nested categories with no create option (#959)', async () => {
+  it('lets a household budget pick the shared custom category too', async () => {
     setHouseholdScope(10)
     server.use(
       http.get(`${API}/categories`, () => HttpResponse.json({ data: [...nested, CUSTOM], total: nested.length + 1 })),
@@ -148,13 +149,30 @@ describe('Budgets page nested category picker (#959)', () => {
     const trigger = within(dlg).getByRole('button', { name: 'Category' })
     fireEvent.click(trigger)
     const options = optionsFor('Category').map((o) => o.textContent)
-    expect(options).toEqual(['— pick one —', 'Food', 'Coffee', 'Drinks', 'Coffee', 'Travel'])
-    expect(options).not.toContain('My Custom')
-    expect(options).not.toContain('+ New category')
+    expect(options).toEqual(['— pick one —', 'Food', 'Coffee', 'Drinks', 'Coffee', 'Travel', 'My Custom', '+ New category'])
     expect(optionsFor('Category')[2]).toHaveClass('pl-8')
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Category' })).getByRole('option', { name: 'My Custom' }))
+    expect(trigger).toHaveTextContent('My Custom')
+    fireEvent.click(trigger)
     fireEvent.change(screen.getByRole('combobox', { name: 'Search categories' }), { target: { value: 'coffee' } })
-    expect(optionsFor('Category').map((o) => o.textContent)).toEqual(['Food / Coffee', 'Drinks / Coffee'])
+    expect(optionsFor('Category').map((o) => o.textContent)).toEqual(['Food / Coffee', 'Drinks / Coffee', '+ New category'])
     fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search categories' }), { key: 'Escape' })
     expect(screen.getByRole('dialog', { name: 'New shared budget' })).toBeInTheDocument()
+  })
+
+  it('shows the shared custom category but no create option to an ordinary member', async () => {
+    setHouseholdScope(10)
+    useAuthStore.setState({ user: { id: 2, is_admin: false } })
+    server.use(
+      http.get(`${API}/categories`, () => HttpResponse.json({ data: [...nested, CUSTOM], total: nested.length + 1 })),
+      http.get(`${API}/households/:id/shared-budgets`, () => HttpResponse.json({ data: [], total: 0 })),
+    )
+    renderPage(<BudgetsPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'New shared budget' }))
+    const dlg = screen.getByRole('dialog', { name: 'New shared budget' })
+    fireEvent.click(within(dlg).getByRole('button', { name: 'Category' }))
+    const options = optionsFor('Category').map((o) => o.textContent)
+    expect(options).toContain('My Custom')
+    expect(options).not.toContain('+ New category')
   })
 })

@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
+import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { SettingsPage } from './SettingsPage'
 
@@ -300,7 +301,7 @@ describe('SettingsPage categories', () => {
     )
     renderPage(<SettingsPage />)
 
-    expect(await screen.findByText(/You haven't added any yet/)).toBeInTheDocument()
+    await screen.findByLabelText('New category')
     fireEvent.change(screen.getByLabelText('New category'), { target: { value: 'Coffee' } })
     fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: '1' } })
     fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
@@ -328,7 +329,6 @@ describe('SettingsPage categories', () => {
     )
     renderPage(<SettingsPage />)
 
-    await screen.findByText(/You haven't added any yet/)
     fireEvent.change(screen.getByLabelText('New category'), { target: { value: 'groceries' } })
     fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
 
@@ -338,7 +338,6 @@ describe('SettingsPage categories', () => {
 
   it('asks for a name instead of posting a blank one', async () => {
     renderPage(<SettingsPage />)
-    await screen.findByText(/You haven't added any yet/)
     fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter a name for the category.')
   })
@@ -503,8 +502,9 @@ describe('SettingsPage grouped category list', () => {
     expect(foodToggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: 'Expand Transport' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: 'Expand Hobbies' })).toHaveAttribute('aria-expanded', 'false')
-    expect(within(row(1)!).queryByRole('button', { name: /Rename|Delete/ })).toBeNull()
-    expect(within(row(3)!).queryByRole('button')).toBeNull()
+    expect(within(row(1)!).getByRole('button', { name: 'Rename Food' })).toBeVisible()
+    expect(within(row(1)!).getByRole('button', { name: 'Delete or merge Food' })).toBeVisible()
+    expect(within(row(3)!).getByRole('button', { name: 'Rename Bills' })).toBeVisible()
     expect(within(row(5)!).getByRole('button', { name: 'Rename Other' })).toBeVisible()
     expect(within(row(6)!).getByRole('button', { name: 'Delete or merge Coffee' })).toBeVisible()
     expect(within(row(61)!).getByRole('button', { name: 'Rename Stray' })).toBeVisible()
@@ -524,7 +524,7 @@ describe('SettingsPage grouped category list', () => {
     expect(row(11)!.dataset.depth).toBe('1')
     expect(row(12)!.dataset.depth).toBe('1')
     expect(within(row(12)!).getByText('in Food')).toBeVisible()
-    expect(within(row(11)!).queryByRole('button')).toBeNull()
+    expect(within(row(11)!).getByRole('button', { name: 'Rename Restaurants' })).toBeVisible()
     expect(within(row(12)!).getByRole('button', { name: 'Rename Coffee' })).toBeVisible()
     expect(within(row(12)!).getByRole('button', { name: 'Delete or merge Coffee' })).toBeVisible()
     expect(within(row(4)!).getByRole('button', { name: 'Rename Hobbies' })).toBeVisible()
@@ -587,6 +587,40 @@ describe('SettingsPage grouped category list', () => {
     expect(screen.getByRole('button', { name: 'Collapse Transport' })).toHaveAttribute('aria-expanded', 'true')
     expect(writes).toEqual([])
     expect(reads()).toBe(1)
+  })
+
+  it('shows the shared catalog read-only to an ordinary member', async () => {
+    const { writes } = installGrouped()
+    useAuthStore.setState({ user: { id: 2, is_admin: false } })
+    renderPage(<SettingsPage />)
+    await waitFor(() => expect(rowIDs()).toHaveLength(7))
+    expect(screen.queryByLabelText('New category')).toBeNull()
+    expect(within(section()).queryByRole('button', { name: /Rename|Delete/ })).toBeNull()
+    expect(screen.getByText(/administrator manages its names and hierarchy/)).toBeVisible()
+    expect(writes).toEqual([])
+  })
+
+  it('lets an administrator move a category to another parent', async () => {
+    const patches: unknown[] = []
+    server.use(
+      http.get(`${API}/categories`, () => HttpResponse.json({ data: grouped, total: grouped.length })),
+      http.patch(`${API}/categories/:id`, async ({ request }) => {
+        const body = await request.json() as { name?: string; parent_id?: number | null }
+        patches.push(body)
+        const base = grouped.find((c) => c.id === 22)!
+        return HttpResponse.json({ data: { ...base, parent_id: body.parent_id ?? null } })
+      }),
+    )
+    renderPage(<SettingsPage />)
+    await waitFor(() => expect(rowIDs()).toHaveLength(7))
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Transport' }))
+    const coffeeRow = row(22)!
+    fireEvent.click(within(coffeeRow).getByRole('button', { name: 'Rename Coffee' }))
+    fireEvent.change(within(row(22)!).getByLabelText('Group for Coffee'), { target: { value: '4' } })
+    fireEvent.click(within(row(22)!).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(patches).toEqual([{ parent_id: 4 }]))
+    expect(await screen.findByRole('status')).toHaveTextContent('Moved “Coffee”')
+    await expectHealthySmoke()
   })
 
   it('shows a newly added child inside its parent even after an old search hid everything', async () => {

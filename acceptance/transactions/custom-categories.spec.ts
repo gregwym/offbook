@@ -13,7 +13,7 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 test.describe('custom categories', () => {
   test('add, use and rename your own category', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
-    const user = await createThrowawayUser({ suite: `custom-categories-${testInfo.project.name}` })
+    const user = await createThrowawayUser({ suite: `custom-categories-${testInfo.project.name}`, admin: true })
     const cookie = await apiSignin(user.email, user.password)
     const acct = (await api(cookie, 'POST', '/accounts', {
       name: 'Cat Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
@@ -28,16 +28,20 @@ test.describe('custom categories', () => {
     }
 
     await signIn(page, user.email, user.password)
+    const token = Math.random().toString(36).slice(2, 8)
+    const coffee = `Coffee ${token}`
+    const renamed = `Coffee shops ${token}`
     await page.goto('/settings')
     const section = page.getByRole('region', { name: 'Categories' })
-    await expect(section).toContainText("You haven't added any yet")
-    await section.getByLabel('New category').fill('Coffee')
+    await expect(section.getByLabel('New category')).toBeVisible()
+    await expect(section.locator('ul[aria-label="Categories"]')).toBeVisible()
+    await section.getByLabel('New category').fill(coffee)
     await section.getByLabel('Group under (optional)').selectOption({ label: 'Food & Dining' })
     const add = section.getByRole('button', { name: /Add category/ })
     expect((await add.boundingBox())!.height, 'Add target height').toBeGreaterThanOrEqual(40)
     await add.click()
-    await expect(section.getByRole('status')).toContainText('Added “Coffee”')
-    await expect(section.getByRole('listitem').filter({ hasText: 'Coffee' })).toContainText('in Food & Dining')
+    await expect(section.getByRole('status')).toContainText(`Added “${coffee}”`)
+    await expect(section.getByRole('listitem').filter({ hasText: coffee })).toContainText('in Food & Dining')
     await expectNoClipping(page, 'settings categories')
     await testInfo.attach(`${testInfo.project.name}-category-added`, {
       body: await section.screenshot(), contentType: 'image/png',
@@ -60,29 +64,29 @@ test.describe('custom categories', () => {
     await expect(page.getByText('Catcafe Latte').filter({ visible: true }).first()).toBeVisible()
     await page.getByLabel('Select all transactions on this page').check()
     const bar = page.getByRole('region', { name: 'Bulk actions' })
-    await chooseCategory(bar, 'Set category for selected', 'Food & Dining / Coffee', 'Coffee')
-    await expect(page.getByRole('status').filter({ hasText: 'moved to Coffee' })).toContainText('2 transactions moved to Coffee.')
+    await chooseCategory(bar, 'Set category for selected', 'Food & Dining / ' + coffee, coffee)
+    await expect(page.getByRole('status').filter({ hasText: `moved to ${coffee}` })).toContainText(`2 transactions moved to ${coffee}.`)
 
     // Insights spending groups them under it.
     await page.goto('/insights')
     const band = page.locator('section', { hasText: 'Spending by category' }).first()
-    await expect(band.getByRole('listitem').filter({ hasText: 'Coffee' }).first()).toContainText('22.50')
+    await expect(band.getByRole('listitem').filter({ hasText: coffee }).first()).toContainText('22.50')
 
     // Rename keeps the category and its transactions. Settings opens with
     // groups collapsed, so expand its parent first.
     await page.goto('/settings')
     await section.getByRole('button', { name: 'Expand Food & Dining' }).click()
-    await section.getByRole('button', { name: 'Rename Coffee' }).click()
-    await section.getByLabel('New name for Coffee').fill('Coffee shops')
+    await section.getByRole('button', { name: `Rename ${coffee}` }).click()
+    await section.getByLabel(`New name for ${coffee}`).fill(renamed)
     await section.getByRole('button', { name: 'Save' }).click()
-    await expect(section.getByRole('status')).toContainText('Renamed to “Coffee shops”')
-    await expect(section.getByRole('listitem').filter({ hasText: 'Coffee shops' })).toBeVisible()
+    await expect(section.getByRole('status')).toContainText(`Renamed to “${renamed}”`)
+    await expect(section.getByRole('listitem').filter({ hasText: renamed })).toBeVisible()
     await expectNoClipping(page, 'settings categories after rename')
     await testInfo.attach(`${testInfo.project.name}-category-renamed`, {
       body: await section.screenshot(), contentType: 'image/png',
     })
     await page.goto('/insights')
-    await expect(band.getByRole('listitem').filter({ hasText: 'Coffee shops' }).first()).toContainText('22.50')
+    await expect(band.getByRole('listitem').filter({ hasText: renamed }).first()).toContainText('22.50')
     await testInfo.attach(`${testInfo.project.name}-insights-renamed`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })

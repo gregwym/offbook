@@ -26,7 +26,9 @@ export function renderPage(ui: ReactElement, initialEntry = '/') {
 // shape. Only data fields are touched (partial `set`, not replace) so the
 // store's action functions stay intact.
 export function resetStores() {
-  useAuthStore.setState({ setup: null, user: { id: 1 }, hydrated: true, error: null })
+  // Most page tests exercise administrator-capable authoring flows; tests for
+  // ordinary members override is_admin to false explicitly.
+  useAuthStore.setState({ setup: null, user: { id: 1, is_admin: true }, hydrated: true, error: null })
   useScopeStore.setState({
     active: SCOPE_PERSONAL,
     preferred: SCOPE_PERSONAL,

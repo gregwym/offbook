@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { createCategory, deleteCategory, listCategories, renameCategory } from '../api/categories'
+import { createCategory, deleteCategory, listCategories, renameCategory, updateCategory } from '../api/categories'
 import type { Category, CategoryUsage } from '../types/category'
 
 type State = {
@@ -8,10 +8,10 @@ type State = {
   loading: boolean
   error: string | null
   fetch: () => Promise<void>
-  // create/rename write through the API and update the cached list, so every
-  // category picker sees the change without a reload (#573). Errors throw to
-  // the caller, which shows them inline.
+  // create/update/rename write through the API and update the cached list, so
+  // every category picker sees the shared catalog change without a reload.
   create: (input: { name: string; parent_id?: number | null }) => Promise<Category>
+  update: (id: number, input: { name?: string; parent_id?: number | null }) => Promise<Category>
   rename: (id: number, name: string) => Promise<Category>
   // remove deletes or merges a category (#575), then reloads the list:
   // subcategories may have moved under the replacement.
@@ -39,6 +39,11 @@ export const useCategoriesStore = create<State>((set, get) => ({
   create: async (input) => {
     const c = await createCategory(input)
     set({ categories: [...get().categories, c].sort(byName) })
+    return c
+  },
+  update: async (id, input) => {
+    const c = await updateCategory(id, input)
+    set({ categories: get().categories.map((x) => (x.id === id ? c : x)).sort(byName) })
     return c
   },
   rename: async (id, name) => {

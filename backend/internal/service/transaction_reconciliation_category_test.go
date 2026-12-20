@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -18,7 +19,7 @@ func TestTransactionService_ReconciliationCategory(t *testing.T) {
 	transactions := repository.NewTransactionRepository(db)
 
 	// Simulate a private category the user created before the shared seed.
-	personal := &model.Category{UserID: &userID, Name: "Reconciliation", Slug: model.ReconciliationCategorySlug}
+	personal := &model.Category{UserID: &userID, Name: "Legacy reconciliation", Slug: fmt.Sprintf("legacy-reconciliation-%d", time.Now().UnixNano())}
 	if err := categories.Create(ctx, personal); err != nil {
 		t.Fatal(err)
 	}

@@ -204,7 +204,7 @@ func (s *TransactionService) visibleImportCategories(ctx context.Context, uid in
 	}
 	if s.db != nil {
 		var rows []model.Category
-		if err := s.db.WithContext(ctx).Where("user_id IS NULL OR user_id = ?", uid).Find(&rows).Error; err != nil {
+		if err := s.db.WithContext(ctx).Where("deleted_at IS NULL").Find(&rows).Error; err != nil {
 			return nil, err
 		}
 		return rows, nil
@@ -217,7 +217,7 @@ func newCreditCategoryBook(cats []model.Category) creditCategoryBook {
 	for i := range cats {
 		c := &cats[i]
 		book.byID[c.ID] = c
-		if c.UserID == nil && c.IsSystem && c.Slug == "transfer" && c.ParentID == nil {
+		if c.Slug == "transfer" && c.ParentID == nil {
 			book.transferID = c.ID
 		}
 	}

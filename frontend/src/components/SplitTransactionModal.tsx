@@ -6,6 +6,7 @@
 // one number; saved splits are never rewritten on open.
 import { useEffect, useState } from 'react'
 import { replaceTransactionSplits } from '../api/transactions'
+import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import type { Transaction } from '../types/transaction'
@@ -47,6 +48,7 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   const [error, setError] = useState<string | null>(null)
   const [adding, setAdding] = useState<{ index: number, name: string } | null>(null)
   const storeCategories = useCategoriesStore((s) => s.categories)
+  const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
   const known = new Set(categories.map((c) => c.id))
   const extraCategories = storeCategories.filter((c) => !known.has(c.id))
   const pickerCategories = extraCategories.length ? [...categories, ...extraCategories] : categories
@@ -126,7 +128,7 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
                 extras={[{ value: '', label: 'Uncategorized' }]}
                 disabled={saving}
                 onChange={(value) => update(i, { category: value })}
-                onNew={(name) => setAdding({ index: i, name })}
+                onNew={canManageCategories ? (name) => setAdding({ index: i, name }) : undefined}
               />
             </div>
             <input
@@ -186,7 +188,7 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
         </button>
       </div>
     </ModalShell>
-    {adding && <NewCategoryDialog
+    {canManageCategories && adding && <NewCategoryDialog
       initialName={adding.name}
       onCreated={(c) => {
         const index = adding.index

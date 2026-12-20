@@ -110,7 +110,7 @@ func registerDebugPlans(t *mcpserver.DebugTools, budgets *service.BudgetService,
 
 type debugCategoryInput struct {
 	debugPage
-	CategoryID int64 `json:"category_id,omitempty" jsonschema:"Read usage of this custom category. Omit to list visible categories."`
+	CategoryID int64 `json:"category_id,omitempty" jsonschema:"Read your own usage of this category. Omit to list the shared catalog."`
 }
 
 type debugRuleInput struct {
@@ -120,13 +120,13 @@ type debugRuleInput struct {
 }
 
 func registerDebugCategories(t *mcpserver.DebugTools, categories *service.CategoryService, rules *service.CategorizationRuleService, verdicts *service.AICategorizationVerdictService) {
-	mcpserver.AddDebugTool(t, "offbook_categories", "Read built-in and personal categories, or usage of one custom category.",
+	mcpserver.AddDebugTool(t, "offbook_categories", "Read the shared category catalog, or your own usage of one category.",
 		func(ctx context.Context, userID int64, in debugCategoryInput) (mcpserver.DebugResult, error) {
 			if err := in.validate(); err != nil {
 				return mcpserver.DebugResult{}, err
 			}
 			if in.CategoryID != 0 {
-				return debugRecord(categories.Usage(ctx, userID, in.CategoryID))
+				return debugRecord(categories.UserUsage(ctx, userID, in.CategoryID))
 			}
 			rows, err := categories.List(ctx, userID)
 			return debugListPage(rows, in.debugPage), err

@@ -458,7 +458,7 @@ func applyInvestmentHistory(
 			if strings.EqualFold(row.Type, "transfer") {
 				if plan.Action == ActionSingleCash {
 					if transfer.ID == 0 {
-						if err := tx.WithContext(ctx).Where("is_system AND slug = ?", "transfer").First(&transfer).Error; err != nil {
+						if err := tx.WithContext(ctx).Where("slug = ? AND deleted_at IS NULL", "transfer").First(&transfer).Error; err != nil {
 							return result, err
 						}
 					}

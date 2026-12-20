@@ -412,14 +412,17 @@ func TestCardCredit_StaleBadScopeRejectedWithoutWrites(t *testing.T) {
 	if _, err := svc.ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), false, map[string]int64{"unknown-row-key": shopping}); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("unknown key preview err = %v, want ErrDifferenceChanged", err)
 	}
-	// Another user's category is not visible even if the id exists.
+	// A deleted category is not selectable even if the id exists.
 	foreignUser := seedTestUser(t, g)
 	foreignCat := &model.Category{UserID: &foreignUser, Name: "Foreign", Slug: "foreign-" + time.Now().Format("150405.000000000")}
 	if err := g.Create(foreignCat).Error; err != nil {
 		t.Fatal(err)
 	}
+	if err := g.Delete(foreignCat).Error; err != nil {
+		t.Fatal(err)
+	}
 	if _, err := svc.Reviewing(service.ImportReview{Version: prevA.Version}).ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), true, map[string]int64{keyA: foreignCat.ID}); !errors.Is(err, service.ErrInvalidCategory) {
-		t.Fatalf("foreign category err = %v, want ErrInvalidCategory", err)
+		t.Fatalf("deleted category err = %v, want ErrInvalidCategory", err)
 	}
 	// Nonexistent category id.
 	if _, err := svc.ImportDocumentWithChoices(ctx, uid, acct, docA, mustExtract(t, csvA), false, map[string]int64{keyA: -1}); !errors.Is(err, service.ErrInvalidCategory) {

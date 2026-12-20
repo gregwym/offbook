@@ -590,7 +590,8 @@ func TestCardCreditImport(t *testing.T) {
 			t.Fatalf("refund preview = %+v", refund)
 		}
 
-		// Another user's category is not visible to this import.
+		// A shared category created earlier by another account is selectable,
+		// while an unknown id is rejected without writing.
 		foreign := model.User{Email: fmt.Sprintf("foreign-cat-%d@example.test", time.Now().UnixNano()), PasswordHash: "x", LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 		if err := h.db.Create(&foreign).Error; err != nil {
 			t.Fatal(err)
@@ -600,11 +601,8 @@ func TestCardCreditImport(t *testing.T) {
 		if err := h.db.Create(&foreignCat).Error; err != nil {
 			t.Fatal(err)
 		}
+		t.Cleanup(func() { h.db.Unscoped().Delete(&model.Category{}, foreignCat.ID) })
 		review, _ := json.Marshal(map[string]any{"version": preview.Version})
-		foreignRec := h.uploadReq(card, "one.csv", one, true, string(review), map[string]int64{refund.CardCredit.RowKey: foreignCat.ID}, "")
-		if foreignRec.Code != http.StatusBadRequest || !strings.Contains(foreignRec.Body.String(), "INVALID_CATEGORY") {
-			t.Fatalf("foreign category status=%d body=%s", foreignRec.Code, foreignRec.Body)
-		}
 		missingRec := h.uploadReq(card, "one.csv", one, true, string(review), map[string]int64{refund.CardCredit.RowKey: 987654321}, "")
 		if missingRec.Code != http.StatusBadRequest || !strings.Contains(missingRec.Body.String(), "INVALID_CATEGORY") {
 			t.Fatalf("missing category status=%d body=%s", missingRec.Code, missingRec.Body)
@@ -612,19 +610,13 @@ func TestCardCreditImport(t *testing.T) {
 		if len(h.flows(card)) != 0 {
 			t.Fatalf("invalid category selection wrote rows")
 		}
-
-		// The owner's own category is available.
-		ownCat := model.Category{UserID: &h.user.ID, Name: "My refunds", Slug: fmt.Sprintf("my-refunds-%d", time.Now().UnixNano())}
-		if err := h.db.Create(&ownCat).Error; err != nil {
-			t.Fatal(err)
-		}
-		ownChoices := map[string]int64{refund.CardCredit.RowKey: ownCat.ID}
-		if rec := h.uploadReq(card, "one.csv", one, true, string(review), ownChoices, ""); rec.Code != http.StatusOK {
-			t.Fatalf("own category status=%d body=%s", rec.Code, rec.Body)
+		sharedChoices := map[string]int64{refund.CardCredit.RowKey: foreignCat.ID}
+		if rec := h.uploadReq(card, "one.csv", one, true, string(review), sharedChoices, ""); rec.Code != http.StatusOK {
+			t.Fatalf("shared category status=%d body=%s", rec.Code, rec.Body)
 		}
 		stored := h.flows(card)
-		if len(stored) != 1 || stored[0].CategoryID == nil || *stored[0].CategoryID != ownCat.ID {
-			t.Fatalf("own category stored = %+v", stored)
+		if len(stored) != 1 || stored[0].CategoryID == nil || *stored[0].CategoryID != foreignCat.ID {
+			t.Fatalf("shared category stored = %+v", stored)
 		}
 
 		// A selection for an already-duplicate row is rejected.

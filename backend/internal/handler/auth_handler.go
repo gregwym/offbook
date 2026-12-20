@@ -6,6 +6,8 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/household"
 )
@@ -13,11 +15,18 @@ import (
 // AuthHandler exposes /setup/admin, /auth/*, and /me. These are the only
 // routes mounted outside of RequireSession (except /me which is gated).
 type AuthHandler struct {
-	svc *auth.Service
+	svc   *auth.Service
+	users repository.UserRepository
 }
 
 func NewAuthHandler(s *auth.Service) *AuthHandler {
 	return &AuthHandler{svc: s}
+}
+
+// WithUsers lets /me expose the current persisted instance-administrator flag.
+func (h *AuthHandler) WithUsers(users repository.UserRepository) *AuthHandler {
+	h.users = users
+	return h
 }
 
 // RegisterPublic mounts the open endpoints. The /me endpoint is mounted
@@ -57,11 +66,7 @@ func (h *AuthHandler) SetupAdmin(c *gin.Context) {
 		return
 	}
 	h.setSessionCookie(c, res)
-	c.JSON(http.StatusCreated, gin.H{"data": gin.H{
-		"id":       res.User.ID,
-		"email":    res.User.Email,
-		"is_admin": res.User.IsAdmin,
-	}})
+	c.JSON(http.StatusCreated, gin.H{"data": userPayload(res.User)})
 }
 
 // SetupStatus is unauthenticated and tells the frontend whether to render the
@@ -101,10 +106,7 @@ func (h *AuthHandler) Signup(c *gin.Context) {
 		return
 	}
 	h.setSessionCookie(c, res)
-	c.JSON(http.StatusCreated, gin.H{"data": gin.H{
-		"id":    res.User.ID,
-		"email": res.User.Email,
-	}})
+	c.JSON(http.StatusCreated, gin.H{"data": userPayload(res.User)})
 }
 
 type signupWithInviteRequest struct {
@@ -131,10 +133,7 @@ func (h *AuthHandler) SignupWithInvite(c *gin.Context) {
 		return
 	}
 	h.setSessionCookie(c, res)
-	c.JSON(http.StatusCreated, gin.H{"data": gin.H{
-		"id":    res.User.ID,
-		"email": res.User.Email,
-	}})
+	c.JSON(http.StatusCreated, gin.H{"data": userPayload(res.User)})
 }
 
 func (h *AuthHandler) Signin(c *gin.Context) {
@@ -149,11 +148,7 @@ func (h *AuthHandler) Signin(c *gin.Context) {
 		return
 	}
 	h.setSessionCookie(c, res)
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{
-		"id":       res.User.ID,
-		"email":    res.User.Email,
-		"is_admin": res.User.IsAdmin,
-	}})
+	c.JSON(http.StatusOK, gin.H{"data": userPayload(res.User)})
 }
 
 func (h *AuthHandler) Signout(c *gin.Context) {
@@ -167,10 +162,27 @@ func (h *AuthHandler) Signout(c *gin.Context) {
 
 func (h *AuthHandler) Me(c *gin.Context) {
 	uid := auth.MustUserID(c.Request.Context())
+	if h.users != nil {
+		if u, err := h.users.GetByID(c.Request.Context(), uid); err == nil {
+			out := userPayload(u)
+			out["user_id"] = u.ID // alias to keep frontend explicit
+			c.JSON(http.StatusOK, gin.H{"data": out})
+			return
+		}
+	}
 	c.JSON(http.StatusOK, gin.H{"data": gin.H{
-		"id":      uid,
-		"user_id": uid, // alias to keep frontend explicit
+		"id":       uid,
+		"user_id":  uid,
+		"is_admin": false,
 	}})
+}
+
+func userPayload(u *model.User) gin.H {
+	return gin.H{
+		"id":       u.ID,
+		"email":    u.Email,
+		"is_admin": u.IsAdmin,
+	}
 }
 
 func (h *AuthHandler) setSessionCookie(c *gin.Context, res *auth.SigninResult) {

@@ -12,8 +12,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// seedCategory inserts a user-owned category (user_id non-nil) and registers
-// cleanup. Returns the new category id.
+// seedCategory inserts a legacy user-created category (user_id non-nil) and
+// registers cleanup. Returns the new category id.
 func seedCategory(t *testing.T, g *gorm.DB, userID int64, slug string) int64 {
 	t.Helper()
 	c := &model.Category{
@@ -28,10 +28,10 @@ func seedCategory(t *testing.T, g *gorm.DB, userID int64, slug string) int64 {
 	return c.ID
 }
 
-// TestCategoryRepo_List_ScopedByUser asserts List returns the system taxonomy
-// plus the caller's own categories, and never another user's. This is the
-// multi-tenant read guarantee for #285.
-func TestCategoryRepo_List_ScopedByUser(t *testing.T) {
+// TestCategoryRepo_ListSharedCatalog asserts List returns the single shared
+// catalog: seeded rows plus every legacy/custom category, never scoped to the
+// caller's user_id. GetVisible resolves any live shared category.
+func TestCategoryRepo_ListSharedCatalog(t *testing.T) {
 	g := openTestDB(t)
 	repo := repository.NewCategoryRepository(g)
 	ctx := context.Background()
@@ -54,28 +54,17 @@ func TestCategoryRepo_List_ScopedByUser(t *testing.T) {
 			sawA = true
 		case c.ID == catB:
 			sawB = true
-		case c.UserID == nil:
+		case c.Slug == "groceries":
 			sawSystem = true
 		}
 	}
-	if !sawA {
-		t.Error("List(A) missing user A's own category")
-	}
-	if sawB {
-		t.Error("List(A) leaked user B's private category — multi-tenant violation")
+	if !sawA || !sawB {
+		t.Fatalf("shared list missing categories: sawA=%v sawB=%v", sawA, sawB)
 	}
 	if !sawSystem {
-		t.Error("List(A) missing seeded system categories (user_id NULL)")
+		t.Error("List missing seeded groceries category")
 	}
-
-	// Symmetric check from B's side.
-	listB, err := repo.List(ctx, userB)
-	if err != nil {
-		t.Fatalf("List(B): %v", err)
-	}
-	for _, c := range listB {
-		if c.ID == catA {
-			t.Error("List(B) leaked user A's private category — multi-tenant violation")
-		}
+	if got, err := repo.GetVisible(ctx, &userA, catB); err != nil || got.ID != catB {
+		t.Fatalf("GetVisible(catB as A)=%+v err=%v", got, err)
 	}
 }

@@ -34,7 +34,7 @@ The two route lists are **mutually exclusive** in the sidebar — switching scop
 
 ## Consequences
 
-- Every domain table (accounts, transactions, budgets, savings_goals, investments) gains a `user_id NOT NULL FK`. All M2-era endpoints become user-scoped, deriving `user_id` from the session.
+- Every domain table (accounts, transactions, budgets, savings_goals, investments) gains a `user_id NOT NULL FK`. All M2-era endpoints become user-scoped, deriving `user_id` from the session. The category catalog is the deliberate exception: it is one instance-wide shared taxonomy (ADR 0038), never a window into another owner's ledger.
 - The aggregator (see ADR-0008) is the only place that crosses user boundaries; it does so only within a household and only via opt-in shares.
 - The scope picker lives in app-shell state, persisted per user (`users.last_scope`) and synced via `GET/PATCH /me/scope`.
 - First-boot UX adds a `/setup/admin` step. After that, the box behaves per the chosen signup mode.

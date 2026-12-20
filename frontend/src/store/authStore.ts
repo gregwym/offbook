@@ -62,7 +62,7 @@ export const useAuthStore = create<AuthState>((set) => ({
     if (status.bootstrapped) {
       try {
         const me = await getMe()
-        user = { id: me.id }
+        user = { id: me.id, is_admin: me.is_admin === true }
       } catch {
         // 401 / 403 — unauthenticated. Not an error condition, just means
         // we need the user to sign in.

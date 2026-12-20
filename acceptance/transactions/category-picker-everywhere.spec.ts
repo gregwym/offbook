@@ -59,7 +59,7 @@ async function mockApp(page: Page, writes: string[], scope: 'personal' | 'househ
     if (method !== 'GET' && method !== 'HEAD') writes.push(`${method} ${pathname}`)
 
     if (pathname === '/setup/status') return json(route, { data: { bootstrapped: true, signup_mode: 'invite_only' } })
-    if (pathname === '/me') return json(route, { data: { id: 1, user_id: 1, email: 'synthetic@example.test' } })
+    if (pathname === '/me') return json(route, { data: { id: 1, user_id: 1, email: 'synthetic@example.test', is_admin: true } })
     if (pathname === '/me/scope') {
       return json(route, { data: scope === 'household'
         ? { active: 'household', available: ['personal', 'household'], household_id: 10 }
@@ -204,7 +204,7 @@ test.describe('nested category picker everywhere (#959)', () => {
     expect(errors).toEqual([])
   })
 
-  test('shared household budget keeps built-in nested categories and has no create option', async ({ page }, testInfo) => {
+  test('shared household budget includes the shared custom catalog and admin create option', async ({ page }, testInfo) => {
     if ((page.viewportSize()?.width ?? 1280) < 768) await page.setViewportSize({ width: 390, height: 852 })
     const writes: string[] = []
     const errors: string[] = []
@@ -219,13 +219,12 @@ test.describe('nested category picker everywhere (#959)', () => {
     await trigger.click()
     const list = page.getByRole('listbox')
     const options = list.getByRole('option')
-    await expect(options.filter({ hasText: 'Custom Snack' })).toHaveCount(0)
-    await expect(options.filter({ hasText: '+ New category' })).toHaveCount(0)
+    await expect(options.filter({ hasText: 'Custom Snack' })).toHaveCount(1)
+    await expect(options.filter({ hasText: '+ New category' })).toHaveCount(1)
     await page.getByRole('combobox', { name: 'Search categories' }).fill('custom')
-    await expect(options).toHaveCount(0)
-    await expect(list).toContainText('No matching categories')
+    await expect(options).toHaveText(['Custom Snack', '+ New category'])
     await page.getByRole('combobox', { name: 'Search categories' }).fill('coffee')
-    await expect(options).toHaveText(['Food & Dining / Coffee', 'Drinks / Coffee'])
+    await expect(options).toHaveText(['Food & Dining / Coffee', 'Drinks / Coffee', '+ New category'])
     await expectNoClipping(page, 'household budget picker')
     await testInfo.attach('household-budget-picker', { body: await page.screenshot(), contentType: 'image/png' })
     await page.keyboard.press('Escape')

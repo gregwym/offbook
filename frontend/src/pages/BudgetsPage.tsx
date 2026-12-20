@@ -15,6 +15,7 @@ import {
   type ScopedBudgetInput,
   type ScopedBudgetRow,
 } from '../hooks/useScopedBudgets'
+import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import { BUDGET_PERIODS, type BudgetMonthSummary, type BudgetPeriod } from '../types/budget'
@@ -461,7 +462,8 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
   const [error, setError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [creatingCategory, setCreatingCategory] = useState<string | null>(null)
-  const pickerCategories = isHousehold ? categories.filter((c) => c.user_id == null) : categories
+  const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
+  const pickerCategories = categories
   const [amountError, setAmountError] = useState<string | null>(null)
 
   const submit = async () => {
@@ -527,12 +529,13 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
             categories={pickerCategories}
             extras={[{ value: '', label: '— pick one —' }]}
             onChange={(value) => setCategoryID(value === '' ? '' : Number(value))}
-            // A shared budget is seen by every member, so it can only use
-            // built-in categories, not one a member created (#573).
-            onNew={isHousehold ? undefined : (name) => setCreatingCategory(name)}
+            // Shared budgets can use the whole instance-wide catalog,
+            // including custom shared categories. Only administrators add new
+            // categories from any picker.
+            onNew={canManageCategories ? (name) => setCreatingCategory(name) : undefined}
           />
         </Field>
-        {!isHousehold && creatingCategory !== null && (
+        {canManageCategories && creatingCategory !== null && (
           <NewCategoryDialog
             initialName={creatingCategory}
             onCreated={(c) => { setCreatingCategory(null); setCategoryID(c.id); setCategoryError(null) }}

@@ -1,9 +1,11 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/gin-gonic/gin"
 
@@ -57,21 +59,41 @@ func (h *CategoryHandler) Create(c *gin.Context) {
 	c.JSON(http.StatusCreated, gin.H{"data": cat})
 }
 
-// Rename handles PATCH /categories/:id (#573). Body: {"name"}.
+// Rename handles PATCH /categories/:id: rename and/or move a shared category.
+// Body: {"name"?: string, "parent_id"?: number|null}. Omitted parent_id leaves
+// the hierarchy alone; null moves the category to the top level.
 func (h *CategoryHandler) Rename(c *gin.Context) {
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
-	if err != nil {
+	if err != nil || id <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid id", "code": "INVALID_ID"})
 		return
 	}
 	var req struct {
-		Name string `json:"name"`
+		Name     *string         `json:"name"`
+		ParentID json.RawMessage `json:"parent_id"`
 	}
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	cat, err := h.svc.Rename(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req.Name)
+	in := service.UpdateCategoryInput{Name: req.Name}
+	if len(req.ParentID) > 0 {
+		in.SetParent = true
+		raw := strings.TrimSpace(string(req.ParentID))
+		if raw != "null" {
+			var parentID int64
+			if err := json.Unmarshal(req.ParentID, &parentID); err != nil || parentID <= 0 {
+				c.JSON(http.StatusBadRequest, gin.H{"error": "parent_id must be a positive id or null", "code": "INVALID_PARENT"})
+				return
+			}
+			in.ParentID = &parentID
+		}
+	}
+	if in.Name == nil && !in.SetParent {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "provide name or parent_id", "code": "INVALID_REQUEST"})
+		return
+	}
+	cat, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
 	if err != nil {
 		writeCategoryError(c, err)
 		return
@@ -138,6 +160,10 @@ func writeCategoryError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REPLACEMENT"})
 	case errors.Is(err, service.ErrCategoryReadOnly):
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "CATEGORY_READ_ONLY"})
+	case errors.Is(err, service.ErrCategoryAdminRequired):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only an instance administrator can manage categories.", "code": "CATEGORY_ADMIN_REQUIRED"})
+	case errors.Is(err, service.ErrCategoryRoleProtected):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CATEGORY_ROLE_PROTECTED"})
 	case errors.Is(err, service.ErrCategoryNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "CATEGORY_NOT_FOUND"})
 	default:

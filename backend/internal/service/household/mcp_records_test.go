@@ -10,6 +10,9 @@ import (
 func TestMCPUnified_Records(t *testing.T) {
 	_, db := newAggregator(t)
 	user, other := seedUser(t, db, "records"), seedUser(t, db, "records-other")
+	if err := db.Model(&model.User{}).Where("id = ?", user).Update("is_admin", true).Error; err != nil {
+		t.Fatal(err)
+	}
 	foreignAccount := seedAccount(t, db, other, "private-marker")
 	t.Cleanup(func() {
 		for _, table := range []string{"transactions", "positions", "budgets", "categorization_rules", "savings_goals", "categories"} {

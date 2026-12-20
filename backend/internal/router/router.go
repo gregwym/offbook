@@ -49,9 +49,8 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		repository.NewInstanceConfigRepository(gormDB),
 		cfg.SessionSecret,
 	)
-	authHandler := handler.NewAuthHandler(authSvc)
-
 	userRepo := repository.NewUserRepository(gormDB)
+	authHandler := handler.NewAuthHandler(authSvc).WithUsers(userRepo)
 	accountRepo := repository.NewAccountRepository(gormDB)
 	plaidItemRepo := repository.NewPlaidItemRepository(gormDB)
 	assetRepo := repository.NewAssetRepository(gormDB)

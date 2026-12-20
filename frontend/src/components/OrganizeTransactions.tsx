@@ -1,5 +1,6 @@
 import { isAxiosError } from 'axios'
 import { useEffect, useState, type ReactNode } from 'react'
+import { useAuthStore } from '../store/authStore'
 import { analysisAction, applyRules, getAnalysisJob, startAnalysis, undoApplyRun, type StartAnalysisInput } from '../api/categorizationRules'
 import { describeRuleChanges, formatUndoResult } from '../lib/ruleChanges'
 import type { AnalysisEstimate, AnalysisJob, ApplyResult, CategorySuggestion } from '../types/categorizationRule'
@@ -199,7 +200,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const scan = since ? { reanalyze: true, since, classification_prompt: activePrompt } : {}
   const groups = result?.groups ?? []
   const options = result?.options ?? []
-  const proposals = proposalsFor(groups, options, drafts)
+  const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
+  const proposals = canManageCategories ? proposalsFor(groups, options, drafts) : []
   const staged = [...proposals, ...own]
   const problem = draftProblem(staged, options)
   const rows = groups.map(g => assign(g, staged, options))
@@ -519,6 +521,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   // Validates like a proposed category: an existing name is refused and the
   // name of one already waiting to be created selects that one.
   function stageCategory(key: string, name: string, parent?: number) {
+    if (!canManageCategories) return 'Only an instance administrator can add shared categories.'
     const same = staged.find(p => p.draft.mode === 'create' && clean(p.draft.name).toLowerCase() === clean(name).toLowerCase())
     if (same && same.draft.parent === parent) {
       choose(key, same.key)
@@ -690,7 +693,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         ]}
         categories={options.filter(o => !g.can_keep || o.id !== g.from_id)}
         onChange={value => choose(g.key, value)}
-        onNew={name => setAdding({ key: g.key, name })} />}
+        onNew={canManageCategories ? (name => setAdding({ key: g.key, name })) : undefined} />}
       {!g.blocked && <p>{g.to === g.from ? g.from + ' unchanged' : g.from + ' → ' + g.to}</p>}
       <details className="text-xs">
         <summary className="cursor-pointer py-2 text-indigo-700">Details</summary>
@@ -837,7 +840,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </div>
       </footer>}
     </ModalShell>}
-    {adding && <NewCategoryDialog initialName={adding.name} onCancel={() => setAdding(undefined)}
+    {canManageCategories && adding && <NewCategoryDialog initialName={adding.name} onCancel={() => setAdding(undefined)}
       stage={{ parents: options.filter(o => o.can_parent), submit: (name, parent) => stageCategory(adding.key, name, parent) }} />}
   </>
 }
