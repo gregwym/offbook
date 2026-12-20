@@ -205,6 +205,41 @@ describe('ReconciliationPage', () => {
     }
   })
 
+  it('lists unmatched transfers under a mismatched checkpoint and links each row to the transaction', async () => {
+    const report = {
+      ...reconciliationReport,
+      checkpoints: [{
+        ...flagged.checkpoints[1], latest: true, ledger: '110', observed_quantity: '100', difference: '-10',
+        current: '110', after: '100', can_confirm: true, kind: undefined, transaction_id: null,
+        unmatched_transfers: [{ id: 42, date: '2026-05-01', description: 'Move to external', amount: '-250.00' }],
+      }],
+    }
+    server.use(http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: report })))
+    renderReconciliation()
+    expect(await screen.findByRole('heading', { name: 'Transfers with no matching entry on the other side' })).toBeVisible()
+    expect(screen.getByText('These may explain the difference. Nothing is changed.')).toBeVisible()
+    const link = screen.getByRole('link', { name: /Move to external/ })
+    expect(link).toHaveAttribute('href', '/accounts/1?transaction=42')
+    expect(link).toHaveTextContent('2026-05-01')
+    expect(link).toHaveTextContent('-250.00')
+  })
+
+  it('shows no unmatched transfer section when the mismatched checkpoint has none', async () => {
+    const report = {
+      ...reconciliationReport,
+      checkpoints: [{
+        ...flagged.checkpoints[1], latest: true, ledger: '110', observed_quantity: '100', difference: '-10',
+        current: '110', after: '100', can_confirm: true, kind: undefined, transaction_id: null,
+        unmatched_transfers: [],
+      }],
+    }
+    server.use(http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: report })))
+    renderReconciliation()
+    expect(await screen.findByText(/USD difference/)).toBeVisible()
+    expect(screen.queryByText('Transfers with no matching entry on the other side')).toBeNull()
+    expect(screen.queryByText('These may explain the difference. Nothing is changed.')).toBeNull()
+  })
+
   it('renders the checkpoint history without a stuck loading state or error banner', async () => {
     renderReconciliation()
     await expectHealthySmoke()

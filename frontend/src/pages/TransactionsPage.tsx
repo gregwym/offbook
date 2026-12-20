@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { ArrowRightLeft, Check, CheckCheck, ChevronDown, ChevronRight, Eye, EyeOff, Pencil, Plus, Scissors, SlidersHorizontal, Sparkles, Tag, Trash2, Undo2, Upload, X } from 'lucide-react'
+import { Check, CheckCheck, ChevronDown, ChevronRight, Eye, EyeOff, Pencil, Plus, Scissors, SlidersHorizontal, Sparkles, Tag, Trash2, Undo2, Upload, X } from 'lucide-react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { useStore } from 'zustand'
 import { AmountDisplay } from '../components/AmountDisplay'
@@ -13,10 +13,8 @@ import { DeleteTransactionDialog } from '../components/DeleteTransactionDialog'
 import { EditDetailsModal } from '../components/EditDetailsModal'
 import { PlaidSourceList } from '../components/PlaidSourceList'
 import { RuleFormModal, type RuleFormDefaults } from '../components/RuleFormModal'
-import { TransferMatchesModal } from '../components/TransferMatchesModal'
 import { listTransactions, listTransactionTags } from '../api/transactions'
-import { listTransferCandidates, unlinkTransfer } from '../api/transfers'
-import type { TransferCandidate } from '../api/transfers'
+import { unlinkTransfer } from '../api/transfers'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAssetsStore } from '../store/assetsStore'
 import { useAuthStore } from '../store/authStore'
@@ -100,6 +98,21 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // Without one, the store's remembered account is restored into the URL.
   const urlAccount = urlParams.get('account_id') ?? ''
   const accountID = !scope && /^\d+$/.test(urlAccount) ? urlAccount : ''
+  // Reconciliation rows link here with ?transaction=N so that one row loads
+  // focused; removing the chip returns to the ordinary list.
+  const focusParam = urlParams.get('transaction') ?? ''
+  const focusID = /^\d+$/.test(focusParam) ? Number(focusParam) : null
+  const clearFocus = useCallback(() => {
+    setUrlParams(
+      (prev) => {
+        if (!prev.has('transaction')) return prev
+        const out = new URLSearchParams(prev)
+        out.delete('transaction')
+        return out
+      },
+      { replace: true },
+    )
+  }, [setUrlParams])
   const setAccountID = useCallback(
     (next: string) => {
       if (scopedAccount) return
@@ -156,14 +169,14 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // One account filtered (#675): every row is that account, so the table
   // drops the Account column and the phone meta line drops its suffix.
   const showAccount = !scope && !accountID
-  const filtersActive = Boolean(accountID || categoryID || from || to || searchInput || tag)
+  const filtersActive = Boolean(accountID || focusID || categoryID || from || to || searchInput || tag)
   // Below md only Search is shown up front; Account/Category/From/To sit
   // behind a "Filters" toggle so the list isn't pushed below the fold (#518).
   // The panel starts collapsed even with one of them set: removable chips
   // summarise what is applied instead, so a live filter is never hidden and
   // the list still starts on the first screen (#554). Desktop ignores this
   // and always shows all five inline.
-  const moreFilterCount = [accountID, categoryID, from, to, tag].filter(Boolean).length
+  const moreFilterCount = [accountID, focusID, categoryID, from, to, tag].filter(Boolean).length
   const [moreFiltersOpen, setMoreFiltersOpen] = useState(false)
   const moreFilterClass = moreFiltersOpen ? 'block' : 'hidden md:block'
   const activeFilterChips = [
@@ -180,6 +193,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     from && { key: 'from', text: `From: ${from}`, clear: () => setFrom('') },
     to && { key: 'to', text: `To: ${to}`, clear: () => setTo('') },
     tag && { key: 'tag', text: `Tag: ${tag}`, clear: () => setTag('') },
+    focusID != null && { key: 'transaction', text: `Transaction #${focusID}`, clear: clearFocus },
   ].filter((c): c is { key: string; text: string; clear: () => void } => Boolean(c))
   const clearFilters = () => {
     setAccountID('')
@@ -188,6 +202,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     setTo('')
     setSearchInput('')
     setTag('')
+    clearFocus()
   }
   // "Needs review" filter chip + banner (#424). needsReview drives the store
   // filter (reviewed=false) — explicit review state, independent of how a row
@@ -276,27 +291,10 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   // Last bulk category/hide edit (#567); `undo` is null once there is
   // nothing left to revert (an undo result, or an edit that changed nothing).
   const [bulkToast, setBulkToast] = useState<{ message: string; undo: BulkEditPrior[] | null } | null>(null)
-  // Transfer-match proposals (#371) — a separate review queue from "needs
-  // review" categorization. Recomputed fresh on mount/after each sync, same
-  // as reviewCount above; nothing links until the user confirms a pair in
-  // the modal.
-  const [transferCandidates, setTransferCandidates] = useState<TransferCandidate[]>([])
-  const [reviewingTransfers, setReviewingTransfers] = useState(false)
-  const countingTransferCandidates = transferCandidates.filter((c) => c.counts_in_reports)
   // bannerDismissed mirrors localStorage by key. We let it lag behind a
   // sync-driven key change for one frame, but the showBanner logic also
   // checks against the live key, so the user never sees a stale banner.
   const [dismissedKey, setDismissedKey] = useState<string | null>(null)
-
-  // Edits can fire several reads back to back; only the latest one lands.
-  const transferCandidatesSeq = useRef(0)
-  const refreshTransferCandidates = useCallback(() => {
-    if (scopedAccount) return
-    const seq = ++transferCandidatesSeq.current
-    void listTransferCandidates()
-      .then((r) => { if (seq === transferCandidatesSeq.current) setTransferCandidates(r.items) })
-      .catch(() => { /* swallow — the banner/modal just won't surface */ })
-  }, [scopedAccount])
 
   const refreshTags = useCallback(() => {
     void listTransactionTags()
@@ -310,8 +308,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     void fetchAssets()
     void fetchCategories()
     void fetchRules()
-    refreshTransferCandidates()
-  }, [fetchAccounts, fetchAssets, fetchCategories, fetchRules, refreshTags, refreshTransferCandidates, scopedAccount])
+  }, [fetchAccounts, fetchAssets, fetchCategories, fetchRules, refreshTags, scopedAccount])
 
   // Same priority heuristic as RulesPage — new rules outrank existing ones
   // by default so the "create from this txn" shortcut wins immediately on
@@ -339,6 +336,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   useEffect(() => {
     setFilter({
       account_id: accountID === '' ? undefined : Number(accountID),
+      transaction_id: focusID ?? undefined,
       group_trades: groupTrades || undefined,
       category_id: categoryID === '' ? undefined : categoryID === 'null' ? null : Number(categoryID),
       reviewed: needsReview ? false : undefined,
@@ -351,7 +349,12 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       subcategory_ids: spending && subcategoryIDs.length ? subcategoryIDs : undefined,
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [accountID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, needsReview, spending, merchant])
+  }, [accountID, focusID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, needsReview, spending, merchant])
+
+  useEffect(() => {
+    if (focusID == null || loading || !transactions.some((t) => t.id === focusID)) return
+    document.getElementById(`transaction-${focusID}`)?.scrollIntoView?.({ block: 'center' })
+  }, [focusID, loading, transactions])
 
   // Recent-import signal: the most recent last_synced_at across all
   // Plaid-linked accounts. The banner key is built off this so a new
@@ -437,7 +440,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     setReviewBusy(true)
     try {
       const res = await bulkEdit(ids, action)
-      refreshTransferCandidates()
       setSelected(new Set())
       setReviewToast(null)
       const skipped = res.skipped_split > 0
@@ -461,7 +463,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     setReviewBusy(true)
     try {
       const res = await undoBulkEdit(undo)
-      refreshTransferCandidates()
       const kept = res.kept > 0
         ? ` ${res.kept} you changed since ${res.kept === 1 ? 'was' : 'were'} kept as ${res.kept === 1 ? 'it is' : 'they are'}.`
         : ''
@@ -472,13 +473,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       setReviewBusy(false)
       settleAction(startedWith)
     }
-  }
-
-  // A pair's "still counts" flag follows each side's category, splits and
-  // hidden state (#953), so every edit that can change those re-reads the
-  // candidates.
-  const setCategoryAndRecount = (id: number, categoryID: number | null) => {
-    void setCategory(id, categoryID).then(refreshTransferCandidates, () => { /* store.error renders the failure */ })
   }
 
   const plural = (n: number) => `${n} transaction${n === 1 ? '' : 's'}`
@@ -742,25 +736,10 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </div>
       )}
 
-      {countingTransferCandidates.length > 0 && (
-        <div className="mt-4 flex items-start justify-between gap-3 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
-          <div className="flex items-start gap-2">
-            <ArrowRightLeft size={16} className="mt-0.5 shrink-0" />
-            <span>
-              {countingTransferCandidates.length} possible transfer{countingTransferCandidates.length === 1 ? '' : 's'}{' '}
-              between your own accounts {countingTransferCandidates.length === 1 ? 'is' : 'are'} not filed under
-              Transfer, so {countingTransferCandidates.length === 1 ? 'it' : 'they'} still count
-              {countingTransferCandidates.length === 1 ? 's' : ''} in income and spending.{' '}
-              <button
-                type="button"
-                onClick={() => setReviewingTransfers(true)}
-                className="underline hover:text-indigo-700"
-              >
-                Review {countingTransferCandidates.length === 1 ? 'it' : 'them'}
-              </button>{' '}
-              to confirm the match or mark {countingTransferCandidates.length === 1 ? 'it' : 'them'} as not a transfer.
-            </span>
-          </div>
+      {focusID != null && (
+        <div className="mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+          <span>Showing transaction #{focusID}.</span>
+          <button type="button" onClick={clearFocus} className="font-medium underline hover:text-indigo-700">Show all transactions</button>
         </div>
       )}
 
@@ -782,19 +761,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             <span className={needsReview ? 'text-amber-700' : 'text-gray-500'}>· {reviewCount}</span>
           )}
         </button>
-        {transferCandidates.length > 0 && (
-          <button
-            type="button"
-            onClick={() => setReviewingTransfers(true)}
-            className="inline-flex items-center gap-1.5 rounded-full border border-gray-300 bg-white px-3 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-          >
-            <ArrowRightLeft size={12} />
-            Possible transfers
-            {countingTransferCandidates.length > 0 && (
-              <span className="text-gray-500">· {countingTransferCandidates.length}</span>
-            )}
-          </button>
-        )}
         <button
           type="button"
           onClick={() => setMoreFiltersOpen((v) => !v)}
@@ -1063,7 +1029,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                     categoryByID={categoryByID}
                     onCategoryChange={(legID, catID) => {
                       void setCategory(legID, catID).then(() => {
-                        refreshTransferCandidates()
                         if (t.trade_partner) void fetch()
                       }).catch(() => { /* store.error renders the failure */ })
                     }}
@@ -1088,21 +1053,21 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   selected={selected.has(t.id)}
                   onSelect={() => toggleSelected(t.id)}
                   onToggleReviewed={() => void reviewRows([t.id], t.reviewed_at == null)}
-                  onCategoryChange={(catID) => { setCategoryAndRecount(t.id, catID) }}
+                  focused={focusID === t.id}
+                  onCategoryChange={(catID) => { void setCategory(t.id, catID) }}
                   onNewCategory={canManageCategories ? (name) => setNewCategory({
                     initialName: name,
-                    apply: (c) => { setCategoryAndRecount(t.id, c.id) },
+                    apply: (c) => { void setCategory(t.id, c.id) },
                   }) : undefined}
                   onCreateRule={() => openRuleFromTxn(t)}
                   onSplit={() => setSplitting(t)}
-                  onToggleHidden={() => { update(t.id, { hidden: t.hidden_at == null }).then(refreshTransferCandidates, () => {}) }}
+                  onToggleHidden={() => { void update(t.id, { hidden: t.hidden_at == null }) }}
                   onEditTags={() => setTagging(t)}
                   onEditDetails={() => setEditing(t)}
                   onTagClick={(name) => setTag(name)}
                   onDelete={async () => setDeleting(t)}
                   onUnlinkTransfer={async () => {
                     await unlinkTransfer(t.id)
-                    refreshTransferCandidates()
                     await fetch()
                   }}
                 />
@@ -1123,21 +1088,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             await create(input)
             setAdding(false)
             scope?.refreshAccount()
-            refreshTransferCandidates()
-          }}
-        />
-      )}
-
-      {reviewingTransfers && (
-        <TransferMatchesModal
-          candidates={transferCandidates}
-          accountByID={accountByID}
-          assetByID={assetByID}
-          onClose={() => setReviewingTransfers(false)}
-          onConfirmed={() => {
-            refreshTransferCandidates()
-            void refreshReviewCount()
-            void fetch()
           }}
         />
       )}
@@ -1147,8 +1097,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           accounts={accounts}
           initialAccountID={filteredAccount?.id}
           onClose={() => setImporting(false)}
-          onImported={() => { scope?.refreshAccount(); void fetch(); refreshTransferCandidates() }}
-          onUndone={() => { scope?.refreshAccount(); void fetch(); refreshTransferCandidates() }}
+          onImported={() => { scope?.refreshAccount(); void fetch() }}
+          onUndone={() => { scope?.refreshAccount(); void fetch() }}
         />
       )}
 
@@ -1170,7 +1120,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           currency={assetByID.get(splitting.asset_id)?.symbol ?? accountByID.get(splitting.account_id)?.currency ?? 'USD'}
           categories={categories}
           onClose={() => setSplitting(null)}
-          onSaved={() => { void fetch(); refreshTransferCandidates() }}
+          onSaved={() => { void fetch() }}
         />
       )}
 
@@ -1190,12 +1140,11 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onDelete={async () => {
             await remove(deleting.id)
             scope?.refreshAccount()
-            refreshTransferCandidates()
             // Refresh the total and the Needs review count, not just the list.
             void fetch()
             void refreshReviewCount()
           }}
-          onHide={async () => { await update(deleting.id, { hidden: true }); refreshTransferCandidates() }}
+          onHide={async () => { await update(deleting.id, { hidden: true }) }}
         />
       )}
 
@@ -1213,7 +1162,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           tx={editing}
           currency={assetByID.get(editing.asset_id)?.symbol ?? accountByID.get(editing.account_id)?.currency ?? 'USD'}
           onClose={() => setEditing(null)}
-          onSaved={() => { void fetch(); refreshTransferCandidates() }}
+          onSaved={() => { void fetch() }}
         />
       )}
 
@@ -1343,6 +1292,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
 
 type RowProps = {
   tx: Transaction
+  focused?: boolean
   account?: Account
   // false when the list is filtered to this one account (#675).
   showAccount?: boolean
@@ -1404,7 +1354,7 @@ function tradeLegDisplay(leg: Transaction, asset?: Asset, account?: Account) {
   }
 }
 
-function TransactionRow({ tx, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
+function TransactionRow({ tx, focused, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
   // Per ADR-0013, the unit on a transaction is asset_id. A cash row falls back
   // to the account currency for older rows without an id; a security row only
   // uses its own symbol, never the account currency while that symbol loads.
@@ -1490,7 +1440,7 @@ function TransactionRow({ tx, account, showAccount = true, asset, categories, cu
     { key: 'delete', ariaLabel: `Delete ${label}`, label: <><Trash2 size={16} /> Delete</>, onSelect: () => { void onDelete() }, danger: true },
   ]
   return (
-    <tr className={`hover:bg-gray-50 ${isReconciling ? 'bg-amber-50/60' : ''} ${unreviewed ? 'border-l-2 border-l-amber-400' : ''} ${hidden ? 'text-gray-500 opacity-60' : ''}`}>
+    <tr id={`transaction-${tx.id}`} data-focused={focused ? 'true' : undefined} className={`hover:bg-gray-50 ${focused ? 'bg-indigo-50 ring-2 ring-indigo-500 ring-inset' : ''} ${isReconciling ? 'bg-amber-50/60' : ''} ${unreviewed ? 'border-l-2 border-l-amber-400' : ''} ${hidden ? 'text-gray-500 opacity-60' : ''}`}>
       <td className="px-2 py-2 align-top md:px-3">
         {reviewable && onSelect && (
           <input

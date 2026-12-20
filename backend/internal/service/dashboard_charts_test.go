@@ -142,10 +142,10 @@ func TestDashboard_SpendByCategory_OutflowsOnlyAndTransfersExcluded(t *testing.T
 // TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending is
 // the #371 regression: a user moving money between two of their own
 // accounts must not see it as income on one side and spending on the
-// other. Reports only leave out the Transfer category (#814), so an
-// unconfirmed pair still counts in the headline totals and the
-// SpendByCategory chart; Confirm files both sides under Transfer and they
-// drop to zero/empty.
+// other. Reports only leave out the Transfer category (#814), so a pair
+// not yet filed under Transfer still counts in the headline totals and the
+// SpendByCategory chart; filing both sides under Transfer drops them to
+// zero/empty.
 func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *testing.T) {
 	svc, userID, accountA, g := newDashboardSvc(t)
 	ctx := context.Background()
@@ -188,10 +188,7 @@ func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *t
 		t.Fatalf("SpendByCategory (before confirm) = %+v, want one 400 row (unconfirmed pair counts)", spendBefore)
 	}
 
-	transferSvc := service.NewTransferMatchingService(repository.NewTransactionRepository(g))
-	if _, _, err := transferSvc.Confirm(ctx, userID, out.ID, in.ID); err != nil {
-		t.Fatalf("Confirm transfer: %v", err)
-	}
+	fileAsTransfer(t, g, out.ID, in.ID)
 
 	after, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
 	if err != nil {
@@ -209,6 +206,17 @@ func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *t
 	}
 	if len(spendAfter) != 0 {
 		t.Errorf("SpendByCategory (after confirm) = %+v, want empty", spendAfter)
+	}
+}
+
+func fileAsTransfer(t *testing.T, g *gorm.DB, ids ...int64) {
+	t.Helper()
+	var transfer model.Category
+	if err := g.Where("slug = ?", model.TransferCategorySlug).Take(&transfer).Error; err != nil {
+		t.Fatalf("load transfer category: %v", err)
+	}
+	if err := g.Model(&model.Transaction{}).Where("id IN ?", ids).Update("category_id", transfer.ID).Error; err != nil {
+		t.Fatalf("file rows under Transfer: %v", err)
 	}
 }
 
@@ -1202,10 +1210,7 @@ func TestDashboard_CardPayment_NotSpendingAndNetWorthUnchanged(t *testing.T) {
 			t.Fatalf("seed payment leg: %v", err)
 		}
 	}
-	transferSvc := service.NewTransferMatchingService(repository.NewTransactionRepository(g))
-	if _, _, err := transferSvc.Confirm(ctx, userID, out.ID, in.ID); err != nil {
-		t.Fatalf("Confirm card payment: %v", err)
-	}
+	fileAsTransfer(t, g, out.ID, in.ID)
 
 	sum, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
 	if err != nil {

@@ -24,6 +24,14 @@ export type ReconciliationCheckpoint = {
   acknowledged_at?: string | null
   acknowledged_note?: string | null
   needs_attention: boolean
+  unmatched_transfers?: UnmatchedTransfer[]
+}
+
+export type UnmatchedTransfer = {
+  id: number
+  date: string
+  description?: string
+  amount: string
 }
 
 export type ReconciliationReport = {

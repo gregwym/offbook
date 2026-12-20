@@ -19,6 +19,7 @@ import type {
 
 export type TransactionListFilter = {
   account_id?: number
+  transaction_id?: number
   asset_id?: number
   group_trades?: boolean
   // Pass null for uncategorized-only (mapped to ?category_id=null on the wire).
@@ -48,6 +49,7 @@ export async function listTransactions(
 ): Promise<{ items: Transaction[]; total: number; spend_total?: string }> {
   const params: Record<string, string | number> = {}
   if (f.account_id !== undefined) params.account_id = f.account_id
+  if (f.transaction_id !== undefined) params.transaction_id = f.transaction_id
   if (f.asset_id !== undefined) params.asset_id = f.asset_id
   if (f.group_trades) params.group_trades = 'true'
   if (f.category_id !== undefined) {

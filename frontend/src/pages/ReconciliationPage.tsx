@@ -156,6 +156,22 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
             <h2 className="font-semibold text-amber-900">{unit} difference · {cp.difference} {unit}</h2>
             <p>{reportedSubject(cp.source)} {cp.observed_quantity} {unit} on {cp.as_of.slice(0, 10)}. Your ledger on that date shows {cp.ledger} {unit}.</p>
             <p>Check for missing, pending or duplicate transactions first.</p>
+            {cp.unmatched_transfers && cp.unmatched_transfers.length > 0 && (
+              <div>
+                <h3 className="font-medium">Transfers with no matching entry on the other side</h3>
+                <p className="text-gray-600">These may explain the difference. Nothing is changed.</p>
+                <ul className="max-h-72 divide-y overflow-auto">
+                  {cp.unmatched_transfers.map((t) => (
+                    <li key={t.id}>
+                      <Link className="flex items-center justify-between gap-2 py-2 hover:bg-gray-50" to={`/accounts/${accountId}?transaction=${t.id}`}>
+                        <span>{t.date} · {t.description || '—'}</span>
+                        <span className="whitespace-nowrap font-medium">{t.amount} {unit}</span>
+                      </Link>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
             <details>
               <summary className="cursor-pointer py-2 font-medium text-indigo-700">Related transactions ({entries.length})</summary>
               <ul className="max-h-72 divide-y overflow-auto">

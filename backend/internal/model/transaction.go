@@ -31,31 +31,6 @@ const (
 	KindAdjustment     = "adjustment"
 )
 
-var (
-	ErrTransferSameAccount    = errors.New("cannot match a transfer within the same account")
-	ErrTransferNotFlow        = errors.New("only ordinary (kind=flow) transactions can be matched as a transfer")
-	ErrTransferAlreadyLinked  = errors.New("transaction is already linked as a transfer")
-	ErrTransferAmountMismatch = errors.New("transfer amounts must be exact opposites in the same asset")
-)
-
-// ValidateTransferPair checks the two live, owned rows locked for confirmation.
-func ValidateTransferPair(a, b *Transaction) error {
-	if a.AccountID == b.AccountID {
-		return ErrTransferSameAccount
-	}
-	if a.Kind != KindFlow || b.Kind != KindFlow {
-		return ErrTransferNotFlow
-	}
-	if a.IsTransfer || b.IsTransfer || a.TransferPairID != nil || b.TransferPairID != nil {
-		return ErrTransferAlreadyLinked
-	}
-	if a.AssetID != b.AssetID || !a.Amount.Equal(b.Amount.Neg()) {
-		return ErrTransferAmountMismatch
-	}
-
-	return nil
-}
-
 func (t Transaction) NeedsReconciliationCategory() bool {
 	return t.CategoryID == nil && t.Source == "system" &&
 		(t.Kind == KindOpeningBalance || t.Kind == KindAdjustment)

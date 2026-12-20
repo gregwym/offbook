@@ -32,180 +32,35 @@ describe('TransactionsPage smoke', () => {
     await expectHealthySmoke()
   })
 
-  // #371: a proposed transfer-match pair surfaces as a banner; opening the
-  // review modal and confirming it calls the confirm endpoint with both
-  // transaction ids, and nothing links until that click happens.
-  it('surfaces a proposed transfer match and confirms it on demand', async () => {
-    const leg2 = { ...fx.transaction1, id: 2, amount: '50.000000000000000000' }
+  it('has no Possible transfers entry and never requests transfer candidates', async () => {
+    let candidateRequests = 0
     server.use(
-      http.get(`${API}/transfers/candidates`, () =>
-        HttpResponse.json({
-          data: [{ transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: true }],
-          total: 1,
-        }),
-      ),
-    )
-
-    renderPage(<TransactionsPage />)
-    await expectHealthySmoke()
-
-    expect(
-      await screen.findByText(
-        /1 possible transfer between your own accounts is not filed under Transfer, so it still counts in income and spending/i,
-      ),
-    ).toBeInTheDocument()
-    fireEvent.click(await screen.findByRole('button', { name: /review it/i }))
-
-    expect(await screen.findByRole('button', { name: /confirm match/i })).toBeInTheDocument()
-
-    let confirmedBody: unknown = null
-    server.use(
-      http.post(`${API}/transfers/confirm`, async ({ request }) => {
-        confirmedBody = await request.json()
-        return HttpResponse.json({
-          data: {
-            transaction_a: { ...fx.transaction1, is_transfer: true },
-            transaction_b: { ...leg2, is_transfer: true },
-            counts_in_reports: false,
-          },
-        })
+      http.get(`${API}/transfers/candidates`, () => {
+        candidateRequests += 1
+        return HttpResponse.json({ data: [], total: 0 })
       }),
     )
-
-    fireEvent.click(screen.getByRole('button', { name: /confirm match/i }))
-
-    await waitFor(() => {
-      expect(confirmedBody).toEqual({ transaction_id_a: fx.transaction1.id, transaction_id_b: leg2.id })
-    })
-    expect(await screen.findByText(/matched as a transfer/i)).toBeInTheDocument()
+    renderPage(<TransactionsPage />)
+    await expectHealthySmoke()
+    expect(screen.queryByRole('button', { name: /possible transfers/i })).not.toBeInTheDocument()
+    expect(screen.queryByText(/possible transfer/i)).not.toBeInTheDocument()
+    expect(candidateRequests).toBe(0)
   })
 
-  // #510: a wrong proposal can be rejected. The dismiss endpoint gets both
-  // ids, a failed save shows an error and can be retried, and once the
-  // server stops proposing the pair the banner goes away.
-  it('dismisses a wrong transfer proposal with error and retry', async () => {
-    const leg2 = { ...fx.transaction1, id: 2, amount: '50.000000000000000000' }
-    let proposed = true
-    let attempts = 0
-    let dismissedBody: unknown = null
+  it('focuses the transaction named in the URL', async () => {
+    let requestedTransaction: string | null = null
     server.use(
-      http.get(`${API}/transfers/candidates`, () =>
-        HttpResponse.json({
-          data: proposed ? [{ transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: true }] : [],
-          total: proposed ? 1 : 0,
-        }),
-      ),
-      http.post(`${API}/transfers/dismiss`, async ({ request }) => {
-        attempts += 1
-        if (attempts === 1) {
-          return HttpResponse.json({ error: 'database unavailable', code: 'INTERNAL' }, { status: 500 })
-        }
-        dismissedBody = await request.json()
-        proposed = false
-        return new HttpResponse(null, { status: 204 })
+      http.get(`${API}/transactions`, ({ request }) => {
+        requestedTransaction = new URL(request.url).searchParams.get('transaction_id')
+        return HttpResponse.json({ data: [{ ...fx.transaction1, id: 42 }], total: 1 })
       }),
     )
-
-    renderPage(<TransactionsPage />)
+    renderPage(<TransactionsPage />, '/?transaction=42')
     await expectHealthySmoke()
-    fireEvent.click(await screen.findByRole('button', { name: /review it/i }))
-
-    fireEvent.click(await screen.findByRole('button', { name: /not a transfer/i }))
-    expect(await screen.findByRole('alert')).toHaveTextContent(/couldn't save that decision: database unavailable\. try again/i)
-    expect(proposed).toBe(true)
-
-    fireEvent.click(screen.getByRole('button', { name: /not a transfer/i }))
-    await waitFor(() => {
-      expect(dismissedBody).toEqual({ transaction_id_a: fx.transaction1.id, transaction_id_b: leg2.id })
-    })
-    expect(await screen.findByText(/both transactions keep their categories/i)).toBeInTheDocument()
-    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByRole('button', { name: /done/i }))
-    await waitFor(() => {
-      expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument()
-      expect(screen.queryByRole('button', { name: /possible transfers/i })).not.toBeInTheDocument()
-    })
-  })
-
-  it('counts only candidates that still affect reports in the banner and chip', async () => {
-    const leg2 = { ...fx.transaction1, id: 2, amount: '50.000000000000000000' }
-    const leg3 = { ...fx.transaction1, id: 3, amount: '25.000000000000000000' }
-    const leg4 = { ...fx.transaction1, id: 4, amount: '10.000000000000000000' }
-    server.use(
-      http.get(`${API}/transfers/candidates`, () =>
-        HttpResponse.json({
-          data: [
-            { transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: true },
-            { transaction_a: fx.transaction1, transaction_b: leg3, counts_in_reports: true },
-            { transaction_a: fx.transaction1, transaction_b: leg4, counts_in_reports: false },
-          ],
-          total: 3,
-        }),
-      ),
-    )
-
-    renderPage(<TransactionsPage />)
-    await expectHealthySmoke()
-
-    expect(
-      await screen.findByText(
-        /2 possible transfers between your own accounts are not filed under Transfer, so they still count in income and spending/i,
-      ),
-    ).toBeInTheDocument()
-    const chip = screen.getByRole('button', { name: /possible transfers/i })
-    expect(chip).toHaveTextContent('Possible transfers· 2')
-  })
-
-  it('shows no banner when all candidates have counts_in_reports=false but keeps the chip and modal', async () => {
-    const leg2 = { ...fx.transaction1, id: 2, amount: '50.000000000000000000' }
-    server.use(
-      http.get(`${API}/transfers/candidates`, () =>
-        HttpResponse.json({
-          data: [{ transaction_a: fx.transaction1, transaction_b: leg2, counts_in_reports: false }],
-          total: 1,
-        }),
-      ),
-    )
-
-    renderPage(<TransactionsPage />)
-    await expectHealthySmoke()
-
-    const chip = await screen.findByRole('button', { name: /possible transfers/i })
-    expect(chip).toHaveTextContent(/^Possible transfers$/)
-    expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument()
-
-    fireEvent.click(chip)
-    expect(await screen.findByRole('dialog', { name: 'Possible transfers' })).toBeInTheDocument()
-    expect(screen.getByText(/pairs already filed under Transfer are left out of income and spending/i)).toBeInTheDocument()
-    expect(screen.queryByText('Still counts')).not.toBeInTheDocument()
-  })
-
-  // #953: filing the last counting side under Transfer from the list clears
-  // the banner without a reload; the chip stays without a number.
-  it('re-reads candidates after a row category change', async () => {
-    const row = { ...bankRow, id: 61, description: 'XFER OUT', category_id: null }
-    const leg2 = { ...bankRow, id: 62, amount: '50.000000000000000000' }
-    let filed = false
-    server.use(
-      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
-      http.get(`${API}/transfers/candidates`, () =>
-        HttpResponse.json({ data: [{ transaction_a: row, transaction_b: leg2, counts_in_reports: !filed }], total: 1 }),
-      ),
-      http.patch(`${API}/transactions/61`, () => {
-        filed = true
-        return HttpResponse.json({ data: { ...row, category_id: fx.categoryIncome.id } })
-      }),
-    )
-
-    renderPage(<TransactionsPage />)
-    expect(await screen.findByText(/1 possible transfer between your own accounts is not filed under Transfer/i)).toBeInTheDocument()
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Category for XFER OUT' })[0])
-    fireEvent.click(within(screen.getByRole('listbox', { name: 'Category for XFER OUT' })).getByRole('option', { name: 'Income' }))
-
-    await waitFor(() => expect(screen.queryByText(/not filed under Transfer/i)).not.toBeInTheDocument())
-    expect(screen.getByRole('button', { name: /possible transfers/i })).toHaveTextContent(/^Possible transfers$/)
+    await waitFor(() => expect(requestedTransaction).toBe('42'))
+    expect(document.getElementById('transaction-42')).toHaveAttribute('data-focused', 'true')
+    expect(screen.getByRole('button', { name: 'Show all transactions' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: /remove filter Transaction #42/i })).toBeInTheDocument()
   })
 })
 

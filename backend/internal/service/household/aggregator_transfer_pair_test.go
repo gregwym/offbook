@@ -7,15 +7,13 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/household"
 )
 
 // TestAggregator_TransferPairCountsUntilConfirmed — household reports only
 // leave out the Transfer category (#814). An opposite-amount pair across two
-// shared accounts counts as spending and income while it is only proposed or
-// after the owner dismisses it (#510); confirming a pair files both rows
-// under Transfer and they drop out.
+// shared accounts counts as spending and income until both rows are filed
+// under Transfer, and then they drop out.
 func TestAggregator_TransferPairCountsUntilConfirmed(t *testing.T) {
 	agg, g := newAggregator(t)
 	ctx := context.Background()
@@ -46,8 +44,8 @@ func TestAggregator_TransferPairCountsUntilConfirmed(t *testing.T) {
 		t.Cleanup(func() { g.Unscoped().Delete(&model.Transaction{}, tx.ID) })
 		return tx
 	}
-	purchase := seed(card, "-50", &cat.ID)
-	deposit := seed(checking, "50", nil)
+	seed(card, "-50", &cat.ID)
+	seed(checking, "50", nil)
 	paymentOut := seed(checking, "-80", nil)
 	paymentIn := seed(card, "80", nil)
 
@@ -61,15 +59,12 @@ func TestAggregator_TransferPairCountsUntilConfirmed(t *testing.T) {
 	if s, i := totals(); s != "130" || i != "130" {
 		t.Fatalf("proposed: Spending=%q Income=%q, want 130 and 130", s, i)
 	}
-	repo := repository.NewTransactionRepository(g)
-	if err := repo.DismissTransferPair(ctx, ownerID, purchase.ID, deposit.ID); err != nil {
-		t.Fatalf("dismiss: %v", err)
+	var transfer model.Category
+	if err := g.Where("slug = ?", model.TransferCategorySlug).Take(&transfer).Error; err != nil {
+		t.Fatalf("load transfer category: %v", err)
 	}
-	if s, i := totals(); s != "130" || i != "130" {
-		t.Errorf("dismissed: Spending=%q Income=%q, want 130 and 130", s, i)
-	}
-	if _, _, err := repo.LinkTransferPair(ctx, ownerID, paymentOut.ID, paymentIn.ID); err != nil {
-		t.Fatalf("confirm: %v", err)
+	if err := g.Model(&model.Transaction{}).Where("id IN ?", []int64{paymentOut.ID, paymentIn.ID}).Update("category_id", transfer.ID).Error; err != nil {
+		t.Fatalf("file under Transfer: %v", err)
 	}
 	if s, i := totals(); s != "50" || i != "50" {
 		t.Errorf("confirmed: Spending=%q Income=%q, want 50 and 50", s, i)

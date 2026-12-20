@@ -210,7 +210,7 @@ func TestMCPDebugKey_IndependentOwnedRead(t *testing.T) {
 			"create_account":         false, "update_account": true, "delete_account": true, "report_balance": false, "confirm_difference": false,
 			"create_transaction": false, "edit_transaction": true, "revise_transaction": true, "delete_transaction": true,
 			"split_transaction": true, "review_transactions": true, "bulk_edit_transactions": true, "undo_bulk_edit": true,
-			"confirm_transfer": true, "dismiss_transfer": true, "unlink_transfer": true,
+			"unlink_transfer": true,
 		}
 		names := []string{"records", "sources", "reports", "ledger", "read_accounts", "read_plaid_preview", "read_correction_receipt", "read_correction_preview"}
 		for name := range corrections {

@@ -113,7 +113,7 @@ test.describe('stability soak', () => {
 })
 
 // seed creates the book: four accounts, three statements imported through the
-// CSV path, confirmed transfers (incl. a card payment), a split, a pending
+// CSV path, Transfer-category rows (incl. a card payment), a split, a pending
 // row, rules, one manual category, a buy trade, a budget and, when
 // configured, a Plaid Sandbox item.
 async function seed(fx: Fixture, testInfo: TestInfo): Promise<State> {
@@ -151,12 +151,6 @@ async function seed(fx: Fixture, testInfo: TestInfo): Promise<State> {
     const hit = (list.data as { id: number; description: string }[]).find((t) => t.description === description)
     if (!hit) throw new Error(`seeded row ${description} not found`)
     return hit.id
-  }
-  for (const key of fx.transfers) {
-    await post(cookie, '/transfers/confirm', {
-      transaction_id_a: await byDesc(`${PREFIX} Transfer out ${key}`),
-      transaction_id_b: await byDesc(`${PREFIX} Transfer in ${key}`),
-    })
   }
   await send(cookie, 'PUT', `/transactions/${await byDesc(fx.split.description)}/splits`, {
     splits: fx.split.parts.map((p) => ({ category_id: cat(p.slug), amount: money(p.cents) })),
@@ -260,8 +254,7 @@ type Statement = { seed: string; seedRows: number; overlap?: string; overlapRows
 type Fixture = ReturnType<typeof buildFixture>
 
 // buildFixture returns the deterministic book. Every non-transfer amount is
-// unique in absolute value so the transfer matcher cannot pair two unrelated
-// rows; only the intended legs mirror each other.
+// unique in absolute value.
 function buildFixture() {
   const now = new Date()
   const today = now.getUTCDate()
@@ -290,7 +283,6 @@ function buildFixture() {
   add(seedRows, 'checking', take(-1500), 'Overdraft fee', 'fees-and-charges')
   add(seedRows, 'card', take(-23745), 'Warehouse club', 'groceries')
   const splitRow = seedRows[seedRows.length - 1]
-  const transfers = ['card-payment', 'to-savings', 'to-brokerage'] as const
   for (const [key, from, to, cents] of [
     ['card-payment', 'checking', 'card', 250000],
     ['to-savings', 'checking', 'savings', 75000],
@@ -298,8 +290,8 @@ function buildFixture() {
   ] as const) {
     take(cents)
     const d = day()
-    seedRows.push({ account: from, cents: -cents, day: d, description: `${PREFIX} Transfer out ${key}` })
-    seedRows.push({ account: to, cents, day: d, description: `${PREFIX} Transfer in ${key}` })
+    add(seedRows, from, -cents, `out ${key}`, 'transfer', d)
+    add(seedRows, to, cents, `in ${key}`, 'transfer', d)
   }
   const cardCats = ['groceries', 'food-and-dining', 'gas', 'shopping', 'entertainment', 'subscriptions']
   for (let i = 0; i < 160; i++) add(seedRows, 'card', -fresh(300, 18000), 'purchase', cardCats[i % cardCats.length])
@@ -341,7 +333,7 @@ function buildFixture() {
     groceries -= r === splitRow ? -15020 : r.cents
   }
   return {
-    today, date, rows, seedCount: seedRows.length, statements, transfers, opening, balance, groceries,
+    today, date, rows, seedCount: seedRows.length, statements, opening, balance, groceries,
     netWorth: balance.checking + balance.savings + balance.card + balance.brokerage,
     slugs: [...new Set(rows.map((r) => r.slug).filter((s): s is string => Boolean(s)))],
     split: { description: splitRow.description, parts: [{ slug: 'groceries', cents: -15020 }, { slug: 'shopping', cents: -8725 }] },

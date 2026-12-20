@@ -69,9 +69,6 @@ export const handlers = [
   http.get(`${API}/categorization-rules/apply-runs/latest`, () => HttpResponse.json({ data: null })),
   http.get(`${API}/categorization-verdicts`, () => list(fx.categorizationVerdicts)),
 
-  // Transfer matching (#371) — happy path has no pending proposals.
-  http.get(`${API}/transfers/candidates`, () => list([])),
-
   // Dashboard (personal Insights band)
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),
   http.get(`${API}/dashboard/spend-by-category`, () => list(fx.spendByCategory)),

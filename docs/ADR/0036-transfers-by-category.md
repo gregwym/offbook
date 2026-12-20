@@ -1,6 +1,8 @@
 # ADR 0036 · Reports recognize transfers by category
 
-Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the report exclusion of proposed pairs from #371, #447 and #510. Transfer matching, confirmation, dismissal and unlinking remain.
+Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the report exclusion of proposed pairs from #371, #447 and #510. Transfer matching, confirmation, dismissal and unlinking remained at the time.
+
+> **Superseded in part by [ADR 0039](0039-reconciliation-unmatched-transfers.md) (#937):** the **Possible transfers** queue, confirmation, dismissal and their routes, MCP actions and history view are removed. Category-based reporting and unlinking remain; reconciliation hints for one-sided Transfer rows now live under a mismatched checkpoint and are computed on read.
 
 ## Context
 
@@ -21,4 +23,4 @@ Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the
 
 ## Evidence
 
-See `TestSpending_TransferByCategoryOnly`, `TestSpending_DismissedProposedTransferCounts`, `TestListTransferCandidates_CountsInReportsMatchesSpendLines`, `TestTransactionRepository_List_SpendingLens`, `TestTransactionRepository_CategorizationScope_TransferRule`, `TestAggregator_TransferPairCountsUntilConfirmed`, `TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending` and `acceptance/transactions/transfer-dismiss.spec.ts`.
+See `TestSpending_TransferByCategoryOnly`, `TestTransactionRepository_List_SpendingLens`, `TestTransactionRepository_CategorizationScope_TransferRule`, `TestAggregator_TransferPairCountsUntilConfirmed` and `TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending`. The candidate and dismissal tests named here before #937 were removed with that queue; see ADR 0039.

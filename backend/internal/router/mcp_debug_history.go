@@ -8,7 +8,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 func debugDatabasePage[T any](query *gorm.DB, order string, in debugPage) (mcpserver.DebugResult, error) {
@@ -24,7 +23,7 @@ func debugDatabasePage[T any](query *gorm.DB, order string, in debugPage) (mcpse
 type debugHistoryInput struct {
 	debugPage
 	debugDateRange
-	View      string `json:"view" jsonschema:"Select deleted_accounts, deleted_transactions, deleted_positions, transfer_candidates, transfer_dismissals, rule_runs, or rule_changes."`
+	View      string `json:"view" jsonschema:"Select deleted_accounts, deleted_transactions, deleted_positions, transfer_dismissals, rule_runs, or rule_changes."`
 	AccountID int64  `json:"account_id,omitempty" jsonschema:"Filter deleted entries by account ID."`
 	RunID     int64  `json:"run_id,omitempty" jsonschema:"Rule application run ID for rule_changes."`
 }
@@ -45,7 +44,7 @@ type debugDeletedPosition struct {
 	DeletedAt time.Time `json:"deleted_at"`
 }
 
-func registerDebugHistory(t *mcpserver.DebugTools, db *gorm.DB, transfers *service.TransferMatchingService) {
+func registerDebugHistory(t *mcpserver.DebugTools, db *gorm.DB) {
 	mcpserver.AddDebugTool(t, "offbook_history", "Read saved diagnostic history of your deleted ledger records, transfer matching, and rule applications. Date filters apply to deleted records by deletion date.",
 		func(ctx context.Context, userID int64, in debugHistoryInput) (mcpserver.DebugResult, error) {
 			if err := in.validate(); err != nil {
@@ -82,9 +81,6 @@ func registerDebugHistory(t *mcpserver.DebugTools, db *gorm.DB, transfers *servi
 					deleted = deleted.Where("account_id = ?", in.AccountID)
 				}
 				return debugDatabasePage[debugDeletedPosition](deleted.Model(&model.Position{}).Select("positions.*"), "deleted_at DESC, id DESC", in.debugPage)
-			case "transfer_candidates":
-				rows, err := transfers.ProposeMatches(ctx, userID)
-				return debugListPage(rows, in.debugPage), err
 			case "transfer_dismissals":
 				return debugDatabasePage[model.TransferMatchDismissal](owned.Model(&model.TransferMatchDismissal{}), "id DESC", in.debugPage)
 			case "rule_runs":
