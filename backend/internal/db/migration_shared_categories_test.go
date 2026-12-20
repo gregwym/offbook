@@ -76,6 +76,10 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	// Same name under different parents, and the same legacy per-owner slug.
 	coffeeA := mkCategory(userA, "Coffee", "coffee", &food)
 	coffeeB := mkCategory(userB, "Coffee", "coffee", &travel)
+	// User B already owns a numeric-suffixed slug alongside the base slug.
+	// The old per-owner unique index allowed this; migration must resolve it
+	// without colliding with that live row.
+	coffee2B := mkCategory(userB, "Coffee Two", "coffee-2", nil)
 	// A legacy custom category whose old owner-local slug collides with a
 	// protected system role slug.
 	customTransfer := mkCategory(userA, "Team", "transfer", nil)
@@ -85,7 +89,7 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	siblingB := mkCategory(userB, "Shared Sibling", "sib-b", nil)
 
 	// References to the original category IDs.
-	var acct, txnID, ruleID, budgetID int64
+	var acct, txnID, ruleID, rule2ID, budgetID int64
 	if err := conn.QueryRowContext(ctx, `
 		INSERT INTO accounts (user_id, name, institution_slug, account_type, primary_quote_asset_id)
 		VALUES ($1, 'm78-checking', 'fixture', 'checking', $2) RETURNING id`, userA, usd).Scan(&acct); err != nil {
@@ -100,6 +104,11 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 		INSERT INTO categorization_rules (user_id, pattern, category_id, match_type)
 		VALUES ($1, 'M78', $2, 'contains') RETURNING id`, userB, coffeeA).Scan(&ruleID); err != nil {
 		t.Fatalf("seed rule: %v", err)
+	}
+	if err := conn.QueryRowContext(ctx, `
+		INSERT INTO categorization_rules (user_id, pattern, category_id, match_type)
+		VALUES ($1, 'M78TWO', $2, 'contains') RETURNING id`, userB, coffee2B).Scan(&rule2ID); err != nil {
+		t.Fatalf("seed suffixed rule: %v", err)
 	}
 	if err := conn.QueryRowContext(ctx, `
 		INSERT INTO budgets (user_id, category_id, period, amount)
@@ -134,8 +143,19 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	}
 	nameA, slugA, parentA, _ := read(coffeeA)
 	nameB, slugB, parentB, _ := read(coffeeB)
+	_, slug2B, _, _ := read(coffee2B)
 	if nameA != "Coffee" || nameB != "Coffee" || slugA == slugB || slugA != "coffee" || !strings.HasPrefix(slugB, "coffee-") {
 		t.Fatalf("legacy same-name categories merged or slug not unique: A=%s/%s B=%s/%s", nameA, slugA, nameB, slugB)
+	}
+	if slug2B != "coffee-2" || slugB == slug2B || slugB == "coffee-2" {
+		t.Fatalf("existing numeric-suffixed slug changed or collided: renamed=%q existing=%q", slugB, slug2B)
+	}
+	var liveCats, distinctSlugs int
+	if err := conn.QueryRowContext(ctx, `SELECT count(*), count(DISTINCT slug) FROM categories WHERE deleted_at IS NULL`).Scan(&liveCats, &distinctSlugs); err != nil {
+		t.Fatalf("count live categories: %v", err)
+	}
+	if liveCats != distinctSlugs {
+		t.Fatalf("live slugs not globally unique after up: rows=%d distinct=%d", liveCats, distinctSlugs)
 	}
 	if !parentA.Valid || parentA.Int64 != food || !parentB.Valid || parentB.Int64 != travel {
 		t.Fatalf("parents changed: A=%v B=%v", parentA, parentB)
@@ -171,6 +191,10 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	if gotCat != coffeeA {
 		t.Fatalf("rule reference=%d want %d", gotCat, coffeeA)
 	}
+	checkRow(&gotCat, `SELECT category_id FROM categorization_rules WHERE id = $1`, rule2ID)
+	if gotCat != coffee2B {
+		t.Fatalf("suffixed rule reference=%d want %d", gotCat, coffee2B)
+	}
 	checkRow(&gotCat, `SELECT category_id FROM budgets WHERE id = $1`, budgetID)
 	if gotCat != coffeeB {
 		t.Fatalf("budget reference=%d want %d", gotCat, coffeeB)
@@ -205,7 +229,7 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	if !strings.Contains(indexDef, "COALESCE") {
 		t.Fatalf("down did not restore per-owner slug index: %s", indexDef)
 	}
-	for _, id := range []int64{coffeeA, coffeeB, customTransfer, siblingA, siblingB, txnID} {
+	for _, id := range []int64{coffeeA, coffeeB, coffee2B, customTransfer, siblingA, siblingB, txnID} {
 		var count int
 		table := "categories"
 		if id == txnID {
@@ -222,7 +246,11 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	if gotCat != coffeeA {
 		t.Fatalf("transaction reference after re-up=%d want %d", gotCat, coffeeA)
 	}
-	if got := scalarInt(t, conn, `SELECT count(*) FROM categories WHERE id IN (`+fmt.Sprintf("%d,%d,%d,%d,%d", coffeeA, coffeeB, customTransfer, siblingA, siblingB)+`) AND deleted_at IS NULL`); got != 5 {
-		t.Fatalf("preserved categories after re-up=%d want 5", got)
+	checkRow(&gotCat, `SELECT category_id FROM categorization_rules WHERE id = $1`, rule2ID)
+	if gotCat != coffee2B {
+		t.Fatalf("suffixed rule reference after re-up=%d want %d", gotCat, coffee2B)
+	}
+	if got := scalarInt(t, conn, `SELECT count(*) FROM categories WHERE id IN (`+fmt.Sprintf("%d,%d,%d,%d,%d,%d", coffeeA, coffeeB, coffee2B, customTransfer, siblingA, siblingB)+`) AND deleted_at IS NULL`); got != 6 {
+		t.Fatalf("preserved categories after re-up=%d want 6", got)
 	}
 }

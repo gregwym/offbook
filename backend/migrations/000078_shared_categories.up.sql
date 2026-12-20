@@ -15,6 +15,10 @@
 
 BEGIN;
 
+-- Drop the legacy per-owner unique index first. The transaction recreates the
+-- global index below, so no concurrent writer sees a partially migrated table.
+DROP INDEX IF EXISTS uq_categories_slug;
+
 DO $$
 DECLARE
     r RECORD;
@@ -36,7 +40,14 @@ BEGIN
     LOOP
         candidate := r.slug;
         n := 1;
-        WHILE EXISTS (SELECT 1 FROM _category_slug_claims WHERE slug = candidate) LOOP
+        -- A suffixed candidate must not steal the current slug of another live
+        -- row (for example B already has coffee-2 while B's coffee is renamed).
+        WHILE EXISTS (SELECT 1 FROM _category_slug_claims WHERE slug = candidate)
+           OR (candidate <> r.slug AND EXISTS (
+                SELECT 1 FROM categories c
+                WHERE c.deleted_at IS NULL AND c.id <> r.id AND c.slug = candidate
+           ))
+        LOOP
             n := n + 1;
             candidate := r.slug || '-' || n;
         END LOOP;
@@ -96,7 +107,6 @@ BEGIN
     DROP TABLE _category_name_claims;
 END $$;
 
-DROP INDEX IF EXISTS uq_categories_slug;
 CREATE UNIQUE INDEX uq_categories_slug
     ON categories (slug)
     WHERE deleted_at IS NULL;
