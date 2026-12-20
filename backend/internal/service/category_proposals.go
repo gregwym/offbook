@@ -142,9 +142,10 @@ type proposalEntry struct {
 // purpose, so different model spellings or guessed parents for that purpose
 // can be resolved to one consistent recommendation.
 type proposalPool struct {
-	purpose  string
-	entries  []proposalEntry
-	existing bool
+	purpose    string
+	investment bool
+	entries    []proposalEntry
+	existing   bool
 }
 
 type proposalVote struct {
@@ -180,6 +181,9 @@ func proposalPurposeKey(g *pattern) string {
 		return ""
 	}
 	if g.isInvestment {
+		if _, ok := proposalReinvestmentName(g); ok {
+			return digest("investment-evidence", g.Direction, g.bank.Product, "reinvestment")
+		}
 		kind := proposalEvidenceToken(g.bank.Kind)
 		subtype := proposalEvidenceToken(g.bank.Subtype)
 		if kind == "" && subtype == "" && len(g.rows) > 0 {
@@ -208,6 +212,107 @@ func proposalPurposeKey(g *pattern) string {
 func proposalEvidenceToken(s string) string {
 	s = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(s), "_", " "))
 	return strings.Join(strings.Fields(s), " ")
+}
+
+// proposalReinvestmentName recognizes dividend reinvestment from the original
+// provider subtype or, for generic trade types, an explicit reinvestment action
+// at the start of the normalized transaction description. Its display name is
+// derived from that original evidence so a model-supplied generic buy name
+// cannot merge it back into ordinary purchases.
+func proposalReinvestmentName(g *pattern) (string, bool) {
+	if g == nil || !g.isInvestment {
+		return "", false
+	}
+	subtype := proposalEvidenceToken(g.bank.Subtype)
+	if proposalReinvestmentSubtype(subtype) {
+		return proposalReinvestmentSubtypeLabel(subtype), true
+	}
+	if !proposalGenericInvestmentType(g.bank.Kind, g.bank.Subtype) {
+		return "", false
+	}
+	description := g.candidate.TransactionName
+	if description == "" && len(g.rows) > 0 {
+		description = transactionClassificationName(&g.rows[0].before)
+	}
+	if !proposalReinvestmentDescription(description) {
+		return "", false
+	}
+	return proposalReinvestmentDescriptionLabel(description), true
+}
+
+func proposalReinvestmentSubtype(subtype string) bool {
+	for _, token := range investmentDescriptionTokens(subtype) {
+		if token == "drip" || strings.Contains(token, "reinvest") {
+			return true
+		}
+	}
+	return false
+}
+
+func proposalReinvestmentSubtypeLabel(subtype string) string {
+	tokens := investmentDescriptionTokens(subtype)
+	if len(tokens) == 0 {
+		return "Dividend Reinvestment"
+	}
+	if tokens[0] == "drip" {
+		return "Dividend Reinvestment"
+	}
+	if len(tokens) == 1 {
+		switch tokens[0] {
+		case "reinvest", "reinvested", "reinvesting", "reinvests", "reinvestment", "reinvestments":
+			return "Reinvestment"
+		}
+	}
+	return proposalClipCategoryName(cases.Title(language.English).String(strings.Join(tokens, " ")))
+}
+
+func proposalGenericInvestmentType(kind, subtype string) bool {
+	k := proposalEvidenceToken(kind)
+	s := proposalEvidenceToken(subtype)
+	if k == "" && s == "" {
+		return true
+	}
+	if k != "" && k != "buy" && k != "trade" {
+		return false
+	}
+	return s == "" || s == "buy" || s == "trade" || s == k
+}
+
+func proposalReinvestmentDescription(description string) bool {
+	tokens := investmentDescriptionTokens(description)
+	if len(tokens) == 0 {
+		return false
+	}
+	if tokens[0] == "drip" || strings.HasPrefix(tokens[0], "reinvest") {
+		return true
+	}
+	return tokens[0] == "dividend" && len(tokens) > 1 &&
+		(strings.HasPrefix(tokens[1], "reinvest") || tokens[1] == "drip")
+}
+
+func proposalReinvestmentDescriptionLabel(description string) string {
+	tokens := investmentDescriptionTokens(description)
+	if len(tokens) == 0 {
+		return "Dividend Reinvestment"
+	}
+	if tokens[0] == "drip" || tokens[0] == "dividend" {
+		return "Dividend Reinvestment"
+	}
+	switch tokens[0] {
+	case "reinvest", "reinvesting", "reinvests", "reinvestment", "reinvestments":
+		return "Reinvestment"
+	case "reinvested":
+		return "Reinvested"
+	}
+	return "Dividend Reinvestment"
+}
+
+func proposalClipCategoryName(name string) string {
+	runes := []rune(strings.Join(strings.Fields(name), " "))
+	if len(runes) > MaxCategoryName {
+		runes = runes[:MaxCategoryName]
+	}
+	return strings.TrimSpace(string(runes))
 }
 
 func (b *patternBook) matchingExistingCategory(name string, parent int64, newParent string) (int64, bool) {
@@ -361,7 +466,7 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		}
 		pool := pools[key]
 		if pool == nil {
-			pool = &proposalPool{purpose: key}
+			pool = &proposalPool{purpose: key, investment: g.isInvestment}
 			pools[key] = pool
 			order = append(order, key)
 		}
@@ -376,7 +481,11 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		}
 		name, parent, newParent := b.missingCategory(g, threshold)
 		if name != "" && utf8.RuneCountInString(name) <= MaxCategoryName {
-			add(g, proposalChoice{name: name, parent: parent, newParent: newParent}, false)
+			choice := proposalChoice{name: name, parent: parent, newParent: newParent}
+			if reinvestName, ok := proposalReinvestmentName(g); ok && reinvestName != "" {
+				choice.name = reinvestName
+			}
+			add(g, choice, false)
 			continue
 		}
 		if g.verdict == nil || threshold <= 0 || g.verdict.Confidence < threshold || g.verdict.NewName != "" || g.evidenceOnly {
@@ -442,15 +551,21 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		first := results[0].choice
 		compatible := true
 		directions := map[string]bool{}
+		hasInvestment := false
 		for _, result := range results {
 			if result.choice.parent != first.parent || !strings.EqualFold(strings.TrimSpace(result.choice.newParent), strings.TrimSpace(first.newParent)) {
 				compatible = false
+			}
+			if result.pool.investment {
+				hasInvestment = true
 			}
 			for _, entry := range result.pool.entries {
 				directions[entry.g.Direction] = true
 			}
 		}
-		if len(directions) > 1 {
+		if len(directions) > 1 || hasInvestment && len(results) > 1 {
+			// Distinct investment purposes keep their original evidence even
+			// when the model suggested the same new category name.
 			compatible = false
 		}
 		if !compatible {
