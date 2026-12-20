@@ -164,7 +164,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			t.Fatalf("reinvest proposals=%v all=%+v", reinvestSet, reopened.Groups)
 		}
 		for _, g := range reopened.Groups {
-			if g.Create && strings.Contains(g.Reason, "Conflicting category proposals") {
+			if g.Create && strings.Contains(g.Reason, "· choose one") {
 				t.Fatalf("clear purpose fell back to naming conflict: %+v", g)
 			}
 		}
@@ -329,7 +329,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			t.Fatalf("reinvest proposals=%v all=%+v", reinvestSet, reopened.Groups)
 		}
 		for _, g := range reopened.Groups {
-			if g.Create && strings.Contains(g.Reason, "Conflicting category proposals") {
+			if g.Create && strings.Contains(g.Reason, "· choose one") {
 				t.Fatalf("clear purpose fell back to naming conflict: %+v", g)
 			}
 		}
@@ -467,7 +467,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		for _, g := range reopened.Groups {
 			if g.Create && g.Direction == categorization.AmountSignDebit {
 				counts[g.To] += g.Count
-				if strings.Contains(g.Reason, "Conflicting category proposals") {
+				if strings.Contains(g.Reason, "· choose one") {
 					t.Fatalf("described purpose fell back to naming conflict: %+v", g)
 				}
 			}
@@ -785,7 +785,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			if strings.EqualFold(g.Merchant, "Synthetic Bistro") && g.Create {
 				bistro = append(bistro, g)
 			}
-			if g.Review && !g.ChangesCategory && !g.Create && strings.Contains(g.Reason, "Conflicting category proposals") {
+			if g.Review && !g.ChangesCategory && !g.Create && strings.Contains(g.Reason, "· choose one") {
 				conflictGroups++
 			}
 			if g.Create && (g.To == "Shared Child" || g.To == "Generic Pot") {

@@ -142,10 +142,9 @@ type proposalEntry struct {
 // purpose, so different model spellings or guessed parents for that purpose
 // can be resolved to one consistent recommendation.
 type proposalPool struct {
-	purpose    string
-	investment bool
-	entries    []proposalEntry
-	existing   bool
+	purpose  string
+	entries  []proposalEntry
+	existing bool
 }
 
 type proposalVote struct {
@@ -479,7 +478,7 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		}
 		pool := pools[key]
 		if pool == nil {
-			pool = &proposalPool{purpose: key, investment: g.isInvestment}
+			pool = &proposalPool{purpose: key}
 			pools[key] = pool
 			order = append(order, key)
 		}
@@ -564,27 +563,36 @@ func (b *patternBook) discoverCategories(threshold float64) {
 		first := results[0].choice
 		compatible := true
 		directions := map[string]bool{}
-		hasInvestment := false
 		for _, result := range results {
 			if result.choice.parent != first.parent || !strings.EqualFold(strings.TrimSpace(result.choice.newParent), strings.TrimSpace(first.newParent)) {
 				compatible = false
-			}
-			if result.pool.investment {
-				hasInvestment = true
 			}
 			for _, entry := range result.pool.entries {
 				directions[entry.g.Direction] = true
 			}
 		}
-		if len(directions) > 1 || hasInvestment && len(results) > 1 {
-			// Distinct investment purposes keep their original evidence even
-			// when the model suggested the same new category name.
+		if len(directions) > 1 {
+			// The same proposed name for a credit and a debit purpose cannot
+			// become one shared new category.
 			compatible = false
 		}
 		if !compatible {
+			seenNames := map[string]bool{}
+			var names []string
+			for _, result := range results {
+				name := strings.Join(strings.Fields(result.choice.name), " ")
+				key := strings.ToLower(name)
+				if name == "" || seenNames[key] {
+					continue
+				}
+				seenNames[key] = true
+				names = append(names, name)
+			}
+			slices.Sort(names)
 			for _, result := range results {
 				for _, entry := range result.pool.entries {
 					entry.g.proposalConflict = true
+					entry.g.proposalConflictNames = names
 				}
 			}
 			continue
