@@ -202,6 +202,62 @@ func TestAutoClassificationIncomeSubcategoryAppliedLikeIncome(t *testing.T) {
 	}
 }
 
+func TestOrganizeInvestmentRewardRetargetUnderIncome(t *testing.T) {
+	ctx := t.Context()
+	f, assetID, reviewedAt := reviewedInvestmentFlowFixture(t)
+	incomeID := categorySlugID(t, f.db, model.IncomeCategorySlug)
+	row := investmentCoverageRewardRow(t, f, assetID, "Membership reward", 12, reviewedAt)
+	f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+		out := make([]categorization.Verdict, 0, len(in))
+		for _, c := range in {
+			out = append(out, categorization.Verdict{
+				Ref: c.Ref, NewName: "Investment Income", Parent: "Investments",
+				Confidence: .95, Reason: "synthetic reward income",
+			})
+		}
+		return out
+	}
+	first, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{})
+	if err != nil || first.PendingPatterns != 1 || f.fake.calls != 0 {
+		t.Fatalf("first preview: %+v err=%v calls=%d", first, err, f.fake.calls)
+	}
+	analyzed, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Analyze: true, AnalysisKey: first.AnalysisKey})
+	if err != nil || analyzed.PendingPatterns != 0 || f.fake.calls != 1 {
+		t.Fatalf("analysis: %+v err=%v calls=%d", analyzed, err, f.fake.calls)
+	}
+	preview, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{})
+	if err != nil || f.fake.calls != 1 {
+		t.Fatalf("cached preview: %v calls=%d", err, f.fake.calls)
+	}
+	g := investmentCoverageGroup(t, preview.Groups, "Membership reward")
+	if !g.Create || g.To != "Investment Income" || g.Parent != "Investments" || !g.ParentNew {
+		t.Fatalf("proposal before choosing Income wrong: %+v", g)
+	}
+	applied, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{
+		Selected: []string{g.Key},
+		Creates:  map[string]service.PatternCategory{g.Key: {Name: g.To, ParentName: "Income"}},
+	})
+	if err != nil || applied.RunID == nil || applied.Updated != 1 {
+		t.Fatalf("apply reward under Income: %+v err=%v", applied, err)
+	}
+	var run model.RuleApplyRun
+	if err := f.db.First(&run, *applied.RunID).Error; err != nil || len(run.CreatedCategories) != 1 {
+		t.Fatalf("created categories=%v err=%v", run.CreatedCategories, err)
+	}
+	createdID := int64(run.CreatedCategories[0])
+	var created model.Category
+	if err := f.db.First(&created, createdID).Error; err != nil {
+		t.Fatalf("load created category: %v", err)
+	}
+	if created.Name != "Investment Income" || created.ParentID == nil || *created.ParentID != incomeID {
+		t.Fatalf("created category = %+v, want Investment Income with parent %d", created, incomeID)
+	}
+	got := repeatReload(t, f.db, f.uid, row.ID)
+	if got.CategoryID == nil || *got.CategoryID != createdID {
+		t.Fatalf("row category = %+v, want %d", got.CategoryID, createdID)
+	}
+}
+
 func TestOrganizeProposalUnderIncome(t *testing.T) {
 	ctx := t.Context()
 	f := newMPFixture(t)

@@ -272,11 +272,16 @@ func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) s
 	if !g.isInvestment || g.ReviewOnly {
 		return ""
 	}
-	// A positive uncategorized investment inflow and the Income category or
-	// its subcategories have the same income, spending and refund treatment.
-	// Allow that report-safe move only when every row has consistent income
-	// evidence; ambiguous transfers and reversals keep the report limitation.
-	if !creating && b.income(target) && len(g.rows) > 0 {
+	// A positive uncategorized investment inflow and the Income category, its
+	// subcategories, or a new category under Income have the same income,
+	// spending and refund treatment. Allow that report-safe move only when
+	// every row has consistent income evidence; ambiguous transfers and
+	// reversals keep the report limitation.
+	incomeTarget := !creating && b.income(target)
+	if creating && g.parentID != nil && b.income(*g.parentID) {
+		incomeTarget = true
+	}
+	if incomeTarget && len(g.rows) > 0 {
 		supported := true
 		for i := range g.rows {
 			r := &g.rows[i]
