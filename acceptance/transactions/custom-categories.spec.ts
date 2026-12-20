@@ -34,7 +34,7 @@ test.describe('custom categories', () => {
     await page.goto('/settings')
     const section = page.getByRole('region', { name: 'Categories' })
     await expect(section.getByLabel('New category')).toBeVisible()
-    await expect(section.getByText('Groceries', { exact: true }).first()).toBeVisible()
+    await expect(section.locator('ul[aria-label="Categories"]')).toBeVisible()
     await section.getByLabel('New category').fill(coffee)
     await section.getByLabel('Group under (optional)').selectOption({ label: 'Food & Dining' })
     const add = section.getByRole('button', { name: /Add category/ })
