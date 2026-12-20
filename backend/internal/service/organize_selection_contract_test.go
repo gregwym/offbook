@@ -1,9 +1,11 @@
 package service_test
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"testing"
 	"time"
@@ -245,10 +247,31 @@ func TestOrganizeSelectionInvalidError(t *testing.T) {
 	}); !errors.As(err, &selection) || !strings.Contains(selection.Error(), limited.Merchant) || !strings.Contains(selection.Error(), "not available") {
 		t.Fatalf("unavailable choice err=%v, want OrganizeSelectionError naming the group", err)
 	}
-	// Selecting an unknown key stays a stale-preview PATTERN_CHANGED.
+	// Selecting an unknown key stays a stale-preview PATTERN_CHANGED and logs
+	// the check name and counts without transaction details or amounts.
+	var logs bytes.Buffer
+	oldWriter := log.Writer()
+	log.SetOutput(&logs)
+	defer log.SetOutput(oldWriter)
 	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
 		Reanalyze: true, Since: since, Selected: []string{"stale-key"},
 	}); !errors.Is(err, service.ErrPatternChanged) {
 		t.Fatalf("unknown selected key err=%v, want ErrPatternChanged", err)
+	}
+	logText := logs.String()
+	for _, want := range []string{
+		fmt.Sprintf("user=%d", uid),
+		"check=selected_keys_missing",
+		"missing=1",
+		"total_selected=1",
+	} {
+		if !strings.Contains(logText, want) {
+			t.Fatalf("pattern-changed log = %q, want %q", logText, want)
+		}
+	}
+	for _, hidden := range []string{"stale-key", "amount"} {
+		if strings.Contains(strings.ToLower(logText), strings.ToLower(hidden)) {
+			t.Fatalf("pattern-changed log leaked %q: %q", hidden, logText)
+		}
 	}
 }

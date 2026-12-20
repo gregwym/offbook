@@ -61,6 +61,20 @@ func selectionInvalid(g *pattern, reason string) error {
 	return &OrganizeSelectionError{Group: label, Reason: reason}
 }
 
+// logPatternChanged records why a request still needs a fresh preview without
+// logging transaction details, keys, or amounts.
+func logPatternChanged(uid int64, check string, fields ...any) {
+	parts := make([]string, 0, len(fields)/2)
+	for i := 0; i+1 < len(fields); i += 2 {
+		parts = append(parts, fmt.Sprintf("%s=%v", fields[i], fields[i+1]))
+	}
+	line := fmt.Sprintf("categorization: pattern changed user=%d check=%s", uid, check)
+	if len(parts) > 0 {
+		line += " " + strings.Join(parts, " ")
+	}
+	log.Print(line)
+}
+
 var ErrAnalysisBusy = errors.New("analysis already running")
 var ErrAnalysisSave = errors.New("could not save analysis")
 var errAnalysisBudget = errors.New("analysis budget exhausted")
@@ -1749,6 +1763,7 @@ func (s *CategorizationRuleService) Daily(ctx context.Context, uid int64, budget
 
 func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, preview bool, req PatternRequest) (ApplyResult, error) {
 	if req.Analyze && !preview {
+		logPatternChanged(uid, "analyze_without_preview", "selected", 0)
 		return ApplyResult{}, ErrPatternChanged
 	}
 	if !req.Reanalyze {
@@ -1757,13 +1772,22 @@ func (s *CategorizationRuleService) Organize(ctx context.Context, uid int64, pre
 		// Only the first preview starts a pass. Analyzing or applying
 		// without its start would silently restart it.
 		if req.Analyze || !preview {
+			check := "apply_without_reanalysis_since"
+			if req.Analyze {
+				check = "analysis_without_reanalysis_since"
+			}
+			logPatternChanged(uid, check, "selected", 0)
 			return ApplyResult{}, ErrPatternChanged
 		}
 		// Postgres timestamptz keeps microseconds; matching that precision
 		// makes a verdict saved before this instant stale even within one
 		// second.
 		req.Since = new(time.Now().UTC().Truncate(time.Microsecond))
-	} else if req.Since.IsZero() || req.Since.After(time.Now()) {
+	} else if req.Since.IsZero() {
+		logPatternChanged(uid, "reanalysis_since_zero", "selected", 0)
+		return ApplyResult{}, ErrPatternChanged
+	} else if req.Since.After(time.Now()) {
+		logPatternChanged(uid, "reanalysis_since_future", "selected", 0)
 		return ApplyResult{}, ErrPatternChanged
 	}
 	return s.organize(ctx, uid, preview, req, nil)
@@ -1783,6 +1807,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	res := ApplyResult{DryRun: preview, ReanalyzeSince: req.Since}
 	if draft := strings.TrimSpace(req.ClassificationPrompt); draft != "" && draft != categorization.DefaultGuidance {
 		if req.Since == nil || daily || !req.Reanalyze || len(draft) > 8192 {
+			logPatternChanged(uid, "classification_prompt_invalid", "prompt_bytes", len(draft), "selected", 0)
 			return res, ErrPatternChanged
 		}
 		res.ClassificationPrompt = draft
@@ -1800,6 +1825,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	if req.Analyze {
 		if budget == nil {
 			if req.AnalysisKey == "" || req.AnalysisKey != res.AnalysisKey {
+				logPatternChanged(uid, "analysis_key_mismatch", "pending_patterns", len(b.pending), "selected", 0)
 				return res, ErrPatternChanged
 			}
 			budget = new(1)
@@ -1822,6 +1848,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 	for _, k := range req.Selected {
 		selected[k] = true
 	}
+	selectedTotal := len(selected)
 	b.groups = slices.DeleteFunc(b.groups, func(g *pattern) bool {
 		if daily && g.skipped {
 			return true
@@ -2015,7 +2042,8 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		return res, err
 	}
-	if len(selected) != 0 {
+	if remaining := len(selected); remaining != 0 {
+		logPatternChanged(uid, "selected_keys_missing", "missing", remaining, "total_selected", selectedTotal)
 		return res, ErrPatternChanged
 	}
 	if len(apply) == 0 {
@@ -2030,6 +2058,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
 		created := map[string]int64{}
 		createdRoots := map[string]int64{}
+		attempted, saved := 0, 0
 		catSvc := NewCategoryService(repository.NewCategoryRepository(tx)).WithUsers(repository.NewUserRepository(tx))
 		for _, g := range apply {
 			var id int64
@@ -2075,9 +2104,12 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					if err != nil {
 						return err
 					}
+					attempted++
 					if !ok {
+						logPatternChanged(uid, "review_only_row_changed", "attempted", attempted, "saved", saved)
 						return ErrPatternChanged
 					}
+					saved++
 					r.count(&res)
 					change := model.ChangeFromTransaction(&r.before)
 					change.AppliedUpdatedAt = r.after.UpdatedAt
@@ -2096,12 +2128,15 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				if err != nil {
 					return err
 				}
+				attempted++
 				if !ok {
 					if daily {
 						continue
 					}
+					logPatternChanged(uid, "row_changed_since_preview", "attempted", attempted, "saved", saved)
 					return ErrPatternChanged
 				}
+				saved++
 				r.count(&res)
 				if !daily {
 					change := model.ChangeFromTransaction(&r.before)
