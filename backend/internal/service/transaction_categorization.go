@@ -373,6 +373,25 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			delete(b.cache, k)
 		}
 	}
+	// A legacy empty refusal (no category, new-category name or reason) is not
+	// an analyzed result: treat it as never analyzed so the group re-enters
+	// pending analysis. New refusals always keep a reason.
+	for k, cached := range b.cache {
+		if strings.HasPrefix(k, "skip:") || cached.CategoryID != 0 {
+			continue
+		}
+		if cached.Pattern == nil || strings.TrimSpace(*cached.Pattern) == "" {
+			delete(b.cache, k)
+			continue
+		}
+		var verdict categorization.Verdict
+		if json.Unmarshal([]byte(*cached.Pattern), &verdict) != nil {
+			continue
+		}
+		if !verdict.HasUsableContent() {
+			delete(b.cache, k)
+		}
+	}
 	if since != nil {
 		for k, v := range b.cache {
 			if !strings.HasPrefix(k, "skip:") && v.UpdatedAt.Before(*since) {
@@ -1198,6 +1217,7 @@ func (s *CategorizationRuleService) analyzeWithHook(ctx context.Context, uid int
 				continue
 			}
 			savedVerdict := v
+			savedVerdict.EnsureNoSuggestionReason()
 			savedVerdict.AnalyzedCount = task.candidate.Count
 			savedVerdict.GuidanceDigest = digest(categorization.SystemPrompt(b.prompt))[:16]
 			if !b.daily {
@@ -1334,7 +1354,11 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 			} else if reason := strings.TrimSpace(v.Reason); reason != "" {
 				// Keep a model's explicit no-suggestion explanation instead of
 				// falling back to the generic choose-a-category prompt.
-				g.Reason = "AI · " + reason
+				if strings.HasPrefix(strings.ToLower(reason), "ai ") {
+					g.Reason = reason
+				} else {
+					g.Reason = "AI · " + reason
+				}
 			}
 		}
 		if id == 0 && g.mapped == 0 && from != 0 {

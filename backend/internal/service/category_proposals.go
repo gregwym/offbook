@@ -133,6 +133,93 @@ type proposalChoice struct {
 	existing  int64
 }
 
+type proposalParent struct {
+	parent    int64
+	newParent string
+}
+
+type proposalParentTally struct {
+	rows   int
+	groups int
+	label  string
+	raw    string
+}
+
+func (b *patternBook) parentChoiceLabel(parent int64, newParent string) string {
+	if label := strings.Join(strings.Fields(newParent), " "); label != "" {
+		return label
+	}
+	if parent != 0 {
+		if c, ok := b.cats[parent]; ok {
+			if label := strings.Join(strings.Fields(c.Name), " "); label != "" {
+				return label
+			}
+		}
+	}
+	return ""
+}
+
+// betterProposalSupport compares parent support by rows first, then by
+// groups, then lexicographically by the parent label.
+func betterProposalSupport(rows, groups int, label string, bestRows, bestGroups int, bestLabel string, bestSet bool) bool {
+	if !bestSet {
+		return true
+	}
+	if rows != bestRows {
+		return rows > bestRows
+	}
+	if groups != bestGroups {
+		return groups > bestGroups
+	}
+	lower, bestLower := strings.ToLower(label), strings.ToLower(bestLabel)
+	if lower != bestLower {
+		return lower < bestLower
+	}
+	return label < bestLabel
+}
+
+// bestProposalParent selects one parent for entries whose proposed name
+// matches, using the same row, group and lexical rules both within one purpose
+// pool and when merging the same-name proposals of several pools.
+func (b *patternBook) bestProposalParent(entries []proposalEntry, matches func(proposalChoice) bool) (proposalParent, bool) {
+	tallies := map[proposalParent]*proposalParentTally{}
+	var best proposalParent
+	var bestTally proposalParentTally
+	found := false
+	for _, entry := range entries {
+		if !matches(entry.choice) {
+			continue
+		}
+		rawParent := strings.Join(strings.Fields(entry.choice.newParent), " ")
+		key := proposalParent{parent: entry.choice.parent, newParent: strings.ToLower(rawParent)}
+		tally := tallies[key]
+		if tally == nil {
+			tally = &proposalParentTally{label: b.parentChoiceLabel(entry.choice.parent, rawParent), raw: rawParent}
+			tallies[key] = tally
+		}
+		tally.rows += voteTotal(entry.g)
+		tally.groups++
+		if betterProposalSupport(tally.rows, tally.groups, tally.label, bestTally.rows, bestTally.groups, bestTally.label, found) {
+			best = proposalParent{parent: entry.choice.parent, newParent: tally.raw}
+			bestTally = *tally
+			found = true
+		}
+	}
+	if !found {
+		return proposalParent{}, false
+	}
+	// Re-scan so the winner is independent of map order if two keys share a
+	// label but differ in parent identity.
+	for key, tally := range tallies {
+		label := tally.label
+		if bestTally.label == label && (key.parent != best.parent || key.newParent != strings.ToLower(best.newParent)) &&
+			(key.parent < best.parent || key.parent == best.parent && key.newParent < strings.ToLower(best.newParent)) {
+			best = proposalParent{parent: key.parent, newParent: key.newParent}
+		}
+	}
+	return best, true
+}
+
 type proposalEntry struct {
 	g      *pattern
 	choice proposalChoice
@@ -429,37 +516,10 @@ func (b *patternBook) canonicalProposal(pool *proposalPool) (proposalChoice, boo
 	if bestNameKey == "" {
 		return proposalChoice{}, false
 	}
-	type parentChoice struct {
-		parent    int64
-		newParent string
-	}
-	parentVotes := map[string]*stat{}
-	parentValues := map[string]parentChoice{}
-	for _, entry := range pool.entries {
-		c := entry.choice
-		if strings.ToLower(strings.Join(strings.Fields(c.name), " ")) != bestNameKey {
-			continue
-		}
-		key := digest(c.parent, strings.ToLower(strings.Join(strings.Fields(c.newParent), " ")))
-		st := parentVotes[key]
-		if st == nil {
-			st = &stat{raw: key}
-			parentVotes[key] = st
-			parentValues[key] = parentChoice{parent: c.parent, newParent: c.newParent}
-		}
-		st.groups++
-		st.count += voteTotal(entry.g)
-	}
-	bestParentKey := ""
-	var bestParent proposalVote
-	for key, st := range parentVotes {
-		if betterProposalVote(st.groups, st.count, key, proposalVote{groups: bestParent.groups, count: bestParent.count}, bestParentKey) {
-			bestParent = proposalVote{groups: st.groups, count: st.count}
-			bestParentKey = key
-		}
-	}
 	choice := proposalChoice{name: nameVotes[bestNameKey].raw}
-	if parent, ok := parentValues[bestParentKey]; ok {
+	if parent, ok := b.bestProposalParent(pool.entries, func(c proposalChoice) bool {
+		return strings.ToLower(strings.Join(strings.Fields(c.name), " ")) == bestNameKey
+	}); ok {
 		choice.parent = parent.parent
 		choice.newParent = parent.newParent
 	}
@@ -561,43 +621,111 @@ func (b *patternBook) discoverCategories(threshold float64) {
 	for _, nameKey := range nameOrder {
 		results := byName[nameKey]
 		first := results[0].choice
-		compatible := true
 		directions := map[string]bool{}
+		var allEntries []proposalEntry
 		for _, result := range results {
-			if result.choice.parent != first.parent || !strings.EqualFold(strings.TrimSpace(result.choice.newParent), strings.TrimSpace(first.newParent)) {
-				compatible = false
-			}
+			allEntries = append(allEntries, result.pool.entries...)
 			for _, entry := range result.pool.entries {
 				directions[entry.g.Direction] = true
 			}
 		}
 		if len(directions) > 1 {
-			// The same proposed name for a credit and a debit purpose cannot
-			// become one shared new category.
-			compatible = false
-		}
-		if !compatible {
-			seenNames := map[string]bool{}
-			var names []string
+			// Only opposite directions keep a shared proposed name in conflict.
+			// Name the distinct proposals, or name › parent when the spelling
+			// matches, so the conflict is not reduced to one meaningless name.
+			namesByLower := map[string]string{}
+			name := strings.Join(strings.Fields(first.name), " ")
 			for _, result := range results {
-				name := strings.Join(strings.Fields(result.choice.name), " ")
-				key := strings.ToLower(name)
-				if name == "" || seenNames[key] {
-					continue
+				raw := strings.Join(strings.Fields(result.choice.name), " ")
+				if raw != "" {
+					namesByLower[strings.ToLower(raw)] = raw
 				}
-				seenNames[key] = true
-				names = append(names, name)
 			}
-			slices.Sort(names)
+			var descriptors []string
+			if len(namesByLower) > 1 {
+				for _, raw := range namesByLower {
+					descriptors = append(descriptors, raw)
+				}
+				slices.Sort(descriptors)
+			} else {
+				parentsByLower := map[string]string{}
+				for _, result := range results {
+					label := b.parentChoiceLabel(result.choice.parent, result.choice.newParent)
+					desc := name
+					if label != "" {
+						desc += " › " + label
+					}
+					parentsByLower[strings.ToLower(desc)] = desc
+				}
+				if len(parentsByLower) > 1 {
+					for _, desc := range parentsByLower {
+						descriptors = append(descriptors, desc)
+					}
+					slices.Sort(descriptors)
+				} else {
+					base := name
+					if label := b.parentChoiceLabel(first.parent, first.newParent); label != "" {
+						base += " › " + label
+					}
+					byDirection := map[string]string{}
+					for _, result := range results {
+						for _, entry := range result.pool.entries {
+							byDirection[entry.g.Direction] = base + " (" + entry.g.Direction + ")"
+						}
+					}
+					for _, desc := range byDirection {
+						descriptors = append(descriptors, desc)
+					}
+					slices.Sort(descriptors)
+				}
+			}
 			for _, result := range results {
 				for _, entry := range result.pool.entries {
 					entry.g.proposalConflict = true
-					entry.g.proposalConflictNames = names
+					entry.g.proposalConflictNames = descriptors
 				}
 			}
 			continue
 		}
-		prop := &categoryProposal{name: first.name, parent: first.parent, newParent: first.newParent}
+		chosenName := first.name
+		if len(results) > 1 {
+			type nameTally struct {
+				raw    string
+				rows   int
+				groups int
+			}
+			tallies := map[string]*nameTally{}
+			var best nameTally
+			bestKey := ""
+			for _, entry := range allEntries {
+				if slugify(entry.choice.name) != nameKey {
+					continue
+				}
+				raw := strings.Join(strings.Fields(entry.choice.name), " ")
+				if raw == "" {
+					continue
+				}
+				key := strings.ToLower(raw)
+				tally := tallies[key]
+				if tally == nil {
+					tally = &nameTally{raw: raw}
+					tallies[key] = tally
+				}
+				tally.rows += voteTotal(entry.g)
+				tally.groups++
+				if betterProposalSupport(tally.rows, tally.groups, key, best.rows, best.groups, bestKey, bestKey != "") {
+					best = *tally
+					bestKey = key
+				}
+			}
+			if bestKey != "" {
+				chosenName = best.raw
+			}
+		}
+		parent, _ := b.bestProposalParent(allEntries, func(c proposalChoice) bool {
+			return slugify(c.name) == nameKey
+		})
+		prop := &categoryProposal{name: chosenName, parent: parent.parent, newParent: parent.newParent}
 		for _, result := range results {
 			for _, entry := range result.pool.entries {
 				g := entry.g

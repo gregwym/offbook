@@ -1,7 +1,6 @@
 package service_test
 
 import (
-	"fmt"
 	"strings"
 	"testing"
 
@@ -84,22 +83,21 @@ func TestOrganizeMergesSameNameInvestmentTransferProposals(t *testing.T) {
 		}
 	})
 
-	t.Run("true conflicts name the proposed categories", func(t *testing.T) {
+	t.Run("true conflicts distinguish opposite directions", func(t *testing.T) {
 		ctx := t.Context()
 		f, assetID, reviewedAt := reviewedInvestmentFlowFixture(t)
-		for i, desc := range []string{"Interest Income", "Interest-Income"} {
-			investmentCoverageRewardRow(t, f, assetID, desc, int64(10+i), reviewedAt)
+		for _, sample := range []struct {
+			desc   string
+			amount int64
+		}{{"CREDIT", 10}, {"DEBIT", -10}} {
+			investmentCoverageRewardRow(t, f, assetID, sample.desc, sample.amount, reviewedAt)
 		}
 		f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
 			out := make([]categorization.Verdict, 0, len(in))
 			for _, c := range in {
-				name, parent := "Interest Income", "Investments"
-				if c.TransactionName == "Interest-Income" {
-					name, parent = "Interest-Income", "Another Root"
-				}
 				out = append(out, categorization.Verdict{
-					Ref: c.Ref, NewName: name, Parent: parent,
-					Confidence: .95, Reason: fmt.Sprintf("synthetic conflict for %s", name),
+					Ref: c.Ref, NewName: "Shared Transfer", Parent: "Investments",
+					Confidence: .95, Reason: "synthetic direction conflict",
 				})
 			}
 			return out
@@ -117,12 +115,13 @@ func TestOrganizeMergesSameNameInvestmentTransferProposals(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ordinary preview: %v", err)
 		}
-		for _, desc := range []string{"Interest Income", "Interest-Income"} {
+		for _, desc := range []string{"CREDIT", "DEBIT"} {
 			g := investmentCoverageGroup(t, preview.Groups, desc)
 			if g.Create || !g.Review || !g.NoSuggestion || g.ChangesCategory {
 				t.Fatalf("%s conflict should stay an explicit choice: %+v", desc, g)
 			}
-			if g.Reason != "AI suggested Interest Income and Interest-Income · choose one" ||
+			want := "AI suggested Shared Transfer › Investments (credit) and Shared Transfer › Investments (debit) · choose one"
+			if g.Reason != want ||
 				strings.Contains(g.Reason, "Conflicting category proposals") || strings.Contains(g.Reason, "choose a category") {
 				t.Fatalf("%s conflict reason = %q", desc, g.Reason)
 			}

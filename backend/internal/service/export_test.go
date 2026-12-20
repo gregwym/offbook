@@ -97,6 +97,33 @@ func (s *CategorizationRuleService) saveVerdictForMerchantForTest(ctx context.Co
 // saved verdict shape, as an older or corrupted analysis could leave behind.
 // The first fields decode cleanly before the confidence type error so callers
 // can prove partially decoded values are discarded too.
+// SaveEmptyAnalysisForTest stores the legacy empty refusal cache shape for
+// every organizer group of one merchant: no category, new name, or reason.
+func (s *CategorizationRuleService) SaveEmptyAnalysisForTest(ctx context.Context, uid int64, merchant string) (int, error) {
+	var res ApplyResult
+	b, err := s.patterns(ctx, uid, false, nil, &res)
+	if err != nil {
+		return 0, err
+	}
+	saved := 0
+	const pattern = `{"ref":0,"analyzed_count":1,"guidance_digest":"0123456789abcdef"}`
+	for _, g := range b.groups {
+		if !strings.EqualFold(g.Merchant, merchant) {
+			continue
+		}
+		if err := repository.NewAICategorizationVerdictRepository(s.db).Upsert(ctx, &model.AICategorizationVerdict{
+			UserID: uid, MerchantKey: g.cacheKey, CategoryID: 0, Confidence: 0, Provider: "legacy", Pattern: new(pattern),
+		}); err != nil {
+			return saved, err
+		}
+		saved++
+	}
+	if saved == 0 {
+		return 0, fmt.Errorf("no organizer group for merchant %q", merchant)
+	}
+	return saved, nil
+}
+
 func (s *CategorizationRuleService) SaveUnreadableAnalysisForTest(ctx context.Context, uid int64, merchant string) error {
 	return s.saveVerdictForMerchantForTest(ctx, uid, merchant,
 		`{"ref":0,"category_slug":"shopping","confidence":"oops","new_name":"Should Not Appear"}`, 0, .9)

@@ -66,6 +66,8 @@ const json = (route: Route, data: unknown, status = 200) =>
 
 async function mockReanalysis(page: Page, state: {
   round?: ReturnType<typeof job>
+  pending?: number
+  analyzed?: boolean
   applyBodies: Record<string, unknown>[]
   analysisBodies: Record<string, unknown>[]
 }) {
@@ -101,8 +103,10 @@ async function mockReanalysis(page: Page, state: {
         } })
       }
       if (body.reanalyze && body.since) {
+        const waiting = (state.pending ?? 0) > 0 && !state.analyzed
         return json(route, { data: {
-          ...base, reanalyze_since: since, pending_patterns: 0, groups: reanalysisGroups,
+          ...base, reanalyze_since: since, analysis_key: waiting ? 'r-pending' : 'r-done',
+          pending_patterns: waiting ? state.pending : 0, groups: reanalysisGroups,
           ...(state.round ? { analysis_round: state.round } : {}),
         } })
       }
@@ -119,6 +123,7 @@ async function mockReanalysis(page: Page, state: {
         return json(route, { data: state.round })
       }
       if (body.action === 'start') {
+        state.analyzed = true
         state.round = job('completed')
         return json(route, { data: state.round })
       }
@@ -176,6 +181,43 @@ test.describe('organize completed re-analysis restore (#1031)', () => {
     await expect(dialog.getByText('AI would change existing categories · 4 transactions')).toBeVisible()
     await expect(dialog.getByText('AI suggests Groceries instead of Dining · 91% · weekly food')).toBeVisible()
     await expect(dialog.getByRole('checkbox', { name: 'Store · 4 out' })).not.toBeChecked()
+    expect(errors).toEqual([])
+  })
+
+  test('analyzes new pending merchants from the restored round view', async ({ page }) => {
+    const state: {
+      round?: ReturnType<typeof job>
+      pending?: number
+      analyzed?: boolean
+      applyBodies: Record<string, unknown>[]
+      analysisBodies: Record<string, unknown>[]
+    } = { round: job('completed'), pending: 2, analyzed: false, applyBodies: [], analysisBodies: [] }
+    const errors: string[] = []
+    page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+    page.on('pageerror', error => errors.push(String(error)))
+    await mockReanalysis(page, state)
+
+    await page.goto('/transactions')
+    await page.getByRole('button', { name: 'Organize transactions' }).click()
+    const dialog = page.getByLabel('Organize transactions')
+    await expect(dialog.getByText('Results from the analysis on Dec 19, 2026')).toBeVisible()
+    await expect(dialog.getByText('2 groups not analyzed yet. Nothing is sent to demo until you choose.')).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Analyze new merchants' })).toBeVisible()
+    await expect(dialog.getByRole('button', { name: 'Discard' })).toBeVisible()
+    expect(state.applyBodies).toEqual([
+      { scope: 'organize', dry_run: true },
+      { scope: 'organize', dry_run: true, reanalyze: true, since, classification_prompt: prompt },
+    ])
+
+    await dialog.getByRole('button', { name: 'Analyze new merchants' }).click()
+    await expect.poll(() => state.analysisBodies).toEqual([{
+      action: 'start', reanalyze: true, since, classification_prompt: prompt, analysis_key: 'r-pending',
+    }])
+    await expect(dialog.getByText(/not analyzed yet/)).toHaveCount(0)
+    await expect(dialog.getByRole('button', { name: 'Discard' })).toBeVisible()
+    expect(state.applyBodies.at(-1)).toEqual({
+      scope: 'organize', dry_run: true, reanalyze: true, since, classification_prompt: prompt,
+    })
     expect(errors).toEqual([])
   })
 })

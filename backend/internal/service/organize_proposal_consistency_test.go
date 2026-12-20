@@ -780,15 +780,25 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			t.Fatalf("counterexample reopen: %+v calls=%d err=%v", reopened, fake.calls, err)
 		}
 		var bistro []service.PatternGroup
+		sharedChild := 0
 		conflictGroups := 0
 		for _, g := range reopened.Groups {
 			if strings.EqualFold(g.Merchant, "Synthetic Bistro") && g.Create {
 				bistro = append(bistro, g)
 			}
+			if g.Create && g.To == "Shared Child" {
+				sharedChild++
+				if g.Parent != "Dining New" || !g.ParentNew {
+					t.Fatalf("same-direction shared child parent wrong: %+v", g)
+				}
+			}
 			if g.Review && !g.ChangesCategory && !g.Create && strings.Contains(g.Reason, "· choose one") {
 				conflictGroups++
+				if !strings.Contains(g.Reason, "Generic Pot › Food & Dining (credit)") || !strings.Contains(g.Reason, "Generic Pot › Food & Dining (debit)") {
+					t.Fatalf("direction conflict reason should distinguish both proposals: %q", g.Reason)
+				}
 			}
-			if g.Create && (g.To == "Shared Child" || g.To == "Generic Pot") {
+			if g.Create && g.To == "Generic Pot" {
 				t.Fatalf("counterexample incorrectly proposed create: %+v", g)
 			}
 		}
@@ -802,8 +812,11 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		if !seen["Catering|Catering Root"] || !seen["Dining Out|Dining Root"] {
 			t.Fatalf("distinct bistro purposes merged: %+v", bistro)
 		}
-		if conflictGroups != 4 {
-			t.Fatalf("cross-purpose naming conflicts not kept explicit: %d groups=%+v", conflictGroups, reopened.Groups)
+		if sharedChild != 2 {
+			t.Fatalf("merged shared child groups=%d, want 2: %+v", sharedChild, reopened.Groups)
+		}
+		if conflictGroups != 2 {
+			t.Fatalf("cross-direction naming conflicts not kept explicit: %d groups=%+v", conflictGroups, reopened.Groups)
 		}
 		if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{"stale"}}); !errors.Is(err, service.ErrPatternChanged) {
 			t.Fatalf("stale selection accepted: %v", err)
