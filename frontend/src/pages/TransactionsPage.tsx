@@ -103,16 +103,16 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   const focusParam = urlParams.get('transaction') ?? ''
   const focusID = /^\d+$/.test(focusParam) ? Number(focusParam) : null
   const clearFocus = useCallback(() => {
+    if (focusID == null) return
     setUrlParams(
       (prev) => {
-        if (!prev.has('transaction')) return prev
         const out = new URLSearchParams(prev)
         out.delete('transaction')
         return out
       },
       { replace: true },
     )
-  }, [setUrlParams])
+  }, [focusID, setUrlParams])
   const setAccountID = useCallback(
     (next: string) => {
       if (scopedAccount) return
@@ -196,13 +196,20 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     focusID != null && { key: 'transaction', text: `Transaction #${focusID}`, clear: clearFocus },
   ].filter((c): c is { key: string; text: string; clear: () => void } => Boolean(c))
   const clearFilters = () => {
-    setAccountID('')
+    setUrlParams(
+      (prev) => {
+        const out = new URLSearchParams(prev)
+        out.delete('account_id')
+        out.delete('transaction')
+        return out
+      },
+      { replace: true },
+    )
     setCategoryID('')
     setFrom('')
     setTo('')
     setSearchInput('')
     setTag('')
-    clearFocus()
   }
   // "Needs review" filter chip + banner (#424). needsReview drives the store
   // filter (reviewed=false) — explicit review state, independent of how a row
