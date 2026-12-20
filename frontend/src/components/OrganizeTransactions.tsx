@@ -68,6 +68,11 @@ const stillToReview = (n: number) =>
 const tokens = (n: number) => n < 1000 ? number(n) : number(Math.round(n / 1000)) + 'k'
 const dollars = (usd?: number) => usd === undefined ? 'price unknown for this model' : usd < 0.01 ? 'under $0.01' : 'about $' + usd.toFixed(2)
 const depths: Record<string, string> = { none: 'None', low: 'Low', medium: 'Medium', high: 'High' }
+const analysisDay = (iso: string) => {
+  const date = new Date(iso)
+  return Number.isNaN(date.getTime()) ? iso.slice(0, 10)
+    : date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' })
+}
 
 // Re-analysis asks again about every merchant (#954). The owner sees the
 // size and a labeled cost estimate before anything is sent.
@@ -629,6 +634,17 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       if (action === 'preview') {
         const next = await applyRules('organize', true, since ? scan : undefined)
+        const round = next.analysis_round
+        if (!since && !next.analysis_job && round?.state === 'completed' && round.reanalyze && round.since) {
+          const pass = { reanalyze: true, since: round.since, ...(round.classification_prompt ? { classification_prompt: round.classification_prompt } : {}) }
+          const restored = await applyRules('organize', true, pass)
+          setSince(round.since)
+          setActivePrompt(round.classification_prompt)
+          reset(restored)
+          setChoosing(false)
+          adoptPreviewJob(restored)
+          return true
+        }
         reset(next, restore)
         setChoosing(!since && !!next.model && (next.pending_patterns ?? 0) > 0)
         adoptPreviewJob(next)
@@ -741,14 +757,19 @@ export function OrganizeTransactions({ onChange, accountName }: {
     </div>
   }
 
-  const decide = rows.filter(g => !g.ready)
-  const prepared = rows.filter(g => g.ready)
+  const isAiChange = (g: Assignment) => g.review && !g.create && !g.review_only && g.from !== 'Uncategorized' && g.changes_category
+  const aiChanges = rows.filter(isAiChange)
+  const remainingRows = rows.filter(g => !isAiChange(g))
+  const decide = remainingRows.filter(g => !g.ready)
+  const prepared = remainingRows.filter(g => g.ready)
   const applyLabel = groups.length ? 'Apply to ' + transactions(count) : 'Apply'
   const nextLabel = current === 2 && !count ? 'Nothing selected' : current === 3 ? applyLabel : 'Continue'
   const shown = steps.map((title, n) => [title, n + 1] as const).filter(([, n]) => n >= first)
   const activeJob = job && (job.state === 'running' || job.state === 'paused') ? job : undefined
   const failedJob = job && job.state === 'failed' ? job : undefined
   const discardTarget = activeJob ?? failedJob ?? (!offer ? result?.analysis_round : undefined)
+  const restoredRound = since && result?.analysis_round?.state === 'completed' && result.analysis_round.reanalyze &&
+    result.analysis_round.since === since ? result.analysis_round : undefined
   const preview = result?.dry_run && !activeJob && !offer ? result : undefined
   const pending = preview?.pending_patterns ?? 0
   const choosingAnalysis = choosing && !!preview?.model && pending > 0 && !since
@@ -775,6 +796,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </ol>}
       </header>
       <div key={work ? current : 'status'} className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain p-5 text-sm text-gray-700">
+        {!activeJob && !failedJob && restoredRound?.since && <p role="status" className="rounded-xl bg-indigo-50 p-4 text-indigo-900">
+          {`Results from the analysis on ${analysisDay(restoredRound.since)}`}
+        </p>}
         {activeJob && <div role="status" className="space-y-3 pt-8 text-center">
           <h3 className="text-xl font-semibold text-gray-900">Analyzing transactions</h3>
           <div role="progressbar" aria-label="Analysis progress" aria-valuemin={0} aria-valuemax={Math.max(1, activeJob.total_groups)} aria-valuenow={activeJob.completed_groups} className="h-2 overflow-hidden rounded-full bg-gray-200">
@@ -841,6 +865,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {work && current === 1 && proposals.map(p =>
           <CategoryEditor key={p.key} proposal={p} options={options} onChange={draft => changeDraft(p, draft)} />)}
         {work && current === 2 && <>
+          {aiChanges.length > 0 && <section className="space-y-1">
+            <h4 className="font-semibold text-gray-900">AI would change existing categories · {transactions(total(aiChanges))}</h4>
+            <div className="divide-y divide-gray-200 border-y border-gray-200">{aiChanges.map(groupRow)}</div>
+          </section>}
           {decide.length > 0 && <section className="space-y-1">
             <h4 className="font-semibold text-gray-900">Needs your choice · {transactions(total(decide))}</h4>
             <div className="divide-y divide-gray-200 border-y border-gray-200">{decide.map(groupRow)}</div>
