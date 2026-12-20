@@ -1,16 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
-import AxeBuilder from '@axe-core/playwright'
-import { mkdir } from 'node:fs/promises'
+import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { contrastViolations } from '../fixtures/layout.mjs'
 import { createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
 // #1030: Appearance (System / Light / Dark) on every page. A real QA persona
 // with a synthetic book opens each page in Light and Dark on the built app.
-// Dark must not leave a large bright surface, and axe color-contrast
-// violations must not increase compared with the same page in Light.
-// Light keeps the pre-change body/card/muted-text colors. Dark screenshots
-// land in acceptance/reports/dark-mode/ (ignored, uploaded as CI artifact).
+// Dark must not leave a large bright surface, and WCAG color-contrast
+// violations (self-computed in contrastViolations) must not increase compared
+// with the same page in Light. Light keeps the pre-change body/card/muted-text
+// colors. Dark screenshots land in acceptance/reports/dark-mode/ (ignored);
+// the test asserts each file is generated, and the PR embeds four of them.
 
 const PAGES = [
   { slug: 'insights', path: '/insights', heading: 'Insights' },
@@ -51,6 +52,14 @@ test.describe('dark mode appearance', () => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const reportDir = join(process.cwd(), 'reports', 'dark-mode')
     await mkdir(reportDir, { recursive: true })
+    const screenshots: string[] = []
+    const snap = async (name: string) => {
+      const file = join(reportDir, name)
+      await page.screenshot({ path: file, fullPage: true })
+      const written = await stat(file)
+      expect(written.size, `${name} screenshot generated`).toBeGreaterThan(0)
+      screenshots.push(name)
+    }
 
     const householdID = await withQAClient(async (client) => {
       const res = await client.query(
@@ -98,7 +107,7 @@ test.describe('dark mode appearance', () => {
     await expectDarkPage(page)
     await expectNoBrightBackgrounds(page, '/signin')
     const signinDarkViolations = await colorContrastViolations(page, '/signin')
-    await page.screenshot({ path: join(reportDir, 'signin.png'), fullPage: true })
+    await snap('signin.png')
     // Registration shares the same device preference and AuthShell surface.
     await page.goto('/signup')
     await expectDarkPage(page)
@@ -120,7 +129,7 @@ test.describe('dark mode appearance', () => {
     await expect(appearance.getByRole('heading', { name: 'Appearance' })).toBeVisible()
     await expect(appearance.getByRole('radio', { name: 'System' })).toBeChecked()
 
-    // Light baseline: axe count on every page, plus the unchanged tokens.
+    // Light baseline: self-computed WCAG contrast count on every page, plus the unchanged tokens.
     const lightViolations: Record<string, number> = {}
     for (const entry of PAGES) {
       await gotoPage(page, entry.path, entry.heading)
@@ -156,7 +165,7 @@ test.describe('dark mode appearance', () => {
       const darkViolations = await colorContrastViolations(page, `${entry.path} (Dark)`)
       expect(darkViolations, `${entry.path} color-contrast violations in Dark <= Light`)
         .toBeLessThanOrEqual(lightViolations[entry.slug])
-      await page.screenshot({ path: join(reportDir, `${entry.slug}.png`), fullPage: true })
+      await snap(`${entry.slug}.png`)
     }
 
     // Appearance -> Light applies immediately, is written, and survives reload.
@@ -177,7 +186,7 @@ test.describe('dark mode appearance', () => {
     await expect(page.getByRole('dialog', { name: 'Navigation' })).toBeVisible()
     await expectDarkPage(page)
     await expectNoBrightBackgrounds(page, '/transactions 390px menu')
-    await page.screenshot({ path: join(reportDir, 'transactions-390-menu.png'), fullPage: true })
+    await snap('transactions-390-menu.png')
     await page.getByRole('button', { name: 'Close menu' }).click()
     await page.setViewportSize({ width: 1280, height: 900 })
 
@@ -186,6 +195,21 @@ test.describe('dark mode appearance', () => {
     await page.goto('/signin')
     await expect(page.getByRole('button', { name: /sign in/i })).toBeVisible()
     await expectDarkPage(page)
+
+    // Every required dark page screenshot was written to reports/dark-mode/.
+    expect(screenshots.sort()).toEqual([
+      'account-detail.png',
+      'accounts.png',
+      'budgets.png',
+      'h-settings.png',
+      'insights.png',
+      'rules.png',
+      'savings-goals.png',
+      'settings.png',
+      'signin.png',
+      'transactions-390-menu.png',
+      'transactions.png',
+    ])
   })
 })
 
@@ -220,13 +244,12 @@ async function expectDarkPage(page: Page) {
 }
 
 async function colorContrastViolations(page: Page, label: string) {
-  const results = await new AxeBuilder({ page }).withRules(['color-contrast']).analyze()
-  const contrast = results.violations.find((violation) => violation.id === 'color-contrast')
-  if (contrast && contrast.nodes.length > 0) {
-    const sample = contrast.nodes.slice(0, 8).map((node) => `${node.target.join(' ')}: ${node.failureSummary ?? node.html}`)
-    test.info().annotations.push({ type: 'color-contrast', description: `${label} (${contrast.nodes.length}): ${sample.join(' | ')}` })
+  const violations: string[] = await contrastViolations(page)
+  if (violations.length > 0) {
+    const sample = violations.slice(0, 8)
+    test.info().annotations.push({ type: 'color-contrast', description: `${label} (${violations.length}): ${sample.join(' | ')}` })
   }
-  return contrast ? contrast.nodes.length : 0
+  return violations.length
 }
 
 async function expectNoBrightBackgrounds(page: Page, label: string) {
