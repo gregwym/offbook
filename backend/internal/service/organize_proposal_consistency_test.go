@@ -231,6 +231,306 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		}
 	})
 
+	t.Run("same named reinvestment proposal stays separate from ordinary buys", func(t *testing.T) {
+		ctx := t.Context()
+		_, uid, acct, _, db := newRuleApplySvc(t)
+		crypto, err := repository.NewAssetRepository(db).EnsureBySymbolKind(ctx, "SYNTHREINVSEP", model.AssetKindCrypto, "Synthetic reinvestment separation unit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var account model.Account
+		if err := db.First(&account, acct).Error; err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+			out := make([]categorization.Verdict, 0, len(in))
+			for _, c := range in {
+				v := categorization.Verdict{Ref: c.Ref, Confidence: .95, Reason: "synthetic shared-name investment evidence"}
+				switch strings.ToLower(c.BankKind + ":" + c.BankSubtype) {
+				case "buy:buy":
+					v.NewName, v.Parent = "Investment Purchases", "Investments"
+				case "buy:dividend reinvestment":
+					// The model gives the reinvestment activity the same generic
+					// name and parent as ordinary buys.
+					v.NewName, v.Parent = "Investment Purchases", "Investments"
+				case "sell:sell":
+					v.NewName, v.Parent = "Investment Sales", "Investments"
+				default:
+					t.Fatalf("unexpected candidate: %+v", c)
+				}
+				out = append(out, v)
+			}
+			return out
+		}}
+		svc, _ := patternsForTest(t, db, uid, fake)
+		var buyPairs, sellPairs []*[2]*model.Transaction
+		var ids []int64
+		for i := range 4 {
+			s, c := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
+				"DEBIT", "buy", "buy", 1, int64(-100*(i+1)))
+			pair := [2]*model.Transaction{s, c}
+			buyPairs = append(buyPairs, &pair)
+			ids = append(ids, s.ID, c.ID)
+		}
+		for i := range 3 {
+			s, c := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
+				"CREDIT", "sell", "sell", -1, int64(100*(i+1)))
+			pair := [2]*model.Transaction{s, c}
+			sellPairs = append(sellPairs, &pair)
+			ids = append(ids, s.ID, c.ID)
+		}
+		reSec, reCash := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
+			"DEBIT", "buy", "dividend reinvestment", 2, -64)
+		ids = append(ids, reSec.ID, reCash.ID)
+		stateBefore := investmentCoverageState(t, db, ids)
+		ledgerBefore := investmentCoverageLedger(t, db, ids)
+
+		start, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
+		if err != nil || start.PendingPatterns != 8 || start.Calls != 0 || fake.calls != 0 {
+			t.Fatalf("initial preview: %+v calls=%d err=%v", start, fake.calls, err)
+		}
+		analyzed, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: start.AnalysisKey})
+		if err != nil || analyzed.Calls != 1 || analyzed.SavedPatterns != 8 || analyzed.PendingPatterns != 0 || fake.calls != 1 {
+			t.Fatalf("analysis: %+v calls=%d err=%v", analyzed, fake.calls, err)
+		}
+		cached, err := repository.PatternVerdicts(ctx, db, uid)
+		if err != nil || len(cached) != 8 {
+			t.Fatalf("cache rows=%d err=%v", len(cached), err)
+		}
+		reopened, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
+		if err != nil || fake.calls != 1 || reopened.Calls != 0 || reopened.PendingPatterns != 0 || reopened.SavedPatterns != 0 {
+			t.Fatalf("reopen: %+v calls=%d err=%v", reopened, fake.calls, err)
+		}
+		if afterCache, err := repository.PatternVerdicts(ctx, db, uid); err != nil || !reflect.DeepEqual(cached, afterCache) {
+			t.Fatalf("reopening rewrote cached verdicts")
+		}
+		if after := investmentCoverageState(t, db, ids); after != stateBefore {
+			t.Fatalf("reopened preview changed ledger")
+		}
+		isBuy := func(g service.PatternGroup) bool {
+			return g.Create && g.Direction == categorization.AmountSignDebit && g.Evidence == "buy buy"
+		}
+		isSell := func(g service.PatternGroup) bool {
+			return g.Create && g.Direction == categorization.AmountSignCredit && g.Evidence == "sell sell"
+		}
+		isReinvest := func(g service.PatternGroup) bool {
+			return g.Create && g.Evidence == "buy dividend reinvestment"
+		}
+		buysSet := proposalNamesAndParents(reopened.Groups, isBuy)
+		sellsSet := proposalNamesAndParents(reopened.Groups, isSell)
+		reinvestSet := proposalNamesAndParents(reopened.Groups, isReinvest)
+		if !reflect.DeepEqual(buysSet, map[string]bool{"Investment Purchases|new:Investments": true}) {
+			t.Fatalf("buy proposals=%v all=%+v", buysSet, reopened.Groups)
+		}
+		if !reflect.DeepEqual(sellsSet, map[string]bool{"Investment Sales|new:Investments": true}) {
+			t.Fatalf("sell proposals=%v all=%+v", sellsSet, reopened.Groups)
+		}
+		if !reflect.DeepEqual(reinvestSet, map[string]bool{"Dividend Reinvestment|new:Investments": true}) {
+			t.Fatalf("reinvest proposals=%v all=%+v", reinvestSet, reopened.Groups)
+		}
+		for _, g := range reopened.Groups {
+			if g.Create && strings.Contains(g.Reason, "Conflicting category proposals") {
+				t.Fatalf("clear purpose fell back to naming conflict: %+v", g)
+			}
+		}
+		buyKeys := proposalKeys(reopened.Groups, isBuy)
+		sellKeys := proposalKeys(reopened.Groups, isSell)
+		reinvestKeys := proposalKeys(reopened.Groups, isReinvest)
+		if len(buyKeys) != 1 || len(sellKeys) != 1 || len(reinvestKeys) != 1 ||
+			buyKeys[0] == sellKeys[0] || buyKeys[0] == reinvestKeys[0] || sellKeys[0] == reinvestKeys[0] {
+			t.Fatalf("purpose group keys overlap: buy=%v sell=%v reinvest=%v groups=%+v", buyKeys, sellKeys, reinvestKeys, reopened.Groups)
+		}
+
+		// Selecting only the ordinary buy card applies preview-derived names and
+		// touches every buy leg while sell and reinvestment legs stay untouched.
+		applied, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: buyKeys})
+		if err != nil || applied.RunID == nil || applied.Updated != 8 || fake.calls != 1 {
+			t.Fatalf("apply buy proposal: %+v calls=%d err=%v", applied, fake.calls, err)
+		}
+		var parent, child model.Category
+		if err := db.Where("user_id = ? AND name = ?", uid, "Investments").First(&parent).Error; err != nil || parent.ParentID != nil {
+			t.Fatalf("buy parent: %+v err=%v", parent, err)
+		}
+		if err := db.Where("user_id = ? AND name = ? AND parent_id = ?", uid, "Investment Purchases", parent.ID).First(&child).Error; err != nil {
+			t.Fatal(err)
+		}
+		var reinvestCats int64
+		db.Model(&model.Category{}).Where("user_id = ? AND name = ?", uid, "Dividend Reinvestment").Count(&reinvestCats)
+		if reinvestCats != 0 {
+			t.Fatalf("unselected reinvestment created category: %d", reinvestCats)
+		}
+		for _, pair := range buyPairs {
+			for _, row := range pair {
+				got := repeatReload(t, db, uid, row.ID)
+				if got.CategoryID == nil || *got.CategoryID != child.ID || valueStr(got.CategorizationMethod) != "manual" {
+					t.Fatalf("buy leg not applied: %+v", got)
+				}
+			}
+		}
+		for _, pair := range sellPairs {
+			for _, row := range pair {
+				got := repeatReload(t, db, uid, row.ID)
+				if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+					t.Fatalf("unselected sell leg changed: %+v", got)
+				}
+			}
+		}
+		for _, row := range []*model.Transaction{reSec, reCash} {
+			got := repeatReload(t, db, uid, row.ID)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+				t.Fatalf("unselected reinvestment leg changed: %+v", got)
+			}
+		}
+		if _, err := svc.UndoApply(ctx, uid, *applied.RunID); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			got := repeatReload(t, db, uid, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+				t.Fatalf("undo left row changed: %+v", got)
+			}
+		}
+		if after := investmentCoverageLedger(t, db, ids); after != ledgerBefore {
+			t.Fatalf("apply/undo changed cash flow or holdings")
+		}
+		var left int64
+		db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", uid, []string{"Investments", "Investment Purchases"}).Count(&left)
+		if left != 0 {
+			t.Fatalf("undo kept unused categories: %d", left)
+		}
+	})
+
+	t.Run("generic buy with reinvestment description stays separate", func(t *testing.T) {
+		ctx := t.Context()
+		_, uid, acct, _, db := newRuleApplySvc(t)
+		crypto, err := repository.NewAssetRepository(db).EnsureBySymbolKind(ctx, "SYNTHDESCREINV", model.AssetKindCrypto, "Synthetic described reinvestment unit")
+		if err != nil {
+			t.Fatal(err)
+		}
+		var account model.Account
+		if err := db.First(&account, acct).Error; err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+			out := make([]categorization.Verdict, 0, len(in))
+			for _, c := range in {
+				out = append(out, categorization.Verdict{
+					Ref: c.Ref, Confidence: .95, Reason: "synthetic described reinvestment evidence",
+					NewName: "Investment Purchases", Parent: "Investments",
+				})
+			}
+			return out
+		}}
+		svc, _ := patternsForTest(t, db, uid, fake)
+		var buyPairs []*[2]*model.Transaction
+		var ids []int64
+		for i := range 2 {
+			s, c := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
+				"DEBIT", "buy", "buy", 1, int64(-100*(i+1)))
+			pair := [2]*model.Transaction{s, c}
+			buyPairs = append(buyPairs, &pair)
+			ids = append(ids, s.ID, c.ID)
+		}
+		reSec, reCash := investmentCoveragePair(t, db, uid, acct, crypto.ID, account.PrimaryQuoteAssetID,
+			"DIVIDEND REINVESTMENT", "buy", "buy", 2, -64)
+		ids = append(ids, reSec.ID, reCash.ID)
+		stateBefore := investmentCoverageState(t, db, ids)
+		ledgerBefore := investmentCoverageLedger(t, db, ids)
+
+		start, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
+		if err != nil || start.PendingPatterns != 3 || start.Calls != 0 || fake.calls != 0 {
+			t.Fatalf("described preview: %+v calls=%d err=%v", start, fake.calls, err)
+		}
+		analyzed, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: start.AnalysisKey})
+		if err != nil || analyzed.Calls != 1 || analyzed.SavedPatterns != 3 || analyzed.PendingPatterns != 0 || fake.calls != 1 {
+			t.Fatalf("described analysis: %+v calls=%d err=%v", analyzed, fake.calls, err)
+		}
+		reopened, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
+		if err != nil || fake.calls != 1 || reopened.Calls != 0 || reopened.PendingPatterns != 0 {
+			t.Fatalf("described reopen: %+v calls=%d err=%v", reopened, fake.calls, err)
+		}
+		if after := investmentCoverageState(t, db, ids); after != stateBefore {
+			t.Fatalf("described reopen changed ledger")
+		}
+		created := proposalNamesAndParents(reopened.Groups, func(g service.PatternGroup) bool {
+			return g.Create && g.Direction == categorization.AmountSignDebit
+		})
+		if !reflect.DeepEqual(created, map[string]bool{
+			"Investment Purchases|new:Investments":  true,
+			"Dividend Reinvestment|new:Investments": true,
+		}) {
+			t.Fatalf("described proposals=%v all=%+v", created, reopened.Groups)
+		}
+		counts := map[string]int{}
+		for _, g := range reopened.Groups {
+			if g.Create && g.Direction == categorization.AmountSignDebit {
+				counts[g.To] += g.Count
+				if strings.Contains(g.Reason, "Conflicting category proposals") {
+					t.Fatalf("described purpose fell back to naming conflict: %+v", g)
+				}
+			}
+		}
+		if !reflect.DeepEqual(counts, map[string]int{"Investment Purchases": 2, "Dividend Reinvestment": 1}) {
+			t.Fatalf("described proposal pair counts=%v all=%+v", counts, reopened.Groups)
+		}
+		buyKeys := proposalKeys(reopened.Groups, func(g service.PatternGroup) bool {
+			return g.Create && g.To == "Investment Purchases"
+		})
+		reinvestKeys := proposalKeys(reopened.Groups, func(g service.PatternGroup) bool {
+			return g.Create && g.To == "Dividend Reinvestment"
+		})
+		if len(buyKeys) != 1 || len(reinvestKeys) != 1 || buyKeys[0] == reinvestKeys[0] {
+			t.Fatalf("described keys overlap: buy=%v reinvest=%v groups=%+v", buyKeys, reinvestKeys, reopened.Groups)
+		}
+		applied, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: buyKeys})
+		if err != nil || applied.RunID == nil || applied.Updated != 4 || fake.calls != 1 {
+			t.Fatalf("apply described buy: %+v calls=%d err=%v", applied, fake.calls, err)
+		}
+		var parent, child model.Category
+		if err := db.Where("user_id = ? AND name = ?", uid, "Investments").First(&parent).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := db.Where("user_id = ? AND name = ? AND parent_id = ?", uid, "Investment Purchases", parent.ID).First(&child).Error; err != nil {
+			t.Fatal(err)
+		}
+		var reinvestCats int64
+		db.Model(&model.Category{}).Where("user_id = ? AND name = ?", uid, "Dividend Reinvestment").Count(&reinvestCats)
+		if reinvestCats != 0 {
+			t.Fatalf("unselected described reinvestment created category: %d", reinvestCats)
+		}
+		for _, pair := range buyPairs {
+			for _, row := range pair {
+				got := repeatReload(t, db, uid, row.ID)
+				if got.CategoryID == nil || *got.CategoryID != child.ID || valueStr(got.CategorizationMethod) != "manual" {
+					t.Fatalf("described buy leg not applied: %+v", got)
+				}
+			}
+		}
+		for _, row := range []*model.Transaction{reSec, reCash} {
+			got := repeatReload(t, db, uid, row.ID)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+				t.Fatalf("unselected described reinvestment leg changed: %+v", got)
+			}
+		}
+		if _, err := svc.UndoApply(ctx, uid, *applied.RunID); err != nil {
+			t.Fatal(err)
+		}
+		for _, id := range ids {
+			got := repeatReload(t, db, uid, id)
+			if got.CategoryID != nil || valueStr(got.CategorizationMethod) != "" || got.ReviewedAt != nil {
+				t.Fatalf("described undo left row changed: %+v", got)
+			}
+		}
+		if after := investmentCoverageLedger(t, db, ids); after != ledgerBefore {
+			t.Fatalf("described apply/undo changed cash flow or holdings")
+		}
+		var left int64
+		db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", uid, []string{"Investments", "Investment Purchases"}).Count(&left)
+		if left != 0 {
+			t.Fatalf("described undo kept unused categories: %d", left)
+		}
+	})
+
 	t.Run("common consumption unifies variants and keeps manual decisions", func(t *testing.T) {
 		ctx := t.Context()
 		_, uid, first, _, db := newRuleApplySvc(t)
