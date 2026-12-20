@@ -75,7 +75,7 @@ export async function resetToColdStart() {
   })
 }
 
-export async function createThrowawayUser({ suite, householdID, role = 'contributor' } = {}) {
+export async function createThrowawayUser({ suite, householdID, role = 'contributor', admin = false } = {}) {
   assertQARole()
   if (!suite) throw new Error('createThrowawayUser requires a suite name')
 
@@ -90,10 +90,10 @@ export async function createThrowawayUser({ suite, householdID, role = 'contribu
       const result = await client.query(
         `
           INSERT INTO users (email, password_hash, is_admin, last_scope, default_scope, primary_currency_asset_id, created_at, updated_at)
-          VALUES ($1, $2, FALSE, 'personal', 'personal', (SELECT id FROM assets WHERE symbol = 'USD' AND kind = 'fiat'), NOW(), NOW())
+          VALUES ($1, $2, $3, 'personal', 'personal', (SELECT id FROM assets WHERE symbol = 'USD' AND kind = 'fiat'), NOW(), NOW())
           RETURNING id, email
         `,
-        [email, hash],
+        [email, hash, admin],
       )
       if (householdID) {
         await client.query(
@@ -144,6 +144,12 @@ export async function deleteThrowawayUsers(suite) {
         await client.query('DELETE FROM savings_goals WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM budgets WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM categorization_rules WHERE user_id = ANY($1::bigint[])', [ids])
+        await client.query('DELETE FROM rule_apply_changes WHERE run_id IN (SELECT id FROM rule_apply_runs WHERE user_id = ANY($1::bigint[]))', [ids])
+        await client.query('DELETE FROM rule_apply_runs WHERE user_id = ANY($1::bigint[])', [ids])
+        await client.query('DELETE FROM classification_analysis_jobs WHERE user_id = ANY($1::bigint[])', [ids])
+        await client.query('DELETE FROM classification_work_items WHERE user_id = ANY($1::bigint[])', [ids])
+        await client.query('DELETE FROM classification_budget_days')
+        await client.query('DELETE FROM ai_categorization_verdicts WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM positions WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM account_balance_observations WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('UPDATE transactions SET transfer_pair_id = NULL WHERE user_id = ANY($1::bigint[])', [ids])
@@ -155,6 +161,11 @@ export async function deleteThrowawayUsers(suite) {
           await client.query('DELETE FROM pii_store WHERE entity_type = $1 AND entity_id = ANY($2::bigint[])', ['account', accountIDs])
         }
         await client.query('DELETE FROM accounts WHERE user_id = ANY($1::bigint[])', [ids])
+        // Shared catalog rows created by this throwaway administrator keep
+        // the creator in legacy user_id provenance.
+        await client.query('UPDATE categories SET parent_id = NULL WHERE user_id = ANY($1::bigint[])', [ids])
+        await client.query('DELETE FROM plaid_category_map WHERE category_id IN (SELECT id FROM categories WHERE user_id = ANY($1::bigint[]))', [ids])
+        await client.query('DELETE FROM categories WHERE user_id = ANY($1::bigint[])', [ids])
         if (householdIDs.length > 0) {
           await client.query('DELETE FROM account_shares WHERE household_id = ANY($1::bigint[])', [householdIDs])
           await client.query('DELETE FROM ai_messages WHERE thread_id IN (SELECT id FROM ai_threads WHERE household_id = ANY($1::bigint[]))', [householdIDs])

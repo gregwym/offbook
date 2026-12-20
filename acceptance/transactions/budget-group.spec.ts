@@ -12,14 +12,17 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 test.describe('group budgets', () => {
   test('a group budget counts its subcategories and drills into all of them', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
-    const user = await createThrowawayUser({ suite: `budget-group-${testInfo.project.name}` })
+    const user = await createThrowawayUser({ suite: `budget-group-${testInfo.project.name}`, admin: true })
     const cookie = await apiSignin(user.email, user.password)
+    const token = Math.random().toString(36).slice(2, 8)
+    const foodName = `Food Group ${token}`
+    const coffeeName = `Coffee Stops ${token}`
     const category = async (name: string, parent?: number) =>
       (await call(cookie, 'POST', '/categories', { name, parent_id: parent ?? null })).data.id as number
-    const food = await category('Food Group')
-    const market = await category('Market Run', food)
-    const takeout = await category('Takeout Night', food)
-    const coffee = await category('Coffee Stops', food)
+    const food = await category(foodName)
+    const market = await category(`Market Run ${token}`, food)
+    const takeout = await category(`Takeout Night ${token}`, food)
+    const coffee = await category(coffeeName, food)
     const acct = (await call(cookie, 'POST', '/accounts', {
       name: 'Group Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
@@ -43,13 +46,13 @@ test.describe('group budgets', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/budgets')
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: 'Food Group', exact: true }) }).last()
+    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: foodName, exact: true }) }).last()
     await expect(card).toContainText('52.50')
     await expect(card).toContainText('of 100.00')
-    await expect(card.getByText(/^Includes /)).toHaveText(/Market Run/)
-    await expect(card.getByText(/^Includes /)).toHaveText(/Takeout Night/)
-    await expect(card.getByText(/^Includes /)).not.toHaveText(/Coffee Stops/)
-    const coffeeCard = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: 'Coffee Stops', exact: true }) }).last()
+    await expect(card.getByText(/^Includes /)).toHaveText(new RegExp(`Market Run ${token}`))
+    await expect(card.getByText(/^Includes /)).toHaveText(new RegExp(`Takeout Night ${token}`))
+    await expect(card.getByText(/^Includes /)).not.toHaveText(new RegExp(coffeeName))
+    const coffeeCard = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: coffeeName, exact: true }) }).last()
     await expect(coffeeCard).toContainText('8.00')
     await expect(page.getByTestId('total-spent')).toContainText('60.50')
     await expect(page.getByTestId('total-unbudgeted')).toContainText('0.00')
@@ -61,7 +64,7 @@ test.describe('group budgets', () => {
     await card.getByRole('link', { name: /see transactions/i }).click()
     await expect(page).toHaveURL(/\/transactions\?.*subcategory_ids=/)
     const banner = page.getByRole('region', { name: 'Spending drill-down' })
-    await expect(banner).toContainText('Food Group (incl.')
+    await expect(banner).toContainText(`${foodName} (incl.`)
     await expect(banner.getByTestId('spend-total')).toContainText('52.50')
     await expect(page.getByText('Group Farmers market').first()).toBeVisible()
     await expect(page.getByText('Group Noodle bar').first()).toBeVisible()
