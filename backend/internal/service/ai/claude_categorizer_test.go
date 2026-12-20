@@ -249,8 +249,8 @@ func TestUnlistedCategoryBecomesProposal(t *testing.T) {
 		// The same name in another place is the owner's decision.
 		{"child named like a listed root", "", "Groceries", "shopping", categorization.Verdict{NewName: "Groceries", Parent: "shopping", Confidence: .9}},
 		{"root named like a listed child", "", "Books", "", categorization.Verdict{NewName: "Books", Confidence: .9}},
-		{"explicitly unsure", "uncategorized", "", "", categorization.Verdict{}},
-		{"all blank", "", "", "", categorization.Verdict{}},
+		{"explicitly unsure", "uncategorized", "", "", categorization.Verdict{Reason: categorization.NoSuggestionReason}},
+		{"all blank", "", "", "", categorization.Verdict{Reason: categorization.NoSuggestionReason}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			object, _ := json.Marshal(map[string]any{"ref": 0, "category_slug": tc.slug, "confidence": .9, "new_name": tc.newName, "parent": tc.parent})
@@ -275,7 +275,7 @@ func TestExplicitNoCategoryIsAnAnswer(t *testing.T) {
 		text, reason string
 	}{
 		{"0,food,0.9,,,ok\n1,none,0.2,,,unclear\n2,food,7,,,bad", "unclear"},
-		{`{"verdicts":[{"ref":0,"category_slug":"food","confidence":0.9,"reason":"ok"},{"ref":1,"category_slug":"none","confidence":0.2},{"ref":2,"category_slug":"food","confidence":7}]}`, ""},
+		{`{"verdicts":[{"ref":0,"category_slug":"food","confidence":0.9,"reason":"ok"},{"ref":1,"category_slug":"none","confidence":0.2},{"ref":2,"category_slug":"food","confidence":7}]}`, categorization.NoSuggestionReason},
 	} {
 		got, err := parseCategorizeJSON(tc.text, 3, map[string]struct{}{"food": {}})
 		if err != service.AnalysisInvalid || len(got) != 2 || got[0].CategorySlug != "food" || got[1] != (categorization.Verdict{Ref: 1, Reason: tc.reason}) {

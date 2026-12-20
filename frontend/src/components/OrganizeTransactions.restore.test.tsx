@@ -122,6 +122,58 @@ describe('OrganizeTransactions completed re-analysis restore (#1031)', () => {
     expect(screen.queryByText(/AI would change existing categories/)).toBeNull()
   })
 
+  it('shows pending analysis and starts Analyze new merchants from the restored round view', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const actions: Record<string, unknown>[] = []
+    let restoredCalls = 0
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        bodies.push(body)
+        if (!body.reanalyze) {
+          return HttpResponse.json(preview({ groups: [baseGroup], analysis_round: round() }))
+        }
+        restoredCalls++
+        if (restoredCalls === 1) {
+          return HttpResponse.json(preview({
+            model: 'openai / demo', analysis_key: 'restored-key', pending_patterns: 2,
+            groups: [newCategoryGroup, changeExistingGroup], analysis_round: round(),
+          }))
+        }
+        return HttpResponse.json(preview({
+          model: 'openai / demo', analysis_key: 'after-key', pending_patterns: 0,
+          groups: [baseGroup], analysis_round: round(),
+        }))
+      }),
+      http.post(`${API}/categorization-rules/analysis`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        actions.push(body)
+        return HttpResponse.json({ data: round({ state: 'completed' }) })
+      }),
+    )
+
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByText('Results from the analysis on Dec 19, 2026')).toBeVisible()
+    expect(screen.getByText('2 groups not analyzed yet. Nothing is sent to demo until you choose.')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Analyze new merchants' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeVisible()
+    expect(bodies).toEqual([
+      { scope: 'organize', dry_run: true },
+      { scope: 'organize', dry_run: true, reanalyze: true, since, classification_prompt: prompt },
+    ])
+
+    fireEvent.click(screen.getByRole('button', { name: 'Analyze new merchants' }))
+    await waitFor(() => expect(actions).toEqual([{
+      action: 'start', analysis_key: 'restored-key', reanalyze: true, since, classification_prompt: prompt,
+    }]))
+    await waitFor(() => expect(screen.queryByText(/not analyzed yet/)).toBeNull())
+    expect(bodies.at(-1)).toEqual({
+      scope: 'organize', dry_run: true, reanalyze: true, since, classification_prompt: prompt,
+    })
+    expect(screen.getByRole('button', { name: 'Discard' })).toBeVisible()
+  })
+
   it('returns to the ordinary preview after discarding the restored round', async () => {
     const bodies: Record<string, unknown>[] = []
     const actions: Record<string, unknown>[] = []

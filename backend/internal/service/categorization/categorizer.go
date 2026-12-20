@@ -102,6 +102,25 @@ type Verdict struct {
 	Guidance       string `json:"guidance,omitempty"`
 }
 
+// NoSuggestionReason is stored when the model refused or omitted a verdict
+// without giving any explanation, so the refusal still counts as an analyzed
+// result instead of an empty cache entry that would be sent again.
+const NoSuggestionReason = "AI did not suggest a category"
+
+// HasUsableContent reports whether a saved verdict names a category, proposes
+// a new category, or explains why it has no suggestion.
+func (v Verdict) HasUsableContent() bool {
+	return strings.TrimSpace(v.CategorySlug) != "" || strings.TrimSpace(v.NewName) != "" || strings.TrimSpace(v.Reason) != ""
+}
+
+// EnsureNoSuggestionReason fills the fixed refusal reason when the model
+// returned no category, no new-category name and no reason.
+func (v *Verdict) EnsureNoSuggestionReason() {
+	if !v.HasUsableContent() {
+		v.Reason = NoSuggestionReason
+	}
+}
+
 // Categorizer is the AI transaction-categorization capability (ADR-0022),
 // implemented per-provider in internal/service/ai (kept here, not in ai, so
 // ai — which already imports the top-level service package — can implement

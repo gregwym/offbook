@@ -353,18 +353,15 @@ func TestReanalyzeWholePlan(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	conflicts := 0
+	created := 0
 	for _, g := range p3.Groups {
-		if g.Create {
-			t.Fatalf("conflicting parent proposal still offered: %+v", g)
+		if !g.Create || g.To != "Shared Child" || g.Parent != "Another Root" || !g.ParentNew {
+			t.Fatalf("same-direction parent variants should merge under the lexically first parent: %+v", g)
 		}
-		if g.Review && !g.ChangesCategory && strings.Contains(g.Reason, "AI suggested Shared Child · choose one") &&
-			!strings.Contains(g.Reason, "choose a category") {
-			conflicts++
-		}
+		created++
 	}
-	if conflicts != 2 {
-		t.Fatalf("conflicting parent proposals not visibly explained: %+v", p3.Groups)
+	if created != 2 {
+		t.Fatalf("merged shared child groups=%d, want 2: %+v", created, p3.Groups)
 	}
 }
 
