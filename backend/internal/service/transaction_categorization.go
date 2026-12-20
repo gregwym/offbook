@@ -204,6 +204,7 @@ type pattern struct {
 	isInvestment, investmentPair bool
 	newParent                    string
 	proposalConflict             bool
+	proposalConflictNames        []string
 }
 type repeatHistoryEntry struct {
 	id       int64
@@ -1311,7 +1312,11 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		if g.reopenUncategorized {
 			g.Reason = "Posted · choose a category"
 			if g.isInvestment {
-				g.Reason = "Reviewed investment activity · choose a category"
+				if g.verdict == nil {
+					g.Reason = "Pending analysis · choose Analyze new merchants to get a category suggestion"
+				} else {
+					g.Reason = "Reviewed investment activity · choose a category"
+				}
 			}
 		}
 		method := "plaid_default"
@@ -1431,7 +1436,16 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.ChangesTags = false
 		g.To = g.From
 		g.BudgetTo = g.BudgetFrom
-		g.Reason = "Conflicting category proposals across groups · choose a category"
+		if len(g.proposalConflictNames) > 0 {
+			names := g.proposalConflictNames
+			joined := strings.Join(names, " and ")
+			if len(names) > 2 {
+				joined = strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+			}
+			g.Reason = "AI suggested " + joined + " · choose one"
+		} else {
+			g.Reason = "AI suggested different categories · choose one"
+		}
 		for i := range g.rows {
 			r := &g.rows[i]
 			r.after = r.before

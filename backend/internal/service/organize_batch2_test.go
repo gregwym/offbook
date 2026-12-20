@@ -358,7 +358,8 @@ func TestReanalyzeWholePlan(t *testing.T) {
 		if g.Create {
 			t.Fatalf("conflicting parent proposal still offered: %+v", g)
 		}
-		if g.Review && !g.ChangesCategory && strings.Contains(g.Reason, "Conflicting") {
+		if g.Review && !g.ChangesCategory && strings.Contains(g.Reason, "AI suggested Shared Child · choose one") &&
+			!strings.Contains(g.Reason, "choose a category") {
 			conflicts++
 		}
 	}
