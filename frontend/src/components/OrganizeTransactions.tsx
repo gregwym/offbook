@@ -652,10 +652,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
         setResult(undefined)
         return false
       }
-      if (action === 'apply' && isAxiosError<{ code?: string }>(err) && err.response?.data?.code === 'PATTERN_CHANGED') {
+      const responseData = isAxiosError<{ code?: string; error?: string }>(err) ? err.response?.data : undefined
+      if (action === 'apply' && responseData?.code === 'PATTERN_CHANGED') {
         const refreshed = await run('preview', undefined, { picks, choices, drafts, own })
         if (refreshed) setMessage(staleApplyNotice)
         return refreshed
+      }
+      if (action === 'apply' && responseData?.code === 'ORGANIZE_SELECTION_INVALID') {
+        const reason = typeof responseData.error === 'string' ? responseData.error.trim() : ''
+        setError(reason || 'Check the selection and try again.')
+        return false
       }
       if (action === 'undo') {
         setErrorKind(undefined)

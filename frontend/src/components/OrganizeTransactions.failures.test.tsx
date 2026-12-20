@@ -105,6 +105,42 @@ describe('OrganizeTransactions apply failures and counts', () => {
     expect(bodies[3]).toEqual({ scope: 'organize', selected: ['a'], choices: { a: 2 } })
   })
 
+  it('shows an invalid-selection reason and keeps the owner picks without re-previewing', async () => {
+    const bodies: Record<string, unknown>[] = []
+    let previews = 0
+    const groups = [reviewGroup({ key: 'a', merchant: 'Corner Market', unreviewed: 1 })]
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>
+      bodies.push(body)
+      if (body.dry_run) {
+        previews++
+        return HttpResponse.json(preview({ groups }))
+      }
+      return HttpResponse.json({
+        code: 'ORGANIZE_SELECTION_INVALID',
+        error: 'group "Corner Market": chosen category is not available',
+      }, { status: 422 })
+    }))
+    renderOrganizer()
+    await openReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Corner Market' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Dining' }))
+    expect(screen.getByRole('checkbox', { name: 'Corner Market · 1 out' })).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByText('Uncategorized → Dining')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 1 transaction' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('group "Corner Market": chosen category is not available')
+    expect(previews).toBe(1)
+    expect(await screen.findByText('Uncategorized → Dining')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(await screen.findByRole('button', { name: 'Category for Corner Market' })).toHaveTextContent('Dining')
+    expect(screen.getByRole('checkbox', { name: 'Corner Market · 1 out' })).toBeChecked()
+    const refreshed = bodies.filter(body => body.dry_run === true)
+    expect(refreshed).toHaveLength(1)
+    expect(bodies).toHaveLength(2)
+  })
+
   it('shows the backend error text on a 500 apply failure, cut to 200 characters', async () => {
     const detail = 'x'.repeat(200) + 'BEYOND'
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {

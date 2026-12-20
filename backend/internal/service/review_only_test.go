@@ -193,8 +193,8 @@ func TestOrganizeReviewOnly(t *testing.T) {
 	} {
 		if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
 			Selected: []string{keyPending}, Choices: tc.choices, Creates: tc.creates,
-		}); !errors.Is(err, service.ErrPatternChanged) {
-			t.Fatalf("%s: want ErrPatternChanged, got %v", tc.name, err)
+		}); !errors.As(err, new(*service.OrganizeSelectionError)) {
+			t.Fatalf("%s: want OrganizeSelectionError, got %v", tc.name, err)
 		}
 		got := unreviewed(pending.ID)
 		if got.CategoryID != nil || got.CategorizationMethod != nil {

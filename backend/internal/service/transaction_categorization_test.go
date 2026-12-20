@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -611,7 +612,8 @@ func TestPatternHistory_NoSuggestionRequiresExplicitPick(t *testing.T) {
 	}
 	check(p.Groups)
 	keep := p.Groups[0].Key
-	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{keep}}); err != service.ErrPatternChanged {
+	var selection *service.OrganizeSelectionError
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{keep}}); !errors.As(err, &selection) {
 		t.Fatalf("no manual pick supplied for unchanged mixed use: %v", err)
 	}
 	analysis := service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey}
@@ -730,7 +732,7 @@ func TestPatternWizardSharedCategoryApplyUndo(t *testing.T) {
 		Creates:  map[string]service.PatternCategory{keys["cafe"]: draft, keys["bistro"]: {Name: "Coffee", ParentID: new(int64(-1))}},
 		Choices:  map[string]int64{keys["shop"]: shopping},
 	}
-	if _, err := svc.Organize(ctx, uid, false, req); err != service.ErrPatternChanged {
+	if _, err := svc.Organize(ctx, uid, false, req); !errors.As(err, new(*service.OrganizeSelectionError)) {
 		t.Fatal(err)
 	}
 	check(false)

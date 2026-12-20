@@ -156,8 +156,9 @@ func TestOrganizePendingCategory(t *testing.T) {
 			if err != nil || len(p2.Groups) != 1 {
 				t.Fatal(p2, err)
 			}
-			if _, err := svc2.Organize(ctx, uid2, false, service.PatternRequest{Selected: []string{p2.Groups[0].Key}}); !errors.Is(err, service.ErrPatternChanged) {
-				t.Fatalf("no-suggestion pending selected without choice: %v", err)
+			var selection *service.OrganizeSelectionError
+			if _, err := svc2.Organize(ctx, uid2, false, service.PatternRequest{Selected: []string{p2.Groups[0].Key}}); !errors.As(err, &selection) || !strings.Contains(selection.Error(), "SILENT PENDING") {
+				t.Fatalf("no-suggestion pending selected without choice must be a selection error: %v", err)
 			}
 			got2 := repeatReload(t, db2, uid2, pending2.ID)
 			if got2.ReviewedAt != nil || got2.CategoryID != nil || !got2.Pending {

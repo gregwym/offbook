@@ -40,6 +40,27 @@ func (s *CategorizationRuleService) WithGlobalPatterns(settings *GlobalAISetting
 }
 
 var ErrPatternChanged = errors.New("patterns changed; preview again")
+
+// OrganizeSelectionError refuses an invalid Organize request without treating
+// it as a stale preview. The message names the group and reason in English,
+// without transaction details.
+type OrganizeSelectionError struct {
+	Group  string
+	Reason string
+}
+
+func (e *OrganizeSelectionError) Error() string {
+	return fmt.Sprintf("group %q: %s", e.Group, e.Reason)
+}
+
+func selectionInvalid(g *pattern, reason string) error {
+	label := strings.TrimSpace(g.Merchant)
+	if label == "" || strings.HasPrefix(label, "Unidentified #") {
+		label = "unidentified " + g.Direction + " group"
+	}
+	return &OrganizeSelectionError{Group: label, Reason: reason}
+}
+
 var ErrAnalysisBusy = errors.New("analysis already running")
 var ErrAnalysisSave = errors.New("could not save analysis")
 var errAnalysisBudget = errors.New("analysis budget exhausted")
@@ -1872,10 +1893,10 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				// Review-only groups mark rows reviewed and never change their
 				// category, so any category draft or choice is refused.
 				if _, ok := req.Creates[g.Key]; ok {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "review-only groups cannot create a category")
 				}
 				if _, ok := req.Choices[g.Key]; ok {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "review-only groups cannot choose a category")
 				}
 				now := time.Now().UTC().Truncate(time.Microsecond)
 				for i := range g.rows {
@@ -1886,11 +1907,20 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				}
 			} else if draft, ok := req.Creates[g.Key]; ok {
 				name := strings.Join(strings.Fields(draft.Name), " ")
-				if !g.Review || id != 0 || name == "" || len([]rune(name)) > MaxCategoryName {
-					return res, ErrPatternChanged
+				if !g.Review {
+					return res, selectionInvalid(g, "this group does not accept a new category")
+				}
+				if id != 0 {
+					return res, selectionInvalid(g, "choose a category or a new category, not both")
+				}
+				if name == "" {
+					return res, selectionInvalid(g, "new category name is required")
+				}
+				if len([]rune(name)) > MaxCategoryName {
+					return res, selectionInvalid(g, "new category name is too long")
 				}
 				if draft.ParentID != nil && draft.ParentName != "" {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "new category parent is ambiguous")
 				}
 				g.Create = true
 				g.To = name
@@ -1898,12 +1928,15 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				g.newParent = ""
 				g.ParentNew = false
 				if parentName := strings.Join(strings.Fields(draft.ParentName), " "); parentName != "" {
-					if len([]rune(parentName)) > MaxCategoryName || strings.EqualFold(parentName, name) {
-						return res, ErrPatternChanged
+					if len([]rune(parentName)) > MaxCategoryName {
+						return res, selectionInvalid(g, "parent category name is too long")
+					}
+					if strings.EqualFold(parentName, name) {
+						return res, selectionInvalid(g, "parent category must differ from the new category")
 					}
 					if pid, ok := b.findCategoryByName(parentName); ok {
 						if !b.canParent(pid) {
-							return res, ErrPatternChanged
+							return res, selectionInvalid(g, "parent category cannot be used as a parent")
 						}
 						g.parentID = &pid
 						g.Parent = b.cats[pid].Name
@@ -1914,14 +1947,17 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					}
 				}
 				if g.parentID != nil && !b.canParent(*g.parentID) {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, "chosen parent category cannot be used as a parent")
 				}
 				if limit := b.investmentLimit(g, 0, true); limit != "" {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, limit)
 				}
 			} else if id != 0 {
-				if !g.Review || !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
-					return res, ErrPatternChanged
+				if !g.Review {
+					return res, selectionInvalid(g, "this group does not accept a category choice")
+				}
+				if !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
+					return res, selectionInvalid(g, "chosen category is not available")
 				}
 				g.Create = false
 				if g.CanKeep && id == g.FromID {
@@ -1940,14 +1976,19 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			}
 			if !g.ReviewOnly && g.Review && !g.Create && id != 0 {
 				if limit := b.investmentLimit(g, id, false); limit != "" {
-					return res, ErrPatternChanged
+					return res, selectionInvalid(g, limit)
 				}
 			}
-			if !g.ReviewOnly && g.Create && b.investmentLimit(g, 0, true) != "" {
-				return res, ErrPatternChanged
+			if !g.ReviewOnly && g.Create {
+				if limit := b.investmentLimit(g, 0, true); limit != "" {
+					return res, selectionInvalid(g, limit)
+				}
 			}
 			if !g.ReviewOnly && g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
-				return res, ErrPatternChanged
+				if g.rows[0].after.CategoryID == nil {
+					return res, selectionInvalid(g, "choose a category for this group")
+				}
+				return res, selectionInvalid(g, "no category suggestion is available for this group")
 			}
 		} else if req.Selected != nil || g.Review {
 			continue

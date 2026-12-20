@@ -260,8 +260,9 @@ func TestOrganizeRepeatCategoryBoundaries(t *testing.T) {
 		if !g.Review || !g.NoSuggestion || g.ChangesCategory || g.To != "Uncategorized" || !strings.Contains(g.Reason, "different categories") {
 			t.Fatalf("conflict must not guess: %+v", g)
 		}
-		if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{g.Key}}); !errors.Is(err, service.ErrPatternChanged) {
-			t.Fatalf("conflict without a choice applied: %v", err)
+		var selection *service.OrganizeSelectionError
+		if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{g.Key}}); !errors.As(err, &selection) || !strings.Contains(selection.Error(), "VAULT LEDGER") {
+			t.Fatalf("conflict without a choice must be a selection error: %v", err)
 		}
 		if got := repeatReload(t, db, uid, target.ID); got.CategoryID != nil || got.ReviewedAt != nil {
 			t.Fatalf("conflict changed target: %+v", got)

@@ -535,8 +535,9 @@ func TestOrganizeInvestmentProposals(t *testing.T) {
 	}
 	// Applying a report-limited proposal is refused and preserves the ledger.
 	dividendBefore := repeatReload(t, db, uid, dividend.ID)
-	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{dividendGroup.Key}}); !errors.Is(err, service.ErrPatternChanged) {
-		t.Fatalf("report-limited investment proposal applied: %v", err)
+	var limited *service.OrganizeSelectionError
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{dividendGroup.Key}}); !errors.As(err, &limited) || !strings.Contains(limited.Error(), "DIVIDEND UNITINV") || !strings.Contains(limited.Error(), "reports") {
+		t.Fatalf("report-limited investment proposal must be a selection error, got: %v", err)
 	}
 	var createdDividends int64
 	if err := db.Model(&model.Category{}).Where("user_id=? AND name=?", uid, "Dividends").Count(&createdDividends).Error; err != nil || createdDividends != 0 {

@@ -113,9 +113,12 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 		}
 		if err != nil {
 			var failure service.AnalysisFailure
+			var selection *service.OrganizeSelectionError
 			switch {
 			case errors.Is(err, service.ErrPatternChanged):
 				c.JSON(http.StatusConflict, gin.H{"error": service.ErrPatternChanged.Error(), "code": "PATTERN_CHANGED"})
+			case errors.As(err, &selection):
+				c.JSON(http.StatusUnprocessableEntity, gin.H{"error": selection.Error(), "code": "ORGANIZE_SELECTION_INVALID"})
 			case errors.Is(err, service.ErrCategorizationSettings):
 				c.JSON(http.StatusConflict, gin.H{"error": service.ErrCategorizationSettings.Error(), "code": "ANALYSIS_SETTINGS"})
 			case errors.Is(err, service.ErrAnalysisBusy):
