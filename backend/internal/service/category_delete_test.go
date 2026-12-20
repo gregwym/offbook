@@ -135,17 +135,18 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		}
 	})
 
+	member := seedMemberUser(t, g)
 	errCases := []struct {
 		name        string
 		user, id    int64
 		replaceWith *int64
 		want        error
 	}{
-		{"built-in category", alice, groceries, nil, service.ErrCategoryReadOnly},
-		{"another user's category", alice, bobs.ID, nil, service.ErrCategoryNotFound},
-		{"bob deletes alice's", bob, coffee.ID, nil, service.ErrCategoryNotFound},
+		{"role category", alice, systemCategoryID(t, "transfer"), nil, service.ErrCategoryRoleProtected},
+		{"missing category", alice, 999_999_999, nil, service.ErrCategoryNotFound},
+		{"member deletes shared", member, coffee.ID, nil, service.ErrCategoryAdminRequired},
 		{"merge into itself", alice, coffee.ID, &coffee.ID, service.ErrInvalidReplacement},
-		{"merge into another user's", alice, coffee.ID, &bobs.ID, service.ErrInvalidReplacement},
+		{"merge into missing", alice, coffee.ID, new(int64(999_999_999)), service.ErrInvalidReplacement},
 	}
 	for _, tc := range errCases {
 		t.Run("rejects "+tc.name, func(t *testing.T) {
@@ -154,9 +155,12 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 			}
 		})
 	}
-	t.Run("usage of a built-in category is read-only", func(t *testing.T) {
-		if _, err := svc.Usage(ctx, alice, groceries); !errors.Is(err, service.ErrCategoryReadOnly) {
-			t.Errorf("err = %v, want ErrCategoryReadOnly", err)
+	t.Run("usage requires administrator and reports shared impact", func(t *testing.T) {
+		if _, err := svc.Usage(ctx, member, coffee.ID); !errors.Is(err, service.ErrCategoryAdminRequired) {
+			t.Errorf("member usage err = %v, want ErrCategoryAdminRequired", err)
+		}
+		if _, err := svc.Usage(ctx, alice, systemCategoryID(t, "shopping")); err != nil {
+			t.Errorf("admin usage err = %v", err)
 		}
 	})
 

@@ -1,7 +1,7 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
 import type { Category, CategoryUsage } from '../types/category'
 
-// System categories plus the caller's own (#573).
+// The single instance-wide shared category catalog.
 export async function listCategories(): Promise<Category[]> {
   const res = await apiClient.get<ApiList<Category>>('/categories')
   return res.data.data
@@ -12,9 +12,13 @@ export async function createCategory(input: { name: string; parent_id?: number |
   return res.data.data
 }
 
-export async function renameCategory(id: number, name: string): Promise<Category> {
-  const res = await apiClient.patch<ApiItem<Category>>(`/categories/${id}`, { name })
+export async function updateCategory(id: number, input: { name?: string; parent_id?: number | null }): Promise<Category> {
+  const res = await apiClient.patch<ApiItem<Category>>(`/categories/${id}`, input)
   return res.data.data
+}
+
+export async function renameCategory(id: number, name: string): Promise<Category> {
+  return updateCategory(id, { name })
 }
 
 // What deleting or merging the category would move (#575).

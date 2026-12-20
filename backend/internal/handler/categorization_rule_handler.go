@@ -466,6 +466,10 @@ func (h *CategorizationRuleHandler) writeServiceError(c *gin.Context, err error)
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REGEX"})
 	case errors.Is(err, service.ErrUnknownCategory):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "UNKNOWN_CATEGORY"})
+	case errors.Is(err, service.ErrCategoryAdminRequired):
+		c.JSON(http.StatusForbidden, gin.H{"error": "Only an instance administrator can manage categories.", "code": "CATEGORY_ADMIN_REQUIRED"})
+	case errors.Is(err, service.ErrCategoryRoleProtected):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CATEGORY_ROLE_PROTECTED"})
 	case errors.Is(err, service.ErrInvalidRuleOrder):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_RULE_ORDER"})
 	case errors.Is(err, service.ErrUnknownRuleAccount):

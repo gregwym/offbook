@@ -12,7 +12,7 @@ const item = <T,>(data: T) => HttpResponse.json({ data })
 export const handlers = [
   // Auth / setup / scope
   http.get(`${API}/setup/status`, () => item({ bootstrapped: true, signup_mode: 'invite_only' })),
-  http.get(`${API}/me`, () => item({ id: 1, user_id: 1 })),
+  http.get(`${API}/me`, () => item({ id: 1, user_id: 1, is_admin: true })),
   http.get(`${API}/me/scope`, () => item({ active: 'personal', available: ['personal'], household_id: null })),
   http.patch(`${API}/me/scope`, () => item({ active: 'personal', available: ['personal'], household_id: null })),
   http.get(`${API}/me/mcp-key`, () => item({ scope: '' })),

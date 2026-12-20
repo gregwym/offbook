@@ -109,7 +109,7 @@ func TestMCPDebugPlanning_PersonalBudgetsGoalsAndRules(t *testing.T) {
 		{"offbook_savings_goals", map[string]any{"goal_id": goal.ID, "contributions": true}, `"balance_after":"30"`, false},
 		{"offbook_savings_goals", map[string]any{"goal_id": foreignGoal.ID}, "", true},
 		{"offbook_categories", map[string]any{"category_id": ownCat.ID}, `"transactions":1`, false},
-		{"offbook_categories", map[string]any{"category_id": foreignCat.ID}, "", true},
+		{"offbook_categories", map[string]any{"category_id": foreignCat.ID}, `"transactions":0`, false},
 		{"offbook_categorization", map[string]any{"view": "detail", "rule_id": rule.ID}, "test rule", false},
 		{"offbook_categorization", map[string]any{"view": "detail", "rule_id": foreignRule.ID}, "", true},
 		{"offbook_dashboard", map[string]any{"view": "spend_by_category", "from": day.Format(time.DateOnly), "to": day.Format(time.DateOnly)}, "budget-plan-only", false},

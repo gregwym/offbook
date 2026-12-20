@@ -168,7 +168,7 @@ func (r *transactionRepo) LinkTransferPair(ctx context.Context, userID, idA, idB
 		// (#814), so confirming a pair files both rows there as a manual pick.
 		var transfer model.Category
 		if err := tx.Model(&model.Category{}).Select("id").
-			Where("user_id IS NULL AND is_system AND slug = ? AND deleted_at IS NULL", "transfer").
+			Where("slug = ? AND deleted_at IS NULL", "transfer").
 			Take(&transfer).Error; err != nil {
 			return err
 		}

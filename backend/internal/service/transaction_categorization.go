@@ -1976,7 +1976,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
 		created := map[string]int64{}
 		createdRoots := map[string]int64{}
-		catSvc := NewCategoryService(repository.NewCategoryRepository(tx))
+		catSvc := NewCategoryService(repository.NewCategoryRepository(tx)).WithUsers(repository.NewUserRepository(tx))
 		for _, g := range apply {
 			var id int64
 			if g.Create {

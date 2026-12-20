@@ -75,6 +75,13 @@ func writeRecord(tx *gorm.DB, user int64, e RecordEdit, expected *recordEffects)
 		if err := canRemove(tx, user, RecordChange{Table: e.Table, ID: id}); err != nil {
 			return 0, err
 		}
+		if e.Table == "categories" {
+			svc := service.NewCategoryService(cats).WithUsers(repository.NewUserRepository(tx))
+			if _, err := svc.Delete(ctx, user, id, nil); err != nil {
+				return 0, err
+			}
+			return id, nil
+		}
 		return id, removeRecord(tx, user, e.Table, id)
 	}
 	switch e.Table {
@@ -111,7 +118,7 @@ func writeRecord(tx *gorm.DB, user int64, e RecordEdit, expected *recordEffects)
 			ClearCategory:   clear("category_id"),
 		})
 	case "categories":
-		svc := service.NewCategoryService(cats)
+		svc := service.NewCategoryService(cats).WithUsers(repository.NewUserRepository(tx))
 		if create {
 			row, err := svc.Create(ctx, user, service.CreateCategoryInput{Name: f["name"], ParentID: num("parent_id")})
 			if err != nil {
@@ -247,7 +254,13 @@ func reverseRecord(tx *gorm.DB, user int64, ch RecordChange) error {
 	if err != nil {
 		return err
 	}
-	result := tx.Exec("UPDATE "+ch.Table+" r SET "+strings.Join(sets, ",")+" FROM jsonb_populate_record(NULL::"+ch.Table+",?::jsonb) old WHERE r.user_id=? AND r.id=?", string(raw), user, ch.ID)
+	where, args := "r.user_id=? AND r.id=?", []any{string(raw), user, ch.ID}
+	if ch.Table == "categories" {
+		// Shared catalog rows are not owner-scoped; the admin check was made
+		// while planning this undo receipt.
+		where, args = "r.id=?", []any{string(raw), ch.ID}
+	}
+	result := tx.Exec("UPDATE "+ch.Table+" r SET "+strings.Join(sets, ",")+" FROM jsonb_populate_record(NULL::"+ch.Table+",?::jsonb) old WHERE "+where, args...)
 	if result.Error != nil || result.RowsAffected != 1 {
 		return ErrCorrectionConflict
 	}

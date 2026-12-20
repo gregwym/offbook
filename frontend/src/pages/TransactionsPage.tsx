@@ -19,6 +19,7 @@ import { listTransferCandidates, unlinkTransfer } from '../api/transfers'
 import type { TransferCandidate } from '../api/transfers'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAssetsStore } from '../store/assetsStore'
+import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
 import { createTransactionsStore, useTransactionsStore } from '../store/transactionsStore'
@@ -60,13 +61,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   const scopedAccount = scope?.account
   const accounts = useMemo(() => scopedAccount ? [scopedAccount] : allAccounts, [allAccounts, scopedAccount])
   const { assets, loaded: assetsLoaded, fetch: fetchAssets, refresh: refreshAssets } = useAssetsStore()
-  const { categories: savedCategories, fetch: fetchCategories } = useCategoriesStore()
-  const categories = useMemo(() => {
-    const personalNames = new Set(savedCategories.filter((c) => !c.is_system).map((c) => c.name.toLowerCase()))
-    return savedCategories.map((c) =>
-      c.is_system && personalNames.has(c.name.toLowerCase()) ? { ...c, name: `${c.name} (system)` } : c,
-    )
-  }, [savedCategories])
+  const { categories, fetch: fetchCategories } = useCategoriesStore()
+  const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
   const {
     rules,
     fetch: fetchRules,
@@ -915,7 +911,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               extras={[{ value: 'null', label: 'Uncategorized' }]}
               disabled={reviewBusy}
               onChange={setSelectedCategory}
-              onNew={newCategoryForSelected}
+              onNew={canManageCategories ? newCategoryForSelected : undefined}
             />
           </div>
           {anySelectedShown && (
@@ -1093,10 +1089,10 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   onSelect={() => toggleSelected(t.id)}
                   onToggleReviewed={() => void reviewRows([t.id], t.reviewed_at == null)}
                   onCategoryChange={(catID) => { setCategoryAndRecount(t.id, catID) }}
-                  onNewCategory={(name) => setNewCategory({
+                  onNewCategory={canManageCategories ? (name) => setNewCategory({
                     initialName: name,
                     apply: (c) => { setCategoryAndRecount(t.id, c.id) },
-                  })}
+                  }) : undefined}
                   onCreateRule={() => openRuleFromTxn(t)}
                   onSplit={() => setSplitting(t)}
                   onToggleHidden={() => { update(t.id, { hidden: t.hidden_at == null }).then(refreshTransferCandidates, () => {}) }}
@@ -1178,7 +1174,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         />
       )}
 
-      {newCategory && (
+      {canManageCategories && newCategory && (
         <NewCategoryDialog
           initialName={newCategory.initialName}
           onCreated={(c) => { const { apply } = newCategory; setNewCategory(null); apply(c) }}

@@ -109,6 +109,7 @@ func (access recordAccess) state(tx *gorm.DB, user int64, table string, id int64
 		pairs = append(pairs, "'"+f+"',r."+f+"::text")
 	}
 	condition := "r.id=? AND r.user_id=?"
+	args := []any{id, user}
 	if table == "plaid_transaction_links" {
 		condition += ` AND r.transaction_id IS NULL AND r.canonical_id IS NULL AND EXISTS
     (SELECT 1 FROM plaid_account_links a JOIN plaid_items i ON i.id=a.plaid_item_id AND i.user_id=a.user_id
@@ -120,13 +121,19 @@ func (access recordAccess) state(tx *gorm.DB, user int64, table string, id int64
 		condition += " AND r.kind='flow' AND NOT r.is_transfer AND r.transfer_pair_id IS NULL AND NOT r.pending AND NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id=r.id)"
 	}
 	if table == "categories" {
-		condition += " AND NOT r.is_system"
+		// Shared catalog: every user may read a live shared category, but
+		// maintenance edits still require an administrator below.
+		condition = "r.id=?"
+		args = []any{id}
+		if !deleted {
+			condition += " AND r.deleted_at IS NULL"
+		}
 	}
 	var row struct {
 		Body    string
 		Version string
 	}
-	result := tx.Raw("SELECT jsonb_build_object("+strings.Join(pairs, ",")+")::text AS body, encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') AS version FROM "+table+" r WHERE "+condition+access.lock, id, user).Scan(&row)
+	result := tx.Raw("SELECT jsonb_build_object("+strings.Join(pairs, ",")+")::text AS body, encode(sha256(convert_to(to_jsonb(r)::text,'UTF8')),'hex') AS version FROM "+table+" r WHERE "+condition+access.lock, args...).Scan(&row)
 	if result.Error != nil {
 		return nil, result.Error
 	}
@@ -170,14 +177,16 @@ func (access recordAccess) checkField(tx *gorm.DB, user int64, key, val string) 
 		if err != nil || id <= 0 || strconv.FormatInt(id, 10) != val {
 			return ErrCorrectionSelection
 		}
-		query := "SELECT id FROM categories WHERE id=? AND (user_id=? OR user_id IS NULL) AND deleted_at IS NULL"
+		query := "SELECT id FROM categories WHERE id=? AND deleted_at IS NULL"
+		args := []any{id}
 		if key == "account_id" {
 			query = "SELECT id FROM accounts WHERE id=? AND user_id=? AND deleted_at IS NULL"
+			args = []any{id, user}
 		}
 		if key == "parent_id" {
 			query += " AND parent_id IS NULL"
 		}
-		result := tx.Exec(query+access.share, id, user)
+		result := tx.Exec(query+access.share, args...)
 		if result.Error != nil || result.RowsAffected != 1 {
 			return ErrCorrectionSelection
 		}
@@ -215,6 +224,11 @@ func (access recordAccess) planEdit(tx *gorm.DB, user int64, e RecordEdit) (Reco
 		if e.ID != 0 || spec.required == "" {
 			return ch, ErrCorrectionSelection
 		}
+		if e.Table == "categories" {
+			if err := requireCategoryMaintenance(tx, user); err != nil {
+				return ch, err
+			}
+		}
 		fields = spec.create()
 	case "update", "delete":
 		before, err := access.state(tx, user, e.Table, e.ID, false)
@@ -226,7 +240,17 @@ func (access recordAccess) planEdit(tx *gorm.DB, user int64, e RecordEdit) (Reco
 			if len(e.Fields) != 0 || spec.required == "" {
 				return ch, ErrCorrectionSelection
 			}
+			if e.Table == "categories" {
+				if err := requireCategoryMaintenance(tx, user); err != nil {
+					return ch, err
+				}
+			}
 			return ch, canRemove(tx, user, ch)
+		}
+		if e.Table == "categories" {
+			if err := requireCategoryMaintenance(tx, user); err != nil {
+				return ch, err
+			}
 		}
 		after.Values = maps.Clone(before.Values)
 	default:
@@ -274,9 +298,25 @@ func (access recordAccess) planEdit(tx *gorm.DB, user int64, e RecordEdit) (Reco
 	return ch, nil
 }
 
+func requireCategoryMaintenance(tx *gorm.DB, user int64) error {
+	var ok bool
+	if err := tx.Raw("SELECT COALESCE((SELECT is_admin FROM users WHERE id=? AND deleted_at IS NULL), FALSE)", user).Scan(&ok).Error; err != nil || !ok {
+		return ErrCorrectionSelection
+	}
+	return nil
+}
+
 func canRemove(tx *gorm.DB, user int64, ch RecordChange) error {
 	if ch.Table == "categories" {
-		usage, err := repository.NewCategoryRepository(tx).Usage(tx.Statement.Context, user, ch.ID)
+		var slug string
+		if err := tx.Raw("SELECT slug FROM categories WHERE id=? AND deleted_at IS NULL", ch.ID).Scan(&slug).Error; err != nil {
+			return err
+		}
+		c := model.Category{Slug: slug}
+		if c.IsRoleCategory() {
+			return ErrCorrectionConflict
+		}
+		usage, err := repository.NewCategoryRepository(tx).GlobalUsage(tx.Statement.Context, ch.ID)
 		if err != nil || usage != (repository.CategoryUsage{}) {
 			return ErrCorrectionConflict
 		}
@@ -327,6 +367,11 @@ func (access recordAccess) plan(tx *gorm.DB, user int64, in RecordRequest) (Reco
 				return plan, ErrCorrectionConflict
 			}
 			ch := *c.Record
+			if ch.Table == "categories" {
+				if err := requireCategoryMaintenance(tx, user); err != nil {
+					return plan, err
+				}
+			}
 			current, err := access.state(tx, user, ch.Table, ch.ID, true)
 			if err != nil || !reflect.DeepEqual(current, ch.After) {
 				return plan, ErrCorrectionConflict
@@ -351,7 +396,13 @@ func (access recordAccess) plan(tx *gorm.DB, user int64, in RecordRequest) (Reco
 					if name == nil {
 						return plan, ErrCorrectionConflict
 					}
-					taken, err := repository.NewCategoryRepository(tx).NameTaken(tx.Statement.Context, user, *name, ch.ID)
+					var parentID *int64
+					if raw := ch.Before.Values["parent_id"]; raw != nil {
+						if v, err := strconv.ParseInt(*raw, 10, 64); err == nil && v > 0 {
+							parentID = &v
+						}
+					}
+					taken, err := repository.NewCategoryRepository(tx).NameTaken(tx.Statement.Context, parentID, *name, ch.ID)
 					if err != nil || taken {
 						return plan, ErrCorrectionConflict
 					}

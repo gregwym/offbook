@@ -1101,7 +1101,7 @@ func (w *AutoClassificationWorker) applyTask(ctx context.Context, uid int64, tas
 		}
 		var cat model.Category
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
-			Where("id = ? AND deleted_at IS NULL AND (user_id IS NULL OR user_id = ?)", target, uid).First(&cat).Error; err != nil {
+			Where("id = ? AND deleted_at IS NULL", target).First(&cat).Error; err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				stale = true
 				return nil

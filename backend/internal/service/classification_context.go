@@ -130,7 +130,7 @@ func loadAccountHistory(ctx context.Context, db *gorm.DB, uid, accountID int64, 
 		return out
 	}
 	var cats []model.Category
-	if err := db.WithContext(ctx).Where("(user_id IS NULL OR user_id = ?) AND deleted_at IS NULL", uid).Find(&cats).Error; err != nil {
+	if err := db.WithContext(ctx).Where("deleted_at IS NULL").Find(&cats).Error; err != nil {
 		return out
 	}
 	byID := make(map[int64]model.Category, len(cats))

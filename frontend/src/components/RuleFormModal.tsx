@@ -4,6 +4,7 @@ import { previewDraftRule } from '../api/categorizationRules'
 import { listTransactionTags } from '../api/transactions'
 import { MAX_TAG_LENGTH, mergeTags } from '../lib/tags'
 import { describeManualPicks, describeRuleChanges } from '../lib/ruleChanges'
+import { useAuthStore } from '../store/authStore'
 import type { Account } from '../types/account'
 import type { TagCount } from '../types/transaction'
 import type { Category } from '../types/category'
@@ -116,6 +117,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
   // surface as a generic banner above the form.
   const [error, setError] = useState<string | null>(null)
   const [creatingCategory, setCreatingCategory] = useState<string | null>(null)
+  const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
   const [patternError, setPatternError] = useState<string | null>(null)
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [renameError, setRenameError] = useState<string | null>(null)
@@ -278,7 +280,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             onChange={(value) => {
               setCategoryID(value === '' ? '' : value === KEEP_CATEGORY ? KEEP_CATEGORY : Number(value))
             }}
-            onNew={(name) => setCreatingCategory(name)}
+            onNew={canManageCategories ? (name) => setCreatingCategory(name) : undefined}
           />
           {keepCategory && (
             <p className="mt-1 text-xs text-gray-500">
@@ -286,7 +288,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             </p>
           )}
         </Field>
-        {creatingCategory !== null && (
+        {canManageCategories && creatingCategory !== null && (
           <NewCategoryDialog
             initialName={creatingCategory}
             onCreated={(c) => { setCreatingCategory(null); setCategoryID(c.id); setCategoryError(null) }}

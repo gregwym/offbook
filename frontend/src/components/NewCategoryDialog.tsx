@@ -20,12 +20,12 @@ type Props = {
   initialName?: string
 } & ({ onCreated: (c: Category) => void, stage?: never } | { stage: StageCategory, onCreated?: never })
 
-// NewCategoryDialog creates one of the user's own categories from wherever
-// they are picking one (#581) — a transaction row, the bulk bar, a rule or a
-// budget — so they don't have to know it lives in Settings. The store adds
-// it to every picker at once; the caller selects it in the control that
-// opened the dialog. Focus returns to that control when the dialog closes.
-// With `stage`, nothing is saved here; the caller creates it later.
+// NewCategoryDialog creates a category in the shared catalog from wherever an
+// administrator is picking one (#581) — a transaction row, the bulk bar, a
+// rule or a budget. The store adds it to every picker at once and the caller
+// selects it in the control that opened the dialog. Focus returns to that
+// control when the dialog closes. With `stage`, nothing is saved here; the
+// caller creates it later. The server still rejects non-administrator writes.
 export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialName = '', stage }: Props) {
   const { categories, create } = useCategoriesStore()
   const [name, setName] = useState(initialName)
@@ -80,7 +80,7 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
       <form className="contents" onSubmit={(e) => void submit(e)}>
         <div className="border-b border-gray-200 px-5 py-3">
           <div id="new-category-title" className="text-lg font-semibold text-gray-900">New category</div>
-          <div className="text-sm text-gray-600">{stage ? 'It is created when you apply these changes.' : 'It shows up everywhere you pick a category.'}</div>
+          <div className="text-sm text-gray-600">{stage ? 'It is created when you apply these changes.' : 'It joins the shared catalog everywhere anyone picks a category.'}</div>
         </div>
         <div className="space-y-4 px-5 py-4">
           <div>

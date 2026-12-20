@@ -9,6 +9,10 @@ export function categoryErr(err: unknown, name: string): string {
       return 'Use a name between 1 and 60 characters.'
     case 'INVALID_PARENT':
       return 'That group is no longer available. Pick another or choose None.'
+    case 'CATEGORY_ADMIN_REQUIRED':
+      return 'Only an instance administrator can manage shared categories.'
+    case 'CATEGORY_ROLE_PROTECTED':
+      return 'Income, Transfer and Reconciliation keep their accounting role. Rename them, but do not delete or move them.'
     default: {
       const r = (err as { response?: { data?: { error?: string } } })?.response
       const msg = r?.data?.error ?? (err instanceof Error ? err.message : 'request failed')

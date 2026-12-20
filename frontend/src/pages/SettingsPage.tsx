@@ -22,6 +22,7 @@ import { getHealth } from '../api/health'
 import { useHashAnchor } from '../hooks/useHashAnchor'
 import { getUserSettings, updateUserSettings } from '../api/userSettings'
 import { GlobalAISettingsSection } from '../components/GlobalAISettingsSection'
+import { useAuthStore } from '../store/authStore'
 import { getCategoryUsage } from '../api/categories'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { buildCategoryTree } from '../lib/categoryTree'
@@ -51,13 +52,21 @@ export function SettingsPage() {
   )
 }
 
-// CategoriesSection lets a user add their own categories, rename them
-// (#573), and delete or merge them (#575). Built-in categories stay available and read-only. New categories
-// land in the shared store, so Transactions, Rules and Budgets pickers see
-// them immediately. The unified list groups subcategories under collapsible
-// top-level parents, with temporary expansion while searching (#971).
+// CategoriesSection manages the instance-wide shared catalog. Every member
+// can read and select from it; only an instance administrator sees and can use
+// create, rename/move and merge/delete controls. The server enforces the same
+// permission on every write.
+function categoryPath(c: Category, byID: Map<number, Category>): string {
+  if (c.parent_id != null) {
+    const p = byID.get(c.parent_id)
+    if (p) return `${p.name} / ${c.name}`
+  }
+  return c.name
+}
+
 function CategoriesSection() {
-  const { categories, loaded, error: loadError, fetch, create, rename, remove } = useCategoriesStore()
+  const { categories, loaded, error: loadError, fetch, create, update, remove } = useCategoriesStore()
+  const canManage = useAuthStore((s) => s.user?.is_admin === true)
   const [name, setName] = useState('')
   const [parentID, setParentID] = useState('')
   const [adding, setAdding] = useState(false)
@@ -70,9 +79,8 @@ function CategoriesSection() {
   useEffect(() => { void fetch() }, [fetch])
 
   const tree = useMemo(() => buildCategoryTree(categories), [categories])
-  const byID = new Map(categories.map((c) => [c.id, c]))
-  const mine = categories.filter((c) => c.user_id != null)
-  const hasBuiltIn = categories.some((c) => c.user_id == null)
+  const byID = useMemo(() => new Map(categories.map((c) => [c.id, c])), [categories])
+  const paths = useMemo(() => new Map(categories.map((c) => [c.id, categoryPath(c, byID)])), [categories, byID])
   // Only top-level categories can be a group; the taxonomy is two levels.
   const groups = categories.filter((c) => c.parent_id == null)
   const searchText = query.trim().toLowerCase()
@@ -97,19 +105,21 @@ function CategoriesSection() {
   }
 
   const toggleGroup = (id: number) => {
-    const update = (current: Set<number>) => {
+    const updateSet = (current: Set<number>) => {
       const next = new Set(current)
       if (next.has(id)) next.delete(id)
       else next.add(id)
       return next
     }
-    if (searching) setSearchCollapsed(update)
-    else setExpanded(update)
+    if (searching) setSearchCollapsed(updateSet)
+    else setExpanded(updateSet)
   }
 
-  const renameRow = async (c: Category, next: string) => {
-    const r = await rename(c.id, next)
-    showFlash(`Renamed to “${r.name}”`)
+  const updateRow = async (c: Category, patch: { name?: string; parent_id?: number | null }) => {
+    const r = await update(c.id, patch)
+    if (patch.name !== undefined && patch.parent_id === undefined) showFlash(`Renamed to “${r.name}”`)
+    else if (patch.parent_id !== undefined && patch.name === undefined) showFlash(`Moved “${r.name}”`)
+    else showFlash(`Updated “${r.name}”`)
   }
 
   const deleteRow = async (c: Category, replaceWith: number | 'none') => {
@@ -122,6 +132,7 @@ function CategoriesSection() {
 
   const add = async (e: FormEvent) => {
     e.preventDefault()
+    if (!canManage) return
     if (!name.trim()) {
       setAddError('Enter a name for the category.')
       return
@@ -164,11 +175,12 @@ function CategoriesSection() {
 
       <div className="space-y-4 px-5 py-4">
         <p className="text-sm text-gray-600">
-          Add your own categories to sort spending the way you think about it, such as Coffee or Pets.
-          They show up wherever you pick a category: transactions, rules and budgets.
+          {canManage
+            ? 'All accounts share this category catalog. Add, rename, move, merge or delete categories here; they show up wherever anyone picks a category.'
+            : 'All accounts share this category catalog. An instance administrator manages its names and hierarchy; you can pick any existing category for your transactions, rules and budgets.'}
         </p>
 
-        <form onSubmit={(e) => void add(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
+        {canManage && <form onSubmit={(e) => void add(e)} className="flex flex-col gap-2 sm:flex-row sm:items-end">
           <label className="flex-1 text-sm">
             <span className="mb-1 block font-medium text-gray-700">New category</span>
             <input
@@ -200,7 +212,7 @@ function CategoriesSection() {
           >
             <Plus size={16} /> {adding ? 'Adding…' : 'Add category'}
           </button>
-        </form>
+        </form>}
         {addError && (
           <p id="category-add-error" role="alert" className="text-sm text-red-700">{addError}</p>
         )}
@@ -218,10 +230,8 @@ function CategoriesSection() {
           </div>
           {!loaded && !loadError && <p className="mt-2 text-sm text-gray-400">Loading categories…</p>}
           {loadError && <p className="mt-2 text-sm text-red-700">Couldn't load categories: {loadError}</p>}
-          {loaded && mine.length === 0 && (
-            <p className="mt-2 text-sm text-gray-500">
-              You haven't added any yet.
-            </p>
+          {loaded && categories.length === 0 && (
+            <p className="mt-2 text-sm text-gray-500">No categories yet.</p>
           )}
           {categories.length > 0 && (
             <div className="mt-3 space-y-2">
@@ -251,7 +261,10 @@ function CategoriesSection() {
                       <li key={c.id}>
                         <CategoryRow
                           category={c}
-                          onRename={(next) => renameRow(c, next)}
+                          canManage={canManage}
+                          groups={groups}
+                          paths={paths}
+                          onUpdate={(patch) => updateRow(c, patch)}
                           replacements={categories.filter((x) => x.id !== c.id)}
                           onDelete={(replaceWith) => deleteRow(c, replaceWith)}
                           childCount={hasChildren ? children.length : undefined}
@@ -274,7 +287,10 @@ function CategoriesSection() {
                               parentID={c.id}
                               parentName={c.name}
                               depth={1}
-                              onRename={(next) => renameRow(child.category, next)}
+                              canManage={canManage}
+                              groups={groups}
+                              paths={paths}
+                              onUpdate={(patch) => updateRow(child.category, patch)}
                               replacements={categories.filter((x) => x.id !== child.category.id)}
                               onDelete={(replaceWith) => deleteRow(child.category, replaceWith)}
                             />
@@ -287,9 +303,6 @@ function CategoriesSection() {
                 </ul>
               ) : (
                 <p className="mt-2 text-sm text-gray-500">No matching categories</p>
-              )}
-              {hasBuiltIn && (
-                <p className="text-xs text-gray-500">Built-in categories can't be renamed or deleted.</p>
               )}
             </div>
           )}
@@ -317,11 +330,16 @@ function usageSentence(u: CategoryUsage): string {
   return `${parts.slice(0, -1).join(', ')} and ${parts[parts.length - 1]}`
 }
 
-function CategoryRow({ category, parentID, parentName, onRename, replacements, onDelete, depth = 0, childCount, expanded, controlsID, onToggle }: {
+const roleSlugs = new Set(['income', 'transfer', 'reconciliation'])
+
+function CategoryRow({ category, parentID, parentName, canManage, groups, paths, onUpdate, replacements, onDelete, depth = 0, childCount, expanded, controlsID, onToggle }: {
   category: Category
   parentID?: number
   parentName?: string
-  onRename: (name: string) => Promise<void>
+  canManage: boolean
+  groups: Category[]
+  paths: Map<number, string>
+  onUpdate: (patch: { name?: string; parent_id?: number | null }) => Promise<void>
   replacements: Category[]
   onDelete: (replaceWith: number | 'none') => Promise<void>
   depth?: 0 | 1
@@ -333,24 +351,41 @@ function CategoryRow({ category, parentID, parentName, onRename, replacements, o
   const [deleting, setDeleting] = useState(false)
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState(category.name)
+  const parentText = category.parent_id != null ? String(category.parent_id) : ''
+  const [parentDraft, setParentDraft] = useState(parentText)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const indentation = depth > 0 ? 'pl-9 pr-3' : 'px-3'
+  const roleProtected = roleSlugs.has(category.slug)
+
+  const startEditing = () => {
+    setDraft(category.name)
+    setParentDraft(category.parent_id != null ? String(category.parent_id) : '')
+    setError(null)
+    setEditing(true)
+  }
 
   const save = async (e: FormEvent) => {
     e.preventDefault()
-    if (draft.trim() === category.name) {
-      setEditing(false)
-      return
+    const patch: { name?: string; parent_id?: number | null } = {}
+    if (draft.trim() !== category.name) {
+      if (!draft.trim()) {
+        setError('Enter a name for the category.')
+        return
+      }
+      patch.name = draft.trim()
     }
-    if (!draft.trim()) {
-      setError('Enter a name for the category.')
+    const nextParent = parentDraft ? Number(parentDraft) : null
+    const currentParent = category.parent_id ?? null
+    if (nextParent !== currentParent) patch.parent_id = nextParent
+    if (patch.name === undefined && patch.parent_id === undefined) {
+      setEditing(false)
       return
     }
     setSaving(true)
     setError(null)
     try {
-      await onRename(draft.trim())
+      await onUpdate(patch)
       setEditing(false)
     } catch (err) {
       setError(categoryErr(err, draft.trim()))
@@ -370,9 +405,21 @@ function CategoryRow({ category, parentID, parentName, onRename, replacements, o
             autoFocus
             aria-label={`New name for ${category.name}`}
             onChange={(e) => { setDraft(e.target.value); if (error) setError(null) }}
-            onKeyDown={(e) => { if (e.key === 'Escape') { setEditing(false); setDraft(category.name); setError(null) } }}
+            onKeyDown={(e) => { if (e.key === 'Escape') { setEditing(false); setDraft(category.name); setParentDraft(parentText); setError(null) } }}
             className="min-h-9 min-w-0 flex-1 rounded-md border border-gray-300 px-2 py-1 text-sm"
           />
+          {!roleProtected && <label className="text-xs text-gray-600">
+            <span className="sr-only">Group for {category.name}</span>
+            <select
+              aria-label={`Group for ${category.name}`}
+              value={parentDraft}
+              onChange={(e) => { setParentDraft(e.target.value); if (error) setError(null) }}
+              className="min-h-9 rounded-md border border-gray-300 bg-white px-2 text-sm"
+            >
+              <option value="">None</option>
+              {groups.filter((g) => g.id !== category.id).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
+            </select>
+          </label>}
           <button
             type="submit"
             disabled={saving}
@@ -382,7 +429,7 @@ function CategoryRow({ category, parentID, parentName, onRename, replacements, o
           </button>
           <button
             type="button"
-            onClick={() => { setEditing(false); setDraft(category.name); setError(null) }}
+            onClick={() => { setEditing(false); setDraft(category.name); setParentDraft(parentText); setError(null) }}
             className="min-h-9 rounded-md px-3 text-sm text-gray-700 hover:bg-gray-100"
           >
             Cancel
@@ -398,6 +445,7 @@ function CategoryRow({ category, parentID, parentName, onRename, replacements, o
       <div data-category-id={category.id} data-parent-id={parentID} data-depth={depth} className={`${indentation} py-3`}>
         <DeleteCategoryPanel
           category={category}
+          paths={paths}
           replacements={replacements}
           onCancel={() => setDeleting(false)}
           onDelete={onDelete}
@@ -430,26 +478,29 @@ function CategoryRow({ category, parentID, parentName, onRename, replacements, o
           <span className="font-medium text-gray-900">{category.name}</span>
           {childCount != null && <span className="ml-1 text-xs tabular-nums text-gray-500">({childCount})</span>}
           {parentName && <span className="ml-2 text-xs text-gray-500">in {parentName}</span>}
+          {roleProtected && <span className="ml-2 text-xs text-gray-500">accounting role</span>}
         </span>
       </span>
-      {category.user_id != null && (
+      {canManage && (
         <span className="ml-auto flex shrink-0 items-center gap-1">
           <button
             type="button"
-            onClick={() => { setDraft(category.name); setEditing(true) }}
+            onClick={startEditing}
             aria-label={`Rename ${category.name}`}
             className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-gray-700 hover:bg-gray-100"
           >
             <Pencil size={14} /> Rename
           </button>
-          <button
-            type="button"
-            onClick={() => setDeleting(true)}
-            aria-label={`Delete or merge ${category.name}`}
-            className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-red-700 hover:bg-red-50"
-          >
-            <Trash2 size={14} /> Delete
-          </button>
+          {!roleProtected && (
+            <button
+              type="button"
+              onClick={() => setDeleting(true)}
+              aria-label={`Delete or merge ${category.name}`}
+              className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-sm text-red-700 hover:bg-red-50"
+            >
+              <Trash2 size={14} /> Delete
+            </button>
+          )}
         </span>
       )}
     </div>
@@ -459,8 +510,9 @@ function CategoryRow({ category, parentID, parentName, onRename, replacements, o
 // DeleteCategoryPanel confirms deleting a category (#575). It shows what
 // uses the category and requires somewhere to move it: another category
 // (which merges the two) or Uncategorized.
-function DeleteCategoryPanel({ category, replacements, onCancel, onDelete }: {
+function DeleteCategoryPanel({ category, paths, replacements, onCancel, onDelete }: {
   category: Category
+  paths: Map<number, string>
   replacements: Category[]
   onCancel: () => void
   onDelete: (replaceWith: number | 'none') => Promise<void>
@@ -547,7 +599,7 @@ function DeleteCategoryPanel({ category, replacements, onCancel, onDelete }: {
           >
             <option value="">Choose a category…</option>
             <option value="none">Uncategorized</option>
-            {replacements.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            {replacements.map((c) => <option key={c.id} value={c.id}>{paths.get(c.id) ?? c.name}</option>)}
           </select>
         </label>
       )}
