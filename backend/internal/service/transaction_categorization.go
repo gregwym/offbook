@@ -1668,6 +1668,20 @@ func (b *patternBook) transfer(id int64) bool {
 	return id != 0 && (b.cats[id].Slug == "transfer" || b.cats[value(b.cats[id].ParentID)].Slug == "transfer")
 }
 
+func (b *patternBook) income(id int64) bool {
+	if id == 0 {
+		return false
+	}
+	cat := b.cats[id]
+	var parent *model.Category
+	if cat.ParentID != nil {
+		if p, ok := b.cats[*cat.ParentID]; ok {
+			parent = &p
+		}
+	}
+	return model.IsIncomeCategory(&cat, parent)
+}
+
 // exactChoiceBefore requires valid manual evidence for the same key strictly
 // earlier than the group's earliest target, using transaction date and then
 // id within the same day. Neither a target row nor later records prove history.
@@ -1788,7 +1802,7 @@ func (r *patternRow) count(res *ApplyResult) {
 
 func (b *patternBook) canParent(id int64) bool {
 	c, ok := b.cats[id]
-	return ok && id != 0 && c.ParentID == nil && c.Slug != "transfer" && c.Slug != "income"
+	return ok && id != 0 && c.ParentID == nil && c.Slug != "transfer"
 }
 
 type PatternOption struct {
