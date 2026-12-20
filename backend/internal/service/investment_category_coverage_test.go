@@ -886,7 +886,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("mixed ordinary preview: %v", err)
 		}
-		if f.fake.calls != 0 || mixed.Calls != 0 || mixed.PendingPatterns != 0 || mixed.SavedPatterns != 0 {
+		if f.fake.calls != 0 || mixed.Calls != 0 || mixed.PendingPatterns != 2 || mixed.SavedPatterns != 0 {
 			t.Fatalf("mixed ordinary preview called model: fake=%d result=%+v", f.fake.calls, mixed)
 		}
 		if after := investmentCoverageState(t, f.db, ids); after != allState {
@@ -981,7 +981,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("stale ordinary apply wrote rows")
 		}
 		refreshed, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
-		if err != nil || f.fake.calls != 0 || refreshed.Calls != 0 || refreshed.PendingPatterns != 0 {
+		if err != nil || f.fake.calls != 0 || refreshed.Calls != 0 || refreshed.PendingPatterns != 2 {
 			t.Fatalf("refreshed ordinary preview: %+v err=%v calls=%d", refreshed, err, f.fake.calls)
 		}
 		if after := investmentCoverageState(t, f.db, ids); after != stateAfterUndo {
@@ -1057,7 +1057,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		ids = append(ids, reinvest.sec.ID, reinvest.cash.ID)
 		reinvestLedger := investmentCoverageLedger(t, f.db, ids)
 		reinvestPreview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
-		if err != nil || f.fake.calls != 0 || reinvestPreview.Calls != 0 || reinvestPreview.PendingPatterns != 0 {
+		if err != nil || f.fake.calls != 0 || reinvestPreview.Calls != 0 || reinvestPreview.PendingPatterns != 2 {
 			t.Fatalf("reinvest ordinary preview: %+v err=%v calls=%d", reinvestPreview, err, f.fake.calls)
 		}
 		var reinvestGroup *service.PatternGroup
@@ -1118,7 +1118,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		secondAccount := investmentCoverageAddAccount(t, f.db, f.uid, account.PrimaryQuoteAssetID)
 		makePair(secondAccount, "other-account", "DEBIT", "buy", "buy", 1, -32, day)
 		crossPreview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
-		if err != nil || f.fake.calls != 0 || crossPreview.Calls != 0 || crossPreview.PendingPatterns != 0 {
+		if err != nil || f.fake.calls != 0 || crossPreview.Calls != 0 || crossPreview.PendingPatterns != 2 {
 			t.Fatalf("cross-account ordinary preview: %+v err=%v calls=%d", crossPreview, err, f.fake.calls)
 		}
 		buyGroups := 0
@@ -1286,7 +1286,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatalf("mixed unreviewed ordinary preview: %v", err)
 		}
-		if f.fake.calls != 0 || mixed.Calls != 0 || mixed.PendingPatterns != 49 || mixed.SavedPatterns != 0 {
+		if f.fake.calls != 0 || mixed.Calls != 0 || mixed.PendingPatterns != 51 || mixed.SavedPatterns != 0 {
 			t.Fatalf("mixed unreviewed ordinary preview called model: fake=%d result=%+v", f.fake.calls, mixed)
 		}
 		if after := investmentCoverageState(t, f.db, ids); after != allState {
@@ -1406,7 +1406,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		}
 		// A fresh preview reuses any existing groups and keeps zero writes.
 		refreshed, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
-		if err != nil || f.fake.calls != 0 || refreshed.Calls != 0 || refreshed.PendingPatterns != 49 {
+		if err != nil || f.fake.calls != 0 || refreshed.Calls != 0 || refreshed.PendingPatterns != 51 {
 			t.Fatalf("refreshed unreviewed ordinary preview: %+v err=%v calls=%d", refreshed, err, f.fake.calls)
 		}
 		if after := investmentCoverageState(t, f.db, ids); after != stateAfterUndo {
@@ -1435,17 +1435,26 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		for _, batch := range f.fake.candidates {
 			for _, c := range batch {
 				totalInput++
+				kind := strings.ToLower(c.BankKind)
+				if kind == "transfer" {
+					// The two reviewed generic transfer groups stay one task each
+					// covering all four rows.
+					if c.Count != 4 {
+						t.Fatalf("reviewed transfer task count=%d candidate=%+v", c.Count, c)
+					}
+					inputCounts["other"]++
+					continue
+				}
 				if c.Count != 1 {
 					t.Fatalf("analysis candidate merged trade pairs: count=%d candidate=%+v", c.Count, c)
 				}
-				kind := strings.ToLower(c.BankKind)
 				if kind != "buy" && kind != "sell" {
 					kind = "other"
 				}
 				inputCounts[kind]++
 			}
 		}
-		if totalInput != 49 || inputCounts["buy"] != 24 || inputCounts["sell"] != 24 || inputCounts["other"] != 1 {
+		if totalInput != 51 || inputCounts["buy"] != 24 || inputCounts["sell"] != 24 || inputCounts["other"] != 3 {
 			t.Fatalf("analysis model inputs changed: total=%d kinds=%v", totalInput, inputCounts)
 		}
 		if after := investmentCoverageState(t, f.db, ids); after != stateAfterUndo {
@@ -1548,7 +1557,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		}
 		if reinvestGroup == nil || reinvestGroup.Count != 1 || reinvestGroup.AccountID != f.acct ||
 			otherGroup == nil || otherGroup.Count != 1 || otherGroup.AccountID != secondAccount ||
-			buyCount != 24 || buyAmount.String() != "-768" || separated.PendingPatterns != 2 {
+			buyCount != 24 || buyAmount.String() != "-768" || separated.PendingPatterns != 3 {
 			t.Fatalf("unreviewed separation wrong: reinvest=%+v other=%+v buys=%d amount=%s pending=%d all=%+v",
 				reinvestGroup, otherGroup, buyCount, buyAmount, separated.PendingPatterns, separated.Groups)
 		}

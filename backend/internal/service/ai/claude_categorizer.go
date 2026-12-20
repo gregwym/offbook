@@ -417,7 +417,7 @@ func settleVerdict(v *categorization.Verdict, slugs map[string]struct{}) bool {
 	}
 	switch strings.ToLower(slug) {
 	case "", "none", "null", "n/a", "unknown", "uncertain", "uncategorized":
-		*v = categorization.Verdict{Ref: v.Ref}
+		*v = categorization.Verdict{Ref: v.Ref, Reason: strings.TrimSpace(v.Reason)}
 		return true
 	}
 	words := strings.Join(strings.Fields(strings.NewReplacer("-", " ", "_", " ").Replace(slug)), " ")

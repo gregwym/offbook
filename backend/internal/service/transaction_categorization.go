@@ -682,7 +682,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				}
 				hasName := strings.TrimSpace(value(t.MerchantName)) != "" || !daily && txName != ""
 				analyzable := hasName && (t.Source == "manual" || knownBank || knownInvestment)
-				g.eligible = !fixed && analyzable && (!isInv || !src.SecurityMovement || isInvTrade)
+				g.eligible = !fixed && analyzable && (!isInv || !src.SecurityMovement || isInvTrade || (reopenInvestment && !isInvTrade))
 				// A reviewed row that never received a category only belongs to
 				// active analysis when Organize itself acknowledged it earlier.
 				if !daily && t.ReviewedAt != nil && cat == 0 && value(t.CategorizationMethod) == "" && !reopen {
@@ -696,9 +696,10 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 						g.eligible = g.eligible && !src.SecurityMovement
 					}
 				}
-				// Reopened reviewed history is visible for an explicit choice, not
-				// a new paid batch on the ordinary preview.
-				if reopenInvestment && since == nil {
+				// Reviewed trade-pair history stays visible for an explicit choice,
+				// outside new paid batches. Reviewed investment flows may read a
+				// saved verdict or join pending analysis in the ordinary preview.
+				if reopenInvestment && since == nil && isInvTrade {
 					g.eligible = false
 				}
 				g.bankOnly = bankOnly && analyzable
@@ -1325,6 +1326,10 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 				corroborated := g.mapped == id && g.bank.Confidence == "MEDIUM" && !g.mixed
 				conflict := g.mapped != 0 && g.mapped != id || from != 0 && from != id || g.conflictingChoices
 				g.Review = conflict || !corroborated && (daily || from != 0)
+			} else if reason := strings.TrimSpace(v.Reason); reason != "" {
+				// Keep a model's explicit no-suggestion explanation instead of
+				// falling back to the generic choose-a-category prompt.
+				g.Reason = "AI · " + reason
 			}
 		}
 		if id == 0 && g.mapped == 0 && from != 0 {

@@ -269,15 +269,17 @@ func TestUnlistedCategoryBecomesProposal(t *testing.T) {
 }
 
 // An explicit "no category" stays an answer next to an unusable row, so only
-// the unusable one is sent again.
+// the unusable one is sent again. Its reason is kept for the owner.
 func TestExplicitNoCategoryIsAnAnswer(t *testing.T) {
-	for _, text := range []string{
-		"0,food,0.9,,,ok\n1,none,0.2,,,unclear\n2,food,7,,,bad",
-		`{"verdicts":[{"ref":0,"category_slug":"food","confidence":0.9,"reason":"ok"},{"ref":1,"category_slug":"none","confidence":0.2},{"ref":2,"category_slug":"food","confidence":7}]}`,
+	for _, tc := range []struct {
+		text, reason string
+	}{
+		{"0,food,0.9,,,ok\n1,none,0.2,,,unclear\n2,food,7,,,bad", "unclear"},
+		{`{"verdicts":[{"ref":0,"category_slug":"food","confidence":0.9,"reason":"ok"},{"ref":1,"category_slug":"none","confidence":0.2},{"ref":2,"category_slug":"food","confidence":7}]}`, ""},
 	} {
-		got, err := parseCategorizeJSON(text, 3, map[string]struct{}{"food": {}})
-		if err != service.AnalysisInvalid || len(got) != 2 || got[0].CategorySlug != "food" || got[1] != (categorization.Verdict{Ref: 1}) {
-			t.Fatalf("%s: verdicts=%+v err=%v", text, got, err)
+		got, err := parseCategorizeJSON(tc.text, 3, map[string]struct{}{"food": {}})
+		if err != service.AnalysisInvalid || len(got) != 2 || got[0].CategorySlug != "food" || got[1] != (categorization.Verdict{Ref: 1, Reason: tc.reason}) {
+			t.Fatalf("%s: verdicts=%+v err=%v", tc.text, got, err)
 		}
 	}
 }

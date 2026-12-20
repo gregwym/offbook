@@ -304,7 +304,7 @@ func TestReanalyzeEligiblePatterns(t *testing.T) {
 	}}
 	svc, _ := patternsForTest(t, g, uid, f)
 	normal, err := svc.Organize(ctx, uid, true, service.PatternRequest{})
-	if err != nil || normal.PendingPatterns != 1 || normal.ReanalyzeSince != nil || normal.Estimate != nil {
+	if err != nil || normal.PendingPatterns != 2 || normal.ReanalyzeSince != nil || normal.Estimate != nil {
 		t.Fatalf("ordinary organizer %+v %v", normal, err)
 	}
 	start, err := svc.Organize(ctx, uid, true, service.PatternRequest{Reanalyze: true})
