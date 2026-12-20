@@ -60,7 +60,6 @@ async function mockAPI(page: Page, applyBodies: unknown[]) {
     if (path === '/assets') return json(route, { data: [asset], total: 1 })
     if (path === '/categorization-rules') return json(route, { data: [], total: 0 })
     if (path === '/transactions/tags') return json(route, { data: [], total: 0 })
-    if (path === '/transfers/candidates') return json(route, { data: [], total: 0 })
     if (path === '/categorization-verdicts') return json(route, { data: [], total: 0 })
     if (path === '/categorization-rules/apply-runs/latest') return json(route, { data: null })
     if (path === '/transactions') return json(route, { data: rows, total: rows.length })

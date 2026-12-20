@@ -88,7 +88,6 @@ GET /api/v1/transactions
 GET /api/v1/transactions/:id
 GET /api/v1/transactions/import/jobs/:job_id
 GET /api/v1/transactions/tags
-GET /api/v1/transfers/candidates
 PATCH /api/v1/accounts/:id
 PATCH /api/v1/ai/connections/:id
 PATCH /api/v1/budgets/:id
@@ -164,8 +163,6 @@ POST /api/v1/transactions/bulk-edit/undo
 POST /api/v1/transactions/import/jobs/:job_id/commit
 POST /api/v1/transactions/import/jobs/:job_id/discard
 POST /api/v1/transactions/review
-POST /api/v1/transfers/confirm
-POST /api/v1/transfers/dismiss
 PUT /api/v1/accounts/:id/holding-choice
 PUT /api/v1/accounts/:id/pii
 PUT /api/v1/accounts/:id/shares/:householdID

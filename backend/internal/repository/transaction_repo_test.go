@@ -105,6 +105,7 @@ func TestTransactionRepository_List_Filters(t *testing.T) {
 	g := openTestDB(t)
 	repo := repository.NewTransactionRepository(g)
 	userID, accA, accB, catX, _, ids := seedTxFixture(t, g)
+	txID := ids[3]
 
 	// Helper: assert that the returned rows are EXACTLY the expected fixture indices.
 	// idsByIndex maps fixture row index (0..4) → tx id. Tests reference indices so
@@ -136,6 +137,12 @@ func TestTransactionRepository_List_Filters(t *testing.T) {
 			filter:    repository.TransactionFilter{AccountID: int64Ptr(accB)},
 			wantIDs:   want(2, 3),
 			wantTotal: 2,
+		},
+		{
+			name:      "by exact transaction_id",
+			filter:    repository.TransactionFilter{TransactionID: &txID},
+			wantIDs:   want(3),
+			wantTotal: 1,
 		},
 		{
 			name:      "by category_id X",

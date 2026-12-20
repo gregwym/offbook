@@ -135,7 +135,7 @@ func TestPatternReviewKeepProposal(t *testing.T) {
 }
 
 func TestPatternReviewInbox(t *testing.T) {
-	match, uid, a, b, db := newTransferFixture(t)
+	_, uid, a, b, db := newTransferFixture(t)
 	tx := repository.NewTransactionRepository(db)
 	svc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(db),
 		repository.NewCategoryRepository(db)).WithBulkApply(tx, db).WithAccounts(repository.NewAccountRepository(db))
@@ -149,7 +149,7 @@ func TestPatternReviewInbox(t *testing.T) {
 	mkTxn(t, db, uid, a, amount(-50), withPlaidDefaultCategory(transfer))
 	left := mkTxn(t, db, uid, a, amount(-60))
 	right := mkTxn(t, db, uid, b, amount(60))
-	if _, _, err := match.Confirm(ctx, uid, left.ID, right.ID); err != nil {
+	if err := db.Model(&model.Transaction{}).Where("id IN ?", []int64{left.ID, right.ID}).Update("category_id", transfer).Error; err != nil {
 		t.Fatal(err)
 	}
 	mkTxn(t, db, uid, a, func(r *model.Transaction) { r.Pending = true })
@@ -161,10 +161,6 @@ func TestPatternReviewInbox(t *testing.T) {
 	inv := mkTxn(t, db, uid, a)
 	sourceFor(t, db, inv, "investment", `{"type":"cash","subtype":"dividend"}`)
 	mkTxn(t, db, uid, a, merchant("Uncertain"))
-	pairs, err := match.ProposeMatches(ctx, uid)
-	if err != nil || len(pairs) != 1 {
-		t.Fatal("fixture pair", pairs, err)
-	}
 	p, err := svc.Preview(ctx, uid, "organize")
 	if err != nil {
 		t.Fatal(err)
@@ -204,9 +200,6 @@ func TestPatternReviewInbox(t *testing.T) {
 		if r.CategoryID != nil && *r.CategoryID == transfer {
 			t.Fatal("transfer row left unreviewed", r)
 		}
-	}
-	if after, err := match.ProposeMatches(ctx, uid); err != nil || len(after) != 1 || after[0].A.ID != pairs[0].A.ID || after[0].B.ID != pairs[0].B.ID {
-		t.Fatal("possible transfers changed", after, err)
 	}
 }
 
@@ -313,7 +306,6 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 		db         *gorm.DB
 		uid        int64
 		accA, accB int64
-		match      *service.TransferMatchingService
 		svc        *service.CategorizationRuleService
 		sent       map[string]bool
 	}
@@ -345,9 +337,9 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 				if err := e.svc.DismissAllForTest(ctx, e.uid); err != nil {
 					t.Fatalf("seed old Skip: %v", err)
 				}
-				// Transfer category with a possible pair and without one.
-				moveOut := txWithAmount(t, e, e.accA, -41, merchant("Move Out"), withPlaidDefaultCategory(transfer))
-				moveIn := txWithAmount(t, e, e.accB, 41, merchant("Move In"), withPlaidDefaultCategory(transfer), func(r *model.Transaction) {
+				// Transfer category rows, reviewed and unreviewed.
+				txWithAmount(t, e, e.accA, -41, merchant("Move Out"), withPlaidDefaultCategory(transfer))
+				txWithAmount(t, e, e.accB, 41, merchant("Move In"), withPlaidDefaultCategory(transfer), func(r *model.Transaction) {
 					r.ReviewedAt = new(time.Now().UTC())
 				})
 				txWithAmount(t, e, e.accA, -53, merchant("Move Solo"), withPlaidDefaultCategory(transfer))
@@ -385,16 +377,6 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 				}); err != nil {
 					t.Fatalf("seed split row: %v", err)
 				}
-				pairs, err := e.match.ProposeMatches(ctx, e.uid)
-				if err != nil {
-					t.Fatalf("fixture transfer pair: %v", err)
-				}
-				paired := slices.ContainsFunc(pairs, func(p repository.TransferCandidate) bool {
-					return p.A.ID == moveOut.ID && p.B.ID == moveIn.ID || p.A.ID == moveIn.ID && p.B.ID == moveOut.ID
-				})
-				if !paired {
-					t.Fatalf("fixture transfer category rows with a possible pair were not proposed: %+v", pairs)
-				}
 				return coverageWant{
 					initialReview: []string{"OLD SKIP"},
 					reviewOnly:    []coverageReviewOnly{{merchant: "SPLIT ROW", status: "Split"}},
@@ -427,7 +409,7 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			match, uid, accA, accB, db := newTransferFixture(t)
+			_, uid, accA, accB, db := newTransferFixture(t)
 			sent := map[string]bool{}
 			fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
 				out := make([]categorization.Verdict, 0, len(in))
@@ -440,7 +422,7 @@ func TestOrganizeNeedsReviewCoverage(t *testing.T) {
 				return out
 			}}
 			svc, _ := patternsForTest(t, db, uid, fake)
-			env := &coverageEnv{db: db, uid: uid, accA: accA, accB: accB, match: match, svc: svc, sent: sent}
+			env := &coverageEnv{db: db, uid: uid, accA: accA, accB: accB, svc: svc, sent: sent}
 			want := tc.seed(t, env)
 			ctx := t.Context()
 			txs := repository.NewTransactionRepository(db)

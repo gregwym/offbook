@@ -16,8 +16,10 @@ import (
 // Zero values mean "no filter on that dimension"; nil pointers mean the same.
 // UncategorizedOnly takes precedence over CategoryID — set at most one.
 type TransactionFilter struct {
-	AccountID         *int64
-	AssetID           *int64
+	AccountID *int64
+	AssetID   *int64
+	// TransactionID restricts the list to one exact owned transaction.
+	TransactionID     *int64
 	CategoryID        *int64
 	UncategorizedOnly bool // matches rows with no assigned or default category
 	// CategorizationMethod, when non-empty, restricts to rows where
@@ -275,43 +277,18 @@ type TransactionRepository interface {
 	SoftDeleteByImportJob(ctx context.Context, userID, jobID int64) (int64, error)
 	// CountLiveByImportJobs counts live rows with no other active support.
 	CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error)
-	// ListTransferCandidates is the deterministic matcher for #371: it finds
-	// live kind=flow transactions for userID that are not already a transfer,
-	// pairs each with the closest-by-date opposite-amount, same-asset
-	// transaction in a DIFFERENT account within windowDays, and returns each
-	// live transaction in at most one pair (closest date wins; lower id
-	// breaks ties). Same-asset only — cross-currency matching needs FX
-	// inference and is deferred (see issue #371 "Out of Scope"). Pure read;
-	// nothing is persisted or linked.
-	ListTransferCandidates(ctx context.Context, userID int64, windowDays int) ([]TransferCandidate, error)
-	// LinkTransferPair locks both live rows owned by userID, validates them
-	// and saves both links in one transaction. Results follow request order.
-	LinkTransferPair(ctx context.Context, userID, idA, idB int64) (*model.Transaction, *model.Transaction, error)
 	// UnlinkTransferPair clears is_transfer+transfer_pair_id on transactionID
 	// and its live partner if the link is mutual, scoped to userID.
 	// Returns ErrNotFound if transactionID doesn't exist or isn't currently
 	// linked as a transfer.
 	UnlinkTransferPair(ctx context.Context, userID, transactionID int64) error
-	// DismissTransferPair records that idA and idB are "not a transfer"
-	// (#510): ListTransferCandidates and spend_lines stop proposing the pair.
-	// Both rows must be live and owned by userID (else ErrNotFound); the
-	// ownership check and insert share one DB transaction. Idempotent.
-	DismissTransferPair(ctx context.Context, userID, idA, idB int64) error
-}
-
-// TransferCandidate pairs two live, unmatched kind=flow transactions proposed
-// by ListTransferCandidates as the same real-world transfer. Confirming a
-// candidate (TransferMatchingService.Confirm) is what actually links them —
-// nothing here is auto-applied.
-type TransferCandidate struct {
-	A model.Transaction
-	B model.Transaction
-	// CountsInReports is true when at least one of the two transactions has
-	// a spend_lines line with is_transfer = false (#953). Pairs whose every
-	// line is already excluded (Transfers category/subcategory, all split
-	// lines under Transfers, or hidden) are false so the UI can avoid
-	// claiming they still affect income and spending.
-	CountsInReports bool
+	// ListUnmatchedTransfers returns the account's live, non-hidden,
+	// unpaired rows in the Transfer category or its subcategories, dated
+	// after after's calendar day when after is non-nil and through through's
+	// calendar day, with no live unpaired row in another of the user's
+	// accounts carrying the same asset, the exact opposite amount, and a
+	// date within five days. Read-only; nothing is persisted.
+	ListUnmatchedTransfers(ctx context.Context, userID, accountID int64, after *time.Time, through time.Time) ([]model.Transaction, error)
 }
 
 // CategorizationScopes enumerates the valid `scope` values for
@@ -444,6 +421,9 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	}
 	if f.AssetID != nil {
 		q = q.Where("asset_id = ?", *f.AssetID)
+	}
+	if f.TransactionID != nil {
+		q = q.Where("id = ?", *f.TransactionID)
 	}
 	const reconciliationRow = "source = 'system' AND kind IN ?"
 	reconciliationKinds := []string{model.KindOpeningBalance, model.KindAdjustment}

@@ -19,7 +19,6 @@ type Row = {
   day: number
   hidden?: boolean
   split?: { slug: string; cents: number }[]
-  transfer?: string // pair key: both legs of a confirmed transfer share it
 }
 
 const PREFIX = 'QAM'
@@ -69,7 +68,6 @@ test.describe('acceptance month fixture', () => {
         })))
       created.forEach((c, j) => { ids[i + j] = c.data.id })
     }
-    const pairs = new Map<string, number[]>()
     for (const [i, r] of rows.entries()) {
       if (r.hidden) await send(cookie, 'PATCH', `/transactions/${ids[i]}`, { hidden: true })
       if (r.split) {
@@ -77,11 +75,6 @@ test.describe('acceptance month fixture', () => {
           splits: r.split.map((s) => ({ category_id: cat(s.slug).id, amount: money(s.cents) })),
         })
       }
-      if (r.transfer) pairs.set(r.transfer, [...(pairs.get(r.transfer) ?? []), ids[i]])
-    }
-    for (const [key, pair] of pairs) {
-      expect(pair, `transfer ${key} has two legs`).toHaveLength(2)
-      await api(cookie, '/transfers/confirm', { transaction_id_a: pair[0], transaction_id_b: pair[1] })
     }
     // Buy 4 shares at 251.37 from the deposited cash (1,005.48 out of 1,200.00).
     const asset = (await api(cookie, '/assets/ensure', { symbol: 'QAMVTI', kind: 'equity', display_name: 'QAM Total Market' })).data.id
@@ -95,7 +88,7 @@ test.describe('acceptance month fixture', () => {
     let balances = opening.checking + opening.savings
     for (const r of rows) {
       balances += r.cents
-      if (r.transfer || r.hidden) continue
+      if (r.slug === 'transfer' || r.hidden) continue
       if (r.slug === 'income') { income += r.cents; continue }
       for (const part of r.split ?? [{ slug: r.slug!, cents: r.cents }]) {
         spend[part.slug] = (spend[part.slug] ?? 0) - part.cents
@@ -106,12 +99,10 @@ test.describe('acceptance month fixture', () => {
     const spending = Object.values(spend).reduce((a, b) => a + b, 0)
     for (const v of Object.values(spend)) expect(v, 'every category is net spend').toBeGreaterThan(0)
 
-    // API cross-checks: every seeded row is listed, nothing is left proposed
-    // as a transfer, and spend-by-category matches the fixture per category.
+    // API cross-checks: every seeded row is listed and spend-by-category
+    // matches the fixture per category.
     const listed = await get(cookie, `/transactions?search=${PREFIX}&limit=1`)
     expect(listed.total).toBe(rows.length)
-    const candidates = await get(cookie, '/transfers/candidates')
-    expect(candidates.total, 'no accidental transfer proposals').toBe(0)
     const byCat = await get(cookie, '/dashboard/spend-by-category?period=current_month')
     const apiSpend: Record<string, string> = {}
     for (const c of byCat.data ?? []) apiSpend[c.name] = String(c.amount).replace(/^-/, '')
@@ -279,8 +270,7 @@ test.describe('acceptance month fixture', () => {
 })
 
 // buildMonth returns the deterministic fixture. Every non-transfer amount is
-// unique in absolute value so the transfer matcher can't pair two unrelated
-// rows; only the intended transfer legs mirror each other.
+// unique in absolute value.
 function buildMonth(today: number): Row[] {
   const rand = mulberry32(526)
   const used = new Set<number>()
@@ -316,8 +306,8 @@ function buildMonth(today: number): Row[] {
   ] as const) {
     take(cents)
     const d = day()
-    add({ account: from, cents: -cents, label: `Transfer out ${key}`, day: d, transfer: key })
-    add({ account: to, cents, label: `Transfer in ${key}`, day: d, transfer: key })
+    add({ account: from, cents: -cents, slug: 'transfer', label: `Transfer out ${key}`, day: d })
+    add({ account: to, cents, slug: 'transfer', label: `Transfer in ${key}`, day: d })
   }
 
   const cardCats = ['groceries', 'food-and-dining', 'gas', 'shopping', 'entertainment', 'subscriptions']

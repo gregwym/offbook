@@ -145,7 +145,6 @@ func TestMCPDebugDiagnostics_SavedStateWithOwningGrant(t *testing.T) {
 		{"offbook_history", "deleted_transactions", map[string]any{"account_id": own.ID}, []string{`"deleted_by":"sync"`, `"deleted_at":`}, false},
 		{"offbook_history", "deleted_positions", map[string]any{"account_id": own.ID}, []string{`"total":0`}, false},
 		{"offbook_history", "rule_changes", map[string]any{"run_id": run.ID}, []string{"old-debug-tag"}, false},
-		{"offbook_history", "transfer_candidates", nil, []string{`"total":0`}, false},
 		{"offbook_history", "transfer_dismissals", nil, []string{`"total":0`}, false},
 		{"offbook_sync", "connections", nil, []string{`"has_transaction_cursor":true`, item.PlaidItemID}, false},
 		{"offbook_sync", "errors", map[string]any{"item_id": item.PlaidItemID}, []string{`"source":"offbook_sync_error"`, `"normalized_transaction":`, `"sample-error-row"`, `"plaid_source_transaction_id":"before-relink-id"`}, false},

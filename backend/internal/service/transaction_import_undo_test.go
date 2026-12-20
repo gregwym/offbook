@@ -184,10 +184,7 @@ func TestUndoImport_UnlinksTransferPartner(t *testing.T) {
 		t.Fatal(err)
 	}
 	partner := seedTransferTxn(t, g, userID, other, "", "100")
-	txRepo := repository.NewTransactionRepository(g)
-	if _, _, err := txRepo.LinkTransferPair(ctx, userID, rent.ID, partner.ID); err != nil {
-		t.Fatalf("link: %v", err)
-	}
+	linkTransferDirect(t, g, &rent, partner)
 	if _, err := svc.UndoImport(ctx, userID, accountID, *res.JobID); err != nil {
 		t.Fatalf("undo: %v", err)
 	}
@@ -196,9 +193,7 @@ func TestUndoImport_UnlinksTransferPartner(t *testing.T) {
 	// Single delete of one leg releases the other.
 	a := seedTransferTxn(t, g, userID, accountID, "", "-100")
 	b := seedTransferTxn(t, g, userID, other, "", "100")
-	if _, _, err := txRepo.LinkTransferPair(ctx, userID, a.ID, b.ID); err != nil {
-		t.Fatalf("link: %v", err)
-	}
+	linkTransferDirect(t, g, a, b)
 	if err := svc.SoftDelete(ctx, userID, a.ID); err != nil {
 		t.Fatalf("delete: %v", err)
 	}

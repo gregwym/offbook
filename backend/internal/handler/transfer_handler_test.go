@@ -3,7 +3,6 @@ package handler_test
 import (
 	"net/http"
 	"net/http/httptest"
-	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -13,10 +12,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
-// TestTransferDismiss_RequestValidation covers the branches of
-// POST /transfers/dismiss (#510) that return before the repository runs.
-// Ownership (404) and the effect on spending are covered by the DB tests.
-func TestTransferDismiss_RequestValidation(t *testing.T) {
+// TestTransferUnlink_InvalidID covers the retained unlink action's validation
+// before the repository runs.
+func TestTransferUnlink_InvalidID(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	api := r.Group("/api/v1")
@@ -26,25 +24,16 @@ func TestTransferDismiss_RequestValidation(t *testing.T) {
 	})
 	handler.NewTransferHandler(service.NewTransferMatchingService(nil)).Register(api)
 
-	tests := []struct {
-		name, body, wantCode string
-	}{
-		{"missing ids", `{}`, "INVALID_REQUEST"},
-		{"one id", `{"transaction_id_a":3}`, "INVALID_REQUEST"},
-		{"malformed", `{"transaction_id_a":"x"}`, "INVALID_REQUEST"},
-		{"same id twice", `{"transaction_id_a":3,"transaction_id_b":3}`, "INVALID_TRANSFER_MATCH"},
-	}
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/transfers/dismiss", strings.NewReader(tc.body))
-			req.Header.Set("Content-Type", "application/json")
+	for _, id := range []string{"abc", "0", "-1"} {
+		t.Run(id, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/transactions/"+id+"/unlink-transfer", nil)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 			if w.Code != http.StatusBadRequest {
 				t.Fatalf("status = %d, want 400 (%s)", w.Code, w.Body.String())
 			}
-			if got := codeOf(t, w.Body.Bytes()); got != tc.wantCode {
-				t.Errorf("code = %q, want %q", got, tc.wantCode)
+			if got := codeOf(t, w.Body.Bytes()); got != "INVALID_REQUEST" {
+				t.Errorf("code = %q, want INVALID_REQUEST", got)
 			}
 		})
 	}

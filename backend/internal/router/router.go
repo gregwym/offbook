@@ -88,9 +88,9 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		WithStatementPositions(gormDB, repository.NewAssetRepository(gormDB))
 	transactionHandler := handler.NewTransactionHandler(transactionSvc)
 
-	// Transfer matching (#371): deterministic cross-account pair proposals +
-	// confirm/unlink. Read-only over transactionRepo like reconciliationSvc
-	// above — no pii_repo, no new tables.
+	// Transfer links: unlinking a confirmed pair (#371, retained after #937).
+	// Read-only over transactionRepo like reconciliationSvc above — no
+	// pii_repo, no new tables.
 	transferMatchingSvc := service.NewTransferMatchingService(transactionRepo)
 	transferHandler := handler.NewTransferHandler(transferMatchingSvc)
 
@@ -246,7 +246,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 			registerDebugAdvisor(t, memberRepo, aiSvc)
 			registerDebugPreferences(t, userRepo, userSettingsSvc, scopeSvc, assetRepo, householdSvc)
 			registerDebugImports(t, gormDB, transactionSvc)
-			registerDebugHistory(t, gormDB, transferMatchingSvc)
+			registerDebugHistory(t, gormDB)
 			registerTransferActions(t, transferMatchingSvc)
 			registerDebugSync(t, gormDB, plaidSvc)
 			registerDebugPlaidArchive(t, plaidSourceSvc)

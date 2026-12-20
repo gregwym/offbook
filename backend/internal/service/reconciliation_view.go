@@ -49,6 +49,20 @@ type ReconciliationCheckpoint struct {
 	CanConfirm bool            `json:"can_confirm"`
 	Current    decimal.Decimal `json:"current"`
 	After      decimal.Decimal `json:"after"`
+	// UnmatchedTransfers lists Transfers-category rows from the period this
+	// checkpoint covers that have no opposite-amount, same-asset row in
+	// another of the user's accounts within five days. Computed on read for
+	// this report only; nil when Difference is zero.
+	UnmatchedTransfers *[]UnmatchedTransfer `json:"unmatched_transfers,omitempty"`
+}
+
+// UnmatchedTransfer is one possibly missing transfer leg shown under a
+// mismatched reconciliation checkpoint.
+type UnmatchedTransfer struct {
+	ID          int64           `json:"id"`
+	Date        string          `json:"date"`
+	Description *string         `json:"description,omitempty"`
+	Amount      decimal.Decimal `json:"amount"`
 }
 
 // ReconciliationReport is the per-account reconciliation view (#370):
@@ -149,7 +163,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	anyFlagged := false
 	now := time.Now().UTC()
 	var totals []LedgerTotal
-	for _, o := range observations {
+	for i, o := range observations {
 		tx := byObservation[o.ID]
 		cp := ReconciliationCheckpoint{
 			ObservationID: o.ID, ReportKind: o.ReportKind,
@@ -209,6 +223,25 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			}
 		}
 		cp.Difference = o.ObservedQuantity.Sub(cp.Ledger)
+		if !cp.Difference.IsZero() {
+			var after *time.Time
+			if i+1 < len(observations) {
+				previous := observations[i+1].AsOf.UTC()
+				after = &previous
+			}
+			rows, err := s.txRepo.ListUnmatchedTransfers(ctx, userID, accountID, after, cp.AsOf)
+			if err != nil {
+				return nil, fmt.Errorf("list unmatched transfers: %w", err)
+			}
+			unmatched := make([]UnmatchedTransfer, 0, len(rows))
+			for _, row := range rows {
+				unmatched = append(unmatched, UnmatchedTransfer{
+					ID: row.ID, Date: row.TransactionDate.Format(time.DateOnly),
+					Description: row.Description, Amount: row.Amount,
+				})
+			}
+			cp.UnmatchedTransfers = &unmatched
+		}
 		cp.Latest = !seen && status == ""
 		if cp.Resolution != nil {
 			cp.PriorFold = cp.Resolution.Ledger

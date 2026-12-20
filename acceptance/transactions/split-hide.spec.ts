@@ -26,15 +26,15 @@ test.describe('split and hide journey', () => {
       api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: today, source: 'csv', category_id })
     await tx('QASPLIT Superstore', '-100.00', groceries.id)
     await tx('QASPLIT One-off gadget', '-40.00', gas.id)
-    // A confirmed transfer to savings: both legs are already out of spending.
+    // A transfer-category move to savings: both legs are already out of spending.
     const savings = (await api(cookie, '/accounts', {
       name: 'Split Savings', institution_slug: 'manual', account_type: 'savings', currency: 'USD',
     })).data.id
-    const out = (await tx('QASPLIT Move to savings', '-25.00')).data.id
-    const into = (await api(cookie, '/transactions', {
-      account_id: savings, amount: '25.00', description: 'QASPLIT From checking', transaction_date: today, source: 'csv',
-    })).data.id
-    await api(cookie, '/transfers/confirm', { transaction_id_a: out, transaction_id_b: into })
+    await tx('QASPLIT Move to savings', '-25.00', cat('transfer').id)
+    await api(cookie, '/transactions', {
+      account_id: savings, amount: '25.00', description: 'QASPLIT From checking', transaction_date: today,
+      source: 'csv', category_id: cat('transfer').id,
+    })
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
