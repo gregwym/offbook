@@ -272,11 +272,11 @@ func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) s
 	if !g.isInvestment || g.ReviewOnly {
 		return ""
 	}
-	// A positive uncategorized investment inflow and the existing top-level
-	// Income category have the same income, spending and refund treatment.
+	// A positive uncategorized investment inflow and the Income category or
+	// its subcategories have the same income, spending and refund treatment.
 	// Allow that report-safe move only when every row has consistent income
 	// evidence; ambiguous transfers and reversals keep the report limitation.
-	if !creating && target != 0 && strings.EqualFold(b.cats[target].Slug, "income") && len(g.rows) > 0 {
+	if !creating && b.income(target) && len(g.rows) > 0 {
 		supported := true
 		for i := range g.rows {
 			r := &g.rows[i]
@@ -321,7 +321,7 @@ func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) s
 		if target != 0 && b.transfer(target) {
 			continue
 		}
-		if r.src.SecurityMovement || r.before.Amount.IsPositive() && (target == 0 || b.cats[target].Slug != "income") {
+		if r.src.SecurityMovement || r.before.Amount.IsPositive() && (target == 0 || !b.income(target)) {
 			return investmentReportLimitReason
 		}
 	}

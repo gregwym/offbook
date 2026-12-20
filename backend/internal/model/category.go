@@ -1,6 +1,7 @@
 package model
 
 import (
+	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -41,6 +42,19 @@ func (Category) TableName() string { return "categories" }
 // its stable slug, independent of display name or creator.
 func (c Category) IsReconciliationCategory() bool {
 	return c.Slug == ReconciliationCategorySlug
+}
+
+// IsIncomeCategory reports whether cat is the Income category itself or a
+// direct subcategory of Income. parent is cat's resolved parent, nil for a
+// top-level category.
+func IsIncomeCategory(cat *Category, parent *Category) bool {
+	if cat == nil {
+		return false
+	}
+	if strings.EqualFold(cat.Slug, IncomeCategorySlug) {
+		return true
+	}
+	return parent != nil && strings.EqualFold(parent.Slug, IncomeCategorySlug)
 }
 
 // IsRoleCategory reports whether deleting or re-parenting this category would

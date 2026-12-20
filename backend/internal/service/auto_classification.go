@@ -1024,7 +1024,9 @@ func (w *AutoClassificationWorker) finishVerdictTask(ctx context.Context, queue 
 		}
 		return nil
 	}
-	income := strings.EqualFold(cats[target].Slug, "income")
+	targetCat := cats[target]
+	parentCat := cats[value(targetCat.ParentID)]
+	income := model.IsIncomeCategory(&targetCat, &parentCat)
 	limited := task.reportLimited
 	if task.investment && income {
 		if task.reportLimited && task.incomeSupported {
