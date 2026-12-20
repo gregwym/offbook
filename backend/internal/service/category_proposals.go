@@ -186,6 +186,19 @@ func proposalPurposeKey(g *pattern) string {
 		}
 		kind := proposalEvidenceToken(g.bank.Kind)
 		subtype := proposalEvidenceToken(g.bank.Subtype)
+		if kind == "transfer" && subtype == "transfer" && !g.investmentPair {
+			// Generic provider transfer flows carry their purpose in the
+			// transaction name (rewards, interest and cash movements must not
+			// share or overwrite one another's model proposal).
+			name := g.Merchant
+			if len(g.rows) > 0 {
+				name = classificationPurposeName(&g.rows[0].before)
+			}
+			if name == "" {
+				name = strings.ToUpper(strings.Join(strings.Fields(g.candidate.TransactionName), " "))
+			}
+			return digest("investment-evidence", g.Direction, g.bank.Product, kind, subtype, name)
+		}
 		if kind == "" && subtype == "" && len(g.rows) > 0 {
 			name := normalizeInvestmentTradePurpose(transactionClassificationName(&g.rows[0].before))
 			return digest("investment-evidence", g.Direction, g.bank.Product, name)
