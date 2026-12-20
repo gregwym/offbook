@@ -643,7 +643,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           <button
             type="button"
             onClick={() => setImporting(true)}
-            className="inline-flex items-center gap-2 rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            className="inline-flex items-center gap-2 rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50"
           >
             <Upload size={16} /> Import
           </button>
@@ -709,7 +709,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           <button
             type="button"
             onClick={exitSpending}
-            className="shrink-0 rounded-md border border-indigo-300 bg-white px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+            className="shrink-0 rounded-md border border-indigo-300 bg-surface px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
           >
             Show all transactions
           </button>
@@ -759,7 +759,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium',
             needsReview
               ? 'border-amber-400 bg-amber-50 text-amber-800'
-              : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50',
+              : 'border-gray-300 bg-surface text-gray-700 hover:bg-gray-50',
           ].join(' ')}
         >
           <Eye size={12} />
@@ -777,7 +777,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium md:hidden',
             moreFilterCount > 0
               ? 'border-indigo-300 bg-indigo-50 text-indigo-800'
-              : 'border-gray-300 bg-white text-gray-700 hover:bg-gray-50',
+              : 'border-gray-300 bg-surface text-gray-700 hover:bg-gray-50',
           ].join(' ')}
         >
           <SlidersHorizontal size={12} />
@@ -870,7 +870,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               type="button"
               disabled={reviewBusy}
               onClick={() => void reviewRows(selectedIDs, false)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-surface px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
             >
               <Undo2 size={16} /> Needs review
             </button>
@@ -892,7 +892,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               type="button"
               disabled={reviewBusy}
               onClick={() => void bulkEditRows(hideableSelectedIDs, { hidden: true }, (n) => `${plural(n)} hidden from spending and budgets.`)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-surface px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
             >
               <EyeOff size={16} /> Hide
             </button>
@@ -902,7 +902,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               type="button"
               disabled={reviewBusy}
               onClick={() => void bulkEditRows(selectedIDs, { hidden: false }, (n) => `${plural(n)} back in spending and budgets.`)}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-surface px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
             >
               <Eye size={16} /> Unhide
             </button>
@@ -918,7 +918,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       )}
 
       {/* Keep absolutely positioned screen-reader labels inside the scroll area. */}
-      <div className="table-scroll mt-4 rounded-lg border border-gray-200 bg-white">
+      <div className="table-scroll mt-4 rounded-lg border border-gray-200 bg-surface">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
             <tr>
@@ -1200,7 +1200,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {reviewToast && (
         <div
           role="status"
-          className="fixed inset-x-4 bottom-4 z-30 flex items-center gap-3 rounded-md border border-gray-200 bg-white px-4 py-3 text-sm shadow-lg sm:left-auto sm:max-w-md"
+          className="fixed inset-x-4 bottom-4 z-30 flex items-center gap-3 rounded-md border border-gray-200 bg-surface px-4 py-3 text-sm shadow-lg sm:left-auto sm:max-w-md"
         >
           <Check size={18} className="shrink-0 text-emerald-600" />
           <span className="flex-1 text-gray-900">{reviewToast.message}</span>
@@ -1225,7 +1225,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {bulkToast && (
         <div
           role="status"
-          className="fixed inset-x-4 bottom-4 z-30 flex items-center gap-3 rounded-md border border-gray-200 bg-white px-4 py-3 text-sm shadow-lg sm:left-auto sm:max-w-md"
+          className="fixed inset-x-4 bottom-4 z-30 flex items-center gap-3 rounded-md border border-gray-200 bg-surface px-4 py-3 text-sm shadow-lg sm:left-auto sm:max-w-md"
         >
           <Check size={18} className="shrink-0 text-emerald-600" />
           <span className="flex-1 text-gray-900">{bulkToast.message}</span>
@@ -1249,7 +1249,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       )}
 
       {createdRuleToast && (
-        <div className="fixed bottom-4 right-4 z-30 flex max-w-md items-start gap-3 rounded-md border border-emerald-200 bg-white px-4 py-3 text-sm shadow-lg">
+        <div className="fixed bottom-4 right-4 z-30 flex max-w-md items-start gap-3 rounded-md border border-emerald-200 bg-surface px-4 py-3 text-sm shadow-lg">
           <Sparkles size={18} className="mt-0.5 text-emerald-600" />
           <div className="flex-1">
             <div className="font-medium text-gray-900">{createdRuleToast}</div>
@@ -1875,7 +1875,7 @@ function AccountHeader({ account, onUpdateBalance, onShowAll }: {
   return (
     <section
       aria-label={`Account ${account.name}`}
-      className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-gray-200 bg-white px-4 py-3"
+      className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-gray-200 bg-surface px-4 py-3"
     >
       <div className="min-w-0">
         <h2 className="break-words text-base font-semibold text-gray-900">{account.name}</h2>

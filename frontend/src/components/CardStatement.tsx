@@ -59,7 +59,7 @@ export function CardStatement({ account, checkpoints, onSaved }: {
         ? <p>Statement confirmed · {last.as_of.slice(0, 10)} · {amount(last.observed_quantity)} · {last.resolution.action === 'opening' ? 'Opening corrected' : last.resolution.action === 'adjustment' ? 'Adjustment recorded' : 'Matched'}</p>
         : <h2 className="font-medium">Statement not verified</h2>}
       <form onSubmit={event => { event.preventDefault(); void submit([]) }}>
-        <fieldset disabled={busy} className="space-y-3 rounded-lg border border-gray-200 bg-white p-4">
+        <fieldset disabled={busy} className="space-y-3 rounded-lg border border-gray-200 bg-surface p-4">
           <legend className="px-1 font-semibold">Reconcile a closed statement</legend>
           <p>Use the closing balance on your statement. Leave out payments and charges made after it closed.</p>
           <div className="flex flex-wrap items-end gap-3">

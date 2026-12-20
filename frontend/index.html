@@ -5,6 +5,21 @@
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Offbook</title>
+    <script>
+      (function () {
+        var dark = false;
+        try {
+          var saved = localStorage.getItem('offbook.theme');
+          var media = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)');
+          dark = saved === 'dark' || (saved !== 'light' && !!(media && media.matches));
+        } catch (e) {
+          dark = false;
+        }
+        var root = document.documentElement;
+        root.classList.toggle('dark', dark);
+        root.style.colorScheme = dark ? 'dark' : 'light';
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

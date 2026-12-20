@@ -21,7 +21,7 @@ export function MonthStepper({
     onChange(next >= currentMonth() ? null : next)
   }
   const btn =
-    'inline-flex h-10 w-10 items-center justify-center rounded-md border border-gray-300 bg-white text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40'
+    'inline-flex h-10 w-10 items-center justify-center rounded-md border border-gray-300 bg-surface text-gray-600 hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-40'
   return (
     <nav aria-label={label} className={`${className} flex flex-wrap items-center gap-2`}>
       <button type="button" className={btn} onClick={() => step(-1)} aria-label="Previous month">

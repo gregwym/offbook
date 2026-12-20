@@ -45,6 +45,14 @@ import { AmountDisplay } from '../components/AmountDisplay'
 import { AccountBalance } from '../components/AccountBalance'
 import { DateDisplay } from '../components/DateDisplay'
 import { FALLBACK_PIE_COLORS } from '../components/chartColors'
+import {
+  chartAxisTick,
+  chartLabelFill,
+  chartLabelStrongFill,
+  chartTooltipContentStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+} from '../components/chartTheme'
 import { accountTypeLabel } from '../types/account'
 import { assetKindLabel } from '../types/asset'
 import { PartialBadge } from '../components/PartialBadge'
@@ -69,7 +77,7 @@ export function InsightsPage() {
 
   if (active === SCOPE_HOUSEHOLD && householdId == null) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-white p-8 text-center">
+      <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
         <Wallet size={28} className="mx-auto text-gray-300 mb-2" />
         <h1 className="text-base font-medium text-gray-900">No household yet</h1>
         <p className="text-sm text-gray-500 mt-1">
@@ -97,7 +105,7 @@ export function InsightsPage() {
                 type="button"
                 onClick={() => setSettingPrice(true)}
                 title="Set a price yourself for an asset no provider covers — a private fund, obscure ticker, or collectible."
-                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
+                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
               >
                 Set price
               </button>
@@ -111,7 +119,7 @@ export function InsightsPage() {
       </div>
 
       {result.state === 'loading' && (
-        <div className="rounded-lg border border-gray-200 bg-white px-5 py-8 text-center text-sm text-gray-400">
+        <div className="rounded-lg border border-gray-200 bg-surface px-5 py-8 text-center text-sm text-gray-400">
           Loading…
         </div>
       )}
@@ -205,7 +213,7 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyIncomplete:
         onClick={() => void run()}
         disabled={busy}
         title="Refresh current prices and fill gaps in crypto history. Coinbase receives USD pairs and date ranges. USDC is estimated locally at $1 for missing days."
-        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
       >
         <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />
         {busy ? 'Refreshing…' : 'Refresh prices'}
@@ -234,7 +242,7 @@ function isFreshSignup(data: InsightsData): boolean {
 
 function FreshSignupEmpty() {
   return (
-    <div className="rounded-lg border border-dashed border-gray-300 bg-white p-10 text-center">
+    <div className="rounded-lg border border-dashed border-gray-300 bg-surface p-10 text-center">
       <Wallet size={32} className="mx-auto text-gray-300 mb-3" />
       <h2 className="text-lg font-medium text-gray-900">Add your first account</h2>
       <p className="mt-1 text-sm text-gray-500">
@@ -270,7 +278,7 @@ function NetWorthBand({
   const unpriced = data.net_worth_complete ? [] : (data.net_worth_unpriced ?? [])
   const hasPartialMonths = trend.some((p) => !p.complete)
   return (
-    <section className="rounded-lg border border-gray-200 bg-white p-5">
+    <section className="rounded-lg border border-gray-200 bg-surface p-5">
       <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <div>
           <div className="text-xs font-medium uppercase tracking-wider text-gray-500">
@@ -362,9 +370,12 @@ function NetWorthBand({
                     complete: p.complete,
                   }))}
                 >
-                  <XAxis dataKey="date" tick={{ fontSize: 10 }} />
+                  <XAxis dataKey="date" tick={{ ...chartAxisTick, fontSize: 10 }} />
                   <YAxis hide />
                   <Tooltip
+                    contentStyle={chartTooltipContentStyle}
+                    labelStyle={chartTooltipLabelStyle}
+                    itemStyle={chartTooltipItemStyle}
                     formatter={(v, _name, item) => {
                       const text = typeof v === 'number' ? v.toFixed(2) : String(v)
                       const point = item?.payload as { complete?: boolean } | undefined
@@ -388,8 +399,8 @@ function NetWorthBand({
                           cx={props.cx}
                           cy={props.cy}
                           r={3.5}
-                          fill="#FFFBEB"
-                          stroke="#D97706"
+                          fill="var(--color-amber-50)"
+                          stroke="var(--color-amber-600)"
                           strokeWidth={1.5}
                         />
                       ) : (
@@ -469,7 +480,7 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
   if (rows.length === 1) {
     const only = rows[0]
     return (
-      <section className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-gray-200 bg-white px-5 py-3">
+      <section className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-gray-200 bg-surface px-5 py-3">
         <div className="flex items-center gap-2">
           <PieChartIcon size={16} className="text-gray-500" />
           <h2 className="text-sm font-medium uppercase tracking-wider text-gray-500">
@@ -495,7 +506,7 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
     )
   }
   return (
-    <section className="rounded-lg border border-gray-200 bg-white p-5">
+    <section className="rounded-lg border border-gray-200 bg-surface p-5">
       <div className="flex items-center gap-2">
         <PieChartIcon size={16} className="text-gray-500" />
         <h2 className="text-sm font-medium uppercase tracking-wider text-gray-500">
@@ -535,7 +546,12 @@ function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: 
                     <Cell key={i} fill={FALLBACK_PIE_COLORS[i % FALLBACK_PIE_COLORS.length]} />
                   ))}
                 </Pie>
-                <Tooltip formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))} />
+                <Tooltip
+                  contentStyle={chartTooltipContentStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  itemStyle={chartTooltipItemStyle}
+                  formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))}
+                />
               </PieChart>
             </ResponsiveContainer>
           )}
@@ -617,7 +633,7 @@ function SpendingBand({ data }: { data: InsightsData }) {
   const when = month ? `in ${monthLabel(month)}` : 'in this period yet'
   const max = rows.reduce((acc, r) => Math.max(acc, num(r.amount)), 0)
   return (
-    <section className="rounded-lg border border-gray-200 bg-white p-5">
+    <section className="rounded-lg border border-gray-200 bg-surface p-5">
       <div className="flex items-center gap-2">
         <TrendingUp size={16} className="text-gray-500" />
         <h2 className="text-sm font-medium uppercase tracking-wider text-gray-500">
@@ -928,6 +944,9 @@ function CashFlowTrend({
                 />
                 <YAxis hide />
                 <Tooltip
+                  contentStyle={chartTooltipContentStyle}
+                  labelStyle={chartTooltipLabelStyle}
+                  itemStyle={chartTooltipItemStyle}
                   labelFormatter={(key) => monthLabel(String(key))}
                   formatter={(v) => (typeof v === 'number' ? Math.abs(v).toFixed(2) : String(v))}
                 />
@@ -992,7 +1011,7 @@ function CashFlowTrend({
 function MonthTick({ x, y, label, selected }: { x: number; y: number; label?: MonthTickLabel; selected: boolean }) {
   if (!label) return null
   return (
-    <text x={x} y={y + 10} textAnchor="middle" fontSize={10} fill={selected ? '#111827' : '#6B7280'} fontWeight={selected ? 600 : 400}>
+    <text x={x} y={y + 10} textAnchor="middle" fontSize={10} fill={selected ? chartLabelStrongFill : chartLabelFill} fontWeight={selected ? 600 : 400}>
       <tspan x={x}>{label.month}</tspan>
       {label.year && <tspan x={x} dy={11}>{label.year}</tspan>}
     </text>
@@ -1152,7 +1171,7 @@ function BudgetsGoalsBand({ data }: { data: InsightsData }) {
   const goalsHref = data.scope === 'household' ? '/h/goals' : '/savings-goals'
   return (
     <section className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-      <div className="rounded-lg border border-gray-200 bg-white p-5">
+      <div className="rounded-lg border border-gray-200 bg-surface p-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Target size={16} className="text-gray-500" />
@@ -1217,7 +1236,7 @@ function BudgetsGoalsBand({ data }: { data: InsightsData }) {
         )}
       </div>
 
-      <div className="rounded-lg border border-gray-200 bg-white p-5">
+      <div className="rounded-lg border border-gray-200 bg-surface p-5">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <PiggyBank size={16} className="text-gray-500" />
@@ -1264,7 +1283,7 @@ function BudgetsGoalsBand({ data }: { data: InsightsData }) {
 // ───── Band 5: account list summary ─────
 function AccountsBand({ data }: { data: InsightsData }) {
   return (
-    <section className="rounded-lg border border-gray-200 bg-white">
+    <section className="rounded-lg border border-gray-200 bg-surface">
       <header className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
         <LineChartIcon size={16} className="text-gray-500" />
         <h2 className="text-sm font-medium uppercase tracking-wider text-gray-500">

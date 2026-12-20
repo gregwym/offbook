@@ -683,7 +683,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                   <p className="font-medium">Send to this destination</p>
                   <p className="text-indigo-900">{account?.name ?? 'Selected account'} · “{file.name}” · {Math.max(1, Math.round(file.size / 1024))} KB</p>
                 </div>
-                <span className="rounded border border-indigo-300 bg-white/70 px-2 py-0.5 text-xs">
+                <span className="rounded border border-indigo-300 bg-surface/70 px-2 py-0.5 text-xs">
                   PDF or photo · {isNativePdfTarget(file, extractionTarget) ? 'original PDF' : file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name) ? 'original photo' : 'page images + readable text'}
                 </span>
               </div>
@@ -783,7 +783,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 type="button"
                 onClick={() => void runExtract(true)}
                 disabled={working}
-                className="mt-1.5 rounded-md border border-amber-400 bg-white px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
+                className="mt-1.5 rounded-md border border-amber-400 bg-surface px-2.5 py-1 text-xs font-medium text-amber-900 hover:bg-amber-100 disabled:opacity-50"
               >
                 Extract again
               </button>
@@ -821,7 +821,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         {preview && mode === 'ai' && <StatementPreviewHeader result={preview} account={account} />}
 
         {preview && mode === 'ai' && job?.content_hash && (
-          <section aria-label="Original document" className="rounded-md border border-gray-200 bg-white px-3 py-2 text-xs text-gray-700">
+          <section aria-label="Original document" className="rounded-md border border-gray-200 bg-surface px-3 py-2 text-xs text-gray-700">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium text-gray-800">Original document for checking:</span>
               {originalURL ? (
@@ -931,7 +931,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 type="button"
                 onClick={() => runCSV(false)}
                 disabled={busy !== false || !file}
-                className="rounded-md border border-indigo-300 bg-white px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                className="rounded-md border border-indigo-300 bg-surface px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
               >
                 {busy === 'preview' ? 'Previewing…' : 'Preview'}
               </button>
@@ -961,7 +961,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 type="button"
                 onClick={() => void discardPreview()}
                 disabled={working || jobID == null}
-                className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
+                className="rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
               >
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
@@ -1164,7 +1164,7 @@ function PreviewSummary({
       </div>
 
       {result.error_count > 0 && (
-        <p role="status" className="rounded-md border border-red-200 bg-white px-3 py-2 text-sm text-red-800">
+        <p role="status" className="rounded-md border border-red-200 bg-surface px-3 py-2 text-sm text-red-800">
           {result.error_count === 1 ? '1 row can’t be read and will be skipped' : `${result.error_count} rows can’t be read and will be skipped`}
           {' '}(listed first below). To bring {result.error_count === 1 ? 'it' : 'them'} in, fix the file and import it
           again; rows already imported won’t be duplicated.
@@ -1457,7 +1457,7 @@ function ImportHistoryList({
                   type="button"
                   disabled={busy}
                   onClick={() => onResume(job)}
-                  className="rounded border border-indigo-300 bg-white px-2 py-1 text-xs font-medium text-indigo-700 disabled:opacity-50"
+                  className="rounded border border-indigo-300 bg-surface px-2 py-1 text-xs font-medium text-indigo-700 disabled:opacity-50"
                 >
                   Resume preview
                 </button>

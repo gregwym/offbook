@@ -15,7 +15,7 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
   const withoutPosition = sources.filter((source) => !positions.some((p) => p.asset_id === source.target_id))
 
   return (
-    <section className="mt-4 rounded-lg border border-gray-200 bg-white" aria-labelledby="holdings-title">
+    <section className="mt-4 rounded-lg border border-gray-200 bg-surface" aria-labelledby="holdings-title">
       <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-3 sm:px-4">
         <h2 id="holdings-title" className="font-semibold text-gray-900">Holdings</h2>
         {!account.holdings_pending && (

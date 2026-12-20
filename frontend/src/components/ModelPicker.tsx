@@ -131,13 +131,13 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
           aria-controls={open ? listId : undefined}
           disabled={disabled}
           onClick={() => (open ? close() : show())}
-          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-gray-300 bg-white px-2.5 text-sm text-gray-700 hover:bg-gray-50 disabled:bg-gray-50 disabled:text-gray-500"
+          className="inline-flex min-h-11 shrink-0 items-center gap-1 rounded-md border border-gray-300 bg-surface px-2.5 text-sm text-gray-700 hover:bg-gray-50 disabled:bg-gray-50 disabled:text-gray-500"
         >
           <ChevronDown size={14} aria-hidden="true" /> Browse
         </button>
       </div>
       {open && (
-        <div className="mt-1 rounded-lg border border-gray-300 bg-white shadow-lg">
+        <div className="mt-1 rounded-lg border border-gray-300 bg-surface shadow-lg">
           <input
             autoFocus
             type="search"
@@ -179,7 +179,7 @@ export function ModelPicker({ label, value, models, hint, onChange, onRetry, dis
         <button
           type="button"
           onClick={onRetry}
-          className="mt-1 inline-flex items-center gap-1 rounded border border-indigo-300 bg-white px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
+          className="mt-1 inline-flex items-center gap-1 rounded border border-indigo-300 bg-surface px-2 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-50"
         >
           <RefreshCw size={12} aria-hidden="true" /> Retry loading models
         </button>

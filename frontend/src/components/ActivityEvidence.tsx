@@ -20,7 +20,7 @@ export function ActivityEvidence({ accountId, unit, changed }: { accountId: numb
       setBusy(false)
     }
   }
-  return <details className="mb-4 rounded-lg border border-gray-200 bg-white px-4 text-sm"
+  return <details className="mb-4 rounded-lg border border-gray-200 bg-surface px-4 text-sm"
     onToggle={(e) => { if (e.currentTarget.open) void fetchRows() }}>
     <summary className="cursor-pointer py-3 font-medium">Transaction evidence &amp; possible duplicates</summary>
     {error && <p role="alert" className="pb-2 text-amber-900">{error} <button type="button" className="underline" onClick={() => void fetchRows()}>Refresh</button></p>}

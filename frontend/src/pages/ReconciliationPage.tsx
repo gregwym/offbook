@@ -106,14 +106,14 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
     <div>
       <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">Ledger and reports</h2>
-        <button type="button" className="rounded-md border bg-white px-3 py-2 text-sm text-indigo-800" onClick={() => setImporting(true)}>Import statement</button>
+        <button type="button" className="rounded-md border bg-surface px-3 py-2 text-sm text-indigo-800" onClick={() => setImporting(true)}>Import statement</button>
       </div>
       {importing && <ImportTransactionsModal initialAccountID={accountId} accounts={[account]} onClose={() => setImporting(false)} onImported={refresh} onUndone={refresh} />}
       {report?.totals?.map((total) => {
         const reports = report.checkpoints.filter((p) => p.asset_id === total.asset_id)
         const latest = reports.find((p) => !p.resolution && p.report_kind !== 'closing')
         const statement = reports.find((p) => p.resolution || p.report_kind === 'closing')
-        return <section key={total.asset_id} className="mb-3 grid gap-2 rounded-lg border border-gray-200 bg-white p-4 text-sm tabular-nums sm:grid-cols-2">
+        return <section key={total.asset_id} className="mb-3 grid gap-2 rounded-lg border border-gray-200 bg-surface p-4 text-sm tabular-nums sm:grid-cols-2">
           <div>
             <p className="font-medium">Posted ledger · {symbol(total.asset_id)}</p>
             <p className="text-lg">{total.posted}</p>
@@ -152,7 +152,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         const unit = symbol(cp.asset_id)
         const entries = report?.related?.[cp.asset_id] ?? []
         return (
-          <section key={cp.observation_id} className="mb-4 space-y-3 rounded-lg border border-amber-200 bg-white p-4 text-sm wrap-anywhere">
+          <section key={cp.observation_id} className="mb-4 space-y-3 rounded-lg border border-amber-200 bg-surface p-4 text-sm wrap-anywhere">
             <h2 className="font-semibold text-amber-900">{unit} difference · {cp.difference} {unit}</h2>
             <p>{reportedSubject(cp.source)} {cp.observed_quantity} {unit} on {cp.as_of.slice(0, 10)}. Your ledger on that date shows {cp.ledger} {unit}.</p>
             <p>Check for missing, pending or duplicate transactions first.</p>
@@ -208,7 +208,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
       {loading && <p className="mt-6 text-sm text-gray-500">Loading…</p>}
 
       {!loading && report && report.checkpoints.length === 0 && (
-        <p className="mt-6 rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-sm text-gray-500">
+        <p className="mt-6 rounded-lg border border-gray-200 bg-surface px-4 py-6 text-center text-sm text-gray-500">
           No balances reported yet.
         </p>
       )}
@@ -217,7 +217,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         <summary className="cursor-pointer py-3 font-medium">Balance history ({report.checkpoints.length})</summary>
         <p className="text-sm text-gray-500">{unverified ? 'These reports show past balances. Differences here do not call for an adjustment.' : RECONCILIATION_INTRO}</p>
       {!loading && report && report.checkpoints.length > 0 && wide && (
-        <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-white">
+        <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
           <table className="min-w-full divide-y divide-gray-200 text-sm">
             <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
               <tr>
@@ -316,7 +316,7 @@ function CheckpointCard(props: CheckpointProps) {
   const { cp, acknowledging } = props
   return (
     <li
-      className={`rounded-lg border px-4 py-3 text-sm ${cp.needs_attention ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-white'}`}
+      className={`rounded-lg border px-4 py-3 text-sm ${cp.needs_attention ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-surface'}`}
     >
       <div className="flex items-center justify-between gap-2 text-xs text-gray-500">
         <TimeAgo when={cp.as_of} /> · {props.unit}
