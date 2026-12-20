@@ -289,7 +289,8 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(await screen.findByText('Confirm new categories')).toBeVisible()
     expect(screen.queryByText(/API charges|without sending|Optional AI/)).toBeNull()
     press('Continue')
-    expect(screen.getByText('Needs your choice · 4 transactions')).toBeVisible()
+    expect(screen.getByText('Needs your choice · 3 transactions')).toBeVisible()
+    expect(screen.getByText('AI would change existing categories · 1 transaction')).toBeVisible()
     const cafe = screen.getByRole('checkbox', { name: 'Cafe · 3 out' })
     expect(cafe).not.toBeChecked()
     expect(screen.getByRole('button', { name: 'Category for Cafe' })).toHaveTextContent('Create Dining / Coffee')
@@ -1950,7 +1951,7 @@ describe('TransactionsPage re-analysis (#954)', () => {
     expect(bodies).toEqual([{ scope: 'organize', dry_run: true }, { scope: 'organize', dry_run: true, reanalyze: true }])
 
     fireEvent.click(within(panel).getByRole('button', { name: 'Start' }))
-    expect(await screen.findByText('Needs your choice · 4 transactions')).toBeVisible()
+    expect(await screen.findByText('AI would change existing categories · 4 transactions')).toBeVisible()
     expect(screen.getByText(/AI suggests Groceries instead of Dining/)).toBeVisible()
     expect(screen.queryByRole('button', { name: 'Re-analyze all merchants' })).toBeNull()
     const row = screen.getByRole('checkbox', { name: 'STORE · 4 out' })
