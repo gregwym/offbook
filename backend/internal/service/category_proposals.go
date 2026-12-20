@@ -31,18 +31,32 @@ type categoryProposal struct {
 
 // Daily runs defer a valid new category for a repeated individual pattern.
 // Only the interactive organizer combines evidence across patterns.
+// normalizedCategoryKey compares category names by slug and ignores a trailing
+// plural s, so "Investment" and "Investments" (and other singular/plural
+// spellings) identify the same category for matching and new-parent choice.
+func normalizedCategoryKey(name string) string {
+	key := slugify(name)
+	if len(key) > 1 && strings.HasSuffix(key, "s") {
+		key = strings.TrimSuffix(key, "s")
+	}
+	return key
+}
+
 func (b *patternBook) needsCategoryReview(g *pattern) bool {
 	v := g.verdict
 	name := strings.TrimSpace(v.NewName)
 	return g.Direction == categorization.AmountSignDebit && g.Count > 1 && name != "" &&
 		utf8.RuneCountInString(name) <= MaxCategoryName && (v.Parent == "" || b.canParent(b.slugs[v.Parent])) &&
-		!slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return strings.EqualFold(o.Name, name) })
+		!slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool {
+			return normalizedCategoryKey(o.Name) == normalizedCategoryKey(name)
+		})
 }
 
 func (b *patternBook) findCategoryByName(name string) (int64, bool) {
 	var found int64
+	key := normalizedCategoryKey(name)
 	for id, c := range b.cats {
-		if id == 0 || c.ID == 0 || !strings.EqualFold(c.Name, name) {
+		if id == 0 || c.ID == 0 || normalizedCategoryKey(c.Name) != key {
 			continue
 		}
 		if found != 0 && found != id {
@@ -418,13 +432,13 @@ func (b *patternBook) matchingExistingCategory(name string, parent int64, newPar
 	if strings.TrimSpace(newParent) != "" {
 		return 0, false
 	}
-	key := slugify(name)
+	key := normalizedCategoryKey(name)
 	var found int64
 	for id, c := range b.cats {
 		if id == 0 || c.ID == 0 || c.IsReconciliationCategory() {
 			continue
 		}
-		if c.Slug != key && slugify(c.Name) != key {
+		if normalizedCategoryKey(c.Slug) != key && normalizedCategoryKey(c.Name) != key {
 			continue
 		}
 		if parent == 0 {
@@ -602,6 +616,76 @@ func (b *patternBook) discoverCategories(threshold float64) {
 			continue
 		}
 		missing = append(missing, canonicalPool{pool: pool, choice: choice})
+	}
+
+	// Normalize new parent spellings across the whole preview: names that
+	// differ only by a trailing plural s share one key, and every proposal uses
+	// the spelling with the highest support (rows, then groups, then lexical).
+	// This keeps e.g. "Investment" rewards under the same new "Investments" root
+	// as buy and sell proposals in this pass.
+	if len(missing) > 0 {
+		type spellingTally struct {
+			raw    string
+			rows   int
+			groups int
+		}
+		spellings := map[string]map[string]*spellingTally{}
+		winners := map[string]string{}
+		record := func(raw string, g *pattern) {
+			raw = strings.Join(strings.Fields(raw), " ")
+			if raw == "" {
+				return
+			}
+			parentKey := normalizedCategoryKey(raw)
+			lower := strings.ToLower(raw)
+			bucket := spellings[parentKey]
+			if bucket == nil {
+				bucket = map[string]*spellingTally{}
+				spellings[parentKey] = bucket
+			}
+			tally := bucket[lower]
+			if tally == nil {
+				tally = &spellingTally{raw: raw}
+				bucket[lower] = tally
+			}
+			tally.rows += voteTotal(g)
+			tally.groups++
+		}
+		for _, result := range missing {
+			for _, entry := range result.pool.entries {
+				record(entry.choice.newParent, entry.g)
+			}
+		}
+		for parentKey, bucket := range spellings {
+			bestLower, bestRaw := "", ""
+			bestRows, bestGroups := 0, 0
+			for lower, tally := range bucket {
+				if betterProposalSupport(tally.rows, tally.groups, lower, bestRows, bestGroups, bestLower, bestRaw != "") {
+					bestLower, bestRaw, bestRows, bestGroups = lower, tally.raw, tally.rows, tally.groups
+				}
+			}
+			if bestRaw != "" {
+				winners[parentKey] = bestRaw
+			}
+		}
+		for i := range missing {
+			result := &missing[i]
+			for j := range result.pool.entries {
+				entry := &result.pool.entries[j]
+				raw := strings.Join(strings.Fields(entry.choice.newParent), " ")
+				if raw != "" {
+					if canonical := winners[normalizedCategoryKey(raw)]; canonical != "" {
+						entry.choice.newParent = canonical
+					}
+				}
+			}
+			raw := strings.Join(strings.Fields(result.choice.newParent), " ")
+			if raw != "" {
+				if canonical := winners[normalizedCategoryKey(raw)]; canonical != "" {
+					result.choice.newParent = canonical
+				}
+			}
+		}
 	}
 
 	// Combine proposals only after each purpose has one canonical name and

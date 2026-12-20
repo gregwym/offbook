@@ -59,6 +59,17 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 	if totalRows != 114 {
 		t.Fatalf("synthetic rows=%d, want 114", totalRows)
 	}
+	crypto, err := repository.NewAssetRepository(f.db).EnsureBySymbolKind(ctx, "B5INV", model.AssetKindCrypto, "Synthetic batch5 trade unit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const tradePairs = 70
+	for i := range 40 {
+		investmentCoveragePair(t, f.db, f.uid, f.acct, crypto.ID, usdID, "DEBIT", "buy", "buy", 1, int64(-100*(i+1)))
+	}
+	for i := range tradePairs - 40 {
+		investmentCoveragePair(t, f.db, f.uid, f.acct, crypto.ID, usdID, "CREDIT", "sell", "sell", -1, int64(100*(i+1)))
+	}
 	parentFor := func(c categorization.Candidate) string {
 		if c.AccountID == secondAccount {
 			return "Investments"
@@ -68,19 +79,27 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 	f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
 		out := make([]categorization.Verdict, 0, len(in))
 		for _, c := range in {
-			out = append(out, categorization.Verdict{
+			v := categorization.Verdict{
 				Ref: c.Ref, NewName: "Investment Income", Parent: parentFor(c),
 				Confidence: .95, Reason: "synthetic investment income evidence",
-			})
+			}
+			switch strings.ToLower(c.BankKind) {
+			case "buy":
+				v.NewName, v.Parent, v.Reason = "Investment Purchases", "Investments", "synthetic trade evidence"
+			case "sell":
+				v.NewName, v.Parent, v.Reason = "Investment Sales", "Investments", "synthetic trade evidence"
+			}
+			out = append(out, v)
 		}
 		return out
 	}
 	start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
-	if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != len(groups) {
+	if err != nil || start.ReanalyzeSince == nil || start.PendingPatterns != len(groups)+tradePairs {
 		t.Fatalf("start full analysis: %+v err=%v", start, err)
 	}
 	var analyzed service.ApplyResult
 	key := start.AnalysisKey
+	analysisCalls := 0
 	for {
 		step, stepErr := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
 			Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: key,
@@ -90,18 +109,20 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 		}
 		key = step.AnalysisKey
 		analyzed = step
+		analysisCalls++
 		if step.PendingPatterns == 0 {
 			break
 		}
 	}
-	if analyzed.PendingPatterns != 0 || f.fake.calls != 2 {
-		t.Fatalf("full analysis: %+v calls=%d", analyzed, f.fake.calls)
+	if analyzed.PendingPatterns != 0 || analysisCalls == 0 || f.fake.calls != analysisCalls {
+		t.Fatalf("full analysis: %+v calls=%d fake=%d want=%d", analyzed, analysisCalls, f.fake.calls, analysisCalls)
 	}
 	preview, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{})
-	if err != nil || preview.PendingPatterns != 0 || f.fake.calls != 2 {
+	if err != nil || preview.PendingPatterns != 0 || f.fake.calls != analysisCalls {
 		t.Fatalf("ordinary preview: %+v calls=%d err=%v", preview, f.fake.calls, err)
 	}
 	total := 0
+	tradeGroups := 0
 	for _, want := range groups {
 		matches := 0
 		for _, g := range preview.Groups {
@@ -110,7 +131,7 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 			}
 			matches++
 			total += g.Count
-			if !g.Create || g.To != "Investment Income" || g.Parent != "Investment" || !g.ParentNew || g.NoSuggestion ||
+			if !g.Create || g.To != "Investment Income" || g.Parent != "Investments" || !g.ParentNew || g.NoSuggestion ||
 				strings.Contains(g.Reason, "Conflicting category proposals") || strings.Contains(g.Reason, "choose a category") ||
 				!strings.Contains(g.Reason, "synthetic investment income evidence") ||
 				strings.Contains(g.Reason, "AI suggested") {
@@ -121,12 +142,75 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 			t.Fatalf("%s on account %d groups=%d, want 1: %+v", want.desc, want.account, matches, preview.Groups)
 		}
 	}
-	if total != totalRows || len(preview.Groups) != len(groups) {
-		t.Fatalf("merged proposal rows=%d groups=%d, want %d/%d", total, len(preview.Groups), totalRows, len(groups))
+	parentSpellings := map[string]bool{}
+	for _, g := range preview.Groups {
+		if g.ParentNew {
+			parentSpellings[g.Parent] = true
+		}
+		if g.Create && (g.To == "Investment Purchases" || g.To == "Investment Sales") {
+			tradeGroups++
+			if g.Parent != "Investments" || !g.ParentNew {
+				t.Fatalf("trade proposal parent wrong: %+v", g)
+			}
+		}
+	}
+	if total != totalRows {
+		t.Fatalf("merged reward proposal rows=%d, want %d", total, totalRows)
+	}
+	if tradeGroups != 2 {
+		t.Fatalf("trade proposal groups=%d, want 2: %+v", tradeGroups, preview.Groups)
+	}
+	if len(parentSpellings) != 1 || !parentSpellings["Investments"] {
+		t.Fatalf("preview new parent spellings=%v, want only Investments: %+v", parentSpellings, preview.Groups)
 	}
 	var incomeCount int64
 	if err := f.db.Model(&model.Category{}).Where("user_id = ? AND name IN ?", f.uid, []string{"Investment", "Investments", "Investment Income"}).Count(&incomeCount).Error; err != nil || incomeCount != 0 {
 		t.Fatalf("preview created categories: count=%d err=%v", incomeCount, err)
+	}
+}
+
+// Existing category names compare with the same trailing-plural tolerance, so
+// a proposal naming the singular parent reuses the existing plural root.
+func TestOrganizeExistingCategoryNameMatchesPluralParent(t *testing.T) {
+	ctx := t.Context()
+	f, usdID, reviewedAt := reviewedInvestmentFlowFixture(t)
+	catSvc := service.NewCategoryService(repository.NewCategoryRepository(f.db))
+	root, err := catSvc.Create(ctx, f.uid, service.CreateCategoryInput{Name: "Investments"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	addReviewedInvestmentTransferRows(t, f, f.acct, usdID, "Interest", 2, 15, reviewedAt)
+	f.fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+		out := make([]categorization.Verdict, 0, len(in))
+		for _, c := range in {
+			out = append(out, categorization.Verdict{
+				Ref: c.Ref, NewName: "Investment Income", Parent: "Investment",
+				Confidence: .95, Reason: "synthetic existing parent evidence",
+			})
+		}
+		return out
+	}
+	start, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
+	if err != nil || start.ReanalyzeSince == nil {
+		t.Fatalf("start full analysis: %+v err=%v", start, err)
+	}
+	analyzed, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{
+		Reanalyze: true, Since: start.ReanalyzeSince, Analyze: true, AnalysisKey: start.AnalysisKey,
+	})
+	if err != nil || analyzed.PendingPatterns != 0 {
+		t.Fatalf("full analysis: %+v err=%v", analyzed, err)
+	}
+	preview, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{})
+	if err != nil {
+		t.Fatalf("ordinary preview: %v", err)
+	}
+	g := investmentCoverageGroup(t, preview.Groups, "INTEREST")
+	if !g.Create || g.To != "Investment Income" || g.Parent != root.Name || g.ParentNew || g.NoSuggestion {
+		t.Fatalf("existing plural parent not reused: %+v", g)
+	}
+	var count int64
+	if err := f.db.Model(&model.Category{}).Where("user_id = ? AND name = ?", f.uid, "Investment").Count(&count).Error; err != nil || count != 0 {
+		t.Fatalf("singular duplicate parent created: count=%d err=%v", count, err)
 	}
 }
 
