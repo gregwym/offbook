@@ -125,4 +125,4 @@ export function applySelection(selected: Assignment[]) {
 export const number = (n: number) => n.toLocaleString('en-US')
 export const transactions = (n: number) => number(n) + (n === 1 ? ' transaction' : ' transactions')
 export const total = (groups: PatternGroup[]) => groups.reduce((n, g) => n + g.count, 0)
-export const field = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-white px-3 text-base text-gray-900'
+export const field = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-surface px-3 text-base text-gray-900'

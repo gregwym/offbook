@@ -123,7 +123,7 @@ export function AIChatSurface({
 
   return (
     <div className="-mx-8 -my-8 grid grid-cols-[220px_1fr_280px] gap-0 h-[calc(100vh-0px)]">
-      <aside className="border-r border-gray-200 bg-white flex flex-col">
+      <aside className="border-r border-gray-200 bg-surface flex flex-col">
         <div className="px-3 py-3 border-b border-gray-200 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-gray-900">Threads</h2>
           <button
@@ -166,7 +166,7 @@ export function AIChatSurface({
       </aside>
 
       <section className="flex flex-col bg-gray-50">
-        <header className="flex items-center justify-between border-b border-gray-200 bg-white px-4 py-3">
+        <header className="flex items-center justify-between border-b border-gray-200 bg-surface px-4 py-3">
           <div>
             <h1 className="text-base font-semibold text-gray-900">{title}</h1>
             <p className="text-xs text-gray-500">
@@ -219,7 +219,7 @@ export function AIChatSurface({
           <div ref={messagesEnd} />
         </div>
 
-        <footer className="border-t border-gray-200 bg-white p-3">
+        <footer className="border-t border-gray-200 bg-surface p-3">
           <div className="flex items-end gap-2">
             <textarea
               value={draft}
@@ -256,7 +256,7 @@ export function AIChatSurface({
         </footer>
       </section>
 
-      <aside className="border-l border-gray-200 bg-white flex flex-col">
+      <aside className="border-l border-gray-200 bg-surface flex flex-col">
         <div className="px-3 py-3 border-b border-gray-200">
           <h2 className="text-sm font-semibold text-gray-900">Context sent</h2>
           <p className="text-[11px] text-gray-500 leading-tight mt-1">{contextTagline}</p>
@@ -297,7 +297,7 @@ function ModelSwitcher({ value, onChange }: { value: AIModel; onChange: (m: AIMo
           onClick={() => onChange(m)}
           className={[
             'px-2 py-1 rounded',
-            value === m ? 'bg-white text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700',
+            value === m ? 'bg-surface text-gray-900 shadow-sm' : 'text-gray-500 hover:text-gray-700',
           ].join(' ')}
         >
           {m === 'claude' ? 'Claude' : 'Ollama'}
@@ -335,7 +335,7 @@ function EmptyState({
             type="button"
             disabled={disabled}
             onClick={() => onSuggested(p)}
-            className="rounded-md border border-gray-200 bg-white px-3 py-2 text-left text-sm text-gray-700 hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-40"
+            className="rounded-md border border-gray-200 bg-surface px-3 py-2 text-left text-sm text-gray-700 hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-40"
           >
             {p}
           </button>
@@ -360,7 +360,7 @@ function MessageBubble({
       <div
         className={[
           'max-w-[80%] rounded-lg px-3 py-2 text-sm whitespace-pre-wrap',
-          isUser ? 'bg-indigo-600 text-white' : 'bg-white border border-gray-200 text-gray-900',
+          isUser ? 'bg-indigo-600 text-white' : 'bg-surface border border-gray-200 text-gray-900',
         ].join(' ')}
       >
         <div

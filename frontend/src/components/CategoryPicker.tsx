@@ -78,11 +78,11 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   return <div ref={root} className="min-w-0 w-full max-w-full">
     <button ref={button} type="button" aria-label={label} aria-haspopup="listbox" aria-expanded={open} disabled={disabled}
       title={shown} onClick={() => open ? setOpen(false) : show()}
-      className="flex min-h-11 w-full min-w-0 max-w-full items-center justify-between gap-2 rounded-lg border border-gray-300 bg-white px-3 text-left text-base text-gray-900 disabled:bg-gray-50 disabled:text-gray-500">
+      className="flex min-h-11 w-full min-w-0 max-w-full items-center justify-between gap-2 rounded-lg border border-gray-300 bg-surface px-3 text-left text-base text-gray-900 disabled:bg-gray-50 disabled:text-gray-500">
       <span className="min-w-0 flex-1 truncate">{shown}</span>
       <span aria-hidden="true" className="text-gray-500">▾</span>
     </button>
-    {open && <div className="mt-1 w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-gray-300 bg-white shadow-lg" onKeyDown={key}>
+    {open && <div className="mt-1 w-full min-w-0 max-w-full overflow-hidden rounded-lg border border-gray-300 bg-surface shadow-lg" onKeyDown={key}>
       <input autoFocus type="search" value={query} placeholder="Search categories" aria-label="Search categories"
         role="combobox" aria-expanded="true" aria-controls={id} aria-activedescendant={entries ? option(Math.min(active, entries - 1)) : undefined}
         onChange={e => { setQuery(e.target.value); setActive(0) }}

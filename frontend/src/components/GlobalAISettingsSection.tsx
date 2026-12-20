@@ -355,7 +355,7 @@ export function GlobalAISettingsSection() {
 
   if (loading || !settings) {
     return (
-      <section className="rounded-lg border border-gray-200 bg-white px-5 py-6 text-sm text-gray-400">
+      <section className="rounded-lg border border-gray-200 bg-surface px-5 py-6 text-sm text-gray-400">
         {error ?? 'Loading AI settings…'}
       </section>
     )
@@ -363,7 +363,7 @@ export function GlobalAISettingsSection() {
 
   if (!settings.can_manage) {
     return (
-      <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-white">
+      <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-surface">
         <div className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
           <Bot size={16} className="text-gray-500" />
           <h2 id="ai-settings-heading" className="text-base font-medium text-gray-900">AI settings</h2>
@@ -460,7 +460,7 @@ export function GlobalAISettingsSection() {
   }
 
   return (
-    <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-white">
+    <section aria-labelledby="ai-settings-heading" className="rounded-lg border border-gray-200 bg-surface">
       <div className="flex flex-wrap items-start justify-between gap-2 border-b border-gray-200 px-5 py-3">
         <div className="flex items-center gap-2">
           <Bot size={16} className="text-gray-500" />
@@ -490,7 +490,7 @@ export function GlobalAISettingsSection() {
               This shares your own saved {PROTOCOL_LABELS[settings.adoption.protocol]} connection
               ({settings.adoption.host}) as the single connection for this Offbook instance. You remain billed for all requests made by everyone on this instance.
             </p>
-            <ul className="mt-2 space-y-1 rounded border border-indigo-200 bg-white/70 px-3 py-2 text-indigo-950">
+            <ul className="mt-2 space-y-1 rounded border border-indigo-200 bg-surface/70 px-3 py-2 text-indigo-950">
               {USE_CASE_ORDER.map((key) => {
                 const uc = settings.adoption?.use_cases.find((u) => u.key === key)
                 return (
@@ -520,7 +520,7 @@ export function GlobalAISettingsSection() {
               >
                 Use my existing connection for everyone
               </button>
-              <button type="button" onClick={() => setAdoptionDismissed(true)} disabled={busy} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-gray-700">
+              <button type="button" onClick={() => setAdoptionDismissed(true)} disabled={busy} className="rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-gray-700">
                 Cancel
               </button>
             </div>
@@ -758,7 +758,7 @@ export function GlobalAISettingsSection() {
                         >
                           {busy ? 'Saving…' : 'Save for everyone'}
                         </button>
-                        <button type="button" onClick={() => { setExpanded(null); setCatAck(false); setError(null); setEffortClearedNotice(null) }} disabled={busy} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm">
+                        <button type="button" onClick={() => { setExpanded(null); setCatAck(false); setError(null); setEffortClearedNotice(null) }} disabled={busy} className="rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm">
                           Cancel
                         </button>
                       </div>
@@ -796,7 +796,7 @@ export function GlobalAISettingsSection() {
               type="button"
               disabled={!!sampleDisabledReason || sampleBusy || busy}
               onClick={() => { setSampleOpen(true); setSampleAck(false); setSampleError(null); setSampleResult(null) }}
-              className="mt-3 rounded-md border border-indigo-300 bg-white px-3 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+              className="mt-3 rounded-md border border-indigo-300 bg-surface px-3 py-1.5 font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
             >
               Test classification
             </button>
@@ -819,7 +819,7 @@ export function GlobalAISettingsSection() {
                 >
                   {sampleBusy ? 'Testing…' : 'Send test request'}
                 </button>
-                <button type="button" disabled={sampleBusy} onClick={resetSample} className="rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50">
+                <button type="button" disabled={sampleBusy} onClick={resetSample} className="rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 disabled:opacity-50">
                   Cancel
                 </button>
               </div>

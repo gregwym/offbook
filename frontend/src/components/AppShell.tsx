@@ -107,7 +107,7 @@ export function AppShell() {
     if (error && !loading) {
       return (
         <div className="flex h-screen w-screen items-center justify-center bg-gray-50 px-4">
-          <div role="alert" className="max-w-sm rounded-lg border border-gray-200 bg-white p-6 text-center">
+          <div role="alert" className="max-w-sm rounded-lg border border-gray-200 bg-surface p-6 text-center">
             <p className="text-sm font-medium text-gray-900">Couldn't load your books</p>
             <p className="mt-1 text-xs text-gray-500">
               We couldn't check which books are available. Try again.
@@ -199,7 +199,7 @@ export function AppShell() {
   return (
     <div className="flex min-h-dvh bg-gray-50 [--app-header-height:3.8125rem] md:[--app-header-height:0px]">
       {/* Desktop sidebar (md+). Always visible, takes its slot in the flex row. */}
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start border-r border-gray-200 bg-white md:flex">
+      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start border-r border-gray-200 bg-surface md:flex">
         {sidebar}
       </aside>
 
@@ -215,7 +215,7 @@ export function AppShell() {
             role="dialog"
             aria-modal="true"
             aria-label="Navigation"
-            className="fixed inset-y-0 left-0 z-50 flex w-64 max-w-[80vw] flex-col border-r border-gray-200 bg-white shadow-xl md:hidden"
+            className="fixed inset-y-0 left-0 z-50 flex w-64 max-w-[80vw] flex-col border-r border-gray-200 bg-surface shadow-xl md:hidden"
           >
             {sidebar}
           </aside>
@@ -227,7 +227,7 @@ export function AppShell() {
       <main className="relative min-w-0 flex-1 overflow-x-clip">
         {/* Mobile top bar with hamburger + brand. Hidden md+ since the
             sidebar already shows the brand. */}
-        <div className="sticky top-0 z-30 flex h-(--app-header-height) items-center gap-2 border-b border-gray-200 bg-white px-3 md:hidden">
+        <div className="sticky top-0 z-30 flex h-(--app-header-height) items-center gap-2 border-b border-gray-200 bg-surface px-3 md:hidden">
           <button
             type="button"
             onClick={() => setDrawerOpen(true)}
@@ -303,7 +303,7 @@ function ScopePicker({ active, onChange }: { active: Scope; onChange: (s: Scope)
           className={[
             'min-h-[44px] flex-1 rounded px-2 py-1 text-xs font-medium transition md:min-h-0',
             active === o.key
-              ? 'bg-white text-gray-900 shadow-sm'
+              ? 'bg-surface text-gray-900 shadow-sm'
               : 'text-gray-500 hover:text-gray-700',
           ].join(' ')}
         >

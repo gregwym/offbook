@@ -3,7 +3,8 @@ import { Link, useLocation } from 'react-router-dom'
 import { usePlaidLink, type PlaidLinkError } from 'react-plaid-link'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Landmark, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Landmark, Palette, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
+import { setThemePreference, useThemePreference, type ThemePreference } from '../lib/theme'
 import { PlaidRelinkModal } from '../components/PlaidRelinkModal'
 import { MCPAccess } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
@@ -42,6 +43,7 @@ export function SettingsPage() {
       <div>
         <h1 className="text-2xl font-semibold text-gray-900">Settings</h1>
       </div>
+      <AppearanceSection />
       <CategoriesSection />
       <GlobalAISettingsSection />
       <MCPAccess />
@@ -49,6 +51,62 @@ export function SettingsPage() {
       <LinkedInstitutionsSection />
       <AboutSection />
     </div>
+  )
+}
+
+const THEME_OPTIONS: Array<{ value: ThemePreference; label: string; hint: string }> = [
+  { value: 'system', label: 'System', hint: 'Follow this device setting' },
+  { value: 'light', label: 'Light', hint: 'Always use light colors' },
+  { value: 'dark', label: 'Dark', hint: 'Always use dark colors' },
+]
+
+// AppearanceSection stores the theme preference per device in localStorage;
+// it needs no account or backend field, so sign-in and setup pages match.
+function AppearanceSection() {
+  const theme = useThemePreference()
+  return (
+    <section id="appearance" aria-labelledby="appearance-heading" className="rounded-lg border border-gray-200 bg-surface">
+      <div className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
+        <Palette size={16} className="text-gray-500" />
+        <h2 id="appearance-heading" className="text-base font-medium text-gray-900">Appearance</h2>
+      </div>
+      <div className="px-5 py-4">
+        <p className="text-sm text-gray-600">Choose how Offbook looks on this device.</p>
+        <fieldset className="mt-3">
+          <legend className="sr-only">Theme</legend>
+          <div className="grid gap-2 sm:grid-cols-3">
+            {THEME_OPTIONS.map((option) => {
+              const checked = theme === option.value
+              const hintID = `appearance-${option.value}-hint`
+              return (
+                <label
+                  key={option.value}
+                  className={[
+                    'flex cursor-pointer items-start gap-2 rounded-md border p-3',
+                    checked ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:bg-gray-50',
+                  ].join(' ')}
+                >
+                  <input
+                    type="radio"
+                    name="appearance-theme"
+                    value={option.value}
+                    checked={checked}
+                    onChange={() => setThemePreference(option.value)}
+                    aria-label={option.label}
+                    aria-describedby={hintID}
+                    className="mt-0.5"
+                  />
+                  <div>
+                    <div className="text-sm font-medium text-gray-900">{option.label}</div>
+                    <div id={hintID} className="text-xs text-gray-600">{option.hint}</div>
+                  </div>
+                </label>
+              )
+            })}
+          </div>
+        </fieldset>
+      </div>
+    </section>
   )
 }
 
@@ -165,7 +223,7 @@ function CategoriesSection() {
   }
 
   return (
-    <section id="categories" aria-labelledby="categories-heading" className="rounded-lg border border-gray-200 bg-white">
+    <section id="categories" aria-labelledby="categories-heading" className="rounded-lg border border-gray-200 bg-surface">
       <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
         <div className="flex items-center gap-2">
           <Tag size={16} className="text-gray-500" />
@@ -199,7 +257,7 @@ function CategoriesSection() {
             <select
               value={parentID}
               onChange={(e) => setParentID(e.target.value)}
-              className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+              className="min-h-10 w-full rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm"
             >
               <option value="">None</option>
               {groups.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
@@ -247,7 +305,7 @@ function CategoriesSection() {
                 }}
                 placeholder="Search categories"
                 aria-label="Search categories"
-                className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm"
+                className="min-h-10 w-full rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm"
               />
               {visibleTree.length > 0 ? (
                 <ul aria-label="Categories" className="divide-y divide-gray-100 rounded-md border border-gray-200">
@@ -414,7 +472,7 @@ function CategoryRow({ category, parentID, parentName, canManage, groups, paths,
               aria-label={`Group for ${category.name}`}
               value={parentDraft}
               onChange={(e) => { setParentDraft(e.target.value); if (error) setError(null) }}
-              className="min-h-9 rounded-md border border-gray-300 bg-white px-2 text-sm"
+              className="min-h-9 rounded-md border border-gray-300 bg-surface px-2 text-sm"
             >
               <option value="">None</option>
               {groups.filter((g) => g.id !== category.id).map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
@@ -595,7 +653,7 @@ function DeleteCategoryPanel({ category, paths, replacements, onCancel, onDelete
             autoFocus
             onChange={(e) => { setTarget(e.target.value); if (error) setError(null) }}
             aria-invalid={error ? true : undefined}
-            className="min-h-10 w-full rounded-md border border-gray-300 bg-white px-3 py-2 text-sm sm:w-72"
+            className="min-h-10 w-full rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm sm:w-72"
           >
             <option value="">Choose a category…</option>
             <option value="none">Uncategorized</option>
@@ -658,7 +716,7 @@ function AboutSection() {
   }, [])
 
   return (
-    <section className="rounded-lg border border-gray-200 bg-white">
+    <section className="rounded-lg border border-gray-200 bg-surface">
       <div className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
         <Info size={16} className="text-gray-500" />
         <h2 className="text-base font-medium text-gray-900">About</h2>
@@ -707,14 +765,14 @@ function PriceSettingsSection() {
 
   if (!settings) {
     return (
-      <section className="rounded-lg border border-gray-200 bg-white px-5 py-6 text-sm text-gray-400">
+      <section className="rounded-lg border border-gray-200 bg-surface px-5 py-6 text-sm text-gray-400">
         {error ?? 'Loading price settings…'}
       </section>
     )
   }
 
   return (
-    <section className="rounded-lg border border-gray-200 bg-white">
+    <section className="rounded-lg border border-gray-200 bg-surface">
       <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
         <div className="flex items-center gap-2">
           <RefreshCw size={16} className="text-gray-500" />
@@ -898,7 +956,7 @@ function LinkedInstitutionsSection() {
   }
 
   return (
-    <section id={LINKED_INSTITUTIONS_ID} className="scroll-mt-16 rounded-lg border border-gray-200 bg-white md:scroll-mt-4">
+    <section id={LINKED_INSTITUTIONS_ID} className="scroll-mt-16 rounded-lg border border-gray-200 bg-surface md:scroll-mt-4">
       <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
         <div className="flex items-center gap-2">
           <Plug size={16} className="text-gray-500" />
@@ -1129,7 +1187,7 @@ function SyncErrorsModal({ item, onClose }: { item: PlaidItem; onClose: () => vo
       onClick={onClose}
     >
       <div
-        className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-lg bg-white shadow-xl"
+        className="max-h-[90vh] w-full max-w-3xl overflow-hidden rounded-lg bg-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
@@ -1186,7 +1244,7 @@ function SyncErrorsModal({ item, onClose }: { item: PlaidItem; onClose: () => vo
                     type="button"
                     onClick={() => onRetry(row)}
                     disabled={busyID === row.id}
-                    className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    className="rounded-md border border-gray-300 bg-surface px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                   >
                     {busyID === row.id ? '…' : 'Retry'}
                   </button>
@@ -1194,7 +1252,7 @@ function SyncErrorsModal({ item, onClose }: { item: PlaidItem; onClose: () => vo
                     type="button"
                     onClick={() => onDismiss(row)}
                     disabled={busyID === row.id}
-                    className="rounded-md border border-gray-300 bg-white px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    className="rounded-md border border-gray-300 bg-surface px-2.5 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
                   >
                     Dismiss
                   </button>

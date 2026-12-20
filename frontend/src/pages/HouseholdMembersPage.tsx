@@ -275,7 +275,7 @@ function MemberRow({
 
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-gray-200 bg-white">
+    <section className="rounded-lg border border-gray-200 bg-surface">
       {title && (
         <header className="border-b border-gray-200 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-gray-500">
           {title}
@@ -339,7 +339,7 @@ function InviteModal({
       onClick={onClose}
     >
       <div
-        className="w-full max-w-md rounded-lg bg-white shadow-xl"
+        className="w-full max-w-md rounded-lg bg-surface shadow-xl"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="border-b border-gray-200 px-5 py-3">

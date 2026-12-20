@@ -104,7 +104,7 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
               id="new-category-parent"
               value={parentID}
               onChange={(e) => setParentID(e.target.value)}
-              className="mt-1 block min-h-10 w-full rounded border border-gray-300 bg-white px-2 text-sm"
+              className="mt-1 block min-h-10 w-full rounded border border-gray-300 bg-surface px-2 text-sm"
             >
               <option value="">None</option>
               {groups.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}

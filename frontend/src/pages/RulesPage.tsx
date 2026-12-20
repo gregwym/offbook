@@ -149,7 +149,7 @@ export function RulesPage() {
                 type="button"
                 onClick={() => runApply(true)}
                 disabled={applying || rules.length === 0}
-                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
               >
                 Preview changes
               </button>
@@ -157,7 +157,7 @@ export function RulesPage() {
                 type="button"
                 onClick={() => runApply(false)}
                 disabled={applying || rules.length === 0}
-                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-gray-300 bg-white px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
               >
                 <RefreshCw size={16} className={applying ? 'animate-spin' : ''} />
                 {applying ? 'Applying…' : 'Re-apply to all transactions'}
@@ -213,7 +213,7 @@ export function RulesPage() {
             type="button"
             onClick={runUndo}
             disabled={undoing || applying}
-            className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-white px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
+            className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
           >
             <Undo2 size={16} />
             {undoing ? 'Undoing…' : lastRun.scope === 'auto' ? 'Undo automatic changes' : 'Undo re-apply'}
@@ -222,7 +222,7 @@ export function RulesPage() {
       )}
 
       {visibleVerdicts.length > 0 && (
-        <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-white">
+        <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
           <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
             <Sparkles size={16} className="text-indigo-500" />
             <h2 className="text-sm font-medium text-gray-900">AI category suggestions</h2>
@@ -248,7 +248,7 @@ export function RulesPage() {
                       },
                     })
                   }
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                  className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-surface px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
                 >
                   <Plus size={14} /> Create rule
                 </button>
@@ -258,7 +258,7 @@ export function RulesPage() {
         </div>
       )}
 
-      <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-white">
+      <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
             <tr>

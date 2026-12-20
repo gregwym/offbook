@@ -141,7 +141,7 @@ function CategorySuggestionList({ suggestions }: { suggestions: CategorySuggesti
     <h3 className="text-base font-semibold text-gray-900">Suggested category changes</h3>
     <p className="text-xs text-gray-600">Suggestions only. Applying transactions below does not change existing categories.</p>
     <div className="space-y-2">
-      {suggestions.map((s, i) => <article key={s.action + ':' + s.category_id + ':' + i} className="space-y-1 rounded-lg bg-white p-3">
+      {suggestions.map((s, i) => <article key={s.action + ':' + s.category_id + ':' + i} className="space-y-1 rounded-lg bg-surface p-3">
         <p className="font-medium">{suggestionActions[s.action] ?? s.action} · {s.category}</p>
         <p><span className="text-gray-500">Before:</span> {s.before} <span aria-hidden="true">→</span> <span className="text-gray-500">After:</span> {s.after}</p>
         <p>{s.reason}</p>

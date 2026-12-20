@@ -51,7 +51,7 @@ export function HouseholdSettingsPage() {
 
   if (householdId == null) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-white p-8 text-center">
+      <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
         <Building2 size={28} className="mx-auto text-gray-300 mb-2" />
         <h1 className="text-base font-medium text-gray-900">No household yet</h1>
         <p className="text-sm text-gray-500 mt-1">
@@ -130,7 +130,7 @@ export function HouseholdSettingsPage() {
         </div>
       )}
 
-      <section className="rounded-lg border border-gray-200 bg-white">
+      <section className="rounded-lg border border-gray-200 bg-surface">
         <header className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
           <Building2 size={16} className="text-gray-500" />
           <h2 className="text-base font-medium text-gray-900">Profile</h2>
@@ -178,7 +178,7 @@ export function HouseholdSettingsPage() {
       </section>
 
       {isOwner && (
-        <section className="rounded-lg border border-gray-200 bg-white">
+        <section className="rounded-lg border border-gray-200 bg-surface">
           <header className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
             <UserCog size={16} className="text-gray-500" />
             <h2 className="text-base font-medium text-gray-900">Ownership</h2>
@@ -254,7 +254,7 @@ export function HouseholdSettingsPage() {
         </section>
       )}
 
-      <section className="rounded-lg border border-red-200 bg-white">
+      <section className="rounded-lg border border-red-200 bg-surface">
         <header className="flex items-center gap-2 border-b border-red-200 px-5 py-3">
           <DoorOpen size={16} className="text-red-600" />
           <h2 className="text-base font-medium text-red-700">Leave household</h2>
@@ -269,7 +269,7 @@ export function HouseholdSettingsPage() {
             type="button"
             onClick={() => void handleLeave()}
             disabled={leaving}
-            className="mt-3 inline-flex items-center gap-2 rounded-md border border-red-300 bg-white px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="mt-3 inline-flex items-center gap-2 rounded-md border border-red-300 bg-surface px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
           >
             <DoorOpen size={14} />
             {leaving ? 'Leaving…' : 'Leave household'}
