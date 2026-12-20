@@ -59,7 +59,7 @@ export function BudgetsPage() {
 
   if (householdMissing) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-white p-8 text-center">
+      <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
         <Target size={28} className="mx-auto text-gray-300 mb-2" />
         <h1 className="text-base font-medium text-gray-900">No household yet</h1>
         <p className="text-sm text-gray-500 mt-1">
@@ -177,15 +177,15 @@ export function BudgetsPage() {
         className={['mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3', loading && rows.length > 0 ? 'opacity-60' : ''].join(' ')}
       >
         {loading && rows.length === 0 && (
-          <div className="rounded-lg border border-gray-200 bg-white px-4 py-6 text-center text-gray-400">Loading…</div>
+          <div className="rounded-lg border border-gray-200 bg-surface px-4 py-6 text-center text-gray-400">Loading…</div>
         )}
         {!loading && month && rows.length > 0 && shown.length === 0 && (
-          <div className="rounded-lg border border-dashed border-gray-300 bg-white px-4 py-6 text-center text-gray-500">
+          <div className="rounded-lg border border-dashed border-gray-300 bg-surface px-4 py-6 text-center text-gray-500">
             No monthly budgets to show for {monthLabel(month)}.
           </div>
         )}
         {!loading && rows.length === 0 && (
-          <div className="rounded-lg border border-dashed border-gray-300 bg-white px-4 py-6 text-center text-gray-500">
+          <div className="rounded-lg border border-dashed border-gray-300 bg-surface px-4 py-6 text-center text-gray-500">
             <Target size={24} className="mx-auto mb-1 text-gray-300" />
             {isHousehold
               ? canMutate
@@ -269,7 +269,7 @@ function MonthTotals({ summary, label, categoriesById, otherPeriod, drill, busy 
     <section
       aria-label={`${label} totals`}
       aria-busy={busy}
-      className={['mt-4 rounded-lg border border-gray-200 bg-white p-4 shadow-sm', busy ? 'opacity-60' : ''].join(' ')}
+      className={['mt-4 rounded-lg border border-gray-200 bg-surface p-4 shadow-sm', busy ? 'opacity-60' : ''].join(' ')}
     >
       {summary.spending_complete === false && <PartialSpendingNote />}
       <dl className="grid grid-cols-2 gap-x-4 gap-y-3 md:grid-cols-4">
@@ -376,7 +376,7 @@ function BudgetCard({ row, currency, category, includes, canMutate, drillHref, o
   const barClass = over ? 'bg-red-500' : warning ? 'bg-amber-500' : 'bg-indigo-500'
   const name = category?.name ?? `#${row.category_id}`
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-4 shadow-sm">
+    <div className="rounded-lg border border-gray-200 bg-surface p-4 shadow-sm">
       <div className="flex items-start justify-between gap-2">
         <div className="min-w-0">
           <h2 className="truncate text-base font-semibold text-gray-900">{name}</h2>

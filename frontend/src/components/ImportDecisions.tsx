@@ -37,7 +37,7 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
         {rows.map((r) => <div key={r.line} className="space-y-1 py-2">
           <p>Line {r.line} · {r.date.slice(0, 10)} · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
           {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
-            <select aria-label={`Handle line ${r.line}`} className="w-full rounded border bg-white p-2"
+            <select aria-label={`Handle line ${r.line}`} className="w-full rounded border bg-surface p-2"
               value={r.match ?? review.matches?.[r.line] ?? 0}
               onChange={(e) => revise({ ...review, matches: { ...review.matches, [r.line]: Number(e.target.value) } })}>
               <MatchOptions candidates={r.candidates} distinct />
@@ -65,7 +65,7 @@ export function OpeningEffects({ changes, account, review, revise }: { changes?:
     {v.adjustments?.map((a) => <div key={a.id}>
       <p>{a.day.slice(0, 10)} · Adjustment #{a.id} · {a.before} → {a.after}{a.after === '0' && ' (withdrawn)'}</p>
       <p className="text-xs">{a.reason}</p>
-      {review && revise && a.reason !== 'Unchanged' && <select aria-label={`Adjustment #${a.id}`} className="mt-1 w-full rounded border bg-white p-2"
+      {review && revise && a.reason !== 'Unchanged' && <select aria-label={`Adjustment #${a.id}`} className="mt-1 w-full rounded border bg-surface p-2"
         value={review.related?.includes(a.id) ? 'related' : review.independent?.includes(a.id) ? 'independent' : ''}
         onChange={(e) => revise({ ...review, related: include(review.related, a.id, e.target.value === 'related'), independent: include(review.independent, a.id, e.target.value === 'independent') })}>
         <option value="">Unverified · defer this group</option>

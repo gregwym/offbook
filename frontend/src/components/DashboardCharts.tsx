@@ -24,6 +24,14 @@ import type {
   SpendByCategoryItem,
 } from '../types/dashboard'
 import { FALLBACK_PIE_COLORS } from './chartColors'
+import {
+  chartAxisTick,
+  chartGridStroke,
+  chartLegendStyle,
+  chartTooltipContentStyle,
+  chartTooltipItemStyle,
+  chartTooltipLabelStyle,
+} from './chartTheme'
 
 // Money strings come in as NUMERIC text. parseFloat is fine for chart
 // scaling; AmountDisplay handles user-facing precision elsewhere.
@@ -68,7 +76,12 @@ export function SpendByCategoryChart() {
                 <Cell key={i} fill={d.color && d.color.length > 0 ? d.color : FALLBACK_PIE_COLORS[i % FALLBACK_PIE_COLORS.length]} />
               ))}
             </Pie>
-            <Tooltip formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))} />
+            <Tooltip
+              contentStyle={chartTooltipContentStyle}
+              labelStyle={chartTooltipLabelStyle}
+              itemStyle={chartTooltipItemStyle}
+              formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))}
+            />
           </PieChart>
         </ResponsiveContainer>
       )}
@@ -102,11 +115,16 @@ export function CashFlowChart() {
             }))}
             stackOffset="sign"
           >
-            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-            <XAxis dataKey="month" tick={{ fontSize: 11 }} />
-            <YAxis tick={{ fontSize: 11 }} />
-            <Tooltip formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))} />
-            <Legend wrapperStyle={{ fontSize: 12 }} />
+            <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+            <XAxis dataKey="month" tick={chartAxisTick} />
+            <YAxis tick={chartAxisTick} />
+            <Tooltip
+              contentStyle={chartTooltipContentStyle}
+              labelStyle={chartTooltipLabelStyle}
+              itemStyle={chartTooltipItemStyle}
+              formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))}
+            />
+            <Legend wrapperStyle={chartLegendStyle} />
             <Bar dataKey="inflow" stackId="0" fill="#10B981" name="Inflow" />
             <Bar dataKey="outflow" stackId="0" fill="#EF4444" name="Outflow" />
           </BarChart>
@@ -138,10 +156,15 @@ export function NetWorthChart() {
       {!error && data && (
         <ResponsiveContainer width="100%" height={260}>
           <LineChart data={data.map((d) => ({ date: d.date.slice(0, 7), total: num(d.total) }))}>
-            <CartesianGrid strokeDasharray="3 3" stroke="#e5e7eb" />
-            <XAxis dataKey="date" tick={{ fontSize: 11 }} />
-            <YAxis tick={{ fontSize: 11 }} />
-            <Tooltip formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))} />
+            <CartesianGrid strokeDasharray="3 3" stroke={chartGridStroke} />
+            <XAxis dataKey="date" tick={chartAxisTick} />
+            <YAxis tick={chartAxisTick} />
+            <Tooltip
+              contentStyle={chartTooltipContentStyle}
+              labelStyle={chartTooltipLabelStyle}
+              itemStyle={chartTooltipItemStyle}
+              formatter={(v) => (typeof v === 'number' ? v.toFixed(2) : String(v))}
+            />
             <Line type="monotone" dataKey="total" stroke="#6366F1" strokeWidth={2} dot={false} />
           </LineChart>
         </ResponsiveContainer>
@@ -152,7 +175,7 @@ export function NetWorthChart() {
 
 function ChartCard({ title, footnote, children }: { title: string; footnote?: string; children: React.ReactNode }) {
   return (
-    <div className="rounded-lg border border-gray-200 bg-white p-4">
+    <div className="rounded-lg border border-gray-200 bg-surface p-4">
       <h3 className="mb-3 text-sm font-medium uppercase tracking-wider text-gray-500">{title}</h3>
       {children}
       {footnote && <p className="mt-2 text-xs text-gray-400">{footnote}</p>}

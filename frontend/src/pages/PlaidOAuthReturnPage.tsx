@@ -165,7 +165,7 @@ export function PlaidOAuthReturnPage() {
       <h1 className="text-2xl font-semibold text-gray-900">
         {mode === 'update' ? 'Reauthorizing your connection' : 'Connecting your bank'}
       </h1>
-      <div className="mt-6 rounded-lg border border-gray-200 bg-white p-5">
+      <div className="mt-6 rounded-lg border border-gray-200 bg-surface p-5">
         <div className="flex items-start gap-3">
           <div className="rounded-md bg-indigo-50 p-2 text-indigo-700">
             <Landmark className="h-5 w-5" aria-hidden="true" />

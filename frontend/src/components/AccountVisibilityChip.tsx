@@ -112,7 +112,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
       {open && (
         <div
           role="listbox"
-          className="absolute right-0 z-10 mt-1 w-64 rounded-md border border-gray-200 bg-white p-1 shadow-lg"
+          className="absolute right-0 z-10 mt-1 w-64 rounded-md border border-gray-200 bg-surface p-1 shadow-lg"
         >
           {OPTIONS.map((opt) => {
             const Opt = opt.icon

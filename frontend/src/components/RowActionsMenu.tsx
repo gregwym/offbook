@@ -105,7 +105,7 @@ export function RowActionsMenu({ label, actions, compact }: { label: string; act
           aria-label={`Actions for ${label}`}
           onKeyDown={onMenuKey}
           style={style}
-          className="fixed z-40 min-w-44 rounded-md border border-gray-200 bg-white py-1 text-sm shadow-lg"
+          className="fixed z-40 min-w-44 rounded-md border border-gray-200 bg-surface py-1 text-sm shadow-lg"
         >
           {actions.map((a) => (
             <button

@@ -98,7 +98,7 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
             Close
           </button>
           {review && (
-            <button type="button" onClick={() => void save()} disabled={loading || !selection} className="min-h-[44px] rounded-md bg-gray-900 px-3 text-sm text-white disabled:opacity-50">
+            <button type="button" onClick={() => void save()} disabled={loading || !selection} className="min-h-[44px] rounded-md bg-indigo-600 px-3 text-sm text-white hover:bg-indigo-700 disabled:opacity-50">
               Confirm
             </button>
           )}
