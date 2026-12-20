@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"log"
 	"net/http"
 	"time"
 
@@ -130,7 +131,8 @@ func (h *CategorizationRuleHandler) Apply(c *gin.Context) {
 			case req.Analyze:
 				c.JSON(http.StatusInternalServerError, gin.H{"error": "History analysis failed", "code": "ANALYSIS_FAILED"})
 			default:
-				h.writeServiceError(c, err)
+				log.Printf("categorization: organize failed user=%d error=%v", auth.MustUserID(c.Request.Context()), err)
+				c.JSON(http.StatusInternalServerError, gin.H{"error": "Internal server error", "code": "INTERNAL"})
 			}
 			return
 		}

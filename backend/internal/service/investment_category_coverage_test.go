@@ -1235,13 +1235,13 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			for _, g := range groups {
 				switch g.Evidence {
 				case "buy buy":
-					if g.Count != 24 || g.Amount.String() != "-768" || !g.Review || g.ReviewOnly || g.FromID != 0 || g.To != "Uncategorized" || g.Create || g.Unreviewed != 48 || strings.Contains(g.Reason, "Reviewed") {
+					if g.Count != 24 || g.Amount.String() != "-768" || !g.Review || g.ReviewOnly || g.FromID != 0 || g.To != "Uncategorized" || g.Create || g.Unreviewed != 0 || strings.Contains(g.Reason, "Reviewed") {
 						t.Fatalf("unreviewed buy proposal wrong: %+v", g)
 					}
 					buyKeys = append(buyKeys, g.Key)
 					tradeTotal += g.Count
 				case "sell sell":
-					if g.Count != 24 || g.Amount.String() != "768" || !g.Review || g.ReviewOnly || g.FromID != 0 || g.To != "Uncategorized" || g.Create || g.Unreviewed != 48 || strings.Contains(g.Reason, "Reviewed") {
+					if g.Count != 24 || g.Amount.String() != "768" || !g.Review || g.ReviewOnly || g.FromID != 0 || g.To != "Uncategorized" || g.Create || g.Unreviewed != 0 || strings.Contains(g.Reason, "Reviewed") {
 						t.Fatalf("unreviewed sell proposal wrong: %+v", g)
 					}
 					sellKeys = append(sellKeys, g.Key)

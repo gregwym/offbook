@@ -228,6 +228,9 @@ type patternBook struct {
 	// discardedRound advances previews past an abandoned round so an old tab
 	// cannot start another paid pass with its stale confirmation.
 	discardedRound int64
+	// reviewIDs is the Needs review set (ReviewRows). Only these rows count
+	// toward PatternGroup.Unreviewed.
+	reviewIDs map[int64]bool
 }
 
 func digest(fields ...any) string {
@@ -315,6 +318,14 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 			SELECT COALESCE(MAX(id), 0) FROM classification_analysis_jobs
 			WHERE user_id = ? AND state = 'discarded'`, uid).Scan(&b.discardedRound).Error; err != nil {
 			return nil, err
+		}
+		reviewRows, err := repository.ReviewRows(ctx, s.db, uid)
+		if err != nil {
+			return nil, err
+		}
+		b.reviewIDs = make(map[int64]bool, len(reviewRows))
+		for i := range reviewRows {
+			b.reviewIDs[reviewRows[i].ID] = true
 		}
 	}
 	if b.prompt != "" {
@@ -1390,6 +1401,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 	g.Count, g.Unreviewed = 0, 0
 	g.Amount = decimal.Zero
 	included := g.rows[:0]
+	seenReview := map[int64]bool{}
 	for i := range g.rows {
 		r := &g.rows[i]
 		if g.Create || r.changed() || g.Review && (r.before.ReviewedAt == nil || g.reopenUncategorized || r.ordinaryTrade) {
@@ -1399,7 +1411,8 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 				g.Sample = r.before.TransactionDate.Format("2006-01-02") + " · " + r.before.Amount.String() + " " + g.Symbol
 			}
 			g.Count++
-			if r.before.ReviewedAt == nil {
+			if b.reviewIDs[r.before.ID] && !seenReview[r.before.ID] {
+				seenReview[r.before.ID] = true
 				g.Unreviewed++
 			}
 			g.Amount = g.Amount.Add(r.before.Amount)
