@@ -145,7 +145,7 @@ function AiCell({ group, badge, warning, reason }: {
     <div className="flex min-w-0 items-center gap-1.5">
       <span className={'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ' + badge.tone}
         title={group.evidence}>{badge.label}</span>
-      {!warning && <span className="min-w-0 truncate text-xs text-gray-600" title={group.reason}>{reason || '—'}</span>}
+      {!warning && <span className={'min-w-0 text-xs text-gray-600 ' + (group.markOnly ? '' : 'truncate')} title={group.reason}>{reason || '—'}</span>}
     </div>
     {warning && <p className="truncate text-xs font-medium text-amber-800" title={warning}>{warning}</p>}
     {warning && <p className="truncate text-xs text-gray-600" title={group.reason}>{reason || '—'}</p>}
