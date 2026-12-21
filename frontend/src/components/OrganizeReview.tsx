@@ -68,12 +68,12 @@ function basis(group: PatternGroup) {
     const confidence = group.confidence ?? 0
     const tone = confidence >= .9
       ? 'bg-emerald-50 text-emerald-800'
-      : confidence >= .7 ? 'bg-amber-50 text-amber-800' : 'bg-gray-100 text-gray-700'
+      : confidence >= .7 ? 'bg-amber-50 text-amber-800' : 'bg-gray-200 text-gray-700'
     return { label: `AI ${Math.round(confidence * 100)}%`, tone }
   }
   if (/earlier reviewed purchase/i.test(group.reason ?? '')) return { label: 'History', tone: 'bg-indigo-50 text-indigo-800' }
   if ((group.evidence ?? '').trim()) return { label: 'Bank', tone: 'bg-indigo-50 text-indigo-800' }
-  return { label: 'Rules', tone: 'bg-gray-100 text-gray-700' }
+  return { label: 'Rules', tone: 'bg-gray-200 text-gray-700' }
 }
 
 function statusSentence(group: Assignment) {
@@ -118,12 +118,11 @@ function CategoryChoice({ group, fromLabel, targetLabel, showStrike, editable, o
   busy: boolean
   compact?: boolean
 }) {
-  return <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
-    {showStrike && <span className={'min-w-0 max-w-[45%] shrink truncate text-xs ' + (group.from_mixed ? 'text-amber-800' : 'text-gray-500 line-through')}
-      title={group.from_mixed ? 'Original categories differ' : fromLabel}>{fromLabel}</span>}
-    {showStrike && <span aria-hidden="true" className="shrink-0 text-gray-400">→</span>}
+  return <div className="min-w-0 space-y-0.5">
+    {showStrike && <p className={'truncate text-xs ' + (group.from_mixed ? 'text-amber-800' : 'text-gray-500 line-through')}
+      title={group.from_mixed ? 'Original categories differ' : fromLabel}>{fromLabel}</p>}
     {editable
-      ? <div className="min-w-0 flex-1">
+      ? <div className="min-w-0">
         <CategoryPicker label={'Category for ' + group.merchant} disabled={busy} value={choices[group.key] ?? ''}
           placeholder="Choose a category…" extras={extras}
           categories={options.filter(o => !group.can_keep || o.id !== group.from_id)}
@@ -131,7 +130,7 @@ function CategoryChoice({ group, fromLabel, targetLabel, showStrike, editable, o
           onChange={value => onChoose(group.key, value)}
           onNew={canManageCategories ? name => onRequestNewCategory(group.key, name) : undefined} />
       </div>
-      : <span className="min-w-0 truncate text-sm text-gray-800" title={targetLabel}>{targetLabel}</span>}
+      : <p className="truncate text-sm text-gray-800" title={targetLabel}>{targetLabel}</p>}
   </div>
 }
 
@@ -141,25 +140,21 @@ function AiCell({ group, badge, warning, reason }: {
   warning: string
   reason: string
 }) {
-  return <div className="flex min-w-0 flex-col gap-0.5">
-    <div className="flex min-w-0 items-center gap-1.5">
-      <span className={'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ' + badge.tone}
-        title={group.evidence}>{badge.label}</span>
-      {!warning && <span className={'min-w-0 text-xs text-gray-600 ' + (group.markOnly ? '' : 'truncate')} title={group.reason}>{reason || '—'}</span>}
-    </div>
-    {warning && <p className="truncate text-xs font-medium text-amber-800" title={warning}>{warning}</p>}
-    {warning && <p className="truncate text-xs text-gray-600" title={group.reason}>{reason || '—'}</p>}
+  return <div className="flex min-w-0 flex-col items-start gap-0.5">
+    <span className={'rounded-full px-2 py-0.5 text-[11px] font-medium ' + badge.tone} title={group.evidence}>{badge.label}</span>
+    {warning && <p className="text-xs font-medium text-amber-800">{warning}</p>}
+    <p className={'text-xs text-gray-600 ' + (group.markOnly ? '' : 'line-clamp-2')} title={group.reason}>{reason || '—'}</p>
     {group.limitation && <p className="truncate text-xs text-amber-800" title={group.limitation}>{firstSentence(group.limitation)}</p>}
     {group.pending && !group.markOnly && <p className="truncate text-xs text-amber-800">Pending · posts later</p>}
   </div>
 }
 
-function DesktopDetails({ group, options, accountName, excluded, onToggleExcluded, showAll, onShowAll }: {
+function DesktopDetails({ group, options, accountName, selected, onToggle, showAll, onShowAll }: {
   group: Assignment
   options: PatternOption[]
   accountName: (id: number) => string | undefined
-  excluded: Set<number>
-  onToggleExcluded: (id: number) => void
+  selected: (id: number) => boolean
+  onToggle: (id: number) => void
   showAll: boolean
   onShowAll: () => void
 }) {
@@ -190,7 +185,7 @@ function DesktopDetails({ group, options, accountName, excluded, onToggleExclude
       <tbody>
         {shown.map(tx => <tr key={tx.id} className="border-t border-gray-200">
           <td className="px-2 py-1.5 align-middle">
-            <input type="checkbox" checked={!excluded.has(tx.id)} onChange={() => onToggleExcluded(tx.id)}
+            <input type="checkbox" checked={selected(tx.id)} disabled={group.blocked} onChange={() => onToggle(tx.id)}
               aria-label={`Select ${tx.name || 'transaction'} ${tx.id}`} />
           </td>
           <td className="whitespace-nowrap px-2 py-1.5 text-gray-700"><DateDisplay value={tx.date} /></td>
@@ -213,12 +208,12 @@ function DesktopDetails({ group, options, accountName, excluded, onToggleExclude
   </div>
 }
 
-function MobileDetails({ group, options, accountName, excluded, onToggleExcluded, showAll, onShowAll }: {
+function MobileDetails({ group, options, accountName, selected, onToggle, showAll, onShowAll }: {
   group: Assignment
   options: PatternOption[]
   accountName: (id: number) => string | undefined
-  excluded: Set<number>
-  onToggleExcluded: (id: number) => void
+  selected: (id: number) => boolean
+  onToggle: (id: number) => void
   showAll: boolean
   onShowAll: () => void
 }) {
@@ -233,7 +228,7 @@ function MobileDetails({ group, options, accountName, excluded, onToggleExcluded
       ].filter(Boolean).join(' · ')
       return <div key={tx.id} className="rounded-lg border border-gray-200 bg-surface px-2.5 py-1.5">
         <div className="flex min-w-0 items-center gap-2 text-xs">
-          <input type="checkbox" className="shrink-0" checked={!excluded.has(tx.id)} onChange={() => onToggleExcluded(tx.id)}
+          <input type="checkbox" className="shrink-0" checked={selected(tx.id)} disabled={group.blocked} onChange={() => onToggle(tx.id)}
             aria-label={`Select ${tx.name || 'transaction'} ${tx.id}`} />
           <span className="shrink-0 whitespace-nowrap text-gray-500"><DateDisplay value={tx.date} /></span>
           <span className="min-w-0 flex-1 truncate font-medium text-gray-900">{tx.name || '—'}</span>
@@ -266,7 +261,7 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [showAll, setShowAll] = useState<Record<string, boolean>>({})
-  const wide = useMinWidth(1024)
+  const wide = useMinWidth(1200)
   const matchers = buildMerchantMatchers(allGroups)
   const riskByKey = new Map(groups.map(g => [g.key, isReviewRiskyPrepared(g, matchers)]))
   const riskyOf = (g: Assignment) => riskByKey.get(g.key) ?? false
@@ -314,7 +309,17 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
       onChoose, onRequestNewCategory, canManageCategories, busy,
     }
     const toggle = () => setExpanded(e => ({ ...e, [g.key]: !e[g.key] }))
-    return { g, txs, open, warning, badge, count, totals, reason, extras, categoryProps, toggle }
+    const on = !g.blocked && picked(g)
+    const selected = (id: number) => on && !excluded.has(id)
+    // Rows follow their merchant: checking one row of an unchecked merchant
+    // selects only that row; unchecking the last row unchecks the merchant.
+    const toggleRow = (id: number) => {
+      const next = on ? txs.filter(t => (t.id === id) !== selected(t.id)) : txs.filter(t => t.id === id)
+      const keep = new Set((next.length ? next : txs).map(t => t.id))
+      for (const t of txs) if (excluded.has(t.id) === keep.has(t.id)) onToggleExcluded(t.id)
+      if (on !== next.length > 0) onPick(g, !on)
+    }
+    return { g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle, selected, toggleRow }
   })
 
   return <section aria-label="Category changes by merchant" className="space-y-2">
@@ -327,10 +332,10 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
             <col className="w-9" />
             <col />
             <col className="w-14" />
-            <col className="w-28" />
-            <col className="w-28" />
+            <col className="w-36" />
+            <col className="w-36" />
+            <col className="w-72" />
             <col className="w-64" />
-            <col className="w-56" />
           </colgroup>
           <thead className="border-b border-gray-200 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
             <tr>
@@ -347,7 +352,7 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-200">
-            {rows.map(({ g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle }) => <Fragment key={g.key}>
+            {rows.map(({ g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle, selected, toggleRow }) => <Fragment key={g.key}>
               <tr>
                 <td className="px-2 py-2 align-middle">
                   {!g.blocked && <input type="checkbox" aria-label={`Select ${g.merchant}`} checked={picked(g)} disabled={busy}
@@ -385,8 +390,8 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
               {open && <tr className="bg-gray-50/60">
                 <td colSpan={7} className="px-4 py-2">
                   {txs.length > 0
-                    ? <DesktopDetails group={g} options={options} accountName={accountName} excluded={excluded}
-                      onToggleExcluded={onToggleExcluded} showAll={!!showAll[g.key]}
+                    ? <DesktopDetails group={g} options={options} accountName={accountName} selected={selected}
+                      onToggle={toggleRow} showAll={!!showAll[g.key]}
                       onShowAll={() => setShowAll(s => ({ ...s, [g.key]: true }))} />
                     : <p className="text-xs text-gray-500">Latest {g.sample} · {accountsLabel(g, accountName)}</p>}
                 </td>
@@ -396,7 +401,7 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
         </table>
       </div>
       : <div className="divide-y divide-gray-200 rounded-xl border border-gray-200">
-        {rows.map(({ g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle }) => <div key={g.key} className="space-y-1.5 p-3">
+        {rows.map(({ g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle, selected, toggleRow }) => <div key={g.key} className="space-y-1.5 p-3">
           <div className="flex min-w-0 items-center gap-2">
             {!g.blocked && <input type="checkbox" className="shrink-0" aria-label={`Select ${g.merchant}`} checked={picked(g)} disabled={busy}
               onChange={e => onPick(g, e.target.checked)} />}
@@ -422,8 +427,8 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
           </div>
           {open && <div className="pt-1 pl-6">
             {txs.length > 0
-              ? <MobileDetails group={g} options={options} accountName={accountName} excluded={excluded}
-                onToggleExcluded={onToggleExcluded} showAll={!!showAll[g.key]}
+              ? <MobileDetails group={g} options={options} accountName={accountName} selected={selected}
+                onToggle={toggleRow} showAll={!!showAll[g.key]}
                 onShowAll={() => setShowAll(s => ({ ...s, [g.key]: true }))} />
               : <p className="text-xs text-gray-500">Latest {g.sample} · {accountsLabel(g, accountName)}</p>}
           </div>}

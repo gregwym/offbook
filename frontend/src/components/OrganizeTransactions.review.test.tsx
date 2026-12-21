@@ -173,6 +173,39 @@ describe('OrganizeTransactions merchant review redesign', () => {
     expect(calls[1]).toEqual({ scope: 'organize', selected: ['big'], choices: {}, excluded: [1] })
   })
 
+  it('keeps row checkboxes in step with their merchant', async () => {
+    const transactions = [1, 2, 3].map(id => ({
+      id, date: '2026-12-01', name: 'Big Box', bank_description: 'BIG BOX ' + id,
+      amount: '-10', currency: 'USD', account_id: 1, category_id: 3,
+    }))
+    const groups = [{
+      ...base, key: 'big', merchant: 'Big Box', count: 3, unreviewed: 3, review: true,
+      from: 'Shopping', from_id: 1, to: 'Groceries', amount: '-30', reason: 'Groceries', transactions,
+    }]
+    server.use(http.post(`${API}/categorization-rules/apply`, () => HttpResponse.json(preview(groups))))
+    renderOrganizer()
+    await openReview()
+    fireEvent.click(screen.getByRole('button', { name: 'Show transactions for Big Box' }))
+    const merchant = () => screen.getByRole('checkbox', { name: 'Select Big Box' })
+    const row = (id: number) => screen.getByRole('checkbox', { name: 'Select Big Box ' + id })
+    expect(merchant()).not.toBeChecked()
+    for (const id of [1, 2, 3]) expect(row(id)).not.toBeChecked()
+
+    // One row of an unchecked merchant selects only that row.
+    fireEvent.click(row(2))
+    expect(merchant()).toBeChecked()
+    expect(row(1)).not.toBeChecked()
+    expect(row(2)).toBeChecked()
+    expect(screen.getByText('1 merchant · 1 transaction selected')).toBeVisible()
+
+    // Unchecking the last row unchecks the merchant and forgets the row picks.
+    fireEvent.click(row(2))
+    expect(merchant()).not.toBeChecked()
+    fireEvent.click(merchant())
+    for (const id of [1, 2, 3]) expect(row(id)).toBeChecked()
+    expect(screen.getByText('1 merchant · 3 transactions selected')).toBeVisible()
+  })
+
   it('leaves conflicting and cross-merchant reason rows unchecked and labels why', async () => {
     const groups = [
       {
