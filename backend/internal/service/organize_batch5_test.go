@@ -121,37 +121,46 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 	if err != nil || preview.PendingPatterns != 0 || f.fake.calls != analysisCalls {
 		t.Fatalf("ordinary preview: %+v calls=%d err=%v", preview, f.fake.calls, err)
 	}
+	wantRows := map[string]int{}
+	for _, want := range groups {
+		wantRows[strings.ToUpper(want.desc)] += want.rows
+	}
 	total := 0
 	tradeGroups := 0
-	for _, want := range groups {
-		matches := 0
-		for _, g := range preview.Groups {
-			if !strings.EqualFold(g.Merchant, want.desc) || g.AccountID != want.account {
-				continue
+	seen := map[string]int{}
+	for _, g := range preview.Groups {
+		if g.Create && (g.To == "Investment Purchases" || g.To == "Investment Sales") {
+			tradeGroups++
+			if g.Parent != "Investments" || !g.ParentNew {
+				t.Fatalf("trade proposal parent wrong: %+v", g)
 			}
-			matches++
-			total += g.Count
-			if !g.Create || g.To != "Investment Income" || g.Parent != "Investments" || !g.ParentNew || g.NoSuggestion ||
-				strings.Contains(g.Reason, "Conflicting category proposals") || strings.Contains(g.Reason, "choose a category") ||
-				!strings.Contains(g.Reason, "synthetic investment income evidence") ||
-				strings.Contains(g.Reason, "AI suggested") {
-				t.Fatalf("%s on account %d proposal wrong: %+v", want.desc, want.account, g)
-			}
+			continue
 		}
-		if matches != 1 {
-			t.Fatalf("%s on account %d groups=%d, want 1: %+v", want.desc, want.account, matches, preview.Groups)
+		if g.To != "Investment Income" {
+			continue
+		}
+		name := strings.ToUpper(g.Merchant)
+		seen[name]++
+		total += g.Count
+		if !g.Create || g.Parent != "Investments" || !g.ParentNew || g.NoSuggestion ||
+			strings.Contains(g.Reason, "Conflicting category proposals") || strings.Contains(g.Reason, "choose a category") ||
+			!strings.Contains(g.Reason, "synthetic investment income evidence") ||
+			strings.Contains(g.Reason, "AI suggested") {
+			t.Fatalf("%s proposal wrong: %+v", name, g)
+		}
+		if g.Count != wantRows[name] {
+			t.Fatalf("%s rows=%d, want %d: %+v", name, g.Count, wantRows[name], g)
+		}
+	}
+	for desc := range wantRows {
+		if seen[desc] != 1 {
+			t.Fatalf("%s groups=%d, want 1: %+v", desc, seen[desc], preview.Groups)
 		}
 	}
 	parentSpellings := map[string]bool{}
 	for _, g := range preview.Groups {
 		if g.ParentNew {
 			parentSpellings[g.Parent] = true
-		}
-		if g.Create && (g.To == "Investment Purchases" || g.To == "Investment Sales") {
-			tradeGroups++
-			if g.Parent != "Investments" || !g.ParentNew {
-				t.Fatalf("trade proposal parent wrong: %+v", g)
-			}
 		}
 	}
 	if total != totalRows {
@@ -371,12 +380,16 @@ func TestOrganizeEmptyLegacyVerdictsReenterPendingAnalysis(t *testing.T) {
 	if preview.PendingPatterns != wantGroups || f.fake.calls != 0 || preview.Calls != 0 {
 		t.Fatalf("empty legacy cache not pending: pending=%d groups=%d calls=%d fake=%d", preview.PendingPatterns, len(preview.Groups), preview.Calls, f.fake.calls)
 	}
-	if len(preview.Groups) != wantGroups {
-		t.Fatalf("preview groups=%d, want %d: %+v", len(preview.Groups), wantGroups, preview.Groups)
+	if len(preview.Groups) != 2 {
+		t.Fatalf("preview groups=%d, want 2 merged merchant groups: %+v", len(preview.Groups), preview.Groups)
 	}
+	wantCounts := map[string]int{"CREDIT": 40, "DEBIT": 45}
 	for _, g := range preview.Groups {
 		if !g.Review || g.ReviewOnly || g.Create || g.To != "Uncategorized" || g.FromID != 0 {
 			t.Fatalf("pending flow group wrong: %+v", g)
+		}
+		if g.Count != wantCounts[g.Merchant] {
+			t.Fatalf("merged flow count for %s = %d, want %d", g.Merchant, g.Count, wantCounts[g.Merchant])
 		}
 		if !strings.HasPrefix(g.Reason, "Pending analysis") || strings.Contains(g.Reason, "Reviewed investment activity") || strings.Contains(g.Reason, "choose a category") {
 			t.Fatalf("pending flow reason wrong: %q", g.Reason)
@@ -405,8 +418,8 @@ func TestOrganizeEmptyLegacyVerdictsReenterPendingAnalysis(t *testing.T) {
 	if f.fake.calls != accountBatches || calls != accountBatches || saved != wantGroups || analyzed.PendingPatterns != 0 {
 		t.Fatalf("analyze pending flows: %+v calls=%d fake=%d saved=%d err=%v", analyzed, calls, f.fake.calls, saved, err)
 	}
-	if len(analyzed.Groups) != wantGroups {
-		t.Fatalf("analyzed groups=%d, want %d", len(analyzed.Groups), wantGroups)
+	if len(analyzed.Groups) != 2 {
+		t.Fatalf("analyzed groups=%d, want 2 merged merchant groups", len(analyzed.Groups))
 	}
 	for _, g := range analyzed.Groups {
 		if g.To != "Transfer" || g.Create || g.Review || g.NoSuggestion || !strings.Contains(g.Reason, "synthetic one-sided transfer movement") {
@@ -414,7 +427,7 @@ func TestOrganizeEmptyLegacyVerdictsReenterPendingAnalysis(t *testing.T) {
 		}
 	}
 	reopened, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{})
-	if err != nil || f.fake.calls != accountBatches || reopened.Calls != 0 || reopened.PendingPatterns != 0 || len(reopened.Groups) != wantGroups {
+	if err != nil || f.fake.calls != accountBatches || reopened.Calls != 0 || reopened.PendingPatterns != 0 || len(reopened.Groups) != 2 {
 		t.Fatalf("reopened preview repeated analysis: calls=%d result=%+v err=%v", f.fake.calls, reopened, err)
 	}
 	for _, g := range reopened.Groups {

@@ -12,7 +12,7 @@ type Item = { value: string, label: string, depth: number }
 // The list opens in place under the button, so it works the same at 390px.
 // `onNew` adds a "+ New category" entry at the end; the caller decides
 // whether that creates the category now or stages it.
-export function CategoryPicker({ label, value, placeholder, categories, extras = [], disabled, onChange, onNew }: {
+export function CategoryPicker({ label, value, placeholder, categories, extras = [], disabled, onChange, onNew, pathSeparator = ' / ', showFullPath = false }: {
   label: string
   value: string
   // Shown when `value` matches nothing in the list.
@@ -23,6 +23,9 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   onChange: (value: string) => void
   // Gets the search text, so the new category can start with that name.
   onNew?: (name: string) => void
+  // Organize Review renders "Parent › Child" everywhere.
+  pathSeparator?: string
+  showFullPath?: boolean
 }) {
   const [open, setOpen] = useState(false)
   const [query, setQuery] = useState('')
@@ -30,12 +33,12 @@ export function CategoryPicker({ label, value, placeholder, categories, extras =
   const root = useRef<HTMLDivElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const id = useId()
-  const nodes = flattenCategoryTree(buildCategoryTree(categories))
+  const nodes = flattenCategoryTree(buildCategoryTree(categories, pathSeparator))
   const q = query.trim().toLowerCase()
   const items: Item[] = [
     ...extras.filter(e => !q || e.label.toLowerCase().includes(q)).map(e => ({ ...e, depth: 0 })),
     ...nodes.filter(n => !q || n.path.toLowerCase().includes(q))
-      .map(n => ({ value: String(n.category.id), label: q ? n.path : n.category.name, depth: q ? 0 : n.depth })),
+      .map(n => ({ value: String(n.category.id), label: q || showFullPath ? n.path : n.category.name, depth: q || showFullPath ? 0 : n.depth })),
   ]
   const entries = onNew ? items.length + 1 : items.length
   const shown = extras.find(e => e.value === value)?.label ?? nodes.find(n => String(n.category.id) === value)?.path ?? placeholder

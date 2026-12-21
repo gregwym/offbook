@@ -1,6 +1,6 @@
 import type { PatternGroup, PatternOption } from '../types/categorizationRule'
 import { addDecimal } from '../lib/decimal'
-import { clean, field, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
+import { clean, field, firstSentence, number, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryPicker } from './CategoryPicker'
 
@@ -17,14 +17,17 @@ export function CategoryEditor({ proposal, options, onChange }: {
 }) {
   const { groups, draft } = proposal
   const title = groups[0].to
+  const reason = groups.map(g => g.reason?.trim()).find(Boolean) ?? ''
+  const involved = groups.map(g => `${g.merchant} (${number(g.count)})`).join(' · ')
+  // The first reason is enough once; the involved merchants carry the counts.
   return <fieldset className="min-w-0 space-y-3 rounded-xl border border-gray-200 p-4">
     <legend className="sr-only">{title}</legend>
     <h3 className="text-base font-semibold">{title}<span className="ml-2 rounded bg-indigo-50 px-2 py-1 text-xs text-indigo-700">New</span></h3>
     <div>
-      <p className="text-gray-600">{[...new Set(groups.map(g => g.merchant))].join(' · ')}</p>
       <Totals groups={groups} />
     </div>
-    {[...new Set(groups.map(g => g.reason))].map(reason => <p key={reason} className="text-gray-600">{reason}</p>)}
+    {reason && <p className="text-gray-600" title={reason}>{firstSentence(reason)}</p>}
+    {involved && <p className="text-gray-600">{involved}</p>}
     <div className="flex gap-1.5">
       {(['create', 'existing', 'decline'] as const).map(mode => <button type="button" key={mode}
         className="min-h-11 flex-1 rounded-lg border border-gray-300 px-1 text-xs font-semibold aria-pressed:border-indigo-500 aria-pressed:bg-indigo-50 aria-pressed:text-indigo-700"

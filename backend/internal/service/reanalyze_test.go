@@ -339,14 +339,14 @@ func TestReanalyzeEligiblePatterns(t *testing.T) {
 				t.Fatalf("owner category %s %+v", s.Merchant, s)
 			}
 		case "HISTORY":
-			histories++
+			histories += s.Count
 			if !s.Review || !s.ChangesCategory || s.To != "Shopping" || s.Reliable || !strings.HasPrefix(s.Reason, "AI suggests Shopping instead of ") {
 				t.Fatalf("history category %+v", s)
 			}
 		}
 	}
 	if histories != 2 {
-		t.Fatalf("history patterns analyzed = %d, want 2 (%+v)", histories, preview.Groups)
+		t.Fatalf("history rows analyzed = %d, want 2 (%+v)", histories, preview.Groups)
 	}
 }
 

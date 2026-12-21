@@ -73,7 +73,68 @@ export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
 export function destination(draft: CategoryDraft, options: PatternOption[]) {
   const parent = options.find(o => o.id === draft.parent)
   const parentName = draft.newParent !== undefined ? clean(draft.newParent) : parent?.name
-  return (parentName ? parentName + ' / ' : '') + clean(draft.name)
+  return (parentName ? parentName + ' › ' : '') + clean(draft.name)
+}
+
+export function destinationPath(draft: CategoryDraft, options: PatternOption[]) {
+  return destination(draft, options)
+}
+
+export type CategoryLike = { id: number; name: string; parent_id?: number | null }
+
+// Category paths always include the parent so a leaf name never looks like a
+// different category in another group.
+export function categoryPath(categories: CategoryLike[], id?: number | null): string {
+  if (!id) return 'Uncategorized'
+  const category = categories.find(c => c.id === id)
+  if (!category) return ''
+  const parent = category.parent_id != null ? categories.find(c => c.id === category.parent_id) : undefined
+  return parent ? parent.name + ' › ' + category.name : category.name
+}
+
+export function firstSentence(text: string | undefined | null, max = 90): string {
+  const value = (text ?? '').trim()
+  if (!value) return ''
+  const match = value.match(/^[\s\S]*?[.;](?=\s|$)/)
+  let sentence = (match ? value.slice(0, match[0].length) : value).trim().replace(/[.;]$/, '')
+  const chars = Array.from(sentence)
+  if (chars.length > max) sentence = chars.slice(0, max - 1).join('').trimEnd() + '…'
+  return sentence
+}
+
+function escapeRegExp(value: string) {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+}
+
+// True when a reason names a different merchant from the preview and never
+// names its own merchant. Whole words of 4+ characters only.
+export function mentionsAnotherMerchant(group: Pick<PatternGroup, 'merchant' | 'reason'>, all: Pick<PatternGroup, 'merchant'>[]): boolean {
+  const reason = (group.reason ?? '').toLowerCase()
+  const own = (group.merchant ?? '').trim().toLowerCase()
+  if (!reason || !own) return false
+  if (reason.includes(own)) return false
+  for (const other of all) {
+    const name = (other.merchant ?? '').trim()
+    if (Array.from(name).length < 4) continue
+    const lower = name.toLowerCase()
+    if (lower === own) continue
+    const pattern = lower.split(/\s+/).map(escapeRegExp).join('\\s+')
+    const whole = new RegExp('(?<![\\p{L}\\p{N}_])' + pattern + '(?![\\p{L}\\p{N}_])', 'iu')
+    if (whole.test(reason)) return true
+  }
+  return false
+}
+
+export function isReviewRisky(group: PatternGroup, all: Pick<PatternGroup, 'merchant'>[]): boolean {
+  return !!group.conflict || mentionsAnotherMerchant(group, all)
+}
+
+export function effectiveTransactions(group: PatternGroup, excluded: Set<number>) {
+  return (group.transactions ?? []).filter(t => !excluded.has(t.id))
+}
+
+export function effectiveCount(group: PatternGroup, excluded: Set<number>) {
+  return group.transactions ? effectiveTransactions(group, excluded).length : group.count
 }
 
 // Resolve from the original group each time. Never write a draft name or
@@ -112,14 +173,27 @@ export function assign(g: PatternGroup, proposals: Proposal[], options: PatternO
   return { ...g, ready, blocked: g.review && !g.changes_category }
 }
 
-export function applySelection(selected: Assignment[]) {
+export function applySelection(selected: Assignment[], excluded: Iterable<number> = []) {
   const choices: Record<string, number> = {}
   const creates: Record<string, PatternCategory> = {}
+  const excludedSet = new Set(excluded)
+  const excludedIDs: number[] = []
+  const seen = new Set<number>()
   for (const g of selected) {
     if (g.existing) choices[g.key] = g.existing
     if (g.creation) creates[g.key] = g.creation
+    for (const tx of g.transactions ?? []) {
+      if (!excludedSet.has(tx.id) || seen.has(tx.id)) continue
+      seen.add(tx.id)
+      excludedIDs.push(tx.id)
+    }
   }
-  return { selected: selected.map(g => g.key), choices, ...(Object.keys(creates).length ? { creates } : {}) }
+  return {
+    selected: selected.map(g => g.key),
+    choices,
+    ...(Object.keys(creates).length ? { creates } : {}),
+    ...(excludedIDs.length ? { excluded: excludedIDs } : {}),
+  }
 }
 
 export const number = (n: number) => n.toLocaleString('en-US')

@@ -49,6 +49,7 @@ export async function applyRules(scope?: ApplyScope, dryRun?: boolean, patterns?
   reanalyze?: boolean
   since?: string
   deferred?: string[]
+  excluded?: number[]
 }): Promise<ApplyResult> {
   const body = { ...patterns, ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
   const res = await apiClient.post<ApiItem<ApplyResult>>('/categorization-rules/apply', body)

@@ -1,17 +1,17 @@
 import { isAxiosError } from 'axios'
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { useAuthStore } from '../store/authStore'
 import { analysisAction, applyRules, getAnalysisJob, startAnalysis, undoApplyRun, type StartAnalysisInput } from '../api/categorizationRules'
+import { deleteCategory, updateCategory } from '../api/categories'
 import { describeRuleChanges, formatUndoResult } from '../lib/ruleChanges'
 import type { AnalysisEstimate, AnalysisJob, ApplyResult, CategorySuggestion } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
-import { AmountDisplay } from './AmountDisplay'
 import { CategoryEditor, Impact } from './OrganizationPreview'
-import { CategoryPicker } from './CategoryPicker'
 import { NewCategoryDialog } from './NewCategoryDialog'
+import { OrganizeReviewTable, ReviewSummary } from './OrganizeReview'
 import {
-  applySelection, assign, clean, destination, draftProblem, groupBy, number,
-  ownProposal, proposalsFor, total, transactions, type Assignment, type CategoryDraft, type Proposal,
+  applySelection, assign, clean, draftProblem, effectiveCount, firstSentence, isReviewRisky, number,
+  ownProposal, proposalsFor, transactions, type Assignment, type CategoryDraft, type Proposal,
 } from '../lib/organization'
 
 // Opening the organizer only previews locally. When the confirmed model has
@@ -132,50 +132,61 @@ function ReanalyzePanel({ model, estimate, busy, onStart, onCancel, guidance, or
   </section>
 }
 
-const suggestionActions: Record<string, string> = { rename: 'Rename', merge: 'Merge', move: 'Move' }
+const suggestionKey = (s: CategorySuggestion) => s.action + ':' + s.category_id + ':' + (s.target_id ?? '') + ':' + (s.proposed_name ?? '')
 
-function suggestionImpact(usage: CategorySuggestion['usage']) {
-  const count = (n: number, one: string, many: string) => number(n) + ' ' + (n === 1 ? one : many)
-  const parts = [count(usage.transactions, 'transaction', 'transactions')]
-  if (usage.splits) parts.push(count(usage.splits, 'split', 'splits'))
-  if (usage.rules) parts.push(count(usage.rules, 'rule', 'rules'))
-  if (usage.budgets) parts.push(count(usage.budgets, 'budget', 'budgets'))
-  if (usage.subcategories) parts.push(count(usage.subcategories, 'subcategory', 'subcategories'))
-  return parts.join(' · ')
+function suggestionText(s: CategorySuggestion) {
+  if (s.action === 'rename') return `Rename ${s.category} to ${s.proposed_name ?? ''}`.trim()
+  if (s.action === 'move') return `Move ${s.category} from ${s.parent ?? 'top level'} to ${s.proposed_parent ?? 'top level'}`
+  if (s.action === 'merge') return `Merge ${s.category} into ${s.target ?? ''}`.trim()
+  return `${s.action} ${s.category}`
 }
 
-function CategorySuggestionList({ suggestions }: { suggestions: CategorySuggestion[] }) {
-  if (!suggestions.length) return null
-  return <section aria-label="Suggested category changes" className="space-y-2 rounded-xl border border-indigo-200 bg-indigo-50/60 p-4">
-    <h3 className="text-base font-semibold text-gray-900">Suggested category changes</h3>
-    <p className="text-xs text-gray-600">Suggestions only. Applying transactions below does not change existing categories.</p>
-    <div className="space-y-2">
-      {suggestions.map((s, i) => <article key={s.action + ':' + s.category_id + ':' + i} className="space-y-1 rounded-lg bg-surface p-3">
-        <p className="font-medium">{suggestionActions[s.action] ?? s.action} · {s.category}</p>
-        <p><span className="text-gray-500">Before:</span> {s.before} <span aria-hidden="true">→</span> <span className="text-gray-500">After:</span> {s.after}</p>
-        <p>{s.reason}</p>
-        {!!s.examples?.length && <p className="text-xs text-gray-600">Examples: {s.examples.join(' · ')}</p>}
-        <p className="text-xs text-gray-600">Impact: {suggestionImpact(s.usage)}</p>
-      </article>)}
+function suggestionError(err: unknown) {
+  const data = isAxiosError<{ error?: string }>(err) ? err.response?.data : undefined
+  if (typeof data?.error === 'string' && data.error.trim()) return data.error.trim().slice(0, 200)
+  if (!isAxiosError(err) || !err.response) {
+    return 'Could not reach the server to apply this suggestion. Check your connection and try again.'
+  }
+  return 'The server could not apply this suggestion. Try again.'
+}
+
+function CategorySuggestionList({ suggestions, canManageCategories, dismissed, errors, applying, onDismiss, onApply }: {
+  suggestions: CategorySuggestion[]
+  canManageCategories: boolean
+  dismissed: Record<string, boolean>
+  errors: Record<string, string>
+  applying?: string
+  onDismiss: (key: string) => void
+  onApply: (suggestion: CategorySuggestion) => void
+}) {
+  const visible = suggestions.filter(s => !dismissed[suggestionKey(s)])
+  if (!visible.length) return null
+  return <section aria-label="Suggested category changes" className="space-y-2 rounded-xl border border-gray-200 bg-surface p-4">
+    <div className="flex flex-wrap items-baseline justify-between gap-2">
+      <h3 className="text-base font-semibold text-gray-900">Category structure</h3>
+      <span className="text-xs text-gray-500">{visible.length} {visible.length === 1 ? 'suggestion' : 'suggestions'} · apply or dismiss each</span>
+    </div>
+    <div className="divide-y divide-gray-200">
+      {visible.map(s => {
+        const key = suggestionKey(s)
+        return <article key={key} className="flex flex-wrap items-center gap-2 py-2">
+          <div className="min-w-0 flex-1">
+            <p className="font-medium text-gray-900" title={firstSentence(s.reason)}>
+              {suggestionText(s)} · {transactions(s.usage.transactions)}
+              {!!s.examples?.length && <span className="font-normal text-gray-500"> · {s.examples.join(', ')}</span>}
+            </p>
+            {errors[key] && <p role="alert" className="text-xs text-red-800">{errors[key]}</p>}
+          </div>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <button type="button" disabled={applying === key} onClick={() => onDismiss(key)}
+              className="min-h-9 rounded-lg border border-gray-300 px-3 text-xs font-medium text-gray-700 disabled:text-gray-400">Dismiss</button>
+            {canManageCategories && <button type="button" disabled={applying === key} onClick={() => onApply(s)}
+              className="min-h-9 rounded-lg bg-indigo-600 px-3 text-xs font-medium text-white disabled:bg-gray-200 disabled:text-gray-600">Apply</button>}
+          </div>
+        </article>
+      })}
     </div>
   </section>
-}
-
-function GroupList({ title, groups, bulk, children }: {
-  title: ReactNode
-  groups: Assignment[]
-  bulk?: ReactNode
-  children: (g: Assignment) => ReactNode
-}) {
-  const [open, setOpen] = useState(false)
-  if (!groups.length) return null
-  return <details onToggle={e => setOpen(e.currentTarget.open)}>
-    <summary className="cursor-pointer py-3 font-medium">{title} · {transactions(total(groups))}</summary>
-    {open && <>
-      {bulk}
-      <div className="divide-y divide-gray-200">{groups.map(children)}</div>
-    </>}
-  </details>
 }
 
 export function OrganizeTransactions({ onChange, accountName }: {
@@ -194,6 +205,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const [step, setStep] = useState(0)
   const [drafts, setDrafts] = useState<Record<string, CategoryDraft>>({})
   const [choices, setChoices] = useState<Record<string, string>>({})
+  // Transaction ids the owner unchecked inside an expanded review row.
+  const [excluded, setExcluded] = useState<Record<number, boolean>>({})
+  const [dismissedSuggestions, setDismissedSuggestions] = useState<Record<string, boolean>>({})
+  const [suggestionErrors, setSuggestionErrors] = useState<Record<string, string>>({})
+  const [applyingSuggestion, setApplyingSuggestion] = useState<string>()
   // Categories added from a row's picker, and the row adding one now.
   const [own, setOwn] = useState<Proposal[]>([])
   const [adding, setAdding] = useState<{ key: string, name: string }>()
@@ -215,10 +231,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const problem = draftProblem(staged, options)
   const rows = groups.map(g => assign(g, staged, options))
   const assigned = groups.map((g, i) => choices[g.key] ? assign(g, staged, options, choices[g.key]) : rows[i])
-  const byKey = new Map(assigned.map(g => [g.key, g]))
-  const picked = (g: Assignment) => picks[g.key] ?? byKey.get(g.key)!.ready
-  const selected = assigned.filter(g => !g.blocked && picked(g))
-  const count = total(selected)
+  const excludedSet = new Set(Object.entries(excluded).filter(([, value]) => value).map(([id]) => Number(id)))
+  const picked = (g: Assignment) => picks[g.key] ?? (g.ready && !isReviewRisky(g, groups))
+  const selected = assigned.filter(g => !g.blocked && picked(g) && effectiveCount(g, excludedSet) > 0)
+  const count = selected.reduce((n, g) => n + effectiveCount(g, excludedSet), 0)
   const left = result?.inbox && Math.max(0, result.inbox.total - selected.reduce((n, g) => n + (g.unreviewed ?? 0), 0))
   const first = proposals.length ? 1 : groups.length ? 2 : 3
   const current = Math.max(step, first)
@@ -439,6 +455,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setDrafts({})
     setChoices({})
     setPicks({})
+    setExcluded({})
+    setDismissedSuggestions({})
+    setSuggestionErrors({})
     setOwn([])
     setAdding(undefined)
     setStep(0)
@@ -487,6 +506,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setChoosing(false)
     setJob(undefined)
     setUndoRunId(undefined)
+    setExcluded({})
+    setDismissedSuggestions({})
+    setSuggestionErrors({})
   }
 
   async function cancelOffer() {
@@ -518,23 +540,62 @@ export function OrganizeTransactions({ onChange, accountName }: {
     choices: Record<string, string>
     drafts: Record<string, CategoryDraft>
     own: Proposal[]
+    excluded?: Record<number, boolean>
   }
 
   function reset(next: ApplyResult, restore?: Restore) {
     const keys = new Set((next.groups ?? []).map(g => g.key))
     const keptChoices = Object.fromEntries(Object.entries(restore?.choices ?? {}).filter(([key]) => keys.has(key)))
     const keptOwnKeys = new Set(Object.values(keptChoices))
+    const transactionIDs = new Set((next.groups ?? []).flatMap(g => (g.transactions ?? []).map(t => t.id)))
+    const keptExcluded = Object.fromEntries(Object.entries(restore?.excluded ?? {})
+      .filter(([id, value]) => value && transactionIDs.has(Number(id))))
     showResult(next)
     setStep(0)
     setDrafts(restore?.drafts ?? {})
     setChoices(keptChoices)
     setPicks(Object.fromEntries(Object.entries(restore?.picks ?? {}).filter(([key]) => keys.has(key))))
+    setExcluded(keptExcluded)
     setOwn((restore?.own ?? []).filter(p => keptOwnKeys.has(p.key)))
   }
 
   function choose(key: string, value: string) {
     setChoices(c => ({ ...c, [key]: value }))
     setPicks(p => ({ ...p, [key]: true }))
+  }
+
+  function pickGroup(g: Assignment, checked: boolean) {
+    setPicks(p => ({ ...p, [g.key]: checked }))
+  }
+
+  function toggleExcluded(id: number) {
+    setExcluded(e => ({ ...e, [id]: !e[id] }))
+  }
+
+  async function applySuggestion(suggestion: CategorySuggestion) {
+    const key = suggestionKey(suggestion)
+    setApplyingSuggestion(key)
+    setSuggestionErrors(e => {
+      const next = { ...e }
+      delete next[key]
+      return next
+    })
+    try {
+      if (suggestion.action === 'rename') {
+        await updateCategory(suggestion.category_id, { name: suggestion.proposed_name })
+      } else if (suggestion.action === 'move') {
+        await updateCategory(suggestion.category_id, { parent_id: suggestion.proposed_parent_id ?? null })
+      } else if (suggestion.action === 'merge' && suggestion.target_id != null) {
+        await deleteCategory(suggestion.category_id, suggestion.target_id)
+      } else {
+        return
+      }
+      await run('preview', undefined, { picks, choices, drafts, own, excluded })
+    } catch (err) {
+      setSuggestionErrors(e => ({ ...e, [key]: suggestionError(err) }))
+    } finally {
+      setApplyingSuggestion(undefined)
+    }
   }
 
   // Validates like a proposed category: an existing name is refused and the
@@ -656,7 +717,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
         adoptPreviewJob(next)
         return true
       }
-      const next = await applyRules('organize', false, groups.length ? { ...applySelection(selected), ...scan } : since ? scan : undefined)
+      const next = await applyRules('organize', false, groups.length
+        ? { ...applySelection(selected, excludedSet), ...scan }
+        : since ? scan : undefined)
       if (next.run_id) setUndoRunId(next.run_id)
       setResult(next)
       setMessage((changes(next) || 'Nothing changed') + '.' + (left === undefined ? '' : ' ' + stillToReview(left) + '.'))
@@ -676,7 +739,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       const responseData = isAxiosError<{ code?: string; error?: string }>(err) ? err.response?.data : undefined
       if (action === 'apply' && responseData?.code === 'PATTERN_CHANGED') {
-        const refreshed = await run('preview', undefined, { picks, choices, drafts, own })
+        const refreshed = await run('preview', undefined, { picks, choices, drafts, own, excluded })
         if (refreshed) setMessage(staleApplyNotice)
         return refreshed
       }
@@ -710,64 +773,6 @@ export function OrganizeTransactions({ onChange, accountName }: {
     else void run('preview')
   }
 
-  function groupRow(original: Assignment) {
-    const g = byKey.get(original.key)!
-    const label = [g.merchant, g.purpose].filter(Boolean).join(' · ') + ' · ' + number(g.count) + (g.direction === 'debit' ? ' out' : ' in')
-    const keepLabel = 'Keep ' + g.from
-    const evidence = g.evidence?.replaceAll('_', ' ').toLowerCase()
-    const markOnly = !!g.review_only
-    // An uncategorized pending expense is waiting for the bank, not for a
-    // review tick when it cannot be analyzed (split/hidden or unnamed). An
-    // analyzable pending group follows the normal analysis flow below.
-    const pendingWaiting = markOnly && g.from_id === 0 && (g.status ?? '').split(' · ').includes('Pending')
-    const showReason = g.review && !original.ready && (g.can_keep || !g.no_suggestion || g.from_id === 0)
-    return <div key={g.key} className="space-y-2 py-3">
-      <label className="flex min-h-10 items-center gap-2 font-medium">
-        {!g.blocked && <input type="checkbox" disabled={busy}
-          checked={picked(g)} onChange={e => setPicks({ ...picks, [g.key]: e.target.checked })} />}
-        {label}
-      </label>
-      {markOnly ? (pendingWaiting
-        ? <div className="space-y-1 text-xs text-amber-800">
-          <p><span className="font-medium">Pending · waiting for the bank to post.</span> This is not an analysis failure. Pending purchases are not sent for category suggestions until they post.</p>
-          <p>Leave it unchecked and keep organizing other transactions; you do not need to mark it reviewed. To set a category now, close this and choose one on the transaction; it carries over when it posts.</p>
-          {(g.status ?? '').includes('Split') && <p>Its split details stay as they are.</p>}
-        </div>
-        : <p className="text-xs text-amber-800">{g.status} · Marks reviewed only. Keeps the current category and splits.</p>)
-        : <>
-          {g.pending && <p className="text-xs text-amber-800">Pending · this purchase has not posted yet. You can analyze it now; its category choice carries over when it posts.</p>}
-          {showReason && <p className="text-xs text-amber-800">{g.reason}</p>}
-          {g.limitation && !g.reason?.includes(g.limitation) && <p className="text-xs text-amber-800">{g.limitation}</p>}
-        </>}
-      {g.review && !markOnly && <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
-        placeholder="Choose a category…"
-        extras={[
-          { value: '', label: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…' : (original.creation ? 'Create ' : 'Suggested · ') + original.to },
-          ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
-            .map(p => ({ value: p.key, label: 'Create ' + destination(p.draft, options) })),
-          ...g.can_keep && !original.keepOnly ? [{ value: String(g.from_id), label: keepLabel }] : [],
-        ]}
-        categories={options.filter(o => !g.can_keep || o.id !== g.from_id)}
-        onChange={value => choose(g.key, value)}
-        onNew={canManageCategories ? (name => setAdding({ key: g.key, name })) : undefined} />}
-      {!g.blocked && <p>{g.to === g.from ? g.from + ' unchanged' : g.from + ' → ' + g.to}</p>}
-      <details className="text-xs">
-        <summary className="cursor-pointer py-2 text-indigo-700">Details</summary>
-        <p>{accountName(g.account_id)} · {g.source === 'plaid' ? 'Plaid' : g.source} · Latest {g.sample}</p>
-        {!markOnly && !showReason && (!g.review || (g.no_suggestion && !g.can_keep)) && <p>{g.reason}</p>}
-        {evidence && <p>Bank category · {evidence}</p>}
-        <p>Total · <AmountDisplay amount={g.amount} currency={g.symbol} /></p>
-        {g.budget_to !== g.budget_from && <p>Budget · {g.budget_from} → {g.budget_to}</p>}
-        {g.changes_tags && <p>Automatic tags change.</p>}
-      </details>
-    </div>
-  }
-
-  const isAiChange = (g: Assignment) => g.review && !g.create && !g.review_only && g.from !== 'Uncategorized' && g.changes_category
-  const aiChanges = rows.filter(isAiChange)
-  const remainingRows = rows.filter(g => !isAiChange(g))
-  const decide = remainingRows.filter(g => !g.ready)
-  const prepared = remainingRows.filter(g => g.ready)
   const applyLabel = groups.length ? 'Apply to ' + transactions(count) : 'Apply'
   const nextLabel = current === 2 && !count ? 'Nothing selected' : current === 3 ? applyLabel : 'Continue'
   const shown = steps.map((title, n) => [title, n + 1] as const).filter(([, n]) => n >= first)
@@ -844,7 +849,10 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {!activeJob && !failedJob && result?.discard_note && result.discard_note !== message &&
           <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{result.discard_note}</p>}
         {!activeJob && !failedJob && result?.dry_run && !!result.category_suggestions?.length &&
-          <CategorySuggestionList suggestions={result.category_suggestions} />}
+          <CategorySuggestionList suggestions={result.category_suggestions} canManageCategories={canManageCategories}
+            dismissed={dismissedSuggestions} errors={suggestionErrors} applying={applyingSuggestion}
+            onDismiss={key => setDismissedSuggestions(d => ({ ...d, [key]: true }))}
+            onApply={suggestion => void applySuggestion(suggestion)} />}
         {!activeJob && (result?.run_id ?? undoRunId) && <button type="button" disabled={busy} className="min-h-11 font-medium text-indigo-700" onClick={() => void run('undo')}>Undo</button>}
         {offer?.estimate && !activeJob && <ReanalyzePanel key={offer.reanalyze_since} original={offer.default_prompt}
           guidance={offer.classification_prompt} onEstimate={text => void run('offer', text)} model={offer.model?.split(' / ').pop() ?? 'the model'} estimate={offer.estimate} busy={busy}
@@ -871,40 +879,41 @@ export function OrganizeTransactions({ onChange, accountName }: {
         {work && current === 1 && proposals.map(p =>
           <CategoryEditor key={p.key} proposal={p} options={options} onChange={draft => changeDraft(p, draft)} />)}
         {work && current === 2 && <>
-          {aiChanges.length > 0 && <section className="space-y-1">
-            <h4 className="font-semibold text-gray-900">AI would change existing categories · {transactions(total(aiChanges))}</h4>
-            <div className="divide-y divide-gray-200 border-y border-gray-200">{aiChanges.map(groupRow)}</div>
-          </section>}
-          {decide.length > 0 && <section className="space-y-1">
-            <h4 className="font-semibold text-gray-900">Needs your choice · {transactions(total(decide))}</h4>
-            <div className="divide-y divide-gray-200 border-y border-gray-200">{decide.map(groupRow)}</div>
-          </section>}
-          {prepared.length > 0 && <section className="space-y-1">
-            <h4 className="font-semibold text-gray-900">Ready · {transactions(total(prepared))}</h4>
-            <div className="divide-y divide-gray-200 border-y border-gray-200">
-              {groupBy(prepared, g => byKey.get(g.key)!.to).map(([target, matches]) =>
-                <GroupList key={target} title={target} groups={matches}
-                  bulk={<label className="flex min-h-11 items-center gap-2 font-medium">
-                    <input type="checkbox" checked={matches.every(picked)} onChange={e => {
-                      const updated = { ...picks }
-                      for (const g of matches) updated[g.key] = e.target.checked
-                      setPicks(updated)
-                    }} />Select all for {target}
-                  </label>}>{groupRow}</GroupList>)}
-            </div>
-          </section>}
+          <ReviewSummary groups={assigned} busy={busy}
+            onSelectAll={() => {
+              const next = { ...picks }
+              for (const g of assigned) if (!g.blocked) next[g.key] = true
+              setPicks(next)
+            }}
+            onSelectHigh={() => {
+              const next = { ...picks }
+              for (const g of assigned) {
+                if (!g.blocked && (g.confidence ?? 0) >= .9 && !isReviewRisky(g, groups)) next[g.key] = true
+              }
+              setPicks(next)
+            }} />
+          <OrganizeReviewTable groups={assigned} allGroups={groups} options={options} staged={staged}
+            excluded={excludedSet} onToggleExcluded={toggleExcluded} picks={picks}
+            onPick={pickGroup} choices={choices} onChoose={choose}
+            onRequestNewCategory={(key, name) => setAdding({ key, name })}
+            canManageCategories={canManageCategories} accountName={accountName} busy={busy} />
         </>}
         {work && current === 3 && (groups.length ? <Impact groups={selected} left={left} /> : <p>{changes(preview)}</p>)}
       </div>
       {work && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">
         {current === 1 && problem && <p role="alert" className="mb-2 text-red-700">{problem}</p>}
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
           {current > first && <button type="button" disabled={busy} className="min-h-11 px-2 text-indigo-700"
             onClick={() => setStep(current - 1)}>Back</button>}
-          <button key={current} type="button"
-            disabled={busy || current === 1 && !!problem || current === 2 && !count}
-            className="ml-auto min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600"
-            onClick={() => current === 3 ? void run('apply') : setStep(current + 1)}>{nextLabel}</button>
+          <div className="ml-auto flex flex-wrap items-center justify-end gap-3">
+            {current === 2 && groups.length > 0 && <span className="text-xs text-gray-600">
+              {number(selected.length)} {selected.length === 1 ? 'merchant' : 'merchants'} · {number(count)} {count === 1 ? 'transaction' : 'transactions'} selected
+            </span>}
+            <button key={current} type="button"
+              disabled={busy || current === 1 && !!problem || current === 2 && !count}
+              className="min-h-11 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600"
+              onClick={() => current === 3 ? void run('apply') : setStep(current + 1)}>{nextLabel}</button>
+          </div>
         </div>
       </footer>}
     </ModalShell>}

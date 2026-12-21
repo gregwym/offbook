@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -158,33 +159,30 @@ func markOnlyReason(status string, pending bool, category int64) string {
 
 // An unrelated use of the merchant still requires opt-in. Only collapse
 // confidence levels when the destination and the independent evidence agree.
-func (b *patternBook) decisionKey(g *pattern, threshold float64) string {
+func (b *patternBook) annotateBankPurpose(g *pattern, threshold float64) {
 	if !g.Review || !g.MarksReviewed || g.conflictingChoices || g.bank.Product != "bank" || g.mapped == 0 {
-		return ""
+		return
 	}
 	if g.FromID != 0 && g.FromID != g.mapped || !g.Create && g.To != b.cats[g.mapped].Name {
-		return ""
+		return
 	}
 	agrees := g.bank.Confidence == "MEDIUM" && threshold > 0 && g.verdict != nil &&
 		g.verdict.Confidence >= threshold && b.cache[g.cacheKey].CategoryID == g.mapped
 	if !trusted(g.bank.Confidence) && !agrees {
-		return ""
+		return
 	}
 	g.Purpose = bankPurpose(g.bank)
 	if g.Purpose == "" {
-		return ""
+		return
 	}
 	if g.mixed && !g.Create {
 		g.Reason = "This merchant has several uses. Confirm just this bank purpose."
 	}
-	return digest(g.AccountID, g.rows[0].before.AssetID, g.Source, g.Merchant, g.Direction,
-		g.bank.Primary, g.bank.Detailed, g.FromID, g.To, g.Parent, g.Create, g.Reliable, g.ChangesTags, g.CanKeep)
 }
 
 // Keep provider caches granular. Join decisions only after resolving
 // destinations and include every member in stale-preview and skip checks.
 func (b *patternBook) decisions(threshold float64, daily bool) {
-	byPurpose := map[string]*pattern{}
 	decisions := b.groups[:0]
 	for _, g := range b.groups {
 		if g.evidenceOnly || !b.propose(g, threshold, daily) {
@@ -196,22 +194,167 @@ func (b *patternBook) decisions(threshold float64, daily bool) {
 		}
 		g.CanKeep = g.Review && g.MarksReviewed && g.FromID != 0 && !manualCategory(&g.rows[0].before) &&
 			slices.ContainsFunc(b.options, func(o categorization.CategoryOption) bool { return o.ID == g.FromID })
-		if key := b.decisionKey(g, threshold); key != "" {
-			if prior := byPurpose[key]; prior != nil {
-				prior.rows = append(prior.rows, g.rows...)
-				prior.Count += g.Count
-				prior.Unreviewed += g.Unreviewed
-				prior.Amount = prior.Amount.Add(g.Amount)
-				prior.Key = digest(prior.Key, g.Key)
-				prior.skipped = prior.skipped || g.skipped
-				if !slices.Contains(strings.Split(prior.Evidence, " · "), g.Evidence) {
-					prior.Evidence += " · " + g.Evidence
-				}
-				continue
-			}
-			byPurpose[key] = g
-		}
+		b.annotateBankPurpose(g, threshold)
 		decisions = append(decisions, g)
 	}
 	b.groups = decisions
+}
+
+func normalizedDecisionMerchant(g *pattern) (string, bool) {
+	name := g.Merchant
+	if g.isInvestment && g.investmentPair {
+		if tradeName := normalizeInvestmentTradePurpose(name); tradeName != "" {
+			name = tradeName
+		}
+	}
+	key := strings.ToLower(strings.TrimSpace(name))
+	if key == "" || key == "unidentified" || strings.HasPrefix(key, "unidentified #") {
+		return "", false
+	}
+	return key, true
+}
+
+// merchantDecisionKey is the display grouping key: normalized merchant name
+// plus the decision outcome, independent of account, direction, description
+// spelling, pending state and original category.
+func merchantDecisionKey(g *pattern) string {
+	name, ok := normalizedDecisionMerchant(g)
+	if !ok {
+		return ""
+	}
+	return digest(name, g.To, g.Parent, g.ParentNew, g.Create, g.Review, g.ReviewOnly,
+		g.NoSuggestion, g.Limitation, g.ChangesTags)
+}
+
+// mergeMerchantDecisions joins groups that ask the owner the same question.
+// Provider caches and analysis tasks stay per input; only the display groups
+// coalesce, so adding a member keeps every member in stale-preview, skip and
+// apply checks.
+func mergeMerchantDecisions(groups []*pattern) []*pattern {
+	merged := make(map[string]*pattern)
+	out := make([]*pattern, 0, len(groups))
+	for _, g := range groups {
+		key := merchantDecisionKey(g)
+		if key == "" {
+			out = append(out, g)
+			continue
+		}
+		prior := merged[key]
+		if prior == nil {
+			merged[key] = g
+			out = append(out, g)
+			continue
+		}
+		fromMixed := prior.FromMixed || g.FromMixed || prior.FromID != g.FromID
+		prior.rows = append(prior.rows, g.rows...)
+		prior.Count += g.Count
+		prior.Unreviewed += g.Unreviewed
+		prior.Amount = prior.Amount.Add(g.Amount)
+		prior.Key = digest(prior.Key, g.Key)
+		prior.skipped = prior.skipped || g.skipped
+		prior.MarksReviewed = prior.MarksReviewed || g.MarksReviewed
+		prior.ChangesCategory = prior.ChangesCategory || g.ChangesCategory
+		prior.ChangesTags = prior.ChangesTags || g.ChangesTags
+		prior.FromMixed = fromMixed
+		prior.CanKeep = prior.CanKeep && g.CanKeep && prior.FromID == g.FromID && !fromMixed
+		if prior.Confidence == 0 || g.Confidence == 0 {
+			prior.Confidence = 0
+		} else if g.Confidence < prior.Confidence {
+			prior.Confidence = g.Confidence
+		}
+		if g.Evidence != "" && !slices.Contains(strings.Split(prior.Evidence, " · "), g.Evidence) {
+			if prior.Evidence == "" {
+				prior.Evidence = g.Evidence
+			} else {
+				prior.Evidence += " · " + g.Evidence
+			}
+		}
+		if prior.verdict == nil && g.verdict != nil {
+			prior.verdict = g.verdict
+		}
+	}
+	// Never describe a group that contains an unreviewed pair as reviewed.
+	for _, g := range out {
+		if !strings.Contains(g.Reason, "Reviewed investment activity") {
+			continue
+		}
+		for i := range g.rows {
+			if g.rows[i].before.ReviewedAt == nil {
+				g.Reason = "No reliable match"
+				break
+			}
+		}
+	}
+	return out
+}
+
+// markMerchantConflicts flags every decision for a merchant that still has
+// more than one distinct outcome in this preview.
+func markMerchantConflicts(groups []*pattern) {
+	counts := map[string]int{}
+	for _, g := range groups {
+		if name, ok := normalizedDecisionMerchant(g); ok {
+			counts[name]++
+		}
+	}
+	for _, g := range groups {
+		if name, ok := normalizedDecisionMerchant(g); ok && counts[name] > 1 {
+			g.Conflict = true
+		}
+	}
+}
+
+func transactionRowDisplayName(t *model.Transaction) string {
+	for _, p := range []*string{t.MerchantName, t.DescriptionClean, t.Description} {
+		if p != nil {
+			if s := strings.TrimSpace(*p); s != "" {
+				return s
+			}
+		}
+	}
+	return ""
+}
+
+func transactionRowBankDescription(t *model.Transaction) string {
+	if t.Description == nil {
+		return ""
+	}
+	raw := strings.TrimSpace(*t.Description)
+	if raw == "" || strings.EqualFold(raw, transactionRowDisplayName(t)) {
+		return ""
+	}
+	return raw
+}
+
+func (g *pattern) previewTransactions() []PatternTransaction {
+	currency := g.Symbol
+	if currency == "" {
+		currency = "USD"
+	}
+	out := make([]PatternTransaction, 0, len(g.rows))
+	for i := range g.rows {
+		t := &g.rows[i].before
+		var categoryID *int64
+		if t.CategoryID != nil {
+			id := *t.CategoryID
+			categoryID = &id
+		}
+		out = append(out, PatternTransaction{
+			ID:              t.ID,
+			Date:            t.TransactionDate.Format("2006-01-02"),
+			Name:            transactionRowDisplayName(t),
+			BankDescription: transactionRowBankDescription(t),
+			Amount:          t.Amount,
+			Currency:        currency,
+			AccountID:       t.AccountID,
+			CategoryID:      categoryID,
+		})
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Date != out[j].Date {
+			return out[i].Date > out[j].Date
+		}
+		return out[i].ID > out[j].ID
+	})
+	return out
 }

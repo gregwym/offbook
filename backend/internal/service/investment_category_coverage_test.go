@@ -676,12 +676,16 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("candidate total=%d reinvest=%d want 5/1: %+v", totalCandidates, reinvestCandidates, f.fake.candidates)
 		}
 		preview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
-		if err != nil || len(preview.Groups) != 5 || f.fake.calls != calls {
+		if err != nil || len(preview.Groups) != 3 || f.fake.calls != calls {
 			t.Fatalf("preview: %+v err=%v calls=%d", preview, err, f.fake.calls)
 		}
 		var keys []string
 		for _, g := range preview.Groups {
-			if !g.Create || g.Parent != "Investments" || !g.ParentNew || g.Count != 1 || g.Review == false {
+			wantCount := 1
+			if g.Merchant == "DEBIT" || g.Merchant == "CREDIT" {
+				wantCount = 2
+			}
+			if !g.Create || g.Parent != "Investments" || !g.ParentNew || g.Count != wantCount || g.Review == false {
 				t.Fatalf("new investment category proposal wrong: %+v", g)
 			}
 			keys = append(keys, g.Key)
@@ -864,12 +868,12 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("ordinary groups=%d buys=%d sells=%d tradeTotal=%d flows=%d flowTotal=%d", len(ordinary.Groups), len(buyKeys), len(sellKeys), tradeTotal, len(flowKeys), flowTotal)
 		}
 
-		// Same-name ambiguous transfer flows stay separate from the trade pairs.
+		// Distinct-name ambiguous transfer flows stay separate from the trade pairs.
 		var flowIDs []int64
 		for i := range 8 {
-			desc, n := "DEBIT", int64(-1)
+			desc, n := "DEBIT FLOW", int64(-1)
 			if i >= 4 {
-				desc, n = "CREDIT", int64(1)
+				desc, n = "CREDIT FLOW", int64(1)
 			}
 			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(desc), func(r *model.Transaction) {
 				r.Amount = decimal.NewFromInt(n)
@@ -1053,7 +1057,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 
 		// A provider buy with dividend reinvestment subtype stays its own
 		// group, distinct from ordinary buys and sells even with the same name.
-		reinvest := makePair(f.acct, "reinvest", "DEBIT", "buy", "dividend reinvestment", 2, -64, day)
+		reinvest := makePair(f.acct, "reinvest", "DIVIDEND REINVESTMENT", "buy", "dividend reinvestment", 2, -64, day)
 		ids = append(ids, reinvest.sec.ID, reinvest.cash.ID)
 		reinvestLedger := investmentCoverageLedger(t, f.db, ids)
 		reinvestPreview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
@@ -1114,7 +1118,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("dividend reinvestment undo changed cash flow or holdings")
 		}
 
-		// Same-purpose reviewed trades stay grouped per account in ordinary Organize.
+		// Same-purpose reviewed trades merge across accounts in ordinary Organize.
 		secondAccount := investmentCoverageAddAccount(t, f.db, f.uid, account.PrimaryQuoteAssetID)
 		makePair(secondAccount, "other-account", "DEBIT", "buy", "buy", 1, -32, day)
 		crossPreview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
@@ -1122,15 +1126,15 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("cross-account ordinary preview: %+v err=%v calls=%d", crossPreview, err, f.fake.calls)
 		}
 		buyGroups := 0
-		buyByAccount := map[int64]int{}
+		buyPairCount := 0
 		for _, g := range crossPreview.Groups {
 			if g.Evidence == "buy buy" {
 				buyGroups++
-				buyByAccount[g.AccountID] = g.Count
+				buyPairCount += g.Count
 			}
 		}
-		if buyGroups != 2 || len(buyByAccount) != 2 || buyByAccount[f.acct] != 24 || buyByAccount[secondAccount] != 1 {
-			t.Fatalf("cross-account ordinary buys mixed: groups=%d counts=%v all=%+v", buyGroups, buyByAccount, crossPreview.Groups)
+		if buyGroups != 1 || buyPairCount != 25 {
+			t.Fatalf("cross-account ordinary buys not merged: groups=%d count=%d all=%+v", buyGroups, buyPairCount, crossPreview.Groups)
 		}
 	})
 
@@ -1264,12 +1268,12 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		if len(ordinary.Groups) != 3 || len(buyKeys) != 1 || len(sellKeys) != 1 || tradeTotal != 48 || len(flowKeys) != 0 || flowTotal != 0 {
 			t.Fatalf("unreviewed ordinary groups=%d buys=%d sells=%d tradeTotal=%d flows=%d flowTotal=%d", len(ordinary.Groups), len(buyKeys), len(sellKeys), tradeTotal, len(flowKeys), flowTotal)
 		}
-		// Same-name ambiguous reviewed flows stay separate from the unreviewed trades.
+		// Distinct-name ambiguous reviewed flows stay separate from the unreviewed trades.
 		var flowIDs []int64
 		for i := range 8 {
-			desc, n := "DEBIT", int64(-1)
+			desc, n := "DEBIT FLOW", int64(-1)
 			if i >= 4 {
-				desc, n = "CREDIT", int64(1)
+				desc, n = "CREDIT FLOW", int64(1)
 			}
 			row := mkTxn(t, f.db, f.uid, f.acct, withDescription(desc), func(r *model.Transaction) {
 				r.Amount = decimal.NewFromInt(n)
@@ -1524,7 +1528,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 			t.Fatalf("conflicting trade suggestions were not kept separate: one=%+v rest=%+v all=%+v", buyOne, buyRest, conflicted.Groups)
 		}
 		// Reinvest, another account and an existing manual decision stay separate.
-		makePair(f.acct, "unreviewed-reinvest", "DEBIT", "buy", "dividend reinvestment", 2, -64, day)
+		makePair(f.acct, "unreviewed-reinvest", "DIVIDEND REINVESTMENT", "buy", "dividend reinvestment", 2, -64, day)
 		secondAccount := investmentCoverageAddAccount(t, f.db, f.uid, account.PrimaryQuoteAssetID)
 		makePair(secondAccount, "unreviewed-other-account", "DEBIT", "buy", "buy", 1, -32, day)
 		decided := makePair(f.acct, "existing-decision", "DEBIT", "buy", "buy", 1, -32, day)
@@ -1557,7 +1561,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		}
 		if reinvestGroup == nil || reinvestGroup.Count != 1 || reinvestGroup.AccountID != f.acct ||
 			otherGroup == nil || otherGroup.Count != 1 || otherGroup.AccountID != secondAccount ||
-			buyCount != 24 || buyAmount.String() != "-768" || separated.PendingPatterns != 3 {
+			buyCount != 24 || buyAmount.String() != "-768" || separated.PendingPatterns != 2 {
 			t.Fatalf("unreviewed separation wrong: reinvest=%+v other=%+v buys=%d amount=%s pending=%d all=%+v",
 				reinvestGroup, otherGroup, buyCount, buyAmount, separated.PendingPatterns, separated.Groups)
 		}
