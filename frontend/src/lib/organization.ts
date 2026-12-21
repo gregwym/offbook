@@ -1,4 +1,5 @@
 import type { PatternCategory, PatternGroup, PatternOption } from '../types/categorizationRule'
+import { addDecimal } from './decimal'
 
 export type CategoryDraft = {
   mode: 'create' | 'existing' | 'decline'
@@ -106,27 +107,63 @@ function escapeRegExp(value: string) {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
-// True when a reason names a different merchant from the preview and never
-// names its own merchant. Whole words of 4+ characters only.
-export function mentionsAnotherMerchant(group: Pick<PatternGroup, 'merchant' | 'reason'>, all: Pick<PatternGroup, 'merchant'>[]): boolean {
-  const reason = (group.reason ?? '').toLowerCase()
-  const own = (group.merchant ?? '').trim().toLowerCase()
-  if (!reason || !own) return false
-  if (reason.includes(own)) return false
+// Generic bank tokens are not merchant names even when they appear in a
+// transaction description or a reason.
+const GENERIC_BANK_WORDS = new Set([
+  'debit', 'credit', 'payment', 'payments', 'interest', 'transfer', 'transfers',
+  'deposit', 'deposits', 'withdrawal', 'withdrawals', 'fee', 'fees', 'dividend',
+  'dividends', 'purchase', 'purchases', 'refund', 'refunds', 'sale', 'sales',
+  'buy', 'sell', 'check', 'checks', 'cash', 'atm', 'bank', 'card', 'cards',
+  'wire', 'ach', 'pos', 'direct', 'online', 'bill', 'autopay', 'payroll',
+  'salary', 'tax', 'loan', 'rewards', 'reinvestment', 'standing', 'order',
+])
+
+function merchantTokens(name: string) {
+  return name.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean)
+}
+
+export type MerchantMatcher = { lower: string; whole: RegExp }
+
+export function buildMerchantMatchers(all: Pick<PatternGroup, 'merchant'>[]): MerchantMatcher[] {
+  const out: MerchantMatcher[] = []
+  const seen = new Set<string>()
   for (const other of all) {
     const name = (other.merchant ?? '').trim()
     if (Array.from(name).length < 4) continue
     const lower = name.toLowerCase()
-    if (lower === own) continue
+    if (seen.has(lower)) continue
+    seen.add(lower)
+    const tokens = merchantTokens(lower)
+    if (tokens.length === 0 || tokens.every(token => GENERIC_BANK_WORDS.has(token))) continue
     const pattern = lower.split(/\s+/).map(escapeRegExp).join('\\s+')
-    const whole = new RegExp('(?<![\\p{L}\\p{N}_])' + pattern + '(?![\\p{L}\\p{N}_])', 'iu')
-    if (whole.test(reason)) return true
+    out.push({ lower, whole: new RegExp('(?<![\\p{L}\\p{N}_])' + pattern + '(?![\\p{L}\\p{N}_])', 'iu') })
   }
-  return false
+  return out
+}
+
+export function mentionsAnotherMerchantPrepared(
+  group: Pick<PatternGroup, 'merchant' | 'reason'>,
+  matchers: MerchantMatcher[],
+): boolean {
+  const reason = (group.reason ?? '').toLowerCase()
+  const own = (group.merchant ?? '').trim().toLowerCase()
+  if (!reason || !own) return false
+  if (reason.includes(own)) return false
+  return matchers.some(matcher => matcher.lower !== own && matcher.whole.test(reason))
+}
+
+// True when a reason names a different merchant from the preview and never
+// names its own merchant. Whole words of 4+ characters only.
+export function mentionsAnotherMerchant(group: Pick<PatternGroup, 'merchant' | 'reason'>, all: Pick<PatternGroup, 'merchant'>[]): boolean {
+  return mentionsAnotherMerchantPrepared(group, buildMerchantMatchers(all))
 }
 
 export function isReviewRisky(group: PatternGroup, all: Pick<PatternGroup, 'merchant'>[]): boolean {
-  return !!group.conflict || mentionsAnotherMerchant(group, all)
+  return isReviewRiskyPrepared(group, buildMerchantMatchers(all))
+}
+
+export function isReviewRiskyPrepared(group: PatternGroup, matchers: MerchantMatcher[]): boolean {
+  return !!group.conflict || mentionsAnotherMerchantPrepared(group, matchers)
 }
 
 export function effectiveTransactions(group: PatternGroup, excluded: Set<number>) {
@@ -135,6 +172,28 @@ export function effectiveTransactions(group: PatternGroup, excluded: Set<number>
 
 export function effectiveCount(group: PatternGroup, excluded: Set<number>) {
   return group.transactions ? effectiveTransactions(group, excluded).length : group.count
+}
+
+export type CurrencyTotal = { currency: string; amount: string }
+
+// Totals never combine different currencies. Prefer transaction rows when
+// present so an excluded row updates only its own currency line.
+export function effectiveTotals(groups: Pick<PatternGroup, 'transactions' | 'amount' | 'symbol'>[], excluded: Set<number> = new Set()): CurrencyTotal[] {
+  const totals = new Map<string, string>()
+  const add = (currency: string, amount: string) => {
+    totals.set(currency, addDecimal(totals.get(currency) ?? '0', amount))
+  }
+  for (const group of groups) {
+    if (group.transactions && group.transactions.length > 0) {
+      for (const tx of group.transactions) {
+        if (excluded.has(tx.id)) continue
+        add(tx.currency || group.symbol || 'USD', tx.amount)
+      }
+    } else {
+      add(group.symbol || 'USD', group.amount)
+    }
+  }
+  return [...totals.entries()].map(([currency, amount]) => ({ currency, amount }))
 }
 
 // Resolve from the original group each time. Never write a draft name or

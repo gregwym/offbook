@@ -461,5 +461,55 @@ func (s *CategorizationRuleService) previewCategorySuggestions(ctx context.Conte
 	if req.Since != nil && (job.Since == nil || !job.Since.Equal(*req.Since)) {
 		return nil
 	}
-	return decodeCategorySuggestions(job.SummaryResult)
+	suggestions := decodeCategorySuggestions(job.SummaryResult)
+	if len(suggestions) == 0 {
+		return nil
+	}
+	cats, err := s.catRepo.List(ctx, uid)
+	if err != nil {
+		return nil
+	}
+	byID := make(map[int64]model.Category, len(cats))
+	for _, c := range cats {
+		if c.IsReconciliationCategory() {
+			continue
+		}
+		byID[c.ID] = c
+	}
+	out := make([]CategorySuggestion, 0, len(suggestions))
+	for _, suggestion := range suggestions {
+		src, ok := byID[suggestion.CategoryID]
+		if !ok {
+			continue
+		}
+		switch suggestion.Action {
+		case "rename":
+			if strings.TrimSpace(suggestion.ProposedName) != "" &&
+				strings.EqualFold(strings.TrimSpace(src.Name), strings.TrimSpace(suggestion.ProposedName)) {
+				continue
+			}
+		case "move":
+			if suggestion.ProposedParentID == nil {
+				if src.ParentID == nil {
+					continue
+				}
+			} else {
+				if _, ok := byID[*suggestion.ProposedParentID]; !ok {
+					continue
+				}
+				if src.ParentID != nil && *src.ParentID == *suggestion.ProposedParentID {
+					continue
+				}
+			}
+		case "merge":
+			if suggestion.TargetID == 0 {
+				continue
+			}
+			if _, ok := byID[suggestion.TargetID]; !ok {
+				continue
+			}
+		}
+		out = append(out, suggestion)
+	}
+	return out
 }

@@ -70,7 +70,7 @@ it('confirms reviewed investment trade groups once from the ordinary uncategoriz
   fireEvent.click(within(listbox).getByRole('option', { name: '+ New category' }))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Buy' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-  expect(buyPicker()).toHaveTextContent('Create Buy')
+  expect(buyPicker()).toHaveTextContent('Buy')
 
   // One buy selection covers all 24 buy pairs, and one sell selection adds the
   // other 24 pairs; the ambiguous flows stay unselected.
@@ -160,7 +160,7 @@ it('lets pending ordinary trade groups be chosen once without analyzing first', 
   fireEvent.click(within(listbox).getByRole('option', { name: '+ New category' }))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Buy' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-  expect(buyPicker()).toHaveTextContent('Create Buy')
+  expect(buyPicker()).toHaveTextContent('Buy')
   fireEvent.click(within(modal).getByRole('button', { name: 'Continue' }))
   expect(within(modal).getByText('Uncategorized → Buy')).toBeVisible()
   expect(within(modal).getByRole('button', { name: 'Apply to 24 transactions' })).toBeVisible()

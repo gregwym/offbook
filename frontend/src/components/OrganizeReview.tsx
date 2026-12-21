@@ -1,9 +1,10 @@
 import { Fragment, useState } from 'react'
 import type { PatternGroup, PatternOption } from '../types/categorizationRule'
-import { addDecimal } from '../lib/decimal'
+import { useMinWidth } from '../hooks/useMinWidth'
 import {
-  categoryPath, clean, destinationPath, effectiveTransactions, effectiveCount, firstSentence,
-  isReviewRisky, number, type Assignment, type Proposal,
+  buildMerchantMatchers, categoryPath, clean, destinationPath, effectiveCount, effectiveTotals,
+  firstSentence, isReviewRiskyPrepared, mentionsAnotherMerchantPrepared,
+  number, transactions, type Assignment, type CurrencyTotal, type MerchantMatcher, type Proposal,
 } from '../lib/organization'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
@@ -84,9 +85,9 @@ function statusSentence(group: Assignment) {
   return reasonText(group)
 }
 
-function warningText(group: Assignment, all: Pick<PatternGroup, 'merchant'>[]) {
+function warningText(group: Assignment, matchers: MerchantMatcher[]) {
   if (group.conflict) return 'AI suggested different categories'
-  return isReviewRisky(group, all) ? 'Reason mentions another merchant' : ''
+  return mentionsAnotherMerchantPrepared(group, matchers) ? 'Reason mentions another merchant' : ''
 }
 
 function reviewBucket(group: Assignment, risky: boolean) {
@@ -96,7 +97,64 @@ function reviewBucket(group: Assignment, risky: boolean) {
   return 2
 }
 
-function DetailsTable({ group, options, accountName, excluded, onToggleExcluded, showAll, onShowAll }: {
+function TotalLines({ totals, alignEnd }: { totals: CurrencyTotal[], alignEnd?: boolean }) {
+  return <div className={'flex flex-col gap-0.5 tabular-nums ' + (alignEnd ? 'items-end' : 'items-start')}>
+    {totals.map(total => <AmountDisplay key={total.currency} amount={total.amount} currency={total.currency} showPlus />)}
+  </div>
+}
+
+function CategoryChoice({ group, fromLabel, targetLabel, showStrike, editable, options, choices, extras, onChoose, onRequestNewCategory, canManageCategories, busy, compact }: {
+  group: Assignment
+  fromLabel: string
+  targetLabel: string
+  showStrike: boolean
+  editable: boolean
+  options: PatternOption[]
+  choices: Record<string, string>
+  extras: { value: string, label: string, display?: string }[]
+  onChoose: (key: string, value: string) => void
+  onRequestNewCategory: (key: string, name: string) => void
+  canManageCategories: boolean
+  busy: boolean
+  compact?: boolean
+}) {
+  return <div className="flex min-w-0 flex-nowrap items-center gap-1.5">
+    {showStrike && <span className={'min-w-0 max-w-[45%] shrink truncate text-xs ' + (group.from_mixed ? 'text-amber-800' : 'text-gray-500 line-through')}
+      title={group.from_mixed ? 'Original categories differ' : fromLabel}>{fromLabel}</span>}
+    {showStrike && <span aria-hidden="true" className="shrink-0 text-gray-400">→</span>}
+    {editable
+      ? <div className="min-w-0 flex-1">
+        <CategoryPicker label={'Category for ' + group.merchant} disabled={busy} value={choices[group.key] ?? ''}
+          placeholder="Choose a category…" extras={extras}
+          categories={options.filter(o => !group.can_keep || o.id !== group.from_id)}
+          pathSeparator=" › " showFullPath compact={compact}
+          onChange={value => onChoose(group.key, value)}
+          onNew={canManageCategories ? name => onRequestNewCategory(group.key, name) : undefined} />
+      </div>
+      : <span className="min-w-0 truncate text-sm text-gray-800" title={targetLabel}>{targetLabel}</span>}
+  </div>
+}
+
+function AiCell({ group, badge, warning, reason }: {
+  group: Assignment
+  badge: { label: string, tone: string }
+  warning: string
+  reason: string
+}) {
+  return <div className="flex min-w-0 flex-col gap-0.5">
+    <div className="flex min-w-0 items-center gap-1.5">
+      <span className={'shrink-0 rounded-full px-2 py-0.5 text-[11px] font-medium ' + badge.tone}
+        title={group.evidence}>{badge.label}</span>
+      {!warning && <span className="min-w-0 truncate text-xs text-gray-600" title={group.reason}>{reason || '—'}</span>}
+    </div>
+    {warning && <p className="truncate text-xs font-medium text-amber-800" title={warning}>{warning}</p>}
+    {warning && <p className="truncate text-xs text-gray-600" title={group.reason}>{reason || '—'}</p>}
+    {group.limitation && <p className="truncate text-xs text-amber-800" title={group.limitation}>{firstSentence(group.limitation)}</p>}
+    {group.pending && !group.markOnly && <p className="truncate text-xs text-amber-800">Pending · posts later</p>}
+  </div>
+}
+
+function DesktopDetails({ group, options, accountName, excluded, onToggleExcluded, showAll, onShowAll }: {
   group: Assignment
   options: PatternOption[]
   accountName: (id: number) => string | undefined
@@ -107,42 +165,83 @@ function DetailsTable({ group, options, accountName, excluded, onToggleExcluded,
 }) {
   const txs = group.transactions ?? []
   const shown = showAll ? txs : txs.slice(0, 10)
-  return <div className="space-y-2">
-    <table className="block w-full text-left text-xs md:table">
-      <thead className="hidden text-[10px] uppercase tracking-wide text-gray-500 md:table-header-group">
+  return <div className="space-y-1.5">
+    <table className="w-full table-fixed text-left text-xs [overflow-wrap:normal]">
+      <colgroup>
+        <col className="w-8" />
+        <col className="w-20" />
+        <col className="w-40" />
+        <col />
+        <col className="w-28" />
+        <col className="w-32" />
+        <col className="w-44" />
+      </colgroup>
+      <thead className="text-[10px] uppercase tracking-wide text-gray-500">
         <tr>
-          <th className="w-8 px-2 py-1" />
-          <th className="px-2 py-1">Date</th>
-          <th className="px-2 py-1">Name</th>
-          <th className="px-2 py-1">Bank description</th>
-          <th className="px-2 py-1 text-right">Amount</th>
-          <th className="px-2 py-1">Account</th>
-          <th className="px-2 py-1">Category</th>
+          <th className="px-2 py-1" />
+          <th className="whitespace-nowrap px-2 py-1">Date</th>
+          <th className="whitespace-nowrap px-2 py-1">Name</th>
+          <th className="whitespace-nowrap px-2 py-1">Bank description</th>
+          <th className="whitespace-nowrap px-2 py-1 text-right">Amount</th>
+          <th className="whitespace-nowrap px-2 py-1">Account</th>
+          <th className="whitespace-nowrap px-2 py-1">Category</th>
         </tr>
       </thead>
-      <tbody className="block md:table-row-group">
-        {shown.map(tx => <tr key={tx.id} className="grid grid-cols-2 gap-x-3 gap-y-0.5 border-t border-gray-200 py-1.5 md:table-row md:py-0">
-          <td className="block md:table-cell md:px-2 md:py-1.5">
+      <tbody>
+        {shown.map(tx => <tr key={tx.id} className="border-t border-gray-200">
+          <td className="px-2 py-1.5 align-middle">
             <input type="checkbox" checked={!excluded.has(tx.id)} onChange={() => onToggleExcluded(tx.id)}
               aria-label={`Select ${tx.name || 'transaction'} ${tx.id}`} />
           </td>
-          <td className="block text-gray-700 md:table-cell md:px-2 md:py-1.5"><DateDisplay value={tx.date} /></td>
-          <td className="block font-medium text-gray-900 md:table-cell md:px-2 md:py-1.5">{tx.name || '—'}</td>
-          <td className="block min-w-0 text-gray-500 md:table-cell md:max-w-56 md:px-2 md:py-1.5">
-            <span className="block truncate" title={tx.bank_description}>{tx.bank_description || '—'}</span>
-          </td>
-          <td className="block text-right tabular-nums md:table-cell md:px-2 md:py-1.5">
+          <td className="whitespace-nowrap px-2 py-1.5 text-gray-700"><DateDisplay value={tx.date} /></td>
+          <td className="truncate px-2 py-1.5 font-medium text-gray-900" title={tx.name}>{tx.name || '—'}</td>
+          <td className="truncate px-2 py-1.5 text-gray-500" title={tx.bank_description}>{tx.bank_description || '—'}</td>
+          <td className="whitespace-nowrap px-2 py-1.5 text-right">
             <AmountDisplay amount={tx.amount} currency={tx.currency} signed />
           </td>
-          <td className="block text-gray-700 md:table-cell md:px-2 md:py-1.5">{accountName(tx.account_id) ?? `#${tx.account_id}`}</td>
-          <td className="block md:table-cell md:px-2 md:py-1.5">
-            <span className="inline-block rounded border border-gray-300 px-1.5 py-0.5 text-xs text-gray-700">
+          <td className="truncate px-2 py-1.5 text-gray-700">{accountName(tx.account_id) ?? `#${tx.account_id}`}</td>
+          <td className="truncate px-2 py-1.5">
+            <span className="inline-block max-w-full truncate rounded border border-gray-300 px-1.5 py-0.5 text-xs text-gray-700">
               {categoryPath(options, tx.category_id) || 'Uncategorized'}
             </span>
           </td>
         </tr>)}
       </tbody>
     </table>
+    {txs.length > 10 && !showAll && <button type="button" onClick={onShowAll}
+      className="text-xs font-medium text-indigo-700 hover:underline">Show all {number(txs.length)}</button>}
+  </div>
+}
+
+function MobileDetails({ group, options, accountName, excluded, onToggleExcluded, showAll, onShowAll }: {
+  group: Assignment
+  options: PatternOption[]
+  accountName: (id: number) => string | undefined
+  excluded: Set<number>
+  onToggleExcluded: (id: number) => void
+  showAll: boolean
+  onShowAll: () => void
+}) {
+  const txs = group.transactions ?? []
+  const shown = showAll ? txs : txs.slice(0, 10)
+  return <div className="space-y-1.5">
+    {shown.map(tx => {
+      const details = [
+        tx.bank_description,
+        accountName(tx.account_id) ?? `#${tx.account_id}`,
+        categoryPath(options, tx.category_id) || 'Uncategorized',
+      ].filter(Boolean).join(' · ')
+      return <div key={tx.id} className="rounded-lg border border-gray-200 bg-surface px-2.5 py-1.5">
+        <div className="flex min-w-0 items-center gap-2 text-xs">
+          <input type="checkbox" className="shrink-0" checked={!excluded.has(tx.id)} onChange={() => onToggleExcluded(tx.id)}
+            aria-label={`Select ${tx.name || 'transaction'} ${tx.id}`} />
+          <span className="shrink-0 whitespace-nowrap text-gray-500"><DateDisplay value={tx.date} /></span>
+          <span className="min-w-0 flex-1 truncate font-medium text-gray-900">{tx.name || '—'}</span>
+          <span className="shrink-0 whitespace-nowrap text-right"><AmountDisplay amount={tx.amount} currency={tx.currency} signed /></span>
+        </div>
+        <div className="mt-0.5 truncate pl-6 text-[11px] text-gray-500" title={details}>{details}</div>
+      </div>
+    })}
     {txs.length > 10 && !showAll && <button type="button" onClick={onShowAll}
       className="text-xs font-medium text-indigo-700 hover:underline">Show all {number(txs.length)}</button>}
   </div>
@@ -167,7 +266,10 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
 }) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({})
   const [showAll, setShowAll] = useState<Record<string, boolean>>({})
-  const riskyOf = (g: Assignment) => isReviewRisky(g, allGroups)
+  const wide = useMinWidth(1024)
+  const matchers = buildMerchantMatchers(allGroups)
+  const riskByKey = new Map(groups.map(g => [g.key, isReviewRiskyPrepared(g, matchers)]))
+  const riskyOf = (g: Assignment) => riskByKey.get(g.key) ?? false
   const defaultPicked = (g: Assignment) => g.ready && !riskyOf(g)
   const picked = (g: Assignment) => picks[g.key] ?? defaultPicked(g)
   const sorted = [...groups].sort((a, b) =>
@@ -180,132 +282,153 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
     for (const g of selectable) onPick(g, checked)
   }
 
+  const rows = sorted.map(g => {
+    const txs = g.transactions ?? []
+    const open = !!expanded[g.key]
+    const warning = warningText(g, matchers)
+    const badge = basis(g)
+    const fromLabel = fromCategoryLabel(g, options)
+    const targetLabel = targetCategoryLabel(g, options)
+    const original = originals?.get(g.key) ?? g
+    const originalTarget = targetCategoryLabel(original, options)
+    const keepLabel = 'Keep ' + fromLabel
+    const editable = g.review && !g.markOnly
+    const count = effectiveCount(g, excluded)
+    const totals = effectiveTotals([g], excluded)
+    const showStrike = !!g.from_mixed || !!g.changes_category || !!g.create ||
+      (g.existing != null && g.existing !== g.from_id) || !!g.creation
+    const reason = g.markOnly ? statusSentence(g) : reasonText(g)
+    const extras = [
+      {
+        value: '',
+        label: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…'
+          : (original.creation ? 'Create ' : 'Suggested · ') + originalTarget,
+        display: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…' : originalTarget,
+      },
+      ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
+        .map(p => ({ value: p.key, label: 'Create ' + destinationPath(p.draft, options), display: destinationPath(p.draft, options) })),
+      ...(g.can_keep && !original.keepOnly ? [{ value: String(g.from_id), label: keepLabel, display: keepLabel }] : []),
+    ]
+    const categoryProps = {
+      group: g, fromLabel, targetLabel, showStrike, editable, options, choices, extras,
+      onChoose, onRequestNewCategory, canManageCategories, busy,
+    }
+    const toggle = () => setExpanded(e => ({ ...e, [g.key]: !e[g.key] }))
+    return { g, txs, open, warning, badge, count, totals, reason, extras, categoryProps, toggle }
+  })
+
   return <section aria-label="Category changes by merchant" className="space-y-2">
-    <div className="flex flex-wrap items-baseline justify-between gap-2">
-      <h3 className="text-base font-semibold text-gray-900">Category changes by merchant</h3>
-      <span className="text-xs text-gray-500">one decision per merchant · same columns as Transactions</span>
-    </div>
-    <div className="overflow-x-auto rounded-xl border border-gray-200">
-      <table className="block w-full text-left text-sm md:table">
-        <caption className="sr-only">Category changes by merchant</caption>
-        <thead className="hidden border-b border-gray-200 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500 md:table-header-group">
-          <tr>
-            <th className="w-9 px-3 py-2">
-              <input type="checkbox" aria-label="Select all" checked={allChecked} disabled={busy}
-                onChange={e => toggleAll(e.target.checked)} />
-            </th>
-            <th className="px-3 py-2">Merchant</th>
-            <th className="px-3 py-2 text-right">Txns</th>
-            <th className="px-3 py-2 text-right">Total</th>
-            <th className="px-3 py-2">Accounts</th>
-            <th className="px-3 py-2">Category</th>
-            <th className="px-3 py-2">AI</th>
-          </tr>
-        </thead>
-        <tbody className="block divide-y divide-gray-200 md:table-row-group">
-          {sorted.map(g => {
-            const txs = g.transactions ?? []
-            const open = !!expanded[g.key]
-            const warning = warningText(g, allGroups)
-            const badge = basis(g)
-            const fromLabel = fromCategoryLabel(g, options)
-            const targetLabel = targetCategoryLabel(g, options)
-            const original = originals?.get(g.key) ?? g
-            const originalTarget = targetCategoryLabel(original, options)
-            const keepLabel = 'Keep ' + fromLabel
-            const editable = g.review && !g.markOnly
-            const remaining = effectiveTransactions(g, excluded)
-            const count = effectiveCount(g, excluded)
-            const amount = txs.length
-              ? remaining.reduce((sum, tx) => addDecimal(sum, tx.amount), '0')
-              : g.amount
-            const currency = txs[0]?.currency ?? g.symbol
-            const showStrike = !!g.from_mixed || !!g.changes_category || !!g.create ||
-              (g.existing != null && g.existing !== g.from_id) || !!g.creation
-            const reason = g.markOnly ? statusSentence(g) : reasonText(g)
-            const extras = [
-              {
-                value: '',
-                label: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…'
-                  : (original.creation ? 'Create ' : 'Suggested · ') + originalTarget,
-              },
-              ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
-                .map(p => ({ value: p.key, label: 'Create ' + destinationPath(p.draft, options) })),
-              ...(g.can_keep && !original.keepOnly ? [{ value: String(g.from_id), label: keepLabel }] : []),
-            ]
-            return <Fragment key={g.key}>
-              <tr className="block p-3 md:table-row md:p-0">
-                <td className="mb-2 block md:mb-0 md:table-cell md:px-3 md:py-3 md:align-middle">
+    <h3 className="text-base font-semibold text-gray-900">Category changes by merchant</h3>
+    {wide
+      ? <div className="overflow-hidden rounded-xl border border-gray-200">
+        <table className="w-full table-fixed text-left text-sm [overflow-wrap:normal]">
+          <caption className="sr-only">Category changes by merchant</caption>
+          <colgroup>
+            <col className="w-9" />
+            <col />
+            <col className="w-14" />
+            <col className="w-28" />
+            <col className="w-28" />
+            <col className="w-64" />
+            <col className="w-56" />
+          </colgroup>
+          <thead className="border-b border-gray-200 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
+            <tr>
+              <th className="px-2 py-2">
+                <input type="checkbox" aria-label="Select all" checked={allChecked} disabled={busy}
+                  onChange={e => toggleAll(e.target.checked)} />
+              </th>
+              <th className="whitespace-nowrap px-3 py-2">Merchant</th>
+              <th className="whitespace-nowrap px-2 py-2 text-right">Txns</th>
+              <th className="whitespace-nowrap px-3 py-2 text-right">Total</th>
+              <th className="whitespace-nowrap px-3 py-2">Accounts</th>
+              <th className="whitespace-nowrap px-3 py-2">Category</th>
+              <th className="whitespace-nowrap px-3 py-2">AI</th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-gray-200">
+            {rows.map(({ g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle }) => <Fragment key={g.key}>
+              <tr>
+                <td className="px-2 py-2 align-middle">
                   {!g.blocked && <input type="checkbox" aria-label={`Select ${g.merchant}`} checked={picked(g)} disabled={busy}
                     onChange={e => onPick(g, e.target.checked)} />}
                 </td>
-                <td className="block md:table-cell md:px-3 md:py-3 md:align-middle">
-                  <div className="flex items-start gap-1.5">
-                    <button type="button" onClick={() => setExpanded(e => ({ ...e, [g.key]: !e[g.key] }))}
-                      aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} transactions for ${g.merchant}`}
-                      className="mt-0.5 inline-flex h-6 w-5 shrink-0 items-center justify-center text-gray-500 hover:text-gray-800">
+                <td className="min-w-0 px-3 py-2 align-middle">
+                  <div className="flex min-w-0 items-center gap-1.5">
+                    <button type="button" onClick={toggle} aria-expanded={open}
+                      aria-label={`${open ? 'Hide' : 'Show'} transactions for ${g.merchant}`}
+                      className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-gray-500 hover:text-gray-800">
                       {open ? '▾' : '▸'}
                     </button>
-                    <div className="min-w-0">
-                      <button type="button" onClick={() => setExpanded(e => ({ ...e, [g.key]: !e[g.key] }))}
-                        className="text-left font-semibold text-gray-900 hover:underline">{g.merchant}</button>
-                      <div className="text-xs text-gray-500"><DateRange group={g} /></div>
+                    <div className="min-w-0 flex-1">
+                      <button type="button" onClick={toggle} title={g.merchant}
+                        className="block max-w-full truncate whitespace-nowrap text-left font-semibold text-gray-900 hover:underline">
+                        {g.merchant}
+                      </button>
+                      <div className="whitespace-nowrap text-xs text-gray-500"><DateRange group={g} /></div>
                     </div>
                   </div>
                 </td>
-                <td className="inline-block text-sm tabular-nums text-gray-700 md:table-cell md:px-3 md:py-3 md:text-right md:align-middle">
-                  {number(count)}<span className="md:hidden"> · </span>
+                <td className="whitespace-nowrap px-2 py-2 text-right align-middle tabular-nums text-gray-700">{number(count)}</td>
+                <td className="px-3 py-2 text-right align-middle text-sm">
+                  <TotalLines totals={totals} alignEnd />
                 </td>
-                <td className="inline-block text-sm tabular-nums text-gray-700 md:table-cell md:px-3 md:py-3 md:text-right md:align-middle">
-                  <AmountDisplay amount={amount} currency={currency} showPlus />
+                <td className="truncate px-3 py-2 align-middle text-gray-600"
+                  title={accountsLabel(g, accountName)}>{accountsLabel(g, accountName)}</td>
+                <td className="min-w-0 px-3 py-2 align-middle">
+                  <CategoryChoice {...categoryProps} compact />
                 </td>
-                <td className="hidden text-gray-600 md:table-cell md:px-3 md:py-3 md:align-middle">
-                  {accountsLabel(g, accountName)}
-                </td>
-                <td className="mt-2 block md:mt-0 md:table-cell md:px-3 md:py-3 md:align-middle">
-                  <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
-                    {showStrike && <span className={'text-xs ' + (g.from_mixed ? 'text-amber-800' : 'text-gray-500 line-through')}
-                      title={g.from_mixed ? 'Original categories differ' : undefined}>{fromLabel}</span>}
-                    {showStrike && <span aria-hidden="true" className="text-gray-400">→</span>}
-                    {editable
-                      ? <div className="min-w-0 w-full max-w-[calc(100vw-3rem)] sm:max-w-64">
-                        <CategoryPicker label={'Category for ' + g.merchant} disabled={busy} value={choices[g.key] ?? ''}
-                          placeholder="Choose a category…" extras={extras}
-                          categories={options.filter(o => !g.can_keep || o.id !== g.from_id)}
-                          pathSeparator=" › " showFullPath
-                          onChange={value => onChoose(g.key, value)}
-                          onNew={canManageCategories ? name => onRequestNewCategory(g.key, name) : undefined} />
-                      </div>
-                      : <span className="text-sm text-gray-800">{targetLabel}</span>}
-                  </div>
-                </td>
-                <td className="mt-2 block md:mt-0 md:table-cell md:px-3 md:py-3 md:align-middle">
-                  <div className="flex min-w-0 flex-col gap-0.5 md:max-w-64">
-                    <div>
-                      <span className={'inline-block rounded-full px-2 py-0.5 text-[11px] font-medium ' + badge.tone}
-                        title={g.evidence}>{badge.label}</span>
-                    </div>
-                    {warning && <p className="text-xs font-medium text-amber-800">{warning}</p>}
-                    <p className="truncate text-xs text-gray-600" title={g.reason}>{reason || '—'}</p>
-                    {g.limitation && <p className="truncate text-xs text-amber-800" title={g.limitation}>{firstSentence(g.limitation)}</p>}
-                    {g.pending && !g.markOnly && <p className="truncate text-xs text-amber-800">Pending · posts later</p>}
-                  </div>
+                <td className="min-w-0 px-3 py-2 align-middle">
+                  <AiCell group={g} badge={badge} warning={warning} reason={reason} />
                 </td>
               </tr>
-              {open && <tr className="block bg-gray-50/60 md:table-row">
-                <td colSpan={7} className="block px-3 pb-3 md:table-cell md:px-4 md:py-2">
+              {open && <tr className="bg-gray-50/60">
+                <td colSpan={7} className="px-4 py-2">
                   {txs.length > 0
-                    ? <DetailsTable group={g} options={options} accountName={accountName} excluded={excluded}
+                    ? <DesktopDetails group={g} options={options} accountName={accountName} excluded={excluded}
                       onToggleExcluded={onToggleExcluded} showAll={!!showAll[g.key]}
                       onShowAll={() => setShowAll(s => ({ ...s, [g.key]: true }))} />
                     : <p className="text-xs text-gray-500">Latest {g.sample} · {accountsLabel(g, accountName)}</p>}
                 </td>
               </tr>}
-            </Fragment>
-          })}
-        </tbody>
-      </table>
-    </div>
+            </Fragment>)}
+          </tbody>
+        </table>
+      </div>
+      : <div className="divide-y divide-gray-200 rounded-xl border border-gray-200">
+        {rows.map(({ g, txs, open, warning, badge, count, totals, reason, categoryProps, toggle }) => <div key={g.key} className="space-y-1.5 p-3">
+          <div className="flex min-w-0 items-center gap-2">
+            {!g.blocked && <input type="checkbox" className="shrink-0" aria-label={`Select ${g.merchant}`} checked={picked(g)} disabled={busy}
+              onChange={e => onPick(g, e.target.checked)} />}
+            <button type="button" onClick={toggle} aria-expanded={open}
+              aria-label={`${open ? 'Hide' : 'Show'} transactions for ${g.merchant}`}
+              className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-gray-500 hover:text-gray-800">
+              {open ? '▾' : '▸'}
+            </button>
+            <button type="button" onClick={toggle} title={g.merchant}
+              className="min-w-0 flex-1 truncate whitespace-nowrap text-left font-semibold text-gray-900 hover:underline">
+              {g.merchant}
+            </button>
+          </div>
+          <div className="whitespace-nowrap pl-6 text-sm text-gray-700">
+            <span>{transactions(count)}</span>
+            {totals.map(total => <span key={total.currency}>{' · '}<AmountDisplay amount={total.amount} currency={total.currency} showPlus /></span>)}
+          </div>
+          <div className="min-w-0 pl-6">
+            <CategoryChoice {...categoryProps} />
+          </div>
+          <div className="min-w-0 pl-6">
+            <AiCell group={g} badge={badge} warning={warning} reason={reason} />
+          </div>
+          {open && <div className="pt-1 pl-6">
+            {txs.length > 0
+              ? <MobileDetails group={g} options={options} accountName={accountName} excluded={excluded}
+                onToggleExcluded={onToggleExcluded} showAll={!!showAll[g.key]}
+                onShowAll={() => setShowAll(s => ({ ...s, [g.key]: true }))} />
+              : <p className="text-xs text-gray-500">Latest {g.sample} · {accountsLabel(g, accountName)}</p>}
+          </div>}
+        </div>)}
+      </div>}
   </section>
 }
 

@@ -1,5 +1,5 @@
 import { fireEvent, screen, waitFor, within } from '@testing-library/react'
-import { http, HttpResponse } from 'msw'
+import { delay, http, HttpResponse } from 'msw'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { server } from '../test/server'
 import { renderPage, resetStores } from '../test/testUtils'
@@ -94,6 +94,7 @@ describe('OrganizeTransactions merchant review redesign', () => {
     await openReview()
     expect(screen.getByRole('columnheader', { name: 'Merchant' })).toBeVisible()
     expect(screen.getByRole('columnheader', { name: 'AI' })).toBeVisible()
+    expect(screen.queryByText('one decision per merchant · same columns as Transactions')).toBeNull()
 
     const bazaar = screen.getByRole('checkbox', { name: 'Select Synthetic Bazaar' }).closest('tr')!
     expect(bazaar).toHaveTextContent('Mar 4')
@@ -111,7 +112,9 @@ describe('OrganizeTransactions merchant review redesign', () => {
     const two = screen.getByRole('checkbox', { name: 'Select Two Account Shop' }).closest('tr')!
     expect(two).toHaveTextContent('Prime Visa, Coinbase One Card')
 
-    expect(screen.getByRole('button', { name: 'Category for Corner Market' })).toHaveTextContent('Suggested · Shopping › Online Marketplaces')
+    const cornerPicker = screen.getByRole('button', { name: 'Category for Corner Market' })
+    expect(cornerPicker).toHaveTextContent('Shopping › Online Marketplaces')
+    expect(cornerPicker).not.toHaveTextContent('Suggested ·')
     const pending = screen.getByRole('button', { name: 'Category for Pending Shop' }).closest('tr')!
     expect(pending).toHaveTextContent('Pending · posts later')
     expect(pending).toHaveTextContent('This merchant is waiting for the bank')
@@ -194,6 +197,18 @@ describe('OrganizeTransactions merchant review redesign', () => {
         ...base, key: 'basket', merchant: 'Market Basket', count: 1, unreviewed: 1,
         review: false, reason: 'Weekly shop',
       },
+      {
+        ...base, key: 'interest', merchant: 'Interest Payment', count: 1, unreviewed: 1,
+        review: false, reason: 'Bank mapping',
+      },
+      {
+        ...base, key: 'debit', merchant: 'Debit', count: 1, unreviewed: 1,
+        review: false, reason: 'Bank mapping',
+      },
+      {
+        ...base, key: 'generic-mention', merchant: 'Generic Mention Shop', count: 1, unreviewed: 1,
+        review: false, reason: 'Matched Interest Payment and Debit Card Purchase only',
+      },
     ]
     server.use(http.post(`${API}/categorization-rules/apply`, () => HttpResponse.json(preview(groups))))
     renderOrganizer()
@@ -210,6 +225,84 @@ describe('OrganizeTransactions merchant review redesign', () => {
     expect(screen.getByRole('checkbox', { name: 'Select Corner Market' }).closest('tr')).not.toHaveTextContent('Reason mentions another merchant')
     expect(screen.getByRole('checkbox', { name: 'Select Synthetic Dessert Kiosk' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select Synthetic Dessert Kiosk' }).closest('tr')).not.toHaveTextContent('Reason mentions another merchant')
+    // Generic bank words such as Interest Payment or Debit never trigger the warning.
+    expect(screen.getByRole('checkbox', { name: 'Select Generic Mention Shop' })).toBeChecked()
+    expect(screen.getByRole('checkbox', { name: 'Select Generic Mention Shop' }).closest('tr')).not.toHaveTextContent('Reason mentions another merchant')
+  })
+
+  it('totals each currency separately and updates the totals after excluding a row', async () => {
+    const calls: Record<string, unknown>[] = []
+    const groups = [{
+      ...base, key: 'multi', merchant: 'Multi Currency Shop', count: 2, unreviewed: 2,
+      from: 'Uncategorized', from_id: 0, to: 'Groceries', amount: '-75', symbol: 'USD',
+      reason: 'Groceries',
+      transactions: [
+        { id: 501, date: '2026-05-02', name: 'Multi Currency Shop', bank_description: 'MULTI USD', amount: '-40', currency: 'USD', account_id: 1, category_id: 3 },
+        { id: 502, date: '2026-05-01', name: 'Multi Currency Shop', bank_description: 'MULTI CAD', amount: '-35', currency: 'CAD', account_id: 2, category_id: 3 },
+      ],
+    }]
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const body = await request.json() as Record<string, unknown>
+        calls.push(body)
+        if (body.dry_run) return HttpResponse.json(preview(groups, undefined, {
+          options: [...options, { id: 7, name: 'Sample CAD Account', budget: 'No active budget' }],
+        }))
+        return HttpResponse.json({ data: { dry_run: false, scanned: 1, updated: 1, recategorized: 1, skipped_manual: 0, run_id: 1 } })
+      }),
+    )
+    renderOrganizer(id => id === 1 ? 'Sample Visa' : 'Sample CAD Account')
+    await openReview()
+    const row = screen.getByRole('checkbox', { name: 'Select Multi Currency Shop' }).closest('tr')!
+    expect(row).toHaveTextContent('-40.00 USD')
+    expect(row).toHaveTextContent('-35.00 CAD')
+    expect(row).not.toHaveTextContent('-75.00')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText('-40.00 USD')).toBeVisible()
+    expect(screen.getByText('-35.00 CAD')).toBeVisible()
+    expect(screen.queryByText('-75.00 USD')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show transactions for Multi Currency Shop' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Multi Currency Shop 501' }))
+    const updatedRow = screen.getByRole('checkbox', { name: 'Select Multi Currency Shop' }).closest('tr')!
+    expect(updatedRow).not.toHaveTextContent('-40.00 USD')
+    expect(updatedRow).toHaveTextContent('-35.00 CAD')
+    expect(screen.getByText('1 merchant · 1 transaction selected')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(screen.getByText('-35.00 CAD')).toBeVisible()
+    expect(screen.queryByText('-40.00 USD')).toBeNull()
+    expect(screen.getByText('1 transaction')).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Apply to 1 transaction' })).toBeVisible()
+    await waitFor(() => expect(calls.length).toBeGreaterThan(0))
+  })
+
+  it('shows the mobile card count and total message', async () => {
+    const groups = [{
+      ...base, key: 'card', merchant: 'Card Shop', count: 3, unreviewed: 3,
+      from: 'Uncategorized', from_id: 0, to: 'Groceries', amount: '-30', symbol: 'USD', reason: 'Groceries',
+      transactions: [
+        { id: 601, date: '2026-05-03', name: 'Card Shop', bank_description: 'CARD 1', amount: '-10', currency: 'USD', account_id: 1, category_id: 3 },
+        { id: 602, date: '2026-05-02', name: 'Card Shop', bank_description: 'CARD 2', amount: '-10', currency: 'USD', account_id: 1, category_id: 3 },
+        { id: 603, date: '2026-05-01', name: 'Card Shop', bank_description: 'CARD 3', amount: '-10', currency: 'USD', account_id: 1, category_id: 3 },
+      ],
+    }]
+    server.use(http.post(`${API}/categorization-rules/apply`, () => HttpResponse.json(preview(groups))))
+    const original = window.matchMedia
+    window.matchMedia = ((query: string) => ({
+      matches: false, media: query, onchange: null,
+      addListener: () => {}, removeListener: () => {},
+      addEventListener: () => {}, removeEventListener: () => {},
+      dispatchEvent: () => false,
+    })) as unknown as typeof window.matchMedia
+    try {
+      renderOrganizer()
+      await openReview()
+      expect(screen.getByRole('dialog', { name: 'Organize transactions' })).toHaveTextContent('3 transactions · -30.00 USD')
+    } finally {
+      window.matchMedia = original
+    }
   })
 
   it('orders risky and choice rows before existing-category changes before ready rows and selects all', async () => {
@@ -351,6 +444,59 @@ describe('OrganizeTransactions category suggestions', () => {
     await waitFor(() => expect(deletes).toEqual(['?replace_with=3']))
     await waitFor(() => expect(previews).toBe(3))
     expect(screen.queryByRole('region', { name: 'Suggested category changes' })).toBeNull()
+  })
+
+  it('stays on Review after applying a suggestion, keeps picks and choices, and shows the refresh message', async () => {
+    const calls: Record<string, unknown>[] = []
+    const patches: Record<string, unknown>[] = []
+    let previews = 0
+    const createGroup = {
+      ...base, key: 'new-store', merchant: 'New Store', count: 1, unreviewed: 1,
+      from: 'Uncategorized', from_id: 0, to: 'Coffee', parent: 'Dining', create: true, reliable: true,
+      review: true, changes_category: true, reason: 'New category',
+    }
+    const suggestion: CategorySuggestion = {
+      action: 'move', category_id: 5, category_slug: 'home-improvement', category: 'Home Improvement',
+      parent_id: 1, parent: 'Shopping', proposed_parent_id: 4, proposed_parent: 'Housing',
+      before: 'Shopping › Home Improvement', after: 'Housing › Home Improvement',
+      reason: 'Home repair stores are housing.', usage: { transactions: 7, splits: 0, rules: 0, budgets: 0, subcategories: 0 }, confidence: .92,
+    }
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        calls.push(await request.json() as Record<string, unknown>)
+        previews++
+        if (previews > 1) await delay(40)
+        const opts = previews === 1 ? options : options.map(o => o.id === 5 ? { ...o, parent_id: 4 } : o)
+        return HttpResponse.json(preview([createGroup, baseGroup], previews === 1 ? [suggestion] : undefined, { options: opts }))
+      }),
+      http.patch(`${API}/categories/5`, async ({ request }) => {
+        patches.push(await request.json() as Record<string, unknown>)
+        return HttpResponse.json({ data: { id: 5, name: 'Home Improvement', parent_id: 4, slug: 'home-improvement', is_system: false } })
+      }),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByRole('heading', { name: 'Confirm new categories' })).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    expect(await screen.findByRole('heading', { name: 'Review transactions' })).toBeVisible()
+    const box = screen.getByRole('checkbox', { name: 'Select Hearth Shop' })
+    fireEvent.click(box)
+    expect(box).toBeChecked()
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Hearth Shop' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Dining' }))
+    expect(screen.getByRole('button', { name: 'Category for Hearth Shop' })).toHaveTextContent('Dining')
+
+    const region = await screen.findByRole('region', { name: 'Suggested category changes' })
+    fireEvent.click(within(region).getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByText('Category updated. Refreshing suggestions…')).toBeVisible()
+    await waitFor(() => expect(patches).toEqual([{ parent_id: 4 }]))
+    await waitFor(() => expect(calls).toHaveLength(2))
+    expect(await screen.findByText('Category updated.')).toBeVisible()
+    expect(screen.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
+    expect(screen.queryByRole('heading', { name: 'Confirm new categories' })).toBeNull()
+    expect(screen.queryByText('Transactions changed since the preview. Refreshing…')).toBeNull()
+    expect(screen.getByRole('checkbox', { name: 'Select Hearth Shop' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Category for Hearth Shop' })).toHaveTextContent('Dining')
   })
 
   it('dismisses a suggestion until the panel closes', async () => {

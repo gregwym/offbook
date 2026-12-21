@@ -183,6 +183,7 @@ type patternRow struct {
 	changedRule   bool
 	src           repository.BankCategory
 	pairKey       string
+	symbol        string
 	fixed         bool
 	// ordinaryTrade marks a reviewed or unreviewed uncategorized trade leg
 	// considered by ordinary Organize for a display group.
@@ -684,19 +685,21 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 					groupKey = "reviewed:" + purpose
 				}
 			}
+			rowSymbol := symbols[t.AssetID]
+			if rowSymbol == "" {
+				a, err := repository.NewAssetRepository(s.db).GetByID(ctx, t.AssetID)
+				if err != nil {
+					return nil, err
+				}
+				rowSymbol = a.Symbol
+				symbols[t.AssetID] = rowSymbol
+			}
 			g := byKey[groupKey]
 			if g == nil {
-				if symbols[t.AssetID] == "" {
-					a, err := repository.NewAssetRepository(s.db).GetByID(ctx, t.AssetID)
-					if err != nil {
-						return nil, err
-					}
-					symbols[t.AssetID] = a.Symbol
-				}
 				g = &pattern{
 					PatternGroup: PatternGroup{
 						Merchant: name, Direction: direction, AccountID: t.AccountID, Source: t.Source,
-						Symbol: symbols[t.AssetID], From: b.cats[cat].Name,
+						Symbol: rowSymbol, From: b.cats[cat].Name,
 						Evidence: strings.TrimSpace(src.Detailed + " " + src.Confidence + " " + src.Kind + " " + src.Subtype),
 					},
 					mapped: m, bank: src, fixed: fixed, conflictingChoices: choice.count > 0 && choice.category == 0,
@@ -747,7 +750,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				byKey[groupKey] = g
 				b.groups = append(b.groups, g)
 			}
-			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src, pairKey: pairKey, fixed: fixed, ordinaryTrade: ordinaryTrade})
+			g.rows = append(g.rows, patternRow{before: *t, after: next, changedRule: changedRule, src: src, pairKey: pairKey, symbol: rowSymbol, fixed: fixed, ordinaryTrade: ordinaryTrade})
 			g.Count++
 		}
 	}
@@ -1881,6 +1884,27 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		for id := range excludedIDs {
 			if !allowed[id] {
 				return res, &OrganizeSelectionError{Group: "excluded transactions", Reason: "excluded transaction is not in a selected group"}
+			}
+		}
+		// Excluding either leg of a paired investment trade excludes both,
+		// so a trade can never be half-categorized.
+		for _, g := range b.groups {
+			if !selected[g.Key] {
+				continue
+			}
+			for i := range g.rows {
+				r := &g.rows[i]
+				if !excludedIDs[r.before.ID] {
+					continue
+				}
+				for j := range g.rows {
+					other := &g.rows[j]
+					if r.pairKey != "" && other.pairKey == r.pairKey ||
+						r.before.TransferPairID != nil && other.before.ID == *r.before.TransferPairID ||
+						other.before.TransferPairID != nil && *other.before.TransferPairID == r.before.ID {
+						excludedIDs[other.before.ID] = true
+					}
+				}
 			}
 		}
 	}

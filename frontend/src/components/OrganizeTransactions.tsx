@@ -10,8 +10,9 @@ import { CategoryEditor, Impact } from './OrganizationPreview'
 import { NewCategoryDialog } from './NewCategoryDialog'
 import { OrganizeReviewTable, ReviewSummary } from './OrganizeReview'
 import {
-  applySelection, assign, clean, draftProblem, effectiveCount, firstSentence, isReviewRisky, number,
-  ownProposal, proposalsFor, transactions, type Assignment, type CategoryDraft, type Proposal,
+  applySelection, assign, buildMerchantMatchers, clean, draftProblem, effectiveCount, firstSentence,
+  isReviewRiskyPrepared, number, ownProposal, proposalsFor, transactions,
+  type Assignment, type CategoryDraft, type Proposal,
 } from '../lib/organization'
 
 // Opening the organizer only previews locally. When the confirmed model has
@@ -233,7 +234,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const originalByKey = new Map(rows.map(g => [g.key, g]))
   const assigned = groups.map((g, i) => choices[g.key] ? assign(g, staged, options, choices[g.key]) : rows[i])
   const excludedSet = new Set(Object.entries(excluded).filter(([, value]) => value).map(([id]) => Number(id)))
-  const picked = (g: Assignment) => picks[g.key] ?? (g.ready && !isReviewRisky(g, groups))
+  const riskyMatchers = buildMerchantMatchers(groups)
+  const picked = (g: Assignment) => picks[g.key] ?? (g.ready && !isReviewRiskyPrepared(g, riskyMatchers))
   const selected = assigned.filter(g => !g.blocked && picked(g) && effectiveCount(g, excludedSet) > 0)
   const count = selected.reduce((n, g) => n + effectiveCount(g, excludedSet), 0)
   const left = result?.inbox && Math.max(0, result.inbox.total - selected.reduce((n, g) => n + (g.unreviewed ?? 0), 0))
@@ -544,7 +546,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     excluded?: Record<number, boolean>
   }
 
-  function reset(next: ApplyResult, restore?: Restore) {
+  function reset(next: ApplyResult, restore?: Restore, options?: { keepStep?: boolean }) {
     const keys = new Set((next.groups ?? []).map(g => g.key))
     const keptChoices = Object.fromEntries(Object.entries(restore?.choices ?? {}).filter(([key]) => keys.has(key)))
     const keptOwnKeys = new Set(Object.values(keptChoices))
@@ -552,7 +554,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     const keptExcluded = Object.fromEntries(Object.entries(restore?.excluded ?? {})
       .filter(([id, value]) => value && transactionIDs.has(Number(id))))
     showResult(next)
-    setStep(0)
+    if (!options?.keepStep) setStep(0)
     setDrafts(restore?.drafts ?? {})
     setChoices(keptChoices)
     setPicks(Object.fromEntries(Object.entries(restore?.picks ?? {}).filter(([key]) => keys.has(key))))
@@ -591,7 +593,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
       } else {
         return
       }
-      await run('preview', undefined, { picks, choices, drafts, own, excluded })
+      await run('preview', undefined, { picks, choices, drafts, own, excluded }, {
+        keepStep: true,
+        working: 'Category updated. Refreshing suggestions…',
+        doneMessage: 'Category updated.',
+      })
     } catch (err) {
       setSuggestionErrors(e => ({ ...e, [key]: suggestionError(err) }))
     } finally {
@@ -617,16 +623,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
     return null
   }
 
-  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, restore?: Restore): Promise<boolean | undefined> {
+  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, restore?: Restore, options?: { keepStep?: boolean; working?: string; doneMessage?: string }): Promise<boolean | undefined> {
     setBusy(true)
     setError('')
     setErrorKind(undefined)
     setMessage('')
-    setWorking(action === 'offer' ? 'Preparing the re-analysis estimate. This won’t call the model.'
+    setWorking(options?.working ?? (action === 'offer' ? 'Preparing the re-analysis estimate. This won’t call the model.'
       : action === 'scan-retry' ? 'Refreshing the estimate for the remaining work. This won’t call the model.'
       : action === 'preview' && restore ? staleApplyNotice
       : action === 'preview' || action === 'retry-ordinary' ? 'Checking transactions and building choices…'
-      : '')
+      : ''))
     try {
       if (action === 'undo') {
         const runId = result?.run_id ?? undoRunId
@@ -713,7 +719,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
           adoptPreviewJob(restored)
           return true
         }
-        reset(next, restore)
+        reset(next, restore, { keepStep: options?.keepStep })
+        if (options?.doneMessage) setMessage(options.doneMessage)
         setChoosing(!since && !!next.model && (next.pending_patterns ?? 0) > 0)
         adoptPreviewJob(next)
         return true
@@ -794,7 +801,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
       {busy && !result ? 'Checking…' : 'Organize transactions'}
     </button>
-    {(result || offer || message || error || job || (busy && working)) && <ModalShell size="5xl" fullscreen aria-label="Organize transactions">
+    {(result || offer || message || error || job || (busy && working)) && <ModalShell size="6xl" fullscreen aria-label="Organize transactions">
       <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold">Organize transactions</h2>
@@ -889,7 +896,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
             onSelectHigh={() => {
               const next = { ...picks }
               for (const g of assigned) {
-                if (!g.blocked && (g.confidence ?? 0) >= .9 && !isReviewRisky(g, groups)) next[g.key] = true
+                if (!g.blocked && (g.confidence ?? 0) >= .9 && !isReviewRiskyPrepared(g, riskyMatchers)) next[g.key] = true
               }
               setPicks(next)
             }} />
@@ -899,7 +906,9 @@ export function OrganizeTransactions({ onChange, accountName }: {
             onRequestNewCategory={(key, name) => setAdding({ key, name })}
             canManageCategories={canManageCategories} accountName={accountName} busy={busy} />
         </>}
-        {work && current === 3 && (groups.length ? <Impact groups={selected} left={left} /> : <p>{changes(preview)}</p>)}
+        {work && current === 3 && (groups.length
+          ? <Impact groups={selected} left={left} excluded={excludedSet} />
+          : <p>{changes(preview)}</p>)}
       </div>
       {work && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">
         {current === 1 && problem && <p role="alert" className="mb-2 text-red-700">{problem}</p>}

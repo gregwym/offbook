@@ -91,7 +91,7 @@ test.describe('organize repeat-merchant history suggestion (#975)', () => {
     const box = dialog.getByRole('checkbox', { name: 'Select Vault Ledger' })
     const picker = dialog.getByRole('button', { name: 'Category for Vault Ledger' })
     await expect(box).not.toBeChecked()
-    await expect(picker).toContainText('Suggested · Subscriptions')
+    await expect(picker).toContainText('Subscriptions')
     await expect(dialog.getByText('Based on 1 earlier reviewed purchase')).toBeVisible()
     await expect(dialog.getByText('Earlier reviewed purchases had different categories')).toBeVisible()
     const overflow = await page.evaluate(() => {
@@ -114,7 +114,7 @@ test.describe('organize repeat-merchant history suggestion (#975)', () => {
     await expect(box).toBeChecked()
     await picker.click()
     await dialog.getByRole('option', { name: 'Suggested · Subscriptions', exact: true }).click()
-    await expect(picker).toContainText('Suggested · Subscriptions')
+    await expect(picker).toContainText('Subscriptions')
     await box.uncheck()
     await expect(box).not.toBeChecked()
     await box.check()

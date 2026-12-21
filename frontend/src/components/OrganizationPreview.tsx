@@ -1,14 +1,15 @@
 import type { PatternGroup, PatternOption } from '../types/categorizationRule'
-import { addDecimal } from '../lib/decimal'
-import { clean, field, firstSentence, number, total, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
+import { clean, effectiveCount, effectiveTotals, field, firstSentence, number, transactions, groupBy, type Assignment, type CategoryDraft, type Proposal } from '../lib/organization'
 import { AmountDisplay } from './AmountDisplay'
 import { CategoryPicker } from './CategoryPicker'
 
-function Totals({ groups }: { groups: PatternGroup[] }) {
+function Totals({ groups, excluded }: { groups: PatternGroup[], excluded?: Set<number> }) {
+  const excludedSet = excluded ?? new Set<number>()
+  const count = groups.reduce((n, g) => n + effectiveCount(g, excludedSet), 0)
+  const totals = effectiveTotals(groups, excludedSet)
   return <div className="flex flex-wrap gap-x-3 font-medium tabular-nums">
-    <span>{transactions(total(groups))}</span>
-    {groupBy(groups, g => g.symbol).map(([symbol, rows]) =>
-      <AmountDisplay key={symbol} amount={rows.reduce((sum, g) => addDecimal(sum, g.amount), '0')} currency={symbol} />)}
+    <span>{transactions(count)}</span>
+    {totals.map(total => <AmountDisplay key={total.currency} amount={total.amount} currency={total.currency} />)}
   </div>
 }
 
@@ -58,18 +59,19 @@ export function CategoryEditor({ proposal, options, onChange }: {
   </fieldset>
 }
 
-export function Impact({ groups, left }: { groups: Assignment[], left?: number }) {
+export function Impact({ groups, left, excluded }: { groups: Assignment[], left?: number, excluded?: Set<number> }) {
+  const excludedSet = excluded ?? new Set<number>()
   const categories = [...new Set(groups.filter(g => g.creation).map(g => g.to))]
   const moves = groupBy(groups.filter(g => g.changes_category),
     g => JSON.stringify([g.from, g.to, g.budget_from, g.budget_to]))
-  const kept = total(groups.filter(g => !g.changes_category))
-  const tags = total(groups.filter(g => g.changes_tags))
+  const kept = groups.filter(g => !g.changes_category).reduce((n, g) => n + effectiveCount(g, excludedSet), 0)
+  const tags = groups.filter(g => g.changes_tags).reduce((n, g) => n + effectiveCount(g, excludedSet), 0)
   return <>
     {moves.map(([key, rows]) => {
       const g = rows[0]
       return <div key={key} className="space-y-1 border-b border-gray-200 pb-3">
         <p className="font-medium">{g.from} → {g.to}</p>
-        <Totals groups={rows} />
+        <Totals groups={rows} excluded={excludedSet} />
         {g.budget_from !== g.budget_to && <p className="text-gray-600">Budget · {g.budget_from} → {g.budget_to}</p>}
       </div>
     })}

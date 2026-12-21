@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -124,7 +127,7 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 			order = append(order, purpose)
 		}
 		symbol := symbols[t.AssetID]
-		g.rows = append(g.rows, patternRow{before: t, after: t})
+		g.rows = append(g.rows, patternRow{before: t, after: t, symbol: symbol})
 		g.Count++
 		g.Unreviewed++
 		g.Amount = g.Amount.Add(t.Amount)
@@ -288,17 +291,45 @@ func mergeMerchantDecisions(groups []*pattern) []*pattern {
 	return out
 }
 
-// markMerchantConflicts flags every decision for a merchant that still has
-// more than one distinct outcome in this preview.
+// suggestedTarget is the actual category suggestion a group offers. Groups
+// with no category suggestion (review-only, no-suggestion, enter-only or tag
+// only) never create a merchant conflict.
+func suggestedTarget(g *pattern) (string, bool) {
+	if g.ReviewOnly || g.NoSuggestion || (!g.Create && !g.ChangesCategory) {
+		return "", false
+	}
+	to := strings.TrimSpace(g.To)
+	if to == "" {
+		return "", false
+	}
+	return to + "\x00" + strings.TrimSpace(g.Parent), true
+}
+
+// markMerchantConflicts flags groups whose merchant has more than one distinct
+// suggested category target. Differences only in limitation, tags, review
+// state or missing suggestions are not conflicts.
 func markMerchantConflicts(groups []*pattern) {
-	counts := map[string]int{}
+	targets := map[string]map[string]bool{}
 	for _, g := range groups {
-		if name, ok := normalizedDecisionMerchant(g); ok {
-			counts[name]++
+		name, ok := normalizedDecisionMerchant(g)
+		if !ok {
+			continue
 		}
+		target, ok := suggestedTarget(g)
+		if !ok {
+			continue
+		}
+		if targets[name] == nil {
+			targets[name] = map[string]bool{}
+		}
+		targets[name][target] = true
 	}
 	for _, g := range groups {
-		if name, ok := normalizedDecisionMerchant(g); ok && counts[name] > 1 {
+		name, ok := normalizedDecisionMerchant(g)
+		if !ok || len(targets[name]) < 2 {
+			continue
+		}
+		if _, ok := suggestedTarget(g); ok {
 			g.Conflict = true
 		}
 	}
@@ -326,29 +357,80 @@ func transactionRowBankDescription(t *model.Transaction) string {
 	return raw
 }
 
-func (g *pattern) previewTransactions() []PatternTransaction {
-	currency := g.Symbol
+func (g *pattern) previewTransactionRow(r *patternRow, amount decimal.Decimal) PatternTransaction {
+	t := &r.before
+	var categoryID *int64
+	if t.CategoryID != nil {
+		id := *t.CategoryID
+		categoryID = &id
+	}
+	currency := r.symbol
+	if currency == "" {
+		currency = g.Symbol
+	}
 	if currency == "" {
 		currency = "USD"
 	}
+	return PatternTransaction{
+		ID:              t.ID,
+		Date:            t.TransactionDate.Format("2006-01-02"),
+		Name:            transactionRowDisplayName(t),
+		BankDescription: transactionRowBankDescription(t),
+		Amount:          amount,
+		Currency:        currency,
+		AccountID:       t.AccountID,
+		CategoryID:      categoryID,
+	}
+}
+
+func (g *pattern) previewTransactions() []PatternTransaction {
 	out := make([]PatternTransaction, 0, len(g.rows))
-	for i := range g.rows {
-		t := &g.rows[i].before
-		var categoryID *int64
-		if t.CategoryID != nil {
-			id := *t.CategoryID
-			categoryID = &id
+	if g.investmentPair && len(g.rows) > 0 {
+		// Mirror the pair count/amount calculation: one preview row per
+		// complete trade, using its cash leg when present.
+		type pairInfo struct {
+			cash  *patternRow
+			first *patternRow
+			sum   decimal.Decimal
 		}
-		out = append(out, PatternTransaction{
-			ID:              t.ID,
-			Date:            t.TransactionDate.Format("2006-01-02"),
-			Name:            transactionRowDisplayName(t),
-			BankDescription: transactionRowBankDescription(t),
-			Amount:          t.Amount,
-			Currency:        currency,
-			AccountID:       t.AccountID,
-			CategoryID:      categoryID,
-		})
+		pairs := map[string]*pairInfo{}
+		order := make([]string, 0, len(g.rows)/2)
+		for i := range g.rows {
+			r := &g.rows[i]
+			key := r.pairKey
+			if key == "" {
+				key = fmt.Sprintf("row:%d", r.before.ID)
+			}
+			p := pairs[key]
+			if p == nil {
+				p = &pairInfo{}
+				pairs[key] = p
+				order = append(order, key)
+			}
+			p.sum = p.sum.Add(r.before.Amount)
+			if p.first == nil {
+				p.first = r
+			}
+			if p.cash == nil && r.src.Product == "investment" && !r.src.SecurityMovement {
+				p.cash = r
+			}
+		}
+		for _, key := range order {
+			p := pairs[key]
+			chosen := p.cash
+			amount := p.sum
+			if chosen != nil {
+				amount = chosen.before.Amount
+			} else {
+				chosen = p.first
+			}
+			out = append(out, g.previewTransactionRow(chosen, amount))
+		}
+	} else {
+		for i := range g.rows {
+			r := &g.rows[i]
+			out = append(out, g.previewTransactionRow(r, r.before.Amount))
+		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Date != out[j].Date {
