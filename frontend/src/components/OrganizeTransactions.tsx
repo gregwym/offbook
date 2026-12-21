@@ -230,6 +230,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const staged = [...proposals, ...own]
   const problem = draftProblem(staged, options)
   const rows = groups.map(g => assign(g, staged, options))
+  const originalByKey = new Map(rows.map(g => [g.key, g]))
   const assigned = groups.map((g, i) => choices[g.key] ? assign(g, staged, options, choices[g.key]) : rows[i])
   const excludedSet = new Set(Object.entries(excluded).filter(([, value]) => value).map(([id]) => Number(id)))
   const picked = (g: Assignment) => picks[g.key] ?? (g.ready && !isReviewRisky(g, groups))
@@ -793,7 +794,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     <button type="button" disabled={busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={() => void run('preview')}>
       {busy && !result ? 'Checking…' : 'Organize transactions'}
     </button>
-    {(result || offer || message || error || job || (busy && working)) && <ModalShell size="2xl" fullscreen aria-label="Organize transactions">
+    {(result || offer || message || error || job || (busy && working)) && <ModalShell size="5xl" fullscreen aria-label="Organize transactions">
       <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
         <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold">Organize transactions</h2>
@@ -892,7 +893,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
               }
               setPicks(next)
             }} />
-          <OrganizeReviewTable groups={assigned} allGroups={groups} options={options} staged={staged}
+          <OrganizeReviewTable groups={assigned} originals={originalByKey} allGroups={groups} options={options} staged={staged}
             excluded={excludedSet} onToggleExcluded={toggleExcluded} picks={picks}
             onPick={pickGroup} choices={choices} onChoose={choose}
             onRequestNewCategory={(key, name) => setAdding({ key, name })}

@@ -148,8 +148,9 @@ function DetailsTable({ group, options, accountName, excluded, onToggleExcluded,
   </div>
 }
 
-export function OrganizeReviewTable({ groups, allGroups, options, staged, excluded, onToggleExcluded, picks, onPick, choices, onChoose, onRequestNewCategory, canManageCategories, accountName, busy }: {
+export function OrganizeReviewTable({ groups, originals, allGroups, options, staged, excluded, onToggleExcluded, picks, onPick, choices, onChoose, onRequestNewCategory, canManageCategories, accountName, busy }: {
   groups: Assignment[]
+  originals?: Map<string, Assignment>
   allGroups: PatternGroup[]
   options: PatternOption[]
   staged: Proposal[]
@@ -209,6 +210,8 @@ export function OrganizeReviewTable({ groups, allGroups, options, staged, exclud
             const badge = basis(g)
             const fromLabel = fromCategoryLabel(g, options)
             const targetLabel = targetCategoryLabel(g, options)
+            const original = originals?.get(g.key) ?? g
+            const originalTarget = targetCategoryLabel(original, options)
             const keepLabel = 'Keep ' + fromLabel
             const editable = g.review && !g.markOnly
             const remaining = effectiveTransactions(g, excluded)
@@ -223,12 +226,12 @@ export function OrganizeReviewTable({ groups, allGroups, options, staged, exclud
             const extras = [
               {
                 value: '',
-                label: g.keepOnly ? keepLabel : g.blocked ? 'Choose a category…'
-                  : (g.creation ? 'Create ' : 'Suggested · ') + targetLabel,
+                label: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…'
+                  : (original.creation ? 'Create ' : 'Suggested · ') + originalTarget,
               },
               ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
                 .map(p => ({ value: p.key, label: 'Create ' + destinationPath(p.draft, options) })),
-              ...(g.can_keep && !g.keepOnly ? [{ value: String(g.from_id), label: keepLabel }] : []),
+              ...(g.can_keep && !original.keepOnly ? [{ value: String(g.from_id), label: keepLabel }] : []),
             ]
             return <Fragment key={g.key}>
               <tr className="block p-3 md:table-row md:p-0">

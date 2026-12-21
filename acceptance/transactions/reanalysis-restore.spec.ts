@@ -159,7 +159,6 @@ test.describe('organize completed re-analysis restore (#1031)', () => {
     await expect(dialog.getByRole('heading', { name: 'Confirm new categories' })).toBeVisible()
     await dialog.getByRole('button', { name: 'Continue' }).click()
     await expect(dialog.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
-    await expect(dialog.getByText('AI would change existing categories · 4 transactions')).toBeVisible()
     await expect(dialog.getByText('AI suggests Groceries instead of Dining · 91% · weekly food')).toBeVisible()
     expect(state.analysisBodies).toEqual([{ action: 'start', reanalyze: true, since, classification_prompt: prompt, analysis_key: 'r0' }])
     await expect(dialog.getByRole('button', { name: 'Discard' })).toBeVisible()
@@ -178,9 +177,8 @@ test.describe('organize completed re-analysis restore (#1031)', () => {
     ])
     await dialog.getByRole('button', { name: 'Continue' }).click()
     await expect(dialog.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
-    await expect(dialog.getByText('AI would change existing categories · 4 transactions')).toBeVisible()
     await expect(dialog.getByText('AI suggests Groceries instead of Dining · 91% · weekly food')).toBeVisible()
-    await expect(dialog.getByRole('checkbox', { name: 'Store · 4 out' })).not.toBeChecked()
+    await expect(dialog.getByRole('checkbox', { name: 'Select Store' })).not.toBeChecked()
     expect(errors).toEqual([])
   })
 

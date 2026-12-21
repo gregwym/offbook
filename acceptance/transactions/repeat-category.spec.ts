@@ -88,7 +88,7 @@ test.describe('organize repeat-merchant history suggestion (#975)', () => {
     await page.getByRole('button', { name: 'Organize transactions' }).click()
     await expect(page.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
     const dialog = page.getByLabel('Organize transactions')
-    const box = dialog.getByRole('checkbox', { name: 'Vault Ledger · 1 out' })
+    const box = dialog.getByRole('checkbox', { name: 'Select Vault Ledger' })
     const picker = dialog.getByRole('button', { name: 'Category for Vault Ledger' })
     await expect(box).not.toBeChecked()
     await expect(picker).toContainText('Suggested · Subscriptions')
