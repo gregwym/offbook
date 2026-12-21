@@ -292,3 +292,94 @@ func TestPreviewCategorySuggestionsFiltersApplied(t *testing.T) {
 }
 
 func decimalNew(n int64) decimal.Decimal { return decimal.NewFromInt(n) }
+
+// Two categories may share a name under different parents. They are different
+// targets, so one merchant keeps one row for each.
+func TestOrganizeSameNamedTargetsStaySeparate(t *testing.T) {
+	ctx := t.Context()
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	usdID := testutil.LookupUSDAssetID(t, db)
+	suffix := time.Now().UnixNano()
+	parentA := reviewCategory(t, db, uid, fmt.Sprintf("Synthetic Home %d", suffix), nil)
+	parentB := reviewCategory(t, db, uid, fmt.Sprintf("Synthetic Work %d", suffix), nil)
+	name := fmt.Sprintf("Supplies %d", suffix)
+	targetA := reviewCategory(t, db, uid, name, &parentA.ID)
+	targetB := reviewCategory(t, db, uid, name, &parentB.ID)
+	fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		out := make([]categorization.Verdict, 0, len(in))
+		for _, c := range in {
+			slug := targetA.Slug
+			if c.TransactionName == "Work order" {
+				slug = targetB.Slug
+			}
+			out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: slug, Confidence: .93, Reason: "Synthetic same-name target."})
+		}
+		return out
+	}}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	want := map[int64]int64{}
+	for description, target := range map[string]int64{"Home order": targetA.ID, "Work order": targetB.ID} {
+		row := mkTxn(t, db, uid, acct, merchant("Same Name Shop"), withDescription(description), func(r *model.Transaction) {
+			r.AssetID = usdID
+			r.Amount = decimalNew(-10)
+		})
+		want[row.ID] = target
+	}
+	preview := reviewAnalyzeAll(t, svc, uid)
+	if len(preview.Groups) != 2 {
+		t.Fatalf("same-named targets must be two rows, got %+v", preview.Groups)
+	}
+	keys := make([]string, 0, 2)
+	for _, g := range preview.Groups {
+		if len(g.Transactions) != 1 || g.To != name || g.ToID != want[g.Transactions[0].ID] || !g.Conflict {
+			t.Fatalf("group must name its own target and be marked conflicting: %+v", g)
+		}
+		keys = append(keys, g.Key)
+	}
+	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: keys}); err != nil {
+		t.Fatal(err)
+	}
+	for id, target := range want {
+		if got := repeatReload(t, db, uid, id); got.CategoryID == nil || *got.CategoryID != target {
+			t.Fatalf("row %d category = %v, want %d", id, got.CategoryID, target)
+		}
+	}
+}
+
+// The page restores picks by transaction after a category suggestion is
+// applied, so a rename must keep the same transactions and target together.
+func TestOrganizeRenamedTargetKeepsTransactions(t *testing.T) {
+	ctx := t.Context()
+	_, uid, acct, _, db := newRuleApplySvc(t)
+	usdID := testutil.LookupUSDAssetID(t, db)
+	suffix := time.Now().UnixNano()
+	target := reviewCategory(t, db, uid, fmt.Sprintf("Before Rename %d", suffix), nil)
+	fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
+		out := make([]categorization.Verdict, 0, len(in))
+		for _, c := range in {
+			out = append(out, categorization.Verdict{Ref: c.Ref, CategorySlug: target.Slug, Confidence: .93, Reason: "Synthetic rename target."})
+		}
+		return out
+	}}
+	svc, _ := patternsForTest(t, db, uid, fake)
+	row := mkTxn(t, db, uid, acct, merchant("Rename Shop"), withDescription("Rename order"), func(r *model.Transaction) {
+		r.AssetID = usdID
+		r.Amount = decimalNew(-10)
+	})
+	before := reviewAnalyzeAll(t, svc, uid)
+	if len(before.Groups) != 1 || before.Groups[0].ToID != target.ID {
+		t.Fatalf("preview before rename: %+v", before.Groups)
+	}
+	renamed := fmt.Sprintf("After Rename %d", suffix)
+	if _, err := service.NewCategoryService(repository.NewCategoryRepository(db)).Update(ctx, uid, target.ID, service.UpdateCategoryInput{Name: &renamed}); err != nil {
+		t.Fatal(err)
+	}
+	after, err := svc.Preview(ctx, uid, "organize")
+	if err != nil || len(after.Groups) != 1 {
+		t.Fatalf("preview after rename: %+v err=%v", after.Groups, err)
+	}
+	g := after.Groups[0]
+	if g.To != renamed || g.ToID != target.ID || len(g.Transactions) != 1 || g.Transactions[0].ID != row.ID {
+		t.Fatalf("rename lost the target or its transactions: %+v", g)
+	}
+}

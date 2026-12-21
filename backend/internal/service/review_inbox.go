@@ -166,7 +166,7 @@ func (b *patternBook) annotateBankPurpose(g *pattern, threshold float64) {
 	if !g.Review || !g.MarksReviewed || g.conflictingChoices || g.bank.Product != "bank" || g.mapped == 0 {
 		return
 	}
-	if g.FromID != 0 && g.FromID != g.mapped || !g.Create && g.To != b.cats[g.mapped].Name {
+	if g.FromID != 0 && g.FromID != g.mapped || !g.Create && g.ToID != g.mapped {
 		return
 	}
 	agrees := g.bank.Confidence == "MEDIUM" && threshold > 0 && g.verdict != nil &&
@@ -225,7 +225,7 @@ func merchantDecisionKey(g *pattern) string {
 	if !ok {
 		return ""
 	}
-	return digest(name, g.To, g.Parent, g.ParentNew, g.Create, g.Review, g.ReviewOnly,
+	return digest(name, g.ToID, g.To, value(g.parentID), g.Parent, g.ParentNew, g.Create, g.Review, g.ReviewOnly,
 		g.NoSuggestion, g.Limitation, g.ChangesTags)
 }
 
@@ -302,7 +302,7 @@ func suggestedTarget(g *pattern) (string, bool) {
 	if to == "" {
 		return "", false
 	}
-	return to + "\x00" + strings.TrimSpace(g.Parent), true
+	return digest(g.ToID, to, value(g.parentID), strings.TrimSpace(g.Parent)), true
 }
 
 // markMerchantConflicts flags groups whose merchant has more than one distinct

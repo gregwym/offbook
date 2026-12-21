@@ -24,8 +24,9 @@ function targetCategoryLabel(g: Assignment, options: PatternOption[]) {
     const name = clean(g.creation.name)
     return parentName ? parentName + ' › ' + name : name
   }
-  if (g.existing != null) {
-    const path = categoryPath(options, g.existing)
+  const id = g.existing ?? g.to_id
+  if (id) {
+    const path = categoryPath(options, id)
     if (path) return path
   }
   if (g.create && g.parent) return g.parent + ' › ' + g.to

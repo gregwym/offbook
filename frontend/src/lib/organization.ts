@@ -201,7 +201,7 @@ export function effectiveTotals(groups: Pick<PatternGroup, 'transactions' | 'amo
 export function assign(g: PatternGroup, proposals: Proposal[], options: PatternOption[], override?: string): Assignment {
   if (g.review_only) {
     return { ...g, ready: false, blocked: false, markOnly: true, changes_category: false, changes_tags: false,
-      to: g.from, budget_to: g.budget_from }
+      to: g.from, to_id: g.from_id, budget_to: g.budget_from }
   }
   const key = override || (g.create ? proposalKey(g) : '')
   const draft = proposals.find(p => p.key === key)?.draft
@@ -227,9 +227,64 @@ export function assign(g: PatternGroup, proposals: Proposal[], options: PatternO
     return { ...g, ready, existing: existing.id, to: existing.name, changes_category: existing.id !== g.from_id, budget_to: existing.budget }
   }
   if (g.create || override) {
-    return { ...g, ready: false, blocked: true, to: g.from, changes_category: false, budget_to: g.budget_from }
+    return { ...g, ready: false, blocked: true, to: g.from, to_id: g.from_id, changes_category: false, budget_to: g.budget_from }
   }
   return { ...g, ready, blocked: g.review && !g.changes_category }
+}
+
+export type ReviewState = {
+  picks: Record<string, boolean>
+  choices: Record<string, string>
+  drafts: Record<string, CategoryDraft>
+  own: Proposal[]
+  excluded: Record<number, boolean>
+}
+
+// Group keys change whenever a category is renamed, moved or merged, so the
+// owner's decisions follow the transactions they were made for.
+export function carryReview(
+  state: ReviewState,
+  before: { group: PatternGroup, picked: boolean }[],
+  next: PatternGroup[],
+  merged?: { from: number, to: number },
+): ReviewState {
+  const live = <T extends number | undefined>(id: T) => merged && id === merged.from ? merged.to : id
+  const liveDraft = (d: CategoryDraft): CategoryDraft => ({
+    ...d,
+    ...(d.parent !== undefined ? { parent: live(d.parent) } : {}),
+    ...(d.existing !== undefined ? { existing: live(d.existing) } : {}),
+  })
+  const byKey = new Map(before.map(b => [b.group.key, b]))
+  const byTransaction = new Map(before.flatMap(b => (b.group.transactions ?? []).map(t => [t.id, b] as const)))
+  const picks: ReviewState['picks'] = {}
+  const choices: ReviewState['choices'] = {}
+  const excluded: ReviewState['excluded'] = {}
+  for (const group of next) {
+    const rows = group.transactions ?? []
+    for (const t of rows) if (state.excluded[t.id]) excluded[t.id] = true
+    const same = byKey.get(group.key)
+    const sources = same ? [same] : [...new Set(rows.flatMap(t => byTransaction.get(t.id) ?? []))]
+    if (!sources.length) continue
+    const on = sources.filter(s => s.picked)
+    const targets = new Set((on.length ? on : sources).map(s => state.choices[s.group.key]))
+    const [target] = targets
+    // One row cannot hold two different picks, so the owner chooses again.
+    if (targets.size > 1) {
+      picks[group.key] = false
+      continue
+    }
+    picks[group.key] = on.length > 0
+    if (target) choices[group.key] = merged && target === String(merged.from) ? String(merged.to) : target
+    if (!on.length) continue
+    // Joining a checked and an unchecked row must not select more than before.
+    for (const t of rows) if (byTransaction.get(t.id)?.picked === false) excluded[t.id] = true
+  }
+  const used = new Set(Object.values(choices))
+  return {
+    picks, choices, excluded,
+    drafts: Object.fromEntries(Object.entries(state.drafts).map(([key, d]) => [key, liveDraft(d)])),
+    own: state.own.filter(p => used.has(p.key)).map(p => ({ ...p, draft: liveDraft(p.draft) })),
+  }
 }
 
 export function applySelection(selected: Assignment[], excluded: Iterable<number> = []) {

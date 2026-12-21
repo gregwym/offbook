@@ -10,9 +10,9 @@ import { CategoryEditor, Impact } from './OrganizationPreview'
 import { NewCategoryDialog } from './NewCategoryDialog'
 import { OrganizeReviewTable, ReviewSummary } from './OrganizeReview'
 import {
-  applySelection, assign, buildMerchantMatchers, clean, draftProblem, effectiveCount, firstSentence,
+  applySelection, assign, buildMerchantMatchers, carryReview, clean, draftProblem, effectiveCount, firstSentence,
   isReviewRiskyPrepared, number, ownProposal, proposalsFor, transactions,
-  type Assignment, type CategoryDraft, type Proposal,
+  type Assignment, type CategoryDraft, type Proposal, type ReviewState,
 } from '../lib/organization'
 
 // Opening the organizer only previews locally. When the confirmed model has
@@ -538,28 +538,15 @@ export function OrganizeTransactions({ onChange, accountName }: {
     }
   }
 
-  type Restore = {
-    picks: Record<string, boolean>
-    choices: Record<string, string>
-    drafts: Record<string, CategoryDraft>
-    own: Proposal[]
-    excluded?: Record<number, boolean>
-  }
-
-  function reset(next: ApplyResult, restore?: Restore, options?: { keepStep?: boolean }) {
-    const keys = new Set((next.groups ?? []).map(g => g.key))
-    const keptChoices = Object.fromEntries(Object.entries(restore?.choices ?? {}).filter(([key]) => keys.has(key)))
-    const keptOwnKeys = new Set(Object.values(keptChoices))
-    const transactionIDs = new Set((next.groups ?? []).flatMap(g => (g.transactions ?? []).map(t => t.id)))
-    const keptExcluded = Object.fromEntries(Object.entries(restore?.excluded ?? {})
-      .filter(([id, value]) => value && transactionIDs.has(Number(id))))
+  function reset(next: ApplyResult, restore?: ReviewState, options?: { keepStep?: boolean; merged?: { from: number; to: number } }) {
+    const kept = restore && carryReview(restore, assigned.map(g => ({ group: g, picked: picked(g) })), next.groups ?? [], options?.merged)
     showResult(next)
     if (!options?.keepStep) setStep(0)
-    setDrafts(restore?.drafts ?? {})
-    setChoices(keptChoices)
-    setPicks(Object.fromEntries(Object.entries(restore?.picks ?? {}).filter(([key]) => keys.has(key))))
-    setExcluded(keptExcluded)
-    setOwn((restore?.own ?? []).filter(p => keptOwnKeys.has(p.key)))
+    setDrafts(kept?.drafts ?? {})
+    setChoices(kept?.choices ?? {})
+    setPicks(kept?.picks ?? {})
+    setExcluded(kept?.excluded ?? {})
+    setOwn(kept?.own ?? [])
   }
 
   function choose(key: string, value: string) {
@@ -595,6 +582,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
       }
       await run('preview', undefined, { picks, choices, drafts, own, excluded }, {
         keepStep: true,
+        ...(suggestion.action === 'merge' && suggestion.target_id != null
+          ? { merged: { from: suggestion.category_id, to: suggestion.target_id } } : {}),
         working: 'Category updated. Refreshing suggestions…',
         doneMessage: 'Category updated.',
       })
@@ -623,7 +612,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     return null
   }
 
-  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, restore?: Restore, options?: { keepStep?: boolean; working?: string; doneMessage?: string }): Promise<boolean | undefined> {
+  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, restore?: ReviewState, options?: { keepStep?: boolean; merged?: { from: number; to: number }; working?: string; doneMessage?: string }): Promise<boolean | undefined> {
     setBusy(true)
     setError('')
     setErrorKind(undefined)
@@ -719,7 +708,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
           adoptPreviewJob(restored)
           return true
         }
-        reset(next, restore, { keepStep: options?.keepStep })
+        reset(next, restore, options)
         if (options?.doneMessage) setMessage(options.doneMessage)
         setChoosing(!since && !!next.model && (next.pending_patterns ?? 0) > 0)
         adoptPreviewJob(next)

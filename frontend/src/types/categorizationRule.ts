@@ -138,6 +138,8 @@ export type PatternGroup = {
   unreviewed: number
   from: string
   to: string
+  // The existing category `to` names; absent for a proposed new category.
+  to_id?: number
   create?: boolean
   reliable?: boolean
   parent?: string

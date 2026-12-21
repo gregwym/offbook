@@ -149,9 +149,11 @@ type PatternGroup struct {
 	Sample    string `json:"sample"`
 	Count     int    `json:"count"`
 	// Rows still awaiting review, which applying the group settles.
-	Unreviewed      int             `json:"unreviewed"`
-	From            string          `json:"from"`
-	To              string          `json:"to"`
+	Unreviewed int    `json:"unreviewed"`
+	From       string `json:"from"`
+	To         string `json:"to"`
+	// The existing category To names. Names repeat under different parents.
+	ToID            int64           `json:"to_id,omitempty"`
 	Parent          string          `json:"parent,omitempty"`
 	ParentNew       bool            `json:"parent_new,omitempty"`
 	Create          bool            `json:"create,omitempty"`
@@ -1339,7 +1341,9 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		}
 	}
 	g.MarksReviewed = first.before.ReviewedAt == nil && (g.Review || first.after.ReviewedAt != nil)
+	g.ToID = 0
 	if !g.Create {
+		g.ToID = id
 		g.To = b.cats[id].Name
 		g.BudgetTo = b.budget(id)
 	}
@@ -1369,7 +1373,7 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.NoSuggestion = true
 		g.ChangesCategory = false
 		g.ChangesTags = false
-		g.To = g.From
+		g.To, g.ToID = g.From, from
 		g.BudgetTo = g.BudgetFrom
 		if len(g.proposalConflictNames) > 0 {
 			names := g.proposalConflictNames

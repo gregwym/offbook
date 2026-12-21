@@ -532,6 +532,54 @@ describe('OrganizeTransactions category suggestions', () => {
     expect(screen.getByRole('button', { name: 'Category for Hearth Shop' })).toHaveTextContent('Dining')
   })
 
+  it('keeps picks and manual choices when a rename changes the row keys', async () => {
+    let previews = 0
+    const tx = (id: number, name: string) => ({ id, date: '2026-05-02', name, bank_description: '', amount: '-5', currency: 'USD', account_id: 1, category_id: 1 })
+    const row = (key: string, id: number, merchant: string, to: string) => ({
+      ...base, key, merchant, review: true, to, to_id: 6, transactions: [tx(id, merchant)],
+    })
+    const rename: CategorySuggestion = {
+      action: 'rename', category_id: 6, category_slug: 'dining', category: 'Dining',
+      proposed_name: 'Restaurants', before: 'Dining', after: 'Restaurants',
+      reason: 'Most visits are restaurants.', usage: { transactions: 4, splits: 0, rules: 0, budgets: 0, subcategories: 0 }, confidence: .9,
+    }
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, () => {
+        previews++
+        const [tag, to] = previews === 1 ? ['old', 'Dining'] : ['new', 'Restaurants']
+        const opts = options.map(o => o.id === 6 ? { ...o, name: to } : o)
+        return HttpResponse.json(preview([
+          row(`${tag}-picked`, 1, 'Picked Shop', to), row(`${tag}-chosen`, 2, 'Chosen Shop', to), row(`${tag}-idle`, 3, 'Idle Shop', to),
+        ], previews === 1 ? [rename] : undefined, { options: opts }))
+      }),
+      http.patch(`${API}/categories/6`, () => HttpResponse.json({ data: { id: 6, name: 'Restaurants', slug: 'dining', is_system: false } })),
+    )
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByRole('heading', { name: 'Review transactions' })).toBeVisible()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Picked Shop' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Chosen Shop' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Housing' }))
+    fireEvent.click(within(await screen.findByRole('region', { name: 'Suggested category changes' })).getByRole('button', { name: 'Apply' }))
+    expect(await screen.findByText('Category updated.')).toBeVisible()
+    expect(screen.getByRole('checkbox', { name: 'Select Picked Shop' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Category for Picked Shop' })).toHaveTextContent('Restaurants')
+    expect(screen.getByRole('checkbox', { name: 'Select Chosen Shop' })).toBeChecked()
+    expect(screen.getByRole('button', { name: 'Category for Chosen Shop' })).toHaveTextContent('Housing')
+    expect(screen.getByRole('checkbox', { name: 'Select Idle Shop' })).not.toBeChecked()
+  })
+
+  it('shows the path of the suggested category when two share a name', async () => {
+    const twins = [...options, { id: 7, name: 'Supplies', parent_id: 1, budget: 'No active budget' }, { id: 8, name: 'Supplies', parent_id: 4, budget: 'No active budget' }]
+    server.use(http.post(`${API}/categorization-rules/apply`, () => HttpResponse.json(preview([
+      { ...base, key: 'twin', merchant: 'Twin Shop', review: true, from: 'Groceries', from_id: 3, to: 'Supplies', to_id: 8 },
+    ], undefined, { options: twins }))))
+    renderOrganizer()
+    fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
+    expect(await screen.findByRole('heading', { name: 'Review transactions' })).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Category for Twin Shop' })).toHaveTextContent('Housing › Supplies')
+  })
+
   it('dismisses a suggestion until the panel closes', async () => {
     const suggestion: CategorySuggestion = {
       action: 'move', category_id: 5, category_slug: 'home-improvement', category: 'Home Improvement',
