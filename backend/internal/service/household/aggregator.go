@@ -64,6 +64,8 @@ type HouseholdDashboard struct {
 	// Coverage includes pending first snapshots of live, shared accounts.
 	NetWorthComplete bool   `json:"net_worth_complete"`
 	NetWorthCurrency string `json:"net_worth_currency"`
+	// NetWorthPricesFrom is the date of the oldest price in the total.
+	NetWorthPricesFrom *time.Time `json:"net_worth_prices_from,omitempty"`
 	// NetWorthUnpriced only names visible missing prices (#601, #751).
 	// A partial total can have no shareable price suggestions.
 	NetWorthUnpriced []UnpricedAsset               `json:"net_worth_unpriced"`
@@ -77,7 +79,7 @@ type HouseholdDashboard struct {
 	Members          []HouseholdMemberContribution `json:"members"` // per-member breakdown for the same period
 }
 
-// UnpricedAsset is a held asset with no fresh price into Quote.
+// UnpricedAsset is a held asset with no price into Quote.
 type UnpricedAsset struct {
 	AssetID int64  `json:"asset_id"`
 	Symbol  string `json:"symbol"`
@@ -246,8 +248,10 @@ type AccountSummary struct {
 	Balance          string  `json:"balance"`
 	OwnerUserID      int64   `json:"owner_user_id"`
 	Visibility       string  `json:"visibility"`
-	// Missing holdings, unconfirmed balances and stale prices make a row partial.
+	// Missing holdings, unconfirmed balances and missing prices make a row partial.
 	Complete bool `json:"complete"`
+	// PricesFrom is the date of the oldest price in Balance.
+	PricesFrom *time.Time `json:"prices_from,omitempty"`
 }
 
 // --- core methods ---
@@ -321,20 +325,21 @@ func (a *Aggregator) Dashboard(ctx context.Context, householdID int64, period st
 	}
 
 	return &HouseholdDashboard{
-		Period:           PeriodWindow{Key: period, From: from, To: to},
-		NetWorth:         worth.total.String(),
-		NetWorthComplete: !worth.partial && !pending,
-		NetWorthCurrency: worth.currency,
-		NetWorthUnpriced: worth.unpriced,
-		Income:           flow.Inflow.String(),
-		Spending:         flow.Outflow.String(),
-		FlowComplete:     flow.Complete,
-		AccountCount:     len(netWorthAccounts),
-		TransactionCount: txCount,
-		ByCategory:       cats,
-		LiveMemberCount:  len(live),
-		InGraceCount:     len(inGrace),
-		Members:          members,
+		Period:             PeriodWindow{Key: period, From: from, To: to},
+		NetWorth:           worth.total.String(),
+		NetWorthComplete:   !worth.partial && !pending,
+		NetWorthCurrency:   worth.currency,
+		NetWorthPricesFrom: worth.oldestPrice,
+		NetWorthUnpriced:   worth.unpriced,
+		Income:             flow.Inflow.String(),
+		Spending:           flow.Outflow.String(),
+		FlowComplete:       flow.Complete,
+		AccountCount:       len(netWorthAccounts),
+		TransactionCount:   txCount,
+		ByCategory:         cats,
+		LiveMemberCount:    len(live),
+		InGraceCount:       len(inGrace),
+		Members:            members,
 	}, nil
 }
 
@@ -741,12 +746,13 @@ func (a *Aggregator) AllocationWithCurrency(ctx context.Context, householdID int
 }
 
 type sharedValuation struct {
-	currency   string
-	total      decimal.Decimal
-	byMember   map[int64]decimal.Decimal
-	allocation []AssetClassAllocation
-	unpriced   []UnpricedAsset
-	partial    bool
+	currency    string
+	total       decimal.Decimal
+	byMember    map[int64]decimal.Decimal
+	allocation  []AssetClassAllocation
+	unpriced    []UnpricedAsset
+	partial     bool
+	oldestPrice *time.Time
 }
 
 // A visible balance can need FX even when it contains no cash. Only name
@@ -796,7 +802,7 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 		switch {
 		case errors.Is(err, valuation.ErrUnconfirmedBalance):
 			class.partial = true
-		case errors.Is(err, valuation.ErrStalePrice):
+		case errors.Is(err, valuation.ErrNoPrice):
 			class.partial = true
 			if target, visible := priceSuggestion(p, err, quote, detailAccountIDs); visible && !missing[target.AssetID] {
 				missing[target.AssetID] = true
@@ -805,9 +811,10 @@ func (a *Aggregator) valueSharedPositions(ctx context.Context, householdID int64
 		case err != nil:
 			return nil, fmt.Errorf("value asset %d: %w", p.AssetID, err)
 		default:
-			class.value = class.value.Add(v)
-			out.byMember[p.UserID] = out.byMember[p.UserID].Add(v)
-			out.total = out.total.Add(v)
+			class.value = class.value.Add(v.Value)
+			out.byMember[p.UserID] = out.byMember[p.UserID].Add(v.Value)
+			out.total = out.total.Add(v.Value)
+			out.oldestPrice = valuation.Older(out.oldestPrice, v.AsOf)
 		}
 		byKind[kind] = class
 	}
@@ -863,13 +870,12 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 	// across the shared set up to each month-end — historical quantity from
 	// the ledger, not today's positions.
 	asOfs := valuation.MonthEndGrid(a.now(), months)
-	val := a.val.WithStaleWindow(0)
 	kindOf := map[int64]string{}
 	byKind := map[time.Time][]AssetClassAllocation{}
 	// Month-ends before the shared set's first position are unknown history,
 	// not a $0 (#618).
 	held := map[time.Time]bool{}
-	series, err := val.Series(ctx, asOfs, quote.ID,
+	series, err := a.val.Series(ctx, asOfs, quote.ID,
 		func(ctx context.Context, asOf time.Time) ([]model.Position, error) {
 			positions, err := a.repo.FoldByAccountSetAsOf(ctx, accountIDs, asOf)
 			if err != nil {
@@ -901,7 +907,7 @@ func (a *Aggregator) NetWorthTrend(ctx context.Context, householdID int64, month
 			}
 			sort.Strings(kinds)
 			for _, k := range kinds {
-				v, err := val.ValuePositions(ctx, groups[k], asOf, quote.ID)
+				v, err := a.val.ValuePositions(ctx, groups[k], asOf, quote.ID)
 				if err != nil {
 					return nil, fmt.Errorf("value kind %s: %w", k, err)
 				}
@@ -962,8 +968,7 @@ func (a *Aggregator) AccountSummaries(ctx context.Context, householdID int64) ([
 		meta[s.AccountID] = shareMeta{visibility: s.Visibility}
 		accountIDs = append(accountIDs, s.AccountID)
 	}
-	asOf := a.now()
-	balances, err := a.repo.AccountBalances(ctx, accountIDs, asOf.Add(-a.val.StaleWindow()), asOf)
+	balances, err := a.repo.AccountBalances(ctx, accountIDs, a.now())
 	if err != nil {
 		return nil, fmt.Errorf("account balances: %w", err)
 	}
@@ -979,6 +984,7 @@ func (a *Aggregator) AccountSummaries(ctx context.Context, householdID int64) ([
 			OwnerUserID:      b.OwnerUserID,
 			Visibility:       meta[b.AccountID].visibility,
 			Complete:         b.Complete,
+			PricesFrom:       b.PricesFrom,
 		})
 	}
 	return out, nil

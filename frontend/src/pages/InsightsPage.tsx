@@ -56,6 +56,7 @@ import {
 import { accountTypeLabel } from '../types/account'
 import { assetKindLabel } from '../types/asset'
 import { PartialBadge } from '../components/PartialBadge'
+import { PriceDate } from '../components/PriceDate'
 import { SetPriceModal } from '../components/SetPriceModal'
 import { DEFAULT_TREND_MONTHS, TREND_RANGES, useScopedInsights, type DepthKey, type InsightsData } from '../hooks/useScopedInsights'
 import { useScopeStore } from '../store/scopeStore'
@@ -194,7 +195,7 @@ function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyIncomplete:
     try {
       const r = await refreshPrices()
       const parts = [`${r.refreshed} price${r.refreshed === 1 ? '' : 's'} refreshed`]
-      if (r.skipped.length > 0) parts.push(`no current quote for ${r.skipped.join(', ')}`)
+      if (r.skipped.length > 0) parts.push(`not updated: ${r.skipped.join(', ')}`)
       if (r.historical > 0) parts.push(`${r.historical} historical prices added`)
       if (r.history_incomplete) parts.push('Some days are missing. Refresh again to retry.')
       setNote(parts.join(' · '))
@@ -290,6 +291,7 @@ function NetWorthBand({
               <PartialBadge label={data.scope === 'personal' && unpriced.length === 0 ? 'balances unconfirmed' : undefined} />
             )}
           </div>
+          <PriceDate value={data.net_worth_prices_from} label="Oldest price" />
           {unpriced.length > 0 && (
             <ul className="mt-1 space-y-0.5 text-xs text-amber-700">
               {unpriced.map((u) => {
@@ -1322,6 +1324,7 @@ function AccountsBand({ data }: { data: InsightsData }) {
               <span className="text-right">
                 <AccountBalance accountType={a.account_type} balance={a.balance} currency={a.currency || 'USD'} />
                 {!a.balance_complete && <PartialBadge />}
+                <PriceDate value={a.prices_from} label="Oldest price" />
               </span>
               {a.balance_checked_on && (
                 <span className="col-span-full text-right text-xs text-gray-500">

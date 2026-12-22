@@ -162,9 +162,9 @@ func (r mcpReports) Holdings(ctx context.Context, l mcpserver.Ledger) (*holdings
 		row := holding{Kind: p.Kind, Symbol: asset.Symbol, Quantity: p.Quantity.String()}
 		switch {
 		case err == nil:
-			value := val.String()
+			value := val.Value.String()
 			row.Value, row.Complete = &value, true
-		case !errors.Is(err, valuation.ErrStalePrice) && !errors.Is(err, valuation.ErrUnconfirmedBalance):
+		case !errors.Is(err, valuation.ErrNoPrice) && !errors.Is(err, valuation.ErrUnconfirmedBalance):
 			return nil, err
 		}
 		out.Rows = append(out.Rows, row)

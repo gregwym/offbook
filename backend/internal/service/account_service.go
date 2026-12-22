@@ -465,8 +465,8 @@ func (s *AccountService) fillObservations(ctx context.Context, userID int64, res
 
 // fillBalances derives each response's Balance from positions × prices via
 // the valuation service (#291). One ListByUserID query feeds every account;
-// each account is valued in its own primary quote asset. A stale/missing
-// price chain drops that position from the sum and flips BalanceComplete to
+// each account is valued in its own primary quote asset. A missing
+// price drops that position from the sum and flips BalanceComplete to
 // false (#282) — never a silent $0 masquerading as the full value.
 func (s *AccountService) fillBalances(ctx context.Context, userID int64, resps []*AccountResponse) error {
 	if len(resps) == 0 {
@@ -536,7 +536,7 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			return fmt.Errorf("load asset %d: %w", p.AssetID, err)
 		}
 		assets[a.ID] = a
-		details = append(details, AccountPosition{
+		detail := AccountPosition{
 			Unconfirmed:    p.BalanceUnconfirmed,
 			AssetID:        a.ID,
 			Symbol:         a.Symbol,
@@ -544,15 +544,18 @@ func (s *AccountService) fillDetailBalance(ctx context.Context, userID int64, r 
 			AllocationKind: model.AllocationKind(a.Kind, a.Symbol),
 			DisplayName:    a.DisplayName,
 			Quantity:       p.Quantity,
-			Value:          values[i],
-		})
+		}
+		if priced := values[i]; priced != nil {
+			detail.Value, detail.PriceAsOf = &priced.Value, priced.AsOf
+		}
+		details = append(details, detail)
 	}
 	r.Positions = &details
 	return s.setBalance(ctx, r, len(positions), val, assets)
 }
 
 func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, positionCount int, val valuation.SetValuation, assets map[int64]*model.Asset) error {
-	r.Balance = val.Value
+	r.Balance, r.PricesFrom = val.Value, val.OldestPrice
 	r.Unconfirmed = val.HasUnconfirmedBalance
 	// The item status includes bank syncs. Only this account's positions
 	// establish that its first portfolio was received, including a confirmed zero.

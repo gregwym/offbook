@@ -17,8 +17,7 @@ import (
 type PriceRepository interface {
 	// LatestPriceAt returns the most recent price for (assetID quoted in
 	// quoteAssetID) at or before asOf. Returns ErrNotFound when no row
-	// matches — callers decide whether that's a hard error (stale-price
-	// guard) or a soft skip.
+	// matches.
 	LatestPriceAt(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) (*model.Price, error)
 
 	// ListHistory returns prices for (assetID, quoteAssetID) ordered by

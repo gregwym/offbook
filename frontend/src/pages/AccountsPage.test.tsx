@@ -17,6 +17,21 @@ describe('AccountsPage smoke', () => {
     await expectHealthySmoke()
   })
 
+  it('shows the price date for an older price, not for one from today', async () => {
+    const today = new Date().toISOString()
+    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
+      data: [
+        { ...fx.account1, id: 1, name: 'Old brokerage', account_type: 'investment', balance: '550', prices_from: '2026-01-05T21:00:00Z' },
+        { ...fx.account1, id: 2, name: 'New brokerage', account_type: 'investment', balance: '70', prices_from: today },
+      ], total: 2,
+    })))
+    renderPage(<AccountsPage />)
+    const old = (await screen.findByText('Old brokerage')).closest('tr')!
+    expect(old).toHaveTextContent(/550\.00 USD\s*Oldest price Jan 5/)
+    expect(within(old).queryByText('partial')).toBeNull()
+    expect(screen.getByText('New brokerage').closest('tr')!).not.toHaveTextContent('Oldest price')
+  })
+
   it('keeps a card with no reports unverified', async () => {
     server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
       data: [{ ...fx.account1, account_type: 'credit_card', statement_status: 'unverified', last_observed_balance: null, last_observed_at: null, card_balance: { posted: null, pending: '-3' }, balance: '9876', balance_complete: false }], total: 1,

@@ -11,6 +11,8 @@ export type DashboardSummary = {
   // Only confirmed quantities can need a price or an exchange rate.
   net_worth_unpriced?: UnpricedAsset[]
   net_worth_currency?: string
+  // When the oldest price in net_worth was set.
+  net_worth_prices_from?: string
   income: string
   spending: string
   account_count: number
@@ -70,7 +72,7 @@ export type NetWorthPoint = {
 export type AssetClassAllocation = {
   kind: string
   value: string
-  // false when a position of this kind had no fresh price — `value` is a
+  // false when a position of this kind had no price — `value` is a
   // partial sum (#282).
   complete: boolean
 }

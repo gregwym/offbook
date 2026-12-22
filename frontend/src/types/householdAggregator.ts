@@ -61,6 +61,7 @@ export type HouseholdDashboard = {
   net_worth_complete: boolean
   // Only visible missing prices. Even a partial total may have no suggestions (#751).
   net_worth_unpriced?: UnpricedAsset[]
+  net_worth_prices_from?: string
   income: string
   spending: string
   account_count: number
@@ -93,7 +94,7 @@ export type HouseholdNetWorthPoint = {
 
 // AccountSummary mirrors service/household.AccountSummary — lightweight,
 // non-PII account projection used for the Insights account list band.
-// Incomplete balances can reflect pending holdings or a stale rate.
+// Incomplete balances can reflect pending holdings or a missing price.
 export type HouseholdAccountSummary = {
   balance_checked_on?: string
   account_id: number
@@ -104,6 +105,7 @@ export type HouseholdAccountSummary = {
   owner_user_id: number
   visibility: 'balance_only' | 'balance_and_txns'
   complete: boolean
+  prices_from?: string
 }
 
 // HouseholdCategoryTrendItem mirrors service/household.CategoryTrendItem

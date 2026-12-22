@@ -49,7 +49,7 @@ type RecomputeResult struct {
 //   - Unpaired outflow (transfer out): proportional cost-basis removal,
 //     same shape as a sell.
 //
-// FX uses prices.LatestPriceAt at the trade date with no stale-window
+// FX uses prices.LatestPriceAt at the trade date with no age
 // gate — trade-date FX is the canonical lookup. If no price row exists
 // for the (cash_asset → primary) pair at-or-before the trade date,
 // Recompute returns ErrFXUnavailable. When cash_asset == primary the

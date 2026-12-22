@@ -7,7 +7,7 @@ import type { AssetKind } from './asset'
 // row server-side (#65). They are `null` for accounts not linked to Plaid
 // (manual entries) — the frontend uses that as the signal to hide the pill.
 // UnpricedAsset mirrors backend service.UnpricedAsset: a holding whose price
-// was stale or missing when the balance was valued.
+// was missing when the balance was valued.
 export type UnpricedAsset = {
   asset_id: number
   symbol: string
@@ -44,9 +44,11 @@ export type Account = {
   // create — clients shouldn't try to mutate it.
   primary_quote_asset_id: number
   // The server derives the balance from positions × prices (ADR-0013).
-  // A complete balance needs confirmed quantities and fresh prices.
+  // A complete balance needs confirmed quantities and a price for each holding.
   balance: string
   balance_complete: boolean
+  // When the oldest price in balance was set. Absent when nothing needed a price.
+  prices_from?: string
   holdings_pending?: boolean
   // Price suggestions cover confirmed quantities only.
   unpriced_assets?: UnpricedAsset[]
@@ -90,6 +92,7 @@ export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
   quantity: string
   balance_unconfirmed?: boolean
   value: string | null
+  price_as_of?: string
 }
 
 // SyncStatus mirrors the CHECK constraint in migration 000027 on

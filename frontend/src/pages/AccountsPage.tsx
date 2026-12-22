@@ -9,6 +9,7 @@ import { AccountBalance, LedgerBalance } from '../components/AccountBalance'
 import { AttentionLink } from '../components/AttentionLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { PartialBadge } from '../components/PartialBadge'
+import { PriceDate } from '../components/PriceDate'
 import { PIIPanel } from '../components/PIIPanel'
 import { SetPriceModal } from '../components/SetPriceModal'
 import { SyncStatusPill } from '../components/SyncStatusPill'
@@ -293,7 +294,10 @@ export function AccountsPage() {
                       )}
                     </div>
                   ) : (
-                    <LedgerBalance account={a} />
+                    <>
+                      <LedgerBalance account={a} />
+                      <PriceDate value={a.prices_from} label="Oldest price" />
+                    </>
                   )}
                   {!a.balance_complete && !a.holdings_pending && (
                     <>

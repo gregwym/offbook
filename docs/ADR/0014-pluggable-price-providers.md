@@ -12,7 +12,7 @@ transaction ledger; prices flow from the `prices` time series. But the only
 writers of `prices` are Plaid sync and statement import — so any asset not
 covered by those (manually tracked equities and crypto, foreign-currency
 cash needing FX) freezes at its last imported price. The valuation layer
-correctly reports those positions stale/unpriced (#282, #339), which makes
+correctly reports those positions unpriced (#282, #339), which makes
 the gap *visible* — this ADR is about making it *rare*.
 
 The deferral note in M10 reserved this ADR for "Pluggable Tier-3 price
@@ -40,9 +40,9 @@ type Provider interface {
 
 Providers **only write `prices` rows** (via the orchestrating service).
 They never touch `positions` or `transactions` — quantity remains
-ledger-derived per ADR-0017. A provider failure or gap degrades to the
-existing stale/unpriced signal; it never coerces to $0 and never blocks
-the request beyond reporting the error.
+ledger-derived per ADR-0017. After a provider failure or gap, valuation keeps
+the last known price and shows its date; it never coerces to $0 and never
+blocks the request beyond reporting the error.
 
 ### 2. Refresh is user-initiated first, scheduled later
 
@@ -108,8 +108,8 @@ visible, not silent — and extending the table is a one-line PR.
 ## Consequences
 
 - Net worth, allocation, and account balances stay current between
-  imports for covered assets; gaps surface through the existing
-  stale/unpriced signals (#339) instead of silent staleness.
+  imports for covered assets; the date of the oldest price is shown beside
+  each total.
 - Each new source is a small `Provider` implementation plus registry
   wiring — no changes to valuation or storage.
 - The static symbol map is a maintenance surface; acceptable because
@@ -146,8 +146,8 @@ The original `Service.RefreshForUser` loop returned immediately on the
 first provider `Fetch` error, which would have taken CoinGecko/Frankfurter's
 *already-fetched* results down with it the moment a flaky equity feed
 errored (exactly the failure mode #372's acceptance criteria calls out:
-"a dead/rate-limited feed degrades to stale-flagged values ... never errors
-the whole refresh"). The loop now logs a provider error, returns that
+a dead or rate-limited feed never errors
+the whole refresh). The loop now logs a provider error, returns that
 provider's assets to the pool (so a later provider may still cover them, or
 they land in `Skipped`), and continues — matching how an unsupported/
 unquotable asset already degraded. No provider contract changed; this was a
@@ -181,3 +181,14 @@ For missing USDC/USD days, use a local estimate of 1 with source
 `coinbase_usdc_par`. This assumption sends no history request and leaves
 the two assets distinct. Other missing closes remain gaps for a later
 refresh. Historical valuation can still use an older observation.
+
+## Addendum (2026-12-22): any price counts
+
+Valuation used to ignore a price older than 7 days, so a quote feed that stopped
+for a week removed whole holdings from net worth. No cutoff is right for every
+asset: a private fund is priced once a quarter. The latest price on or before
+the valuation date now counts whatever its age, in account balances, net worth,
+allocation and the trend alike. The API returns the date of the oldest price
+used and the pages show it. Only a holding that never had a price makes a total
+partial. See `TestValue_OldPriceStillCounts` and
+`TestAggregator_OldPriceStillCounts`.

@@ -99,9 +99,10 @@ export type InsightsAccountRow = {
   account_type: string
   currency: string
   balance: string
-  // false when the balance includes unpriced or stale-priced positions —
+  // false when the balance leaves out unpriced or unconfirmed positions —
   // render as partial, never as a confident total (#339).
   balance_complete: boolean
+  prices_from?: string
   // institution names where the account lives in the same words Accounts
   // uses (institutionLabel, #659): the linked bank's name or "Manual". Null in
   // household scope, where the aggregator doesn't say how an account is fed.
@@ -175,6 +176,7 @@ export type InsightsData = {
   net_worth_complete: boolean
   // Missing prices visible in this scope. An empty list can accompany a partial total.
   net_worth_unpriced?: UnpricedAsset[]
+  net_worth_prices_from?: string
   net_worth_currency?: string
   income: string
   spending: string
@@ -404,6 +406,7 @@ function loadPersonal(trendMonths = 12): Load {
       net_worth: summary.net_worth,
       net_worth_complete: summary.net_worth_complete,
       net_worth_unpriced: summary.net_worth_unpriced,
+      net_worth_prices_from: summary.net_worth_prices_from,
       net_worth_currency: summary.net_worth_currency,
       income: summary.income,
       spending: summary.spending,
@@ -431,6 +434,7 @@ function loadPersonal(trendMonths = 12): Load {
         currency: a.currency,
         balance: a.balance,
         balance_complete: a.balance_complete,
+        prices_from: a.prices_from,
         institution: institutionLabel(a, plaidNames),
         last_synced_at: a.last_synced_at,
         needs_attention: a.needs_attention,
@@ -488,6 +492,7 @@ function loadHousehold(trendMonths = 12): Load {
       net_worth_currency: dashboard.net_worth_currency,
       net_worth_complete: dashboard.net_worth_complete,
       net_worth_unpriced: dashboard.net_worth_unpriced,
+      net_worth_prices_from: dashboard.net_worth_prices_from,
       income: dashboard.income,
       spending: dashboard.spending,
       by_category: [],
@@ -514,6 +519,7 @@ function loadHousehold(trendMonths = 12): Load {
         currency: a.currency,
         balance: a.balance,
         balance_complete: a.complete,
+        prices_from: a.prices_from,
         balance_checked_on: a.balance_checked_on,
         // Household-shared accounts can be either Plaid-linked or manual,
         // but the aggregator doesn't surface that distinction (would leak

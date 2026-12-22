@@ -2,16 +2,14 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
-// Journey for a stale holding price (#530, Daily Driver gate 4): a brokerage
-// buy recorded a month ago has only that trade's price, which is now older
-// than the 7-day freshness window. Accounts must flag the balance partial
-// (never value the holding at $0 silently), name the holding that needs a
-// price, and open Set price pre-filled with it; saving a price makes the
-// balance complete and correct. Throwaway user and a run-unique ticker, since
-// prices are instance-wide reference data. Runs under desktop and mobile.
+// Journey for an old holding price: a brokerage buy recorded a month ago has
+// only that trade's price. Accounts and Insights must keep counting it and show
+// how old it is. Setting a price from Insights replaces it. Throwaway user and a
+// run-unique ticker, since prices are instance-wide reference data. Runs under
+// desktop and mobile.
 
-test.describe('stale holding price', () => {
-  test('partial balance names the holding and Set price completes it', async ({ page }, testInfo) => {
+test.describe('old holding price', () => {
+  test('an old price counts with its date and Set price replaces it', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `price-${testInfo.project.name}` })
     const cookie = await apiSignin(user.email, user.password)
@@ -28,33 +26,34 @@ test.describe('stale holding price', () => {
     await signIn(page, user.email, user.password)
     await page.goto('/accounts')
     const row = page.getByRole('row').filter({ hasText: 'Price Brokerage' })
-    // Cash 920 counts; the holding is left out and flagged, not valued at 0.
-    await expect(row).toContainText('920.00')
-    await expect(row.getByText('partial', { exact: true })).toBeVisible()
-    await expect(row).toContainText(`Needs a price: ${symbol}`)
-    const setPrice = row.getByRole('button', { name: `Set price for ${symbol}` })
-    await expectInViewport(page, setPrice)
-    await testInfo.attach('accounts-needs-price', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-
-    await setPrice.click()
-    const dialog = page.getByRole('dialog', { name: `Set price for ${symbol}` })
-    await expect(dialog).toContainText('no price from the last 7 days')
-    await expect(dialog.getByPlaceholder('e.g. MYFUND')).toHaveValue(symbol)
-    const priceInput = dialog.getByPlaceholder('100.00')
-    await expect(priceInput).toBeFocused()
+    // 920 cash + 2 × 40 from the month-old trade = 1,000.
+    await expect(row).toContainText('1,000.00')
+    await expect(row).toContainText('Oldest price')
+    await expect(row.getByText('partial', { exact: true })).toHaveCount(0)
+    await expect(row.getByText(/Needs a price/)).toHaveCount(0)
     await expectNoOverflow(page)
-    await priceInput.fill('50.25')
-    await testInfo.attach('set-price-prefilled', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+    await testInfo.attach('accounts-old-price', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
+
+    await page.goto('/insights')
+    const band = page.locator('section', { hasText: 'Net worth' }).first()
+    await expect(band).toContainText('1,000.00')
+    await expect(band).toContainText('Oldest price')
+    const setPrice = page.getByRole('button', { name: 'Set price', exact: true })
+    await expectInViewport(page, setPrice)
+    await setPrice.click()
+    const dialog = page.getByRole('dialog', { name: 'Set price' })
+    await dialog.getByPlaceholder('e.g. MYFUND').fill(symbol)
+    await dialog.getByPlaceholder('100.00').fill('50.25')
+    await expectNoOverflow(page)
     await dialog.getByRole('button', { name: 'Set price' }).click()
     await expect(dialog).toHaveCount(0)
 
-    // 920 cash + 2 × 50.25 = 1,020.50, complete.
+    // 920 cash + 2 × 50.25 = 1,020.50, priced today.
+    await expect(band).toContainText('1,020.50')
+    await expect(band).not.toContainText('Oldest price')
+    await page.goto('/accounts')
     await expect(row).toContainText('1,020.50')
-    await expect(row.getByText('partial', { exact: true })).toHaveCount(0)
-    await expect(row.getByText(/Needs a price/)).toHaveCount(0)
-    await page.reload()
-    await expect(row).toContainText('1,020.50')
-    await expect(row.getByText(/Needs a price/)).toHaveCount(0)
+    await expect(row).not.toContainText('Oldest price')
     await testInfo.attach('accounts-priced', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     const accounts = (await get(cookie, '/accounts')).data as { id: number; balance_complete: boolean; unpriced_assets: unknown[] }[]

@@ -33,7 +33,7 @@ var ErrInvalidPeriod = errors.New("invalid period")
 
 // DashboardSummary mirrors the API response shape exactly. The handler can
 // json-encode this directly. Missing holdings, unconfirmed quantities and
-// stale or missing prices make the headline partial.
+// missing prices make the headline partial.
 type DashboardSummary struct {
 	FlowComplete     bool         `json:"flow_complete"`
 	Period           PeriodWindow `json:"period"`
@@ -42,13 +42,15 @@ type DashboardSummary struct {
 	// NetWorthUnpriced suggests prices and exchange rates for confirmed quantities.
 	// NetWorthCurrency is the quote currency the headline is in (the user's
 	// primary currency), for "EUR → USD" wording. Both need the asset repo.
-	NetWorthUnpriced []UnpricedAsset                 `json:"net_worth_unpriced"`
-	NetWorthCurrency string                          `json:"net_worth_currency,omitempty"`
-	Income           string                          `json:"income"`
-	Spending         string                          `json:"spending"`
-	AccountCount     int64                           `json:"account_count"`
-	TransactionCount int64                           `json:"transaction_count"`
-	ByCategory       []DashboardCategorySpendingItem `json:"by_category"`
+	NetWorthUnpriced []UnpricedAsset `json:"net_worth_unpriced"`
+	NetWorthCurrency string          `json:"net_worth_currency,omitempty"`
+	// NetWorthPricesFrom is the date of the oldest price in the headline.
+	NetWorthPricesFrom *time.Time                      `json:"net_worth_prices_from,omitempty"`
+	Income             string                          `json:"income"`
+	Spending           string                          `json:"spending"`
+	AccountCount       int64                           `json:"account_count"`
+	TransactionCount   int64                           `json:"transaction_count"`
+	ByCategory         []DashboardCategorySpendingItem `json:"by_category"`
 }
 
 // PeriodWindow uses "from" inclusive, "to" exclusive (documented in the
@@ -149,9 +151,9 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	}
 
 	// Headline net worth goes through the single valuation derivation
-	// (#282/#344) with the same stale window as the per-account balances,
-	// so the headline and the accounts list never disagree silently. An
-	// unpriced or stale position drops out of the sum and flips the flag.
+	// (#282/#344) shared with the per-account balances, so the headline and
+	// the accounts list never disagree silently. An unpriced position drops
+	// out of the sum and flips the flag.
 	user, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return nil, err
@@ -191,17 +193,18 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	}
 
 	return &DashboardSummary{
-		FlowComplete:     agg.FlowComplete,
-		Period:           PeriodWindow{Key: period, From: from, To: to},
-		NetWorth:         netWorth.Value.String(),
-		NetWorthComplete: netWorth.Complete() && !pending,
-		NetWorthUnpriced: unpriced,
-		NetWorthCurrency: currency,
-		Income:           agg.Income.String(),
-		Spending:         agg.Spending.String(),
-		AccountCount:     agg.AccountCount,
-		TransactionCount: agg.TransactionCount,
-		ByCategory:       items,
+		FlowComplete:       agg.FlowComplete,
+		Period:             PeriodWindow{Key: period, From: from, To: to},
+		NetWorth:           netWorth.Value.String(),
+		NetWorthComplete:   netWorth.Complete() && !pending,
+		NetWorthUnpriced:   unpriced,
+		NetWorthCurrency:   currency,
+		NetWorthPricesFrom: netWorth.OldestPrice,
+		Income:             agg.Income.String(),
+		Spending:           agg.Spending.String(),
+		AccountCount:       agg.AccountCount,
+		TransactionCount:   agg.TransactionCount,
+		ByCategory:         items,
 	}, nil
 }
 
@@ -302,16 +305,13 @@ func (s *DashboardService) NetWorth(ctx context.Context, userID int64, months in
 	}
 
 	asOfs := valuation.MonthEndGrid(s.now(), months)
-	// Any-age prices are acceptable for a historical trend; the freshness
-	// gate exists to flag a stale *current* price, not to blank out history.
-	val := s.val.WithStaleWindow(0)
 	kindOf := map[int64]string{}
 	// byKind[asOf] collects the per-kind valuations for the drill-in.
 	byKind := map[time.Time][]NetWorthKindValue{}
 	// held[asOf] records whether the fold had any position at that month-end;
 	// month-ends before the first one are unknown history, not a $0 (#618).
 	held := map[time.Time]bool{}
-	series, err := val.Series(ctx, asOfs, user.PrimaryCurrencyAssetID,
+	series, err := s.val.Series(ctx, asOfs, user.PrimaryCurrencyAssetID,
 		func(ctx context.Context, asOf time.Time) ([]model.Position, error) {
 			positions, err := s.txns.FoldByUserAsOf(ctx, userID, asOf)
 			held[asOf] = len(positions) > 0
@@ -337,7 +337,7 @@ func (s *DashboardService) NetWorth(ctx context.Context, userID int64, months in
 			}
 			sort.Strings(kinds)
 			for _, k := range kinds {
-				v, err := val.ValuePositions(ctx, groups[k], asOf, user.PrimaryCurrencyAssetID)
+				v, err := s.val.ValuePositions(ctx, groups[k], asOf, user.PrimaryCurrencyAssetID)
 				if err != nil {
 					return nil, err
 				}
@@ -372,7 +372,7 @@ func (s *DashboardService) NetWorth(ctx context.Context, userID int64, months in
 // total value of the user's positions whose asset kind matches, in the
 // user's primary currency. Wire-identical to the household aggregator's
 // allocation row so the Insights band renders both scopes from one shape.
-// Complete is false when at least one position of this kind had no fresh
+// Complete is false when at least one position of this kind had no
 // price, so Value is a partial sum (#282).
 type AssetClassAllocation struct {
 	Kind     string `json:"kind"`
@@ -420,14 +420,14 @@ func (s *DashboardService) Allocation(ctx context.Context, userID int64) ([]Asse
 		v, err := s.val.Value(ctx, model.Position{
 			AssetID: p.AssetID, Quantity: p.Quantity,
 		}, now, user.PrimaryCurrencyAssetID)
-		if errors.Is(err, valuation.ErrStalePrice) || errors.Is(err, valuation.ErrUnconfirmedBalance) {
+		if errors.Is(err, valuation.ErrNoPrice) || errors.Is(err, valuation.ErrUnconfirmedBalance) {
 			b.complete = false
 			continue
 		}
 		if err != nil {
 			return nil, fmt.Errorf("value position (asset=%d): %w", p.AssetID, err)
 		}
-		b.value = b.value.Add(v)
+		b.value = b.value.Add(v.Value)
 	}
 
 	out := make([]AssetClassAllocation, len(buckets))

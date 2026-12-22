@@ -573,88 +573,80 @@ func TestAggregator_NetWorthTrend_ByKind(t *testing.T) {
 	}
 }
 
-// TestAggregator_AccountSummaries_FlagsStalePricing: an account holding an
-// asset whose only price is older than the valuation stale window reports
-// Complete=false; fresh-priced and primary-currency-only accounts report
-// Complete=true (#339, #282 contract).
-func TestAggregator_AccountSummaries_FlagsStalePricing(t *testing.T) {
+// TestAggregator_OldPriceStillCounts: a shared holding keeps its last known
+// value whatever the price's age, in the account list, net worth, allocation
+// and today's trend point alike, with the price date alongside. Only a holding
+// that never had a price makes the figures partial.
+func TestAggregator_OldPriceStillCounts(t *testing.T) {
 	agg, g := newAggregator(t)
 	ctx := context.Background()
 	usd := testutil.LookupUSDAssetID(t, g)
-	fresh := seedAsset(t, g, "FRSH-"+fmt.Sprintf("%d", time.Now().UnixNano()), model.AssetKindEquity, usd)
-	stale := seedAsset(t, g, "STAL-"+fmt.Sprintf("%d", time.Now().UnixNano()), model.AssetKindEquity, usd)
-	insertPrice(t, g, fresh, usd, "10", time.Now().Add(-time.Hour))
-	insertPrice(t, g, stale, usd, "10", time.Now().Add(-30*24*time.Hour)) // outside DefaultStaleWindow
-
-	ownerID := seedUser(t, g, "summ-stale-owner")
-	hh := seedHouseholdRow(t, g, ownerID, "SummStale", 30)
+	ownerID := seedUser(t, g, "old-price-owner")
+	hh := seedHouseholdRow(t, g, ownerID, "OldPrice", 30)
 	addMember(t, g, hh.ID, ownerID, model.RoleOwner, nil)
+	hold := func(label string, asset int64, quantity string) int64 {
+		acct := seedAccount(t, g, ownerID, label)
+		upsertPosition(t, g, ownerID, acct.ID, asset, quantity)
+		seedHoldingTxn(t, g, ownerID, acct.ID, asset, model.KindOpeningBalance, time.Now().UTC().AddDate(0, -3, 0), quantity)
+		setShare(t, g, acct.ID, hh.ID, model.VisibilityBalanceOnly)
+		return acct.ID
+	}
+	seedStock := func(prefix string) int64 {
+		return seedAsset(t, g, fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano()), model.AssetKindEquity, usd)
+	}
+	check := func(t *testing.T, wantTotal string, wantComplete bool, pricedAt time.Time) {
+		t.Helper()
+		dash, err := agg.Dashboard(ctx, hh.ID, household.PeriodCurrentMonth)
+		if err != nil {
+			t.Fatalf("Dashboard: %v", err)
+		}
+		if dash.NetWorth != wantTotal || dash.NetWorthComplete != wantComplete {
+			t.Errorf("net worth = %s complete=%v, want %s %v", dash.NetWorth, dash.NetWorthComplete, wantTotal, wantComplete)
+		}
+		if dash.NetWorthPricesFrom == nil || !dash.NetWorthPricesFrom.Equal(pricedAt) {
+			t.Errorf("net_worth_prices_from = %v, want %s", dash.NetWorthPricesFrom, pricedAt)
+		}
+		trend, err := agg.NetWorthTrend(ctx, hh.ID, 1)
+		if err != nil {
+			t.Fatalf("NetWorthTrend: %v", err)
+		}
+		if last := trend[len(trend)-1]; last.Value != wantTotal || last.Complete != wantComplete {
+			t.Errorf("trend today = %s complete=%v, want the headline %s %v", last.Value, last.Complete, wantTotal, wantComplete)
+		}
+		allocation, err := agg.Allocation(ctx, hh.ID)
+		if err != nil {
+			t.Fatalf("Allocation: %v", err)
+		}
+		sum := decimal.Zero
+		for _, slice := range allocation {
+			sum = sum.Add(decimal.RequireFromString(slice.Value))
+		}
+		if sum.String() != wantTotal {
+			t.Errorf("allocation sums to %s, want %s", sum, wantTotal)
+		}
+	}
 
-	cashAcct := seedAccount(t, g, ownerID, "cash-only")
-	freshAcct := seedAccount(t, g, ownerID, "fresh-equity")
-	staleAcct := seedAccount(t, g, ownerID, "stale-equity")
-	upsertPosition(t, g, ownerID, cashAcct.ID, usd, "100")
-	upsertPosition(t, g, ownerID, freshAcct.ID, fresh, "5")
-	upsertPosition(t, g, ownerID, staleAcct.ID, stale, "5")
-	setShare(t, g, cashAcct.ID, hh.ID, model.VisibilityBalanceOnly)
-	setShare(t, g, freshAcct.ID, hh.ID, model.VisibilityBalanceOnly)
-	setShare(t, g, staleAcct.ID, hh.ID, model.VisibilityBalanceOnly)
+	hold("cash", usd, "500")
+	stock := seedStock("OLDP")
+	stockAcct := hold("stock", stock, "5")
+	pricedAt := time.Now().UTC().AddDate(0, 0, -30).Truncate(time.Second)
+	insertPrice(t, g, stock, usd, "10", pricedAt)
+	check(t, "550", true, pricedAt)
 
-	out, err := agg.AccountSummaries(ctx, hh.ID)
+	never := hold("never-priced", seedStock("NVRP"), "7")
+	check(t, "550", false, pricedAt)
+
+	accounts, err := agg.AccountSummaries(ctx, hh.ID)
 	if err != nil {
 		t.Fatalf("AccountSummaries: %v", err)
 	}
-	byID := map[int64]household.AccountSummary{}
-	for _, s := range out {
-		byID[s.AccountID] = s
-	}
-	if !byID[cashAcct.ID].Complete {
-		t.Errorf("cash-only account Complete = false, want true (primary currency needs no price)")
-	}
-	if !byID[freshAcct.ID].Complete {
-		t.Errorf("fresh-priced account Complete = false, want true")
-	}
-	if byID[staleAcct.ID].Complete {
-		t.Errorf("stale-priced account Complete = true, want false (only price is 30d old)")
-	}
-}
-
-// TestAggregator_Dashboard_NetWorthCompleteness: the household headline
-// reports complete for fresh/primary-currency positions and partial when a
-// shared position's only price predates the stale window (#344).
-func TestAggregator_Dashboard_NetWorthCompleteness(t *testing.T) {
-	agg, g := newAggregator(t)
-	ctx := context.Background()
-	usd := testutil.LookupUSDAssetID(t, g)
-	ownerID := seedUser(t, g, "dash-nwc-owner")
-	hh := seedHouseholdRow(t, g, ownerID, "DashNWC", 30)
-	addMember(t, g, hh.ID, ownerID, model.RoleOwner, nil)
-
-	cashAcct := seedAccount(t, g, ownerID, "cash")
-	upsertPosition(t, g, ownerID, cashAcct.ID, usd, "500")
-	setShare(t, g, cashAcct.ID, hh.ID, model.VisibilityBalanceOnly)
-
-	dash, err := agg.Dashboard(ctx, hh.ID, household.PeriodCurrentMonth)
-	if err != nil {
-		t.Fatalf("Dashboard: %v", err)
-	}
-	if dash.NetWorth != "500" || !dash.NetWorthComplete {
-		t.Errorf("dashboard = {net_worth:%s complete:%v}, want {500 true}", dash.NetWorth, dash.NetWorthComplete)
-	}
-
-	// A stale-priced shared equity flips the headline to partial.
-	stale := seedAsset(t, g, "DNWC-"+fmt.Sprintf("%d", time.Now().UnixNano()), model.AssetKindEquity, usd)
-	insertPrice(t, g, stale, usd, "10", time.Now().Add(-30*24*time.Hour))
-	brkAcct := seedAccount(t, g, ownerID, "brk")
-	upsertPosition(t, g, ownerID, brkAcct.ID, stale, "5")
-	setShare(t, g, brkAcct.ID, hh.ID, model.VisibilityBalanceOnly)
-
-	dash, err = agg.Dashboard(ctx, hh.ID, household.PeriodCurrentMonth)
-	if err != nil {
-		t.Fatalf("Dashboard (stale): %v", err)
-	}
-	if dash.NetWorthComplete {
-		t.Error("net_worth_complete = true, want false (shared equity priced 30d ago)")
+	for _, a := range accounts {
+		if a.Complete != (a.AccountID != never) {
+			t.Errorf("%s complete = %v", a.Name, a.Complete)
+		}
+		if (a.PricesFrom != nil) != (a.AccountID == stockAcct) || (a.PricesFrom != nil && !a.PricesFrom.Equal(pricedAt)) {
+			t.Errorf("%s prices_from = %v", a.Name, a.PricesFrom)
+		}
 	}
 }
 

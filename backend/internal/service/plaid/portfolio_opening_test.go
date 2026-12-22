@@ -208,7 +208,7 @@ func currentAccountBalance(t *testing.T, db *gorm.DB, userID, accountID int64) *
 	accounts := repository.NewAccountRepository(db)
 	assets := repository.NewAssetRepository(db)
 	positions := repository.NewCurrentPositionRepository(db)
-	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts).WithStaleWindow(0)
+	val := valuation.NewService(positions, repository.NewPriceRepository(db), assets, accounts)
 	details := service.NewAccountService(db, accounts, assets, positions).WithValuation(val)
 	resp, err := details.GetResponse(t.Context(), userID, accountID)
 	if err != nil {

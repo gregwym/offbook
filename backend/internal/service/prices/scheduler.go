@@ -76,8 +76,7 @@ func (s *Scheduler) Start(ctx context.Context) {
 
 // RunOnce executes a single refresh pass over every opted-in user. Errors
 // are logged per user and never abort the pass — one user's provider
-// failure (or revoked upstream) must not starve the rest. Valuations fall
-// back to their stale/partial flags either way.
+// failure (or revoked upstream) must not starve the rest.
 func (s *Scheduler) RunOnce(ctx context.Context) {
 	userIDs, err := s.optedIn(ctx)
 	if err != nil {

@@ -101,9 +101,10 @@ func TestHouseholdDashboard_MemberCurrency(t *testing.T) {
 		}
 	}
 	check("no quote", "100", "USD", "0", false)
-	insertPrice(t, db, jpy.ID, usd, "0.02", now.Add(-30*24*time.Hour))
 	insertPrice(t, db, jpy.ID, usd, "0.03", now.Add(24*time.Hour))
-	check("expired and future quotes", "100", "USD", "0", false)
+	check("future quote only", "100", "USD", "0", false)
+	insertPrice(t, db, jpy.ID, usd, "0.02", now.Add(-30*24*time.Hour))
+	check("month-old quote", "120", "USD", "20", true)
 	insertPrice(t, db, jpy.ID, usd, "0.01", now.Add(-time.Minute))
 	check("USD reporting", "110", "USD", "10", true)
 	setCurrency(owner, jpy.ID)

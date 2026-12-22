@@ -32,7 +32,7 @@ var (
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
 // held symbols no provider could quote — surfaced, not silent (#282 spirit):
-// those assets will keep reporting stale/unpriced in valuations.
+// those assets keep their last known price.
 type RefreshResult struct {
 	Refreshed         int       `json:"refreshed"`
 	Historical        int64     `json:"historical"`
@@ -140,7 +140,7 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 			// A dead/rate-limited feed must never take down the rest of the
 			// refresh (#372): log it, leave its assets in the pool for a
 			// later provider (or ultimately Skipped), and keep going. Those
-			// assets simply keep their existing stale/unpriced valuation flag.
+			// assets simply keep their last known price.
 			s.logf("prices: provider %s: %v", provider.Name(), err)
 			remaining = append(remaining, supported...)
 			continue
@@ -193,7 +193,7 @@ type SetManualPriceInput struct {
 }
 
 // SetManualPrice appends a user-entered price observation with
-// source='manual'. It participates in valuation and staleness flagging
+// source='manual'. It participates in valuation
 // exactly like provider/trade observations — precedence across sources is
 // recency only (valuation.lookupRate takes the latest as_of regardless of
 // source), so a manual entry is a gap-filler, not a guaranteed override: a
