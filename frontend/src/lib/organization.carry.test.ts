@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PatternGroup } from '../types/categorizationRule'
-import { carryReview, withoutApplied, type ReviewState } from './organization'
+import { carryReview, draftProblem, withoutApplied, type ReviewState } from './organization'
 
 const group = (key: string, ids: number[]) => ({
   key, merchant: 'Shop', transactions: ids.map(id => ({ id })),
@@ -52,10 +52,28 @@ describe('carryReview', () => {
 
   it('points a choice at a proposed category once it exists', () => {
     const own = { key: 'own:x', groups: [], draft: { mode: 'create' as const, name: 'X' } }
-    const kept = carryReview({ state: state({ choices: { a: 'own:x', b: 'new:coffee' }, own: [own] }),
+    const drafts = { 'new:coffee': { mode: 'create' as const, name: 'Coffee' } }
+    const kept = carryReview({ state: state({ choices: { a: 'own:x', b: 'new:coffee' }, own: [own], drafts }),
       rows: [row('a', [1], true), row('b', [2], true)] }, [group('a', [1]), group('b', [2])],
     { options: [{ id: 7, name: 'X', budget: '' }, { id: 8, name: 'Coffee', budget: '' }] })
     expect(kept.choices).toEqual({ a: '7', b: '8' })
+  })
+
+  it('keeps a new category apart from one with the same name under another parent', () => {
+    const own = { key: 'own:1:rewards', groups: [], draft: { mode: 'create' as const, name: 'Rewards', parent: 1 } }
+    const saved = { state: state({ choices: { a: own.key, b: 'new:refunds' }, own: [own],
+      drafts: { 'new:refunds': { mode: 'create' as const, name: 'Refunds', newParent: 'Income' } } }),
+    rows: [row('a', [1], true), row('b', [2], true)] }
+    const options = [{ id: 1, name: 'Income', budget: '' }, { id: 2, name: 'Spending', budget: '' },
+      { id: 22, name: 'Rewards', budget: '', parent_id: 2 }, { id: 23, name: 'Refunds', budget: '', parent_id: 2 }]
+    const next = [group('a', [1]), group('b', [2])]
+    const kept = carryReview(saved, next, { options })
+    expect(kept.choices).toEqual({ a: own.key, b: 'new:refunds' })
+    expect(kept.own.map(p => p.draft)).toEqual([own.draft, { mode: 'create', name: 'Refunds', parent: 1 }])
+    expect(draftProblem(kept.own, options)).toBe('')
+
+    const created = [...options, { id: 24, name: 'Rewards', budget: '', parent_id: 1 }, { id: 25, name: 'Refunds', budget: '', parent_id: 1 }]
+    expect(carryReview(saved, next, { options: created }).choices).toEqual({ a: '24', b: '25' })
   })
 })
 
