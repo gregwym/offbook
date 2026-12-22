@@ -15,6 +15,9 @@ import (
 var (
 	// ErrBalanceAsOfInFuture rejects a balance dated after today.
 	ErrBalanceAsOfInFuture = inputError("as_of must not be in the future")
+	// ErrBalanceNeedsHoldings: an investment account is worth its holdings at
+	// today's prices, so one number has no place in its ledger.
+	ErrBalanceNeedsHoldings = inputError("an investment account's balance comes from its holdings")
 )
 
 // UpdateBalanceInput is a balance the owner reports. Balance
@@ -46,6 +49,9 @@ func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID in
 	a, err := s.Get(ctx, userID, accountID)
 	if err != nil {
 		return nil, err
+	}
+	if _, ok := brokerageAccountTypes[a.AccountType]; ok {
+		return nil, ErrBalanceNeedsHoldings
 	}
 	// A balance "as of today" is observed now, so it reads "just now" rather
 	// than as of midnight; an earlier date is pinned to that calendar day.
