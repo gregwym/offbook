@@ -4,6 +4,8 @@ const widths = {
   md: 'max-w-md',
   lg: 'max-w-lg',
   '2xl': 'max-w-2xl',
+  '5xl': 'max-w-5xl',
+  '6xl': 'max-w-6xl',
 } as const
 
 // ModalShell is the backdrop + panel every form modal sits in. It stacks at

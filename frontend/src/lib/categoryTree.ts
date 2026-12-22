@@ -17,7 +17,7 @@ export type CategoryTreeEntry<T extends TreeCategory> = {
 // Two-level category tree shared by CategoryPicker and Settings (#971).
 // Children follow their parent. A child whose parent is not in the list
 // stands at the top level.
-export function buildCategoryTree<T extends TreeCategory>(categories: T[]): CategoryTreeNode<T>[] {
+export function buildCategoryTree<T extends TreeCategory>(categories: T[], separator = ' / '): CategoryTreeNode<T>[] {
   const ids = new Set(categories.map((c) => c.id))
   const top = categories.filter((c) => c.parent_id == null || !ids.has(c.parent_id))
   return top.map((c) => ({
@@ -25,7 +25,7 @@ export function buildCategoryTree<T extends TreeCategory>(categories: T[]): Cate
     path: c.name,
     children: categories
       .filter((child) => child.parent_id === c.id && child.id !== c.id)
-      .map((child) => ({ category: child, path: c.name + ' / ' + child.name })),
+      .map((child) => ({ category: child, path: c.name + separator + child.name })),
   }))
 }
 

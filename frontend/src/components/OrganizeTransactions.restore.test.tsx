@@ -82,20 +82,22 @@ describe('OrganizeTransactions completed re-analysis restore (#1031)', () => {
     ])
     expect(screen.getByText('Results from the analysis on Dec 19, 2026')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
-    expect(await screen.findByText('AI would change existing categories · 4 transactions')).toBeVisible()
+    expect(await screen.findByText('Review transactions')).toBeVisible()
 
     expect(screen.getByRole('button', { name: 'Discard' })).toBeVisible()
-    const changed = screen.getByRole('checkbox', { name: 'STORE · 4 out' })
+    const changed = screen.getByRole('checkbox', { name: 'Select STORE' })
     expect(changed).not.toBeChecked()
     expect(screen.getByText('AI suggests Groceries instead of Dining · 91% · weekly food')).toBeVisible()
 
-    const heading = screen.getByText('AI would change existing categories · 4 transactions')
-    const choice = screen.getByText('Needs your choice · 1 transaction')
-    const ready = screen.getByText('Ready · 2 transactions')
-    expect(heading.compareDocumentPosition(choice) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    expect(heading.compareDocumentPosition(ready) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
-    const section = heading.closest('section')!
-    expect(section.textContent).not.toContain('Cafe')
+    // One table sorted by need: choice/risk first, then existing-category
+    // changes, then ready rows.
+    const storeRow = changed.closest('tr')!
+    const kioskRow = screen.getByRole('button', { name: 'Category for KIOSK' }).closest('tr')!
+    const cafeRow = screen.getByRole('button', { name: 'Category for Cafe' }).closest('tr')!
+    expect(kioskRow.compareDocumentPosition(storeRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(storeRow.compareDocumentPosition(cafeRow) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    expect(storeRow.textContent).toContain('Dining')
+    expect(storeRow.textContent).toContain('Groceries')
 
     fireEvent.click(changed)
     expect(changed).toBeChecked()

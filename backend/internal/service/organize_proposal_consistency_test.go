@@ -660,11 +660,11 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 			}
 			created++
 			keys = append(keys, g.Key)
-			if g.To != "Coffee Shops" || g.Parent != "Food & Dining" || g.ParentNew {
+			if g.To != "Coffee Shops" || g.Parent != "Food & Dining" || g.ParentNew || g.Count != 3 {
 				t.Fatalf("unified cafe proposal wrong: %+v", g)
 			}
 		}
-		if created != 3 || len(keys) != 3 {
+		if created != 1 || len(keys) != 1 {
 			t.Fatalf("cafe proposal groups=%d keys=%v all=%+v", created, keys, reopened.Groups)
 		}
 		creates := map[string]service.PatternCategory{}

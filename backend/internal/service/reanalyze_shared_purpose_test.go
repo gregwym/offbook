@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
@@ -137,16 +136,12 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			t.Fatalf("preview %+v err=%v", preview, err)
 		}
 		groups := mpMerchantGroups(t, preview, "Shared Batch Market")
-		if len(groups) != 2 {
-			t.Fatalf("shared display groups = %+v", groups)
+		if len(groups) != 1 {
+			t.Fatalf("shared display groups = %+v, want 1 merged group", groups)
 		}
-		for _, g := range groups {
-			if !g.Review || !g.ChangesCategory || g.To != "Groceries" || g.FromID != f.shopping || g.Count != 1 {
-				t.Fatalf("shared display group wrong: %+v", g)
-			}
-		}
-		if groups[0].Key == groups[1].Key {
-			t.Fatalf("display groups share a key: %+v", groups)
+		g := groups[0]
+		if !g.Review || !g.ChangesCategory || g.To != "Groceries" || g.FromID != f.shopping || g.Count != 2 || g.Key == "" {
+			t.Fatalf("shared display group wrong: %+v", g)
 		}
 		var written int64
 		if err := f.db.Model(&model.Transaction{}).
@@ -221,8 +216,8 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			t.Fatalf("done preview %+v err=%v", done, err)
 		}
 		groups := mpMerchantGroups(t, done, "Shared Full Market")
-		if len(groups) != 2 {
-			t.Fatalf("shared groups = %d, want 2", len(groups))
+		if len(groups) != 1 {
+			t.Fatalf("shared groups = %d, want 1", len(groups))
 		}
 	})
 
@@ -269,7 +264,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 					t.Fatalf("preview %+v err=%v", preview, err)
 				}
 				groups := sharedGroupCounts(t, preview, "Shared Order Market")
-				if len(groups) != 2 || groups[2].Key == "" || groups[3].Key == "" {
+				if len(groups) != 1 || groups[5].Key == "" {
 					t.Fatalf("shared display groups = %+v", groups)
 				}
 				for _, g := range groups {
@@ -393,7 +388,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			t.Fatalf("cache rows after partial = %d, want 3", len(rows))
 		}
 		groups := mpMerchantGroups(t, partial, "Shared Partial Market")
-		if len(groups) != 2 {
+		if len(groups) != 1 || groups[0].Count != 2 {
 			t.Fatalf("partial preview shared groups = %+v", groups)
 		}
 		fresh, err := f.svc.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince})
@@ -560,7 +555,7 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 		}
 	})
 
-	t.Run("two display groups can be selected independently", func(t *testing.T) {
+	t.Run("plain and reviewed rows merge into one selectable group", func(t *testing.T) {
 		f := newMPFixture(t)
 		f.fake.respond = groceryAnswer
 		plain, reviewed := addSharedPair(t, f, "Shared Choice Market", 2, 1, 2, true)
@@ -578,66 +573,37 @@ func TestReanalyzeSharedPurpose(t *testing.T) {
 			t.Fatalf("preview %+v err=%v", preview, err)
 		}
 		groups := sharedGroupCounts(t, preview, "Shared Choice Market")
-		if len(groups) != 2 || groups[2].Key == "" || groups[1].Key == "" {
+		if len(groups) != 1 || groups[3].Key == "" {
 			t.Fatalf("groups = %+v", groups)
-		}
-		originalPlain := make([]*model.Transaction, len(plain))
-		for i, row := range plain {
-			originalPlain[i] = repeatReload(t, f.db, f.uid, row.ID)
 		}
 		originalReviewed := repeatReload(t, f.db, f.uid, reviewed[0].ID)
 		if originalReviewed.CategoryID == nil || *originalReviewed.CategoryID != f.shopping {
 			t.Fatalf("fixture reviewed row: %+v", originalReviewed)
 		}
-
 		applied, err := f.svc.Organize(ctx, f.uid, false, service.PatternRequest{
-			Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{groups[2].Key},
+			Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{groups[3].Key},
 		})
-		if err != nil || applied.Updated != 2 || applied.RunID == nil {
-			t.Fatalf("apply plain %+v err=%v", applied, err)
+		if err != nil || applied.Updated != 3 || applied.RunID == nil {
+			t.Fatalf("apply merged group %+v err=%v", applied, err)
 		}
-		for _, row := range originalPlain {
+		for _, row := range append(append([]*model.Transaction(nil), plain...), reviewed...) {
 			got := repeatReload(t, f.db, f.uid, row.ID)
 			if got.CategoryID == nil || *got.CategoryID != f.groceries || got.CategorizationMethod == nil || *got.CategorizationMethod != "manual" {
-				t.Fatalf("plain row not applied: %+v", got)
+				t.Fatalf("merged row not applied: %+v", got)
 			}
 		}
-		mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, reviewed[0].ID), originalReviewed, "reviewed peer after plain apply")
 		if _, err := f.svc.UndoApply(ctx, f.uid, *applied.RunID); err != nil {
 			t.Fatal(err)
 		}
-		afterUndoPlain := make([]*model.Transaction, len(plain))
-		for i, row := range originalPlain {
+		for _, row := range append(append([]*model.Transaction(nil), plain...), reviewed...) {
 			got := repeatReload(t, f.db, f.uid, row.ID)
 			if got.CategoryID == nil || *got.CategoryID != f.shopping || got.CategorizationMethod == nil || *got.CategorizationMethod != "plaid_default" {
-				t.Fatalf("plain row not undone: %+v", got)
+				t.Fatalf("merged row not undone: %+v", got)
 			}
-			afterUndoPlain[i] = got
 		}
-
-		applied, err = f.svc.Organize(ctx, f.uid, false, service.PatternRequest{
-			Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{groups[1].Key},
-		})
-		if err != nil || applied.Updated != 1 || applied.RunID == nil {
-			t.Fatalf("apply reviewed %+v err=%v", applied, err)
-		}
-		got := repeatReload(t, f.db, f.uid, reviewed[0].ID)
-		if got.CategoryID == nil || *got.CategoryID != f.groceries || got.CategorizationMethod == nil || *got.CategorizationMethod != "manual" {
-			t.Fatalf("reviewed row not applied: %+v", got)
-		}
-		for i, row := range afterUndoPlain {
-			mpCheckUnchanged(t, repeatReload(t, f.db, f.uid, plain[i].ID), row, "plain peer after reviewed apply")
-		}
-		if _, err := f.svc.UndoApply(ctx, f.uid, *applied.RunID); err != nil {
-			t.Fatal(err)
-		}
-		// Undo restores the reviewed row and leaves both display groups open.
 		restored := repeatReload(t, f.db, f.uid, reviewed[0].ID)
 		if restored.CategoryID == nil || *restored.CategoryID != f.shopping || restored.CategorizationMethod == nil || *restored.CategorizationMethod != "plaid_default" {
 			t.Fatalf("reviewed row not undone: %+v", restored)
-		}
-		if _, err := repository.NewTransactionRepository(f.db).GetByID(ctx, f.uid, plain[0].ID); err != nil {
-			t.Fatal(err)
 		}
 	})
 

@@ -46,6 +46,6 @@ describe('OrganizeTransactions new category parent choices', () => {
     fireEvent.change(parent, { target: { value: '3' } })
     fireEvent.click(within(dlg).getByRole('button', { name: 'Add' }))
     expect(screen.queryByRole('dialog', { name: 'New category' })).toBeNull()
-    expect(screen.getByRole('button', { name: 'Category for Corner Market' })).toHaveTextContent('Income / Brokerage Rewards')
+    expect(screen.getByRole('button', { name: 'Category for Corner Market' })).toHaveTextContent('Income › Brokerage Rewards')
   })
 })

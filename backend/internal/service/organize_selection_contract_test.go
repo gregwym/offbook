@@ -171,8 +171,8 @@ func TestOrganizeProductionShapeDefaultApply(t *testing.T) {
 			}
 		}
 	}
-	if len(selected) != tradeLegs/2 || len(creates) != tradeLegs/2 {
-		t.Fatalf("default selection = %d groups (%d creates), want %d trade pairs", len(selected), len(creates), tradeLegs/2)
+	if len(selected) != 2 || len(creates) != 2 {
+		t.Fatalf("default selection = %d groups (%d creates), want the merged buy and sell proposals", len(selected), len(creates))
 	}
 	res, err := svc.Organize(ctx, uid, false, service.PatternRequest{
 		Reanalyze: true, Since: since, Selected: selected, Creates: creates,

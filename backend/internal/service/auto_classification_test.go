@@ -1262,18 +1262,18 @@ func TestClassificationAccountBatches(t *testing.T) {
 			return ai.NewPatternCategorizerWithTransport(p, w)
 		}, 20)
 		preview, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{})
-		if err != nil || preview.PendingPatterns != 2 || len(preview.Groups) != 2 || w.calls != 0 {
+		if err != nil || preview.PendingPatterns != 2 || len(preview.Groups) != 1 || w.calls != 0 {
 			t.Fatalf("organize preview=%+v err=%v calls=%d", preview, err, w.calls)
 		}
 		seenKeys := map[string]bool{}
 		for _, g := range preview.Groups {
-			if g.Count != 1 {
-				t.Fatalf("same store different descriptions grouped in preview: %+v", g)
+			if g.Count != 2 {
+				t.Fatalf("same store same result should merge despite descriptions: %+v", g)
 			}
 			seenKeys[g.Key] = true
 		}
-		if len(seenKeys) != 2 {
-			t.Fatalf("preview keys not distinct: %+v", preview.Groups)
+		if len(seenKeys) != 1 {
+			t.Fatalf("preview keys not merged: %+v", preview.Groups)
 		}
 		start, err := f.organizer.Organize(ctx, f.uid, true, service.PatternRequest{Reanalyze: true})
 		if err != nil || start.PendingPatterns != 2 || start.Estimate == nil || start.Estimate.Patterns != 2 || start.Estimate.Calls != 2 || start.ReanalyzeSince == nil || w.calls != 0 {

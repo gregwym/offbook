@@ -114,6 +114,16 @@ export type CategorySuggestion = {
 
 export type PatternCategory = { name: string, parent_id?: number, parent_name?: string }
 export type PatternOption = { id: number, name: string, budget: string, can_parent?: boolean, parent_id?: number }
+export type PatternTransaction = {
+  id: number
+  date: string
+  name: string
+  bank_description: string
+  amount: string
+  currency: string
+  account_id: number
+  category_id?: number | null
+}
 export type PatternGroup = {
   can_keep?: boolean
   purpose?: string
@@ -128,6 +138,8 @@ export type PatternGroup = {
   unreviewed: number
   from: string
   to: string
+  // The existing category `to` names; absent for a proposed new category.
+  to_id?: number
   create?: boolean
   reliable?: boolean
   parent?: string
@@ -149,6 +161,10 @@ export type PatternGroup = {
   symbol: string
   budget_from: string
   budget_to: string
+  transactions?: PatternTransaction[]
+  confidence?: number
+  conflict?: boolean
+  from_mixed?: boolean
 }
 // Rows awaiting review across the personal book (#939).
 export type ReviewInbox = { total: number }

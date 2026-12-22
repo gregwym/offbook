@@ -57,8 +57,8 @@ it('confirms reviewed investment trade groups once from the ordinary uncategoriz
   renderPage(<TransactionsPage />)
   expect(await screen.findByText(/Category: Uncategorized/)).toBeVisible()
   fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
-  expect(await screen.findByText('Needs your choice · 56 transactions')).toBeVisible()
-  const modal = screen.getByRole('dialog', { name: 'Organize transactions' })
+  const modal = await screen.findByRole('dialog', { name: 'Organize transactions' })
+  expect(modal).toHaveTextContent('56 transactions to change')
   expect(within(modal).getAllByText('Reviewed investment activity · choose a category')).toHaveLength(4)
   // One buy group and one sell group, plus the two ambiguous transfer groups;
   // count-descending sort puts the count-24 trade groups before the count-4 flows.
@@ -70,7 +70,7 @@ it('confirms reviewed investment trade groups once from the ordinary uncategoriz
   fireEvent.click(within(listbox).getByRole('option', { name: '+ New category' }))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Buy' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-  expect(buyPicker()).toHaveTextContent('Create Buy')
+  expect(buyPicker()).toHaveTextContent('Buy')
 
   // One buy selection covers all 24 buy pairs, and one sell selection adds the
   // other 24 pairs; the ambiguous flows stay unselected.
@@ -147,8 +147,8 @@ it('lets pending ordinary trade groups be chosen once without analyzing first', 
   expect(await screen.findByText(/Category: Uncategorized/)).toBeVisible()
   fireEvent.click(await screen.findByRole('button', { name: 'Organize transactions' }))
   const modal = await screen.findByRole('dialog', { name: 'Organize transactions' })
-  expect(await within(modal).findByText('Needs your choice · 56 transactions')).toBeVisible()
-  expect(within(modal).getByText('49 groups not analyzed yet. Nothing is sent to demo until you choose.')).toBeVisible()
+  expect(await within(modal).findByText('49 groups not analyzed yet. Nothing is sent to demo until you choose.')).toBeVisible()
+  expect(modal).toHaveTextContent('56 transactions to change')
   expect(within(modal).getByRole('button', { name: 'Analyze new merchants' })).toBeVisible()
   expect(within(modal).getByRole('button', { name: 'Re-analyze all merchants' })).toBeVisible()
   expect(within(modal).getAllByText('No reliable match')).toHaveLength(4)
@@ -160,7 +160,7 @@ it('lets pending ordinary trade groups be chosen once without analyzing first', 
   fireEvent.click(within(listbox).getByRole('option', { name: '+ New category' }))
   fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Buy' } })
   fireEvent.click(screen.getByRole('button', { name: 'Add' }))
-  expect(buyPicker()).toHaveTextContent('Create Buy')
+  expect(buyPicker()).toHaveTextContent('Buy')
   fireEvent.click(within(modal).getByRole('button', { name: 'Continue' }))
   expect(within(modal).getByText('Uncategorized → Buy')).toBeVisible()
   expect(within(modal).getByRole('button', { name: 'Apply to 24 transactions' })).toBeVisible()

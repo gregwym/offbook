@@ -53,13 +53,13 @@ func TestPatternReviewSamePurpose(t *testing.T) {
 		t.Fatal(err, p)
 	}
 	p, err = svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true, AnalysisKey: p.AnalysisKey})
-	if err != nil || len(p.Groups) != 4 || p.Groups[0].Count != 3 || !p.Groups[0].Review || p.Groups[0].Reliable || !p.Groups[0].Amount.Equal(decimal.NewFromInt(-30)) {
-		t.Fatalf("want one opt-in decision for three compatible purchases, got %+v %v", p.Groups, err)
+	if err != nil || len(p.Groups) != 3 || p.Groups[0].Count != 4 || !p.Groups[0].Review || p.Groups[0].Reliable || !p.Groups[0].Amount.Equal(decimal.NewFromInt(-40)) {
+		t.Fatalf("want one opt-in decision for compatible purchases, got %+v %v", p.Groups, err)
 	}
 	key := p.Groups[0].Key
 	apply := func(target int64) service.ApplyResult {
 		result, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: target}})
-		if err != nil || result.Updated != 3 || result.MarkedReviewed != 3 || result.RunID == nil {
+		if err != nil || result.Updated != 4 || result.MarkedReviewed != 4 || result.RunID == nil {
 			t.Fatal(result, err)
 		}
 		return result
@@ -71,7 +71,7 @@ func TestPatternReviewSamePurpose(t *testing.T) {
 		t.Fatal(row, err)
 	}
 	after, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(after.Groups) != 3 || after.PendingPatterns != 0 || fake.calls != 1 {
+	if err != nil || len(after.Groups) != 2 || after.PendingPatterns != 0 || fake.calls != 1 {
 		t.Fatal(after, err)
 	}
 	fresh := func() model.Transaction {
@@ -83,25 +83,25 @@ func TestPatternReviewSamePurpose(t *testing.T) {
 		t.Fatal("review taught a manual choice", next)
 	}
 	undo, err := svc.UndoApply(ctx, uid, *kept.RunID)
-	if err != nil || *undo.RowsRestored != 3 {
+	if err != nil || *undo.RowsRestored != 4 {
 		t.Fatal(undo, err)
 	}
 	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Selected: []string{key}, Choices: map[string]int64{key: food}}); err != service.ErrPatternChanged {
 		t.Fatal("stale", err)
 	}
 	p, err = svc.Preview(ctx, uid, "organize")
-	if err != nil || len(p.Groups) != 4 || p.Groups[0].Count != 3 {
+	if err != nil || len(p.Groups) != 3 || p.Groups[0].Count != 4 {
 		t.Fatal(p, err)
 	}
 	key = p.Groups[0].Key
 	changed := apply(other)
-	if next := fresh(); next.ReviewedAt == nil || *next.CategoryID != other || *next.CategorizationMethod != "history" || changed.Recategorized != 3 {
+	if next := fresh(); next.ReviewedAt == nil || *next.CategoryID != other || *next.CategorizationMethod != "history" || changed.Recategorized != 4 {
 		t.Fatal("new import missed explicit correction", next)
 	}
-	if reopened, err := svc.Preview(ctx, uid, "organize"); err != nil || reopened.Inbox.Total != 3 {
+	if reopened, err := svc.Preview(ctx, uid, "organize"); err != nil || reopened.Inbox.Total != 2 {
 		t.Fatal("manual correction reopened", err, reopened)
 	}
-	if undo, err := svc.UndoApply(ctx, uid, *changed.RunID); err != nil || *undo.RowsRestored != 3 {
+	if undo, err := svc.UndoApply(ctx, uid, *changed.RunID); err != nil || *undo.RowsRestored != 4 {
 		t.Fatal(undo, err)
 	}
 }
@@ -233,8 +233,13 @@ func TestPatternReviewAcrossPages(t *testing.T) {
 		t.Fatal(err)
 	}
 	next, err := svc.Preview(ctx, uid, "organize")
-	if err != nil || len(next.Groups) != 3 || next.Inbox.Total != 5 || !next.Groups[0].Review || next.Groups[0].Reliable {
+	if err != nil || len(next.Groups) != 2 || next.Inbox.Total != 5 {
 		t.Fatal(err, next)
+	}
+	for _, g := range next.Groups {
+		if !g.Review || g.Reliable {
+			t.Fatal(err, next)
+		}
 	}
 }
 
