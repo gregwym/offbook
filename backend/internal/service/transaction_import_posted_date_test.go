@@ -86,32 +86,19 @@ func TestImportPreviewPostedDate(t *testing.T) {
 	t.Run("document preview, resume and ledger write", func(t *testing.T) {
 		svc, userID, accountID, g := newImportSvc(t)
 		ctx := context.Background()
-		now := time.Now().UTC()
-
 		posted, err := time.Parse(time.DateOnly, "2026-05-18")
 		if err != nil {
 			t.Fatalf("parse posted date: %v", err)
 		}
 		withPosted := ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.99)
 		withPosted.PostedDate = posted
-		fx := &fakeExtractor{ext: &ingestion.Extraction{
+		preview := stagedStatement(t, svc, userID, accountID, &ingestion.Extraction{
 			Source: "pdf",
 			Rows: []ingestion.ParsedRow{
 				withPosted,
 				ingestion.NewRow(2, "2026-05-16", "2000.00", "Paycheck", 0.99),
 			},
-		}}
-
-		preview, err := svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), fx, &now)
-		if err != nil {
-			t.Fatalf("ExtractAndStage: %v", err)
-		}
-		if fx.calls != 1 {
-			t.Fatalf("extractor calls = %d, want 1", fx.calls)
-		}
-		if preview.JobID == nil {
-			t.Fatal("preview has no JobID")
-		}
+		}).Preview
 		jobID := *preview.JobID
 		t.Cleanup(func() {
 			g.Unscoped().Where("import_job_id = ?", jobID).Delete(&model.Transaction{})
@@ -133,20 +120,14 @@ func TestImportPreviewPostedDate(t *testing.T) {
 			t.Fatal("resumed job has no preview")
 		}
 		assertPostedDateWire(t, "resumed preview", resumed)
-		if fx.calls != 1 {
-			t.Fatalf("extractor calls after resume = %d, want 1", fx.calls)
-		}
 
-		committed, err := svc.Reviewing(service.ImportReview{Version: preview.Version, Reviewed: true}).
-			CommitJob(ctx, userID, *preview.JobID)
+		committed, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).
+			CommitJob(ctx, userID, *preview.JobID, nil)
 		if err != nil {
 			t.Fatalf("CommitJob: %v", err)
 		}
 		if committed.InsertedCount != 2 {
 			t.Fatalf("commit inserted=%d, want 2", committed.InsertedCount)
-		}
-		if fx.calls != 1 {
-			t.Fatalf("extractor calls after commit = %d, want 1", fx.calls)
 		}
 
 		var txns []model.Transaction

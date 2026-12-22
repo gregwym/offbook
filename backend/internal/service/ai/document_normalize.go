@@ -15,8 +15,7 @@ import (
 
 // buildExtraction converts model JSON into the neutral, deterministically
 // re-validated extraction. When local PDF facts or structured page metadata
-// are present it also runs source checks; failures become blocking issues and
-// can never be committed as a partial import.
+// are present it also runs source checks and lists what they noticed.
 func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Document, method string) (*ingestion.Extraction, error) {
 	ext := &ingestion.Extraction{Source: source, DocTotals: parsed.DocTotals}
 	for i, r := range parsed.Rows {
@@ -90,19 +89,19 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			DueDate:          parsed.CreditCard.DueDate,
 		}
 	}
-	addIssue := func(code, severity, message string, page int) {
-		meta.Issues = append(meta.Issues, ingestion.StatementIssue{Code: code, Message: message, Page: page, Severity: severity})
+	addIssue := func(code, message string, page int) {
+		meta.Issues = append(meta.Issues, ingestion.StatementIssue{Code: code, Message: message, Page: page})
 	}
 
 	// Every physical page must be accounted for exactly once by the model.
 	reported := map[int]documentPage{}
 	for _, p := range parsed.Pages {
 		if p.Page < 1 || p.Page > pageCount {
-			addIssue("page_missing", "blocking", fmt.Sprintf("The response names page %d, but the file has %d pages.", p.Page, pageCount), p.Page)
+			addIssue("page_missing", fmt.Sprintf("The response names page %d, but the file has %d pages.", p.Page, pageCount), p.Page)
 			continue
 		}
 		if _, dup := reported[p.Page]; dup {
-			addIssue("page_missing", "blocking", fmt.Sprintf("Page %d was reported more than once.", p.Page), p.Page)
+			addIssue("page_missing", fmt.Sprintf("Page %d was reported more than once.", p.Page), p.Page)
 			continue
 		}
 		reported[p.Page] = p
@@ -113,62 +112,46 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			sp.TextAvailable = strings.TrimSpace(pg.Text) != ""
 			if !sp.TextAvailable {
 				meta.ImageOnlyPages = append(meta.ImageOnlyPages, p.Page)
-				addIssue("image_only", "warning", fmt.Sprintf("Page %d has no readable text layer; verify its rows against the image.", p.Page), p.Page)
+				addIssue("image_only", fmt.Sprintf("Page %d has no readable text layer; verify its rows against the image.", p.Page), p.Page)
 			}
 		} else if doc.PDF == nil && method == "photo" {
 			// A photo has no independently readable text layer; every figure
 			// stays explicitly marked as image-verified.
 			sp.TextAvailable = false
 			meta.ImageOnlyPages = append(meta.ImageOnlyPages, p.Page)
-			addIssue("image_only", "warning", fmt.Sprintf("Page %d is an image; verify its rows against the original photo.", p.Page), p.Page)
+			addIssue("image_only", fmt.Sprintf("Page %d is an image; verify its rows against the original photo.", p.Page), p.Page)
 		}
 		meta.Pages = append(meta.Pages, sp)
 	}
 	for page := 1; page <= pageCount; page++ {
 		p, ok := reported[page]
 		if !ok {
-			addIssue("page_missing", "blocking", fmt.Sprintf("Page %d is missing from the extraction.", page), page)
+			addIssue("page_missing", fmt.Sprintf("Page %d is missing from the extraction.", page), page)
 			continue
 		}
 		if !p.Complete {
-			addIssue("incomplete", "blocking", fmt.Sprintf("Page %d could not be read completely.", page), page)
+			addIssue("incomplete", fmt.Sprintf("Page %d could not be read completely.", page), page)
 		}
 	}
 	meta.ProcessedPages = len(reported)
 	// Keep page cards in physical order regardless of model ordering.
 	sortPages(meta.Pages)
 
-	// Every row needs a source page, and rows on pages with readable text must
-	// line up with the same source line's date, amount and description.
+	// Every row needs a source page.
 	for i := range ext.Rows {
 		r := &ext.Rows[i]
 		if r.Page == 0 && pageCount == 1 {
 			r.Page = 1
 		}
 		if r.Page < 1 || r.Page > pageCount {
-			addIssue("missing_source_page", "blocking", fmt.Sprintf("Line %d has no valid source page.", r.Line), r.Page)
-			continue
+			addIssue("missing_source_page", fmt.Sprintf("Line %d has no valid source page.", r.Line), r.Page)
 		}
-		if doc.PDF == nil || r.Page > len(doc.PDF.Pages) {
-			continue
-		}
-		pg := doc.PDF.Pages[r.Page-1]
-		if strings.TrimSpace(pg.Text) == "" {
-			continue
-		}
-		lines := pageSourceLines(pg)
-		if len(lines) == 0 {
-			addIssue("source_unverified", "warning", fmt.Sprintf("Line %d could not be matched to a readable source line on page %d.", r.Line, r.Page), r.Page)
-			continue
-		}
-		// The same pass below verifies line occupancy for all rows on the page,
-		// so rows are matched in a dedicated pass after this loop.
-		_ = lines
 	}
 
-	// Match rows to distinct source lines page by page. Occupancy prevents one
-	// line from being reused for several rows while still allowing genuinely
-	// repeated same-day same-amount lines.
+	// On pages with readable text, match each row's date, amount and
+	// description to its own source line. Occupancy prevents one line from being
+	// reused for several rows while still allowing genuinely repeated same-day
+	// same-amount lines.
 	for page := 1; page <= pageCount; page++ {
 		if doc.PDF == nil || page > len(doc.PDF.Pages) {
 			continue
@@ -189,8 +172,7 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 	}
 
 	// Verify the row count each page declares against what was actually
-	// extracted for that page. A page claiming two rows while only one is
-	// present is a proven omission, not a complete preview.
+	// extracted for that page.
 	actualRows := map[int]int{}
 	for _, r := range ext.Rows {
 		actualRows[r.Page]++
@@ -199,15 +181,12 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 		actual := actualRows[p.Page]
 		if p.Rows > 0 || actual > 0 || p.Kind == "transactions" {
 			if p.Rows != actual {
-				addIssue("row_count_mismatch", "blocking",
+				addIssue("row_count_mismatch",
 					fmt.Sprintf("Page %d reports %d rows, but %d were extracted.", p.Page, p.Rows, actual), p.Page)
 			}
 		}
 	}
 
-	// Independent arithmetic checks: any proven mismatch blocks the whole
-	// preview rather than inviting a partial commit. These run against every
-	// extracted row, including rows already present in the ledger.
 	for _, b := range meta.Balances {
 		switch strings.ToLower(strings.TrimSpace(b.Kind)) {
 		case "opening":
@@ -220,132 +199,10 @@ func buildExtraction(parsed *documentExtraction, source string, doc ingestion.Do
 			}
 		}
 	}
-	liability := isLiabilityAccount(meta.AccountType)
-	brokerage := isBrokerageAccount(meta.AccountType) || len(ext.Positions) > 0
-	rowNet, rowDebits, rowCredits, debitCount, creditCount, included := statementMovement(ext.Rows)
-	var running *decimal.Decimal
-	if op, ok := decimalFrom(meta.Summary.Opening); ok {
-		copy := op
-		running = &copy
-	}
-	for _, row := range included {
-		var expected *decimal.Decimal
-		if running != nil {
-			v := running.Add(row.Amount)
-			expected = &v
-		}
-		if row.BalanceAfter != "" {
-			after, ok := decimalFrom(row.BalanceAfter)
-			if !ok {
-				addIssue("unbalanced", "blocking", fmt.Sprintf("Line %d has an unreadable running balance.", row.Line), row.Page)
-			} else if expected != nil && !expected.Equal(after) {
-				addIssue("unbalanced", "blocking", fmt.Sprintf("Line %d breaks the statement's running balance chain.", row.Line), row.Page)
-				copy := after
-				running = &copy
-			} else {
-				copy := after
-				running = &copy
-			}
-		} else if expected != nil {
-			// A row without a printed running balance still moves the balance
-			// forward for the next row that does print one.
-			running = expected
-		}
-	}
-	opening, okO := decimalFrom(meta.Summary.Opening)
-	closing, okC := decimalFrom(meta.Summary.Closing)
-	net, okN := decimalFrom(meta.Summary.Net)
-	netGiven := strings.TrimSpace(meta.Summary.Net) != ""
-	if netGiven && !okN {
-		addIssue("unbalanced", "blocking", "The statement's listed net movement is unreadable.", 0)
-	}
-	if okN && netGiven && !movementMatchesNet(rowNet, net, liability) {
-		addIssue("unbalanced", "blocking", "The statement's listed net movement does not match the extracted rows.", 0)
-	}
-	if okO && okC && !openingClosingMatches(opening, rowNet, closing, liability) {
-		addIssue("unbalanced", "blocking", "The statement's opening balance plus movement does not equal its closing balance.", 0)
-	}
-	if ext.ClosingBalance != nil && okC && !brokerage {
-		matches := ext.ClosingBalance.Equal(closing) || (liability && ext.ClosingBalance.Equal(closing.Neg()))
-		if !matches {
-			addIssue("unbalanced", "blocking", "The statement's reported closing balance conflicts with the preview balance.", 0)
-		}
-	}
-	if meta.Summary.DebitCount > 0 && meta.Summary.DebitCount != debitCount {
-		addIssue("unbalanced", "blocking", "The statement's debit count does not match the extracted outflows.", 0)
-	}
-	if meta.Summary.CreditCount > 0 && meta.Summary.CreditCount != creditCount {
-		addIssue("unbalanced", "blocking", "The statement's credit count does not match the extracted inflows.", 0)
-	}
-	if d, ok := decimalFrom(meta.Summary.Debits); meta.Summary.Debits != "" {
-		if !ok || !d.Abs().Equal(rowDebits) {
-			addIssue("unbalanced", "blocking", "The statement's listed debit total does not match the extracted outflows.", 0)
-		}
-	}
-	if c, ok := decimalFrom(meta.Summary.Credits); meta.Summary.Credits != "" {
-		if !ok || !c.Abs().Equal(rowCredits) {
-			addIssue("unbalanced", "blocking", "The statement's listed credit total does not match the extracted inflows.", 0)
-		}
-	}
 	ext.Statement = meta
+	_, differences := ingestion.CheckTotals(ext)
+	meta.Issues = append(meta.Issues, differences...)
 	return ext, nil
-}
-
-func isLiabilityAccount(accountType string) bool {
-	switch strings.ToLower(strings.TrimSpace(accountType)) {
-	case "credit_card", "loan":
-		return true
-	default:
-		return false
-	}
-}
-
-func isBrokerageAccount(accountType string) bool {
-	switch strings.ToLower(strings.TrimSpace(accountType)) {
-	case "brokerage", "investment", "crypto":
-		return true
-	default:
-		return false
-	}
-}
-
-// statementMovement sums the signed transaction rows that affect cash. Symbol
-// rows are securities movements and are intentionally excluded from cash
-// balances; credit-card and brokerage cash therefore keep their own meaning.
-func statementMovement(rows []ingestion.ParsedRow) (net, debits, credits decimal.Decimal, debitCount, creditCount int, included []ingestion.ParsedRow) {
-	for _, row := range rows {
-		if !row.Valid() || row.Report() || row.Symbol != "" {
-			continue
-		}
-		included = append(included, row)
-		net = net.Add(row.Amount)
-		if row.Amount.IsNegative() {
-			debits = debits.Add(row.Amount.Abs())
-			debitCount++
-		} else if row.Amount.IsPositive() {
-			credits = credits.Add(row.Amount)
-			creditCount++
-		}
-	}
-	return
-}
-
-func movementMatchesNet(rowNet, listed decimal.Decimal, liability bool) bool {
-	if rowNet.Equal(listed) {
-		return true
-	}
-	// A card statement may print purchases as positive amounts and payments
-	// as negative while the ledger convention is negative = money out.
-	return liability && rowNet.Neg().Equal(listed)
-}
-
-func openingClosingMatches(opening, rowNet, closing decimal.Decimal, liability bool) bool {
-	if opening.Add(rowNet).Equal(closing) {
-		return true
-	}
-	// Card statements that print amount owed as a positive number move the
-	// other way: a purchase (negative row) increases the positive balance owed.
-	return liability && opening.Sub(rowNet).Equal(closing)
 }
 
 func pageSourceLines(pg ingestion.PDFPage) []string {
@@ -513,7 +370,7 @@ func amountAgainstRow(token lineAmount, rowAmount decimal.Decimal) (strong, weak
 	return false, false, true
 }
 
-func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, addIssue func(code, severity, message string, page int)) {
+func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []bool, accountType string, addIssue func(code, message string, page int)) {
 	type candidate struct {
 		index   int
 		end     int
@@ -628,22 +485,22 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 					continue
 				}
 				occupied[i] = true
-				addIssue("source_unverified", "warning",
+				addIssue("source_unverified",
 					fmt.Sprintf("Line %d could not be verified against a dated source line on page %d.", r.Line, r.Page), r.Page)
 				return
 			}
 		}
 		if anyOpposite {
-			addIssue("source_mismatch", "blocking",
+			addIssue("source_mismatch",
 				fmt.Sprintf("Line %d amount direction does not match the source line on page %d.", r.Line, r.Page), r.Page)
 			return
 		}
 		if anyAmountFound {
-			addIssue("source_mismatch", "blocking",
+			addIssue("source_mismatch",
 				fmt.Sprintf("Line %d date, amount and description are not on the same source line on page %d.", r.Line, r.Page), r.Page)
 			return
 		}
-		addIssue("source_mismatch", "blocking",
+		addIssue("source_mismatch",
 			fmt.Sprintf("Line %d amount was not found on a source line on page %d.", r.Line, r.Page), r.Page)
 		return
 	}
@@ -654,7 +511,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		}
 	}
 	if best.score == 0 {
-		addIssue("source_mismatch", "blocking",
+		addIssue("source_mismatch",
 			fmt.Sprintf("Line %d description does not match its source line on page %d.", r.Line, r.Page), r.Page)
 		return
 	}
@@ -663,7 +520,7 @@ func checkRowAgainstLines(r *ingestion.ParsedRow, lines []string, occupied []boo
 		occupied[j] = true
 	}
 	if best.weak || best.score == 1 {
-		addIssue("source_unverified", "warning",
+		addIssue("source_unverified",
 			fmt.Sprintf("Line %d needs a source check on page %d.", r.Line, r.Page), r.Page)
 	}
 }
@@ -674,15 +531,6 @@ func sortPages(pages []ingestion.StatementPage) {
 			pages[j], pages[j-1] = pages[j-1], pages[j]
 		}
 	}
-}
-
-func decimalFrom(s string) (decimal.Decimal, bool) {
-	s = strings.TrimSpace(s)
-	if s == "" {
-		return decimal.Zero, false
-	}
-	d, err := decimal.NewFromString(strings.ReplaceAll(s, ",", ""))
-	return d, err == nil
 }
 
 func normalizeLastFour(s string) string {

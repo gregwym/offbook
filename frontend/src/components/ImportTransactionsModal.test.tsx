@@ -299,7 +299,16 @@ describe('ImportTransactionsModal import history (#376)', () => {
   })
 
   it('previews and commits a statement with holdings and no new transactions', async () => {
-    const commit = vi.fn(() => HttpResponse.json({ data: { committed: true } }))
+    const holdings = [
+      { line: 1, symbol: 'VTI', asset_kind: 'fund', quantity: '12.5', as_of: '2026-05-31T00:00:00Z',
+        confidence: 0.95, needs_review: false, asset_status: 'new',
+        effect: { current_quantity: '0', adjustment: '12.5', kind: 'opening_balance' } },
+      { line: 2, symbol: 'BAD', asset_kind: 'fund', quantity: '0', as_of: '2026-05-31T00:00:00Z',
+        confidence: 0.9, needs_review: false, error: 'unparseable quantity "lots"' },
+    ]
+    const commit = vi.fn(() => HttpResponse.json({ data: {
+      committed: true, source: 'pdf', total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [], positions: holdings,
+    } }))
     server.use(
       http.post(`${API}/transactions/import/jobs/11/commit`, commit),
       http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
@@ -312,13 +321,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
               symbol: 'USD', reported: '1100.00', as_of: '2026-05-31T00:00:00Z',
               effect: { current_quantity: '100', adjustment: '1000', kind: 'opening_balance' },
             },
-            positions: [
-              { line: 1, symbol: 'VTI', asset_kind: 'fund', quantity: '12.5', as_of: '2026-05-31T00:00:00Z',
-                confidence: 0.95, needs_review: false, asset_status: 'new',
-                effect: { current_quantity: '0', adjustment: '12.5', kind: 'opening_balance' } },
-              { line: 2, symbol: 'BAD', asset_kind: 'fund', quantity: '0', as_of: '2026-05-31T00:00:00Z',
-                confidence: 0.9, needs_review: false, error: 'unparseable quantity "lots"' },
-            ],
+            positions: holdings,
           }, 11),
         }),
       ),
@@ -334,12 +337,12 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(section).toHaveTextContent('Opening balance +12.5')
     expect(section).toHaveTextContent('Opening balance 1,000.00 USD')
     expect(section).toHaveTextContent('unparseable quantity "lots" — skipped')
-    const submit = screen.getByRole('button', { name: 'Save statement' })
-    expect(submit).toBeDisabled()
-    fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the flagged rows/i }))
-    expect(submit).toBeEnabled()
-    fireEvent.click(submit)
+    fireEvent.click(screen.getByRole('button', { name: 'Save statement' }))
     await waitFor(() => expect(commit).toHaveBeenCalledOnce())
+    const left = await screen.findByRole('region', { name: 'Not imported' })
+    expect(left).toHaveTextContent('BAD')
+    expect(left).toHaveTextContent('unparseable quantity "lots"')
+    expect(left).not.toHaveTextContent('VTI')
   })
 
   it('sends only after explicit preview click, binds the config version, and polls a resumable job to preview', async () => {
@@ -447,7 +450,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(document.body).not.toHaveTextContent('1901')
   })
 
-  it('requires one acknowledgement for unverified warnings and sends it with the preview version', async () => {
+  it('does not ask for an acknowledgement and sends the preview version', async () => {
     const bodies: Array<Record<string, unknown>> = []
     const preview = {
       version: 'preview-v1',
@@ -456,7 +459,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       rows: [{ line: 1, page: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.98, needs_review: false }],
       statement: {
         page_count: 1, processed_pages: 1,
-        issues: [{ code: 'source_unverified', severity: 'warning', message: 'Line 1 needs a source check.', page: 1 }],
+        issues: [{ code: 'source_unverified', message: 'Line 1 needs a source check.', page: 1 }],
       },
     }
     server.use(
@@ -475,23 +478,21 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
     const submit = await screen.findByRole('button', { name: 'Import 1 new' })
-    expect(submit).toBeDisabled()
-    fireEvent.click(screen.getByRole('checkbox', { name: /reviewed the flagged rows/i }))
-    expect(submit).toBeEnabled()
+    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument()
     fireEvent.click(submit)
     await waitFor(() => expect(bodies).toHaveLength(1))
-    expect(bodies[0]).toMatchObject({ version: 'preview-v1', reviewed: true })
+    expect(bodies[0]).toEqual({ version: 'preview-v1' })
     await waitFor(() => expect(onClose).toHaveBeenCalled())
   })
 
-  it('shows diagnostics and removes commit actions when statement checks block', async () => {
+  it('keeps Import available when the preview has notices', async () => {
     const preview = {
       committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
       total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0,
       rows: [{ line: 1, page: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
       statement: {
         page_count: 2, processed_pages: 1,
-        issues: [{ code: 'page_missing', severity: 'blocking', message: 'Page 2 is missing from the extraction.', page: 2 }],
+        issues: [{ code: 'page_missing', message: 'Page 2 is missing from the extraction.', page: 2 }],
       },
     }
     server.use(http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 44) })))
@@ -500,9 +501,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
     expect(await screen.findByText(/The entire original PDF will be sent to api.openai.com/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
-    expect(await screen.findByText(/Import is blocked/)).toBeInTheDocument()
-    expect(screen.getByText(/Page 2: Page 2 is missing/)).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Import 1 new' })).not.toBeInTheDocument()
+    expect(await screen.findByText(/Page 2 is missing from the extraction/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
     expect(screen.getByRole('button', { name: 'Discard preview' })).toBeInTheDocument()
   })
 })
@@ -651,6 +651,37 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
 })
 
 describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
+  it('lists unread rows before and after import', async () => {
+    const rows = [
+      { line: 2, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 1, needs_review: false },
+      { line: 3, date: '', amount: '', description: 'Smudged', status: 'error', error: 'unparseable date', confidence: 1, needs_review: false },
+    ]
+    const result = {
+      committed: false, source: 'csv', version: 'v1', mapping: { date: 'Date', amount: 'Amount', description: 'Description' }, headers: ['Date', 'Amount', 'Description'],
+      total_rows: 2, new_count: 1, duplicate_count: 0, error_count: 1, review_count: 0, inserted_count: 0, rows,
+    }
+    server.use(http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+      const committed = (await request.formData()).get('commit') === 'true'
+      return HttpResponse.json({ data: { ...result, committed, inserted_count: committed ? 1 : 0 } })
+    }))
+    const onImported = vi.fn()
+    const onClose = vi.fn()
+    const { container } = render(
+      <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={onClose} onImported={onImported} />,
+    )
+    fireEvent.change(container.querySelector('input[type="file"]')!, { target: { files: [new File(['x'], 'bank.csv', { type: 'text/csv' })] } })
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    expect(await screen.findByText(/1 row can’t be read and will be skipped/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 new' }))
+    const left = await screen.findByRole('region', { name: 'Not imported' })
+    expect(left).toHaveTextContent('Smudged')
+    expect(left).toHaveTextContent('unparseable date')
+    expect(onImported).toHaveBeenCalledOnce()
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(onClose).toHaveBeenCalledOnce()
+  })
+
   function pick(container: HTMLElement) {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['x'], 'statement.csv', { type: 'text/csv' })] } })
@@ -760,7 +791,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     line: 3, date: '2026-05-15', description: 'Shop refund', amount: '20', status: 'new', confidence: 1, needs_review: false,
     card_credit: {
       row_key: 'refund-key', nature: 'refund', treatment: 'needs_category', label: 'Merchant refund',
-      detail: 'Merchant refund: choose the original spending category before importing. It will reduce spending in that category.',
+      detail: 'Merchant refund: choose the original spending category, here or after importing, so it reduces spending there.',
       source: 'none', needs_category: true,
     },
   }
@@ -821,12 +852,11 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 
-    expect(await screen.findByText(/Choose a category for the highlighted card refund/)).toBeVisible()
+    expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
     expect(screen.queryByText(/Most rows are money in/)).not.toBeInTheDocument()
-    expect(screen.getByText(/Merchant refund: choose the original spending category/)).toBeVisible()
     expect(screen.getByText('Card repayment · Transfer: not counted as income or spending.')).toBeVisible()
     expect(await screen.findByRole('button', { name: pickerName })).toBeVisible()
-    expect(screen.getByRole('button', { name: importName })).toBeDisabled()
+    expect(screen.getByRole('button', { name: importName })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Category for Payment received/ })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: pickerName }))
@@ -970,7 +1000,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     expect(seen[2].flip_sign).toBe('true')
     expect(seen[2].row_categories).toBeUndefined()
     expect(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' })).toHaveTextContent('Choose a category…')
-    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeEnabled()
   })
 
   it('sends AI job row categories through commitImportJob separately for preview and commit', async () => {
@@ -1009,7 +1039,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     expect(await screen.findByText(/The entire original PDF will be sent/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
     expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
-    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 2)' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
     await waitFor(() => expect(bodies.length).toBeGreaterThanOrEqual(1))

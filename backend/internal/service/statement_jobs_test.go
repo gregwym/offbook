@@ -89,29 +89,8 @@ func TestStatementConsentAndRouting(t *testing.T) {
 	if err != nil || len(stored.Extraction) != 0 || stored.Status != "failed" {
 		t.Fatalf("stored discarded job = %+v, %v", stored, err)
 	}
-	if _, err := svc.CommitJob(ctx, userID, job2.ID); !errors.Is(err, service.ErrImportJobNotPending) && !errors.Is(err, service.ErrImportJobDiscarded) {
+	if _, err := svc.CommitJob(ctx, userID, job2.ID, nil); !errors.Is(err, service.ErrImportJobNotPending) && !errors.Is(err, service.ErrImportJobDiscarded) {
 		t.Fatalf("commit discarded error = %v", err)
-	}
-
-	// A blocking statement check cannot be committed as a partial preview.
-	doc3 := ingestion.Document{Filename: "synthetic-3.pdf", MIME: "application/pdf", Data: []byte("%PDF-1.4 synthetic three")}
-	job3, created, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, doc3, &now, "cfg-v2", false)
-	if err != nil || !created {
-		t.Fatalf("start job3: created=%v err=%v", created, err)
-	}
-	blocked := &ingestion.Extraction{
-		Source: "pdf",
-		Rows:   []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.95)},
-		Statement: &ingestion.StatementMetadata{
-			PageCount: 2, ProcessedPages: 1,
-			Issues: []ingestion.StatementIssue{{Code: "page_missing", Severity: "blocking", Message: "Page 2 is missing."}},
-		},
-	}
-	if _, err := svc.CompleteExtraction(ctx, userID, job3.ID, doc3, &fakeExtractor{ext: blocked}); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.CommitJob(ctx, userID, job3.ID); !errors.Is(err, service.ErrImportBlocked) {
-		t.Fatalf("blocked commit error = %v", err)
 	}
 
 	// Startup recovery marks leftovers interrupted instead of resending them.

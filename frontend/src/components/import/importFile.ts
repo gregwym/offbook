@@ -1,0 +1,111 @@
+import { ImportError } from '../../api/transactions'
+import type { GlobalAIUseCase } from '../../types/aiSettings'
+import type { ImportJob } from '../../types/transaction'
+
+export type ExtractionPhase = 'uploading' | 'extracting' | 'checking' | 'failed'
+
+export const PHASE_LABEL: Record<ExtractionPhase, string> = {
+  uploading: 'Uploading', extracting: 'Extracting', checking: 'Checking', failed: 'Failed',
+}
+
+export const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
+
+const isPdf = (file: File) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
+
+export const isPhoto = (file: File) => file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)
+
+// fileMode picks the pipeline from the selected file: deterministic CSV or the
+// AI document reader for a PDF or photo.
+export function fileMode(file: File): 'csv' | 'ai' {
+  return isPdf(file) || isPhoto(file) ? 'ai' : 'csv'
+}
+
+export function isNativePdfTarget(file: File, target: GlobalAIUseCase): boolean {
+  if (!isPdf(file)) return false
+  if (target.protocol === 'claude') return true
+  return target.protocol === 'openai' && target.host === 'api.openai.com'
+}
+
+export function documentScopeSentence(file: File, target: GlobalAIUseCase): string {
+  const host = target.host || 'the configured host'
+  if (isNativePdfTarget(file, target)) {
+    return `The entire original PDF will be sent to ${host}. It may contain names, addresses, account numbers, transactions and hidden metadata. Nothing is posted to your ledger yet.`
+  }
+  if (isPdf(file)) {
+    return `All pages and readable text will be sent to ${host}. This may include names, addresses, account numbers and transactions. Nothing is posted to your ledger yet.`
+  }
+  return `The entire original photo will be sent to ${host}. It may contain names, addresses, account numbers and transactions. Nothing is posted to your ledger yet.`
+}
+
+export async function hashFileHex(file: File): Promise<string | null> {
+  if (!globalThis.crypto?.subtle) return null
+  try {
+    const digest = await globalThis.crypto.subtle.digest('SHA-256', await file.arrayBuffer())
+    return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('')
+  } catch {
+    return null
+  }
+}
+
+export function jobFailureMessage(job: ImportJob): string {
+  const message = job.error_message || 'The extraction did not finish. Nothing was posted to your ledger.'
+  switch (job.error_code) {
+    case 'unauthorized':
+      return `${message} Ask an administrator to update the connection in Settings.`
+    case 'not_configured':
+      return 'Statement extraction is not configured. Ask an instance administrator to choose a connection in Settings.'
+    case 'timeout':
+    case 'unavailable':
+    case 'interrupted':
+      return `${message} No automatic retry was made.`
+    default:
+      return message
+  }
+}
+
+const IMPORT_MESSAGES: Record<string, string> = {
+  AI_IMPORT_UNAVAILABLE: 'Statement extraction is not configured. Ask an instance administrator, or choose a CSV file.',
+  FILE_TOO_LARGE: 'This upload is over the 16 MiB whole-request limit. Nothing was sent to the AI service. Choose a smaller file or a CSV export.',
+  IMPORT_EMPTY_EXTRACTION: 'No transactions could be read from this file. Try a clearer scan or a CSV export.',
+  UNSUPPORTED_MEDIA_TYPE: 'The selected model does not support this file. Ask an administrator to choose a compatible connection or model; no other service was tried.',
+  IMPORT_UNSUPPORTED_TYPE: 'The selected model does not support this file. Ask an administrator to choose a compatible connection or model; no other service was tried.',
+}
+
+export function importErrMsg(err: unknown): string {
+  return (err instanceof ImportError && IMPORT_MESSAGES[err.code ?? '']) || errMsg(err)
+}
+
+// undoErrMsg keeps a refused undo in plain language; the server's message for
+// IMPORT_NOT_UNDOABLE chains internal reasons.
+// The history refetches on that refusal, so the entry's blocked note names the
+// newer import (#637).
+export function undoErrMsg(err: unknown): string {
+  if (isNotUndoable(err)) {
+    return 'a newer import into this account has to be undone first.'
+  }
+  return errMsg(err)
+}
+
+export function isNotUndoable(err: unknown): boolean {
+  const body = (err as { response?: { data?: { code?: string } } })?.response?.data
+  return body?.code === 'IMPORT_NOT_UNDOABLE'
+}
+
+// csvErrMsg turns a whole-file CSV failure into plain language with a next
+// step; the parser's own text ("file is empty", "read header: …") is not
+// written for the user (#639).
+export function csvErrMsg(err: unknown): string {
+  const code = (err as { response?: { data?: { code?: string } } })?.response?.data?.code
+  if (code === 'IMPORT_EMPTY') return 'This file has no transactions in it. Check you exported the right statement, then choose it again.'
+  if (code === 'IMPORT_PARSE_ERROR') return 'This file couldn’t be read as a CSV. Export the statement from your bank as CSV, then choose it again.'
+  return errMsg(err)
+}
+
+export function errMsg(err: unknown): string {
+  const body = (err as { response?: { data?: { error?: string } } })?.response?.data
+  if (body?.error) return body.error
+  if (err instanceof Error) return err.message
+  return 'Import failed.'
+}
+
+export const isUnread = (item: { error?: string; status?: string }) => item.status === 'error' || (item.status === undefined && !!item.error)

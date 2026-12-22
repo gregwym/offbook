@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -28,10 +29,8 @@ const (
 	ImportError     ImportRowStatus = "error"     // failed to parse, skipped
 )
 
-// reviewConfidenceThreshold gates "needs review": a new row whose extractor
-// confidence is below this is flagged for the user to confirm before commit.
-// Deterministic CSV rows are confidence 1.0, so they never trip it — the gate
-// only bites once the AI extractor (ADR-0019 phase 2) reports real confidence.
+// reviewConfidenceThreshold marks new rows worth a second look in the preview:
+// those the AI extractor was less sure about. CSV rows are always 1.0.
 const reviewConfidenceThreshold = 0.8
 
 // ImportRowResult is the per-row outcome surfaced to the UI for both preview
@@ -51,9 +50,11 @@ type ImportRowResult struct {
 	ExternalID  string           `json:"external_id,omitempty"`
 	Status      ImportRowStatus  `json:"status"`
 	Error       string           `json:"error,omitempty"`
+	// Currency is set when the row is booked in money other than the account's.
+	Currency string `json:"currency,omitempty"`
 	// Confidence is the extractor's certainty (0–1) for this row. NeedsReview is
-	// set when a new row's confidence is below reviewConfidenceThreshold; the UI
-	// surfaces these and blocks one-click commit until acknowledged.
+	// set when a new row's confidence is below reviewConfidenceThreshold, so the
+	// UI can point it out.
 	Confidence    float64   `json:"confidence"`
 	NeedsReview   bool      `json:"needs_review"`
 	Page          int       `json:"page,omitempty"`
@@ -110,7 +111,7 @@ type ImportResult struct {
 	PositionsReconciled int               `json:"positions_reconciled,omitempty"`
 	AdjustmentsWritten  int               `json:"adjustments_written,omitempty"`
 	// Statement is the preview metadata/source checks for AI extraction
-	// (#960). Any blocking issue disables commit in both UI and service.
+	// (#960).
 	Statement *ingestion.StatementMetadata `json:"statement,omitempty"`
 }
 
@@ -203,7 +204,6 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	opt := s.review
 	opt.Version = ""
 	opt.Preview = false
-	opt.Reviewed = false
 	r.Version = checksum(uid, aid, s.documentHash, source, ext.Rows, ext.Positions, ext.ClosingBalance, ext.ClosingBalanceAt, opt, b)
 	if commit && s.review.Version != "" && r.Version != s.review.Version {
 		return nil, ErrDifferenceChanged
@@ -230,12 +230,32 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			ext = &copy
 		}
 	}
-	if a.Currency == "" && s.assetRepo != nil && slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Currency != "" }) {
+	stated := ""
+	if ext.Statement != nil {
+		stated = ext.Statement.Currency
+	}
+	if a.Currency == "" && s.assetRepo != nil && (stated != "" || slices.ContainsFunc(ext.Rows, func(r ingestion.ParsedRow) bool { return r.Currency != "" })) {
 		quote, err := s.assetRepo.GetByID(ctx, a.PrimaryQuoteAssetID)
 		if err != nil {
 			return nil, err
 		}
 		a.Currency = quote.Symbol
+	}
+	// The closing balance is stated in the statement's own currency. Without a
+	// known asset for that currency there is nothing to compare it with.
+	closing := a.PrimaryQuoteAssetID
+	if stated != "" && !strings.EqualFold(stated, a.Currency) {
+		currency, err := s.cashAsset(ctx, stated)
+		if err != nil {
+			return nil, err
+		}
+		if currency != nil {
+			closing = currency.ID
+		} else if ext.ClosingBalance != nil {
+			copy := *ext
+			copy.ClosingBalance = nil
+			ext = &copy
+		}
 	}
 	lines := make([]importLine, len(ext.Rows))
 	ids := make([]string, 0, len(lines))
@@ -254,19 +274,34 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		ids = append(ids, eid)
 		l := &lines[i]
 		l.row = row
-		if row.Valid() && row.Currency != "" && !strings.EqualFold(row.Currency, a.Currency) {
-			l.row.Err = "Currency does not match the account"
-		}
 		l.asset = a.PrimaryQuoteAssetID
+		if row.Currency == "" && row.Symbol == "" && row.Cash == nil {
+			row.Currency = stated
+		}
+		if row.Valid() && row.Currency != "" && !strings.EqualFold(row.Currency, a.Currency) {
+			// Money in another currency is booked in that currency, whatever
+			// currency the account itself uses.
+			currency, err := s.rowCurrency(ctx, row)
+			if err != nil {
+				return nil, err
+			}
+			if currency == nil {
+				l.row.Err = fmt.Sprintf("%s differs from the account's %s", row.Currency, a.Currency)
+			} else {
+				l.asset = currency.ID
+			}
+		}
 		if l.row.Valid() && row.Symbol != "" {
 			if !model.IsPortfolioAccountType(a.AccountType) || s.assetRepo == nil {
 				l.row.Err = "Select an investment account for asset units"
 			} else {
 				asset, err := s.resolveAsset(ctx, row.Symbol, row.AssetKind)
-				if err != nil {
+				if errors.Is(err, errAmbiguousAsset) {
+					l.row.Err = err.Error()
+				} else if err != nil {
 					return nil, err
 				}
-				if asset == nil && !slices.Contains(positionAssetKinds, row.AssetKind) {
+				if asset == nil && l.row.Valid() && !slices.Contains(positionAssetKinds, row.AssetKind) {
 					l.row.Err = "Specify the asset kind for new symbols"
 				}
 				if asset == nil && commit && l.row.Valid() {
@@ -283,6 +318,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 		}
 		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, ExternalID: eid, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines}
+		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
+			l.result.Currency = strings.ToUpper(row.Currency)
+		}
 		l.tx = buildImportTxn(uid, a, source, row, eid, rules, jobID)
 		l.tx.AssetID = l.asset
 		l.evidence = ActivityEvidence{UserID: uid, AccountID: aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, Posted: row.Date}
@@ -422,10 +460,13 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		legs = append(legs, l)
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
-		legs = append(legs, importLine{asset: a.PrimaryQuoteAssetID, row: ingestion.ParsedRow{Line: -1, Activity: "closing", Amount: *ext.ClosingBalance, Date: *ext.ClosingBalanceAt}})
+		legs = append(legs, importLine{asset: closing, row: ingestion.ParsedRow{Line: -1, Activity: "closing", Amount: *ext.ClosingBalance, Date: *ext.ClosingBalanceAt}})
 	}
 	if len(legs) > len(lines) && !slices.Contains(assets, a.PrimaryQuoteAssetID) {
 		assets = append(assets, a.PrimaryQuoteAssetID)
+	}
+	if ext.ClosingBalance != nil && !slices.Contains(assets, closing) {
+		assets = append(assets, closing)
 	}
 	for {
 		r.Changes = nil
@@ -455,7 +496,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for i := range lines {
 		lines[i].result = legs[i].result
 	}
-	if err = s.classifyCardCredits(ctx, a, uid, lines, choices, commit); err != nil {
+	if err = s.classifyCardCredits(ctx, a, uid, lines, choices); err != nil {
 		return nil, err
 	}
 	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0) && s.review.Version == "" {
@@ -470,10 +511,10 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			r.ErrorCount++
 		case ImportNew:
 			r.NewCount++
-			if l.asset == a.PrimaryQuoteAssetID && (ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, l.row.Date)) {
+			if l.asset == closing && (ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, l.row.Date)) {
 				newSum = newSum.Add(rr.Amount)
 			}
-			if rr.Cash != nil && (ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, l.row.Date)) {
+			if rr.Cash != nil && closing == a.PrimaryQuoteAssetID && (ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, l.row.Date)) {
 				newSum = newSum.Add(*rr.Cash)
 			}
 		case ImportDuplicate:
@@ -490,7 +531,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	}
 	if !commit {
 		for _, v := range r.Changes {
-			if v.Blocked == "" && v.AssetID == a.PrimaryQuoteAssetID {
+			if v.Blocked == "" && v.AssetID == closing {
 				newSum = newSum.Add(v.After.Sub(v.Before))
 				for _, adj := range v.Adjustments {
 					if ext.ClosingBalanceAt == nil || !beforeDay(*ext.ClosingBalanceAt, adj.Day) {
@@ -499,7 +540,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		if err = s.previewPositions(ctx, uid, a, ext, newSum, r); err != nil {
+		if err = s.previewPositions(ctx, uid, a, closing, ext, newSum, r); err != nil {
 			return nil, err
 		}
 		return r, nil
@@ -509,10 +550,30 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	if err = s.postImport(ctx, a, lines, r); err != nil {
 		return nil, err
 	}
-	if err = s.commitPositions(ctx, uid, a, ext, r, jobID); err != nil {
+	if err = s.commitPositions(ctx, uid, a, closing, ext, r, jobID); err != nil {
 		return nil, err
 	}
 	return r, nil
+}
+
+// rowCurrency finds the money a cash row is stated in. A trade settles in the
+// account's own currency, so one stated in another has no asset here.
+func (s *TransactionService) rowCurrency(ctx context.Context, row ingestion.ParsedRow) (*model.Asset, error) {
+	if row.Symbol != "" || row.Cash != nil {
+		return nil, nil
+	}
+	return s.cashAsset(ctx, row.Currency)
+}
+
+func (s *TransactionService) cashAsset(ctx context.Context, code string) (*model.Asset, error) {
+	if s.assetRepo == nil {
+		return nil, nil
+	}
+	currency, err := s.assetRepo.GetBySymbolKind(ctx, strings.ToUpper(code), model.AssetKindFiat)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
+	return currency, err
 }
 
 func sameTrade(b accountBook, t *model.Transaction, cash *decimal.Decimal) bool {

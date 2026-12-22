@@ -16,10 +16,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// ErrImportCategoryRequired rejects a commit that would make a clear merchant
-// refund default to income. The caller chooses a real category on that row.
-var ErrImportCategoryRequired = errors.New("choose a category for the card refund before importing")
-
 // CardCreditInfo is optional per-row response information for a new positive
 // cash flow on a credit-card account. It is never persisted or added to
 // ImportReview: request-only row choices are applied to the existing
@@ -181,7 +177,7 @@ func creditNatureLabel(nature string) string {
 func creditDetail(nature, treatment, categoryName string, needs bool) string {
 	label := creditNatureLabel(nature)
 	if needs {
-		return label + ": choose the original spending category before importing. It will reduce spending in that category."
+		return label + ": choose the original spending category, here or after importing, so it reduces spending there."
 	}
 	switch treatment {
 	case "transfer":
@@ -293,7 +289,7 @@ func applyHistoryCardCreditCategory(t *model.Transaction, id int64, tags model.T
 // credit-card treatment in preview and commit after deduplication and overlap
 // checks are final. Explicit choices beat rules, rules beat manual history,
 // and the heuristic only fills rows none of those decided.
-func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.Account, uid int64, lines []importLine, choices map[string]int64, commit bool) error {
+func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.Account, uid int64, lines []importLine, choices map[string]int64) error {
 	eligible := map[string]int{}
 	for i := range lines {
 		l := &lines[i]
@@ -335,7 +331,6 @@ func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.A
 		}
 	}
 	organizer := ImportOrganizer(ctx, s.db, uid)
-	missingCategory := false
 	for i := range lines {
 		l := &lines[i]
 		if !cardCreditEligible(a, l) {
@@ -383,28 +378,17 @@ func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.A
 		// credits. Positive direction alone never decides the nature.
 		needs := false
 		if source == "" {
-			switch nature {
-			case "repayment":
-				if book.transferID == 0 {
-					return fmt.Errorf("transfer category is not available for card repayment")
-				}
+			source = "none"
+			switch {
+			case nature == "repayment" && book.transferID != 0:
 				applyManualCardCreditCategory(t, book.transferID)
 				cat = book.byID[book.transferID]
 				source = "auto"
-			case "refund":
-				source = "none"
-				needs = cat == nil
-			default:
-				source = "none"
+			case nature == "refund":
+				needs = true
 			}
 		}
-		if nature == "refund" && cat == nil && selected {
-			needs = false
-		}
 		treatment := book.treatment(cat, needs)
-		if needs {
-			missingCategory = true
-		}
 		info := &CardCreditInfo{
 			RowKey:        key,
 			Nature:        nature,
@@ -427,9 +411,6 @@ func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.A
 			info.Detail = creditDetail(nature, treatment, cat.Name, needs)
 		}
 		rr.CardCredit = info
-	}
-	if commit && missingCategory {
-		return ErrImportCategoryRequired
 	}
 	return nil
 }

@@ -125,8 +125,6 @@ test('global statement extraction works across entries, upload limits, resume an
       await dialog.getByRole('button', { name: 'Send & preview' }).click()
       await expect(dialog.getByText('Statement preview')).toBeVisible({ timeout: 20_000 })
       await expect(dialog.getByText('Example Bank')).toBeVisible()
-      await expect(dialog.getByRole('button', { name: 'Import 1 new' })).toBeDisabled()
-      await dialog.getByRole('checkbox', { name: /reviewed the flagged rows/i }).check()
       await expect(dialog.getByRole('button', { name: 'Import 1 new' })).toBeEnabled()
       callNumber++
       const sent = await mockStats()
@@ -202,8 +200,7 @@ test('global statement extraction works across entries, upload limits, resume an
     const hybridStats = await mockStats()
     expect(hybridStats.count).toBe(1)
     expect(hybridStats.requests[0]).toMatchObject({ model: 'gpt-6-luna', effort: 'high', pages: 2, has_image: true })
-    await expect(dialog.getByRole('button', { name: 'Import 1 new' })).toBeDisabled()
-    await dialog.getByRole('checkbox', { name: /reviewed the flagged rows/i }).check()
+    // The notice above informs; it does not hold the import back.
     await dialog.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
     const txns = await api(cookie, 'GET', '/transactions?limit=50')

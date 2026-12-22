@@ -548,7 +548,7 @@ func TestCardOpening_LateHistory(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				in.Action, in.Version, in.Confirmed = tc.action, preview.Version, true
+				in.Action, in.Version = tc.action, preview.Version
 				if _, err := details.CardStatement(ctx, user, a.ID, in); err != nil {
 					t.Fatal(err)
 				}
@@ -687,7 +687,7 @@ func TestCardOpening_ExistingMissingReportAndDecision(t *testing.T) {
 			if err != nil || excluded.Ledger.String() != "40" {
 				t.Fatalf("closing cutoff %+v %v", excluded, err)
 			}
-			in.Version, in.Action, in.Confirmed = p.Version, "opening", true
+			in.Version, in.Action = p.Version, "opening"
 			if _, err := details.CardStatement(ctx, user, a.ID, in); err != service.ErrDifferenceChanged {
 				t.Fatalf("stale cutoff %v", err)
 			}

@@ -21,18 +21,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// ExtractorResolver maps a user to the document extractor backed by their
-// configured AI provider (ADR-0019 §6), or (nil, nil) when none is configured.
-// Implemented by the router; nil on the handler disables AI import entirely.
-type ExtractorResolver interface {
-	For(ctx context.Context, userID int64) (ingestion.Extractor, error)
-}
-
 type TransactionHandler struct {
-	svc        *service.TransactionService
-	registry   *ingestion.Registry
-	extractors ExtractorResolver
-	globalAI   *service.GlobalAISettingsService
+	svc      *service.TransactionService
+	registry *ingestion.Registry
+	globalAI *service.GlobalAISettingsService
 	// beforeDispatchRecheck is a test-only seam used to change configuration
 	// deterministically between local preparation and the pre-send recheck.
 	beforeDispatchRecheck func()
@@ -46,14 +38,8 @@ func (h *TransactionHandler) WithGlobalAI(s *service.GlobalAISettingsService) *T
 
 func NewTransactionHandler(s *service.TransactionService) *TransactionHandler {
 	// Phase-1 registry: deterministic CSV only. AI extraction (PDF/photo) is
-	// dispatched separately via the /extract endpoint + ExtractorResolver.
+	// dispatched separately via the /extract endpoint.
 	return &TransactionHandler{svc: s, registry: ingestion.NewDefaultRegistry()}
-}
-
-// WithExtractorResolver enables the AI import endpoints. Returns the receiver.
-func (h *TransactionHandler) WithExtractorResolver(r ExtractorResolver) *TransactionHandler {
-	h.extractors = r
-	return h
 }
 
 func (h *TransactionHandler) Register(g *gin.RouterGroup) {
@@ -682,7 +668,7 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if h.globalAI == nil && h.extractors == nil {
+	if h.globalAI == nil {
 		c.JSON(http.StatusNotImplemented, gin.H{"error": "AI import is not available on this instance", "code": "AI_IMPORT_UNAVAILABLE"})
 		return
 	}
@@ -744,92 +730,63 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	userID := auth.MustUserID(c.Request.Context())
 	now := time.Now()
 
-	if h.globalAI != nil {
-		submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
-		resolved, rerr := h.globalAI.ResolveVersion(c.Request.Context(), model.AIUseCaseStatementExtraction, submittedVersion)
-		if errors.Is(rerr, service.ErrAISettingsChanged) {
-			settings, gerr := h.globalAI.Get(c.Request.Context(), userID)
-			if gerr != nil {
-				h.writeImportError(c, gerr)
-				return
-			}
-			c.JSON(http.StatusConflict, gin.H{
-				"error": "The AI settings changed before sending. Nothing was sent; review the new destination and click Send & preview again.",
-				"code":  "AI_TARGET_CHANGED",
-				"data":  settings,
-			})
+	submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
+	resolved, rerr := h.globalAI.ResolveVersion(c.Request.Context(), model.AIUseCaseStatementExtraction, submittedVersion)
+	if errors.Is(rerr, service.ErrAISettingsChanged) {
+		settings, gerr := h.globalAI.Get(c.Request.Context(), userID)
+		if gerr != nil {
+			h.writeImportError(c, gerr)
 			return
 		}
-		if rerr != nil {
-			h.writeImportError(c, rerr)
-			return
-		}
-		if resolved == nil {
-			c.JSON(http.StatusConflict, gin.H{
-				"error": "statement extraction is not configured. Ask an administrator to choose a connection, model and depth in Settings.",
-				"code":  "AI_IMPORT_UNAVAILABLE",
-			})
-			return
-		}
-		if resolved.Provider == "ollama" {
-			// Check the selected model's advertised capabilities before creating
-			// or dispatching a job. Unsupported image input is blocked entirely;
-			// no other provider or model is tried.
-			probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-			ok, perr := ai.NewOllamaProvider(ai.OllamaConfig{BaseURL: resolved.Endpoint}).OllamaSupportsImages(probeCtx, resolved.Model)
-			cancel()
-			if perr != nil || !ok {
-				c.JSON(http.StatusUnprocessableEntity, gin.H{
-					"error": "The selected Ollama model does not advertise image input, so it cannot read statements or photos. Nothing was sent to the model; ask an administrator to choose an image-capable model.",
-					"code":  "AI_MODEL_UNSUPPORTED",
-				})
-				return
-			}
-		}
-		doc := ingestion.Document{
-			Filename: fileHeader.Filename,
-			MIME:     mimeForUpload(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
-			Data:     data,
-		}
-		job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, submittedVersion, c.PostForm("allow_duplicate") == "true")
-		if serr != nil {
-			h.writeImportError(c, serr)
-			return
-		}
-		// Only the request that created the job may launch execution. A
-		// resumed, duplicate or conflicting request just returns the same job.
-		if created && job.Status == "processing" {
-			go h.runStatementExtraction(resolved, userID, id, job.ID, doc)
-		}
-		c.JSON(http.StatusAccepted, gin.H{"data": job})
-		return
-	}
-
-	// Legacy synchronous branch retained only for isolated handler tests that
-	// inject an ExtractorResolver without global settings.
-	extractor, err := h.extractors.For(c.Request.Context(), userID)
-	if err != nil {
-		h.writeImportError(c, err)
-		return
-	}
-	if extractor == nil {
 		c.JSON(http.StatusConflict, gin.H{
-			"error": "no AI provider configured — add a provider key in Settings to import PDFs or photos",
+			"error": "The AI settings changed before sending. Nothing was sent; review the new destination and click Send & preview again.",
+			"code":  "AI_TARGET_CHANGED",
+			"data":  settings,
+		})
+		return
+	}
+	if rerr != nil {
+		h.writeImportError(c, rerr)
+		return
+	}
+	if resolved == nil {
+		c.JSON(http.StatusConflict, gin.H{
+			"error": "statement extraction is not configured. Ask an administrator to choose a connection, model and depth in Settings.",
 			"code":  "AI_IMPORT_UNAVAILABLE",
 		})
 		return
 	}
+	if resolved.Provider == "ollama" {
+		// Check the selected model's advertised capabilities before creating
+		// or dispatching a job. Unsupported image input is blocked entirely;
+		// no other provider or model is tried.
+		probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
+		ok, perr := ai.NewOllamaProvider(ai.OllamaConfig{BaseURL: resolved.Endpoint}).OllamaSupportsImages(probeCtx, resolved.Model)
+		cancel()
+		if perr != nil || !ok {
+			c.JSON(http.StatusUnprocessableEntity, gin.H{
+				"error": "The selected Ollama model does not advertise image input, so it cannot read statements or photos. Nothing was sent to the model; ask an administrator to choose an image-capable model.",
+				"code":  "AI_MODEL_UNSUPPORTED",
+			})
+			return
+		}
+	}
 	doc := ingestion.Document{
 		Filename: fileHeader.Filename,
-		MIME:     fileHeader.Header.Get("Content-Type"),
+		MIME:     mimeForUpload(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
 		Data:     data,
 	}
-	res, err := h.svc.ExtractAndStageWith(c.Request.Context(), userID, id, doc, extractor, &now, c.PostForm("allow_duplicate") == "true")
-	if err != nil {
-		h.writeImportError(c, err)
+	job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, submittedVersion, c.PostForm("allow_duplicate") == "true")
+	if serr != nil {
+		h.writeImportError(c, serr)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": res})
+	// Only the request that created the job may launch execution. A
+	// resumed, duplicate or conflicting request just returns the same job.
+	if created && job.Status == "processing" {
+		go h.runStatementExtraction(resolved, userID, id, job.ID, doc)
+	}
+	c.JSON(http.StatusAccepted, gin.H{"data": job})
 }
 
 // ImportCommit applies the rows staged by a prior ImportExtract call. No second
@@ -848,7 +805,7 @@ func (h *TransactionHandler) ImportCommit(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
 		return
 	}
-	res, err := h.svc.Reviewing(payload.ImportReview).CommitJobWithChoices(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID, payload.RowCategories)
+	res, err := h.svc.Reviewing(payload.ImportReview).CommitJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID, payload.RowCategories)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
@@ -896,12 +853,6 @@ func (h *TransactionHandler) writeImportError(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "IMPORT_JOB_NOT_FOUND"})
 	case errors.Is(err, service.ErrImportJobDiscarded):
 		c.JSON(http.StatusConflict, gin.H{"error": "This preview was discarded. Choose the file again to start a new extraction.", "code": "IMPORT_JOB_DISCARDED"})
-	case errors.Is(err, service.ErrImportBlocked):
-		c.JSON(http.StatusConflict, gin.H{"error": "This preview has blocking checks and cannot be committed. Discard it or choose a corrected file.", "code": "IMPORT_BLOCKED"})
-	case errors.Is(err, service.ErrImportAckRequired):
-		c.JSON(http.StatusConflict, gin.H{"error": "Review the low-confidence rows and any unverified statement checks, confirm them, and try again.", "code": "IMPORT_ACK_REQUIRED"})
-	case errors.Is(err, service.ErrImportCategoryRequired):
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "IMPORT_CATEGORY_REQUIRED"})
 	case errors.Is(err, service.ErrImportNotUndoable):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "IMPORT_NOT_UNDOABLE"})
 	case errors.Is(err, service.ErrImportJobNotPending):

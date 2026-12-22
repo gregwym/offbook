@@ -23,10 +23,6 @@ import (
 type ImportReview struct {
 	Preview bool   `json:"preview"`
 	Version string `json:"version"`
-	// Reviewed records the one-time acknowledgement of low-confidence rows or
-	// warnings that could not be independently verified. It is bound to the
-	// preview Version and excluded from the version hash itself.
-	Reviewed bool `json:"reviewed,omitempty"`
 	// Zero means defer. A negative value explicitly declares another occurrence.
 	Matches     map[int]int64 `json:"matches,omitempty"`
 	Excluded    []int         `json:"not_covered,omitempty"`

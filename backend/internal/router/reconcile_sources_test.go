@@ -10,10 +10,10 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	"github.com/gregwym/offbook/backend/internal/config"
-	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/router"
@@ -25,7 +25,6 @@ import (
 
 type statementFixture struct{ data *ingestion.Extraction }
 
-func (f statementFixture) For(context.Context, int64) (ingestion.Extractor, error) { return f, nil }
 func (f statementFixture) Extract(context.Context, ingestion.Document) (*ingestion.Extraction, error) {
 	return f.data, nil
 }
@@ -128,20 +127,17 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	rowCategories := ""
 	upload := func(a model.Account, file, data string, commit bool, ext *ingestion.Extraction) service.ImportResult {
 		t.Helper()
-		var srv http.Handler = app
-		route := path(a) + "/transactions/import"
 		if ext != nil {
-			// Use the same registered HTTP import handlers and database, substituting only document recognition.
-			groupEngine := gin.New()
-			group := groupEngine.Group("/api/v1")
-			group.Use(func(c *gin.Context) {
-				c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), u.ID))
-				c.Next()
-			})
+			// The same import service and database, with only document reading replaced.
 			svc := service.NewTransactionService(repository.NewTransactionRepository(db), repository.NewAccountRepository(db), repository.NewCategoryRepository(db)).WithJobRepo(repository.NewIngestionJobRepository(db)).WithStatementPositions(db, repository.NewAssetRepository(db))
-			handler.NewTransactionHandler(svc).WithExtractorResolver(statementFixture{ext}).Register(group)
-			srv = groupEngine
-			route += "/extract"
+			doc, now := ingestion.Document{Filename: file, MIME: "application/pdf", Data: []byte("%PDF-" + data)}, time.Now()
+			job, _, err := svc.StartStatementExtraction(t.Context(), u.ID, a.ID, 0, doc, &now, "fixture", true)
+			check(err)
+			_, err = svc.CompleteExtraction(t.Context(), u.ID, job.ID, doc, statementFixture{ext})
+			check(err)
+			view, err := svc.GetImportJob(t.Context(), u.ID, job.ID)
+			check(err)
+			return *view.Preview
 		}
 		var body bytes.Buffer
 		w := multipart.NewWriter(&body)
@@ -154,10 +150,9 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		if rowCategories != "" {
 			check(w.WriteField("row_categories", rowCategories))
 		}
-		check(w.WriteField("consent", "true"))
 		check(w.Close())
 		var res service.ImportResult
-		call(srv, "POST", route, &body, w.FormDataContentType(), wantUpload, &res)
+		call(app, "POST", path(a)+"/transactions/import", &body, w.FormDataContentType(), wantUpload, &res)
 		return res
 	}
 
@@ -198,9 +193,10 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		do("POST", url, "{\"preview\":true}", 200, &prev)
 		do("POST", url, fmt.Sprintf("{\"version\":%q}", prev.Version), 200, nil)
 	}
-	// A quote currency/precision mismatch is a visible skipped row.
+	// A row in another currency keeps that currency; an amount that cannot be
+	// stored exactly is a visible skipped row.
 	bad := upload(bank, "mismatch.csv", "Date,Description,Amount,Currency\n2026-05-01,Other currency,10,EUR\n2026-05-02,Precision,1.0000000000000000009,USD\n", false, nil)
-	if bad.ErrorCount != 2 {
+	if bad.ErrorCount != 1 || bad.NewCount != 1 || bad.Rows[0].Currency != "EUR" {
 		t.Fatal(bad)
 	}
 	first := save(bank, early)
@@ -477,7 +473,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			check(err)
 			var p service.CardStatementPreview
 			do("POST", route, string(body), 200, &p)
-			req.Action, req.Version, req.Confirmed = action, p.Version, true
+			req.Action, req.Version = action, p.Version
 			body, err = json.Marshal(req)
 			check(err)
 			do("POST", route, string(body), 200, nil)

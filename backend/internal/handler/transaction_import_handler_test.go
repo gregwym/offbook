@@ -2,7 +2,6 @@ package handler_test
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"mime/multipart"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
-	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 // These cover the handler-only branches of the AI import endpoints — the
@@ -23,30 +21,13 @@ import (
 // before any service/DB call. The extract/stage/commit logic itself is covered
 // by service-layer DB tests.
 
-type stubExtractorResolver struct {
-	ex  ingestion.Extractor
-	err error
-}
-
-func (s stubExtractorResolver) For(context.Context, int64) (ingestion.Extractor, error) {
-	return s.ex, s.err
-}
-
-type noopExtractor struct{}
-
-func (noopExtractor) Extract(context.Context, ingestion.Document) (*ingestion.Extraction, error) {
-	return &ingestion.Extraction{Source: "pdf"}, nil
-}
-func (noopExtractor) Handles(string) bool { return true }
-func (noopExtractor) Name() string        { return "noop" }
-
 // importRouter builds a router whose TransactionHandler has nil repos (the
-// service is never reached on these early-return paths) and the given resolver.
-func importRouter(resolver handler.ExtractorResolver, userID int64) *gin.Engine {
+// service is never reached on these early-return paths).
+func importRouter(userID int64, reader ...*service.GlobalAISettingsService) *gin.Engine {
 	gin.SetMode(gin.TestMode)
 	h := handler.NewTransactionHandler(service.NewTransactionService(nil, nil, nil))
-	if resolver != nil {
-		h.WithExtractorResolver(resolver)
+	for _, settings := range reader {
+		h.WithGlobalAI(settings)
 	}
 	r := gin.New()
 	api := r.Group("/api/v1")
@@ -84,7 +65,7 @@ func codeOf(t *testing.T, body []byte) string {
 }
 
 func TestImportExtract_RequiresConsent(t *testing.T) {
-	r := importRouter(stubExtractorResolver{ex: noopExtractor{}}, 7)
+	r := importRouter(7, service.NewGlobalAISettingsService(nil, nil))
 	body, ct := pdfMultipart(t, false) // no consent
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import/extract", body)
 	req.Header.Set("Content-Type", ct)
@@ -99,25 +80,8 @@ func TestImportExtract_RequiresConsent(t *testing.T) {
 	}
 }
 
-func TestImportExtract_NoProviderConfigured(t *testing.T) {
-	// Resolver returns (nil, nil): consent given, but no extractor available.
-	r := importRouter(stubExtractorResolver{ex: nil}, 7)
-	body, ct := pdfMultipart(t, true)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import/extract", body)
-	req.Header.Set("Content-Type", ct)
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusConflict {
-		t.Fatalf("status = %d, want 409", w.Code)
-	}
-	if got := codeOf(t, w.Body.Bytes()); got != "AI_IMPORT_UNAVAILABLE" {
-		t.Errorf("code = %q, want AI_IMPORT_UNAVAILABLE", got)
-	}
-}
-
-func TestImportExtract_NoResolverIsNotImplemented(t *testing.T) {
-	r := importRouter(nil, 7) // no resolver wired at all
+func TestImportExtract_NoReaderIsNotImplemented(t *testing.T) {
+	r := importRouter(7) // no statement reader wired
 	body, ct := pdfMultipart(t, true)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import/extract", body)
 	req.Header.Set("Content-Type", ct)
@@ -133,7 +97,7 @@ func TestImportExtract_NoResolverIsNotImplemented(t *testing.T) {
 }
 
 func TestImportCommit_InvalidJobID(t *testing.T) {
-	r := importRouter(stubExtractorResolver{ex: noopExtractor{}}, 7)
+	r := importRouter(7)
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/transactions/import/jobs/not-a-number/commit", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -148,7 +112,7 @@ func TestImportCommit_InvalidJobID(t *testing.T) {
 
 // #424: bulk review + reviewed filter reject malformed input before any DB call.
 func TestReviewEndpoints_Validation(t *testing.T) {
-	r := importRouter(nil, 7)
+	r := importRouter(7)
 	for _, tc := range []struct {
 		name, method, path, body string
 	}{
@@ -208,7 +172,7 @@ func TestImportCSV_DebitCreditFormFields(t *testing.T) {
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import", &body)
 			req.Header.Set("Content-Type", w.FormDataContentType())
 			rec := httptest.NewRecorder()
-			importRouter(nil, 7).ServeHTTP(rec, req)
+			importRouter(7).ServeHTTP(rec, req)
 
 			if rec.Code != http.StatusBadRequest || codeOf(t, rec.Body.Bytes()) != "IMPORT_UNMAPPABLE" {
 				t.Fatalf("status=%d body=%s, want 400 IMPORT_UNMAPPABLE", rec.Code, rec.Body.String())

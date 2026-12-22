@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -106,6 +107,10 @@ func TestOpenAIPDFInput(t *testing.T) {
 	}
 }
 
+func hasIssue(ext *ingestion.Extraction, code string) bool {
+	return slices.ContainsFunc(ext.Statement.Issues, func(i ingestion.StatementIssue) bool { return i.Code == code })
+}
+
 func TestStatementEvidence(t *testing.T) {
 	doc := ingestion.Document{
 		MIME: "application/pdf", PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{
@@ -135,39 +140,29 @@ func TestStatementEvidence(t *testing.T) {
 	if len(ext.Rows) != 2 || ext.Rows[0].Page != 1 || ext.Rows[1].Amount.String() != "-4.5" || ext.Statement == nil {
 		t.Fatalf("same-day same-amount evidence was collapsed: %+v", ext.Rows)
 	}
-	if ext.Statement.HasBlockingIssue() {
-		t.Fatalf("complete evidence has blocking issues: %+v", ext.Statement.Issues)
+	if len(ext.Statement.Issues) != 0 {
+		t.Fatalf("complete evidence has notices: %+v", ext.Statement.Issues)
 	}
 
 	// Missing page, missing row page, a source mismatch and an unbalanced
-	// summary all block instead of allowing a partial commit.
+	// summary are each reported.
 	bad := *parsed
 	bad.Pages = []documentPage{{Page: 1, Kind: "transactions", Complete: false}}
 	bad.Rows = []extractedRow{{Date: "2026-05-15", Amount: "-99.99", Description: "Unknown", Confidence: 0.9, Page: 3}}
 	bad.Summary.Closing = "1.00"
-	blocked, err := buildExtraction(&bad, "pdf", doc, "native_pdf")
+	partial, err := buildExtraction(&bad, "pdf", doc, "native_pdf")
 	if err != nil {
 		t.Fatal(err)
 	}
-	codes := map[string]bool{}
-	for _, issue := range blocked.Statement.Issues {
-		if issue.Severity == "blocking" {
-			codes[issue.Code] = true
-		}
-	}
 	for _, want := range []string{"page_missing", "incomplete", "missing_source_page", "unbalanced"} {
-		if !codes[want] {
-			t.Errorf("missing blocking issue %q in %+v", want, blocked.Statement.Issues)
+		if !hasIssue(partial, want) {
+			t.Errorf("missing notice %q in %+v", want, partial.Statement.Issues)
 		}
-	}
-	if !blocked.Statement.HasBlockingIssue() {
-		t.Fatal("blocked extraction lacks blocking issue")
 	}
 
-	// Kazari's acceptance fixture: one fictional deposit statement page with
-	// two coordinate lines. The correct extraction passes; a swapped
-	// merchant, flipped signs, or a declared row omitted from the result all
-	// produce blocking issues. Missing rows are also caught by arithmetic
+	// One fictional deposit statement page with two coordinate lines. The
+	// correct extraction passes; a swapped merchant, flipped signs, or a
+	// declared row omitted from the result are all reported. Missing rows are also caught by arithmetic
 	// without any doc_totals and without a row-count mismatch.
 	acceptanceDoc := ingestion.Document{
 		MIME: "application/pdf", Method: "native_pdf",
@@ -199,26 +194,26 @@ func TestStatementEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if good.Statement.HasBlockingIssue() || len(good.Statement.Issues) != 0 {
+	if len(good.Statement.Issues) != 0 {
 		t.Fatalf("correct acceptance fixture has issues: %+v", good.Statement.Issues)
 	}
 
 	swapped := mkAcceptance()
 	swapped.Rows[0].Description, swapped.Rows[1].Description = "Books", "Coffee"
-	if got, _ := buildExtraction(swapped, "pdf", acceptanceDoc, "native_pdf"); !got.Statement.HasBlockingIssue() {
-		t.Fatalf("swapped merchants were not blocked: %+v", got.Statement.Issues)
+	if got, _ := buildExtraction(swapped, "pdf", acceptanceDoc, "native_pdf"); len(got.Statement.Issues) == 0 {
+		t.Fatalf("swapped merchants were not reported: %+v", got.Statement.Issues)
 	}
 
 	flipped := mkAcceptance()
 	flipped.Rows[0].Amount, flipped.Rows[1].Amount = "4.50", "12.00"
-	if got, _ := buildExtraction(flipped, "pdf", acceptanceDoc, "native_pdf"); !got.Statement.HasBlockingIssue() {
-		t.Fatalf("flipped signs were not blocked: %+v", got.Statement.Issues)
+	if got, _ := buildExtraction(flipped, "pdf", acceptanceDoc, "native_pdf"); len(got.Statement.Issues) == 0 {
+		t.Fatalf("flipped signs were not reported: %+v", got.Statement.Issues)
 	}
 
 	omitted := mkAcceptance()
 	omitted.Rows = omitted.Rows[:1]
-	if got, _ := buildExtraction(omitted, "pdf", acceptanceDoc, "native_pdf"); !got.Statement.HasBlockingIssue() {
-		t.Fatalf("omitted row was not blocked: %+v", got.Statement.Issues)
+	if got, _ := buildExtraction(omitted, "pdf", acceptanceDoc, "native_pdf"); len(got.Statement.Issues) == 0 {
+		t.Fatalf("omitted row was not reported: %+v", got.Statement.Issues)
 	}
 
 	noTotals := mkAcceptance()
@@ -229,18 +224,12 @@ func TestStatementEvidence(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	foundUnbalanced := false
-	for _, issue := range missing.Statement.Issues {
-		if issue.Severity == "blocking" && issue.Code == "unbalanced" {
-			foundUnbalanced = true
-		}
-	}
-	if !foundUnbalanced {
+	if !hasIssue(missing, "unbalanced") {
 		t.Fatalf("missing row without doc_totals did not trip arithmetic: %+v", missing.Statement.Issues)
 	}
 
 	// Same-day same-amount rows on distinct lines remain valid, while an
-	// unsigned source amount is unverified (warning) rather than blocking.
+	// unsigned source amount is reported once as unverified.
 	sameDay := ingestion.Document{
 		MIME: "application/pdf", Method: "native_pdf",
 		PDF: &ingestion.PDFAnalysis{Pages: []ingestion.PDFPage{{
@@ -257,7 +246,7 @@ func TestStatementEvidence(t *testing.T) {
 	sameParsed.Summary = documentSummary{Opening: "100.00", Net: "-9.00", Closing: "91.00"}
 	sameParsed.DocTotals = nil
 	same, _ := buildExtraction(sameParsed, "pdf", sameDay, "native_pdf")
-	if same.Statement.HasBlockingIssue() || len(same.Rows) != 2 {
+	if hasIssue(same, "unbalanced") || len(same.Rows) != 2 {
 		t.Fatalf("same-day same-amount lines were rejected: %+v", same.Statement.Issues)
 	}
 	unsigned := ingestion.Document{
@@ -273,7 +262,7 @@ func TestStatementEvidence(t *testing.T) {
 	unsignedParsed.Summary = documentSummary{Opening: "100.00", Net: "-4.50", Closing: "95.50"}
 	unsignedParsed.DocTotals = nil
 	unverified, _ := buildExtraction(unsignedParsed, "pdf", unsigned, "native_pdf")
-	if unverified.Statement.HasBlockingIssue() || len(unverified.Statement.Issues) != 1 || unverified.Statement.Issues[0].Severity != "warning" {
-		t.Fatalf("unsigned source amount should be an unverified warning: %+v", unverified.Statement.Issues)
+	if len(unverified.Statement.Issues) != 1 || !hasIssue(unverified, "source_unverified") {
+		t.Fatalf("unsigned source amount should be one unverified notice: %+v", unverified.Statement.Issues)
 	}
 }

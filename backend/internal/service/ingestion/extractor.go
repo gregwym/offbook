@@ -75,13 +75,12 @@ type Extraction struct {
 	Statement *StatementMetadata `json:"statement,omitempty"`
 }
 
-// StatementIssue is one deterministic or model-reported source check. Blocking
-// issues prevent commit; warnings stay visible without writing partial rows.
+// StatementIssue is one thing the source checks noticed. It tells the owner
+// what to look at in the preview; it never stops an import.
 type StatementIssue struct {
-	Code     string `json:"code"`
-	Message  string `json:"message"`
-	Page     int    `json:"page,omitempty"`
-	Severity string `json:"severity"` // blocking | warning
+	Code    string `json:"code"`
+	Message string `json:"message"`
+	Page    int    `json:"page,omitempty"`
 }
 
 type StatementPage struct {
@@ -142,19 +141,6 @@ type StatementMetadata struct {
 	TargetHost         string              `json:"target_host,omitempty"`
 	Model              string              `json:"model,omitempty"`
 	Effort             string              `json:"effort,omitempty"`
-}
-
-// HasBlockingIssue reports whether any check forbids committing this preview.
-func (m *StatementMetadata) HasBlockingIssue() bool {
-	if m == nil {
-		return false
-	}
-	for _, issue := range m.Issues {
-		if issue.Severity == "blocking" {
-			return true
-		}
-	}
-	return false
 }
 
 // Extractor turns a Document into a neutral Extraction. The deterministic CSV
