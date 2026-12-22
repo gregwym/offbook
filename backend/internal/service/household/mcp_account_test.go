@@ -124,7 +124,6 @@ func TestMCPUnified_AccountActions(t *testing.T) {
 	}
 	linked := seedAccount(t, db, user, "bank")
 	must(db.Model(linked).Update("plaid_account_id", "linked").Error)
-	call(cs, "report_balance", args{"account_id": linked.ID, "balance": "5"}, true)
 	must(db.Model(linked).Update("account_type", "credit_card").Error)
 	for _, name := range []string{"read_accounts", "read_reconciliation", "read_personal_data_health"} {
 		input := args{}

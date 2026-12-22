@@ -488,9 +488,6 @@ type SplitInput struct {
 	Note       *string
 }
 
-// MaxSplits caps lines per transaction.
-const MaxSplits = 20
-
 // ReplaceSplits sets the category splits of a transaction (#438). Rules: flow,
 // non-transfer rows only; at least 2 lines (empty clears); every line non-zero
 // with the parent's sign; lines sum EXACTLY to the parent amount (decimal).
@@ -505,8 +502,8 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 		if t.Kind != model.KindFlow || t.IsTransfer {
 			return nil, fmt.Errorf("%w: only non-transfer flow transactions can be split", ErrInvalidSplits)
 		}
-		if len(in) < 2 || len(in) > MaxSplits {
-			return nil, fmt.Errorf("%w: need between 2 and %d lines", ErrInvalidSplits, MaxSplits)
+		if len(in) < 2 {
+			return nil, fmt.Errorf("%w: need at least 2 lines", ErrInvalidSplits)
 		}
 		sum := decimal.Zero
 		for _, l := range in {
@@ -537,18 +534,15 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 	return s.Get(ctx, userID, id)
 }
 
-// MaxReviewBatch caps one bulk review call.
-const MaxReviewBatch = 500
-
-// ErrInvalidReviewBatch is returned for an empty or oversized id list.
-var ErrInvalidReviewBatch = errors.New("ids must contain 1 to 500 transaction ids")
+// ErrInvalidReviewBatch is returned for an empty id list.
+var ErrInvalidReviewBatch = errors.New("choose at least one transaction")
 
 // SetReviewed marks the given transactions reviewed (reviewed=true) or
 // unreviewed (false) in one statement and returns how many rows changed.
 // Idempotent; ids not owned by the user are ignored. Already-reviewed rows
 // keep their original reviewed_at on re-review.
 func (s *TransactionService) SetReviewed(ctx context.Context, userID int64, ids []int64, reviewed bool) (int64, error) {
-	if len(ids) == 0 || len(ids) > MaxReviewBatch {
+	if len(ids) == 0 {
 		return 0, ErrInvalidReviewBatch
 	}
 	var at *time.Time
@@ -587,7 +581,7 @@ type BulkEditResult struct {
 // skipped. Amounts, dates, review state and the ledger are never touched.
 // Ids the user doesn't own are ignored.
 func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []int64, in BulkEditInput) (*BulkEditResult, error) {
-	if len(ids) == 0 || len(ids) > MaxReviewBatch {
+	if len(ids) == 0 {
 		return nil, ErrInvalidReviewBatch
 	}
 	actions := 0
@@ -624,7 +618,7 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 // the edit (a manual edit, a sync merge, a rule run) is kept as it is.
 // Returns how many rows were restored.
 func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior []repository.BulkEditPrior) (int, error) {
-	if len(prior) == 0 || len(prior) > MaxReviewBatch {
+	if len(prior) == 0 {
 		return 0, ErrInvalidReviewBatch
 	}
 	for _, p := range prior {

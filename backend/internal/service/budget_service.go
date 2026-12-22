@@ -450,17 +450,9 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 	return out, nil
 }
 
-// maxRolloverPeriods bounds how far back rollover looks, so one query stays
-// cheap and a long-lived weekly budget doesn't accumulate unbounded history.
-const maxRolloverPeriods = 36
-
 // carryover returns the balance rolled into the period starting at
-// currentFrom. Zero unless b.Rollover. Policy: the balance starts at
-// b.RolloverStart (default zero) in the period containing the budget's
-// creation; each completed period adds
-// (limit - spent) and the running balance never goes below zero, so an
-// overspent period does not penalize later ones. Each past period adds the
-// limit in effect for it (#580).
+// currentFrom, counted from the period the budget was created in. Zero unless
+// b.Rollover; see RolloverBalance.
 func (s *BudgetService) carryover(ctx context.Context, userID, usdID int64, b *model.Budget, cats []int64, currentFrom time.Time) (repository.BudgetActual, error) {
 	if !b.Rollover {
 		return repository.BudgetActual{}, nil
@@ -481,34 +473,29 @@ func (s *BudgetService) carryoverWith(ctx context.Context, userID, usdID int64, 
 	if currentFrom.Before(start) {
 		return repository.BudgetActual{}, nil
 	}
-	// Walk back at most maxRolloverPeriods from the current period.
-	earliest := currentFrom
-	for i := 0; i < maxRolloverPeriods && earliest.After(start); i++ {
-		earliest = prevPeriodStart(b.Period, earliest)
-	}
-	// Past the lookback cap the starting balance has aged out with the
-	// history it would have been folded into.
-	carry := decimal.Zero
-	if !earliest.After(start) {
-		carry = b.RolloverStart
-	}
-	if !earliest.Before(currentFrom) {
-		return repository.BudgetActual{Amount: carry}, nil
-	}
 	unit := map[string]string{BudgetPeriodWeekly: "week", BudgetPeriodAnnual: "year"}[b.Period]
 	if unit == "" {
 		unit = "month"
 	}
-	spend, err := s.repo.SpendByPeriod(ctx, userID, usdID, cats, unit, earliest, currentFrom)
+	spend, err := s.repo.SpendByPeriod(ctx, userID, usdID, cats, unit, start, currentFrom)
 	if err != nil {
 		return repository.BudgetActual{}, fmt.Errorf("compute rollover: %w", err)
 	}
-	missing := false
-	for p := earliest; p.Before(currentFrom); p = nextPeriodStart(b.Period, p) {
-		missing = missing || spend[p].MissingRate
-		carry = decimal.Max(decimal.Zero, carry.Add(limits.at(p)).Sub(spend[p].Amount))
+	return RolloverBalance(b.Period, b.RolloverStart, start, currentFrom, limits.at, spend), nil
+}
+
+// RolloverBalance is the balance carried into the period starting at current,
+// for personal and household budgets alike. It starts at opening in the
+// budget's first period; each completed period adds the limit in effect for it
+// (#580) less its spending, and the balance never goes below zero, so an
+// overspent period does not penalize later ones.
+func RolloverBalance(period string, opening decimal.Decimal, first, current time.Time, limitAt func(time.Time) decimal.Decimal, spend map[time.Time]repository.BudgetActual) repository.BudgetActual {
+	out := repository.BudgetActual{Amount: opening}
+	for p := first; p.Before(current); p = nextPeriodStart(period, p) {
+		out.MissingRate = out.MissingRate || spend[p].MissingRate
+		out.Amount = decimal.Max(decimal.Zero, out.Amount.Add(limitAt(p)).Sub(spend[p].Amount))
 	}
-	return repository.BudgetActual{Amount: carry, MissingRate: missing}, nil
+	return out
 }
 
 // budgetLimits is a budget's limit history (#580), oldest first, plus its

@@ -49,6 +49,18 @@ func TestTransactionService_ReplaceSplits(t *testing.T) {
 		}
 	})
 
+	t.Run("any number of parts", func(t *testing.T) {
+		lines := make([]service.SplitInput, 25)
+		for i := range lines {
+			lines[i] = service.SplitInput{CategoryID: &a, Amount: d("-4")}
+		}
+		lines[24].Amount = d("-4.10")
+		got, err := svc.ReplaceSplits(ctx, userID, tx.ID, lines)
+		if err != nil || len(got.Splits) != 25 {
+			t.Fatalf("ReplaceSplits: %v", err)
+		}
+	})
+
 	t.Run("split drives category spend, exactly once", func(t *testing.T) {
 		got, err := svc.ReplaceSplits(ctx, userID, tx.ID, []service.SplitInput{
 			{CategoryID: &a, Amount: d("-60.05")},

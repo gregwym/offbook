@@ -60,6 +60,14 @@ describe('SplitTransactionModal (#438)', () => {
     })
   })
 
+  it('takes more than 20 parts', () => {
+    setup()
+    const add = screen.getByRole('button', { name: /add (a )?(part|line|split)/i })
+    for (let i = 0; i < 22; i++) fireEvent.click(add)
+    expect(screen.getByLabelText('Amount for part 24')).toBeInTheDocument()
+    expect(add).toBeEnabled()
+  })
+
   it('shows the server error and stays open', async () => {
     server.use(
       http.put('/api/v1/transactions/:id/splits', () =>

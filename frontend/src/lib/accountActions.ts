@@ -18,9 +18,8 @@ export function isBrokerage(a: Account): boolean {
   return a.account_type === 'investment' || a.account_type === 'crypto'
 }
 
-// canUpdateBalance: manual cash-style accounts only. Plaid accounts get their
-// balance from sync (the backend refuses them), and a brokerage balance is
-// positions × prices, not one number the user can type.
+// canUpdateBalance: a brokerage balance is positions × prices, not one number
+// the user can type. Every other account takes a reported balance, linked or not.
 export function canUpdateBalance(a: Account): boolean {
-  return !a.plaid_item_id && !a.plaid_account_id && !isBrokerage(a)
+  return !isBrokerage(a)
 }

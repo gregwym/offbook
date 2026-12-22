@@ -230,8 +230,6 @@ func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ACCOUNT"})
 	case errors.Is(err, service.ErrBalanceAsOfInFuture):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-	case errors.Is(err, service.ErrAccountPlaidManaged):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_MANAGED"})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 	}

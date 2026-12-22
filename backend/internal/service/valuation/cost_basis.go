@@ -12,11 +12,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// ErrFXUnavailable is returned by Recompute when the trade-date FX rate
-// needed to convert a cash leg into the user's primary currency isn't
-// present in `prices`. Surface to the caller so they can fall back to
-// "cost basis unknown" rather than booking a wrong number.
-var ErrFXUnavailable = errors.New("cost basis: no FX rate for trade date")
+// errNoRate marks a cash leg whose trade-date rate isn't in `prices`.
+var errNoRate = errors.New("cost basis: no FX rate for trade date")
 
 // RecomputeResult is what Recompute returns for one (account × asset)
 // after walking the full trade history. Quantity always reflects the
@@ -24,10 +21,9 @@ var ErrFXUnavailable = errors.New("cost basis: no FX rate for trade date")
 // canonical, never approximated. CostBasis is denominated in the
 // user's primary currency.
 //
-// HasCostBasis reports whether any trade contributed to the running
-// cost basis. If false, callers should store position.cost_basis as
-// NULL — "unknown" is the honest answer when we have only transfer
-// rows with no priced cash partner.
+// HasCostBasis is false when no trade contributed to the running cost
+// basis, or when one of them has no exchange rate for its date. Callers
+// then store position.cost_basis as NULL: unknown.
 type RecomputeResult struct {
 	Quantity     decimal.Decimal
 	CostBasis    decimal.Decimal
@@ -51,9 +47,9 @@ type RecomputeResult struct {
 //
 // FX uses prices.LatestPriceAt at the trade date with no age
 // gate — trade-date FX is the canonical lookup. If no price row exists
-// for the (cash_asset → primary) pair at-or-before the trade date,
-// Recompute returns ErrFXUnavailable. When cash_asset == primary the
-// hop is skipped entirely.
+// for the (cash_asset → primary) pair at-or-before the trade date, the
+// quantity is still counted and the cost basis is unknown. When
+// cash_asset == primary the hop is skipped entirely.
 //
 // userID + assetID are required for tenant scoping; primaryAssetID is
 // the user's primary_currency_asset_id (read once by the caller).
@@ -82,6 +78,7 @@ func Recompute(
 	qty := decimal.Zero
 	cb := decimal.Zero
 	hasCB := false
+	noRate := false
 
 	for _, t := range txns {
 		if t.Amount.IsZero() {
@@ -90,6 +87,11 @@ func Recompute(
 		// Paired trade — try to derive a priced cash leg.
 		if t.TransferPairID != nil {
 			cashAmtPrimary, hadCash, err := pairedCashInPrimary(ctx, txRepo, prices, t, primaryAssetID)
+			if errors.Is(err, errNoRate) {
+				noRate = true
+				qty = qty.Add(t.Amount)
+				continue
+			}
 			if err != nil {
 				return RecomputeResult{}, err
 			}
@@ -130,6 +132,10 @@ func Recompute(
 			}
 		}
 		qty = qty.Add(t.Amount)
+	}
+
+	if noRate {
+		return RecomputeResult{Quantity: qty}, nil
 	}
 
 	// Quantity bottomed out — reset basis. Otherwise rounding noise can
@@ -174,7 +180,7 @@ func pairedCashInPrimary(
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return decimal.Zero, false, fmt.Errorf("%w: %d → %d on %s",
-				ErrFXUnavailable, pair.AssetID, primaryAssetID, t.TransactionDate.Format("2006-01-02"))
+				errNoRate, pair.AssetID, primaryAssetID, t.TransactionDate.Format("2006-01-02"))
 		}
 		return decimal.Zero, false, fmt.Errorf("cost basis: fx lookup: %w", err)
 	}
