@@ -3,7 +3,6 @@ package prices
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -18,17 +17,13 @@ import (
 // alphaVantageBaseURL is the public API root. Overridable for tests.
 const alphaVantageBaseURL = "https://www.alphavantage.co"
 
-// marketClose is a UTC hour at or after the US close all year round.
-const marketClose = 21 * time.Hour
-
-// ErrQuotaReached means Alpha Vantage stopped answering: the day's free
-// requests are used up, or the key was refused. Its message quotes the key, so
-// it is never passed on.
-var ErrQuotaReached = errors.New("alphavantage: daily request limit reached or key refused")
-
-// AlphaVantage quotes US-listed stocks, ETFs and funds (ADR-0014). The free
-// key allows 25 symbols a day, one per call; the caller passes the oldest
-// prices first, so a larger portfolio rotates across days.
+// AlphaVantage is the keyed, opt-in equity/ETF/fund provider (#372,
+// ADR-0014 equity addendum) — a reliability fallback behind Stooq's free
+// feed, active only when an API key is configured (ALPHA_VANTAGE_API_KEY).
+// GLOBAL_QUOTE serves one symbol per call, and the free tier is heavily
+// rate-limited, so Pause paces consecutive calls within one Fetch. A
+// rate-limited or unknown symbol degrades to skipped, never an error —
+// the batch must survive one bad/throttled symbol.
 type AlphaVantage struct {
 	baseURL string
 	apiKey  string
@@ -37,13 +32,18 @@ type AlphaVantage struct {
 	pause   time.Duration
 }
 
+// NewAlphaVantage returns a provider using the given API key. Construct it
+// only when the key is non-empty — an empty key would 200 with an
+// "Information" error for every symbol, i.e. the provider would be live but
+// useless.
 func NewAlphaVantage(apiKey string) *AlphaVantage {
 	return &AlphaVantage{
 		baseURL: alphaVantageBaseURL,
 		apiKey:  apiKey,
 		client:  &http.Client{Timeout: 15 * time.Second},
 		now:     time.Now,
-		pause:   1500 * time.Millisecond, // the free key allows one call a second
+		// Free tier is ~5 requests/minute; 12s between calls stays under it.
+		pause: 12 * time.Second,
 	}
 }
 
@@ -53,7 +53,8 @@ func (a *AlphaVantage) WithBaseURL(u string) *AlphaVantage {
 	return a
 }
 
-// WithPause overrides the pause between symbols (tests).
+// WithPause overrides the between-symbol pause (tests; production callers
+// should leave the free-tier-safe default alone).
 func (a *AlphaVantage) WithPause(d time.Duration) *AlphaVantage {
 	a.pause = d
 	return a
@@ -61,20 +62,25 @@ func (a *AlphaVantage) WithPause(d time.Duration) *AlphaVantage {
 
 func (a *AlphaVantage) Name() string { return "alphavantage" }
 
+// Supports: equities and funds, same US-only assumption as Stooq — bare
+// tickers resolve against the primary US listing.
 func (a *AlphaVantage) Supports(asset model.Asset) bool {
 	return asset.Kind == model.AssetKindEquity || asset.Kind == model.AssetKindFund
 }
 
-// Fetch asks for one symbol at a time and stops at the first failure, returning
-// the quotes it already has.
 func (a *AlphaVantage) Fetch(ctx context.Context, assets []model.Asset, quote model.Asset) ([]Quote, error) {
-	// US listings are quoted in USD.
+	if len(assets) == 0 {
+		return nil, nil
+	}
+	// GLOBAL_QUOTE prices in the listing's native currency; this provider
+	// only covers the US-listed symbol set, so require a USD quote.
 	if quote.Kind != model.AssetKindFiat || !strings.EqualFold(quote.Symbol, "USD") {
 		return nil, nil
 	}
+
 	out := make([]Quote, 0, len(assets))
 	for i, asset := range assets {
-		if i > 0 {
+		if i > 0 && a.pause > 0 {
 			select {
 			case <-ctx.Done():
 				return out, ctx.Err()
@@ -83,31 +89,34 @@ func (a *AlphaVantage) Fetch(ctx context.Context, assets []model.Asset, quote mo
 		}
 		q, ok, err := a.fetchOne(ctx, asset.Symbol)
 		if err != nil {
-			return out, err
+			return nil, err
 		}
-		if ok {
-			q.AssetID, q.QuoteAssetID = asset.ID, quote.ID
-			out = append(out, q)
+		if !ok {
+			continue
 		}
+		q.AssetID = asset.ID
+		q.QuoteAssetID = quote.ID
+		out = append(out, q)
 	}
 	return out, nil
 }
 
-// fetchOne returns ok=false for a symbol Alpha Vantage doesn't know.
+// fetchOne returns the latest quote for one symbol. ok=false means the
+// upstream has no usable quote right now (unknown symbol, rate limit,
+// invalid key) — a coverage/availability gap, not a transport failure, so
+// it degrades to skipped rather than aborting the batch. err is reserved
+// for actual transport/protocol failures.
 func (a *AlphaVantage) fetchOne(ctx context.Context, symbol string) (Quote, bool, error) {
-	query := url.Values{"function": {"GLOBAL_QUOTE"}, "symbol": {strings.ToUpper(symbol)}, "apikey": {a.apiKey}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, a.baseURL+"/query?"+query.Encode(), nil)
+	u := fmt.Sprintf("%s/query?function=GLOBAL_QUOTE&symbol=%s&apikey=%s",
+		a.baseURL, url.QueryEscape(strings.ToUpper(symbol)), url.QueryEscape(a.apiKey))
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
 	if err != nil {
-		return Quote{}, false, errors.New("alphavantage: build request")
+		return Quote{}, false, fmt.Errorf("alphavantage: build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
+
 	resp, err := a.client.Do(req)
 	if err != nil {
-		// url.Error prints the URL, which carries the key.
-		var ue *url.Error
-		if errors.As(err, &ue) {
-			err = ue.Err
-		}
 		return Quote{}, false, fmt.Errorf("alphavantage: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -115,32 +124,25 @@ func (a *AlphaVantage) fetchOne(ctx context.Context, symbol string) (Quote, bool
 		return Quote{}, false, fmt.Errorf("alphavantage: unexpected status %d for %s", resp.StatusCode, symbol)
 	}
 
+	// Every GLOBAL_QUOTE field, numeric or not, arrives as a JSON string.
 	var body struct {
-		Quote       map[string]string `json:"Global Quote"` // every field is a string
-		Note        string            `json:"Note"`
-		Information string            `json:"Information"`
+		GlobalQuote map[string]string `json:"Global Quote"`
+		Note        string            `json:"Note"`        // rate limit
+		Information string            `json:"Information"` // bad key / other error
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
 		return Quote{}, false, fmt.Errorf("alphavantage: decode response: %w", err)
 	}
-	if body.Note != "" || body.Information != "" {
-		return Quote{}, false, ErrQuotaReached
+	if body.Note != "" || body.Information != "" || len(body.GlobalQuote) == 0 {
+		return Quote{}, false, nil
 	}
-	raw := body.Quote["05. price"]
-	if raw == "" {
+	raw, ok := body.GlobalQuote["05. price"]
+	if !ok || raw == "" {
 		return Quote{}, false, nil
 	}
 	price, err := decimal.NewFromString(raw)
 	if err != nil {
 		return Quote{}, false, fmt.Errorf("alphavantage: bad price %q for %s: %w", raw, symbol, err)
 	}
-	traded, err := time.Parse(time.DateOnly, body.Quote["07. latest trading day"])
-	if err != nil {
-		return Quote{}, false, fmt.Errorf("alphavantage: bad trading day for %s: %w", symbol, err)
-	}
-	asOf := traded.Add(marketClose)
-	if now := a.now().UTC(); asOf.After(now) {
-		asOf = now // still trading
-	}
-	return Quote{Price: price, AsOf: asOf}, true, nil
+	return Quote{Price: price, AsOf: a.now().UTC()}, true, nil
 }

@@ -20,10 +20,6 @@ type PriceRepository interface {
 	// matches.
 	LatestPriceAt(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) (*model.Price, error)
 
-	// LatestDates maps each asset to its newest price date, in any currency.
-	// Assets without a price are absent.
-	LatestDates(ctx context.Context, assetIDs []int64) (map[int64]time.Time, error)
-
 	// ListHistory returns prices for (assetID, quoteAssetID) ordered by
 	// as_of ASC, within [from, to). Used by the net-worth trend chart.
 	ListHistory(ctx context.Context, assetID, quoteAssetID int64, from, to time.Time) ([]model.Price, error)
@@ -58,25 +54,6 @@ func (r *priceRepo) LatestPriceAt(ctx context.Context, assetID, quoteAssetID int
 		return nil, err
 	}
 	return &p, nil
-}
-
-func (r *priceRepo) LatestDates(ctx context.Context, assetIDs []int64) (map[int64]time.Time, error) {
-	var rows []struct {
-		AssetID int64
-		AsOf    time.Time
-	}
-	if err := r.db.WithContext(ctx).Model(&model.Price{}).
-		Select("asset_id, MAX(as_of) AS as_of").
-		Where("asset_id IN ?", assetIDs).
-		Group("asset_id").
-		Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make(map[int64]time.Time, len(rows))
-	for _, row := range rows {
-		out[row.AssetID] = row.AsOf
-	}
-	return out, nil
 }
 
 func (r *priceRepo) ListHistory(ctx context.Context, assetID, quoteAssetID int64, from, to time.Time) ([]model.Price, error) {

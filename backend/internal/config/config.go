@@ -45,7 +45,10 @@ type Config struct {
 	ClaudeAPIKey  string
 	OllamaBaseURL string
 
-	// AlphaVantageAPIKey turns on stock, ETF and fund quotes (ADR-0014).
+	// AlphaVantageAPIKey (#372, ADR-0014 equity addendum) enables the keyed
+	// equity/ETF price provider as a reliability fallback behind the keyless
+	// Stooq default. Optional — absent means the fallback is simply unused;
+	// Stooq alone still covers the default path.
 	AlphaVantageAPIKey string
 
 	// Monitoring & alerting (#360). All optional; when neither notifier URL
@@ -107,6 +110,12 @@ func (c Config) PlaidConfigured() bool {
 // The AI service hides Claude from settings when this is false.
 func (c Config) ClaudeConfigured() bool {
 	return c.ClaudeAPIKey != ""
+}
+
+// AlphaVantageConfigured reports whether the keyed equity/ETF fallback
+// provider should be wired in alongside the always-on keyless Stooq default.
+func (c Config) AlphaVantageConfigured() bool {
+	return c.AlphaVantageAPIKey != ""
 }
 
 // ResolveAppEnv normalizes and validates APP_ENV. Empty → "dev" (the default

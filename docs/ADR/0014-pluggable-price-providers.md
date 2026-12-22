@@ -121,10 +121,24 @@ Picks the deferred Tier-3 equity source. Same seam, no changes to the
 `Provider` interface or orchestration contract above — plus one fix the new
 providers exposed.
 
-### Provider
+### Providers
 
-Stooq was the keyless default until it closed its quote endpoint in 2026. See
-[the replacement](#addendum-2026-12-22-any-price-counts-and-stock-quotes-come-from-alpha-vantage).
+- **Stooq** (`internal/service/prices/stooq.go`) — keyless default. One CSV
+  request (`/q/l/?s=...&f=sd2t2ohlcv&h&e=csv`) covers every held equity/fund
+  symbol in a single call, batched the same way CoinGecko batches coin IDs.
+  Ticker→provider-symbol mapping is a static transform (`<ticker>.us`,
+  lowercased) rather than a lookup table — Stooq's US-listing convention is
+  regular enough not to need one. Coverage is US-listed equities/ETFs/funds
+  only; anything else is silently unsupported and surfaces as skipped.
+- **AlphaVantage** (`internal/service/prices/alphavantage.go`) — keyed,
+  opt-in reliability fallback for the same asset kinds, active only when
+  `ALPHA_VANTAGE_API_KEY` is set. `GLOBAL_QUOTE` is one call per symbol, so a
+  `Pause` (default 12s) keeps a multi-symbol `Fetch` inside the free tier's
+  ~5 req/min ceiling. Registered after Stooq, so it only ever picks up
+  symbols Stooq's pass didn't cover.
+
+Both are US-only for now (Out of Scope in #372); non-US coverage is a future
+provider, not a change to these two.
 
 ### Fix: provider errors no longer abort the whole refresh
 
@@ -168,27 +182,13 @@ For missing USDC/USD days, use a local estimate of 1 with source
 the two assets distinct. Other missing closes remain gaps for a later
 refresh. Historical valuation can still use an older observation.
 
-## Addendum (2026-12-22): any price counts, and stock quotes come from Alpha Vantage
+## Addendum (2026-12-22): any price counts
 
-**Any price counts.** Valuation used to ignore a price older than 7 days, so a
-quote feed that stopped for a week removed whole holdings from net worth. No
-cutoff is right for every asset: a private fund is priced once a quarter. The
-latest price on or before the valuation date now counts whatever its age, in
-account balances, net worth, allocation and the trend alike. The API returns the
-date of the oldest price used and the pages show it. Only a holding that never
-had a price makes a total partial. See `TestValue_OldPriceStillCounts` and
+Valuation used to ignore a price older than 7 days, so a quote feed that stopped
+for a week removed whole holdings from net worth. No cutoff is right for every
+asset: a private fund is priced once a quarter. The latest price on or before
+the valuation date now counts whatever its age, in account balances, net worth,
+allocation and the trend alike. The API returns the date of the oldest price
+used and the pages show it. Only a holding that never had a price makes a total
+partial. See `TestValue_OldPriceStillCounts` and
 `TestAggregator_OldPriceStillCounts`.
-
-**Quotes do not depend on where a holding came from.** A bank connection that
-needs signing in again stops new quantities, not new prices.
-[AlphaVantage](../../backend/internal/service/prices/alphavantage.go) quotes
-stocks, ETFs and funds when the server has `ALPHA_VANTAGE_API_KEY`. Its free tier
-allows one request per second and 25 per day, one symbol each. A refresh
-therefore asks for the holdings with the oldest prices first and stops when the
-daily allowance is used, keeping the quotes it already has. A book with more
-than 25 such holdings is updated over several days. See
-`TestRefreshForUser_DailyLimitRotatesOldestFirst`.
-
-Rejected: Yahoo has no public API and blocks automated clients. Stooq removed
-its endpoint. Tiingo, Twelve Data and EODHD cost money for this use or restrict
-display on their free tiers.

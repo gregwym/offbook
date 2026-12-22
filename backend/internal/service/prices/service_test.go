@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"slices"
 	"testing"
 	"time"
 
@@ -306,78 +305,6 @@ func TestRefreshForUser_ProviderErrorDegradesRatherThanAborts(t *testing.T) {
 	}
 	if len(result.Skipped) != 1 || result.Skipped[0] != "BTC" {
 		t.Errorf("Skipped = %v, want [BTC] (the failing provider's asset)", result.Skipped)
-	}
-}
-
-// limitedProvider quotes the first assets it is given, then runs out.
-type limitedProvider struct {
-	limit int
-	asOf  time.Time
-	asked []string
-}
-
-func (p *limitedProvider) Name() string                { return "limited-fake" }
-func (p *limitedProvider) Supports(a model.Asset) bool { return a.Kind == model.AssetKindEquity }
-func (p *limitedProvider) Fetch(_ context.Context, assets []model.Asset, quote model.Asset) ([]prices.Quote, error) {
-	var out []prices.Quote
-	for i, a := range assets {
-		p.asked = append(p.asked, a.Symbol)
-		if i == p.limit {
-			return out, prices.ErrQuotaReached
-		}
-		out = append(out, prices.Quote{AssetID: a.ID, QuoteAssetID: quote.ID, Price: decimal.NewFromInt(7), AsOf: p.asOf})
-	}
-	return out, nil
-}
-
-// TestRefreshForUser_DailyLimitRotatesOldestFirst: with a source that can't
-// cover the whole portfolio in a day, each run updates the oldest prices, keeps
-// what it got before the limit, and names the rest.
-func TestRefreshForUser_DailyLimitRotatesOldestFirst(t *testing.T) {
-	g := openTestDB(t)
-	ctx := context.Background()
-	userID := seedUser(t, g)
-	usd := testutil.LookupUSDAssetID(t, g)
-	acct := seedAccount(t, g, userID)
-	now := time.Now().UTC().Truncate(time.Second)
-	repo := repository.NewPriceRepository(g)
-	symbols := map[int]string{}
-	for i, age := range []int{1, 3, 0, 2} { // days; 0 = never priced
-		id := seedEquityAsset(t, g, usd)
-		seedPosition(t, g, userID, acct.ID, id, "1")
-		var a model.Asset
-		if err := g.First(&a, id).Error; err != nil {
-			t.Fatalf("load asset: %v", err)
-		}
-		symbols[i] = a.Symbol
-		if age > 0 {
-			if err := repo.Insert(ctx, &model.Price{AssetID: id, QuoteAssetID: usd, AsOf: now.AddDate(0, 0, -age), Price: decimal.NewFromInt(5), Source: "manual"}); err != nil {
-				t.Fatalf("insert price: %v", err)
-			}
-		}
-	}
-	source := &limitedProvider{limit: 2, asOf: now}
-	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo, source)
-
-	for run, want := range [][]string{
-		{symbols[2], symbols[1], symbols[3]},
-		{symbols[3], symbols[0], symbols[2]},
-	} {
-		source.asked = nil
-		if run == 1 {
-			source.asOf = now.Add(time.Second)
-		}
-		result, err := svc.RefreshForUser(ctx, userID)
-		if err != nil {
-			t.Fatalf("RefreshForUser: %v", err)
-		}
-		if result.Refreshed != 2 || len(result.Skipped) != 2 {
-			t.Errorf("run %d: refreshed=%d skipped=%v, want 2 and 2", run, result.Refreshed, result.Skipped)
-		}
-		// Equal ages may swap; the run's updated pair is what matters.
-		if len(source.asked) != 3 || !slices.Equal(source.asked[:2], want[:2]) {
-			t.Errorf("run %d asked %v, want %v first", run, source.asked, want[:2])
-		}
 	}
 }
 
