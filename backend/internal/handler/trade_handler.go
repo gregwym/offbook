@@ -87,10 +87,6 @@ func (h *TradeHandler) writeError(c *gin.Context, err error) {
 		errors.Is(err, service.ErrSecurityEqualsQuote),
 		errors.Is(err, service.ErrMissingDate):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_TRADE"})
-	case errors.Is(err, service.ErrSellExceedsHoldings):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INSUFFICIENT_HOLDING"})
-	case errors.Is(err, service.ErrTradeFXUnavailable):
-		c.JSON(http.StatusUnprocessableEntity, gin.H{"error": err.Error(), "code": "FX_UNAVAILABLE"})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 	}

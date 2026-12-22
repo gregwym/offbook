@@ -126,24 +126,23 @@ describe('Update balance (#504)', () => {
   it('shows the server error and keeps the form open', async () => {
     server.use(
       http.post('/api/v1/accounts/:id/balance', () =>
-        HttpResponse.json({ error: "this account's balance comes from its bank connection", code: 'PLAID_MANAGED' }, { status: 409 }),
+        HttpResponse.json({ error: 'the date must not be in the future', code: 'BALANCE_AS_OF_IN_FUTURE' }, { status: 400 }),
       ),
     )
     renderPage(<AccountsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Update balance for Checking' }))
     fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
-    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('bank connection'))
+    await waitFor(() => expect(screen.getByRole('alert')).toHaveTextContent('must not be in the future'))
     expect(screen.getByRole('button', { name: 'Save balance' })).toBeEnabled()
   })
 
-  it('is not offered on Plaid-linked accounts', async () => {
+  it('is offered on linked cash accounts', async () => {
     server.use(
       http.get('/api/v1/accounts', () =>
         HttpResponse.json({ data: [{ ...account1, plaid_item_id: 'item-1', plaid_account_id: 'acc-1' }], total: 1 }),
       ),
     )
     renderPage(<AccountsPage />)
-    await screen.findAllByText('Checking')
-    expect(screen.queryByRole('button', { name: /update balance/i })).toBeNull()
+    expect(await screen.findByRole('button', { name: 'Update balance for Checking' })).toBeEnabled()
   })
 })

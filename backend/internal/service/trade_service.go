@@ -22,9 +22,7 @@ var (
 	ErrInvalidPrice        = errors.New("price must be > 0")
 	ErrUnsupportedAccount  = errors.New("trades may only be recorded on brokerage-type accounts")
 	ErrUnknownAsset        = errors.New("asset not found")
-	ErrTradeFXUnavailable  = errors.New("no FX rate available for trade date — set the rate in prices first")
 	ErrCashAssetMismatch   = errors.New("cash leg must be in the account's primary quote asset")
-	ErrSellExceedsHoldings = errors.New("sell quantity exceeds current holding")
 	ErrSecurityEqualsQuote = errors.New("trade asset must differ from the account's cash asset")
 )
 
@@ -157,25 +155,6 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		cashAmount = cashTotal
 	}
 
-	// Pre-check: a sell can't exceed the current holding. Read the
-	// security position first (cheap; one indexed row).
-	if kind == "sell" {
-		positions, err := s.positions.ListByAccountID(ctx, userID, accountID)
-		if err != nil {
-			return nil, fmt.Errorf("trade: load positions: %w", err)
-		}
-		held := decimal.Zero
-		for _, p := range positions {
-			if p.AssetID == in.AssetID {
-				held = p.Quantity
-				break
-			}
-		}
-		if in.Quantity.GreaterThan(held) {
-			return nil, ErrSellExceedsHoldings
-		}
-	}
-
 	descSec := tradeDescription(kind, in.Quantity, in.Price)
 	descCash := descSec // mirror on both legs so the transaction list reads
 	method := "manual"
@@ -242,12 +221,11 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		}
 
 		// Recompute the security position from history (quantity + cost
-		// basis). The recompute is canonical; we don't trust deltas.
+		// basis). The recompute is canonical; we don't trust deltas. A sale
+		// larger than the recorded holding leaves it negative until the missing
+		// purchase is added.
 		secResult, err := valuation.Recompute(ctx, txRepo, s.prices, userID, accountID, in.AssetID, user.PrimaryCurrencyAssetID)
 		if err != nil {
-			if errors.Is(err, valuation.ErrFXUnavailable) {
-				return ErrTradeFXUnavailable
-			}
 			return fmt.Errorf("recompute security: %w", err)
 		}
 		secPos := &model.Position{

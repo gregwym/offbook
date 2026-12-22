@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"gorm.io/gorm"
@@ -27,8 +26,7 @@ type RebuildPositionsResult struct {
 // basis via valuation.Recompute) and upserts the position. Safe to re-run.
 //
 // When a trade's cost basis can't be priced (no trade-date FX), the pair still
-// gets its quantity materialized from the raw fold with cost basis left
-// unknown — the quantity invariant must hold even when valuation can't.
+// gets its quantity, with cost basis left unknown.
 //
 // The whole pass runs in one transaction so positions never observe a
 // half-rebuilt state.
@@ -58,16 +56,7 @@ func RebuildPositions(
 		for _, p := range pairs {
 			rc, err := valuation.Recompute(ctx, txRepo, prices, userID, p.AccountID, p.AssetID, user.PrimaryCurrencyAssetID)
 			if err != nil {
-				if !errors.Is(err, valuation.ErrFXUnavailable) {
-					return fmt.Errorf("rebuild positions: recompute (acct=%d asset=%d): %w", p.AccountID, p.AssetID, err)
-				}
-				// Cost basis needs an FX rate we don't have. Fall back to the
-				// raw fold so quantity is still correct; cost basis stays NULL.
-				qty, ferr := txRepo.FoldQuantity(ctx, userID, p.AccountID, p.AssetID)
-				if ferr != nil {
-					return fmt.Errorf("rebuild positions: fold fallback (acct=%d asset=%d): %w", p.AccountID, p.AssetID, ferr)
-				}
-				rc = valuation.RecomputeResult{Quantity: qty}
+				return fmt.Errorf("rebuild positions: recompute (acct=%d asset=%d): %w", p.AccountID, p.AssetID, err)
 			}
 
 			pos := &model.Position{

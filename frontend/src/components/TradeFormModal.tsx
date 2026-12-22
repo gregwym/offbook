@@ -1,7 +1,7 @@
 // TradeFormModal records a paired-row trade against a single brokerage
 // account. Backend (POST /accounts/:id/trades — service.TradeService)
 // validates the rest: the account must be brokerage-type, the asset
-// cannot equal the account's cash sleeve, sells cannot exceed holdings.
+// cannot equal the account's cash sleeve.
 //
 // Asset resolution is symbol+kind based: the user picks from the known
 // list or types a new ticker — on submit we ensure (find-or-create) the

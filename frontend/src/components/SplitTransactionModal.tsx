@@ -153,7 +153,6 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
         <button
           type="button"
           onClick={() => { setAutoLast(false); setLines((ls) => [...ls, { category: '', amount: remaining.startsWith('-') ? '' : remaining === '0' ? '' : asInput(remaining) }]) }}
-          disabled={lines.length >= 20}
           className="min-h-9 text-sm text-indigo-700 underline"
         >
           + Add part
