@@ -3,7 +3,7 @@
 // (household) render the same component. Read-only by design; clickable
 // affordances are limited to category drill-down and "full page →" pills.
 //
-// The 5 bands map to docs/designs/App Hierarchy v6.html §06:
+// The five bands:
 //   1) Net worth headline + trend line
 //   2) Allocation (donut by asset kind)
 //   3) Spending by category (current month; personal can step back, #607)

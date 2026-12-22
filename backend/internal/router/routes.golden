@@ -42,7 +42,6 @@ GET /api/v1/categorization-rules/analysis
 GET /api/v1/categorization-rules/apply-runs/latest
 GET /api/v1/categorization-verdicts
 GET /api/v1/dashboard/allocation
-GET /api/v1/dashboard/budget-alerts
 GET /api/v1/dashboard/cash-flow
 GET /api/v1/dashboard/category-trend
 GET /api/v1/dashboard/net-worth

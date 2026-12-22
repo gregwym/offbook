@@ -15,7 +15,9 @@ RUN CGO_ENABLED=0 GOOS=linux go build -trimpath \
 FROM alpine:3.19
 # PDF text/page facts and raster fallback run inside this backend image; the
 # NAS host is not modified and the process still runs as the non-root app user.
-RUN apk add --no-cache ca-certificates tzdata poppler-utils font-liberation && adduser -D -u 10001 app
+# postgresql16-client provides pg_dump for the backups in BACKUP_DIR.
+RUN apk add --no-cache ca-certificates tzdata poppler-utils font-liberation postgresql16-client \
+	&& adduser -D -u 10001 app && install -d -o app /backups
 WORKDIR /app
 COPY --from=build /out/server /app/server
 COPY migrations /app/migrations

@@ -1,6 +1,6 @@
 # ADR-0020: In-app job runner for periodic maintenance
 
-Status: Accepted (M13 / #359)
+Status: Accepted (M13 / #359). [ADR 0041](0041-one-instance.md) moves backups into this runner too and removes the systemd timers mentioned below.
 
 ## Context
 
@@ -15,7 +15,7 @@ remembering a CLI:
   `prices.Scheduler` goroutine, the only scheduled job on the instance.
 
 Each new periodic need was becoming ad hoc (gap E3 in
-`docs/PRODUCTION-READINESS.md`). We need one mechanism.
+the readiness review). We need one mechanism.
 
 Two options (from #359):
 

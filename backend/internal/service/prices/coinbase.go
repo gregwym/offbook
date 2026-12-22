@@ -3,9 +3,12 @@ package prices
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"time"
+	"unicode"
 
 	"github.com/shopspring/decimal"
 
@@ -18,21 +21,21 @@ func (s *Service) WithCoinbaseHistory(months int) *Service {
 	return s
 }
 
-// Tickers alone cannot identify older Plaid security legs classified as fiat.
-var coinbaseNames = map[string]string{
-	"BTC": "Bitcoin", "ETH": "Ethereum", "SOL": "Solana", "ATOM": "Cosmos",
-	"GRT": "The Graph", "ADA": "Cardano", "USDC": "USD Coin",
-}
-
+// coinbaseAsset reports whether Coinbase can be asked about the asset: any
+// coin under its ticker, including one an older bank record filed as a
+// currency under the coin's name. A real currency is named by its own code.
 func coinbaseAsset(a model.Asset, plaidSecurity bool) bool {
-	name, ok := coinbaseNames[a.Symbol]
-	if !ok || (a.DisplayName != nil && *a.DisplayName != a.Symbol && *a.DisplayName != name) {
+	if strings.ContainsFunc(a.Symbol, func(r rune) bool { return !unicode.IsUpper(r) && !unicode.IsDigit(r) }) {
 		return false
 	}
-	return a.Kind == model.AssetKindCrypto || (a.Kind == model.AssetKindFiat && plaidSecurity && a.DisplayName != nil && *a.DisplayName == name)
+	return a.Kind == model.AssetKindCrypto ||
+		(a.Kind == model.AssetKindFiat && plaidSecurity && a.DisplayName != nil && *a.DisplayName != a.Symbol)
 }
 
 const day = time.Hour * 24
+
+// errNotListed means Coinbase does not trade the coin, so it has no history.
+var errNotListed = errors.New("not listed on Coinbase")
 
 func (s *Service) backfillUSD(ctx context.Context, userID int64, assets map[int64]model.Asset, usd int64, result *RefreshResult) error {
 	today := result.AsOf.Truncate(day)
@@ -78,6 +81,9 @@ func (s *Service) backfillUSD(ctx context.Context, userID int64, assets map[int6
 				from = today.Add(-day)
 			}
 			rows, err := coinbaseCloses(ctx, client, a, usd, from, end, covered)
+			if errors.Is(err, errNotListed) {
+				break
+			}
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()
@@ -132,6 +138,9 @@ func coinbaseCloses(ctx context.Context, client *http.Client, a model.Asset, usd
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode == http.StatusNotFound {
+		return nil, errNotListed
+	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}

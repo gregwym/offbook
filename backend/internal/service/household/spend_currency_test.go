@@ -91,7 +91,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	personal.SetClock(clock)
 	router := gin.New()
 	api := router.Group("/api/v1")
-	handler.NewDashboardHandler(personal, nil).Register(api)
+	handler.NewDashboardHandler(personal).Register(api)
 	handler.NewBudgetHandler(service.NewBudgetService(repository.NewBudgetRepository(db), repository.NewCategoryRepository(db))).Register(api)
 	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(api)
 

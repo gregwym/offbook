@@ -164,12 +164,6 @@ export async function activityEvidence(accountID: number, choice?: { id: number;
   return res.data.data
 }
 
-// listImportHistory returns the account's committed imports, newest first (#376).
-export async function listImportHistory(accountID: number): Promise<ImportHistoryEntry[]> {
-  const res = await apiClient.get<ApiList<ImportHistoryEntry>>(`/accounts/${accountID}/imports`)
-  return res.data.data
-}
-
 // listImportActivity returns committed history and resumable work separately.
 // Resumable jobs are never mixed into the undoable rows.
 export async function listImportActivity(accountID: number): Promise<ImportActivity> {

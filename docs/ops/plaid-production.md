@@ -14,25 +14,11 @@ Every Link session and institution lookup asks for US and Canadian institutions.
 
 On INVALID_PRODUCT from Plaid, ordinary new connections retry without Identity, then with each extra consent separately (Investments first), then Transactions alone, each step first with both countries and then the US alone. The page reports reduced scope, also after Link closes. Reauthorization and investment-only requests only use the US-only check. Check [billing](https://plaid.com/docs/account/billing/) for your plan. Transactions can incur subscription fees on linking. For portfolios with permission, the initial sync can start separate holdings and investment transaction charges. Consent alone on a bank or card does not trigger investment sync. Items with Investments already added retain their holdings checks, including when a portfolio is no longer present locally. Explicitly missing consent still prevents the request.
 
-## OAuth redirect URI strategy for Tailscale-private hosts
+## OAuth redirect
 
-Plaid's OAuth-based institutions (most large US banks in **production** —
-sandbox mostly doesn't require this) send the user back to a `redirect_uri`
-that must be:
+Most large US banks send the browser back to a `redirect_uri` after sign-in. In production it must be HTTPS, registered in the Plaid dashboard and reachable from the browser. It does not have to be reachable from the internet, so a private address such as a Tailscale name works.
 
-1. Registered in the Plaid dashboard ahead of time (allowlisted, exact match).
-2. Reachable by the user's browser at the moment Plaid redirects back.
-
-**Decision: use the instance's own Tailscale MagicDNS URL, not a third-party
-redirect page.** Each Offbook instance already has a stable, HTTPS, per-instance
-hostname from [ADR-0016](../ADR/0016-tailscale-per-instance-deployment.md) —
-`https://<hostname>.<tailnet>.ts.net` — reachable by any device on the owner's
-tailnet, including mobile. That satisfies both constraints without opening any
-public ingress (which the "no webhooks" decision in the M14 sync ADR rules out
-for the same reason).
-
-Concretely: `redirect_uri` = `${FRONTEND_URL}/plaid/oauth-return` (a fixed SPA
-route). Implemented in #502:
+`redirect_uri` = `${FRONTEND_URL}/plaid/oauth-return`:
 
 - **Backend rule** (`config.Config.PlaidRedirectURI`): an explicit
   `PLAID_REDIRECT_URI` always wins. Otherwise `PLAID_ENV=production` derives
@@ -74,22 +60,10 @@ route). Implemented in #502:
   update-mode Link requests nothing. New links require transactions, so only
   an Item made through the investment-only retry can reach that state.
 
-Constraints this implies:
-
-- `FRONTEND_URL` must be the tailnet MagicDNS URL (`https://…ts.net`), not
-  `localhost` — already the case in `.env.prod.example`. Plaid requires
-  HTTPS for production redirect URIs.
-- The sign-in session cookie is `SameSite=Lax`, so it survives the
-  top-level redirect back from the bank.
-- Self-hosters running their own instance register their **own** MagicDNS
-  hostname as their own redirect URI under their own Plaid production
-  application (see below) — there's nothing shared or hardcoded to Offbook's
-  upstream repo.
-
 ### Owner steps to enable OAuth banks
 
 1. In the Plaid dashboard → **Developers → API → Allowed redirect URIs**, add
-   exactly `https://<hostname>.<tailnet>.ts.net/plaid/oauth-return` (the
+   exactly `https://<your address>/plaid/oauth-return` (the
    value of `FRONTEND_URL` in `.env.prod` plus `/plaid/oauth-return`; no
    trailing slash, exact match).
 2. Make sure `.env.prod` has `PLAID_CLIENT_ID`, `PLAID_SECRET`,
@@ -99,16 +73,14 @@ Constraints this implies:
 3. Complete any per-institution OAuth registration the Plaid dashboard
    lists for your account (some banks, e.g. Chase, require it before they
    appear in production Link).
-4. Redeploy (`command make deploy FLAVOR=prod`), then Add account → Connect
+4. Redeploy (`command make deploy`), then Add account → Connect
    an institution → pick the OAuth bank. After the bank sign-in you should land on
    `/plaid/oauth-return` briefly, then on Accounts with the new accounts.
 
 ## Bringing your own Plaid production keys (self-hosters)
 
 Offbook never ships or proxies Plaid credentials — every self-hosted instance
-uses its own Plaid account, same as Tailscale requires its own auth key
-([ADR-0016](../ADR/0016-tailscale-per-instance-deployment.md)) and the same
-`.env.prod`-is-secrets-only convention.
+uses its own Plaid account.
 
 1. Create a Plaid account at https://dashboard.plaid.com if you don't have
    one, and apply for production access from the dashboard. This is a real
@@ -125,22 +97,9 @@ uses its own Plaid account, same as Tailscale requires its own auth key
    PLAID_ENV=production
    PLAID_TOKEN_KEY=<output of openssl rand -hex 32>
    ```
-5. Register your instance's redirect URI (`https://<your-hostname>.<your-tailnet>.ts.net/plaid/oauth-return`)
+5. Register your instance's redirect URI (`https://<your address>/plaid/oauth-return`)
    in the Plaid dashboard, per "Owner steps to enable OAuth banks" above.
-6. `command make deploy FLAVOR=prod` picks these up automatically — no code
-   changes required. (`docker-compose.prod.yml` binds each `PLAID_*` key
-   explicitly, because the prod overlay drops the base `env_file`; before
-   #502 the keys never reached the backend and Plaid stayed disabled in prod.) Dev, QA, and CI are unaffected; they never read
+6. `command make deploy` picks these up. Dev, QA and CI never read
    `.env.prod`.
 
 For local development use `PLAID_ENV=sandbox` and [isolated credentials](../../AGENTS.md#money-and-privacy).
-
-### Historical investment correction (#805)
-
-The one-time repair route was removed in 0.27.3. Archived sources remain
-read-only. Normal imports and [owner-confirmed reconciliation](../ADR/0023-confirm-reconciliation-differences.md)
-are unchanged. A derived opening gives no proof of a deposit.
-
-Rolling back to 0.27.1 or 0.27.2 restores the route without undoing committed
-entries. Do not replay the correction. Coordinate any recovery separately
-using the private pre-change record.

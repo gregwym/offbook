@@ -1,7 +1,7 @@
 # ADR 0016: Local Multi-Instance Deployment via Per-Instance Tailscale Sidecars
 
 ## Status
-Accepted
+Superseded by [ADR 0041](0041-one-instance.md). The files described here are gone.
 
 ## Context
 Offbook is intentionally self-hostable and runs as a Docker Compose stack rather than as a packaged binary or desktop app (see [ADR-0002](0002-postgres-over-sqlite.md) — Postgres dependency rules out a single-file distribution without a SQLite rewrite). Operators commonly want to run more than one instance on the same host: a stable instance against their real data, and a development/preview instance for testing changes before they touch the real DB.

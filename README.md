@@ -6,7 +6,7 @@ Offbook [checks active Plaid connections hourly](docs/ops/scheduled-jobs.md). If
 
 Your database runs on infrastructure you control. Optional bank connections, pricing and cloud AI can send requests outside your instance. Review [PII isolation](docs/ADR/0003-pii-isolation-table.md) and [statement extraction and consent](docs/ADR/0019-ai-assisted-statement-import.md) before enabling integrations.
 
-[Vision and near-term plan](docs/ROADMAP.md) · [Issues](https://github.com/gregwym/offbook/issues) · [Milestones](https://github.com/gregwym/offbook/milestones)
+[What Offbook is for](docs/ROADMAP.md) · [Issues](https://github.com/gregwym/offbook/issues) · [Milestones](https://github.com/gregwym/offbook/milestones)
 
 ## Quick start
 
@@ -171,7 +171,7 @@ docker pull ghcr.io/gregwym/offbook-frontend:latest
 
 Use these image names in the matching Compose services. The frontend forwards
 `/api/` to `backend:8000`. Keep that service name, PostgreSQL, its data volume,
-and your existing production settings. After an update, check the commit at
+and your existing settings, and turn on [backups](docs/ops/backup-restore.md). After an update, check the commit at
 `/api/v1/health` against the successful [CI run](https://github.com/gregwym/offbook/actions/workflows/ci.yml).
 
 The registry updates the two tags sequentially. Pull after the release job
@@ -185,4 +185,4 @@ can also pull a newer `latest` image. To pin or restore a release, choose the tw
 - [Development](AGENTS.md), [browser tests](docs/QA.md) and [release checks](docs/dev/agent-communication-protocol.md)
 - [Architecture](docs/ARCHITECTURE.md), [decisions](docs/ADR/) and [database schema](docs/db/schema.md)
 - [Plaid setup](docs/ops/plaid-production.md), [scheduled jobs](docs/ops/scheduled-jobs.md) and [monitoring](docs/ops/monitoring.md)
-- [Deployment and rollback](docs/ops/deploy-rollback.md), [backups and restore](docs/ops/backup-restore.md) and [Tailscale](infra/tailscale/README.md)
+- [Deployment and rollback](docs/ops/deploy-rollback.md) and [backups and restore](docs/ops/backup-restore.md)

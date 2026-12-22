@@ -7,25 +7,23 @@ import (
 )
 
 func TestCoinbaseAssetIdentity(t *testing.T) {
-	for _, sym := range []string{"BTC", "ETH", "SOL", "ATOM", "GRT", "ADA", "USDC"} {
-		if !coinbaseAsset(model.Asset{Symbol: sym, Kind: model.AssetKindCrypto}, false) {
-			t.Errorf("missing %s", sym)
-		}
-	}
-	cardano, other := "Cardano", "Ada Corp"
-	for _, asset := range []model.Asset{
-		{Symbol: "ADA", Kind: model.AssetKindEquity, DisplayName: &cardano},
-		{Symbol: "ADA", Kind: model.AssetKindCrypto, DisplayName: &other},
-		{Symbol: "ADA", Kind: model.AssetKindFiat, DisplayName: &other},
-		{Symbol: "USD", Kind: model.AssetKindFiat},
-		{Symbol: "USDT", Kind: model.AssetKindCrypto},
-		{Symbol: "ETH2", Kind: model.AssetKindCrypto},
+	coin, currency := "Cardano", "USD"
+	for _, test := range []struct {
+		asset    model.Asset
+		security bool
+		want     bool
+	}{
+		{model.Asset{Symbol: "BTC", Kind: model.AssetKindCrypto}, false, true},
+		{model.Asset{Symbol: "DOGE", Kind: model.AssetKindCrypto}, false, true},
+		{model.Asset{Symbol: "ADA", Kind: model.AssetKindFiat, DisplayName: &coin}, true, true},
+		{model.Asset{Symbol: "ADA", Kind: model.AssetKindFiat, DisplayName: &coin}, false, false},
+		{model.Asset{Symbol: "ADA", Kind: model.AssetKindEquity, DisplayName: &coin}, true, false},
+		{model.Asset{Symbol: "USD", Kind: model.AssetKindFiat, DisplayName: &currency}, true, false},
+		{model.Asset{Symbol: "USD", Kind: model.AssetKindFiat}, true, false},
+		{model.Asset{Symbol: "CUR:USD", Kind: model.AssetKindCrypto}, false, false},
 	} {
-		if coinbaseAsset(asset, true) {
-			t.Errorf("misidentified %+v", asset)
+		if got := coinbaseAsset(test.asset, test.security); got != test.want {
+			t.Errorf("%+v: %v", test.asset, got)
 		}
-	}
-	if coinbaseAsset(model.Asset{Symbol: "ADA", Kind: model.AssetKindFiat, DisplayName: &cardano}, false) {
-		t.Error("fiat name alone is not a security")
 	}
 }

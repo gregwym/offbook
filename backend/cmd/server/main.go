@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/backup"
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/db"
@@ -33,6 +34,16 @@ func main() {
 
 	cfg := config.MustLoad()
 
+	// "server backup" takes one dump and exits.
+	if len(os.Args) == 2 && os.Args[1] == "backup" {
+		path, err := backup.Run(context.Background(), cfg.DatabaseURL, cfg.BackupDir)
+		if err != nil {
+			log.Fatalf("backup: %v", err)
+		}
+		fmt.Println(path)
+		return
+	}
+
 	if cfg.SessionSecret == "" {
 		log.Fatal("SESSION_SECRET is empty — required from M2.5+. Generate with: openssl rand -hex 32")
 	}
@@ -48,7 +59,17 @@ func main() {
 	}()
 
 	if cfg.MigrationsPath != "" {
-		if err := db.RunMigrations(cfg.DatabaseURL, cfg.MigrationsPath); err != nil {
+		var beforeUpgrade func() error
+		if cfg.BackupDir != "" {
+			beforeUpgrade = func() error {
+				path, err := backup.Run(context.Background(), cfg.DatabaseURL, cfg.BackupDir)
+				if err == nil {
+					log.Printf("backed up the database to %s before migrating", path)
+				}
+				return err
+			}
+		}
+		if err := db.RunMigrations(cfg.DatabaseURL, cfg.MigrationsPath, beforeUpgrade); err != nil {
 			log.Fatalf("migrations: %v", err)
 		}
 	}
@@ -226,6 +247,17 @@ func main() {
 			return fmt.Sprintf("cleaned %d descriptions", n), nil
 		},
 	})
+
+	if cfg.BackupDir != "" {
+		runner.Register(jobs.Job{
+			Name:         "database-backup",
+			Interval:     24 * time.Hour,
+			InitialDelay: 10 * time.Minute,
+			Run: func(ctx context.Context) (string, error) {
+				return backup.Run(ctx, cfg.DatabaseURL, cfg.BackupDir)
+			},
+		})
+	}
 
 	// disk-space-check (#360): a full data volume degrades silently otherwise
 	// (Postgres refuses writes, backups fail) — alert well before that.

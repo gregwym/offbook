@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Lost-volume disaster-recovery drill (#605): proves the backup → restore path in
+# Lost-volume recovery drill: proves the backup → restore path in
 # docs/ops/backup-restore.md brings a user's money ledger back EXACTLY, not just
 # a schema. Runs on every PR in CI and locally via `command make backup-drill`.
 #
@@ -9,7 +9,7 @@
 #      sub-cent amounts, a manual category pick)
 #   2. fingerprint it: API-visible balances + transactions, and SQL money sums
 #      cast to text (so 0.000000000000000001 differences are caught)
-#   3. backup.sh, then verify.sh                      (the nightly job)
+#   3. take a backup with the backend image and copy it out
 #   4. LOSE THE VOLUME (down -v), recreate a fresh empty stack, assert empty
 #   5. restore.sh, restart the backend                (runbook "lost volume")
 #   6. sign in with the original password; the fingerprint must be identical
@@ -28,7 +28,7 @@ COMPOSE_STR="docker compose -p $PROJECT -f docker-compose.yml -f infra/backup/do
 COMPOSE=( $COMPOSE_STR )
 WORK="$(mktemp -d)"
 export DRILL_SESSION_SECRET="$(openssl rand -hex 32)"
-export OFFBOOK_COMPOSE="$COMPOSE_STR" OFFBOOK_PROJECT="$PROJECT" BACKUP_DIR="$WORK/backups"
+export OFFBOOK_COMPOSE="$COMPOSE_STR"
 EMAIL="drill-admin@example.test"
 PASSWORD="drill-$(openssl rand -hex 8)"
 JAR="$WORK/cookies"
@@ -108,17 +108,17 @@ fingerprint > "$before"
 cat "$before"
 grep -q '"Drill Dust"' "$before" || fail "seed did not land"
 
-step "nightly backup + restore-verification"
-infra/backup/backup.sh
-infra/backup/verify.sh
-dump="$(ls -1 "$BACKUP_DIR/$PROJECT"-*.dump | tail -1)"
+step "back up"
+taken="$("${COMPOSE[@]}" exec -T backend /app/server backup | tr -d '\r' | tail -1)"
+dump="$WORK/$(basename "$taken")"
+"${COMPOSE[@]}" cp "backend:$taken" "$dump"
 
-step "lose the postgres volume, recreate an empty stack (runbook: lost volume, step 1)"
+step "lose the postgres volume, recreate an empty stack"
 "${COMPOSE[@]}" down -v
 up
 [ "$(sql 'SELECT count(*) FROM users;' | tr -d '[:space:]')" = 0 ] || fail "fresh stack is not empty — the volume was not lost"
 
-step "restore last night's dump (runbook steps 3–4)"
+step "restore the dump"
 infra/backup/restore.sh "$dump"
 "${COMPOSE[@]}" restart backend
 up

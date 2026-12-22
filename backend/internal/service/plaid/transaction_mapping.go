@@ -209,7 +209,7 @@ func (s *Service) mergeSynced(tx *gorm.DB, old model.Transaction, pt PlaidTransa
 // ReviveSoftDeleted prepares merged (built by MergePlaidUpdate from the
 // soft-deleted row existing) to be brought back live by sync (#696).
 //
-// Policy (docs/product/MONARCH-BEHAVIOR-MATRIX.md TX-03/TX-02): a row that
+// Policy: a row that
 // Plaid removed (or that has no deleted_by, i.e. predates #696) comes back
 // exactly as it was, keeping review state, so pending -> posted is seamless.
 // A row the *user* deleted also comes back, because the posted charge is real

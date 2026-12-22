@@ -11,8 +11,8 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  agent-protocol:
-    name: Agent handoff scripts (syntax and dry-run)
+  release-version:
+    name: Release version
     runs-on: ubuntu-latest
     outputs:
       release: ${{ steps.version.outputs.release }}
@@ -29,19 +29,6 @@ jobs:
           python3 scripts/test_release_version.py
           version=$(python3 scripts/release_version.py "$BASE")
           echo "release=$version" >> "$GITHUB_OUTPUT"
-      - name: Check scripts do not require cloud or secrets
-        run: |
-          node --check scripts/agent-protocol/maturity-gate.mjs
-          node --test scripts/agent-protocol/maturity-gate.test.mjs
-          bash -n scripts/agent-protocol/setup-labels.sh scripts/agent-protocol/cloud-preflight.sh .claude/hooks/pre-bash.sh
-          bash scripts/agent-protocol/setup-labels.sh --dry-run
-          printf '{"tool_input":{"command":"git checkout -b agent/issue-423"}}\n' | bash .claude/hooks/pre-bash.sh
-          if printf '{"tool_input":{"command":"git checkout -b invalid-branch"}}\n' | bash .claude/hooks/pre-bash.sh; then
-            echo 'invalid branch unexpectedly allowed' >&2
-            exit 1
-          fi
-          test -s docs/product/DAILY-DRIVER-V1.md
-          test -s docs/dev/agent-communication-protocol.md
 
   # Sub-second static check (#273) — every apiClient.<method>('<path>')
   # in frontend/src/api/*.ts must map to a registered backend handler
@@ -207,74 +194,8 @@ jobs:
       - name: Build
         run: pnpm build
 
-  qa-smoke:
-    name: QA acceptance baseline smoke
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: pnpm/action-setup@v4
-        with:
-          version: 9
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-          cache: pnpm
-          cache-dependency-path: acceptance/pnpm-lock.yaml
-      # Ephemeral QA secrets for this run only — never committed, never reused
-      # across runs. qa-preflight.sh refuses placeholder SESSION_SECRET values,
-      # so these must be real random ones even in CI.
-      - name: Generate QA env
-        run: |
-          cp .env.qa.example .env.qa
-          {
-            echo "SESSION_SECRET=$(openssl rand -hex 32)"
-            echo "QA_SECRET=$(openssl rand -hex 32)"
-          } >> .env.qa
-      - name: Boot QA stack
-        run: docker compose -p offbook-qa -f docker-compose.yml -f docker-compose.qa.yml up -d --build
-      - name: Wait for backend health
-        run: |
-          for i in $(seq 1 60); do
-            if curl -sf http://localhost:18000/api/v1/health >/dev/null; then
-              echo "backend healthy"
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "backend did not become healthy in time" >&2
-          docker compose -p offbook-qa -f docker-compose.yml -f docker-compose.qa.yml logs --no-color
-          exit 1
-      - name: Install acceptance deps
-        working-directory: acceptance
-        run: pnpm install --frozen-lockfile
-      # PLAYWRIGHT_BROWSERS_PATH must match what `make qa-smoke` uses
-      # (Makefile default: acceptance/.cache/ms-playwright) or the test run
-      # can't find the browser it just installed.
-      - name: Install Playwright Chromium
-        working-directory: acceptance
-        env:
-          PLAYWRIGHT_BROWSERS_PATH: .cache/ms-playwright
-        run: pnpm exec playwright install --with-deps chromium
-      - name: Bootstrap QA personas
-        env:
-          OFFBOOK_ROLE: qa
-        run: node acceptance/fixtures/bootstrap.mjs
-      - name: Run baseline smoke
-        env:
-          OFFBOOK_ROLE: qa
-        run: make qa-smoke
-      - name: QA stack logs
-        if: failure()
-        run: docker compose -p offbook-qa -f docker-compose.yml -f docker-compose.qa.yml logs --no-color
-      - name: Tear down QA stack
-        if: always()
-        run: docker compose -p offbook-qa -f docker-compose.yml -f docker-compose.qa.yml down -v
-
-  # Lost-volume disaster-recovery drill (#605): seeds synthetic money through
-  # the API, runs the nightly backup + verify, drops the postgres volume,
-  # restores per docs/ops/backup-restore.md and requires a byte-identical
-  # ledger (balances, amounts to 18 dp, counts) plus a working sign-in. An
-  # untested restore path is not a backup. Throwaway project; no secrets.
+  # Seeds a synthetic book, backs it up, drops the volume, restores it and
+  # requires an identical ledger (docs/ops/backup-restore.md).
   backup-drill:
     name: Backup restore drill (lost volume)
     runs-on: ubuntu-latest
@@ -283,14 +204,10 @@ jobs:
       - name: Run drill
         run: make backup-drill
 
-  # Every acceptance journey spec (#603), desktop + mobile, on every PR —
-  # month-fixture money agreement, pending→posted, duplicate upload, import
-  # undo, reconciliation, re-auth, budgets, household. Until now these ran
-  # only when someone dispatched QA journeys, so a broken journey could merge
-  # on green CI. A separate check from the required smoke job: making it
-  # required is the owner's call (docs/QA.md). Cold-start stays opt-in.
+  # Every acceptance spec on desktop and mobile, the baseline smoke included.
+  # Branch rules require this check by its name, so keep the name.
   qa-journeys:
-    name: QA acceptance journeys
+    name: QA acceptance baseline smoke
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -354,8 +271,8 @@ jobs:
 
   publish-images:
     name: Publish ${{ matrix.service }} image
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.agent-protocol.outputs.release != ''
-    needs: [agent-protocol, contract-check, backend-lint, backend-test, migration-roundtrip, schema-check, frontend-build, qa-smoke, backup-drill, qa-journeys]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-version.outputs.release != ''
+    needs: [release-version, contract-check, backend-lint, backend-test, migration-roundtrip, schema-check, frontend-build, qa-journeys, backup-drill]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -392,8 +309,8 @@ jobs:
 
   publish-latest:
     name: Publish latest image pair
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.agent-protocol.outputs.release != ''
-    needs: [agent-protocol, publish-images]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && needs.release-version.outputs.release != ''
+    needs: [release-version, publish-images]
     concurrency:
       group: offbook-latest
       queue: max
@@ -409,7 +326,7 @@ jobs:
       - name: Tag and verify both published images
         shell: bash
         env:
-          RELEASE: ${{ needs.agent-protocol.outputs.release }}
+          RELEASE: ${{ needs.release-version.outputs.release }}
         run: |
           # Read both manifests from one snapshot of public main while holding the tag lock.
           git init -q

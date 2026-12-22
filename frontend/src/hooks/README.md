@@ -2,8 +2,7 @@
 
 ## `useScopedX()` convention
 
-Personal and household scopes share the same pages under the v6 IA
-(`docs/designs/App Hierarchy v6.html`): a surface like Budgets renders one
+Personal and household scopes share the same pages: a surface like Budgets renders one
 component at both `/budgets` and `/h/budgets`, and the **active scope swaps the
 data source, not the page**. The `useScopedX()` hook is where that branch lives.
 
