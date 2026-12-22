@@ -265,9 +265,9 @@ func (b *patternBook) refreshPriorProposals() {
 	}
 }
 
-// investmentLimit explains when applying a category would alter spending or
-// income semantics. The proposal stays visible, but cannot be applied until
-// the owner resolves the report limitation.
+// investmentLimit explains when a category would alter spending or income
+// semantics. Such a proposal is never preselected or written unattended; the
+// owner can still save it.
 func (b *patternBook) investmentLimit(g *pattern, target int64, creating bool) string {
 	if !g.isInvestment || g.ReviewOnly {
 		return ""

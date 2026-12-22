@@ -364,8 +364,8 @@ func TestCategoryMaintenance_NonAdminOrganizeCannotCreate(t *testing.T) {
 	if err := g.Raw("SELECT count(*) FROM categories WHERE name = ? AND deleted_at IS NULL", "Nebula New").Scan(&before).Error; err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.Organize(ctx, member, false, service.PatternRequest{Selected: []string{createGroup.Key}}); !errors.Is(err, service.ErrCategoryAdminRequired) {
-		t.Fatalf("non-admin organize create err=%v want ErrCategoryAdminRequired", err)
+	if _, err := svc.Organize(ctx, member, false, service.PatternRequest{Selected: []string{createGroup.Key}}); !errors.As(err, new(*service.OrganizeSelectionError)) || !strings.Contains(err.Error(), service.ErrCategoryAdminRequired.Error()) {
+		t.Fatalf("non-admin organize create err=%v want a refusal explaining the admin requirement", err)
 	}
 	var after int
 	if err := g.Raw("SELECT count(*) FROM categories WHERE name = ? AND deleted_at IS NULL", "Nebula New").Scan(&after).Error; err != nil {

@@ -223,28 +223,11 @@ func TestOrganizeSelectionInvalidError(t *testing.T) {
 	if err != nil {
 		t.Fatalf("preview: %v", err)
 	}
-	var limited *service.PatternGroup
-	for i := range preview.Groups {
-		g := &preview.Groups[i]
-		if g.Create && g.Limitation != "" {
-			limited = g
-			break
-		}
-	}
-	if limited == nil {
-		t.Fatalf("current preview has no limited proposal; groups=%+v", preview.Groups)
-	}
+	group := preview.Groups[0]
 	var selection *service.OrganizeSelectionError
 	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
-		Reanalyze: true, Since: since, Selected: []string{limited.Key},
-		Creates: map[string]service.PatternCategory{limited.Key: {Name: limited.To, ParentName: limited.Parent}},
-	}); !errors.As(err, &selection) || !strings.Contains(selection.Error(), limited.Merchant) || !strings.Contains(selection.Error(), "reports") || errors.Is(err, service.ErrPatternChanged) {
-		t.Fatalf("limited proposal err=%v, want OrganizeSelectionError naming group and reason", err)
-	}
-	selection = nil
-	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
-		Reanalyze: true, Since: since, Selected: []string{limited.Key}, Choices: map[string]int64{limited.Key: -999},
-	}); !errors.As(err, &selection) || !strings.Contains(selection.Error(), limited.Merchant) || !strings.Contains(selection.Error(), "not available") {
+		Reanalyze: true, Since: since, Selected: []string{group.Key}, Choices: map[string]int64{group.Key: -999},
+	}); !errors.As(err, &selection) || !strings.Contains(selection.Error(), group.Merchant) || !strings.Contains(selection.Error(), "not available") || errors.Is(err, service.ErrPatternChanged) {
 		t.Fatalf("unavailable choice err=%v, want OrganizeSelectionError naming the group", err)
 	}
 	// Selecting an unknown key stays a stale-preview PATTERN_CHANGED and logs

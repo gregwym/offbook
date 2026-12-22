@@ -66,10 +66,10 @@ func TestOrganizeMergesSameNameInvestmentTransferProposals(t *testing.T) {
 				!strings.Contains(g.Reason, "synthetic shared income proposal") {
 				t.Fatalf("%s proposal wrong: %+v", desc, g)
 			}
-			// Positive investment inflow creations keep the existing report
-			// limitation, so they stay unchecked even above the threshold.
-			if g.Reliable || g.Limitation == "" || !strings.Contains(g.Reason, "reports") {
-				t.Fatalf("%s report limitation wrong: %+v", desc, g)
+			// These creations change how investment activity appears in reports,
+			// so they stay unchecked even above the threshold.
+			if g.Reliable || g.Limitation == "" {
+				t.Fatalf("%s must wait for the owner: %+v", desc, g)
 			}
 		}
 		low := investmentCoverageGroup(t, preview.Groups, "Subscription rebate")

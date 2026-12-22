@@ -521,28 +521,33 @@ func TestOrganizeInvestmentProposals(t *testing.T) {
 		t.Fatalf("buy group should count one safe transaction: %+v", buyGroup)
 	}
 	dividendGroup := byMerchant["DIVIDEND UNITINV"]
-	if dividendGroup.Limitation == "" || !strings.Contains(dividendGroup.Reason, "reports") || dividendGroup.Reliable {
-		t.Fatalf("dividend proposal must show report limitation: %+v", dividendGroup)
+	if dividendGroup.Limitation == "" || dividendGroup.Reliable {
+		t.Fatalf("dividend proposal must wait for the owner: %+v", dividendGroup)
 	}
 	rewardGroup := byMerchant["STAKING REWARD UNITINV"]
-	if rewardGroup.Limitation == "" || !strings.Contains(rewardGroup.Reason, "reports") || rewardGroup.Reliable {
-		t.Fatalf("security reward proposal must show report limitation: %+v", rewardGroup)
+	if rewardGroup.Limitation == "" || rewardGroup.Reliable {
+		t.Fatalf("security reward proposal must wait for the owner: %+v", rewardGroup)
 	}
 	if got := repeatReload(t, db, uid, trueTransfer.ID); *got.CategoryID != *beforeTransfer.CategoryID || got.CategorizationMethod == nil || *got.CategorizationMethod != *beforeTransfer.CategorizationMethod {
 		t.Fatalf("true transfer changed: %+v", got)
 	}
-	// Applying a report-limited proposal is refused and preserves the ledger.
-	dividendBefore := repeatReload(t, db, uid, dividend.ID)
-	var limited *service.OrganizeSelectionError
-	if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{dividendGroup.Key}}); !errors.As(err, &limited) || !strings.Contains(limited.Error(), "DIVIDEND UNITINV") || !strings.Contains(limited.Error(), "reports") {
-		t.Fatalf("report-limited investment proposal must be a selection error, got: %v", err)
+	// Accepting a proposal that changes reports saves it, and undo removes it.
+	accepted, err := svc.Organize(ctx, uid, false, service.PatternRequest{Reanalyze: true, Since: start.ReanalyzeSince, Selected: []string{dividendGroup.Key}})
+	if err != nil || accepted.RunID == nil {
+		t.Fatalf("accept investment income proposal: %+v err=%v", accepted, err)
 	}
-	var createdDividends int64
-	if err := db.Model(&model.Category{}).Where("user_id=? AND name=?", uid, "Dividends").Count(&createdDividends).Error; err != nil || createdDividends != 0 {
-		t.Fatalf("refused proposal created category: %d %v", createdDividends, err)
+	var dividends model.Category
+	if err := db.Where("user_id=? AND name=?", uid, "Dividends").First(&dividends).Error; err != nil {
+		t.Fatalf("accepted proposal created no category: %v", err)
 	}
-	if got := repeatReload(t, db, uid, dividend.ID); valueInt64(got.CategoryID) != valueInt64(dividendBefore.CategoryID) || got.CategorizationMethod != nil && dividendBefore.CategorizationMethod == nil {
-		t.Fatalf("refused proposal changed dividend: %+v", got)
+	if got := repeatReload(t, db, uid, dividend.ID); valueInt64(got.CategoryID) != dividends.ID {
+		t.Fatalf("accepted proposal not saved: %+v", got)
+	}
+	if _, err := svc.UndoApply(ctx, uid, *accepted.RunID); err != nil {
+		t.Fatal(err)
+	}
+	if got := repeatReload(t, db, uid, dividend.ID); got.CategoryID != nil {
+		t.Fatalf("undo kept the accepted category: %+v", got)
 	}
 	// Selecting safe trade and fee proposals creates the shared parent once
 	// and updates both legs atomically; undo restores and removes proposals.

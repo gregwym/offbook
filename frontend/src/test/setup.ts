@@ -7,5 +7,6 @@ beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }))
 afterEach(() => {
   server.resetHandlers()
   cleanup()
+  window.localStorage.clear()
 })
 afterAll(() => server.close())
