@@ -109,7 +109,6 @@ export type ImportRowStatus = 'new' | 'duplicate' | 'error' | 'review' | 'report
 export type ImportReview = {
   version?: string
   preview?: boolean
-  reviewed?: boolean
   matches?: Record<number, number>
   not_covered?: number[]
   related?: number[]
@@ -174,6 +173,8 @@ export type ImportRowResult = {
   candidates?: Candidate[]
   match?: number
   symbol?: string
+  // Set when a cash row is booked in money other than the account's.
+  currency?: string
   cash?: string
   early?: boolean
   activity?: string
@@ -206,7 +207,6 @@ export type StatementIssue = {
   code: string
   message: string
   page?: number
-  severity: 'blocking' | 'warning'
 }
 
 export type StatementPage = {

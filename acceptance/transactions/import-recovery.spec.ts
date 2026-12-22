@@ -48,6 +48,9 @@ test.describe('import recovery', () => {
     await expectNoOverflow(page)
     await testInfo.attach('import-row-skipped', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await page.getByRole('button', { name: 'Import 19 new' }).click()
+    // The dialog stays to list what was left out.
+    await expect(page.getByRole('region', { name: 'Not imported' })).toContainText('unparseable date "13/45/2026"')
+    await page.getByRole('button', { name: 'Done' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 
     // Fixed file: only the repaired row is new.

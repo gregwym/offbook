@@ -141,10 +141,8 @@ describe('ReconciliationPage', () => {
     expect(save).toBeDisabled()
     expect(requests).toEqual([{ day: '2026-01-31', balance: '-40', excluded: [] }])
     fireEvent.click(screen.getByLabelText(action === 'opening' ? /Correct opening/ : /Record an adjustment/))
-    expect(save).toBeDisabled()
-    fireEvent.click(screen.getByLabelText(/I checked/))
     fireEvent.click(save)
-    await vi.waitFor(() => expect(requests[1]).toEqual({ day: '2026-01-31', balance: '-40', excluded: [], action, confirmed: true, version: 'snapshot' }))
+    await vi.waitFor(() => expect(requests[1]).toEqual({ day: '2026-01-31', balance: '-40', excluded: [], action, version: 'snapshot' }))
   })
 
   it.each([201, 409])('requires a preview and reloads after confirmation (%i)', async (status) => {

@@ -27,7 +27,6 @@ export async function cardStatement(accountId: number, input: {
   excluded: number[]
   action?: string
   version?: string
-  confirmed?: boolean
 }) {
   const res = await apiClient.post<ApiItem<StatementPreview>>(`/accounts/${accountId}/reconciliation/statement`, input)
   return res.data.data

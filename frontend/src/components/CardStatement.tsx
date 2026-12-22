@@ -17,7 +17,6 @@ export function CardStatement({ account, checkpoints, onSaved }: {
   const [owed, setOwed] = useState(imported ? subDecimal('0', imported.observed_quantity) : '')
   const [preview, setPreview] = useState<StatementPreview>()
   const [excluded, setExcluded] = useState<number[]>([])
-  const [confirmed, setConfirmed] = useState(false)
   const [action, setAction] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
@@ -31,7 +30,7 @@ export function CardStatement({ account, checkpoints, onSaved }: {
     try {
       const result = await cardStatement(account.id, {
         day, balance: subDecimal('0', owed), excluded: ids,
-        ...(save ? { confirmed, action: match ? 'match' : action, version: preview?.version } : {}),
+        ...(save ? { action: match ? 'match' : action, version: preview?.version } : {}),
       })
       if (save) {
         setPreview(undefined)
@@ -47,7 +46,6 @@ export function CardStatement({ account, checkpoints, onSaved }: {
       setError('Check the date and balance. This statement may already be saved or the ledger may have changed.')
     } finally {
       setAction('')
-      setConfirmed(false)
       setBusy(false)
     }
   }
@@ -83,8 +81,7 @@ export function CardStatement({ account, checkpoints, onSaved }: {
               <label className="block"><input type="radio" name="resolution" checked={action === 'opening'} onChange={() => setAction('opening')} /> Correct opening from {amount(preview.opening)} to {amount(addDecimal(preview.opening, preview.difference))}. This changes balances and net worth from the beginning.</label>
               <label className="block"><input type="radio" name="resolution" checked={action === 'adjustment'} onChange={() => setAction('adjustment')} /> Record an adjustment on {day}. Keep the opening and all earlier balances.</label>
             </>}
-            <label className="block"><input type="checkbox" checked={confirmed} onChange={e => setConfirmed(e.target.checked)} /> I checked the closing balance and which entries belong to this statement.</label>
-            <button type="button" disabled={!confirmed || (!match && !action)} onClick={() => void submit(excluded, true)} className="rounded bg-indigo-700 px-3 py-2 text-white disabled:opacity-40">Confirm statement</button>
+            <button type="button" disabled={!match && !action} onClick={() => void submit(excluded, true)} className="rounded bg-indigo-700 px-3 py-2 text-white disabled:opacity-40">Confirm statement</button>
           </>}
         </fieldset>
       </form>
