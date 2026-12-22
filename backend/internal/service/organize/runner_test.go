@@ -191,6 +191,27 @@ func TestTheDayEndsInTheMiddleOfAQuestion(t *testing.T) {
 	}
 }
 
+// What a batch answered before its second reply was cut off is kept.
+func TestACutOffReplyKeepsEarlierAnswers(t *testing.T) {
+	w := newWorld(t)
+	w.automatic()
+	w.svc.DailyCalls = 2
+	w.spend("Aa", "-1")
+	w.spend("Bb", "-1")
+	w.model.hook = func(_ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+		if len(asked) == 1 {
+			return nil, service.AnalysisTruncated
+		}
+		return []categorization.Verdict{{Ref: asked[0].Ref, CategorySlug: "shopping", Confidence: 0.9}}, service.AnalysisInvalid
+	}
+	w.pass()
+	w.svc.now = func() time.Time { return time.Now().Add(24 * time.Hour) }
+	w.pass()
+	if n := len(w.model.calls); n != 3 || len(w.model.calls[2]) != 1 {
+		t.Fatalf("%d calls, want both, the open one, and only that one again the next day", n)
+	}
+}
+
 func TestAutomaticRunsEndWithTheirDay(t *testing.T) {
 	w := newWorld(t)
 	w.automatic()
