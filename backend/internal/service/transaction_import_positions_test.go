@@ -228,6 +228,49 @@ func TestImportRowInAnotherCurrency(t *testing.T) {
 	}
 }
 
+// A statement in another currency keeps its rows and closing balance in it.
+func TestImportStatementInAnotherCurrency(t *testing.T) {
+	for _, tc := range []struct{ currency, kept string }{{"CNY", "CNY"}, {"ZZZ", ""}} {
+		t.Run(tc.currency, func(t *testing.T) {
+			svc, userID, accountID, g := newAtomicImportSvc(t)
+			t.Cleanup(func() {
+				g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{})
+				g.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{})
+			})
+			total, at, _ := ingestion.ParseClosingBalance("100", "2026-05-31")
+			page := checkingPage(ingestion.StatementSummary{})
+			page.Currency = tc.currency
+			view := stagedStatement(t, svc, userID, accountID, &ingestion.Extraction{
+				Source: "pdf", Statement: page, ClosingBalance: &total, ClosingBalanceAt: &at,
+				Rows: []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-30", "Tea", 1)},
+			})
+			if tc.kept == "" {
+				if p := view.Preview; p.ClosingBalance != nil || p.Rows[0].Status != service.ImportError {
+					t.Fatalf("preview = %+v", p)
+				}
+				return
+			}
+			if p := view.Preview; p.ClosingBalance == nil || p.ClosingBalance.Symbol != tc.kept || p.Rows[0].Currency != tc.kept {
+				t.Fatalf("preview = %+v", p)
+			}
+			commitStatement(t, svc, userID, view)
+			kept := testutil.LookupAssetID(t, g, tc.kept, model.AssetKindFiat)
+			for _, table := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}} {
+				var all, foreign int64
+				if err := g.Model(table).Where("account_id = ?", accountID).Count(&all).Error; err != nil {
+					t.Fatal(err)
+				}
+				if err := g.Model(table).Where("account_id = ? AND asset_id = ?", accountID, kept).Count(&foreign).Error; err != nil {
+					t.Fatal(err)
+				}
+				if all == 0 || all != foreign {
+					t.Fatalf("%T: %d of %d in %s", table, foreign, all, tc.kept)
+				}
+			}
+		})
+	}
+}
+
 func usdID(t *testing.T, g *gorm.DB, accountID int64) int64 {
 	t.Helper()
 	var a model.Account
