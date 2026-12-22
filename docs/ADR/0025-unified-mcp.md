@@ -1,5 +1,7 @@
 # ADR-0025: Use one MCP connection with independently granted tools
 
+> Superseded by [ADR 0042](0042-one-change-path.md). Kept as history; the tools, keys and tests it names are gone.
+
 Accepted for the query phase of [#841](https://github.com/gregwym/offbook/issues/841).
 
 The [four-tool contract](0029-unified-record-actions.md) supersedes individual Unified tool names and grants, including the account and daily transaction sections below.

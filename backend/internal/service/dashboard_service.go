@@ -29,7 +29,7 @@ const MaxDashboardTrendMonths = 36
 // ErrInvalidPeriod is returned when the request asks for a period we don't
 // implement. New periods belong in resolvePeriod, not in handler switch
 // statements.
-var ErrInvalidPeriod = errors.New("invalid period")
+var ErrInvalidPeriod = inputError("period must be current_month, last_30d or ytd")
 
 // DashboardSummary mirrors the API response shape exactly. The handler can
 // json-encode this directly. Missing holdings, unconfirmed quantities and

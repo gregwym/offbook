@@ -1,5 +1,7 @@
 # ADR-0027: Offset posted flows and reverse by receipt
 
+> Superseded by [ADR 0042](0042-one-change-path.md). Kept as history; the tools, keys and tests it names are gone.
+
 Accepted for [#841](https://github.com/gregwym/offbook/issues/841).
 
 ## Context

@@ -14,11 +14,11 @@ import (
 )
 
 var (
-	ErrSavingsGoalNotFound = errors.New("savings goal not found")
-	ErrEmptyGoalName       = errors.New("name must not be empty")
-	ErrInvalidTargetAmount = errors.New("target_amount must be > 0")
-	ErrZeroContribution    = errors.New("contribution amount must not be zero")
-	ErrGoalAccountMismatch = errors.New("linked account does not belong to this user")
+	ErrSavingsGoalNotFound = inputError("savings goal not found")
+	ErrEmptyGoalName       = inputError("name must not be empty")
+	ErrInvalidTargetAmount = inputError("target_amount must be > 0")
+	ErrZeroContribution    = inputError("contribution amount must not be zero")
+	ErrGoalAccountMismatch = inputError("linked account does not belong to this user")
 )
 
 // CreateGoalInput is the validated payload for goal creation.

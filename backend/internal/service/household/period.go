@@ -1,14 +1,13 @@
 package household
 
 import (
-	"errors"
 	"strings"
 	"time"
+
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // Period keys understood by aggregator endpoints under /h/...
-// Mirrors service.Period* constants intentionally — keeping a local copy
-// means service/household has no import dependency on service/.
 const (
 	PeriodCurrentMonth = "current_month"
 	PeriodLast30D      = "last_30d"
@@ -16,7 +15,7 @@ const (
 )
 
 // ErrInvalidPeriod is returned for unknown period keys.
-var ErrInvalidPeriod = errors.New("invalid period")
+var ErrInvalidPeriod = service.ErrInvalidPeriod
 
 // ResolvePeriod returns the [from, to) window for the named period.
 // Boundaries are local-time to match the personal dashboard's behavior.

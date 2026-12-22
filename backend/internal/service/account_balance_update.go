@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -15,10 +14,10 @@ import (
 
 var (
 	// ErrBalanceAsOfInFuture rejects a balance dated after today.
-	ErrBalanceAsOfInFuture = errors.New("as_of must not be in the future")
+	ErrBalanceAsOfInFuture = inputError("as_of must not be in the future")
 	// ErrBalanceNeedsHoldings: an investment account is worth its holdings at
 	// today's prices, so one number has no place in its ledger.
-	ErrBalanceNeedsHoldings = errors.New("an investment account's balance comes from its holdings")
+	ErrBalanceNeedsHoldings = inputError("an investment account's balance comes from its holdings")
 )
 
 // UpdateBalanceInput is a balance the owner reports. Balance

@@ -29,18 +29,18 @@ func (RuleApplyRun) TableName() string { return "rule_apply_runs" }
 // it. AppliedUpdatedAt is the updated_at the run wrote; undo restores the row
 // only while its updated_at still equals it.
 type RuleApplyChange struct {
-	ID                       int64 `gorm:"primaryKey"`
-	RunID                    int64 `gorm:"not null"`
-	TransactionID            int64 `gorm:"not null"`
-	PrevCategoryID           *int64
-	PrevCategorizationMethod *string
-	PrevCategorizationRuleID *int64
-	PrevMerchantName         *string
-	PrevHiddenAt             *time.Time
-	PrevReviewedAt           *time.Time
-	PrevTags                 Tags      `gorm:"type:text[];not null;default:'{}'"`
-	PrevAutoTags             Tags      `gorm:"type:text[];not null;default:'{}'"`
-	AppliedUpdatedAt         time.Time `gorm:"not null"`
+	ID                       int64      `gorm:"primaryKey" json:"id"`
+	RunID                    int64      `gorm:"not null" json:"run_id"`
+	TransactionID            int64      `gorm:"not null" json:"transaction_id"`
+	PrevCategoryID           *int64     `json:"prev_category_id"`
+	PrevCategorizationMethod *string    `json:"prev_categorization_method"`
+	PrevCategorizationRuleID *int64     `json:"prev_categorization_rule_id"`
+	PrevMerchantName         *string    `json:"prev_merchant_name"`
+	PrevHiddenAt             *time.Time `json:"prev_hidden_at"`
+	PrevReviewedAt           *time.Time `json:"prev_reviewed_at"`
+	PrevTags                 Tags       `gorm:"type:text[];not null;default:'{}'" json:"prev_tags"`
+	PrevAutoTags             Tags       `gorm:"type:text[];not null;default:'{}'" json:"prev_auto_tags"`
+	AppliedUpdatedAt         time.Time  `gorm:"not null" json:"applied_updated_at"`
 }
 
 func (RuleApplyChange) TableName() string { return "rule_apply_changes" }

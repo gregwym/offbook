@@ -17,13 +17,14 @@ import (
 
 // Domain errors for the trade entry surface.
 var (
-	ErrInvalidTradeKind    = errors.New("trade kind must be 'buy' or 'sell'")
-	ErrInvalidQuantity     = errors.New("quantity must be > 0")
-	ErrInvalidPrice        = errors.New("price must be > 0")
-	ErrUnsupportedAccount  = errors.New("trades may only be recorded on brokerage-type accounts")
-	ErrUnknownAsset        = errors.New("asset not found")
-	ErrCashAssetMismatch   = errors.New("cash leg must be in the account's primary quote asset")
-	ErrSecurityEqualsQuote = errors.New("trade asset must differ from the account's cash asset")
+	ErrInvalidTradeKind    = inputError("trade kind must be 'buy' or 'sell'")
+	ErrTradeNotFound       = inputError("trade not found")
+	ErrInvalidQuantity     = inputError("quantity must be > 0")
+	ErrInvalidPrice        = inputError("price must be > 0")
+	ErrUnsupportedAccount  = inputError("trades may only be recorded on brokerage-type accounts")
+	ErrUnknownAsset        = inputError("asset not found")
+	ErrCashAssetMismatch   = inputError("cash leg must be in the account's primary quote asset")
+	ErrSecurityEqualsQuote = inputError("trade asset must differ from the account's cash asset")
 )
 
 // priceSourceTrade tags price observations derived from a user-entered
@@ -185,15 +186,9 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		Notes:                in.Notes,
 	}
 
-	user, err := s.users.GetByID(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("trade: load user: %w", err)
-	}
-
 	var record TradeRecord
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		txRepo := repository.NewTransactionRepository(tx)
-		posRepo := repository.NewPositionRepository(tx)
 		priceRepo := repository.NewPriceRepository(tx)
 
 		if err := txRepo.CreateTradePair(ctx, secLeg, cashLeg); err != nil {
@@ -220,42 +215,13 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 			return fmt.Errorf("insert trade price: %w", err)
 		}
 
-		// Recompute the security position from history (quantity + cost
-		// basis). The recompute is canonical; we don't trust deltas. A sale
-		// larger than the recorded holding leaves it negative until the missing
-		// purchase is added.
-		secResult, err := valuation.Recompute(ctx, txRepo, s.prices, userID, accountID, in.AssetID, user.PrimaryCurrencyAssetID)
+		secPos, err := s.refresh(ctx, tx, userID, accountID, in.AssetID)
 		if err != nil {
-			return fmt.Errorf("recompute security: %w", err)
+			return err
 		}
-		secPos := &model.Position{
-			UserID:    userID,
-			AccountID: accountID,
-			AssetID:   in.AssetID,
-			Quantity:  secResult.Quantity,
-		}
-		if secResult.HasCostBasis {
-			cb := secResult.CostBasis
-			secPos.CostBasis = &cb
-		}
-		if err := posRepo.Upsert(ctx, secPos); err != nil {
-			return fmt.Errorf("upsert security position: %w", err)
-		}
-
-		// Cash position: quantity-only recompute (cost basis on the
-		// primary cash sleeve is meaningless — see Recompute fast path).
-		cashResult, err := valuation.Recompute(ctx, txRepo, s.prices, userID, accountID, acct.PrimaryQuoteAssetID, user.PrimaryCurrencyAssetID)
+		cashPos, err := s.refresh(ctx, tx, userID, accountID, acct.PrimaryQuoteAssetID)
 		if err != nil {
-			return fmt.Errorf("recompute cash: %w", err)
-		}
-		cashPos := &model.Position{
-			UserID:    userID,
-			AccountID: accountID,
-			AssetID:   acct.PrimaryQuoteAssetID,
-			Quantity:  cashResult.Quantity,
-		}
-		if err := posRepo.Upsert(ctx, cashPos); err != nil {
-			return fmt.Errorf("upsert cash position: %w", err)
+			return err
 		}
 
 		record = TradeRecord{
@@ -270,6 +236,61 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		return nil, err
 	}
 	return &record, nil
+}
+
+// Delete removes both sides of the trade that contains the given entry.
+func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		txns := repository.NewTransactionRepository(tx)
+		leg, err := txns.GetByID(ctx, userID, id)
+		if errors.Is(err, repository.ErrNotFound) || err == nil && (leg.Kind != model.KindTradeLeg || leg.TransferPairID == nil) {
+			return ErrTradeNotFound
+		}
+		if err != nil {
+			return err
+		}
+		other, err := txns.GetByID(ctx, userID, *leg.TransferPairID)
+		if err != nil {
+			return fmt.Errorf("trade: load the other side: %w", err)
+		}
+		for _, t := range []*model.Transaction{leg, other} {
+			if err := txns.SoftDelete(ctx, userID, t.ID); err != nil {
+				return fmt.Errorf("trade: delete: %w", err)
+			}
+		}
+		for _, t := range []*model.Transaction{leg, other} {
+			if _, err := s.refresh(ctx, tx, userID, t.AccountID, t.AssetID); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// refresh works from the whole history rather than from deltas. A sale larger
+// than the recorded holding leaves it negative until the missing purchase is
+// added. An account's own cash has no cost basis.
+func (s *TradeService) refresh(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
+	user, err := s.users.GetByID(ctx, userID)
+	if err != nil {
+		return nil, fmt.Errorf("trade: load user: %w", err)
+	}
+	result, err := valuation.Recompute(ctx, repository.NewTransactionRepository(tx), s.prices, userID, accountID, assetID, user.PrimaryCurrencyAssetID)
+	if err != nil {
+		return nil, fmt.Errorf("trade: recompute position: %w", err)
+	}
+	var cash int64
+	if err := tx.Unscoped().Model(&model.Account{}).Where("id = ?", accountID).Pluck("primary_quote_asset_id", &cash).Error; err != nil {
+		return nil, fmt.Errorf("trade: load account currency: %w", err)
+	}
+	position := &model.Position{UserID: userID, AccountID: accountID, AssetID: assetID, Quantity: result.Quantity}
+	if result.HasCostBasis && assetID != cash {
+		position.CostBasis = &result.CostBasis
+	}
+	if err := repository.NewPositionRepository(tx).Upsert(ctx, position); err != nil {
+		return nil, fmt.Errorf("trade: save position: %w", err)
+	}
+	return position, nil
 }
 
 // tradeDescription renders the canonical "Bought N AAPL @ $P" / "Sold

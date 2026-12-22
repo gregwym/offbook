@@ -108,17 +108,9 @@ func (s *Service) GetSharedThread(ctx context.Context, userID, householdID, thre
 	return t, nil
 }
 
-// ListSharedMessages is the household-aware ListMessages.
+// ListSharedMessages reads a thread shared into this household. The caller's
+// personal threads and those of another household are not found here.
 func (s *Service) ListSharedMessages(ctx context.Context, userID, householdID, threadID int64) ([]model.AIMessage, error) {
-	if _, err := s.GetSharedThread(ctx, userID, householdID, threadID); err != nil {
-		return nil, err
-	}
-	return s.messages.ListByThread(ctx, threadID)
-}
-
-// ListHouseholdMessages matches ListSharedThreads even when the caller
-// created the thread in a different household.
-func (s *Service) ListHouseholdMessages(ctx context.Context, userID, householdID, threadID int64) ([]model.AIMessage, error) {
 	thread, err := s.GetSharedThread(ctx, userID, householdID, threadID)
 	if err != nil {
 		return nil, err

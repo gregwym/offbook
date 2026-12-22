@@ -356,7 +356,7 @@ func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID 
 	}
 	ctx = logging.WithPrivateLogs(ctx)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		items := repository.NewPlaidItemRepository(tx)
@@ -825,12 +825,6 @@ func (s *Service) SyncTransactions(ctx context.Context, userID int64, plaidItemI
 	return s.syncTransactions(ctx, userID, plaidItemID, 0, &transactionSyncLog{}, nil)
 }
 
-// The live Plaid transaction key is user-scoped. Keep other Plaid writes
-// from claiming a posted ID between the pending-row check and its update.
-func lockPlaidLedger(ctx context.Context, tx *gorm.DB, userID int64) error {
-	return tx.WithContext(logging.WithPrivateLogs(ctx)).Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, userID).Error
-}
-
 func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog, reportedCash map[string]decimal.Decimal) (result SyncTransactionsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	diagnostic.phase = "setup_failed"
@@ -929,7 +923,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 	var reviewWait error
 	var classificationEnqueued bool
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		txRepo := repository.NewTransactionRepository(tx)

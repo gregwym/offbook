@@ -115,10 +115,7 @@ func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset in
 	    AND p.caused_by_observation_id=b.id AND NOT EXISTS (SELECT FROM ingestion_jobs j,
               jsonb_array_elements(j.reconciliation->'changes') AS change
               WHERE j.user_id=t.user_id AND j.account_id=t.account_id AND j.undone_at IS NULL
-              AND change->>'proof' IS NOT NULL AND change->>'id'=p.id::text)
-            AND NOT EXISTS (SELECT FROM correction_receipts r
-	      WHERE r.user_id=t.user_id AND r.changes @> jsonb_build_array(
-	        jsonb_build_object('action','opening','transaction_id',p.id)))))
+              AND change->>'proof' IS NOT NULL AND change->>'id'=p.id::text)))
 	GROUP BY b.id, p.id`, map[string]any{
 		"owner": uid, "account": aid, "asset": asset, "fresh": fresh, "card": card,
 	}).Scan(&h)

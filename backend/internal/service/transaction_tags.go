@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"strings"
 	"unicode/utf8"
@@ -18,7 +17,7 @@ const (
 )
 
 // ErrInvalidTags is returned when a tag is too long or a row has too many.
-var ErrInvalidTags = errors.New("invalid tags")
+var ErrInvalidTags = inputError("invalid tags")
 
 // NormalizeTags trims each tag, collapses inner whitespace, drops blanks and
 // case-insensitive duplicates (first spelling wins), and enforces the

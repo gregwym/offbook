@@ -50,7 +50,7 @@ func (s *Service) bindDiscoveredAccounts(ctx context.Context, item *model.PlaidI
 	var bindings []discoveredAccountBinding
 	var needsReview bool
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, item.UserID); err != nil {
+		if err := repository.LockLedger(ctx, tx, item.UserID); err != nil {
 			return err
 		}
 		if _, err := repository.NewPlaidItemRepository(tx).GetByID(ctx, item.UserID, item.ID); err != nil {

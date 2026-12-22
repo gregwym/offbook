@@ -36,9 +36,9 @@ func (r *Repository) BankPayload(ctx context.Context, userID, rowID int64) (stri
 	return r.pii.Get(ctx, piiEntity, row.ID, "payload")
 }
 
-// FillDescription runs under the owner's ledger lock. Keep the exact bytes
-// used to book the transaction and its correction receipt together.
-func (r *Repository) FillDescription(ctx context.Context, userID, accountID, rowID int64, text string, write bool) (bool, error) {
+// FillDescription runs under the owner's ledger lock. The stored
+// payload stays exactly as Plaid sent it.
+func (r *Repository) FillDescription(ctx context.Context, userID, accountID, rowID int64, text string) (bool, error) {
 	if strings.TrimSpace(text) == "" {
 		return false, nil
 	}
@@ -59,8 +59,5 @@ func (r *Repository) FillDescription(ctx context.Context, userID, accountID, row
 	if err != nil || old != "" || fields["original_description"] != "" {
 		return false, err
 	}
-	if write {
-		err = r.pii.Set(ctx, piiEntity, row.ID, "original_description", text)
-	}
-	return true, err
+	return true, r.pii.Set(ctx, piiEntity, row.ID, "original_description", text)
 }

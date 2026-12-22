@@ -42,7 +42,7 @@ The last sync status and timestamp cover an entire connection. A bank transactio
 
 For an active linked portfolio with no positions or ledger entries, materialize the existing ledger fold in the account currency when the complete holdings response explicitly reports a matching zero total with no holdings, available cash or margin loan. This gives the account a zero position without recording a cash observation or touching the ledger. Zero quantities stay out of allocation and holdings lists. A later error remains visible independently. See `TestBrokerageSyncReportsMissingHoldingsAndRecovery`.
 
-Without a position, the account awaits holdings. Older empty portfolios with no saved position can show as pending until the next confirmed snapshot. Do not backfill them from connection status. Apply this coverage only to the current overview and latest month, within the visible account set. See `TestNetWorthPendingPortfolio` and `TestMCPReports_MemberBooks`.
+Without a position, the account awaits holdings. Older empty portfolios with no saved position can show as pending until the next confirmed snapshot. Do not backfill them from connection status. Apply this coverage only to the current overview and latest month, within the visible account set. See `TestNetWorthPendingPortfolio`.
 
 ## Consequences
 
@@ -50,17 +50,7 @@ A difference can persist across pulls. No delay or amount threshold authorizes a
 
 No schema change, new institution request, assistant write permission or cleanup of prior adjustments is required. Corrections to existing accounts require separate authorization. See the owner route test, account balance tests, Plaid history and relink fixtures, statement import and undo tests, and the manual balance journey in acceptance.
 
-[ADR-0027](0027-ledger-offsets.md) supersedes the assistant write restriction only for explicitly authorized offsets and their reversal. The latest-difference and sync rules above are unchanged.
-
-[ADR-0027, adjustment withdrawal](0027-ledger-offsets.md#adjustment-withdrawal) extends this exception to separately approved withdrawal and restoration of selected system adjustments.
-
-[ADR-0025, selected bank originals](0025-unified-mcp.md#selected-bank-originals) extends the write exception to separately approved posting and reversal of selected bank originals. Automatic recovery keeps its date limit.
-
-[ADR-0025, correcting an existing bank opening](0025-unified-mcp.md#correcting-an-existing-bank-opening) allows explicit owner-approved revision or withdrawal of a bank opening. Automatic sync still leaves established openings alone.
-
-[ADR-0025, account actions](0025-unified-mcp.md#account-actions) extends the assistant write exception to manual reporting and explicit confirmation of a current difference. Each has its own grant. The service still checks the latest report and ledger under lock.
-
-[ADR-0025, daily transaction actions](0025-unified-mcp.md#daily-transaction-actions) extends the assistant write exception to separately authorized transaction tools. They cannot revise or delete a system opening or adjustment as a flow.
+[ADR 0042](0042-one-change-path.md) lets an assistant change the same records as the web app. The rules for sync above are unchanged.
 
 [ADR-0030](0030-card-openings.md) replaces only the fixed opening and implicit zero rules for the first combined Plaid card import.
 

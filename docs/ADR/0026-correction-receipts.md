@@ -1,5 +1,7 @@
 # ADR-0026: Store a correction receipt with its ledger changes
 
+> Superseded by [ADR 0042](0042-one-change-path.md). Kept as history; the tools, keys and tests it names are gone.
+
 Part of [#841](https://github.com/gregwym/offbook/issues/841) under the access rules in [ADR-0025](0025-unified-mcp.md).
 
 ## Context

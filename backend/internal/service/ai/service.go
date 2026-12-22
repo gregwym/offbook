@@ -10,6 +10,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // SystemPromptPrefix is prepended to every assistant turn ahead of the
@@ -23,7 +24,7 @@ const SystemPromptPrefix = `You are a privacy-first financial assistant. ` +
 // Errors surfaced to the handler. The handler maps each to an HTTP code
 // and machine-readable code string.
 var (
-	ErrThreadNotFound = errors.New("ai thread not found")
+	ErrThreadNotFound = service.NewInputError("conversation not found")
 	ErrEmptyMessage   = errors.New("message content must not be empty")
 	ErrNoProvider     = errors.New("no AI provider configured")
 )

@@ -259,7 +259,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 	}
 
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		item, err := repository.NewPlaidItemRepository(tx).GetByID(ctx, userID, row.PlaidItemID)

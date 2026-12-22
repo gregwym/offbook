@@ -282,11 +282,11 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 	pii := repository.NewPIIRepository(tx)
 	var changes []sourceLedgerChange
 	plan.inputs = make(map[int64]PlaidTransaction)
-	var blocked RecoveryRejection
+	var blocked string
 	for _, row := range rows {
 		// Exclude resolved rows before counting ambiguous revisions in a range.
 		if row.Blocked != "" {
-			blocked = RecoveryRejection(row.Blocked)
+			blocked = row.Blocked
 			continue
 		}
 		if row.EventVersions != 1 || row.ID != row.NewestPayloadID || (row.Event == "modified" && row.LegacyRetry) {
@@ -328,7 +328,7 @@ func bankSourceCandidates(ctx context.Context, tx *gorm.DB, item *model.PlaidIte
 	}
 	if len(changes) == 0 {
 		if scope.sourceID > 0 && blocked != "" {
-			return plan, "", blocked
+			return plan, "", errors.New(blocked)
 		}
 		return plan, "no_eligible_sources", nil
 	}

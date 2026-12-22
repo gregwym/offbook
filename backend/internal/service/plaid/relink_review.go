@@ -96,7 +96,7 @@ func (s *Service) ConfirmRelink(ctx context.Context, userID int64, plaidItemID s
 		return ErrRelinkSelection
 	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		item, err := repository.NewPlaidItemRepository(tx).GetByPlaidItemID(ctx, userID, plaidItemID)

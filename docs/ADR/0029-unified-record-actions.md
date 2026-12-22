@@ -1,5 +1,7 @@
 # ADR-0029: Group Unified actions and edit owned records
 
+> Superseded by [ADR 0042](0042-one-change-path.md). Kept as history; the tools, keys and tests it names are gone.
+
 ## Context
 
 [Issue 886](https://github.com/gregwym/offbook/issues/886) calls for fewer client tools and the ability to correct business relationships. A bank original and an uploaded statement both explain a posting. Their evidence and retention differ. Changing a decision alone cannot post a missing entry.
