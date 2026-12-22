@@ -15,9 +15,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
-	"net/url"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/config"
@@ -49,13 +50,19 @@ func (f logFunc) orDefault() func(format string, args ...any) {
 	return f
 }
 
-// withoutURL drops the address from a request error. Anyone who has it can read
-// or send alerts.
-func withoutURL(err error) error {
-	if request, ok := errors.AsType[*url.Error](err); ok {
-		return request.Err
+// failure names what went wrong. The error itself can quote the address, and
+// anyone who has that can read or send alerts.
+func failure(err error) string {
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
+		return "timed out"
 	}
-	return err
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "host not found"
+	}
+	if code, ok := errors.AsType[syscall.Errno](err); ok {
+		return code.Error()
+	}
+	return "check the address"
 }
 
 // NtfyNotifier delivers alerts to an ntfy (ntfy.sh or self-hosted) topic URL
@@ -82,7 +89,7 @@ func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewBufferString(detail))
 	if err != nil {
-		logf("notify: ntfy: build request: %v", withoutURL(err))
+		logf("notify: ntfy: build request: %s", failure(err))
 		return
 	}
 	req.Header.Set("Title", subject)
@@ -90,7 +97,7 @@ func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logf("notify: ntfy: delivery failed: %v", withoutURL(err))
+		logf("notify: ntfy: delivery failed: %s", failure(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -138,14 +145,14 @@ func (n WebhookNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewReader(body))
 	if err != nil {
-		logf("notify: webhook: build request: %v", withoutURL(err))
+		logf("notify: webhook: build request: %s", failure(err))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logf("notify: webhook: delivery failed: %v", withoutURL(err))
+		logf("notify: webhook: delivery failed: %s", failure(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()

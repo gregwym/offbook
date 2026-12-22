@@ -280,7 +280,12 @@ func testConfig() config.Config {
 
 func TestDeliveryLogsLeaveOutTheURL(t *testing.T) {
 	const token = "PRIVATE-TOKEN"
-	for _, address := range []string{"http://127.0.0.1:1/" + token, "http://bad host/" + token} {
+	redirect := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Location", "http://bad host/"+token)
+		w.WriteHeader(http.StatusFound)
+	}))
+	defer redirect.Close()
+	for _, address := range []string{"http://127.0.0.1:1/" + token, "http://bad host/" + token, redirect.URL} {
 		var lines []string
 		logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
 		NtfyNotifier{URL: address, Logf: logf}.Notify(t.Context(), "subject", "detail")
