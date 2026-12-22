@@ -201,25 +201,76 @@ func TestTradeService_Record_RejectsNonBrokerageAccount(t *testing.T) {
 	}
 }
 
-func TestTradeService_Record_SellExceedsHoldings(t *testing.T) {
+// Records arrive in any order, so a sell may exceed what is recorded so far
+// (#1044). The negative quantity shows until the missing buy is entered.
+func TestTradeSellBeyondRecordedHoldings(t *testing.T) {
 	svc, userID, accountID, aapl, _ := seedTradeFixture(t)
 	ctx := context.Background()
-	// Buy 5.
-	if _, err := svc.Record(ctx, userID, accountID, service.RecordTradeInput{
-		Kind: "buy", AssetID: aapl,
-		Quantity: decimal.NewFromInt(5), Price: decimal.NewFromInt(100),
-		TradeDate: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
-	}); err != nil {
-		t.Fatalf("buy: %v", err)
+	for _, step := range []struct {
+		kind string
+		qty  int64
+		day  int
+		want int64
+	}{
+		{"buy", 5, 10, 5},
+		{"sell", 8, 12, -3},
+		{"buy", 10, 1, 7},
+	} {
+		rec, err := svc.Record(ctx, userID, accountID, service.RecordTradeInput{
+			Kind: step.kind, AssetID: aapl,
+			Quantity: decimal.NewFromInt(step.qty), Price: decimal.NewFromInt(100),
+			TradeDate: time.Date(2026, 5, step.day, 0, 0, 0, 0, time.UTC),
+		})
+		if err != nil {
+			t.Fatalf("%s %d: %v", step.kind, step.qty, err)
+		}
+		if got := rec.SecurityPosition.Quantity; !got.Equal(decimal.NewFromInt(step.want)) {
+			t.Errorf("after %s %d: quantity = %s, want %d", step.kind, step.qty, got, step.want)
+		}
 	}
-	// Sell 10 — too many.
-	_, err := svc.Record(ctx, userID, accountID, service.RecordTradeInput{
-		Kind: "sell", AssetID: aapl,
-		Quantity: decimal.NewFromInt(10), Price: decimal.NewFromInt(120),
-		TradeDate: time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC),
+}
+
+// A trade in a currency without a rate for its date is saved; only its cost in
+// the owner's currency is unknown (#1044).
+func TestTradeWithoutExchangeRate(t *testing.T) {
+	svc, userID, _, _, g := seedTradeFixture(t)
+	suffix := time.Now().Format("150405.000000000")
+	cur := &model.Asset{Symbol: "NR-" + suffix, Kind: model.AssetKindFiat, Precision: 2}
+	if err := g.Create(cur).Error; err != nil {
+		t.Fatalf("seed currency: %v", err)
+	}
+	stock := &model.Asset{Symbol: "NRSTK-" + suffix, Kind: model.AssetKindEquity, Precision: 4, QuoteCurrencyAssetID: &cur.ID}
+	if err := g.Create(stock).Error; err != nil {
+		t.Fatalf("seed stock: %v", err)
+	}
+	acct := &model.Account{
+		UserID: userID, Name: "NoRate-" + suffix, InstitutionSlug: "fixture",
+		AccountType: "investment", Currency: "USD", PrimaryQuoteAssetID: cur.ID,
+	}
+	if err := g.Create(acct).Error; err != nil {
+		t.Fatalf("seed account: %v", err)
+	}
+	t.Cleanup(func() {
+		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.Transaction{})
+		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.Position{})
+		g.Unscoped().Delete(&model.Account{}, acct.ID)
+		g.Unscoped().Where("asset_id = ?", stock.ID).Delete(&model.Price{})
+		g.Unscoped().Delete(&model.Asset{}, stock.ID)
+		g.Unscoped().Delete(&model.Asset{}, cur.ID)
 	})
-	if !errors.Is(err, service.ErrSellExceedsHoldings) {
-		t.Fatalf("err = %v, want ErrSellExceedsHoldings", err)
+	rec, err := svc.Record(context.Background(), userID, acct.ID, service.RecordTradeInput{
+		Kind: "buy", AssetID: stock.ID,
+		Quantity: decimal.NewFromInt(4), Price: decimal.NewFromInt(25),
+		TradeDate: time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC),
+	})
+	if err != nil {
+		t.Fatalf("record: %v", err)
+	}
+	if !rec.SecurityPosition.Quantity.Equal(decimal.NewFromInt(4)) || rec.SecurityPosition.CostBasis != nil {
+		t.Errorf("position = %s, cost %v; want 4 with an unknown cost", rec.SecurityPosition.Quantity, rec.SecurityPosition.CostBasis)
+	}
+	if !rec.CashLeg.Amount.Equal(decimal.NewFromInt(-100)) {
+		t.Errorf("cash = %s, want -100", rec.CashLeg.Amount)
 	}
 }
 

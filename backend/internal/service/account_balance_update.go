@@ -14,14 +14,14 @@ import (
 )
 
 var (
-	// ErrAccountPlaidManaged is returned when a balance update targets a
-	// Plaid-linked account: sync owns its balance observations.
-	ErrAccountPlaidManaged = errors.New("this account's balance comes from its bank connection")
 	// ErrBalanceAsOfInFuture rejects a balance dated after today.
 	ErrBalanceAsOfInFuture = errors.New("as_of must not be in the future")
+	// ErrBalanceNeedsHoldings: an investment account is worth its holdings at
+	// today's prices, so one number has no place in its ledger.
+	ErrBalanceNeedsHoldings = errors.New("an investment account's balance comes from its holdings")
 )
 
-// UpdateBalanceInput is a user-reported balance for a manual account. Balance
+// UpdateBalanceInput is a balance the owner reports. Balance
 // is signed the same way the account's balance is shown (liabilities
 // negative). AsOf is a calendar date; nil or today means now.
 type UpdateBalanceInput struct {
@@ -43,15 +43,16 @@ type UpdateBalanceResult struct {
 	Recorded *RecordedBalanceTxn `json:"recorded"`
 }
 
-// UpdateBalance records a manual balance observation for a non-Plaid account
-// and refreshes the ledger position without adjusting to later reports.
+// UpdateBalance records a balance the owner reports, on a manual or a linked
+// account, and refreshes the ledger position without adjusting to later
+// reports. Bank sync keeps recording its own reports beside it.
 func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID int64, in UpdateBalanceInput) (*UpdateBalanceResult, error) {
 	a, err := s.Get(ctx, userID, accountID)
 	if err != nil {
 		return nil, err
 	}
-	if a.PlaidAccountID != nil || a.PlaidItemID != nil {
-		return nil, ErrAccountPlaidManaged
+	if _, ok := brokerageAccountTypes[a.AccountType]; ok {
+		return nil, ErrBalanceNeedsHoldings
 	}
 	// A balance "as of today" is observed now, so it reads "just now" rather
 	// than as of midnight; an earlier date is pinned to that calendar day.

@@ -228,10 +228,8 @@ func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {
 		errors.Is(err, service.ErrInvalidLastFour),
 		errors.Is(err, service.ErrInvalidAccount):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ACCOUNT"})
-	case errors.Is(err, service.ErrBalanceAsOfInFuture):
+	case errors.Is(err, service.ErrBalanceAsOfInFuture), errors.Is(err, service.ErrBalanceNeedsHoldings):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-	case errors.Is(err, service.ErrAccountPlaidManaged):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_MANAGED"})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 	}

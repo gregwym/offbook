@@ -221,18 +221,43 @@ func TestAccountService_UpdateBalance(t *testing.T) {
 		}
 	})
 
-	t.Run("plaid-linked account is refused", func(t *testing.T) {
+	t.Run("investment account is refused, linked or not", func(t *testing.T) {
+		for i, linked := range []bool{false, true} {
+			a := newAcct(t, 26+i, "0")
+			set := map[string]any{"account_type": "investment"}
+			if linked {
+				set["plaid_account_id"] = "plaid-acct-" + tcSuffix(26+i)
+			}
+			if err := g.Model(&model.Account{}).Where("id = ?", a.ID).Updates(set).Error; err != nil {
+				t.Fatalf("set up: %v", err)
+			}
+			_, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("1700")})
+			if !errors.Is(err, service.ErrBalanceNeedsHoldings) {
+				t.Errorf("linked=%v: err = %v, want ErrBalanceNeedsHoldings", linked, err)
+			}
+			if n := len(observations(t, a)); n != 0 {
+				t.Errorf("linked=%v: %d observations written, want none", linked, n)
+			}
+		}
+	})
+
+	// The owner's reading counts on a bank-linked account too, while connected
+	// and after disconnecting (#1044).
+	t.Run("linked account takes the owner's balance", func(t *testing.T) {
 		a := newAcct(t, 15, "0")
-		pid := "plaid-acct-" + tcSuffix(15)
-		if err := g.Model(&model.Account{}).Where("id = ?", a.ID).Update("plaid_account_id", pid).Error; err != nil {
-			t.Fatalf("mark plaid: %v", err)
+		if err := g.Model(&model.Account{}).Where("id = ?", a.ID).Update("plaid_account_id", "plaid-acct-"+tcSuffix(15)).Error; err != nil {
+			t.Fatalf("link: %v", err)
 		}
-		_, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("1")})
-		if !errors.Is(err, service.ErrAccountPlaidManaged) {
-			t.Errorf("err = %v, want ErrAccountPlaidManaged", err)
+		res, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("41.20")})
+		if err != nil {
+			t.Fatalf("update balance: %v", err)
 		}
-		if len(observations(t, a)) != 0 {
-			t.Error("plaid account must not get a manual observation")
+		obs := observations(t, a)
+		if len(obs) != 1 || obs[0].Source != "manual" || !obs[0].ObservedQuantity.Equal(d("41.20")) {
+			t.Errorf("observations = %+v, want one manual reading", obs)
+		}
+		if !res.Account.Balance.Equal(d("41.20")) {
+			t.Errorf("balance = %s, want 41.20", res.Account.Balance)
 		}
 	})
 

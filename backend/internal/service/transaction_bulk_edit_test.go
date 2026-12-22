@@ -201,9 +201,22 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		}
 	})
 
+	t.Run("any number of rows", func(t *testing.T) {
+		ids := make([]int64, 501)
+		for i := range ids {
+			ids[i] = mk().ID
+		}
+		res, err := svc.BulkEdit(ctx, userID, ids, service.BulkEditInput{Hidden: new(true)})
+		if err != nil || res.Updated != len(ids) || len(res.Undo) != len(ids) {
+			t.Fatalf("BulkEdit = %d updated, %v; want %d", res.Updated, err, len(ids))
+		}
+		if n, err := svc.BulkUndo(ctx, userID, res.Undo); err != nil || n != len(ids) {
+			t.Fatalf("BulkUndo = %d, %v; want %d", n, err, len(ids))
+		}
+	})
+
 	t.Run("validation", func(t *testing.T) {
 		row := mk()
-		tooMany := make([]int64, service.MaxReviewBatch+1)
 		cases := []struct {
 			name string
 			ids  []int64
@@ -213,7 +226,6 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 			{"no action", []int64{row.ID}, service.BulkEditInput{}, service.ErrInvalidBulkEdit},
 			{"two actions", []int64{row.ID}, service.BulkEditInput{CategoryID: new(catID), Hidden: new(true)}, service.ErrInvalidBulkEdit},
 			{"no ids", nil, service.BulkEditInput{Hidden: new(true)}, service.ErrInvalidReviewBatch},
-			{"too many ids", tooMany, service.BulkEditInput{Hidden: new(true)}, service.ErrInvalidReviewBatch},
 			{"unknown category", []int64{row.ID}, service.BulkEditInput{CategoryID: new(int64(1 << 40))}, service.ErrInvalidCategory},
 		}
 		for _, tc := range cases {

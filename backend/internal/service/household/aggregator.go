@@ -583,30 +583,16 @@ func (a *Aggregator) BudgetSummaryOn(ctx context.Context, householdID int64, on 
 	}, nil
 }
 
-// maxRolloverMonths mirrors the personal-budget cap (BudgetService).
-const maxRolloverMonths = 36
-
-// monthlyCarryover applies the personal rollover policy to a shared budget:
-// the balance starts at b.RolloverStart (default zero) in the month the
-// budget was created, each completed month adds (that month's limit - spent),
-// and the balance never drops below zero. A month's limit comes from the
-// budget's limit history, so editing the limit doesn't rewrite past months
-// (#663). Spend is read through the same share/visibility filter as the
-// current month, so it reflects today's shares, not historical ones.
+// monthlyCarryover applies the personal rollover policy to a shared budget. A
+// month's limit comes from the budget's limit history, so editing the limit
+// doesn't rewrite past months (#663). Spend is read through the same
+// share/visibility filter as the current month, so it reflects today's shares,
+// not historical ones.
 func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID, usdID int64, accountIDs []int64, b *model.Budget, currentFrom time.Time) (repository.BudgetActual, error) {
 	created := b.CreatedAt.UTC()
 	start := time.Date(created.Year(), created.Month(), 1, 0, 0, 0, 0, time.UTC)
 	cur := time.Date(currentFrom.Year(), currentFrom.Month(), 1, 0, 0, 0, 0, time.UTC)
-	earliest := cur.AddDate(0, -maxRolloverMonths, 0)
-	carry := decimal.Zero
-	if !earliest.After(start) {
-		earliest = start
-		carry = b.RolloverStart
-	}
-	if !earliest.Before(cur) {
-		return repository.BudgetActual{Amount: carry}, nil
-	}
-	spend, err := a.repo.SpendingByCategoryMonthly(ctx, usdID, accountIDs, b.CategoryID, earliest, cur)
+	spend, err := a.repo.SpendingByCategoryMonthly(ctx, usdID, accountIDs, b.CategoryID, start, cur)
 	if err != nil {
 		return repository.BudgetActual{}, fmt.Errorf("rollover for budget %d: %w", b.ID, err)
 	}
@@ -614,13 +600,8 @@ func (a *Aggregator) monthlyCarryover(ctx context.Context, householdID, usdID in
 	if err != nil {
 		return repository.BudgetActual{}, fmt.Errorf("limit history for budget %d: %w", b.ID, err)
 	}
-	missing := false
-	for m := earliest; m.Before(cur); m = m.AddDate(0, 1, 0) {
-		missing = missing || spend[m].MissingRate
-		limit := service.LimitAt(history, b.Amount, m)
-		carry = decimal.Max(decimal.Zero, carry.Add(limit).Sub(spend[m].Amount))
-	}
-	return repository.BudgetActual{Amount: carry, MissingRate: missing}, nil
+	limitAt := func(month time.Time) decimal.Decimal { return service.LimitAt(history, b.Amount, month) }
+	return service.RolloverBalance(service.BudgetPeriodMonthly, b.RolloverStart, start, cur, limitAt, spend), nil
 }
 
 // GoalProgress returns each shared_goal's progress ratio. No transaction

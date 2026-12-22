@@ -2,7 +2,6 @@ package valuation_test
 
 import (
 	"context"
-	"errors"
 	"testing"
 	"time"
 
@@ -283,13 +282,13 @@ func TestRecompute_FXUnavailable_ReturnsErr(t *testing.T) {
 		decimal.NewFromInt(5), decimal.NewFromInt(50),
 		time.Date(2026, 1, 10, 0, 0, 0, 0, time.UTC))
 
-	_, err := valuation.Recompute(context.Background(),
+	got, err := valuation.Recompute(context.Background(),
 		repository.NewTransactionRepository(g),
 		repository.NewPriceRepository(g),
 		u.ID, acct.ID, stk.ID, usd,
 	)
-	if !errors.Is(err, valuation.ErrFXUnavailable) {
-		t.Fatalf("err = %v, want ErrFXUnavailable", err)
+	if err != nil || !got.Quantity.Equal(decimal.NewFromInt(5)) || got.HasCostBasis {
+		t.Fatalf("got %+v, %v; want quantity 5 with an unknown cost", got, err)
 	}
 }
 
