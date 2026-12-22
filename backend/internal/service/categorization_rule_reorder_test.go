@@ -52,7 +52,7 @@ func TestCategorizationRuleService_Reorder(t *testing.T) {
 			t.Fatalf("list: %v", err)
 		}
 		desc := "AMAZON PRIME*2K4"
-		d, ok := categorization.Categorize(categorization.Compile(rules), 0, nil, &desc, nil)
+		d, ok := categorization.Match(categorization.Compile(rules), &model.Transaction{Description: &desc})
 		if !ok {
 			t.Fatalf("no rule matched")
 		}

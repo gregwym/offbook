@@ -1,0 +1,209 @@
+package repository
+
+import (
+	"context"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+)
+
+// lockPosition takes a transaction-scoped advisory lock on the (account,
+// asset) position before its ledger is folded (#593). Every position write
+// folds the ledger and then upserts the result; without the lock, two
+// concurrent writers can each fold before seeing the other's row and the
+// slower upsert commits a stale quantity. Under the lock the last writer's
+// fold runs after every earlier writer committed, so it sees all their rows.
+// It must be its own statement: under READ COMMITTED the fold's snapshot is
+// taken when the fold starts, i.e. after the lock is granted. Outside a
+// transaction the lock is released when the statement ends, so read-only
+// callers only wait out an in-flight writer.
+func (r *transactionRepo) lockPosition(ctx context.Context, accountID, assetID int64) error {
+	return r.db.WithContext(ctx).
+		Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('position:%s:%s', ?::bigint, ?::bigint), 0))`, accountID, assetID).
+		Error
+}
+
+func (r *transactionRepo) ListByAccountAndAsset(ctx context.Context, userID, accountID, assetID int64) ([]model.Transaction, error) {
+	if err := r.lockPosition(ctx, accountID, assetID); err != nil {
+		return nil, err
+	}
+	var out []model.Transaction
+	if err := r.db.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND asset_id = ?", userID, accountID, assetID).
+		Order("transaction_date ASC, id ASC").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *transactionRepo) FoldQuantity(ctx context.Context, userID, accountID, assetID int64) (decimal.Decimal, error) {
+	if err := r.lockPosition(ctx, accountID, assetID); err != nil {
+		return decimal.Zero, err
+	}
+	var s string
+	if err := r.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(SUM(amount), 0)::text
+		FROM transactions
+		WHERE deleted_at IS NULL
+		  AND user_id = ? AND account_id = ? AND asset_id = ?
+	`, userID, accountID, assetID).Scan(&s).Error; err != nil {
+		return decimal.Zero, err
+	}
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	return d, nil
+}
+
+// AccountAssetPair identifies one (account, asset) position key. Returned by
+// DistinctAccountAssetPairs for the positions rebuild.
+type AccountAssetPair struct {
+	AccountID int64
+	AssetID   int64
+}
+
+func (r *transactionRepo) DistinctAccountAssetPairs(ctx context.Context, userID int64) ([]AccountAssetPair, error) {
+	var out []AccountAssetPair
+	if err := r.db.WithContext(ctx).
+		Model(&model.Transaction{}).
+		Distinct("account_id", "asset_id").
+		Where("user_id = ? AND deleted_at IS NULL", userID).
+		Order("account_id, asset_id").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *transactionRepo) FoldQuantityThrough(ctx context.Context, userID, accountID, assetID int64, through time.Time) (decimal.Decimal, error) {
+	if err := r.lockPosition(ctx, accountID, assetID); err != nil {
+		return decimal.Zero, err
+	}
+	var s string
+	if err := r.db.WithContext(ctx).Raw(`
+		SELECT COALESCE(SUM(amount), 0)::text
+		FROM transactions
+		WHERE deleted_at IS NULL
+		  AND user_id = ? AND account_id = ? AND asset_id = ?
+		  AND (kind = ? OR transaction_date <= ?::date)
+	`, userID, accountID, assetID, model.KindOpeningBalance, through.UTC().Format("2006-01-02")).Scan(&s).Error; err != nil {
+		return decimal.Zero, err
+	}
+	return decimal.NewFromString(s)
+}
+
+func (r *transactionRepo) EarliestReconcilingAfter(ctx context.Context, userID, accountID, assetID int64, after time.Time) (*time.Time, error) {
+	var out []time.Time
+	if err := r.db.WithContext(ctx).
+		Model(&model.Transaction{}).
+		Where("user_id = ? AND account_id = ? AND asset_id = ? AND kind IN ? AND transaction_date > ?::date",
+			userID, accountID, assetID, []string{model.KindOpeningBalance, model.KindAdjustment},
+			after.UTC().Format("2006-01-02")).
+		Where("(kind <> ? OR caused_by_observation_id IS NULL)", model.KindOpeningBalance).
+		Order("transaction_date ASC").
+		Limit(1).
+		Pluck("transaction_date", &out).Error; err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return &out[0], nil
+}
+
+func (r *transactionRepo) HasBalanceHistory(ctx context.Context, userID, accountID, assetID int64) (bool, error) {
+	var found bool
+	err := r.db.WithContext(ctx).Raw(`SELECT EXISTS(
+   SELECT 1 FROM account_balance_observations WHERE user_id=? AND account_id=? AND asset_id=?
+   UNION ALL SELECT 1 FROM transactions WHERE user_id=? AND account_id=? AND asset_id=? AND deleted_at IS NULL AND kind IN ('opening_balance','adjustment')
+ )`, userID, accountID, assetID, userID, accountID, assetID).Scan(&found).Error
+	return found, err
+}
+
+func (r *transactionRepo) ListReconciling(ctx context.Context, userID, accountID int64) ([]model.Transaction, error) {
+	var out []model.Transaction
+	if err := r.db.WithContext(ctx).
+		Where("user_id = ? AND account_id = ? AND kind IN ?",
+			userID, accountID, []string{model.KindOpeningBalance, model.KindAdjustment}).
+		Order("transaction_date ASC, id ASC").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (r *transactionRepo) FoldBeforeReconciliation(ctx context.Context, anchor *model.Transaction) (decimal.Decimal, error) {
+	// Investment history uses the provider's booking day. For bank and card
+	// activity imported on its booking day, keep the same-day arrival order.
+	var s string
+	if err := r.db.WithContext(ctx).Raw(`
+		WITH checkpoint AS (
+			SELECT o.id, o.as_of, (o.as_of AT TIME ZONE 'UTC')::date AS day,
+				a.account_type IN ('investment', 'crypto') AS portfolio
+			FROM account_balance_observations o
+			JOIN accounts a ON a.id = o.account_id AND a.user_id = o.user_id
+			WHERE o.id = ? AND o.user_id = ? AND o.account_id = ? AND o.asset_id = ? AND o.source = 'plaid'
+			  AND ((o.as_of AT TIME ZONE 'UTC')::date = ?::date OR ? = 'opening_balance')
+		)
+		SELECT COALESCE(SUM(t.amount), 0)::text
+		FROM transactions t
+		LEFT JOIN checkpoint c ON TRUE
+		LEFT JOIN account_balance_observations linked
+		  ON c.id IS NOT NULL AND linked.id = t.caused_by_observation_id
+		  AND linked.user_id = t.user_id AND linked.account_id = t.account_id AND linked.asset_id = t.asset_id
+		WHERE t.deleted_at IS NULL
+		  AND t.user_id = ? AND t.account_id = ? AND t.asset_id = ?
+		  AND t.transaction_date <= COALESCE(c.day, ?::date)
+		  AND t.id <> ?
+		  AND CASE
+			WHEN c.id IS NULL THEN (t.transaction_date, t.id) < (?::date, ?)
+			WHEN t.transaction_date < c.day THEN TRUE
+			WHEN (linked.as_of AT TIME ZONE 'UTC')::date = c.day
+				THEN (linked.as_of, linked.id) < (c.as_of, c.id)
+			WHEN linked.id IS NOT NULL THEN TRUE
+			WHEN t.source = 'plaid' AND (c.portfolio OR (t.created_at AT TIME ZONE 'UTC')::date > c.day) THEN TRUE
+			ELSE t.created_at <= c.as_of
+		  END
+	`, anchor.CausedByObservationID, anchor.UserID, anchor.AccountID, anchor.AssetID, anchor.TransactionDate, anchor.Kind,
+		anchor.UserID, anchor.AccountID, anchor.AssetID, anchor.TransactionDate, anchor.ID, anchor.TransactionDate, anchor.ID).Scan(&s).Error; err != nil {
+		return decimal.Zero, err
+	}
+	d, err := decimal.NewFromString(s)
+	if err != nil {
+		return decimal.Zero, err
+	}
+	return d, nil
+}
+
+func (r *transactionRepo) AcknowledgeAdjustment(ctx context.Context, userID, transactionID int64, note *string) (*model.Transaction, error) {
+	now := time.Now().UTC()
+	res := r.db.WithContext(ctx).
+		Model(&model.Transaction{}).
+		Where("id = ? AND user_id = ? AND kind = ?", transactionID, userID, model.KindAdjustment).
+		Updates(map[string]any{
+			"acknowledged_at":   now,
+			"acknowledged_note": note,
+		})
+	if res.Error != nil {
+		return nil, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return nil, ErrNotFound
+	}
+	return r.GetByID(ctx, userID, transactionID)
+}
+
+func (r *transactionRepo) ListUnacknowledgedAdjustments(ctx context.Context, userID int64) ([]model.Transaction, error) {
+	var out []model.Transaction
+	if err := r.db.WithContext(ctx).
+		Where("user_id = ? AND kind = ? AND acknowledged_at IS NULL", userID, model.KindAdjustment).
+		Order("transaction_date ASC, id ASC").
+		Find(&out).Error; err != nil {
+		return nil, err
+	}
+	return out, nil
+}

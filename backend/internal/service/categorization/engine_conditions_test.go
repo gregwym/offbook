@@ -80,18 +80,6 @@ func TestMatch_AmountBandsSplitOneMerchant(t *testing.T) {
 	}
 }
 
-// TestCategorize_SkipsConditionedRules: Categorize has no account or amount,
-// so a conditioned rule must not fire there (it would over-match).
-func TestCategorize_SkipsConditionedRules(t *testing.T) {
-	rules := categorization.Compile([]model.CategorizationRule{
-		{ID: 1, CategoryID: new(int64(10)), MatchType: "contains", Pattern: "VENMO", AccountID: i64(3), IsActive: true},
-		{ID: 2, CategoryID: new(int64(20)), MatchType: "contains", Pattern: "VENMO", AmountMin: dec("1"), IsActive: true},
-	})
-	if _, ok := categorization.Categorize(rules, 0, nil, ptr("VENMO PAYMENT"), nil); ok {
-		t.Error("Categorize matched a conditioned rule without account/amount")
-	}
-}
-
 // TestApply_UsesConditions: the import path (Apply) honors the conditions.
 func TestApply_UsesConditions(t *testing.T) {
 	rules := categorization.Compile([]model.CategorizationRule{
