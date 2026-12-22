@@ -11,7 +11,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -36,7 +35,6 @@ func investmentHistoryStart(linked time.Time) time.Time {
 // Keep the original lower bound on subsequent polls. A successful response can
 // contain only recent data until Plaid finishes building the initial history.
 func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult, holdings HoldingsReconcileResult) (SyncInvestmentTransactionsResult, error) {
-	ctx = logging.WithPrivateLogs(ctx)
 	item := discovery.investmentItem
 	token, err := s.accessToken(item)
 	if err != nil {

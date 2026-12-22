@@ -16,7 +16,7 @@ Meanwhile the table had filled with something else. Bank records and imported st
 
 **Who an account belongs to has a typed table**, `account_identities`: holder, account number, routing number and address, one row per account. It is separate from `accounts` because account rows are listed, reported, copied into correction receipts and shown over MCP. Reading an account never brings these along.
 
-**One screen reads them.** `GET` and `PUT /accounts/:id/identity` serve the owner's account form, which asks when the section is opened. No list, report, household page, MCP view or AI request includes them. Bank sync writes only the holder name.
+**One screen reads them.** `GET` and `PATCH /accounts/:id/identity` serve the owner's account form, which asks when the section is opened and saves only the fields that changed. No list, report, household page, MCP view or AI request includes them. Bank sync writes only the holder name. SQL logs show slow and failed statements with placeholders instead of values, for every table.
 
 **Lifetime follows the row.** Hiding an account keeps its details, since the account can come back. Removing the row removes them through the foreign key.
 

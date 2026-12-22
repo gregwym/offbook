@@ -144,7 +144,7 @@ export type CreateAccountInput = {
 // afterwards balance is derived and changed via transactions/trades.
 export type UpdateAccountInput = Partial<Omit<CreateAccountInput, 'balance'>>
 
-// AccountIdentity is GET and PUT /accounts/:id/identity. An empty string means
+// AccountIdentity is GET and PATCH /accounts/:id/identity. An empty string means
 // nothing is saved.
 export type AccountIdentity = {
   holder_name: string

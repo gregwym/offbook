@@ -13,3 +13,12 @@ type AccountIdentity struct {
 	Address       string    `json:"address"`
 	UpdatedAt     time.Time `json:"-"`
 }
+
+// AccountIdentityChanges names the fields to save. A missing field stays as it
+// is, and an empty one is cleared.
+type AccountIdentityChanges struct {
+	HolderName    *string `json:"holder_name"`
+	AccountNumber *string `json:"account_number"`
+	RoutingNumber *string `json:"routing_number"`
+	Address       *string `json:"address"`
+}

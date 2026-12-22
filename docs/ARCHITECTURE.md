@@ -113,7 +113,7 @@ An assistant reads views, changes records and undoes changes through four tools 
 
 ## Private details
 
-Holder name, full account number, routing number and address are in `account_identities`, one row per account. `GET` and `PUT /accounts/:id/identity` serve the owner's account form, and nothing else reads them. Accounts carry a label and the last four digits. See [ADR-0046](ADR/0046-private-fields-with-their-rows.md).
+Holder name, full account number, routing number and address are in `account_identities`, one row per account. `GET` and `PATCH /accounts/:id/identity` serve the owner's account form, and nothing else reads them. Accounts carry a label and the last four digits. See [ADR-0046](ADR/0046-private-fields-with-their-rows.md).
 
 ## Database Schema
 

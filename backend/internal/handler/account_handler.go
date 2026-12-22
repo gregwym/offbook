@@ -31,7 +31,7 @@ func (h *AccountHandler) Register(g *gin.RouterGroup) {
 	g.PATCH("/accounts/:id", h.Update)
 	g.DELETE("/accounts/:id", h.Delete)
 	g.GET("/accounts/:id/identity", h.Identity)
-	g.PUT("/accounts/:id/identity", h.SaveIdentity)
+	g.PATCH("/accounts/:id/identity", h.SaveIdentity)
 	g.POST("/accounts/:id/balance", h.UpdateBalance)
 	g.PUT("/accounts/:id/holding-choice", h.ChooseHolding)
 	g.POST("/accounts/:id/reconciliation/adjustment", h.ConfirmDifference)
@@ -238,7 +238,7 @@ func (h *AccountHandler) SaveIdentity(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var req model.AccountIdentity
+	var req model.AccountIdentityChanges
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return

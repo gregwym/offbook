@@ -63,6 +63,7 @@ GET /api/v1/transactions/:id
 GET /api/v1/transactions/import/jobs/:job_id
 GET /api/v1/transactions/tags
 PATCH /api/v1/accounts/:id
+PATCH /api/v1/accounts/:id/identity
 PATCH /api/v1/ai/connections/:id
 PATCH /api/v1/budgets/:id
 PATCH /api/v1/categories/:id
@@ -125,7 +126,6 @@ POST /api/v1/transactions/import/jobs/:job_id/commit
 POST /api/v1/transactions/import/jobs/:job_id/discard
 POST /api/v1/transactions/review
 PUT /api/v1/accounts/:id/holding-choice
-PUT /api/v1/accounts/:id/identity
 PUT /api/v1/accounts/:id/shares/:householdID
 PUT /api/v1/ai/use-cases/:key
 PUT /api/v1/me/mcp-key

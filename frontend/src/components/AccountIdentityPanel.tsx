@@ -15,27 +15,30 @@ const FIELDS: [keyof AccountIdentity, string][] = [
 // opens it, and masked until they reveal one.
 export function AccountIdentityPanel({ accountID }: { accountID: number }) {
   const [expanded, setExpanded] = useState(false)
-  const [values, setValues] = useState<AccountIdentity | null>(null)
+  const [saved, setSaved] = useState<AccountIdentity | null>(null)
+  // Only these are sent, so another window's changes to other fields stay.
+  const [edits, setEdits] = useState<Partial<AccountIdentity>>({})
   const [error, setError] = useState<string | null>(null)
   const [revealed, setRevealed] = useState<Partial<Record<keyof AccountIdentity, boolean>>>({})
   const [saving, setSaving] = useState(false)
 
   const toggle = async () => {
     setExpanded(!expanded)
-    if (expanded || values) return
+    if (expanded || saved) return
     setError(null)
     try {
-      setValues(await getAccountIdentity(accountID))
+      setSaved(await getAccountIdentity(accountID))
     } catch (err) {
       setError(errMsg(err))
     }
   }
 
-  const save = async (next: AccountIdentity) => {
+  const save = async () => {
     setSaving(true)
     setError(null)
     try {
-      setValues(await saveAccountIdentity(accountID, next))
+      setSaved(await saveAccountIdentity(accountID, edits))
+      setEdits({})
     } catch (err) {
       setError(errMsg(err))
     } finally {
@@ -56,9 +59,9 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
       </button>
       {expanded && (
         <div className="space-y-3 border-t border-gray-200 px-4 py-3">
-          {!values && !error && <div className="text-sm text-gray-500">Loading…</div>}
+          {!saved && !error && <div className="text-sm text-gray-500">Loading…</div>}
           {error && <div role="alert" className="text-sm text-red-700">{error}</div>}
-          {values && (
+          {saved && (
             <>
               {FIELDS.map(([field, label]) => (
                 <div key={field}>
@@ -69,8 +72,8 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
                     <input
                       id={`identity-${field}`}
                       type={revealed[field] ? 'text' : 'password'}
-                      value={values[field]}
-                      onChange={(e) => setValues({ ...values, [field]: e.target.value })}
+                      value={edits[field] ?? saved[field]}
+                      onChange={(e) => setEdits({ ...edits, [field]: e.target.value })}
                       autoComplete="off"
                       className="min-w-0 flex-1 rounded border border-gray-300 px-2 py-1 text-sm"
                     />
@@ -88,8 +91,8 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
               <div className="flex justify-end">
                 <button
                   type="button"
-                  onClick={() => void save(values)}
-                  disabled={saving}
+                  onClick={() => void save()}
+                  disabled={saving || Object.keys(edits).length === 0}
                   className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
                 >
                   {saving ? 'Saving…' : 'Save details'}

@@ -19,7 +19,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
@@ -137,7 +136,6 @@ func (s *Service) Undo(ctx context.Context, userID, receiptID int64, preview boo
 
 // run opens a receipt, applies the work and reports what the database noted.
 func (s *Service) run(ctx context.Context, userID int64, row receiptRow, in Request, work func(*session) error) (*Receipt, error) {
-	ctx = logging.WithPrivateLogs(ctx)
 	var out *Receipt
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := repository.LockLedger(ctx, tx, userID); err != nil {
@@ -216,7 +214,7 @@ func earlierRun(tx *gorm.DB, userID int64, row receiptRow, operationID string) (
 
 // Receipt reads one receipt by its ID or by the operation ID that made it.
 func (s *Service) Receipt(ctx context.Context, userID, id int64, operationID string) (*Receipt, error) {
-	db := s.db.WithContext(logging.WithPrivateLogs(ctx))
+	db := s.db.WithContext(ctx)
 	condition, arg := "r.id = ?", any(id)
 	if operationID != "" {
 		condition, arg = "r.operation_hash = ?", digest([]byte(operationID))
@@ -230,7 +228,7 @@ func (s *Service) Receipt(ctx context.Context, userID, id int64, operationID str
 
 // Receipts lists the user's receipts, newest first, without their changes.
 func (s *Service) Receipts(ctx context.Context, userID int64, limit, offset int) ([]Receipt, int64, error) {
-	db := s.db.WithContext(logging.WithPrivateLogs(ctx))
+	db := s.db.WithContext(ctx)
 	var total int64
 	if err := db.Model(&receiptRow{}).Where("user_id = ?", userID).Count(&total).Error; err != nil {
 		return nil, 0, err

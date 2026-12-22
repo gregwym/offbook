@@ -330,8 +330,8 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			if tc.row == "unmapped" {
 				sqlLogs.Reset()
 				cancelRetryWhilePlaidLedgerIsLocked(t, g, engine, session, user.ID)
-				if strings.Contains(sqlLogs.String(), "plaid-ledger:") {
-					t.Error("canceled retry logged the private lock query")
+				if strings.Contains(sqlLogs.String(), private) {
+					t.Error("the canceled retry logged a value")
 				}
 			}
 			if tc.row != "source_retry" && tc.row != "source_pending" {

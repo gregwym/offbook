@@ -9,7 +9,7 @@ const url = '*/api/v1/accounts/7/identity'
 const saved = { holder_name: 'Jane Doe', account_number: '000123', routing_number: '', address: '' }
 
 describe('AccountIdentityPanel', () => {
-  it('reads the details only when opened and clears an emptied field', async () => {
+  it('reads the details only when opened and sends only what changed', async () => {
     let reads = 0
     let sent: unknown
     server.use(
@@ -17,9 +17,9 @@ describe('AccountIdentityPanel', () => {
         reads++
         return HttpResponse.json({ data: saved })
       }),
-      http.put(url, async ({ request }) => {
+      http.patch(url, async ({ request }) => {
         sent = await request.json()
-        return HttpResponse.json({ data: sent })
+        return HttpResponse.json({ data: { ...saved, account_number: '', address: 'Saved elsewhere' } })
       }),
     )
     render(<AccountIdentityPanel accountID={7} />)
@@ -34,7 +34,8 @@ describe('AccountIdentityPanel', () => {
     fireEvent.change(number, { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save details' }))
     await waitFor(() => expect(sent).toBeDefined())
-    expect(sent).toEqual({ ...saved, account_number: '' })
+    expect(sent).toEqual({ account_number: '' })
+    await waitFor(() => expect(screen.getByLabelText('Address')).toHaveValue('Saved elsewhere'))
     expect(reads).toBe(1)
   })
 

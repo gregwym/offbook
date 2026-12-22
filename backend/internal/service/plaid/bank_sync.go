@@ -9,7 +9,6 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -73,7 +72,6 @@ func (s *Service) drainBank(ctx context.Context, item *model.PlaidItem, daysRequ
 // syncTransactions imports what the bank reported since the last sync, or its
 // whole history when there is no sync position yet.
 func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemID string, daysRequested int, diagnostic *transactionSyncLog, reportedCash map[string]decimal.Decimal) (result SyncTransactionsResult, retErr error) {
-	ctx = logging.WithPrivateLogs(ctx)
 	diagnostic.phase = "setup_failed"
 	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.syncErrRepo == nil || s.db == nil {
 		return result, ErrNotConfigured

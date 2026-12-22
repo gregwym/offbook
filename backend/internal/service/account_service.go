@@ -215,17 +215,15 @@ func (s *AccountService) Identity(ctx context.Context, userID, id int64) (model.
 	return repository.AccountIdentity(ctx, s.db, id)
 }
 
-// SaveIdentity replaces the account's identity details. An empty field clears
-// what was there.
-func (s *AccountService) SaveIdentity(ctx context.Context, userID, id int64, in model.AccountIdentity) (model.AccountIdentity, error) {
+// SaveIdentity saves the changed identity details and returns all of them.
+func (s *AccountService) SaveIdentity(ctx context.Context, userID, id int64, changes model.AccountIdentityChanges) (model.AccountIdentity, error) {
 	if _, err := s.Get(ctx, userID, id); err != nil {
 		return model.AccountIdentity{}, err
 	}
-	in.AccountID = id
-	for _, field := range []*string{&in.HolderName, &in.AccountNumber, &in.RoutingNumber, &in.Address} {
-		*field = strings.TrimSpace(*field)
+	if err := repository.SaveAccountIdentity(ctx, s.db, id, changes); err != nil {
+		return model.AccountIdentity{}, err
 	}
-	return in, repository.SaveAccountIdentity(ctx, s.db, in)
+	return repository.AccountIdentity(ctx, s.db, id)
 }
 
 func (s *AccountService) List(ctx context.Context, userID int64, f repository.AccountFilter) ([]model.Account, int64, error) {

@@ -174,12 +174,16 @@ func TestAccountService_Identity(t *testing.T) {
 	if got, err := svc.Identity(ctx, userID, acc.ID); err != nil || got != (model.AccountIdentity{AccountID: acc.ID}) {
 		t.Fatalf("before saving = %+v, %v", got, err)
 	}
-	want := model.AccountIdentity{HolderName: "Jane Doe Test", AccountNumber: "000123", RoutingNumber: "021000", Address: "1 Test St"}
-	if _, err := svc.SaveIdentity(ctx, userID, acc.ID, want); err != nil {
-		t.Fatalf("save: %v", err)
+	save := func(changes model.AccountIdentityChanges) {
+		t.Helper()
+		if _, err := svc.SaveIdentity(ctx, userID, acc.ID, changes); err != nil {
+			t.Fatalf("save: %v", err)
+		}
 	}
+	save(model.AccountIdentityChanges{HolderName: new("Jane Doe Test"), AccountNumber: new(" 000123 ")})
+	save(model.AccountIdentityChanges{RoutingNumber: new("021000"), Address: new("1 Test St")})
 	// A sync refreshes only the holder, and an account edit touches nothing here.
-	if err := repository.SaveAccountIdentity(ctx, g, model.AccountIdentity{AccountID: acc.ID, HolderName: "Jane D"}, "holder_name"); err != nil {
+	if err := repository.SaveAccountIdentity(ctx, g, acc.ID, model.AccountIdentityChanges{HolderName: new("Jane D")}); err != nil {
 		t.Fatalf("sync holder: %v", err)
 	}
 	name := "Renamed"
@@ -192,11 +196,8 @@ func TestAccountService_Identity(t *testing.T) {
 	}
 
 	// An empty field clears the saved value.
-	want.AccountNumber = " "
-	if _, err := svc.SaveIdentity(ctx, userID, acc.ID, want); err != nil {
-		t.Fatalf("clear: %v", err)
-	}
-	if got, err := svc.Identity(ctx, userID, acc.ID); err != nil || got.AccountNumber != "" || got.HolderName != "Jane Doe Test" {
+	save(model.AccountIdentityChanges{AccountNumber: new(" ")})
+	if got, err := svc.Identity(ctx, userID, acc.ID); err != nil || got.AccountNumber != "" || got.HolderName != "Jane D" {
 		t.Fatalf("after clearing = %+v, %v", got, err)
 	}
 
@@ -204,7 +205,7 @@ func TestAccountService_Identity(t *testing.T) {
 	if _, err := svc.Identity(ctx, other, acc.ID); !errors.Is(err, service.ErrAccountNotFound) {
 		t.Errorf("another user read = %v, want not found", err)
 	}
-	if _, err := svc.SaveIdentity(ctx, other, acc.ID, want); !errors.Is(err, service.ErrAccountNotFound) {
+	if _, err := svc.SaveIdentity(ctx, other, acc.ID, model.AccountIdentityChanges{Address: new("2 Test St")}); !errors.Is(err, service.ErrAccountNotFound) {
 		t.Errorf("another user write = %v, want not found", err)
 	}
 }

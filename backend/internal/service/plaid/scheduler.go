@@ -5,7 +5,6 @@ import (
 	"log"
 	"time"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -57,7 +56,6 @@ type SyncScheduleResult struct {
 // on the next scheduled pass. TryStartSync skips items that are already
 // syncing or need the owner to reconnect.
 func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
-	ctx = logging.WithPrivateLogs(ctx)
 	var res SyncScheduleResult
 	if ctx.Err() != nil {
 		return res

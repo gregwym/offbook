@@ -9,7 +9,6 @@ import (
 
 	"github.com/plaid/plaid-go/v40/plaid"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -82,7 +81,7 @@ func (s *Service) unresolvedSyncErrors(ctx context.Context, userID int64, accoun
 	if len(accounts.creditAccountIDs) == 0 || s.syncErrRepo == nil {
 		return "unavailable"
 	}
-	n, err := s.syncErrRepo.CountUnresolvedByItem(logging.WithPrivateLogs(ctx), userID, accounts.itemID)
+	n, err := s.syncErrRepo.CountUnresolvedByItem(ctx, userID, accounts.itemID)
 	if err != nil {
 		return "unknown"
 	}
@@ -96,7 +95,7 @@ func (s *Service) creditTransactionsPresent(ctx context.Context, userID int64, c
 		return "no_credit_accounts"
 	}
 	var present bool
-	err := s.db.WithContext(logging.WithPrivateLogs(ctx)).Raw(`
+	err := s.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
 			SELECT 1 FROM transactions t JOIN accounts a ON a.id = t.account_id
 			WHERE t.user_id = ? AND a.user_id = ? AND a.plaid_account_id IN ?

@@ -11,7 +11,6 @@ import (
 
 	"github.com/plaid/plaid-go/v40/plaid"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -31,7 +30,6 @@ func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string
 // saves original records that are missing, books entries that are missing and
 // applies corrections. Entries the owner changed or deleted stay so.
 func (s *Service) RereadHistory(ctx context.Context, userID, accountID int64) error {
-	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil {
 		return ErrSourceUnavailable
 	}

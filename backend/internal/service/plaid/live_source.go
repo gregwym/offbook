@@ -6,7 +6,6 @@ import (
 	"slices"
 	"time"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
@@ -70,7 +69,6 @@ type sourceClient interface {
 // ReadLive makes a read for one live connection on behalf of its
 // owner. It deliberately bypasses all discovery, refresh and sync services.
 func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (LiveResult, error) {
-	ctx = logging.WithPrivateLogs(ctx)
 	var out LiveResult
 	client, ok := s.client.(sourceClient)
 	if !ok || !s.Configured() || s.acctRepo == nil || s.db == nil {

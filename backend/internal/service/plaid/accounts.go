@@ -11,7 +11,6 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -48,7 +47,6 @@ func (a SyncAccountsResult) syncsHoldings() bool {
 // discoverAccounts reads a connection's accounts, works out which of the
 // owner's accounts each one is, and creates the new ones.
 func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemID string) (out SyncAccountsResult, retErr error) {
-	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.db == nil {
 		return out, ErrNotConfigured
 	}
@@ -208,7 +206,8 @@ func (s *Service) writeHolderNames(ctx context.Context, accountID int64, names [
 	if len(cleaned) == 0 {
 		return nil
 	}
-	err := repository.SaveAccountIdentity(ctx, s.db, model.AccountIdentity{AccountID: accountID, HolderName: strings.Join(cleaned, "; ")}, "holder_name")
+	holders := strings.Join(cleaned, "; ")
+	err := repository.SaveAccountIdentity(ctx, s.db, accountID, model.AccountIdentityChanges{HolderName: &holders})
 	if err != nil {
 		return fmt.Errorf("plaid: save holder name: %w", err)
 	}

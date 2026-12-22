@@ -61,8 +61,8 @@ export async function getAccountIdentity(id: number): Promise<AccountIdentity> {
   return res.data.data
 }
 
-export async function saveAccountIdentity(id: number, identity: AccountIdentity): Promise<AccountIdentity> {
-  const res = await apiClient.put<ApiItem<AccountIdentity>>(`/accounts/${id}/identity`, identity)
+export async function saveAccountIdentity(id: number, changes: Partial<AccountIdentity>): Promise<AccountIdentity> {
+  const res = await apiClient.patch<ApiItem<AccountIdentity>>(`/accounts/${id}/identity`, changes)
   return res.data.data
 }
 

@@ -19,7 +19,6 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/config"
-	"github.com/gregwym/offbook/backend/internal/logging"
 )
 
 // defaultThrottleWindow is used by Build when NotifyThrottleMinutes is unset
@@ -48,14 +47,6 @@ func (f logFunc) orDefault() func(format string, args ...any) {
 	return f
 }
 
-func (f logFunc) forContext(ctx context.Context) logFunc {
-	logf := f.orDefault()
-	if logging.PrivateLogs(ctx) {
-		return func(_ string, _ ...any) { logf("notify: private alert event") }
-	}
-	return logf
-}
-
 // NtfyNotifier delivers alerts to an ntfy (ntfy.sh or self-hosted) topic URL
 // via a plain POST. Never panics; delivery failures are logged, not returned
 // (Notify has no error return by design — the caller can't act on a failure
@@ -69,7 +60,7 @@ type NtfyNotifier struct {
 // Notify posts detail as the ntfy message body with subject as the Title
 // header.
 func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
-	logf := logFunc(n.Logf).forContext(ctx)
+	logf := logFunc(n.Logf).orDefault()
 	if n.URL == "" {
 		return
 	}
@@ -115,7 +106,7 @@ type WebhookNotifier struct {
 
 // Notify posts {"subject","detail","time"} as JSON.
 func (n WebhookNotifier) Notify(ctx context.Context, subject, detail string) {
-	logf := logFunc(n.Logf).forContext(ctx)
+	logf := logFunc(n.Logf).orDefault()
 	if n.URL == "" {
 		return
 	}
@@ -216,7 +207,7 @@ type logOnlyNotifier struct {
 }
 
 func (n logOnlyNotifier) Notify(ctx context.Context, subject, detail string) {
-	logf := logFunc(n.Logf).forContext(ctx)
+	logf := logFunc(n.Logf).orDefault()
 	logf("[notify][ALERT] %s: %s", subject, detail)
 }
 
