@@ -1,7 +1,7 @@
 // SetPriceModal is the Tier-1 manual price-entry affordance (#373,
 // ADR-0013 §5): the always-available pricing floor for an asset no
 // provider covers and no trade has priced yet. Surfaced inline wherever a
-// partial/stale valuation is flagged (Insights net worth + allocation,
+// partial valuation is flagged (Insights net worth + allocation,
 // Accounts balance). Asset resolution mirrors TradeFormModal — pick a
 // known symbol or type a new one; on submit we ensure (find-or-create)
 // the asset and post the price against it.
@@ -111,9 +111,9 @@ export function SetPriceModal({ initial, onClose, onSet }: Props) {
       <div className="space-y-3 px-5 py-4">
         <p className="text-xs text-gray-500">
           {rateMode
-            ? `${rateFor} has no exchange rate from the last 7 days, so net worth leaves your ${rateFor} balances out. Enter what 1 ${rateFor} is worth in ${quote} today.`
+            ? `${rateFor} has no exchange rate yet, so net worth leaves your ${rateFor} balances out. Enter what 1 ${rateFor} is worth in ${quote} today.`
             : initial
-              ? `${initial.symbol} has no price from the last 7 days, so balances leave it out. Enter what one unit is worth today.`
+              ? `${initial.symbol} has no price yet, so balances leave it out. Enter what one unit is worth today.`
               : 'For an asset no price provider covers — a private fund, obscure ticker, or collectible. Priced in your primary currency.'}
         </p>
         {error && (

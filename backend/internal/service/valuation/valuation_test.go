@@ -98,7 +98,7 @@ func insertPrice(t *testing.T, g *gorm.DB, assetID, quoteAssetID int64, price st
 }
 
 // TestValue_SameAsset returns quantity directly — the cheapest hop, with no
-// price lookup and never stale.
+// price lookup.
 func TestValue_SameAsset(t *testing.T) {
 	svc, g := newSvc(t)
 	ctx := context.Background()
@@ -111,8 +111,8 @@ func TestValue_SameAsset(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Value: %v", err)
 	}
-	if got.String() != "1234.56" {
-		t.Errorf("Value = %q, want 1234.56", got.String())
+	if got.Value.String() != "1234.56" {
+		t.Errorf("Value = %q, want 1234.56", got.Value.String())
 	}
 }
 
@@ -132,8 +132,8 @@ func TestValue_DirectPrice(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Value: %v", err)
 	}
-	if got.String() != "110" {
-		t.Errorf("Value = %q, want 110 (100 EUR × 1.10)", got.String())
+	if got.Value.String() != "110" {
+		t.Errorf("Value = %q, want 110 (100 EUR × 1.10)", got.Value.String())
 	}
 }
 
@@ -164,35 +164,48 @@ func TestValue_TwoHopFX(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Value: %v", err)
 	}
-	if got.String() != "1800" {
-		t.Errorf("Value = %q, want 1800", got.String())
+	if got.Value.String() != "1800" {
+		t.Errorf("Value = %q, want 1800", got.Value.String())
 	}
 }
 
-// TestValue_StalePrice returns ErrStalePrice when the freshest observation
-// is older than the configured window.
-func TestValue_StalePrice(t *testing.T) {
+// TestValue_OldPriceStillCounts: age never removes a price. The date it is
+// from travels with the value; across two hops it is the older one.
+func TestValue_OldPriceStillCounts(t *testing.T) {
 	svc, g := newSvc(t)
-	svc.WithStaleWindow(24 * time.Hour) // tight window so we can construct staleness
 	ctx := context.Background()
 	usd := testutil.LookupUSDAssetID(t, g)
 	eur := testutil.LookupAssetID(t, g, "EUR", "fiat")
-	userID := seedUser(t, g, "stale")
-	acct := seedAccount(t, g, userID, "eur", "EUR")
+	stock := &model.Asset{Symbol: "OLD-VAL", Kind: model.AssetKindEquity, QuoteCurrencyAssetID: &usd, Precision: 8}
+	if err := g.Create(stock).Error; err != nil {
+		t.Fatalf("seed stock: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Asset{}, stock.ID) })
+	userID := seedUser(t, g, "old")
+	acct := seedAccount(t, g, userID, "brk", "USD")
+	pos := upsertPosition(t, g, userID, acct.ID, stock.ID, "10")
 
-	pos := upsertPosition(t, g, userID, acct.ID, eur, "100")
-	// Price from 30 days ago — well outside 24h window.
-	insertPrice(t, g, eur, usd, "1.10", time.Now().Add(-30*24*time.Hour))
+	now := time.Now().UTC().Truncate(time.Second)
+	priced := now.AddDate(0, 0, -400)
+	insertPrice(t, g, stock.ID, usd, "20", priced)
+	insertPrice(t, g, usd, eur, "0.9", now.Add(-time.Hour))
 
-	_, err := svc.Value(ctx, *pos, time.Now(), usd)
-	if !errors.Is(err, valuation.ErrStalePrice) {
-		t.Fatalf("Value err = %v, want ErrStalePrice", err)
+	for _, tc := range []struct {
+		quote int64
+		want  string
+	}{{usd, "200"}, {eur, "180"}} {
+		got, err := svc.Value(ctx, *pos, now, tc.quote)
+		if err != nil {
+			t.Fatalf("Value: %v", err)
+		}
+		if got.Value.String() != tc.want || got.AsOf == nil || !got.AsOf.Equal(priced) {
+			t.Errorf("Value = %s from %v, want %s from %s", got.Value, got.AsOf, tc.want, priced)
+		}
 	}
 }
 
-// TestValue_NoPriceChain returns ErrStalePrice when neither direct nor
-// two-hop pricing yields any observation. (Same sentinel — "no fresh
-// chain" subsumes "no chain at all" for caller semantics.)
+// TestValue_NoPriceChain returns ErrNoPrice when neither direct nor
+// two-hop pricing yields any observation.
 func TestValue_NoPriceChain(t *testing.T) {
 	svc, g := newSvc(t)
 	ctx := context.Background()
@@ -209,13 +222,13 @@ func TestValue_NoPriceChain(t *testing.T) {
 	pos := upsertPosition(t, g, userID, acct.ID, tk.ID, "5")
 
 	_, err := svc.Value(ctx, *pos, time.Now(), usd)
-	if !errors.Is(err, valuation.ErrStalePrice) {
-		t.Fatalf("Value err = %v, want ErrStalePrice", err)
+	if !errors.Is(err, valuation.ErrNoPrice) {
+		t.Fatalf("Value err = %v, want ErrNoPrice", err)
 	}
 }
 
 // TestAccountBalance_SumsPositions sums all positions in an account, with
-// fresh prices returning a clean total and no stale-asset list.
+// prices returning a clean total and no unpriced list.
 func TestAccountBalance_SumsPositions(t *testing.T) {
 	svc, g := newSvc(t)
 	ctx := context.Background()
@@ -240,31 +253,31 @@ func TestAccountBalance_SumsPositions(t *testing.T) {
 	}
 }
 
-// TestAccountBalance_StaleContributesZero — a stale-priced position
-// contributes 0 to the total but appears in the stale list so the UI
-// can warn.
-func TestAccountBalance_StaleContributesZero(t *testing.T) {
+// TestAccountBalance_NamesUnpriced: a position that never had a price is left
+// out of the total and listed, so the UI can ask for one.
+func TestAccountBalance_NamesUnpriced(t *testing.T) {
 	svc, g := newSvc(t)
-	svc.WithStaleWindow(24 * time.Hour)
 	ctx := context.Background()
 	usd := testutil.LookupUSDAssetID(t, g)
-	eur := testutil.LookupAssetID(t, g, "EUR", "fiat")
-	userID := seedUser(t, g, "balance-stale")
+	stock := &model.Asset{Symbol: "NEVER-VAL", Kind: model.AssetKindEquity, QuoteCurrencyAssetID: &usd, Precision: 8}
+	if err := g.Create(stock).Error; err != nil {
+		t.Fatalf("seed stock: %v", err)
+	}
+	t.Cleanup(func() { g.Unscoped().Delete(&model.Asset{}, stock.ID) })
+	userID := seedUser(t, g, "balance-unpriced")
 	acct := seedAccount(t, g, userID, "mixed", "USD")
 
 	upsertPosition(t, g, userID, acct.ID, usd, "500.00")
-	upsertPosition(t, g, userID, acct.ID, eur, "100")
-	// Stale EUR price.
-	insertPrice(t, g, eur, usd, "1.20", time.Now().Add(-30*24*time.Hour))
+	upsertPosition(t, g, userID, acct.ID, stock.ID, "100")
 
-	total, stale, err := svc.AccountBalance(ctx, userID, acct.ID, time.Now())
+	total, unpriced, err := svc.AccountBalance(ctx, userID, acct.ID, time.Now())
 	if err != nil {
 		t.Fatalf("AccountBalance: %v", err)
 	}
 	if total.String() != "500" {
-		t.Errorf("total = %q, want 500 (stale EUR contributes 0)", total.String())
+		t.Errorf("total = %q, want 500 (cash only)", total.String())
 	}
-	if len(stale) != 1 || stale[0] != eur {
-		t.Errorf("stale = %v, want [%d]", stale, eur)
+	if len(unpriced) != 1 || unpriced[0] != stock.ID {
+		t.Errorf("unpriced = %v, want [%d]", unpriced, stock.ID)
 	}
 }

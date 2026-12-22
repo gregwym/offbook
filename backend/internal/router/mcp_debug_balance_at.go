@@ -72,12 +72,16 @@ func registerDebugBalanceAt(t *mcpserver.DebugTools, accounts *service.AccountSe
 					result.Balance, result.PricesComplete = &zero, true
 				}
 			} else {
-				value, each, err := values.WithStaleWindow(0).ValuePositionsWithDetails(ctx, positions, asOf, account.PrimaryQuoteAssetID)
+				value, each, err := values.ValuePositionsWithDetails(ctx, positions, asOf, account.PrimaryQuoteAssetID)
 				if err != nil {
 					return mcpserver.DebugResult{}, err
 				}
 				for i, p := range positions {
-					result.Positions = append(result.Positions, debugHistoricalPosition{p.AssetID, p.Quantity, each[i]})
+					row := debugHistoricalPosition{AssetID: p.AssetID, Quantity: p.Quantity}
+					if each[i] != nil {
+						row.Value = &each[i].Value
+					}
+					result.Positions = append(result.Positions, row)
 				}
 				result.Balance, result.PricesComplete = &value.Value, value.Complete()
 			}

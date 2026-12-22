@@ -111,7 +111,7 @@ type HouseholdAggregatorRepository interface {
 
 	// AccountBalances values each visible account in its own quote currency at asOf.
 	// A quote older than freshAfter contributes its last known value but marks the row incomplete.
-	AccountBalances(ctx context.Context, accountIDs []int64, freshAfter, asOf time.Time) ([]AccountBalanceRow, error)
+	AccountBalances(ctx context.Context, accountIDs []int64, asOf time.Time) ([]AccountBalanceRow, error)
 
 	// CategoryTrend mirrors DashboardRepository.CategoryTrend, scoped to the
 	// given account set instead of a single user (#367): SUM(-amount)
@@ -162,10 +162,8 @@ type SharedPosition struct {
 // AccountBalanceRow is the per-account balance contribution from
 // AccountBalances — minimal projection so handlers can join with the
 // share view to add visibility and owner info. Complete is false when
-// any position in the account had no price row observed at-or-after the
-// caller's freshness cutoff (#339): Balance may still include a stale
-// valuation, but the row is flagged so the UI can render it as partial
-// rather than confidently current.
+// any position in the account never had a price; PricesFrom is the date of
+// the oldest price in Balance.
 type AccountBalanceRow struct {
 	BalanceCheckedOn *string
 	AccountID        int64
@@ -175,6 +173,7 @@ type AccountBalanceRow struct {
 	OwnerUserID      int64
 	Balance          decimal.Decimal
 	Complete         bool
+	PricesFrom       *time.Time
 }
 
 type householdAggregatorRepo struct{ db *gorm.DB }
@@ -438,7 +437,7 @@ func (r *householdAggregatorRepo) HouseholdQuote(ctx context.Context, householdI
 	return asset, err
 }
 
-func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountIDs []int64, freshAfter, asOf time.Time) ([]AccountBalanceRow, error) {
+func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountIDs []int64, asOf time.Time) ([]AccountBalanceRow, error) {
 	if len(accountIDs) == 0 {
 		return nil, nil
 	}
@@ -451,6 +450,7 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		OwnerUserID      int64
 		Balance          string
 		Complete         bool
+		PricesFrom       *time.Time
 	}
 	var rows []rawRow
 	err := r.db.WithContext(ctx).Raw(`
@@ -468,7 +468,8 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		       END AS balance_checked_on,
 		       NOT `+holdingsPendingSQL+` AND BOOL_AND(p.id IS NULL OR (NOT valuation.balance_unconfirmed
 		                AND (p.quantity = 0 OR p.asset_id = qa.id
-		                     OR COALESCE(rate.as_of >= ?, FALSE)))) AS complete
+		                     OR rate.price IS NOT NULL))) AS complete,
+		       MIN(rate.as_of) FILTER (WHERE p.quantity <> 0 AND NOT valuation.balance_unconfirmed) AS prices_from
 		FROM accounts a
 		JOIN assets qa ON qa.id = a.primary_quote_asset_id
 		LEFT JOIN `+currentPositionsSQL+` ON p.deleted_at IS NULL AND p.account_id = a.id
@@ -494,7 +495,7 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 		WHERE a.deleted_at IS NULL AND a.id IN ?
 		GROUP BY a.id, a.name, a.account_type, qa.symbol, a.user_id
 		ORDER BY a.id
-	`, freshAfter, asOf, accountIDs).Scan(&rows).Error
+	`, asOf, accountIDs).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}
@@ -510,6 +511,7 @@ func (r *householdAggregatorRepo) AccountBalances(ctx context.Context, accountID
 			Balance:          b,
 			BalanceCheckedOn: row.BalanceCheckedOn,
 			Complete:         row.Complete,
+			PricesFrom:       row.PricesFrom,
 		})
 	}
 	return out, nil

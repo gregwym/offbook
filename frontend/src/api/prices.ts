@@ -3,7 +3,7 @@ import type { Price, SetManualPriceInput } from '../types/price'
 
 // RefreshResult mirrors backend prices.RefreshResult (ADR-0014 Phase 1).
 // `skipped` lists held symbols no provider could quote — those assets keep
-// their stale/partial flags until a covering provider lands.
+// their last known price.
 export type PriceRefreshResult = {
   refreshed: number
   historical: number

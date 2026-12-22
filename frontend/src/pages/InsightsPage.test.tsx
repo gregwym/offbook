@@ -566,6 +566,21 @@ describe('InsightsPage net-worth missing exchange rate', () => {
     expect(within(band).queryByRole('button', { name: /^Set (price|exchange rate) for/ })).toBeNull()
   })
 
+  // An old price still counts, so its date is plain information.
+  it.each(['personal', 'household'] as const)('shows the price date for an older price (%s)', async (scope) => {
+    const [url, body] = scope === 'personal'
+      ? ['/api/v1/dashboard/summary', fx.dashboardSummary]
+      : ['/api/v1/h/dashboard', fx.householdDashboard]
+    if (scope === 'household') setHouseholdScope(1)
+    server.use(http.get(url, () => HttpResponse.json({
+      data: { ...body, net_worth: '550', net_worth_currency: 'USD', net_worth_complete: true, net_worth_prices_from: '2026-01-05T21:00:00Z' },
+    })))
+    renderPage(<InsightsPage />)
+    const band = (await screen.findByText('Net worth')).closest('section')!
+    expect(band).toHaveTextContent(/550\.00 USD\s*Oldest price Jan 5/)
+    expect(within(band).queryByText('partial')).toBeNull()
+  })
+
   // #601: the household headline names the missing rate in the household
   // reporting currency, and Set rate writes exactly that pair.
   it('names a household unpriced currency and sets the rate into its quote', async () => {
@@ -942,7 +957,7 @@ describe('InsightsPage cash-only hierarchy', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Refresh prices' }))
     const note = await screen.findByText(/15 historical prices added/)
     expect(note).toHaveTextContent('2 prices refreshed')
-    expect(note).toHaveTextContent('no current quote for GRT')
+    expect(note).toHaveTextContent('not updated: GRT')
     expect(note).toHaveTextContent('Refresh again to retry')
   })
 

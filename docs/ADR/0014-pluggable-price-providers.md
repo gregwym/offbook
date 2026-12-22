@@ -12,7 +12,7 @@ transaction ledger; prices flow from the `prices` time series. But the only
 writers of `prices` are Plaid sync and statement import — so any asset not
 covered by those (manually tracked equities and crypto, foreign-currency
 cash needing FX) freezes at its last imported price. The valuation layer
-correctly reports those positions stale/unpriced (#282, #339), which makes
+correctly reports those positions unpriced (#282, #339), which makes
 the gap *visible* — this ADR is about making it *rare*.
 
 The deferral note in M10 reserved this ADR for "Pluggable Tier-3 price
@@ -40,9 +40,9 @@ type Provider interface {
 
 Providers **only write `prices` rows** (via the orchestrating service).
 They never touch `positions` or `transactions` — quantity remains
-ledger-derived per ADR-0017. A provider failure or gap degrades to the
-existing stale/unpriced signal; it never coerces to $0 and never blocks
-the request beyond reporting the error.
+ledger-derived per ADR-0017. After a provider failure or gap, valuation keeps
+the last known price and shows its date; it never coerces to $0 and never
+blocks the request beyond reporting the error.
 
 ### 2. Refresh is user-initiated first, scheduled later
 
@@ -108,8 +108,8 @@ visible, not silent — and extending the table is a one-line PR.
 ## Consequences
 
 - Net worth, allocation, and account balances stay current between
-  imports for covered assets; gaps surface through the existing
-  stale/unpriced signals (#339) instead of silent staleness.
+  imports for covered assets; the date of the oldest price is shown beside
+  each total.
 - Each new source is a small `Provider` implementation plus registry
   wiring — no changes to valuation or storage.
 - The static symbol map is a maintenance surface; acceptable because
@@ -121,24 +121,10 @@ Picks the deferred Tier-3 equity source. Same seam, no changes to the
 `Provider` interface or orchestration contract above — plus one fix the new
 providers exposed.
 
-### Providers
+### Provider
 
-- **Stooq** (`internal/service/prices/stooq.go`) — keyless default. One CSV
-  request (`/q/l/?s=...&f=sd2t2ohlcv&h&e=csv`) covers every held equity/fund
-  symbol in a single call, batched the same way CoinGecko batches coin IDs.
-  Ticker→provider-symbol mapping is a static transform (`<ticker>.us`,
-  lowercased) rather than a lookup table — Stooq's US-listing convention is
-  regular enough not to need one. Coverage is US-listed equities/ETFs/funds
-  only; anything else is silently unsupported and surfaces as skipped.
-- **AlphaVantage** (`internal/service/prices/alphavantage.go`) — keyed,
-  opt-in reliability fallback for the same asset kinds, active only when
-  `ALPHA_VANTAGE_API_KEY` is set. `GLOBAL_QUOTE` is one call per symbol, so a
-  `Pause` (default 12s) keeps a multi-symbol `Fetch` inside the free tier's
-  ~5 req/min ceiling. Registered after Stooq, so it only ever picks up
-  symbols Stooq's pass didn't cover.
-
-Both are US-only for now (Out of Scope in #372); non-US coverage is a future
-provider, not a change to these two.
+Stooq was the keyless default until it closed its quote endpoint in 2026. See
+[the replacement](#addendum-2026-12-22-any-price-counts-and-stock-quotes-come-from-alpha-vantage).
 
 ### Fix: provider errors no longer abort the whole refresh
 
@@ -146,8 +132,8 @@ The original `Service.RefreshForUser` loop returned immediately on the
 first provider `Fetch` error, which would have taken CoinGecko/Frankfurter's
 *already-fetched* results down with it the moment a flaky equity feed
 errored (exactly the failure mode #372's acceptance criteria calls out:
-"a dead/rate-limited feed degrades to stale-flagged values ... never errors
-the whole refresh"). The loop now logs a provider error, returns that
+a dead or rate-limited feed never errors
+the whole refresh). The loop now logs a provider error, returns that
 provider's assets to the pool (so a later provider may still cover them, or
 they land in `Skipped`), and continues — matching how an unsupported/
 unquotable asset already degraded. No provider contract changed; this was a
@@ -181,3 +167,28 @@ For missing USDC/USD days, use a local estimate of 1 with source
 `coinbase_usdc_par`. This assumption sends no history request and leaves
 the two assets distinct. Other missing closes remain gaps for a later
 refresh. Historical valuation can still use an older observation.
+
+## Addendum (2026-12-22): any price counts, and stock quotes come from Alpha Vantage
+
+**Any price counts.** Valuation used to ignore a price older than 7 days, so a
+quote feed that stopped for a week removed whole holdings from net worth. No
+cutoff is right for every asset: a private fund is priced once a quarter. The
+latest price on or before the valuation date now counts whatever its age, in
+account balances, net worth, allocation and the trend alike. The API returns the
+date of the oldest price used and the pages show it. Only a holding that never
+had a price makes a total partial. See `TestValue_OldPriceStillCounts` and
+`TestAggregator_OldPriceStillCounts`.
+
+**Quotes do not depend on where a holding came from.** A bank connection that
+needs signing in again stops new quantities, not new prices.
+[AlphaVantage](../../backend/internal/service/prices/alphavantage.go) quotes
+stocks, ETFs and funds when the server has `ALPHA_VANTAGE_API_KEY`. Its free tier
+allows one request per second and 25 per day, one symbol each. A refresh
+therefore asks for the holdings with the oldest prices first and stops when the
+daily allowance is used, keeping the quotes it already has. A book with more
+than 25 such holdings is updated over several days. See
+`TestRefreshForUser_DailyLimitRotatesOldestFirst`.
+
+Rejected: Yahoo has no public API and blocks automated clients. Stooq removed
+its endpoint. Tiingo, Twelve Data and EODHD cost money for this use or restrict
+display on their free tiers.

@@ -29,8 +29,10 @@ type AccountResponse struct {
 	// dropped the stored scalar, so this is the only balance the API serves
 	// (#291). Marshals as a decimal string.
 	Balance decimal.Decimal `json:"balance"`
-	// BalanceComplete requires confirmed quantities and fresh prices.
+	// BalanceComplete requires confirmed quantities and a price for each.
 	BalanceComplete bool `json:"balance_complete"`
+	// PricesFrom is the date of the oldest price in Balance; nil when none was needed.
+	PricesFrom *time.Time `json:"prices_from,omitempty"`
 	// HoldingsPending distinguishes a missing first Plaid snapshot from an unpriced holding.
 	HoldingsPending bool `json:"holdings_pending,omitempty"`
 	// UnpricedAssets names only confirmed holdings that need a price.
@@ -72,7 +74,7 @@ type CardBalance struct {
 	Pending      decimal.Decimal  `json:"pending"`
 }
 
-// UnpricedAsset identifies a holding whose price chain was stale or missing
+// UnpricedAsset identifies a holding that never had a price
 // (#530). Symbol and kind are instance-wide reference data, not PII.
 type UnpricedAsset struct {
 	AssetID int64  `json:"asset_id"`
@@ -89,4 +91,5 @@ type AccountPosition struct {
 	DisplayName    *string          `json:"display_name,omitempty"`
 	Quantity       decimal.Decimal  `json:"quantity"`
 	Value          *decimal.Decimal `json:"value"`
+	PriceAsOf      *time.Time       `json:"price_as_of,omitempty"`
 }

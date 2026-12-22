@@ -85,10 +85,7 @@ func TestValuePositions_HistoricalQuantityUsesAsOfPrice(t *testing.T) {
 
 	positions := []model.Position{{AssetID: eur, Quantity: decimal.NewFromInt(100)}}
 
-	// Disable the stale gate so an old price is acceptable for history.
-	hist := svc.WithStaleWindow(0)
-
-	past, err := hist.ValuePositions(ctx, positions, now.AddDate(0, 0, -30), usd)
+	past, err := svc.ValuePositions(ctx, positions, now.AddDate(0, 0, -30), usd)
 	if err != nil {
 		t.Fatalf("ValuePositions past: %v", err)
 	}
@@ -96,7 +93,7 @@ func TestValuePositions_HistoricalQuantityUsesAsOfPrice(t *testing.T) {
 		t.Errorf("past Value = %s, want 100 (100×1.00 at -30d)", past.Value)
 	}
 
-	recent, err := hist.ValuePositions(ctx, positions, now, usd)
+	recent, err := svc.ValuePositions(ctx, positions, now, usd)
 	if err != nil {
 		t.Fatalf("ValuePositions recent: %v", err)
 	}

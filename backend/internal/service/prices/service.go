@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,8 +33,7 @@ var (
 )
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
-// held symbols no provider could quote — surfaced, not silent (#282 spirit):
-// those assets will keep reporting stale/unpriced in valuations.
+// held symbols that got no new price this time; they keep their last known one.
 type RefreshResult struct {
 	Refreshed         int       `json:"refreshed"`
 	Historical        int64     `json:"historical"`
@@ -54,6 +55,16 @@ type Service struct {
 	historyMonths int
 	now           func() time.Time
 	logf          func(format string, args ...any)
+}
+
+// Providers lists every configured quote source, in the order they are asked.
+// Stocks and funds need the free Alpha Vantage key.
+func Providers(alphaVantageKey string) []Provider {
+	out := []Provider{NewCoinGecko(), NewFrankfurter()}
+	if alphaVantageKey != "" {
+		out = append(out, NewAlphaVantage(alphaVantageKey))
+	}
+	return out
 }
 
 func NewService(
@@ -118,6 +129,13 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 		}
 		held = append(held, a)
 	}
+	// Oldest price first: a provider with a daily limit then rotates through
+	// the whole portfolio instead of repeating its first symbols.
+	latest, err := s.prices.LatestDates(ctx, slices.Collect(maps.Keys(seen)))
+	if err != nil {
+		return nil, fmt.Errorf("prices: latest dates: %w", err)
+	}
+	slices.SortStableFunc(held, func(a, b model.Asset) int { return latest[a.ID].Compare(latest[b.ID]) })
 
 	result := &RefreshResult{Skipped: []string{}, AsOf: s.now().UTC()}
 	remaining := held
@@ -135,15 +153,12 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 		if len(supported) == 0 {
 			continue
 		}
+		// A failing or exhausted feed must not take down the rest of the
+		// refresh (#372): keep what it returned and offer the others to the
+		// next provider. Uncovered assets keep their last known price.
 		quotes, err := provider.Fetch(ctx, supported, quote)
 		if err != nil {
-			// A dead/rate-limited feed must never take down the rest of the
-			// refresh (#372): log it, leave its assets in the pool for a
-			// later provider (or ultimately Skipped), and keep going. Those
-			// assets simply keep their existing stale/unpriced valuation flag.
 			s.logf("prices: provider %s: %v", provider.Name(), err)
-			remaining = append(remaining, supported...)
-			continue
 		}
 		quoted := map[int64]bool{}
 		for _, q := range quotes {
@@ -193,10 +208,8 @@ type SetManualPriceInput struct {
 }
 
 // SetManualPrice appends a user-entered price observation with
-// source='manual'. It participates in valuation and staleness flagging
-// exactly like provider/trade observations — precedence across sources is
-// recency only (valuation.lookupRate takes the latest as_of regardless of
-// source), so a manual entry is a gap-filler, not a guaranteed override: a
+// source='manual'. It participates in valuation exactly like
+// provider/trade observations — precedence across sources is recency only, so a manual entry is a gap-filler, not a guaranteed override: a
 // newer provider or trade price for the same asset still supersedes it.
 func (s *Service) SetManualPrice(ctx context.Context, userID int64, in SetManualPriceInput) (*model.Price, error) {
 	if !in.Price.IsPositive() {

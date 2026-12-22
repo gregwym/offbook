@@ -803,8 +803,8 @@ function PriceSettingsSection() {
           <span>
             <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
-              Sends only symbols and dates to Stooq (stocks and funds), CoinGecko
-              and Coinbase (crypto), Frankfurter (ECB exchange rates) and, when the server has a key, Alpha Vantage.
+              Sends only symbols and dates to CoinGecko and Coinbase (crypto), Frankfurter
+              (ECB exchange rates) and, when the server has a key, Alpha Vantage (stocks and funds).
             </span>
           </span>
         </label>

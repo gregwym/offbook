@@ -312,14 +312,14 @@ func correctionPosition(ctx context.Context, tx *gorm.DB, userID int64, key obse
 	}
 	prices := valuation.NewService(repository.NewPositionRepository(tx), repository.NewPriceRepository(tx), assets, repository.NewAccountRepository(tx))
 	unit, err := prices.Value(ctx, model.Position{AssetID: key.assetID, Quantity: decimal.NewFromInt(1)}, now, quote)
-	if errors.Is(err, valuation.ErrStalePrice) {
+	if errors.Is(err, valuation.ErrNoPrice) {
 		return p, nil
 	}
 	if err != nil {
 		return CorrectionPosition{}, err
 	}
-	p.UnitPrice = &unit
-	change := unit.Mul(delta)
+	p.UnitPrice = &unit.Value
+	change := unit.Value.Mul(delta)
 	p.NetWorthDelta = &change
 	return p, nil
 }

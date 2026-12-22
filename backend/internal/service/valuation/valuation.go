@@ -1,8 +1,8 @@
 // Package valuation centralizes the "positions × prices" math that
 // powers every monetary read after ADR-0013. Per the ADR, quantities
 // are facts and balances are derived — never stored on accounts. This
-// package is the single place that walks the (asset, quote_asset,
-// as_of) graph and decides when a price is too stale to trust.
+// package is the single place that walks the (asset, quote_asset, as_of)
+// graph.
 package valuation
 
 import (
@@ -17,16 +17,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-// DefaultStaleWindow is how recently a price must have been observed
-// for the helper to use it. Beyond this, callers get ErrStalePrice so
-// the UI can render "stale" instead of silently showing 0 (or worse,
-// a year-old price as if it were current).
-const DefaultStaleWindow = 7 * 24 * time.Hour
-
-// ErrStalePrice is returned when no price observation exists within
-// the stale window for a requested (asset → quote) hop. Callers
-// decide whether to surface as a warning or treat as 0.
-var ErrStalePrice = errors.New("valuation: no fresh price within stale window")
+// ErrNoPrice means a hop in the chain has never been priced. A price of any
+// age still counts: the holding keeps its last known value and the caller
+// shows the date, so a feed outage can never erase it from net worth.
+var ErrNoPrice = errors.New("valuation: no price recorded")
 
 // MissingExchangeRate identifies the second hop only after the native price
 // was found. Callers can suggest the rate without disclosing the holding.
@@ -35,10 +29,10 @@ type MissingExchangeRate struct {
 }
 
 func (e *MissingExchangeRate) Error() string {
-	return fmt.Sprintf("%v: native quote %d → user quote %d", ErrStalePrice, e.From, e.To)
+	return fmt.Sprintf("%v: native quote %d → user quote %d", ErrNoPrice, e.From, e.To)
 }
 
-func (e *MissingExchangeRate) Unwrap() error { return ErrStalePrice }
+func (e *MissingExchangeRate) Unwrap() error { return ErrNoPrice }
 
 var ErrUnconfirmedBalance = errors.New("valuation: no confirmed balance")
 
@@ -51,8 +45,6 @@ type Service struct {
 	prices    repository.PriceRepository
 	assets    repository.AssetRepository
 	accounts  repository.AccountRepository
-
-	staleWindow time.Duration
 }
 
 // NewService wires the repositories the helper reads from. None are
@@ -64,87 +56,88 @@ func NewService(
 	accounts repository.AccountRepository,
 ) *Service {
 	return &Service{
-		positions:   positions,
-		prices:      prices,
-		assets:      assets,
-		accounts:    accounts,
-		staleWindow: DefaultStaleWindow,
+		positions: positions,
+		prices:    prices,
+		assets:    assets,
+		accounts:  accounts,
 	}
 }
 
-// WithStaleWindow returns a copy of the service with the stale tolerance
-// overridden. Pass a non-positive value to disable the staleness check
-// entirely (used by the historical net-worth trend, where any-age price is
-// fine). Copy semantics so a historical caller can't disable freshness for a
-// shared instance that also serves current reads.
-func (s *Service) WithStaleWindow(d time.Duration) *Service {
-	cp := *s
-	cp.staleWindow = d
-	return &cp
+// Priced is one position's value and the day its price is from. AsOf is nil
+// when no price was needed (the asset is the quote currency, or none is held).
+type Priced struct {
+	Value decimal.Decimal
+	AsOf  *time.Time
 }
 
-// StaleWindow returns the currently-configured stale window. Useful
-// for tests and for callers that want to render "as-of" labels.
-func (s *Service) StaleWindow() time.Duration { return s.staleWindow }
-
-// Value returns pos.Quantity priced in quoteAssetID at asOf. The
-// graph walk:
+// Value prices pos.Quantity in quoteAssetID at asOf, using the latest
+// observation at or before asOf:
 //
-//  1. If position.asset_id == quoteAssetID, return quantity directly
-//     (no price lookup; never stale).
-//  2. Try a direct price (asset_id → quoteAssetID).
-//  3. If the position's asset has a native quote currency that is
-//     neither the asset nor quoteAssetID, walk the two hops
-//     asset → native quote → quoteAssetID.
+//  1. The quote asset itself needs no price.
+//  2. A direct price (asset → quote) wins.
+//  3. Otherwise walk through the asset's native quote currency
+//     (AAPL → USD → EUR). The older of the two dates is reported.
 //
-// An unconfirmed balance or missing price cannot contribute to the total.
-func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time, quoteAssetID int64) (decimal.Decimal, error) {
+// An unconfirmed balance or a missing price cannot contribute to a total.
+func (s *Service) Value(ctx context.Context, pos model.Position, asOf time.Time, quoteAssetID int64) (Priced, error) {
 	if pos.BalanceUnconfirmed {
-		return decimal.Zero, ErrUnconfirmedBalance
+		return Priced{}, ErrUnconfirmedBalance
 	}
 	if pos.Quantity.IsZero() || pos.AssetID == quoteAssetID {
-		return pos.Quantity, nil
+		return Priced{Value: pos.Quantity}, nil
 	}
-
-	if rate, ok, err := s.lookupRate(ctx, pos.AssetID, quoteAssetID, asOf); err != nil {
-		return decimal.Zero, err
-	} else if ok {
-		return pos.Quantity.Mul(rate), nil
+	direct, err := s.latest(ctx, pos.AssetID, quoteAssetID, asOf)
+	if err != nil {
+		return Priced{}, err
+	}
+	if direct != nil {
+		return Priced{Value: pos.Quantity.Mul(direct.Price), AsOf: &direct.AsOf}, nil
 	}
 
 	asset, err := s.assets.GetByID(ctx, pos.AssetID)
 	if err != nil {
-		return decimal.Zero, fmt.Errorf("valuation: load asset %d: %w", pos.AssetID, err)
+		return Priced{}, fmt.Errorf("valuation: load asset %d: %w", pos.AssetID, err)
 	}
-	if asset.QuoteCurrencyAssetID == nil ||
-		*asset.QuoteCurrencyAssetID == pos.AssetID ||
-		*asset.QuoteCurrencyAssetID == quoteAssetID {
-		return decimal.Zero, fmt.Errorf("%w: asset %d → quote %d", ErrStalePrice, pos.AssetID, quoteAssetID)
+	native := asset.QuoteCurrencyAssetID
+	if native == nil || *native == pos.AssetID || *native == quoteAssetID {
+		return Priced{}, fmt.Errorf("%w: asset %d → quote %d", ErrNoPrice, pos.AssetID, quoteAssetID)
 	}
+	price, err := s.latest(ctx, pos.AssetID, *native, asOf)
+	if err != nil {
+		return Priced{}, err
+	}
+	if price == nil {
+		return Priced{}, fmt.Errorf("%w: asset %d → native quote %d", ErrNoPrice, pos.AssetID, *native)
+	}
+	rate, err := s.latest(ctx, *native, quoteAssetID, asOf)
+	if err != nil {
+		return Priced{}, err
+	}
+	if rate == nil {
+		return Priced{}, &MissingExchangeRate{From: *native, To: quoteAssetID}
+	}
+	return Priced{
+		Value: pos.Quantity.Mul(price.Price).Mul(rate.Price),
+		AsOf:  Older(&price.AsOf, &rate.AsOf),
+	}, nil
+}
 
-	leg1, ok, err := s.lookupRate(ctx, pos.AssetID, *asset.QuoteCurrencyAssetID, asOf)
-	if err != nil {
-		return decimal.Zero, err
+// Older returns the earlier of two dates; nil means "no price needed".
+func Older(a, b *time.Time) *time.Time {
+	if a == nil || (b != nil && b.Before(*a)) {
+		return b
 	}
-	if !ok {
-		return decimal.Zero, fmt.Errorf("%w: asset %d → native quote %d", ErrStalePrice, pos.AssetID, *asset.QuoteCurrencyAssetID)
-	}
-	leg2, ok, err := s.lookupRate(ctx, *asset.QuoteCurrencyAssetID, quoteAssetID, asOf)
-	if err != nil {
-		return decimal.Zero, err
-	}
-	if !ok {
-		return decimal.Zero, &MissingExchangeRate{From: *asset.QuoteCurrencyAssetID, To: quoteAssetID}
-	}
-	return pos.Quantity.Mul(leg1).Mul(leg2), nil
+	return a
 }
 
 // SetValuation separates the priced subtotal from missing quantity and
 // price evidence. Callers use Complete to distinguish a partial total
 // from a genuine zero balance (#282).
 type SetValuation struct {
-	// Value is the sum of every position that priced fresh, in the quote asset.
+	// Value is the sum of every position with a price, in the quote asset.
 	Value decimal.Decimal
+	// OldestPrice is the date of the oldest price in Value; nil when none was used.
+	OldestPrice *time.Time
 	// Unpriced lists missing prices only for confirmed quantities.
 	Unpriced              []int64
 	HasUnconfirmedBalance bool
@@ -160,21 +153,21 @@ func (v SetValuation) Complete() bool { return len(v.Unpriced) == 0 && !v.HasUnc
 // historical fold quantity for a past asOf — and differ only in that set and
 // the quote currency.
 //
-// Prices that are missing or stale are left out. Unconfirmed quantities contribute their ledger value and make the result incomplete.
+// Positions that never had a price are left out. Unconfirmed quantities contribute their ledger value and make the result incomplete.
 // Other errors abort.
 func (s *Service) ValuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, error) {
 	return s.valuePositions(ctx, positions, asOf, quoteAssetID, nil)
 }
 
 // ValuePositionsWithDetails returns each position's value in input order.
-// An unpriced position has a nil value and is left out of the total.
-func (s *Service) ValuePositionsWithDetails(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, []*decimal.Decimal, error) {
-	values := make([]*decimal.Decimal, len(positions))
+// An unpriced position is nil and is left out of the total.
+func (s *Service) ValuePositionsWithDetails(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64) (SetValuation, []*Priced, error) {
+	values := make([]*Priced, len(positions))
 	total, err := s.valuePositions(ctx, positions, asOf, quoteAssetID, values)
 	return total, values, err
 }
 
-func (s *Service) valuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64, values []*decimal.Decimal) (SetValuation, error) {
+func (s *Service) valuePositions(ctx context.Context, positions []model.Position, asOf time.Time, quoteAssetID int64, values []*Priced) (SetValuation, error) {
 	out := SetValuation{Value: decimal.Zero}
 	for i, p := range positions {
 		// Include the ledger value even when a broker omitted its report.
@@ -184,7 +177,7 @@ func (s *Service) valuePositions(ctx context.Context, positions []model.Position
 			p.BalanceUnconfirmed = false
 		}
 		v, err := s.Value(ctx, p, asOf, quoteAssetID)
-		if errors.Is(err, ErrStalePrice) {
+		if errors.Is(err, ErrNoPrice) {
 			if !unconfirmed {
 				out.Unpriced = append(out.Unpriced, p.AssetID)
 			}
@@ -196,7 +189,8 @@ func (s *Service) valuePositions(ctx context.Context, positions []model.Position
 		if values != nil {
 			values[i] = &v
 		}
-		out.Value = out.Value.Add(v)
+		out.Value = out.Value.Add(v.Value)
+		out.OldestPrice = Older(out.OldestPrice, v.AsOf)
 	}
 	return out, nil
 }
@@ -246,8 +240,7 @@ type SeriesPoint struct {
 // This is the single trend derivation behind both personal and household net
 // worth (#282): callers differ only in the positionsAt closure (which encodes
 // scope + tenancy) and the quote currency, so the same account set yields the
-// same series. Use WithStaleWindow(0) for historical points where any-age
-// prices are acceptable.
+// same series, and the point for today equals today's headline.
 func (s *Service) Series(
 	ctx context.Context,
 	asOfs []time.Time,
@@ -270,10 +263,8 @@ func (s *Service) Series(
 }
 
 // AccountBalance returns the sum of the account's positions valued at
-// asOf in the account's primary_quote_asset_id. Positions whose price
-// chain is stale contribute 0 — this matches the soft-fallback behavior
-// of the dashboard query so callers can render a number without crashing,
-// and a separate stale-price audit surface can warn the user.
+// asOf in the account's primary_quote_asset_id. A position that never had a
+// price contributes 0.
 //
 // The returned IDs identify confirmed positions that need prices.
 // Use ValuePositions for coverage including unconfirmed quantities.
@@ -294,21 +285,17 @@ func (s *Service) AccountBalance(ctx context.Context, userID, accountID int64, a
 	return val.Value, val.Unpriced, nil
 }
 
-// lookupRate returns the most-recent price for (assetID → quoteAssetID)
-// at-or-before asOf, gated by the configured stale window. Returns
-// (price, true, nil) on hit, (_, false, nil) when no row or when the
-// freshest row is older than the window, (_, _, err) on a real I/O
-// error. A staleWindow <= 0 disables the freshness gate entirely.
-func (s *Service) lookupRate(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) (decimal.Decimal, bool, error) {
+// latest returns the most recent price for (assetID → quoteAssetID) at or
+// before asOf, or nil when none was ever recorded.
+func (s *Service) latest(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) (*model.Price, error) {
 	p, err := s.prices.LatestPriceAt(ctx, assetID, quoteAssetID, asOf)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, nil
+	}
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return decimal.Zero, false, nil
-		}
-		return decimal.Zero, false, fmt.Errorf("valuation: price lookup %d → %d at %s: %w", assetID, quoteAssetID, asOf.Format(time.RFC3339), err)
+		return nil, fmt.Errorf("valuation: price lookup %d → %d at %s: %w", assetID, quoteAssetID, asOf.Format(time.RFC3339), err)
 	}
-	if s.staleWindow > 0 && asOf.Sub(p.AsOf) > s.staleWindow {
-		return decimal.Zero, false, nil
-	}
-	return p.Price, true, nil
+	// Prices are dated in UTC; keep that calendar date when it is shown.
+	p.AsOf = p.AsOf.UTC()
+	return p, nil
 }

@@ -419,8 +419,8 @@ func TestListResponse_DerivedBalance(t *testing.T) {
 }
 
 // TestListResponse_UnpricedAssets verifies the accounts API names the holding
-// behind a partial balance (#530): a price older than the stale window lists
-// the asset, a fresh manual price clears it, and the balance then includes it.
+// behind a partial balance (#530): only a holding that never had a price is
+// listed. A price of any age counts and carries its date.
 func TestListResponse_UnpricedAssets(t *testing.T) {
 	svc, userID, g := newAccountSvc(t)
 	svc.WithValuation(valuation.NewService(
@@ -475,13 +475,25 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 		wantUnpriced []string
 		wantValue    string
 	}{
-		{"stale price names the holding", 30 * 24 * time.Hour, "40", "100", []string{symbol}, ""},
-		{"fresh price clears it", time.Hour, "50.25", "200.5", nil, "100.5"},
+		{"no price names the holding", 0, "", "100", []string{symbol}, ""},
+		{"old price counts", 30 * 24 * time.Hour, "40", "180", nil, "80"},
+		{"newer price wins", time.Hour, "50.25", "200.5", nil, "100.5"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			addPrice(t, time.Now().UTC().Add(-tc.priceAge), tc.price)
+			var priced *time.Time
+			if tc.price != "" {
+				at := time.Now().UTC().Add(-tc.priceAge).Truncate(time.Second)
+				priced = &at
+				addPrice(t, at, tc.price)
+			}
 			r := get(t)
+			sameDate := func(got *time.Time) bool {
+				return (got == nil) == (priced == nil) && (got == nil || got.Equal(*priced))
+			}
+			if !sameDate(r.PricesFrom) {
+				t.Errorf("prices_from = %v, want %v", r.PricesFrom, priced)
+			}
 			if !r.Balance.Equal(decimal.RequireFromString(tc.wantBalance)) {
 				t.Errorf("balance = %s, want %s", r.Balance, tc.wantBalance)
 			}
@@ -512,6 +524,9 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 			stock := bySymbol[symbol]
 			if stock.Quantity.String() != "2" || stock.Kind != model.AssetKindEquity {
 				t.Errorf("stock position = %+v, want 2 shares", stock)
+			}
+			if !sameDate(stock.PriceAsOf) || cash.PriceAsOf != nil {
+				t.Errorf("price_as_of = %v (cash %v), want %v (cash nil)", stock.PriceAsOf, cash.PriceAsOf, priced)
 			}
 			if tc.wantValue == "" {
 				if stock.Value != nil {

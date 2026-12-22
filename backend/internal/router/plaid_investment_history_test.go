@@ -1065,7 +1065,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		shared := repository.NewHouseholdAggregatorRepository(db)
 		scope := []int64{exchange.ID}
 		ctx := context.Background()
-		balances, err := shared.AccountBalances(ctx, scope, time.Now().Add(-time.Hour), time.Now())
+		balances, err := shared.AccountBalances(ctx, scope, time.Now())
 		check(err)
 		// This existing household account table excludes unconfirmed cash.
 		// The 420 security subtotal must include the combined 10 exactly once.

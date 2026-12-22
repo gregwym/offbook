@@ -155,8 +155,8 @@ func TestTradeService_Record_WritesTradePriceForValuation(t *testing.T) {
 	if err != nil {
 		t.Fatalf("value security position: %v", err)
 	}
-	if !got.Equal(decimal.NewFromInt(1500)) {
-		t.Errorf("security value = %s, want 1500", got)
+	if !got.Value.Equal(decimal.NewFromInt(1500)) {
+		t.Errorf("security value = %s, want 1500", got.Value)
 	}
 }
 

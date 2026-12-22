@@ -4,6 +4,7 @@ import { HoldingSources } from './HoldingSources'
 import { AccountBalance } from './AccountBalance'
 import { AmountDisplay } from './AmountDisplay'
 import { PartialBadge } from './PartialBadge'
+import { PriceDate } from './PriceDate'
 import { assetTransactionsHref } from '../lib/accountActions'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import type { Account } from '../types/account'
@@ -86,6 +87,7 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
                               {position.balance_unconfirmed ? 'Quantity unverified' : 'Needs a price'}
                             </span>
                           : <AmountDisplay amount={position.value} currency={account.currency} className="!whitespace-normal" />}
+                        <PriceDate value={position.price_as_of} label="Price from" />
                       </td>
                     </tr>
                     {sources.some((s) => s.target_id === position.asset_id) && (

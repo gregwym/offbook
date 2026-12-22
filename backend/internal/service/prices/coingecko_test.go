@@ -14,6 +14,14 @@ func cryptoAsset(id int64, symbol string) model.Asset {
 	return model.Asset{ID: id, Symbol: symbol, Kind: model.AssetKindCrypto}
 }
 
+func equityAsset(id int64, symbol string) model.Asset {
+	return model.Asset{ID: id, Symbol: symbol, Kind: model.AssetKindEquity}
+}
+
+func fundAsset(id int64, symbol string) model.Asset {
+	return model.Asset{ID: id, Symbol: symbol, Kind: model.AssetKindFund}
+}
+
 func fiatAsset(id int64, symbol string) model.Asset {
 	return model.Asset{ID: id, Symbol: symbol, Kind: model.AssetKindFiat}
 }
