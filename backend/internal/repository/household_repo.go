@@ -57,16 +57,24 @@ func (r *HouseholdRepository) UpdateRole(ctx context.Context, memberID int64, ro
 	return changedRow(r.db.WithContext(ctx).Model(&model.HouseholdMember{}).Where("id = ?", memberID).Update("role", role))
 }
 
+// KeepMember reads a membership and holds it until the transaction ends, so
+// that the member cannot leave in between.
+func (r *HouseholdRepository) KeepMember(ctx context.Context, userID int64) (*model.HouseholdMember, error) {
+	return firstRow[model.HouseholdMember](r.db.WithContext(ctx).
+		Clauses(clause.Locking{Strength: clause.LockingStrengthShare}).Where("user_id = ?", userID))
+}
+
 // RemoveMember ends a membership together with everything the member shared.
+// The membership goes first: a share being saved at the same moment holds it,
+// so it is either finished and removed here, or refused.
 func (r *HouseholdRepository) RemoveMember(ctx context.Context, m *model.HouseholdMember) error {
 	db := r.db.WithContext(ctx)
-	err := db.
-		Where("household_id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)", m.HouseholdID, m.UserID).
-		Delete(&model.AccountShare{}).Error
-	if err != nil {
+	if err := changedRow(db.Delete(&model.HouseholdMember{}, m.ID)); err != nil {
 		return err
 	}
-	return changedRow(db.Delete(&model.HouseholdMember{}, m.ID))
+	return db.
+		Where("household_id = ? AND account_id IN (SELECT id FROM accounts WHERE user_id = ?)", m.HouseholdID, m.UserID).
+		Delete(&model.AccountShare{}).Error
 }
 
 func (r *HouseholdRepository) CreateInvite(ctx context.Context, i *model.HouseholdInvite) error {
@@ -93,11 +101,12 @@ func (r *HouseholdRepository) SharesOfAccount(ctx context.Context, accountID int
 	return out, err
 }
 
-// Shares lists the open accounts the household's members share.
+// Shares lists the open accounts the household's current members share.
 func (r *HouseholdRepository) Shares(ctx context.Context, householdID int64) ([]model.AccountShare, error) {
 	var out []model.AccountShare
 	err := r.db.WithContext(ctx).
 		Joins("JOIN accounts a ON a.id = account_shares.account_id AND a.deleted_at IS NULL").
+		Joins("JOIN household_members m ON m.user_id = a.user_id AND m.household_id = account_shares.household_id").
 		Where("account_shares.household_id = ?", householdID).
 		Order("account_shares.account_id").
 		Find(&out).Error

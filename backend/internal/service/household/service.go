@@ -388,18 +388,26 @@ func (s *Service) SetShare(ctx context.Context, userID, accountID, householdID i
 	if err := s.requireAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
-	st := s.read()
-	if _, err := st.member(ctx, userID, householdID); err != nil {
-		return nil, err
-	}
-	switch visibility {
-	case model.VisibilityPrivate:
-		return nil, st.Unshare(ctx, accountID, householdID)
-	case model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns:
-		return st.Share(ctx, accountID, householdID, visibility)
-	default:
-		return nil, ErrInvalidVisibility
-	}
+	var share *model.AccountShare
+	err := s.write(ctx, func(st store) error {
+		m, err := st.KeepMember(ctx, userID)
+		if errors.Is(err, repository.ErrNotFound) || (err == nil && m.HouseholdID != householdID) {
+			return ErrNotMember
+		}
+		if err != nil {
+			return err
+		}
+		switch visibility {
+		case model.VisibilityPrivate:
+			return st.Unshare(ctx, accountID, householdID)
+		case model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns:
+			share, err = st.Share(ctx, accountID, householdID, visibility)
+			return err
+		default:
+			return ErrInvalidVisibility
+		}
+	})
+	return share, err
 }
 
 func (s *Service) requireAccount(ctx context.Context, userID, accountID int64) error {
