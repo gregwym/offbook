@@ -292,6 +292,7 @@ type accountBinder struct {
 	accounts    []quotedAccount
 	links       map[string]accountLink     // this connection's, by its account ID
 	others      map[string]model.PlaidItem // every connection of the owner, disconnected ones too
+	names       map[int64][]string         // what other connections call each account
 	present     map[string]bool            // account IDs in this discovery
 	claimed     map[int64]bool             // accounts already placed in this discovery
 }
@@ -300,7 +301,7 @@ func loadBinder(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, institu
 	b := &accountBinder{
 		ctx: ctx, tx: tx, item: item, institution: institution,
 		links: map[string]accountLink{}, others: map[string]model.PlaidItem{},
-		present: map[string]bool{}, claimed: map[int64]bool{},
+		names: map[int64][]string{}, present: map[string]bool{}, claimed: map[int64]bool{},
 	}
 	for _, row := range incoming {
 		if row.PlaidAccountID == "" || b.present[row.PlaidAccountID] {
@@ -309,11 +310,15 @@ func loadBinder(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, institu
 		b.present[row.PlaidAccountID] = true
 	}
 	var links []accountLink
-	if err := tx.Where("user_id = ? AND plaid_item_id = ?", item.UserID, item.ID).Find(&links).Error; err != nil {
+	if err := tx.Where("user_id = ?", item.UserID).Find(&links).Error; err != nil {
 		return nil, err
 	}
 	for _, link := range links {
-		b.links[link.ExternalID] = link
+		if link.PlaidItemID == item.ID {
+			b.links[link.ExternalID] = link
+		} else if link.AccountID != nil && link.Name != "" {
+			b.names[*link.AccountID] = append(b.names[*link.AccountID], link.Name)
+		}
 	}
 	var items []model.PlaidItem
 	if err := tx.Unscoped().Where("user_id = ?", item.UserID).Find(&items).Error; err != nil {
@@ -408,8 +413,8 @@ func (b *accountBinder) recognize(row DiscoveredAccount, link accountLink) *quot
 	return lasting[0]
 }
 
-// guess looks for the one account that fits. The same last digits at the same
-// bank settle it. Without digits to compare, only the owner can tell.
+// guess looks for the one account that fits. The same last digits, type and
+// name at the same bank settle it. Otherwise only the owner can tell.
 func (b *accountBinder) guess(row DiscoveredAccount, link accountLink) (*quotedAccount, bool) {
 	var same, possible []*quotedAccount
 	for i := range b.accounts {
@@ -420,7 +425,7 @@ func (b *accountBinder) guess(row DiscoveredAccount, link accountLink) (*quotedA
 		if a.PlaidPersistentID != nil && row.PersistentID != "" && *a.PlaidPersistentID != row.PersistentID && a.InstitutionSlug == b.institution {
 			continue
 		}
-		if link.Mask != nil && a.LastFour != nil {
+		if link.Mask != nil && a.LastFour != nil && link.AccountType == a.AccountType && b.calls(a.ID, link.Name) {
 			same = append(same, a)
 		} else {
 			possible = append(possible, a)
@@ -434,6 +439,15 @@ func (b *accountBinder) guess(row DiscoveredAccount, link accountLink) (*quotedA
 	default:
 		return nil, true
 	}
+}
+
+// calls reports whether the bank used this name for the account before. The
+// name on the account itself may be the owner's own.
+func (b *accountBinder) calls(accountID int64, name string) bool {
+	names := b.names[accountID]
+	return len(names) == 0 || slices.ContainsFunc(names, func(known string) bool {
+		return strings.EqualFold(strings.TrimSpace(known), strings.TrimSpace(name))
+	})
 }
 
 // couldBe rules out accounts at another bank, of another kind or currency, or

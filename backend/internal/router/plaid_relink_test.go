@@ -3,6 +3,7 @@ package router_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -244,7 +245,7 @@ func secondConnection() *connection {
 	return &connection{
 		id: "new",
 		accounts: []fields{
-			bankAccount("new-checking", "Renamed by the bank", "0200", "depository", "savings", 950),
+			bankAccount("new-checking", checking, "0200", "depository", "checking", 950),
 			bankAccount("new-card", card, "0300", "credit", "credit card", 60),
 			bankAccount("new-broker", broker, "0400", "investment", "brokerage", 100),
 		},
@@ -344,15 +345,26 @@ func TestAccountIDChange(t *testing.T) {
 	}
 }
 
-// Without the last digits only the owner can tell which account it is. The
-// others do not wait for the answer.
+// The same last digits are not enough when the name or the type differs, and
+// without them only the owner can tell which account it is. The others do not
+// wait for the answer.
 func TestAskWhichAccount(t *testing.T) {
-	for _, answer := range []string{"same account", "new account"} {
-		t.Run(answer, func(t *testing.T) {
+	const renamed = "Renamed by the bank"
+	for _, tc := range []struct {
+		name    string
+		changed fields
+		isNew   bool
+	}{
+		{"no last digits, same account", fields{"mask": nil}, false},
+		{"another type, same account", fields{"subtype": "savings"}, false},
+		{"another name, same account", fields{"name": renamed}, false},
+		{"another name, new account", fields{"name": renamed}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			b := newRelinkBank(t)
 			b.connect(firstConnection())
 			second := secondConnection()
-			second.accounts[0]["mask"] = nil
+			maps.Copy(second.accounts[0], tc.changed)
 			b.connect(second)
 			if carried := b.entries(card); *carried[0].PlaidTransactionID != "new-dinner" {
 				t.Error("the card waited for another account's answer")
@@ -372,24 +384,24 @@ func TestAskWhichAccount(t *testing.T) {
 				t.Fatalf("asked %+v", review.Data)
 			}
 			b.call("POST", path, fields{"review_id": review.Data.Account.ID, "match_id": b.account(card).ID}, 409, nil)
-			if answer == "same account" {
-				b.call("POST", path, fields{"review_id": review.Data.Account.ID, "match_id": review.Data.Accounts[0].ID}, 204, nil)
-			} else {
+			if tc.isNew {
 				b.call("POST", path, fields{"review_id": review.Data.Account.ID, "new": true}, 204, nil)
+			} else {
+				b.call("POST", path, fields{"review_id": review.Data.Account.ID, "match_id": review.Data.Accounts[0].ID}, 204, nil)
 			}
 			b.sync(second)
 			b.call("GET", path, nil, 200, &review)
 			if review.Data != nil {
 				t.Errorf("asked again: %+v", review.Data)
 			}
-			if answer == "same account" {
+			if !tc.isNew {
 				if len(b.entries(checking)) != 5 {
 					t.Errorf("checking has %v", b.ledger(checking))
 				}
 				return
 			}
-			if len(b.entries(checking)) != 4 || len(b.entries("Renamed by the bank")) != 5 {
-				t.Errorf("checking has %v, the new account %v", b.ledger(checking), b.ledger("Renamed by the bank"))
+			if len(b.entries(checking)) != 4 || len(b.entries(renamed)) != 5 {
+				t.Errorf("checking has %v, the new account %v", b.ledger(checking), b.ledger(renamed))
 			}
 		})
 	}

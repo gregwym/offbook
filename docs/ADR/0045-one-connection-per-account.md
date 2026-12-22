@@ -14,9 +14,9 @@ Moving money between accounts had the same shape. Reports had stopped looking at
 
 **One connection holds an account** (`accounts.plaid_item_id`, `accounts.plaid_account_id`), and the entries in the book carry that connection's IDs. There is no alias table.
 
-**A newer connection takes over by itself.** When one reports an account that Offbook recognizes by mask, name and type, it becomes the holder. Its sync position is cleared, so the bank sends the whole history again, and each row is matched one to one with an entry already in the book: the same asset and amount, on the same day or within five days, preferring the same wording. A match gives the entry its new ID and keeps everything the owner did to it. A row without a match is booked as new. An older connection stands by: Offbook keeps what it sends and books nothing. Disconnecting the newer one lets the older one take the account back in the same way.
+**A newer connection takes over by itself.** When one reports an account that Offbook recognizes by mask, name and type, it becomes the holder. Its sync position is cleared, so the bank sends the whole history again, and each row is matched one to one with an entry already in the book: the same asset and amount, on the same day, preferring the same wording. What is left pairs up within five days, as many as possible. A match gives the entry its new ID and keeps everything the owner did to it. A row without a match is booked as new. An older connection stands by: Offbook keeps what it sends and books nothing. Disconnecting the newer one lets the older one take the account back in the same way.
 
-**Offbook asks one question**, and only when it cannot tell which account it is looking at: is this one you already have, or a separate one? Other accounts on the connection sync meanwhile.
+**Offbook asks one question**, and only when it cannot tell which account it is looking at, for example because the last digits are missing or the name differs: is this one you already have, or a separate one? Other accounts on the connection sync meanwhile.
 
 **Repair is reading again.** `refresh` over MCP clears the position and syncs. Reading a history twice changes nothing: the same IDs find the same entries, and what the owner deleted stays deleted. Everything else about an entry is an ordinary correction with an ordinary undo.
 

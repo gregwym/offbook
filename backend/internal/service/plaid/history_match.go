@@ -110,44 +110,89 @@ func unknownRows(tx *gorm.DB, link accountLink, rows []historyRow) ([]historyRow
 	return slices.DeleteFunc(rows, func(r historyRow) bool { return known[r.id] }), nil
 }
 
-// matchHistory pairs rows with entries of the same amount: first those with
-// the same day and text, then the same day, then the nearest day. Two equal
-// purchases are interchangeable, so any order between them is right.
+// matchHistory pairs rows with entries of the same amount. The same day
+// settles it, with the same text first. The rest pair up within a few days: as
+// many as can, then the nearest. Two equal purchases are interchangeable, so
+// any order between them is right.
 func matchHistory(rows []historyRow, entries []historyEntry) map[string]*historyEntry {
 	type value struct{ asset, amount string }
-	byValue := make(map[value][]*historyEntry)
+	open := make(map[value][]*historyEntry)
 	for i := range entries {
 		key := value{entries[i].Asset, entries[i].Amount.String()}
-		byValue[key] = append(byValue[key], &entries[i])
+		open[key] = append(open[key], &entries[i])
 	}
 	matched := make(map[string]*historyEntry)
-	for _, distance := range []func(historyRow, *historyEntry) (time.Duration, bool){
-		func(r historyRow, e *historyEntry) (time.Duration, bool) {
-			return 0, r.date.Equal(e.Date) && strings.EqualFold(r.text, e.Text)
-		},
-		func(r historyRow, e *historyEntry) (time.Duration, bool) { return 0, r.date.Equal(e.Date) },
-		func(r historyRow, e *historyEntry) (time.Duration, bool) {
-			gap := r.date.Sub(e.Date).Abs()
-			return gap, gap <= historyDateSlack
-		},
-	} {
+	pair := func(row historyRow, entry *historyEntry) { entry.assigned, matched[row.id] = true, entry }
+	for _, sameText := range []bool{true, false} {
 		for _, row := range rows {
 			if matched[row.id] != nil {
 				continue
 			}
-			var best *historyEntry
-			var nearest time.Duration
-			for _, entry := range byValue[value{row.asset, row.amount.String()}] {
-				if gap, ok := distance(row, entry); ok && !entry.assigned && (best == nil || gap < nearest) {
-					best, nearest = entry, gap
+			for _, entry := range open[value{row.asset, row.amount.String()}] {
+				if !entry.assigned && row.date.Equal(entry.Date) && (!sameText || strings.EqualFold(row.text, entry.Text)) {
+					pair(row, entry)
+					break
 				}
-			}
-			if best != nil {
-				best.assigned, matched[row.id] = true, best
 			}
 		}
 	}
+	left := make(map[value][]historyRow)
+	for _, row := range rows {
+		if matched[row.id] == nil {
+			key := value{row.asset, row.amount.String()}
+			left[key] = append(left[key], row)
+		}
+	}
+	for key, rows := range left {
+		pairNearby(rows, slices.DeleteFunc(open[key], func(e *historyEntry) bool { return e.assigned }), pair)
+	}
 	return matched
+}
+
+// pairNearby makes as many pairs within historyDateSlack as the dates allow,
+// and among those choices the one with the smallest total distance. In date
+// order the best pairs never cross, so each step only decides whether the next
+// row and the next entry belong together or one of them is left out.
+func pairNearby(rows []historyRow, entries []*historyEntry, pair func(historyRow, *historyEntry)) {
+	slices.SortStableFunc(rows, func(x, y historyRow) int { return x.date.Compare(y.date) })
+	slices.SortStableFunc(entries, func(x, y *historyEntry) int { return x.Date.Compare(y.Date) })
+	type plan struct {
+		pairs int
+		gap   time.Duration
+	}
+	better := func(x, y plan) bool { return x.pairs > y.pairs || (x.pairs == y.pairs && x.gap < y.gap) }
+	// best[i][j] is the best plan for rows[i:] and entries[j:].
+	best := make([][]plan, len(rows)+1)
+	for i := range best {
+		best[i] = make([]plan, len(entries)+1)
+	}
+	together := func(i, j int) (plan, bool) {
+		gap := rows[i].date.Sub(entries[j].Date).Abs()
+		next := best[i+1][j+1]
+		return plan{next.pairs + 1, next.gap + gap}, gap <= historyDateSlack
+	}
+	for i := len(rows) - 1; i >= 0; i-- {
+		for j := len(entries) - 1; j >= 0; j-- {
+			best[i][j] = best[i+1][j]
+			if better(best[i][j+1], best[i][j]) {
+				best[i][j] = best[i][j+1]
+			}
+			if p, ok := together(i, j); ok && better(p, best[i][j]) {
+				best[i][j] = p
+			}
+		}
+	}
+	for i, j := 0, 0; i < len(rows) && j < len(entries); {
+		switch best[i][j] {
+		case best[i+1][j]:
+			i++
+		case best[i][j+1]:
+			j++
+		default:
+			pair(rows[i], entries[j])
+			i, j = i+1, j+1
+		}
+	}
 }
 
 // renameEntry gives an entry, and the cash side of a trade, another
