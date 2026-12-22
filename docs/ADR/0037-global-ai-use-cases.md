@@ -1,6 +1,6 @@
 # ADR 0037 · Global AI connections and per-use-case choices
 
-Accepted for [#960](https://github.com/gregwym/offbook/issues/960). Supersedes the per-user provider, key, model and categorization-consent parts of [ADR 0012](0012-ai-provider-resolution-and-household-routing.md), [ADR 0019](0019-ai-assisted-statement-import.md), [ADR 0022](0022-ai-transaction-categorization.md) and [ADR 0035](0035-category-patterns.md). Account visibility, household membership, chat history access and per-account data permissions are unchanged.
+Accepted for [#960](https://github.com/gregwym/offbook/issues/960). Supersedes the per-user provider, key, model and categorization-consent parts of [ADR 0012](0012-ai-provider-resolution-and-household-routing.md), [ADR 0019](0019-ai-assisted-statement-import.md), ADRs 0022 and 0035 (now [ADR 0043](0043-one-classification-flow.md)). Account visibility, household membership, chat history access and per-account data permissions are unchanged.
 
 ## Context
 
@@ -16,11 +16,11 @@ AI providers were configured per user, which made one instance pay for, explain 
 
 **Models and thinking depth.** The model picker lists what the connection returns and accepts any typed ID. Claude and Ollama report the depths each model accepts, so those are offered. OpenAI compatible services do not, so the protocol's usual depths are offered. Offbook keeps no list of model names, never blocks a save because it cannot read a model's metadata, and refuses only a depth the provider says the model does not accept. `Model default` sends no depth.
 
-**Runtime.** Every AI request reads its use case's row. There is no per-user fallback. Automatic categorization covers transactions that arrive after it is turned on. Changing its model keeps that start time, and work already queued continues with the new model. The background daily limit `AI_CATEGORIZE_DAILY_BUDGET` applies to automatic categorization only; an analysis the owner starts is never held back by it.
+**Runtime.** Every AI request reads its use case's row. There is no per-user fallback. Automatic categorization covers transactions that arrive after it is turned on. Changing its model keeps that start time, and transactions still waiting are asked with the new model. The background daily limit `AI_CATEGORIZE_DAILY_BUDGET` applies to automatic categorization only; an analysis the owner starts is never held back by it.
 
 **Test.** `Test classification` sends one made-up expense through the ordinary categorization call with whichever connection, model and depth is saved. It takes no input and writes nothing.
 
-**Cost.** Estimates use the price table for the official OpenAI address. Any other price is shown as unknown and blocks nothing.
+**Size.** Before a full analysis the owner sees how many questions, requests and tokens it takes. Offbook keeps no price list.
 
 **Statement extraction.** The import page shows the destination and sends the file only after `Send & preview`. The request carries the settings version the page showed, so a file never goes to a destination the owner did not see. One staged file is sent at most once; a restart never resends it. See [ADR 0019](0019-ai-assisted-statement-import.md).
 

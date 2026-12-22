@@ -28,7 +28,7 @@ func TestCategoryReviewProviderRoundtrip(t *testing.T) {
 			return
 		}
 		gotBody = req.Messages[1].Content
-		content := `{"suggestions":[{"action":"rename","category_slug":"coffee","new_name":"Cafes","reason":"Most examples are cafes.","confidence":0.9},{"action":"merge","category_slug":"snacks","target_slug":"coffee","reason":"Snacks fit coffee.","confidence":0.8},{"action":"move","category_slug":"treats","new_parent_slug":"dining","reason":"Treats belong with dining.","confidence":0.85}]}`
+		content := `{"suggestions":[{"action":"rename","category_slug":"coffee","new_name":"Cafes","reason":"Most examples are cafes.","confidence":0.9},{"action":"merge","category_slug":"snacks","target_slug":"coffee","reason":"Snacks fit coffee.","confidence":0.8},{"action":"delete","category_slug":"snacks","reason":"Unused.","confidence":0.9},{"action":"rename","category_slug":"snacks","reason":"","confidence":0.9},{"action":"rename","category_slug":"snacks","reason":"Sure.","confidence":2},{"action":"move","category_slug":"treats","new_parent_slug":"dining","reason":"Treats belong with dining.","confidence":0.85}]}`
 		_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": content}}}})
 	}))
 	defer srv.Close()
@@ -69,9 +69,7 @@ func TestCategoryReviewRejectsUnusableReplyWithoutContent(t *testing.T) {
 	for _, reply := range []string{
 		`not json private`,
 		`{"suggestions":null}`,
-		`{"suggestions":[{"action":"delete","category_slug":"coffee","reason":"x","confidence":0.9}]}`,
-		`{"suggestions":[{"action":"rename","category_slug":"coffee","reason":"","confidence":0.9}]}`,
-		`{"suggestions":[{"action":"rename","category_slug":"coffee","reason":"x","confidence":2}]}`,
+		`{"suggestions":[{"action":"rename","category_slug":"coffee","reason":"x","confidence":"high"}]}`,
 	} {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"choices": []any{map[string]any{"finish_reason": "stop", "message": map[string]any{"role": "assistant", "content": reply}}}})

@@ -66,7 +66,7 @@ func NewClaudeExtractor(cfg ClaudeConfig) (*ClaudeExtractor, error) {
 	if cfg.Effort != nil {
 		effort = *cfg.Effort
 	}
-	timeout := categorizeTimeout(effort)
+	timeout := replyTimeout(effort)
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{

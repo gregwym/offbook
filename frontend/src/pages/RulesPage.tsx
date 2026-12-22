@@ -1,14 +1,12 @@
 import { useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowUp, Pencil, Plus, RefreshCw, Sparkles, Trash2, Undo2 } from 'lucide-react'
+import { ArrowDown, ArrowUp, Pencil, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { AmountDisplay } from '../components/AmountDisplay'
-import { RuleFormModal, type RuleFormDefaults } from '../components/RuleFormModal'
-import { listCategorizationVerdicts } from '../api/aiCategorizationVerdicts'
+import { RuleFormModal } from '../components/RuleFormModal'
 import { getLatestApplyRun, undoApplyRun } from '../api/categorizationRules'
 import { describeApplyRun, formatApplyResult, formatUndoResult } from '../lib/ruleChanges'
 import { useAccountsStore } from '../store/accountsStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
-import type { AICategorizationVerdict } from '../types/aiCategorizationVerdict'
 import type { Category } from '../types/category'
 import type {
   CategorizationRule,
@@ -26,9 +24,6 @@ export function RulesPage() {
   const [moving, setMoving] = useState(false)
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
   const [previewed, setPreviewed] = useState(false)
-  const [verdicts, setVerdicts] = useState<AICategorizationVerdict[]>([])
-  const [promoteSeed, setPromoteSeed] = useState<{ merchantKey: string; defaults: RuleFormDefaults } | null>(null)
-  const [promotedKeys, setPromotedKeys] = useState<Set<string>>(new Set())
   // The latest committed re-apply, offered for undo until it is undone (#565).
   const [lastRun, setLastRun] = useState<RuleApplyRun | null>(null)
   const [undoing, setUndoing] = useState(false)
@@ -38,23 +33,12 @@ export function RulesPage() {
     void fetch()
     void fetchCategories()
     void fetchAccounts()
-    listCategorizationVerdicts()
-      .then(setVerdicts)
-      .catch(() => {
-        // Best-effort — the AI suggestions panel just stays empty; the core
-        // rules table/functionality doesn't depend on it.
-      })
     getLatestApplyRun()
       .then(setLastRun)
       .catch(() => {
         // Best-effort — without it the page just doesn't offer Undo.
       })
   }, [fetch, fetchCategories, fetchAccounts])
-
-  const visibleVerdicts = useMemo(
-    () => verdicts.filter((v) => !promotedKeys.has(v.merchant_key)),
-    [verdicts, promotedKeys],
-  )
 
   const categoriesById = useMemo(() => {
     const m = new Map<number, Category>()
@@ -221,43 +205,6 @@ export function RulesPage() {
         </div>
       )}
 
-      {visibleVerdicts.length > 0 && (
-        <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
-          <div className="flex items-center gap-2 border-b border-gray-200 px-4 py-3">
-            <Sparkles size={16} className="text-indigo-500" />
-            <h2 className="text-sm font-medium text-gray-900">AI category suggestions</h2>
-          </div>
-          <ul className="divide-y divide-gray-100">
-            {visibleVerdicts.map((v) => (
-              <li key={v.id} className="flex items-center justify-between px-4 py-2 text-sm">
-                <span className="font-mono text-gray-800">{v.merchant_key}</span>
-                <span className="mx-3 flex-1 text-gray-500">
-                  → {v.category?.name ?? `#${v.category_id}`}
-                  <span className="ml-2 text-xs text-gray-400">{Math.round(v.confidence * 100)}% confident</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setPromoteSeed({
-                      merchantKey: v.merchant_key,
-                      defaults: {
-                        pattern: v.merchant_key,
-                        match_type: 'contains',
-                        category_id: v.category_id,
-                        priority: nextPriority,
-                      },
-                    })
-                  }
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-300 bg-surface px-2 py-1 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                >
-                  <Plus size={14} /> Create rule
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div>
-      )}
-
       <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
         <table className="min-w-full divide-y divide-gray-200 text-sm">
           <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
@@ -413,19 +360,6 @@ export function RulesPage() {
         />
       )}
 
-      {promoteSeed && (
-        <RuleFormModal
-          mode="create"
-          categories={categories}
-          defaults={promoteSeed.defaults}
-          onClose={() => setPromoteSeed(null)}
-          onSubmit={async (input) => {
-            await create(input as CreateRuleInput)
-            setPromotedKeys((prev) => new Set(prev).add(promoteSeed.merchantKey))
-            setPromoteSeed(null)
-          }}
-        />
-      )}
     </div>
   )
 }

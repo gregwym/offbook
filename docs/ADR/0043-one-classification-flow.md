@@ -1,0 +1,40 @@
+# ADR 0043: One classification flow
+
+## Status
+
+Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md).
+
+## Context
+
+Classification had grown two engines: a queue for new transactions and a job for an analysis the owner starts. Each had its own grouping, evidence rules, payload, cache, retry and confidence checks, plus corrections for single merchants and banks. A suggestion carried a digest of everything it was based on, so any change made saved choices or answers stale, and refused them on apply.
+
+## Decision
+
+**One flow, two triggers** (`internal/service/organize`). New transactions start it by themselves. The owner starts it from Organize, for what has no answer yet or for everything again. Both use the same steps; they differ only in who confirms the result.
+
+1. **Group.** Transactions of one account with the same merchant, name, direction and bank category are one question. Numbers in the name, such as order references, do not count. Both sides of a trade are one item.
+2. **Decide.** The first source that has an answer wins: the category it already has, a rule, the bank saying that money only moved between accounts, how the owner filed the same merchant before, a bank category the bank is sure of, the model. Only questions that reach the last step are sent.
+3. **Answer.** Answers are stored per question in `classification_answers`, each belonging to a run in `classification_runs`. An answer is found again by its question, so it serves every later repeat. It belongs to the model that gave it: another model is asked for itself. A changed rule, category or choice needs no invalidation, because the earlier steps run again every time.
+4. **Show or save.** Organize merges questions with the same merchant and suggestion into one row. An automatic run saves only suggestions that are ready: a rule, a consistent history, or a model answer at or above `AI_CATEGORIZE_CONFIDENCE_THRESHOLD`, always for an existing category.
+
+**The owner's decision is final.** Apply takes `{transactions, category | new category | keep}` and never compares it with the suggestion. It refuses only what cannot be written, such as a category that is gone, names it, and saves the rest as one run that can be undone. The browser keeps unfinished choices per transaction, so they survive reloads, failures and different grouping.
+
+**Runs on the server.** A run can be paused, continued and discarded, and continues after a restart. A temporary provider error is retried after half an hour, a refused key or an empty account after a day. `AI_CATEGORIZE_DAILY_BUDGET` limits automatic requests only.
+
+**What is sent** is the merchant and up to three descriptions, amounts and dates, with digits that could identify someone removed; the direction, the bank's own category, the institution and type of account, how similar transactions were filed, and the list of categories. Account numbers, balances, contact details and record ids are not.
+
+**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories; each is an ordinary category edit.
+
+## Alternatives
+
+- *A shared library under two engines.* The differences were in the engines, not the helpers.
+- *Keep the digests.* They protected against a rare race by losing the owner's work.
+- *Store unfinished choices on the server.* One person decides in one browser.
+
+## Consequences
+
+A new source of evidence is one more step in `decide.go`. A new provider needs `ai.complete`, not a classifier.
+
+Migration 82 removes the previous queue, jobs and cached answers. Categories, rules, reviewed marks and undo history are untouched; merchants without a category can be analyzed again.
+
+See `internal/service/organize/*_test.go`, `frontend/src/components/organize` and `acceptance/transactions/organize.spec.ts`.

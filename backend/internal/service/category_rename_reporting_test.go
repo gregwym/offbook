@@ -96,24 +96,19 @@ func TestCategoryRenameReporting(t *testing.T) {
 	hhGymBudget := mkBudget(repository.HouseholdOwner(hh.ID), gym.ID, 100, map[string]int64{"2026-05-01": 100})
 	hhTargetBudget := mkBudget(repository.HouseholdOwner(hh.ID), target.ID, 200, map[string]int64{"2026-05-01": 200})
 
-	patternJSON := func(slug string) string {
-		return fmt.Sprintf(`{"ref":0,"category_slug":%q,"confidence":0.9,"reason":"synthetic"}`, slug)
+	run := &model.ClassificationRun{UserID: member, Trigger: model.ClassifyOwner, State: model.RunDone}
+	check(g.Create(run).Error)
+	answer := func(question string, category int64) {
+		t.Helper()
+		check(g.Create(&model.ClassificationAnswer{UserID: member, RunID: run.ID, Question: question, CategoryID: &category, Confidence: .9, CreatedAt: day}).Error)
 	}
-	check(g.Create(&model.AICategorizationVerdict{
-		UserID: member, MerchantKey: "gym-cache", Pattern: new(patternJSON(gym.Slug)),
-		CategoryID: gym.ID, Confidence: .9, Provider: "test",
-	}).Error)
-	summary := fmt.Sprintf(`[{"action":"rename","category_id":%d,"category_slug":%q,"category":"Gym","parent_id":%d,"proposed_name":"Fitness","reason":"synthetic","usage":{"transactions":1},"confidence":0.9}]`,
-		gym.ID, gym.Slug, parent.ID)
-	job := &model.ClassificationAnalysisJob{
-		UserID: member, State: "completed", Reanalyze: true, AnalysisKey: fmt.Sprintf("rename-job-%d", stamp),
-		SummaryState: "completed", SummaryResult: &summary, RoundTracked: true,
+	answered := func(question string) []int64 {
+		t.Helper()
+		var ids []int64
+		check(g.Model(&model.ClassificationAnswer{}).Where("user_id = ? AND question = ?", member, question).Pluck("category_id", &ids).Error)
+		return ids
 	}
-	check(g.Create(job).Error)
-	check(g.Create(&model.ClassificationAnalysisVerdict{
-		JobID: job.ID, UserID: member, MerchantKey: "round-gym", Pattern: new(patternJSON(gym.Slug)),
-		CategoryID: gym.ID, Confidence: .9, Provider: "test",
-	}).Error)
+	answer("gym", gym.ID)
 	const pfcPrimary, pfcDetailed = "RENAMETEST_PRIMARY", "RENAMETEST_PRIMARY_DETAIL"
 	check(g.Exec(`INSERT INTO plaid_category_map (plaid_primary, plaid_detailed, category_id) VALUES (?, ?, ?)`,
 		pfcPrimary, pfcDetailed, gym.ID).Error)
@@ -160,10 +155,6 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if got := reports()[gym.ID]; !strings.HasPrefix(got, "Fitness=") {
 		t.Fatalf("report after rename=%q", got)
 	}
-	check(g.First(&job, job.ID).Error)
-	if job.SummaryState != "" || job.SummaryResult != nil {
-		t.Fatalf("stale global suggestion survived rename: %+v", job)
-	}
 	moved, err := catSvc.Update(ctx, admin, gym.ID, service.UpdateCategoryInput{SetParent: true, ParentID: &otherParent.ID})
 	check(err)
 	if moved.ParentID == nil || *moved.ParentID != otherParent.ID {
@@ -195,7 +186,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	}
 	// Rules-page Undo still works after the category was renamed and moved.
 	txUndo := mkTx(-11, "Undo renamed", &gym.ID)
-	run1 := model.RuleApplyRun{UserID: member, Scope: repository.CategorizationScopeOrganize}
+	run1 := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize}
 	check(g.Create(&run1).Error)
 	check(g.Create(&model.RuleApplyChange{RunID: run1.ID, TransactionID: txUndo.ID, AppliedUpdatedAt: txUndo.UpdatedAt}).Error)
 	rulesSvc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), catRepo).
@@ -212,7 +203,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 
 	// 2. Merge Gym/Fitness into Movement: every reference moves; no orphan.
 	txMergeUndo := mkTx(-12, "Merge undo target", &target.ID)
-	run2 := model.RuleApplyRun{UserID: member, Scope: repository.CategorizationScopeOrganize, CreatedCategories: pq.Int64Array{gym.ID}}
+	run2 := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize, CreatedCategories: pq.Int64Array{gym.ID}}
 	check(g.Create(&run2).Error)
 	check(g.Create(&model.RuleApplyChange{RunID: run2.ID, TransactionID: txMergeUndo.ID, PrevCategoryID: &gym.ID, AppliedUpdatedAt: txMergeUndo.UpdatedAt}).Error)
 	targetSpendBefore, err := budgetSvc.SpendOn(ctx, member, targetBudget.ID, now)
@@ -261,15 +252,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if sourceHH.DeletedAt.Valid == false || !targetHH.Amount.Equal(decimal.NewFromInt(300)) {
 		t.Fatalf("household merge source deleted=%v target=%s", sourceHH.DeletedAt.Valid, targetHH.Amount)
 	}
-	var ai model.AICategorizationVerdict
-	check(g.Where("user_id = ? AND merchant_key = ?", member, "gym-cache").First(&ai).Error)
-	if ai.CategoryID != target.ID || ai.Pattern == nil || !strings.Contains(*ai.Pattern, target.Slug) || strings.Contains(*ai.Pattern, gym.Slug) {
-		t.Fatalf("merged AI cache=%+v pattern=%v", ai, ai.Pattern)
-	}
-	var round model.ClassificationAnalysisVerdict
-	check(g.Where("job_id = ? AND merchant_key = ?", job.ID, "round-gym").First(&round).Error)
-	if round.CategoryID != target.ID || round.Pattern == nil || !strings.Contains(*round.Pattern, target.Slug) {
-		t.Fatalf("merged round verdict=%+v pattern=%v", round, round.Pattern)
+	if got := answered("gym"); len(got) != 1 || got[0] != target.ID {
+		t.Fatalf("saved answer after merge=%v want %d", got, target.ID)
 	}
 	var mapped int64
 	check(g.Raw("SELECT category_id FROM plaid_category_map WHERE plaid_primary = ? AND plaid_detailed = ?", pfcPrimary, pfcDetailed).Scan(&mapped).Error)
@@ -345,17 +329,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	check(g.Create(&ruleOnly).Error)
 	check(g.Create(&ruleTag).Error)
 	delBudget := mkBudget(repository.UserOwner(member), delFrom.ID, 25, map[string]int64{"2026-05-01": 25})
-	check(g.Create(&model.AICategorizationVerdict{
-		UserID: member, MerchantKey: "del-cache", Pattern: new(patternJSON(delFrom.Slug)),
-		CategoryID: delFrom.ID, Confidence: .8, Provider: "test",
-	}).Error)
-	delSummary := fmt.Sprintf(`[{"action":"merge","category_id":%d,"category_slug":%q,"category":"Delete Me","target_id":%d,"reason":"synthetic","usage":{},"confidence":0.8}]`, delFrom.ID, delFrom.Slug, delTarget.ID)
-	delJob := &model.ClassificationAnalysisJob{UserID: member, State: "completed", Reanalyze: true, AnalysisKey: fmt.Sprintf("delete-job-%d", stamp), SummaryState: "completed", SummaryResult: &delSummary, RoundTracked: true}
-	check(g.Create(delJob).Error)
-	check(g.Create(&model.ClassificationAnalysisVerdict{
-		JobID: delJob.ID, UserID: member, MerchantKey: "round-del", Pattern: new(patternJSON(delFrom.Slug)),
-		CategoryID: delFrom.ID, Confidence: .8, Provider: "test",
-	}).Error)
+	answer("gone", delFrom.ID)
 	const delPrimary, delDetailed = "DELETETEST_PRIMARY", "DELETETEST_PRIMARY_DETAIL"
 	check(g.Exec(`INSERT INTO plaid_category_map (plaid_primary, plaid_detailed, category_id) VALUES (?, ?, ?)`, delPrimary, delDetailed, delFrom.ID).Error)
 	mapperDel, err := plaidsvc.NewCategoryMapper(ctx, repository.NewPlaidCategoryMapRepository(g))
@@ -363,7 +337,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if got, ok := mapperDel.MapPlaidCategory(delPrimary, delDetailed); !ok || got != delFrom.ID {
 		t.Fatalf("mapper before delete=%d ok=%v", got, ok)
 	}
-	delRun := model.RuleApplyRun{UserID: member, Scope: repository.CategorizationScopeOrganize, CreatedCategories: pq.Int64Array{delFrom.ID}}
+	delRun := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize, CreatedCategories: pq.Int64Array{delFrom.ID}}
 	check(g.Create(&delRun).Error)
 	check(g.Create(&model.RuleApplyChange{RunID: delRun.ID, TransactionID: targetTx.ID, PrevCategoryID: &delFrom.ID, AppliedUpdatedAt: targetTx.UpdatedAt}).Error)
 	if _, err := catSvc.Delete(ctx, admin, delFrom.ID, nil); err != nil {
@@ -395,17 +369,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if histCount != 1 {
 		t.Fatalf("deleted category budget history rows=%d want 1", histCount)
 	}
-	check(g.Model(&model.AICategorizationVerdict{}).Where("user_id = ? AND merchant_key = ?", member, "del-cache").Count(&histCount).Error)
-	if histCount != 0 {
-		t.Fatalf("deleted category AI verdict rows=%d", histCount)
-	}
-	check(g.Model(&model.ClassificationAnalysisVerdict{}).Where("job_id = ? AND merchant_key = ?", delJob.ID, "round-del").Count(&histCount).Error)
-	if histCount != 0 {
-		t.Fatalf("deleted category round verdict rows=%d", histCount)
-	}
-	check(g.First(&delJob, delJob.ID).Error)
-	if delJob.SummaryState != "" || delJob.SummaryResult != nil {
-		t.Fatalf("stale suggestion survived delete: %+v", delJob)
+	if got := answered("gone"); len(got) != 0 {
+		t.Fatalf("answers for a deleted category=%v", got)
 	}
 	var delMappings int64
 	check(g.Table("plaid_category_map").Where("category_id = ?", delFrom.ID).Count(&delMappings).Error)

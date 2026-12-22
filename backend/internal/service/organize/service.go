@@ -1,0 +1,192 @@
+// Package organize suggests categories and applies the owner's decisions
+// (ADR 0043). Automatic and owner-started classification share everything
+// here: how transactions group into questions, how a question is decided from
+// rules, earlier choices, bank evidence and the model, and how an answer is
+// saved. They differ in what starts them and in who applies the result.
+package organize
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"fmt"
+	"strings"
+	"time"
+
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
+)
+
+// Config is what an instance sets through its environment.
+type Config struct {
+	// Batch is how many questions one request carries.
+	Batch int
+	// Threshold is the confidence from which a suggestion starts selected or
+	// is applied unattended.
+	Threshold float64
+	// DailyCalls caps the requests automatic runs make per UTC day.
+	DailyCalls int
+}
+
+type Service struct {
+	db      *gorm.DB
+	runs    repository.ClassificationRepository
+	target  service.TargetSource
+	factory service.CategorizerFactory
+	Config
+
+	now   func() time.Time
+	pause func(context.Context, time.Duration)
+}
+
+func New(db *gorm.DB, target service.TargetSource, factory service.CategorizerFactory, cfg Config) *Service {
+	return &Service{
+		db: db, runs: repository.NewClassificationRepository(db), target: target, factory: factory, Config: cfg,
+		now: time.Now, pause: sleep,
+	}
+}
+
+func sleep(ctx context.Context, d time.Duration) {
+	select {
+	case <-ctx.Done():
+	case <-time.After(d):
+	}
+}
+
+// Transaction is one entry of a group. A trade shows its cash side once.
+type Transaction struct {
+	ID              int64  `json:"id"`
+	Date            string `json:"date"`
+	Name            string `json:"name"`
+	BankDescription string `json:"bank_description"`
+	Amount          string `json:"amount"`
+	Currency        string `json:"currency"`
+	AccountID       int64  `json:"account_id"`
+	CategoryID      *int64 `json:"category_id"`
+	// Unreviewed transactions leave the inbox when their group is applied.
+	Unreviewed bool `json:"unreviewed,omitempty"`
+}
+
+// Suggestion is an existing category or a new one to create.
+type Suggestion struct {
+	CategoryID int64        `json:"category_id,omitempty"`
+	New        *NewCategory `json:"new,omitempty"`
+}
+
+// NewCategory names a missing category under an existing or a new top-level
+// category.
+type NewCategory struct {
+	Name       string `json:"name"`
+	ParentID   *int64 `json:"parent_id,omitempty"`
+	ParentName string `json:"parent_name,omitempty"`
+}
+
+// Group is one decision for the owner.
+type Group struct {
+	Key       string `json:"key"`
+	Merchant  string `json:"merchant"`
+	Direction string `json:"direction"`
+	FromID    int64  `json:"from_id"`
+	// FromMixed marks a group whose transactions have different categories
+	// now.
+	FromMixed  bool        `json:"from_mixed,omitempty"`
+	Suggestion *Suggestion `json:"suggestion,omitempty"`
+	// Source is where the suggestion comes from: current, rule, history,
+	// bank or ai.
+	Source     string  `json:"source,omitempty"`
+	Reason     string  `json:"reason,omitempty"`
+	Confidence float64 `json:"confidence,omitempty"`
+	// Ready suggestions start selected.
+	Ready bool `json:"ready"`
+	// Conflict marks a merchant with several different suggestions.
+	Conflict bool `json:"conflict,omitempty"`
+	// Pending groups still wait for the model.
+	Pending bool `json:"pending,omitempty"`
+	// Split transactions keep a category on each part, so they can only be
+	// marked reviewed.
+	MarkOnly     bool          `json:"mark_only,omitempty"`
+	Transactions []Transaction `json:"transactions"`
+}
+
+// Option is a category the owner can choose.
+type Option struct {
+	ID        int64  `json:"id"`
+	Name      string `json:"name"`
+	ParentID  *int64 `json:"parent_id,omitempty"`
+	CanParent bool   `json:"can_parent"`
+	// Budget is the active budget that counts this category, if any.
+	Budget string `json:"budget"`
+}
+
+// View is everything Organize shows.
+type View struct {
+	Groups  []Group  `json:"groups"`
+	Options []Option `json:"options"`
+	// Inbox is how many transactions still need review.
+	Inbox int `json:"inbox"`
+	// Pending is how many questions the model has not answered.
+	Pending       int                      `json:"pending"`
+	Model         string                   `json:"model,omitempty"`
+	DefaultPrompt string                   `json:"default_prompt"`
+	Run           *model.ClassificationRun `json:"run"`
+	Suggestions   []CategorySuggestion     `json:"suggestions,omitempty"`
+}
+
+// View builds the current decisions. It never writes and never asks the
+// model.
+func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
+	run, err := s.runs.OwnerRun(ctx, uid)
+	if err != nil {
+		return nil, err
+	}
+	b, err := s.load(ctx, uid, run, nil)
+	if err != nil {
+		return nil, err
+	}
+	out := &View{
+		Groups: b.display(), Inbox: b.inbox, Pending: len(b.pending()),
+		DefaultPrompt: categorization.DefaultGuidance, Run: run,
+	}
+	if b.target != nil {
+		out.Model = b.target.Provider + " / " + b.target.Model
+	}
+	budgets, err := repository.NewBudgetRepository(s.db).List(ctx, repository.UserOwner(uid))
+	if err != nil {
+		return nil, err
+	}
+	budgeted := map[int64]bool{}
+	for _, v := range budgets {
+		budgeted[v.CategoryID] = budgeted[v.CategoryID] || v.IsActive
+	}
+	for _, c := range b.cats.order {
+		o := Option{ID: c.ID, Name: c.Name, ParentID: c.ParentID, CanParent: b.cats.canParent(c.ID)}
+		if budgeted[c.ID] {
+			o.Budget = c.Name
+		} else if c.ParentID != nil && budgeted[*c.ParentID] {
+			o.Budget = b.cats.byID[*c.ParentID].Name
+		}
+		out.Options = append(out.Options, o)
+	}
+	if run != nil {
+		out.Suggestions, err = s.suggestions(ctx, uid, run)
+	}
+	return out, err
+}
+
+func value[T any](v *T) (zero T) {
+	if v != nil {
+		return *v
+	}
+	return zero
+}
+
+func digest(fields ...any) string {
+	data, _ := json.Marshal(fields)
+	return fmt.Sprintf("%x", sha256.Sum256(data))
+}
+
+func squash(s string) string { return strings.Join(strings.Fields(s), " ") }

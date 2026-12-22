@@ -41,7 +41,7 @@ func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePD
 	client := cfg.HTTPClient
 	if client == nil {
 		client = &http.Client{
-			Timeout:       categorizeTimeout(effortValue),
+			Timeout:       replyTimeout(effortValue),
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 		}
 	}

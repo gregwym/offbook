@@ -29,16 +29,14 @@ type merchantChoice struct {
 	count    int
 }
 
-// Organizer is a read-only snapshot for one user's import or explicit run.
+// Organizer is a read-only snapshot of one user's own category choices.
 type Organizer struct {
 	choices map[merchantKey]merchantChoice
-	// manualEvidence keeps each valid manual choice's date and id so the
-	// explicit organizer can require prior evidence for this exact key.
-	manualEvidence map[merchantKey][]repeatHistoryEntry
 }
 
-func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, bankCache *bankCategoryCache) (Organizer, error) {
-	o := Organizer{choices: map[merchantKey]merchantChoice{}, manualEvidence: map[merchantKey][]repeatHistoryEntry{}}
+// LoadOrganizer reads the choices the owner made by hand.
+func LoadOrganizer(ctx context.Context, db *gorm.DB, uid int64) (Organizer, error) {
+	o := Organizer{choices: map[merchantKey]merchantChoice{}}
 	rows, err := repository.ManualChoices(ctx, db, uid)
 	if err != nil {
 		return Organizer{}, err
@@ -49,10 +47,7 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, bankCache *bankC
 			ids = append(ids, t.ID)
 		}
 	}
-	if bankCache == nil {
-		bankCache = newBankCategoryCache(ctx, db, uid)
-	}
-	bank, err := bankCache.load(ids)
+	bank, err := repository.BankCategories(ctx, db, uid, ids)
 	if err != nil {
 		return Organizer{}, err
 	}
@@ -63,11 +58,6 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, bankCache *bankC
 			continue
 		}
 		t.Tags = personalTags(t)
-		o.manualEvidence[key] = append(o.manualEvidence[key], repeatHistoryEntry{
-			id:       t.ID,
-			date:     t.TransactionDate.Format("2006-01-02"),
-			category: *t.CategoryID,
-		})
 		c := o.choices[key]
 		if c.count == 0 {
 			c.category = *t.CategoryID
@@ -86,6 +76,18 @@ func loadOrganizer(ctx context.Context, db *gorm.DB, uid int64, bankCache *bankC
 	return o, nil
 }
 
+// Choice returns the category the owner keeps choosing for transactions like
+// t with this bank detail, and how often they chose. The category is 0 when
+// their choices differ.
+func (o Organizer) Choice(t *model.Transaction, detail string) (category int64, count int) {
+	key := choiceKey(t, detail)
+	if key.name == "" {
+		return 0, 0
+	}
+	c := o.choices[key]
+	return c.category, c.count
+}
+
 // A failed optional lookup must not abort the enclosing import transaction.
 func ImportOrganizer(ctx context.Context, db *gorm.DB, uid int64) Organizer {
 	if db == nil {
@@ -94,7 +96,7 @@ func ImportOrganizer(ctx context.Context, db *gorm.DB, uid int64) Organizer {
 	var o Organizer
 	err := db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		var err error
-		o, err = loadOrganizer(ctx, tx, uid, nil)
+		o, err = LoadOrganizer(ctx, tx, uid)
 		return err
 	})
 	if err != nil {
@@ -109,21 +111,24 @@ func (o Organizer) FinishImport(t *model.Transaction) {
 	o.finish(t, ruled, false, "")
 }
 
-func trusted(level string) bool { return level == "HIGH" || level == "VERY_HIGH" }
+// TrustedBank reports whether the bank is sure about its own category.
+func TrustedBank(level string) bool { return level == "HIGH" || level == "VERY_HIGH" }
 
-func bankTransfer(primary, detail string) bool {
+// BankTransfer reports whether the bank files a transaction as money moved
+// between accounts or a card repayment.
+func BankTransfer(primary, detail string) bool {
 	return strings.HasPrefix(primary, "TRANSFER_") || strings.HasPrefix(detail, "TRANSFER_") || detail == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || detail == "LOAN_PAYMENTS_OTHER_PAYMENT"
 }
 
 func (o Organizer) FinishBankImport(t *model.Transaction, primary, detail, confidence string) {
 	ruled := t.CategorizationMethod != nil && *t.CategorizationMethod == categorization.MethodRule
-	if !ruled && bankTransfer(primary, detail) {
-		if t.CategoryID != nil && trusted(confidence) {
+	if !ruled && BankTransfer(primary, detail) {
+		if t.CategoryID != nil && TrustedBank(confidence) {
 			categorization.Decision{MarkReviewed: true}.SetActions(t)
 		}
 		return
 	}
-	o.finish(t, ruled, trusted(confidence), detail)
+	o.finish(t, ruled, TrustedBank(confidence), detail)
 }
 
 func (o Organizer) finish(t *model.Transaction, ruled, fresh bool, detail string) {
@@ -149,11 +154,6 @@ func (o Organizer) finish(t *model.Transaction, ruled, fresh bool, detail string
 	d.SetActions(t)
 }
 
-func (s *CategorizationRuleService) WithVerdictThreshold(v float64) *CategorizationRuleService {
-	s.verdictThreshold = v
-	return s
-}
-
 func personalTags(row *model.Transaction) model.Tags {
 	if len(row.AutoTags) == 0 {
 		return row.Tags
@@ -163,26 +163,7 @@ func personalTags(row *model.Transaction) model.Tags {
 	})
 }
 
-// Existing rows may have a wrong automatic category. Only a fresh decision
-// can resolve them. A stored bank default alone is not new evidence.
-func (o Organizer) local(rules []categorization.CompiledRule, row *model.Transaction, detail string) (model.Transaction, bool) {
-	next := *row
-	d, _ := categorization.Match(rules, row)
-	d.Hide, d.RenameMerchant = false, nil
-	// Start from the owner's labels, then reapply today's automatic ones.
-	next.Tags = personalTags(row)
-	next.AutoTags = model.Tags{}
-	manual := manualCategory(row)
-	if manual {
-		d.CategoryID, d.MarkReviewed = nil, false
-	}
-	d.SetActions(&next)
-	if !manual {
-		o.finish(&next, d.SetsCategory(), false, detail)
-	}
-	return next, d.SetsCategory() && !d.SameAs(row)
-}
-
-func manualCategory(row *model.Transaction) bool {
+// OwnerCategorized reports whether the owner settled this row's category.
+func OwnerCategorized(row *model.Transaction) bool {
 	return row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" || row.CategoryID != nil && row.CategorizationMethod == nil
 }

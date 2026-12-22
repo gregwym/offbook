@@ -45,10 +45,10 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 - **The owner's pick is final.** AI output, confidence, bank labels and rules set defaults and hints, never what may be saved. Any group except a split one can be given a category, including pending, hidden and investment rows. Picks last through failed requests, reloads and new analysis until they are applied or discarded. Applying saves everything it can and names the rest with the reason.
 - **Review.** Rows with the same merchant and the same result form one group across accounts, directions and spellings. Different results stay apart. Groups that need a choice come first and start unselected, ready ones start selected. A group shows its current and suggested category, accounts, count, total and reason, and expands to the same columns as Transactions, where single rows can be left out.
 - **Categories.** The analysis can propose a new category when none fits. An administrator confirms each once, renames it, picks an existing one or declines. Others choose from the existing list. Nothing is created before **Apply changes**.
-- **Analysis.** Opening the page only previews. **Analyze new merchants** and **Re-analyze all merchants** ask the model, the latter after showing its cost. They run on the server, so the page can be closed, and can be paused, continued or discarded. Discarding drops only that round's suggestions. A suggestion about a category the owner set starts unselected.
+- **Analysis.** Opening the page only previews. **Analyze new merchants** and **Re-analyze all merchants** ask the model, the latter after showing its size. They run on the server, so the page can be closed, and can be paused, continued or discarded. Discarding drops only that round's suggestions. A suggestion about a category the owner set starts unselected.
 - **Undo.** The latest applied run can be undone. Rows changed since then keep their new values.
 
-See [ADR 0035](../ADR/0035-category-patterns.md), [ADR 0040](../ADR/0040-organize-review-merchant-decisions.md) and `OrganizeTransactions.review.test.tsx`.
+See [ADR 0043](../ADR/0043-one-classification-flow.md) and `acceptance/transactions/organize.spec.ts`.
 
 ## Reconciling accounts
 

@@ -7,13 +7,13 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
-// categoryCatalog is the live category list, by ID. Settings, Organize and AI
+// CategoryCatalog is the live category list, by ID. Settings, Organize and AI
 // suggestions check a change with the same rules, so a suggestion the owner
 // accepts always saves.
-type categoryCatalog map[int64]model.Category
+type CategoryCatalog map[int64]model.Category
 
-func newCategoryCatalog(cats []model.Category) categoryCatalog {
-	out := make(categoryCatalog, len(cats))
+func NewCategoryCatalog(cats []model.Category) CategoryCatalog {
+	out := make(CategoryCatalog, len(cats))
 	for _, c := range cats {
 		out[c.ID] = c
 	}
@@ -22,7 +22,7 @@ func newCategoryCatalog(cats []model.Category) categoryCatalog {
 
 // checkName returns the cleaned name when it is free among its siblings.
 // except is the category being renamed, or 0.
-func (all categoryCatalog) checkName(name string, parentID *int64, except int64) (string, error) {
+func (all CategoryCatalog) checkName(name string, parentID *int64, except int64) (string, error) {
 	name = strings.Join(strings.Fields(name), " ")
 	if name == "" || utf8.RuneCountInString(name) > MaxCategoryName {
 		return "", ErrInvalidCategoryName
@@ -36,7 +36,7 @@ func (all categoryCatalog) checkName(name string, parentID *int64, except int64)
 }
 
 // checkParent allows two levels: a parent is itself top-level.
-func (all categoryCatalog) checkParent(parentID *int64) error {
+func (all CategoryCatalog) checkParent(parentID *int64) error {
 	if parentID == nil {
 		return nil
 	}
@@ -46,9 +46,9 @@ func (all categoryCatalog) checkParent(parentID *int64) error {
 	return nil
 }
 
-// checkUpdate validates renaming and/or moving a category and returns the
+// CheckUpdate validates renaming and/or moving a category and returns the
 // cleaned name.
-func (all categoryCatalog) checkUpdate(id int64, name string, parentID *int64) (string, error) {
+func (all CategoryCatalog) CheckUpdate(id int64, name string, parentID *int64) (string, error) {
 	c, ok := all[id]
 	if !ok {
 		return "", ErrCategoryNotFound
@@ -69,9 +69,9 @@ func (all categoryCatalog) checkUpdate(id int64, name string, parentID *int64) (
 	return all.checkName(name, parentID, id)
 }
 
-// checkRemoval validates deleting a category and moving everything in it to
+// CheckRemoval validates deleting a category and moving everything in it to
 // replaceWith (nil = Uncategorized).
-func (all categoryCatalog) checkRemoval(id int64, replaceWith *int64) error {
+func (all CategoryCatalog) CheckRemoval(id int64, replaceWith *int64) error {
 	c, ok := all[id]
 	if !ok {
 		return ErrCategoryNotFound
@@ -87,8 +87,8 @@ func (all categoryCatalog) checkRemoval(id int64, replaceWith *int64) error {
 	return nil
 }
 
-// path is the category's display name with its parent.
-func (all categoryCatalog) path(c model.Category) string {
+// Path is the category's display name with its parent.
+func (all CategoryCatalog) Path(c model.Category) string {
 	if p, ok := all[value(c.ParentID)]; ok {
 		return p.Name + " › " + c.Name
 	}

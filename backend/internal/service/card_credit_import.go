@@ -266,9 +266,8 @@ func markCardCreditReviewed(t *model.Transaction) {
 	}
 }
 
-func applyManualCardCreditCategory(t *model.Transaction, id int64) {
+func setCardCreditCategory(t *model.Transaction, id int64, method string) {
 	t.CategoryID = &id
-	method := "manual"
 	t.CategorizationMethod = &method
 	t.CategorizationRuleID = nil
 }
@@ -348,7 +347,7 @@ func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.A
 
 		// 1. Explicit request choice wins over rules and history.
 		if selected {
-			applyManualCardCreditCategory(t, selectedID)
+			setCardCreditCategory(t, selectedID, "manual")
 			cat = book.byID[selectedID]
 			source = "selected"
 			overridden = true
@@ -381,7 +380,7 @@ func (s *TransactionService) classifyCardCredits(ctx context.Context, a *model.A
 			source = "none"
 			switch {
 			case nature == "repayment" && book.transferID != 0:
-				applyManualCardCreditCategory(t, book.transferID)
+				setCardCreditCategory(t, book.transferID, "plaid_default")
 				cat = book.byID[book.transferID]
 				source = "auto"
 			case nature == "refund":

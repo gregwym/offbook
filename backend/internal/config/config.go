@@ -64,7 +64,7 @@ type Config struct {
 	LowDiskThresholdPercent float64 // LOW_DISK_THRESHOLD_PCT — default 10.0
 	DiskCheckPath           string  // DISK_CHECK_PATH — default "/"
 
-	// AI transaction categorization (#366, ADR-0022 §7). Static instance-wide
+	// AI transaction categorization (ADR 0043). Static instance-wide
 	// tuning knobs — no owner UI yet, just env vars like every other instance
 	// cap in this table.
 	AICategorizeDailyBudget         int     // AI_CATEGORIZE_DAILY_BUDGET — max actual Categorize() batch calls per persistent UTC day, instance-wide. Default 200.

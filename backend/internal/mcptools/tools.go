@@ -19,6 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/household"
+	"github.com/gregwym/offbook/backend/internal/service/organize"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 	"github.com/gregwym/offbook/backend/internal/service/records"
@@ -39,7 +40,7 @@ type Sources struct {
 	Reconcile    *service.ReconciliationService
 	Categories   *service.CategoryService
 	Rules        *service.CategorizationRuleService
-	Verdicts     *service.AICategorizationVerdictService
+	Organize     *organize.Service
 	Budgets      *service.BudgetService
 	Goals        *service.SavingsGoalService
 	Dashboard    *service.DashboardService

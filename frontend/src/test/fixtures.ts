@@ -2,7 +2,6 @@
 // the pages/hooks under test call. Kept in one place so a page test and the
 // hook test agree on what "the API returned something sane" looks like.
 import type { Account } from '../types/account'
-import type { AICategorizationVerdict } from '../types/aiCategorizationVerdict'
 import type { Asset } from '../types/asset'
 import type { Budget, BudgetMonthSummary, BudgetSpend } from '../types/budget'
 import type { Category } from '../types/category'
@@ -299,7 +298,6 @@ export const globalAISettings = {
   ],
 }
 
-export const categorizationVerdicts: AICategorizationVerdict[] = []
 
 export const plaidItems: PlaidItem[] = []
 

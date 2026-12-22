@@ -127,7 +127,9 @@ func (s *GlobalAISettingsService) WithModelCatalogReader(r ModelCatalogReader) *
 	return s
 }
 
-func isOpenAIHost(endpoint string) bool {
+// IsOpenAIHost reports whether an endpoint is OpenAI itself rather than a
+// compatible service.
+func IsOpenAIHost(endpoint string) bool {
 	u, err := url.Parse(endpoint)
 	return err == nil && strings.EqualFold(u.Hostname(), "api.openai.com")
 }
@@ -155,7 +157,7 @@ func normalizeEndpoint(protocol, raw string) (string, error) {
 		return raw + "/v1/messages", nil
 	case protocol == "claude" && u.Path == "/v1":
 		return raw + "/messages", nil
-	case protocol == "openai" && u.Path == "" && isOpenAIHost(raw):
+	case protocol == "openai" && u.Path == "" && IsOpenAIHost(raw):
 		return raw + "/v1", nil
 	}
 	return raw, nil
@@ -326,7 +328,7 @@ func (s *GlobalAISettingsService) CreateConnection(ctx context.Context, userID i
 		if c.TokenEnc, err = s.encryptKey(key); err != nil {
 			return nil, err
 		}
-	case protocol == "claude" || isOpenAIHost(c.Endpoint):
+	case protocol == "claude" || IsOpenAIHost(c.Endpoint):
 		return nil, ErrAIKeyRequired
 	}
 	if err := s.repo.SaveConnection(ctx, c); err != nil {

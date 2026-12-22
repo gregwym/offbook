@@ -23,7 +23,8 @@ func MaxTokens(effort string) int {
 		return 2048
 	case EffortLow:
 		return 4096
-	case EffortMedium:
+	case "", EffortMedium:
+		// Without a chosen depth the model may still think by default.
 		return 8192
 	case EffortHigh:
 		return 16384
@@ -41,9 +42,7 @@ func MaxTokens(effort string) int {
 
 // The numbers below only feed the cost estimate shown before a
 // re-analysis. Thinking tokens per call are an assumption, not a
-// measurement. Prices are USD per million tokens from the provider's
-// pricing page (OpenAI, 2026-12-15); a model without a price shows tokens
-// only.
+// measurement.
 var reasoningAllowance = map[string]int{
 	EffortMinimal: 500,
 	EffortLow:     1000,
@@ -53,19 +52,8 @@ var reasoningAllowance = map[string]int{
 	EffortMax:     24000,
 }
 
-// EstimatedPromptTokens conservatively covers the fixed instructions sent
-// with an active Organize analysis. Daily processing and the synthetic sample
-// keep the shorter LegacySystemPrompt.
-const EstimatedPromptTokens = (len(DefaultSystemPrompt) + 3) / 4
-
 // EstimatedOutputPerPattern is the visible JSON per verdict.
 const EstimatedOutputPerPattern = 45
-
-type Price struct{ InputPerMillion, OutputPerMillion float64 }
-
-var prices = map[string]map[string]Price{
-	"openai": {"gpt-6-luna": {InputPerMillion: 0.10, OutputPerMillion: 0.50}},
-}
 
 // ReasoningAllowance is the assumed thinking tokens per call at a depth.
 // Explicit off/default is zero; a future or unnamed explicit level gets the
@@ -78,10 +66,4 @@ func ReasoningAllowance(effort string) int {
 		return allowance
 	}
 	return reasoningAllowance[EffortMax]
-}
-
-// ModelPrice returns the list price for a model, if known.
-func ModelPrice(provider, model string) (Price, bool) {
-	p, ok := prices[provider][model]
-	return p, ok
 }

@@ -42,7 +42,7 @@ type ProposalSummary struct {
 	Count    int    `json:"count,omitempty"`
 }
 
-// Candidate is the wire projection of a group (ADR 0035). Optional fields
+// Candidate is the wire projection of a group (ADR 0043). Optional fields
 // carry useful classification context; zero values stay off the wire so old
 // callers and saved snippets keep their exact shape.
 type Candidate struct {
@@ -93,35 +93,13 @@ type Verdict struct {
 	NewName      string  `json:"new_name,omitempty"`
 	Parent       string  `json:"parent,omitempty"`
 	Reason       string  `json:"reason,omitempty"`
-	// AnalyzedCount lets a later batch summarize earlier suggestions without
-	// storing a second copy of the ledger. Optional for old cached rows.
-	AnalyzedCount int `json:"analyzed_count,omitempty"`
-	// GuidanceDigest identifies the effective guidance version. Guidance keeps
-	// the shared default or per-scan text traceable with the saved verdict.
-	GuidanceDigest string `json:"guidance_digest,omitempty"`
-	Guidance       string `json:"guidance,omitempty"`
 }
 
-// NoSuggestionReason is stored when the model refused or omitted a verdict
-// without giving any explanation, so the refusal still counts as an analyzed
-// result instead of an empty cache entry that would be sent again.
+// NoSuggestionReason stands in when the model gave neither a category nor a
+// reason.
 const NoSuggestionReason = "AI did not suggest a category"
 
-// HasUsableContent reports whether a saved verdict names a category, proposes
-// a new category, or explains why it has no suggestion.
-func (v Verdict) HasUsableContent() bool {
-	return strings.TrimSpace(v.CategorySlug) != "" || strings.TrimSpace(v.NewName) != "" || strings.TrimSpace(v.Reason) != ""
-}
-
-// EnsureNoSuggestionReason fills the fixed refusal reason when the model
-// returned no category, no new-category name and no reason.
-func (v *Verdict) EnsureNoSuggestionReason() {
-	if !v.HasUsableContent() {
-		v.Reason = NoSuggestionReason
-	}
-}
-
-// Categorizer is the AI transaction-categorization capability (ADR-0022),
+// Categorizer is the AI transaction-categorization capability (ADR 0043),
 // implemented per-provider in internal/service/ai (kept here, not in ai, so
 // ai — which already imports the top-level service package — can implement
 // this interface without an import cycle back from service).
@@ -134,9 +112,6 @@ type Categorizer interface {
 	// A Candidate with no confident guess may be omitted from the result
 	// entirely; callers must not assume len(result) == len(candidates).
 	Categorize(ctx context.Context, candidates []Candidate, options []CategoryOption) ([]Verdict, error)
-	// Name is a short stable identifier ("claude") persisted as the verdict
-	// cache's provenance (ai_categorization_verdicts.provider).
-	Name() string
 }
 
 // NormalizeMerchantKey is a local grouping key only.

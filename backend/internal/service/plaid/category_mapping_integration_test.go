@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"testing"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
@@ -178,19 +179,19 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if err := g.Model(&rule).Updates(map[string]any{"category_id": shopping.ID, "add_tags": model.Tags{"home"}}).Error; err != nil {
 		t.Fatal(err)
 	}
-	organize := service.NewCategorizationRuleService(rules, repository.NewCategoryRepository(g)).WithBulkApply(txRepo, g)
+	rulesSvc := service.NewCategorizationRuleService(rules, repository.NewCategoryRepository(g)).WithBulkApply(txRepo, g)
 	for _, want := range []int{1, 0} {
-		res, err := organize.Apply(ctx, userID, "organize")
+		res, err := rulesSvc.Apply(ctx, userID, "all")
 		if err != nil || res.Updated != want {
-			t.Fatalf("organization: %+v %v", res, err)
+			t.Fatalf("apply: %+v %v", res, err)
 		}
 	}
 	if _, err := svc.SyncTransactions(ctx, userID, "item-pfc"); err != nil {
 		t.Fatal(err)
 	}
 	got, err := txRepo.GetByID(ctx, userID, afterFirst.ID)
-	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || len(got.Tags) != 1 || got.Tags[0] != "home" || len(got.AutoTags) != 1 || got.AutoTags[0] != "home" || got.ReviewedAt == nil {
-		t.Fatalf("organized after resync: %+v %v", got, err)
+	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || !slices.Equal(got.Tags, model.Tags{"work", "home"}) || !slices.Equal(got.AutoTags, got.Tags) || got.ReviewedAt == nil {
+		t.Fatalf("rule result after resync: %+v %v", got, err)
 	}
 
 	// User reclassifies — same write the UI would issue.
@@ -228,11 +229,11 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if _, err := svc.SyncTransactions(ctx, userID, "item-pfc"); err != nil {
 		t.Fatal(err)
 	}
-	if res, err := organize.Apply(ctx, userID, "organize"); err != nil || res.Updated != 0 {
+	if res, err := rulesSvc.Apply(ctx, userID, "all"); err != nil || res.Updated != 0 {
 		t.Fatalf("cleared row changed: %+v %v", res, err)
 	}
 	cleared, err := txRepo.GetByID(ctx, userID, afterFirst.ID)
-	if err != nil || cleared.CategoryID != nil || len(cleared.Tags) != 1 {
+	if err != nil || cleared.CategoryID != nil || !slices.Equal(cleared.Tags, got.Tags) {
 		t.Fatalf("manual clear after resync: %+v %v", cleared, err)
 	}
 }

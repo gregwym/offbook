@@ -25,6 +25,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/jobs"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
+	"github.com/gregwym/offbook/backend/internal/service/organize"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 )
@@ -158,32 +159,17 @@ func main() {
 		},
 	})
 
-	// Commit-driven automatic classification (#977): the old 24-hour daily
-	// classifier job is retired. Ledger/sync/import/manual write paths persist
-	// work items in the same transaction and wake this background worker;
-	// Plaid's hourly polling above remains unchanged.
+	// Classification waits for work instead of a schedule: an owner's run or
+	// new transactions (ADR 0043).
 	aiCategorizeSum := sha256.Sum256([]byte(cfg.SessionSecret))
 	aiCategorizeBox, err := crypto.NewSecretBox(aiCategorizeSum[:])
 	if err != nil {
 		log.Fatalf("ai categorize: secretbox: %v", err)
 	}
 	classifyTarget := service.NewGlobalAISettingsService(gormDB, aiCategorizeBox).ResolveCategorization
-	analysisRules := service.NewCategorizationRuleService(
-		repository.NewCategorizationRuleRepository(gormDB),
-		repository.NewCategoryRepository(gormDB),
-	).WithBulkApply(repository.NewTransactionRepository(gormDB), gormDB).
-		WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).
-		WithPatterns(classifyTarget, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
-	autoWorker := service.NewAutoClassificationWorker(
-		gormDB, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize,
-		cfg.AICategorizeDailyBudget, cfg.AICategorizeConfidenceThreshold,
-	).WithTarget(classifyTarget).WithAnalysisRules(analysisRules)
-	if recovered, rerr := autoWorker.Recover(context.Background()); rerr != nil {
-		log.Printf("[job] ai-auto-classification: recover: %v", rerr)
-	} else if recovered > 0 {
-		log.Printf("[job] ai-auto-classification: recovered %d unfinished item(s)", recovered)
-	}
-	go runAutoClassification(schedulerCtx, autoWorker, log.Printf)
+	go organize.New(gormDB, classifyTarget, ai.NewPatternCategorizer, organize.Config{
+		Batch: cfg.AICategorizeBatchSize, Threshold: cfg.AICategorizeConfidenceThreshold, DailyCalls: cfg.AICategorizeDailyBudget,
+	}).Work(schedulerCtx)
 
 	// plaid-transaction-sync (#363, docs/ADR/0021): hourly polling
 	// pass over every active plaid_item, since a Tailscale-private host
@@ -320,25 +306,5 @@ func plaidSyncJob(plaidScheduler *plaidsvc.SyncScheduler) jobs.Job {
 			return fmt.Sprintf("synced %d, skipped %d, failed %d (accounts failed %d, holdings failed %d)",
 				res.Synced, res.Skipped, res.Failed, res.AccountsFailed, res.HoldingsFailed), nil
 		},
-	}
-}
-
-func runAutoClassification(ctx context.Context, worker *service.AutoClassificationWorker, logf func(string, ...any)) {
-	ticker := time.NewTicker(30 * time.Second)
-	defer ticker.Stop()
-	for {
-		res, err := worker.RunOnce(ctx)
-		if err != nil {
-			logf("[job] ai-auto-classification: %v", err)
-		} else if res.Accounts > 0 || res.Calls > 0 || res.Applied > 0 || res.Deferred > 0 {
-			logf("[job] ai-auto-classification: accounts=%d calls=%d applied=%d reviewed=%d deferred=%d pending=%d",
-				res.Accounts, res.Calls, res.Applied, res.Reviewed, res.Deferred, res.Pending)
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-service.ClassificationWake():
-		case <-ticker.C:
-		}
 	}
 }

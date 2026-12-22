@@ -1,0 +1,250 @@
+import { fireEvent, screen, waitFor, within } from '@testing-library/react'
+import { http, HttpResponse } from 'msw'
+import { beforeEach, expect, it, vi } from 'vitest'
+import { entry, group, view } from '../../test/organize'
+import { server } from '../../test/server'
+import { renderPage, resetStores } from '../../test/testUtils'
+import { useAuthStore } from '../../store/authStore'
+import type { OrganizeApplied, OrganizeRun, OrganizeView } from '../../types/organize'
+import { OrganizeTransactions } from './OrganizeTransactions'
+
+const API = '/api/v1'
+const run = (more: Partial<OrganizeRun> = {}): OrganizeRun => ({
+  id: 1, state: 'running', prompt: '', total: 2, remaining: 1, failed: 0, created_at: '2026-06-01T12:00:00Z', updated_at: '2026-06-01T12:00:00Z', ...more,
+})
+
+// A stand-in server: `state.view` is what it suggests, `sent` what it was asked.
+function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}) {
+  const state = { view: first }
+  const sent: [string, unknown?][] = []
+  const ok = (data: unknown) => HttpResponse.json({ data })
+  server.use(
+    http.get(`${API}/organize`, () => ok(state.view)),
+    http.get(`${API}/organize/run`, () => ok(state.view.run)),
+    http.post(`${API}/organize/estimate`, async ({ request }) => {
+      sent.push(['estimate', await request.json()])
+      return ok({ questions: 12, calls: 1, input_tokens: 2500, output_tokens: 500, effort: 'low' })
+    }),
+    http.post(`${API}/organize/run`, async ({ request }) => {
+      sent.push(['run', await request.json()])
+      state.view = { ...state.view, run: run() }
+      return ok(state.view.run)
+    }),
+    http.post(`${API}/organize/run/pause`, () => {
+      state.view = { ...state.view, run: run({ state: 'paused' }) }
+      return ok(state.view.run)
+    }),
+    http.delete(`${API}/organize/run`, () => {
+      sent.push(['discard'])
+      state.view = { ...state.view, run: null }
+      return new HttpResponse(null, { status: 204 })
+    }),
+    http.post(`${API}/organize/apply`, async ({ request }) => {
+      sent.push(['apply', (await request.json() as { decisions: unknown }).decisions])
+      return ok({ run_id: 8, updated: 1, ...applied })
+    }),
+    http.post(`${API}/categorization-rules/apply-runs/8/undo`, () => ok({ rows_restored: 1 })),
+  )
+  return { state, sent }
+}
+
+const press = (name: string | RegExp) => fireEvent.click(screen.getByRole('button', { name }))
+const row = (merchant: string) => screen.getByRole('button', { name: `Category for ${merchant}` })
+const box = (merchant: string) => screen.getByRole('checkbox', { name: `Select ${merchant}` })
+function choose(merchant: string, option: string | RegExp) {
+  fireEvent.click(row(merchant))
+  fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: option }))
+}
+async function open() {
+  const page = renderPage(<OrganizeTransactions onChange={changed} accountName={() => 'Checking'} />)
+  press('Organize transactions')
+  await waitFor(() => expect(screen.queryByText(/Checking transactions/)).toBeNull())
+  return page
+}
+const changed = vi.fn()
+
+beforeEach(() => {
+  resetStores()
+  window.localStorage.clear()
+  changed.mockClear()
+})
+
+const cafe = group('Cafe', [1], { suggestion: { category_id: 1 }, source: 'history', reason: '3 earlier purchases', ready: true })
+const kiosk = group('Kiosk', [2], { reason: 'No reliable match' })
+
+it('applies ready suggestions and the owner’s choices together, then offers undo', async () => {
+  const { sent } = serve(view([cafe, kiosk]))
+  await open()
+  expect(sent).toEqual([])
+  expect(box('Cafe')).toBeChecked()
+  expect(screen.queryByRole('checkbox', { name: 'Select Kiosk' })).toBeNull()
+  expect(screen.getByText('3 earlier purchases')).toBeVisible()
+  choose('Kiosk', 'Travel › Hotels')
+  expect(box('Kiosk')).toBeChecked()
+  press('Continue')
+  expect(screen.getByText('Uncategorized → Dining')).toBeVisible()
+  expect(screen.getByText('Budget · No active budget → Food')).toBeVisible()
+  expect(screen.getByText('Uncategorized → Travel › Hotels')).toBeVisible()
+  expect(screen.getByText('Nothing left to review')).toBeVisible()
+  press('Apply to 2 transactions')
+  expect(await screen.findByText('Saved 2 transactions. Nothing left to review.')).toBeVisible()
+  expect(sent).toEqual([['apply', [
+    { key: 'kiosk', transaction_ids: [2], category_id: 3 },
+    { key: 'cafe', transaction_ids: [1], category_id: 1 },
+  ]]])
+  expect(changed).toHaveBeenCalledOnce()
+  expect(window.localStorage).toHaveLength(0)
+  press('Undo')
+  expect(await screen.findByText(/1 transaction is back/)).toBeVisible()
+})
+
+it('keeps every choice through a reload, a failed save and a refused merchant', async () => {
+  const { state, sent } = serve(view([cafe, kiosk]), { refused: [{ key: 'kiosk', reason: 'That category no longer exists.' }] })
+  const page = await open()
+  choose('Kiosk', 'Travel')
+  page.unmount()
+  await open()
+  expect(row('Kiosk')).toHaveTextContent('Travel')
+  expect(box('Kiosk')).toBeChecked()
+
+  server.use(http.post(`${API}/organize/apply`, () => HttpResponse.json({ error: 'database is busy' }, { status: 503 }), { once: true }))
+  press('Continue')
+  press('Apply to 2 transactions')
+  expect(await screen.findByText('The server could not save your choices. database is busy')).toBeVisible()
+  press('Try again')
+  expect(await screen.findByText('Saved 1 transaction. 1 transaction still needs review.')).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('Kiosk: That category no longer exists.')
+  expect(sent).toHaveLength(1)
+
+  state.view = view([kiosk])
+  press('Review the rest')
+  expect(await screen.findByRole('button', { name: 'Category for Kiosk' })).toHaveTextContent('Travel')
+  expect(screen.queryByRole('button', { name: 'Category for Cafe' })).toBeNull()
+})
+
+it('confirms suggested categories first and creates one added in a row only on apply', async () => {
+  const { sent } = serve(view([group('Vet', [1], { suggestion: { new: { name: 'Pets' } }, source: 'ai', confidence: .8, ready: true }), kiosk]))
+  await open()
+  expect(screen.getByRole('heading', { name: 'Confirm new categories' })).toBeVisible()
+  const name = screen.getByLabelText('Category name')
+  fireEvent.change(name, { target: { value: '' } })
+  expect(screen.getByRole('button', { name: 'Continue' })).toBeDisabled()
+  fireEvent.change(name, { target: { value: 'Animals' } })
+  press('Continue')
+  expect(row('Vet')).toHaveTextContent('Animals')
+
+  choose('Kiosk', '+ New category')
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Snacks' } })
+  fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: '1' } })
+  press('Add')
+  expect(row('Kiosk')).toHaveTextContent('Dining › Snacks')
+  press('Continue')
+  expect(screen.getByText('New categories · Dining › Snacks, Animals')).toBeVisible()
+  press('Apply to 2 transactions')
+  await screen.findByText(/^Saved 2/)
+  expect(sent).toEqual([['apply', [
+    { key: 'kiosk', transaction_ids: [2], new: { name: 'Snacks', parent_id: 1 } },
+    { key: 'vet', transaction_ids: [1], new: { name: 'Animals' } },
+  ]]])
+})
+
+it('asks the model only when told to, follows the analysis and continues after a stop', async () => {
+  const { state, sent } = serve(view([kiosk], { pending: 2 }))
+  await open()
+  expect(screen.getByText('2 merchants not analyzed yet. Nothing is sent to demo until you choose.')).toBeVisible()
+  press('Analyze new merchants')
+  expect(await screen.findByText('1 of 2 merchants')).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Category for Kiosk' })).toBeNull()
+  press('Pause')
+  expect(await screen.findByText(/^Paused/)).toBeVisible()
+  press('Continue')
+  await waitFor(() => expect(sent).toHaveLength(2))
+  state.view = view([{ ...kiosk, suggestion: { category_id: 1 }, source: 'ai', confidence: .95, reason: 'A snack stand' }],
+    { run: run({ state: 'failed', error_code: 'ANALYSIS_QUOTA' }), pending: 1 })
+  expect(await screen.findByText(/out of quota. 1 merchant not analyzed/, {}, { timeout: 4000 })).toBeVisible()
+  expect(screen.getByText('AI 95%')).toBeVisible()
+  press('Try again')
+  await waitFor(() => expect(sent).toHaveLength(3))
+  expect(sent.every(([what, body]) => what === 'run' && !(body as { everything: boolean }).everything)).toBe(true)
+})
+
+it('shows the size of a full re-analysis before starting it, with an editable prompt', async () => {
+  const { sent } = serve(view([]))
+  await open()
+  expect(screen.getByText('Nothing to organize.')).toBeVisible()
+  press('Re-analyze all merchants')
+  expect(await screen.findByText(/12 merchants · 1 AI call · about 3k tokens/)).toBeVisible()
+  press('Cancel')
+  press('Re-analyze all merchants')
+  const prompt = await screen.findByLabelText('Classification prompt')
+  expect(prompt).toHaveValue('Sort these.')
+  fireEvent.change(prompt, { target: { value: 'Coffee is Dining.' } })
+  press('Start')
+  await screen.findByText('Analyzing transactions')
+  expect(sent.at(-1)).toEqual(['run', { everything: true, prompt: 'Coffee is Dining.' }])
+})
+
+it('asks before discarding an analysis together with choices', async () => {
+  const { sent } = serve(view([kiosk], { run: run({ state: 'done', remaining: 0 }) }))
+  await open()
+  expect(screen.getByText('Results from the analysis on Jun 1, 2026')).toBeVisible()
+  choose('Kiosk', 'Dining')
+  const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+  press('Discard')
+  expect(sent).toEqual([])
+  press('Discard')
+  await waitFor(() => expect(sent).toEqual([['discard']]))
+  await waitFor(() => expect(row('Kiosk')).toHaveTextContent('Choose a category…'))
+  confirm.mockRestore()
+})
+
+it('applies a category suggestion on its own and moves choices with a merge', async () => {
+  const suggestion = { action: 'merge' as const, category_id: 3, target_id: 2, before: 'Hotels', after: 'Travel', reason: 'Same thing', usage: { transactions: 4 } }
+  const { state } = serve(view([kiosk], { suggestions: [suggestion] }))
+  const merges: string[] = []
+  server.use(http.delete(`${API}/categories/3`, ({ request }) => {
+    merges.push(new URL(request.url).search)
+    state.view = view([kiosk], { options: state.view.options.filter(o => o.id !== 3) })
+    return new HttpResponse(null, { status: 204 })
+  }))
+  await open()
+  choose('Kiosk', 'Travel › Hotels')
+  expect(screen.getByText(/Merge Hotels into Travel · 4 transactions/)).toBeVisible()
+  press('Apply')
+  await waitFor(() => expect(screen.queryByText(/Merge Hotels/)).toBeNull())
+  expect(merges).toHaveLength(1)
+  expect(row('Kiosk')).toHaveTextContent('Travel')
+  expect(box('Kiosk')).toBeChecked()
+})
+
+it('shows one merchant’s transactions, lets one be left out, and marks splits reviewed only', async () => {
+  const shop = { ...group('Shop', [1, 2, 3], { from_id: 1, suggestion: { category_id: 2 }, source: 'ai', confidence: .6 }) }
+  serve(view([shop, group('Split', [4], { mark_only: true, from_id: 1 }), { ...group('Cash', []), transactions: [entry(5, { currency: 'CAD' }), entry(6)] }]))
+  await open()
+  expect(screen.queryByRole('button', { name: 'Category for Split' })).toBeNull()
+  expect(screen.getByText('Split · marks reviewed only')).toBeVisible()
+  fireEvent.click(box('Shop'))
+  press('Show transactions for Shop')
+  fireEvent.click(screen.getByRole('checkbox', { name: 'Select Entry 2 2' }))
+  expect(screen.getByText('1 merchant · 2 transactions selected')).toBeVisible()
+  expect(screen.getByText('BANK 2')).toBeVisible()
+})
+
+it('works on a member’s own transactions without category administration', async () => {
+  useAuthStore.setState({ user: { id: 2, is_admin: false } })
+  const suggestion = { action: 'rename' as const, category_id: 1, proposed_name: 'Food', before: 'Dining', after: 'Food', reason: '', usage: { transactions: 1 } }
+  serve(view([group('Vet', [1], { suggestion: { new: { name: 'Pets' } }, ready: true })], { suggestions: [suggestion] }))
+  await open()
+  expect(screen.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
+  expect(screen.queryByRole('button', { name: 'Apply' })).toBeNull()
+  fireEvent.click(row('Vet'))
+  expect(screen.queryByRole('option', { name: '+ New category' })).toBeNull()
+})
+
+it('says how to fix missing model settings', async () => {
+  serve(view([kiosk], { pending: 1 }))
+  server.use(http.post(`${API}/organize/run`, () => HttpResponse.json({ code: 'ANALYSIS_SETTINGS', error: 'x' }, { status: 409 })))
+  await open()
+  press('Analyze new merchants')
+  expect(await screen.findByText('Choose a model and turn on categorization in Settings.')).toBeVisible()
+})

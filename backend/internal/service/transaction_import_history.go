@@ -258,14 +258,6 @@ func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, 
 	if err != nil {
 		return nil, err
 	}
-	if s.db != nil {
-		_ = repository.RemoveClassificationTransactions(ctx, s.db, userID, func() []int64 {
-			var ids []int64
-			_ = s.db.WithContext(ctx).Unscoped().Model(&model.Transaction{}).
-				Where("user_id = ? AND import_job_id = ?", userID, jobID).Pluck("id", &ids).Error
-			return ids
-		}())
-	}
 	now, count := time.Now(), int(n)
 	job.UndoneAt, job.RowsUndone = &now, &count
 	if err := s.jobRepo.Update(ctx, job); err != nil {
