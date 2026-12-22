@@ -185,56 +185,6 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		return debit
 	}
 	debit := assertLedger(expectedCurrent, 0)
-	corrections := plaid.NewCorrectionReceipts(db)
-	selection := []plaid.CorrectionItem{{Action: "offset", TransactionID: debit.ID}}
-	planned, err := corrections.Preview(t.Context(), user.ID, selection, 0)
-	check(err)
-	if len(planned.Lines) != 1 || planned.Lines[0].SourceID == 0 || planned.Lines[0].Date != day(60) || planned.Lines[0].Delta.String() != "80" ||
-		len(planned.Positions) != 1 || planned.Positions[0].AssetID != stable.ID || planned.Positions[0].PostedAfter.String() != "130" {
-		t.Fatalf("unexpected correction preview: %+v", planned)
-	}
-	assertLedger(expectedCurrent, 0)
-
-	// Redelivery keeps the same source. Undo must use the persisted receipt.
-	orderFor := func(p plaid.CorrectionPreview, op string) plaid.CorrectionOrder {
-		t.Helper()
-		raw, e := json.Marshal(p)
-		check(e)
-		order := plaid.CorrectionOrder{OperationID: op}
-		check(json.Unmarshal(raw, &order))
-		return order
-	}
-	apply := func(p plaid.CorrectionPreview, op string) plaid.CorrectionReceipt {
-		t.Helper()
-		receipt, e := corrections.ApplyCorrection(t.Context(), user.ID, orderFor(p, op), p.UndoOf)
-		check(e)
-		return receipt
-	}
-	receipt := apply(planned, "offset")
-	request("POST", syncPath, "", 204)
-	assertLedger("130", 1)
-	reverse, err := plaid.NewCorrectionReceipts(db).Preview(t.Context(), user.ID, nil, receipt.ID)
-	check(err)
-	// A changed source date invalidates a withdrawal even at unchanged quantity.
-	targets := []plaid.CorrectionItem{{Action: "withdraw_adjustment", TransactionID: receipt.Changes[0].TransactionID}}
-	old, err := corrections.Preview(t.Context(), user.ID, targets, 0)
-	check(err)
-	move := func(ago int) {
-		t.Helper()
-		check(db.Model(&plaidsource.Row{}).Where("user_id=? AND id=?", user.ID, planned.Lines[0].SourceID).Update("booked_date", day(ago)).Error)
-	}
-	move(59)
-	if _, err := corrections.WithdrawAdjustments(t.Context(), user.ID, orderFor(old, "stale")); err != plaid.ErrCorrectionConflict {
-		t.Fatalf("wrong result after source date changed: %v", err)
-	}
-	alerts, err := corrections.AdjustmentsToReview(t.Context(), user.ID, account.ID, stable.ID, "", "")
-	check(err)
-	if len(alerts) != 1 || alerts[0] != targets[0].TransactionID {
-		t.Fatalf("wrong alerts %v", alerts)
-	}
-	move(60)
-	apply(reverse, "undo")
-	assertLedger(expectedCurrent, 0)
 
 	parsed, err := time.Parse(time.DateOnly, day(61))
 	check(err)
@@ -286,9 +236,6 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	const note = "fixture owner note"
 	check(db.Model(&debit).Updates(map[string]any{"asset_id": account.PrimaryQuoteAssetID, "amount": -104, "notes": note}).Error)
 	request("POST", syncPath, "", 204)
-	if _, err := corrections.Preview(t.Context(), user.ID, selection, 0); err != plaid.ErrCorrectionSelection {
-		t.Fatalf("expected to reject changed source mapping, got %v", err)
-	}
 	previewURL := fmt.Sprintf("%s/preview?from=%s&to=%s", sourcePath, day(60), day(60))
 	var preview struct {
 		Data plaid.SourcePreview `json:"data"`

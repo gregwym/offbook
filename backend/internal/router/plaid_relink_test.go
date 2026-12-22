@@ -69,7 +69,7 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 	var emptyBankHistory, changedHoldings, removeOldChecking, removeCurrentChecking, rotateNewChecking atomic.Bool
 	var reportPreauthorization, revokePreauthorization atomic.Bool
 	var sendOriginalIncrement, hideOriginalCard, showBothOriginalCheckingIDs atomic.Bool
-	var archivedRevision, resend atomic.Int32
+	var archivedRevision atomic.Int32
 	var newRequestDays int
 	var updateItem string
 	today := time.Now().UTC()
@@ -253,41 +253,6 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						rows = append(rows, transaction("-checking", "-earlier", "Fixture Earlier Revision", 238, 40))
 					}
 				}
-			}
-			if variant := resend.Load(); variant > 0 {
-				entry := transaction("-checking", "-replayed", "Fixture Older Purchase", 240, 30)
-				entry["transaction_id"] = "independent-source"
-				entry["amount"] = json.Number("30.000000000000000001")
-				switch variant {
-				case replayAdded:
-					rows = append(rows, entry)
-				case replaySamePage, replayLinkInUpdate:
-					entry["transaction_id"] = "posted-replay"
-					update := transaction("-checking", "-replayed", "Fixture Older Purchase", 240, 31)
-					update["transaction_id"] = "posted-replay"
-					if variant == replayLinkInUpdate {
-						entry["amount"] = json.Number("31")
-						update["pending_transaction_id"] = "independent-source"
-					} else {
-						entry["pending_transaction_id"] = "independent-source"
-					}
-					rows = append(rows, entry)
-					modified = append(modified, update)
-				case replayPending, replayPendingModified, replayPostedOnly:
-					entry["transaction_id"] = "posted-replay"
-					if variant != replayPostedOnly {
-						entry["pending_transaction_id"] = "independent-source"
-					}
-					if variant == replayPending {
-						rows = append(rows, entry)
-					} else {
-						entry["amount"] = json.Number("31")
-						modified = append(modified, entry)
-					}
-				case replayModified:
-					modified = append(modified, entry)
-				}
-				next = request.Cursor + "-resend"
 			}
 			response["added"], response["modified"], response["removed"] = rows, modified, removed
 			response["next_cursor"], response["has_more"], response["transactions_update_status"] = next, false, "HISTORICAL_UPDATE_COMPLETE"
@@ -1161,24 +1126,6 @@ func testPlaidRelink(t *testing.T, mixed, knownIDs, emptyHistory, resume, rotate
 						if change.SourceID == 0 || change.After == nil || change.After.Description != "Fixture Older Purchase" ||
 							change.After.Amount.String() != "-30" || change.Before != nil {
 							t.Fatalf("unexpected archived purchase: %+v", change)
-						}
-						if !rotateBeforeReplacement {
-							checkRecoveryPreview(t, g, user.ID, a.ID, change.SourceID, change.After.Date, func(db *gorm.DB, variant int32, failedID int64) {
-								api := router.New(cfg, db)
-								resend.Store(variant)
-								defer resend.Store(0)
-								path, want := "/api/v1/plaid/items/"+oldItem+"/sync", http.StatusNoContent
-								if variant == 0 {
-									path, want = fmt.Sprintf("/api/v1/plaid/errors/%d/retry", failedID), http.StatusUnprocessableEntity
-								}
-								req := httptest.NewRequest("POST", path, nil)
-								req.AddCookie(session)
-								res := httptest.NewRecorder()
-								api.ServeHTTP(res, req)
-								if res.Code != want || (variant == 0 && !strings.Contains(res.Body.String(), "PLAID_SYNC_ERROR_REPLAY")) {
-									t.Errorf("resend HTTP %d want %d", res.Code, want)
-								}
-							})
 						}
 						point := preview.Data.Balances[len(preview.Data.Balances)-1]
 						if point.Difference.String() != "-30" {

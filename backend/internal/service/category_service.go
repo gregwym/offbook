@@ -17,13 +17,13 @@ import (
 const MaxCategoryName = 60
 
 var (
-	ErrInvalidCategoryName   = errors.New("category name must be 1-60 characters")
-	ErrCategoryNameTaken     = errors.New("a category with this name already exists")
-	ErrInvalidParent         = errors.New("parent must be an existing top-level category")
-	ErrCategoryAdminRequired = errors.New("only an instance administrator can manage categories")
-	ErrCategoryRoleProtected = errors.New("income, transfer and reconciliation categories keep their accounting role and can't be deleted or moved")
-	ErrCategoryNotFound      = errors.New("category not found")
-	ErrInvalidReplacement    = errors.New("pick another existing category, or Uncategorized")
+	ErrInvalidCategoryName   = inputError("category name must be 1-60 characters")
+	ErrCategoryNameTaken     = inputError("a category with this name already exists")
+	ErrInvalidParent         = inputError("parent must be an existing top-level category")
+	ErrCategoryAdminRequired = inputError("only an instance administrator can manage categories")
+	ErrCategoryRoleProtected = inputError("income, transfer and reconciliation categories keep their accounting role and can't be deleted or moved")
+	ErrCategoryNotFound      = inputError("category not found")
+	ErrInvalidReplacement    = inputError("pick another existing category, or Uncategorized")
 )
 
 // CategoryService serves the single instance-wide shared category catalog.

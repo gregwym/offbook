@@ -338,12 +338,7 @@ func TestService_SyncItem_OpeningFollowsImportedHistory(t *testing.T) {
 
 	// A later manual correction protects the opening even when the bank
 	// delivers a different historical entry with the next cursor.
-	if err := db.Exec(`INSERT INTO correction_receipts (user_id,operation_hash,request_digest,changes)
-		VALUES (?,repeat('a',32)::bytea,repeat('b',32)::bytea,?::jsonb)`,
-		userID, fmt.Sprintf(`[{"action":"opening","transaction_id":%d}]`, cardOpening.ID)).Error; err != nil {
-		t.Fatal(err)
-	}
-	if err := db.Model(&cardOpening).Update("amount", "-34").Error; err != nil {
+	if err := db.Model(&cardOpening).Updates(map[string]any{"amount": "-34", "acknowledged_at": time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SyncItem(ctx, userID, itemID); err != nil {

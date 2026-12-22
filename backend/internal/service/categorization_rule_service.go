@@ -19,25 +19,25 @@ import (
 )
 
 var (
-	ErrRuleNotFound       = errors.New("categorization rule not found")
-	ErrEmptyPattern       = errors.New("pattern must not be empty")
-	ErrInvalidMatchType   = errors.New("match_type must be one of: contains, regex, exact")
-	ErrInvalidRegex       = errors.New("pattern is not a valid regular expression")
-	ErrInvalidPriority    = errors.New("priority must be >= 0")
-	ErrInvalidRuleOrder   = errors.New("rule order must list each of your rules exactly once")
-	ErrUnknownCategory    = errors.New("category does not exist")
-	ErrInvalidApplyScope  = errors.New("scope must be one of: all, uncategorized, plaid_default, organize")
-	ErrRenameTooLong      = errors.New("rename_merchant must be at most 200 characters")
-	ErrUnknownRuleAccount = errors.New("account does not exist")
-	ErrInvalidAmountRange = errors.New("amount_min and amount_max must be >= 0 and amount_min <= amount_max")
-	ErrRuleHasNoAction    = errors.New("rule must set a category, rename the merchant, add tags, hide or mark reviewed")
+	ErrRuleNotFound       = inputError("categorization rule not found")
+	ErrEmptyPattern       = inputError("pattern must not be empty")
+	ErrInvalidMatchType   = inputError("match_type must be one of: contains, regex, exact")
+	ErrInvalidRegex       = inputError("pattern is not a valid regular expression")
+	ErrInvalidPriority    = inputError("priority must be >= 0")
+	ErrInvalidRuleOrder   = inputError("rule order must list each of your rules exactly once")
+	ErrUnknownCategory    = inputError("category does not exist")
+	ErrInvalidApplyScope  = inputError("scope must be one of: all, uncategorized, plaid_default, organize")
+	ErrRenameTooLong      = inputError("rename_merchant must be at most 200 characters")
+	ErrUnknownRuleAccount = inputError("account does not exist")
+	ErrInvalidAmountRange = inputError("amount_min and amount_max must be >= 0 and amount_min <= amount_max")
+	ErrRuleHasNoAction    = inputError("rule must set a category, rename the merchant, add tags, hide or mark reviewed")
 	// ErrRuleApplyRunNotFound: no such apply run for this user (#565).
-	ErrRuleApplyRunNotFound = errors.New("rule apply run not found")
+	ErrRuleApplyRunNotFound = inputError("rule apply run not found")
 	// ErrRuleApplyNotUndoable: the run was already undone, or a newer run
 	// exists and must be undone first (#565).
-	ErrRuleApplyNotUndoable = errors.New("only your latest rules run can be undone, once")
+	ErrRuleApplyNotUndoable = inputError("only your latest rules run can be undone, once")
 	// ErrAnalysisJobNotFound: no such manual analysis job for this owner.
-	ErrAnalysisJobNotFound = errors.New("analysis job not found")
+	ErrAnalysisJobNotFound = inputError("analysis job not found")
 )
 
 // maxRenameMerchant bounds a rule's merchant rename; merchant names are

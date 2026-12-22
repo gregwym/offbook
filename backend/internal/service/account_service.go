@@ -17,13 +17,13 @@ import (
 
 // Domain errors. Handlers map these to HTTP status codes.
 var (
-	ErrAccountNotFound  = errors.New("account not found")
-	ErrInvalidAccount   = errors.New("invalid account")
-	ErrInvalidType      = errors.New("invalid account_type")
-	ErrInvalidCurrency  = errors.New("invalid currency")
-	ErrInvalidLastFour  = errors.New("last_four must be exactly 4 digits")
-	ErrEmptyName        = errors.New("name must not be empty")
-	ErrEmptyInstitution = errors.New("institution_slug must not be empty")
+	ErrAccountNotFound  = inputError("account not found")
+	ErrInvalidAccount   = inputError("invalid account")
+	ErrInvalidType      = inputError("invalid account_type")
+	ErrInvalidCurrency  = inputError("invalid currency")
+	ErrInvalidLastFour  = inputError("last_four must be exactly 4 digits")
+	ErrEmptyName        = inputError("name must not be empty")
+	ErrEmptyInstitution = inputError("institution_slug must not be empty")
 )
 
 // validAccountTypes mirrors the CHECK constraint in migration 000001.

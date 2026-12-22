@@ -1,0 +1,520 @@
+package records_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/records"
+	"github.com/gregwym/offbook/backend/internal/testutil"
+)
+
+func TestMain(m *testing.M) { os.Exit(testutil.RunWithTestDB(m)) }
+
+type fields map[string]any
+
+// book is one user's records and the shortcuts the tests need.
+type book struct {
+	*testing.T
+	db   *gorm.DB
+	svc  *records.Service
+	user int64
+}
+
+func newBook(t *testing.T) *book {
+	db := testutil.OpenTestDB(t)
+	return (&book{T: t, db: db, svc: records.New(db)}).withUser(false)
+}
+
+func (b *book) withUser(admin bool) *book {
+	b.Helper()
+	user := model.User{Email: fmt.Sprintf("records-%d@example.test", time.Now().UnixNano()), PasswordHash: "x", IsAdmin: admin,
+		LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal, PrimaryCurrencyAssetID: testutil.LookupUSDAssetID(b, b.db)}
+	b.ok(b.db.Create(&user).Error)
+	return &book{T: b.T, db: b.db, svc: b.svc, user: user.ID}
+}
+
+func (b *book) ok(err error) {
+	b.Helper()
+	if err != nil {
+		b.Fatal(err)
+	}
+}
+
+func edit(table, action string, id int64, f fields) records.Edit {
+	raw, err := json.Marshal(f)
+	if err != nil {
+		panic(err)
+	}
+	if f == nil {
+		raw = nil
+	}
+	return records.Edit{Table: table, Action: action, ID: id, Fields: raw}
+}
+
+func (b *book) change(edits ...records.Edit) *records.Receipt {
+	b.Helper()
+	receipt, err := b.svc.Change(b.Context(), b.user, records.Request{Edits: edits})
+	b.ok(err)
+	return receipt
+}
+
+func (b *book) create(table string, f fields) int64 {
+	b.Helper()
+	return b.change(edit(table, "create", 0, f)).IDs[0]
+}
+
+func (b *book) undo(r *records.Receipt) *records.Receipt {
+	b.Helper()
+	out, err := b.svc.Undo(b.Context(), b.user, r.ID, false)
+	b.ok(err)
+	return out
+}
+
+// refused expects a message meant for the client that contains want.
+func (b *book) refused(err error, want string) {
+	b.Helper()
+	var input *service.InputError
+	if !errors.As(err, &input) || !strings.Contains(err.Error(), want) {
+		b.Fatalf("got error %v, want one for the client with %q", err, want)
+	}
+}
+
+func (b *book) rejects(want string, edits ...records.Edit) {
+	b.Helper()
+	_, err := b.svc.Change(b.Context(), b.user, records.Request{Edits: edits})
+	b.refused(err, want)
+}
+
+func (b *book) row(table string, id int64) map[string]any {
+	b.Helper()
+	row, err := b.svc.Row(b.Context(), b.user, table, id)
+	b.ok(err)
+	return row
+}
+
+func (b *book) has(table string, id int64, want fields) {
+	b.Helper()
+	row := b.row(table, id)
+	for name, value := range want {
+		if got := fmt.Sprint(row[name]); got != fmt.Sprint(value) {
+			b.Errorf("%s %d: %s is %s, want %v", table, id, name, got, value)
+		}
+	}
+}
+
+func (b *book) account(kind string, opening string) int64 {
+	b.Helper()
+	f := fields{"name": fmt.Sprint(kind, time.Now().UnixNano()), "institution_slug": "manual", "account_type": kind}
+	if opening != "" {
+		f["opening_balance"] = opening
+	}
+	return b.create("accounts", f)
+}
+
+func (b *book) flow(account int64, amount string, extra fields) int64 {
+	b.Helper()
+	f := fields{"account_id": account, "amount": amount, "transaction_date": "2026-02-03"}
+	for k, v := range extra {
+		f[k] = v
+	}
+	return b.create("transactions", f)
+}
+
+func (b *book) holds(account, asset int64, want string) {
+	b.Helper()
+	var p model.Position
+	b.ok(b.db.Where("account_id = ? AND asset_id = ?", account, asset).Take(&p).Error)
+	folded, err := repository.NewTransactionRepository(b.db).FoldQuantity(b.Context(), b.user, account, asset)
+	b.ok(err)
+	if w := decimal.RequireFromString(want); !p.Quantity.Equal(w) || !folded.Equal(w) {
+		b.Errorf("account %d holds %s (ledger %s), want %s", account, p.Quantity, folded, want)
+	}
+}
+
+func (b *book) count(table string) (n int64) {
+	b.Helper()
+	b.ok(b.db.Table(table).Where("user_id = ?", b.user).Count(&n).Error)
+	return n
+}
+
+func (b *book) category(name string) int64 {
+	b.Helper()
+	unique := fmt.Sprint(name, " ", time.Now().UnixNano())
+	row := model.Category{Name: unique, Slug: unique}
+	b.ok(b.db.Create(&row).Error)
+	return row.ID
+}
+
+func TestChange_EveryTableAndBack(t *testing.T) {
+	b := newBook(t).withUser(true)
+	usd := testutil.LookupUSDAssetID(t, b.db)
+	account := b.account("checking", "10")
+	category := b.create("categories", fields{"name": fmt.Sprint("Trips ", b.user)})
+
+	made := b.change(
+		edit("transactions", "create", 0, fields{"account_id": account, "amount": "-5.000000000000000001", "transaction_date": "2026-02-03", "category_id": category, "tags": []string{"trip"}}),
+		edit("savings_goals", "create", 0, fields{"name": "Bike", "target_amount": "100", "account_id": account, "contribute": "12.5"}),
+		edit("budgets", "create", 0, fields{"category_id": category, "amount": "25"}),
+		edit("categorization_rules", "create", 0, fields{"pattern": "train", "category_id": category, "account_id": account, "add_tags": []string{"rail"}}),
+	)
+	entry, goal, budget, rule := made.IDs[0], made.IDs[1], made.IDs[2], made.IDs[3]
+	before := map[string]map[string]any{"transactions": b.row("transactions", entry), "savings_goals": b.row("savings_goals", goal), "budgets": b.row("budgets", budget), "categorization_rules": b.row("categorization_rules", rule), "accounts": b.row("accounts", account)}
+	b.has("transactions", entry, fields{"amount": "-5.000000000000000001", "category_id": category, "source": "manual"})
+	b.has("savings_goals", goal, fields{"current_amount": "12.5"})
+	b.holds(account, usd, "4.999999999999999999")
+
+	edited := b.change(
+		edit("accounts", "update", account, fields{"name": "Pocket", "last_four": "4321"}),
+		edit("transactions", "update", entry, fields{"amount": "-2", "notes": "ferry", "posted_date": "2026-02-05", "reviewed": true, "hidden": true, "tags": []string{}, "category_id": nil}),
+		edit("savings_goals", "update", goal, fields{"account_id": nil, "contribute": "-2.5"}),
+		edit("budgets", "update", budget, fields{"amount": "33"}),
+		edit("categorization_rules", "update", rule, fields{"is_active": false, "account_id": nil, "amount_min": "3"}),
+	)
+	b.has("accounts", account, fields{"name": "Pocket", "last_four": "4321"})
+	b.has("transactions", entry, fields{"amount": "-2", "notes": "ferry", "category_id": nil})
+	b.has("savings_goals", goal, fields{"account_id": nil, "current_amount": "10"})
+	b.has("categorization_rules", rule, fields{"is_active": false, "account_id": nil, "amount_min": "3"})
+	b.holds(account, usd, "8")
+
+	undone := b.undo(edited)
+	for table, want := range before {
+		row := b.row(table, int64From(want["id"]))
+		delete(row, "updated_at")
+		delete(want, "updated_at")
+		if fmt.Sprint(row) != fmt.Sprint(want) {
+			t.Errorf("%s after undo:\n got %v\nwant %v", table, row, want)
+		}
+	}
+	b.holds(account, usd, "4.999999999999999999")
+
+	b.undo(undone) // redo
+	b.has("transactions", entry, fields{"amount": "-2", "notes": "ferry"})
+	b.holds(account, usd, "8")
+
+	removed := b.change(edit("transactions", "delete", entry, nil), edit("savings_goals", "delete", goal, nil), edit("budgets", "delete", budget, nil), edit("categorization_rules", "delete", rule, nil))
+	b.holds(account, usd, "10")
+	b.undo(removed)
+	b.has("transactions", entry, fields{"deleted_at": nil, "amount": "-2"})
+	b.holds(account, usd, "8")
+}
+
+func int64From(v any) int64 {
+	var id int64
+	_, _ = fmt.Sscan(fmt.Sprint(v), &id)
+	return id
+}
+
+func TestChange_AllOrNothing(t *testing.T) {
+	b := newBook(t)
+	account := b.account("checking", "")
+	receipts := b.count("change_receipts")
+	b.rejects("edit 2 (create transactions): account_id is required",
+		edit("accounts", "update", account, fields{"name": "Half done"}),
+		edit("transactions", "create", 0, fields{"amount": "1", "transaction_date": "2026-01-01"}))
+	if b.row("accounts", account)["name"] == "Half done" || b.count("change_receipts") != receipts {
+		t.Fatal("a failed request left something behind")
+	}
+}
+
+func TestChange_Preview(t *testing.T) {
+	b := newBook(t)
+	account := b.account("checking", "5")
+	receipts := b.count("change_receipts")
+	request := records.Request{Preview: true, OperationID: "look first", Edits: []records.Edit{
+		edit("accounts", "update", account, fields{"name": "Preview"}),
+		edit("transactions", "create", 0, fields{"account_id": account, "amount": "-1", "transaction_date": "2026-01-01"}),
+	}}
+	seen, err := b.svc.Change(b.Context(), b.user, request)
+	b.ok(err)
+	if !seen.Preview || seen.ID != 0 || len(seen.Changes) < 3 || seen.Changes[0].After["name"] != "Preview" || len(seen.Changes[0].After) != 1 {
+		t.Fatalf("preview %+v", seen)
+	}
+	if b.row("accounts", account)["name"] == "Preview" || b.count("change_receipts") != receipts {
+		t.Fatal("a preview was kept")
+	}
+	request.Preview = false
+	done, err := b.svc.Change(b.Context(), b.user, request)
+	b.ok(err)
+	if len(done.Changes) != len(seen.Changes) || done.ID == 0 {
+		t.Fatalf("applied %d changes, previewed %d", len(done.Changes), len(seen.Changes))
+	}
+}
+
+func TestChange_RetryReturnsFirstReceipt(t *testing.T) {
+	b := newBook(t)
+	account := b.account("checking", "")
+	request := records.Request{OperationID: "coffee", Edits: []records.Edit{
+		edit("transactions", "create", 0, fields{"account_id": account, "amount": "-4", "transaction_date": "2026-01-01"})}}
+	first, err := b.svc.Change(b.Context(), b.user, request)
+	b.ok(err)
+	again, err := b.svc.Change(b.Context(), b.user, request)
+	b.ok(err)
+	if again.ID != first.ID || len(again.Changes) != len(first.Changes) || b.count("transactions") != 1 {
+		t.Fatalf("a retry was applied again: %+v", again)
+	}
+	found, err := b.svc.Receipt(b.Context(), b.user, 0, "coffee")
+	b.ok(err)
+	if found.ID != first.ID {
+		t.Fatal("the operation ID does not find its receipt")
+	}
+	request.Edits[0] = edit("transactions", "create", 0, fields{"account_id": account, "amount": "-5", "transaction_date": "2026-01-01"})
+	_, err = b.svc.Change(b.Context(), b.user, request)
+	b.refused(err, "already used")
+
+	undone := b.undo(first)
+	if b.undo(first).ID != undone.ID {
+		t.Fatal("undoing twice made another change")
+	}
+	list, total, err := b.svc.Receipts(b.Context(), b.user, 10, 0)
+	b.ok(err)
+	if total != 3 || *list[0].UndoOf != first.ID || *list[1].UndoneBy != undone.ID {
+		t.Fatalf("receipts %+v", list)
+	}
+}
+
+func TestChange_RejectsWhatItCannotDo(t *testing.T) {
+	b := newBook(t)
+	account := b.account("checking", "")
+	for _, tc := range []struct {
+		want string
+		edit records.Edit
+	}{
+		{"unknown table", edit("users", "delete", 1, nil)},
+		{"unknown table", edit("plaid_source_rows", "update", 1, fields{"outcome": "x"})},
+		{"trades supports: create, delete", edit("trades", "update", 1, nil)},
+		{"accounts supports: create, update, delete", edit("accounts", "merge", account, nil)},
+		{"give id", edit("accounts", "update", 0, fields{"name": "x"})},
+		{"give id", edit("accounts", "create", account, fields{"name": "x"})},
+		{"unknown field user_id", edit("accounts", "update", account, fields{"user_id": 1})},
+		{"unknown field account_number", edit("accounts", "update", account, fields{"account_number": "1"})},
+		{"opening_balance cannot be used with update", edit("accounts", "update", account, fields{"opening_balance": "1"})},
+		{"name cannot be null", edit("accounts", "update", account, fields{"name": nil})},
+		{"amount must be a decimal string", edit("transactions", "create", 0, fields{"account_id": account, "amount": 1.5, "transaction_date": "2026-01-01"})},
+		{"amount must be a decimal string", edit("transactions", "create", 0, fields{"account_id": account, "amount": "0.0000000000000000001", "transaction_date": "2026-01-01"})},
+		{"transaction_date must be a date", edit("transactions", "create", 0, fields{"account_id": account, "amount": "1", "transaction_date": "2026-02-30"})},
+		{"splits must be a list", edit("transactions", "create", 0, fields{"account_id": account, "amount": "1", "transaction_date": "2026-02-03", "splits": []fields{{"share": "1"}}})},
+	} {
+		b.rejects(tc.want, tc.edit)
+	}
+	b.rejects("between 1 and 200")
+	b.rejects("between 1 and 200", slices.Repeat([]records.Edit{edit("accounts", "update", account, fields{"name": "x"})}, 201)...)
+}
+
+func TestChange_OtherPeoplesRecords(t *testing.T) {
+	b := newBook(t)
+	account := b.account("checking", "3")
+	entry := b.flow(account, "-1", nil)
+	goal := b.create("savings_goals", fields{"name": "Mine", "target_amount": "5"})
+	receipt := b.change(edit("accounts", "update", account, fields{"name": "Private"}))
+
+	other := b.withUser(false)
+	for _, e := range []records.Edit{
+		edit("accounts", "update", account, fields{"name": "Taken"}),
+		edit("accounts", "delete", account, nil),
+		edit("transactions", "update", entry, fields{"amount": "1"}),
+		edit("transactions", "delete", entry, nil),
+		edit("transactions", "create", 0, fields{"account_id": account, "amount": "1", "transaction_date": "2026-01-01"}),
+		edit("savings_goals", "delete", goal, nil),
+		edit("savings_goals", "create", 0, fields{"name": "Linked", "target_amount": "5", "account_id": account}),
+		edit("balance_reports", "create", 0, fields{"account_id": account, "balance": "1"}),
+	} {
+		other.rejects("", e)
+	}
+	other.rejects("administrator", edit("categories", "create", 0, fields{"name": "Mine now"}))
+	_, err := other.svc.Row(t.Context(), other.user, "accounts", account)
+	other.refused(err, "no record")
+	_, err = other.svc.Receipt(t.Context(), other.user, receipt.ID, "")
+	other.refused(err, "receipt not found")
+	_, err = other.svc.Undo(t.Context(), other.user, receipt.ID, false)
+	other.refused(err, "receipt not found")
+}
+
+func TestChange_Splits(t *testing.T) {
+	b := newBook(t)
+	food, home := b.category("Food"), b.category("Home")
+	entry := b.flow(b.account("checking", ""), "-10", fields{"splits": []fields{
+		{"category_id": food, "amount": "-4"}, {"category_id": home, "amount": "-6", "note": "lamp"}}})
+	split := func(want string) {
+		t.Helper()
+		if got := fmt.Sprintf("%s", b.row("transactions", entry)["splits"]); !strings.Contains(got, want) {
+			t.Errorf("splits %s, want %s", got, want)
+		}
+	}
+	split(`"-6"`)
+	b.rejects("", edit("transactions", "update", entry, fields{"splits": []fields{{"amount": "-4"}}}))
+	edited := b.change(edit("transactions", "update", entry, fields{"amount": "-12", "splits": []fields{{"category_id": food, "amount": "-5"}, {"category_id": home, "amount": "-7"}}}))
+	split(`"-7"`)
+	b.undo(edited)
+	split(`"-6"`)
+	b.has("transactions", entry, fields{"amount": "-10"})
+	cleared := b.change(edit("transactions", "update", entry, fields{"splits": []fields{}}))
+	if b.row("transactions", entry)["splits"] != nil {
+		t.Error("splits were not cleared")
+	}
+	b.undo(cleared)
+	split("lamp")
+}
+
+func TestChange_Trades(t *testing.T) {
+	b := newBook(t)
+	usd := testutil.LookupUSDAssetID(t, b.db)
+	stock := model.Asset{Symbol: fmt.Sprint("RT", b.user), Kind: model.AssetKindEquity}
+	b.ok(b.db.Create(&stock).Error)
+	account := b.account("investment", "1000")
+	bought := b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "buy", "asset_id": stock.ID, "quantity": "2.5", "price": "100", "trade_date": "2026-03-01"}))
+	b.holds(account, stock.ID, "2.5")
+	b.holds(account, usd, "750")
+
+	// Deleting one side takes the other with it.
+	sold := b.change(edit("trades", "delete", bought.IDs[0], nil))
+	b.holds(account, stock.ID, "0")
+	b.holds(account, usd, "1000")
+	b.undo(sold)
+	b.holds(account, stock.ID, "2.5")
+	b.holds(account, usd, "750")
+
+	b.undo(bought)
+	b.holds(account, stock.ID, "0")
+	b.holds(account, usd, "1000")
+}
+
+func TestUndo_StopsAtLaterEdits(t *testing.T) {
+	b := newBook(t)
+	account := b.account("checking", "")
+	entry := b.flow(account, "-3", nil)
+	renamed := b.change(edit("transactions", "update", entry, fields{"notes": "first", "amount": "-4"}))
+	b.change(edit("transactions", "update", entry, fields{"notes": "second"}))
+	_, err := b.svc.Undo(t.Context(), b.user, renamed.ID, false)
+	b.refused(err, "changed again after this receipt (notes)")
+	b.has("transactions", entry, fields{"notes": "second", "amount": "-4"})
+
+	// A later change to something else does not matter.
+	amount := b.change(edit("transactions", "update", entry, fields{"amount": "-5"}))
+	b.change(edit("transactions", "update", entry, fields{"notes": "third"}))
+	b.undo(amount)
+	b.has("transactions", entry, fields{"notes": "third", "amount": "-4"})
+}
+
+func TestUndo_Preview(t *testing.T) {
+	b := newBook(t)
+	entry := b.flow(b.account("checking", ""), "-3", nil)
+	receipt := b.change(edit("transactions", "update", entry, fields{"amount": "-4"}))
+	seen, err := b.svc.Undo(t.Context(), b.user, receipt.ID, true)
+	b.ok(err)
+	if !seen.Preview || seen.Changes[0].After["amount"] != "-3" {
+		t.Fatalf("preview %+v", seen)
+	}
+	b.has("transactions", entry, fields{"amount": "-4"})
+}
+
+func TestUndo_LegacyReceipt(t *testing.T) {
+	b := newBook(t)
+	var id int64
+	b.ok(b.db.Raw(`INSERT INTO change_receipts (user_id, operation_hash, request_digest, legacy_changes)
+		VALUES (?, sha256('old'), sha256('old'), '[{"action":"offset","transaction_id":7}]') RETURNING id`, b.user).Scan(&id).Error)
+	receipt, err := b.svc.Receipt(t.Context(), b.user, id, "")
+	b.ok(err)
+	if !strings.Contains(string(receipt.LegacyChanges), "offset") {
+		t.Fatalf("an old receipt lost its contents: %+v", receipt)
+	}
+	_, err = b.svc.Undo(t.Context(), b.user, id, false)
+	b.refused(err, "older version")
+}
+
+func TestCategories_DeleteMovesEverythingAndBack(t *testing.T) {
+	b := newBook(t).withUser(true)
+	from, to := b.category("From"), b.category("To")
+	entry := b.flow(b.account("checking", ""), "-3", fields{"category_id": from})
+	rule := b.create("categorization_rules", fields{"pattern": "x", "category_id": from})
+	member := b.withUser(false)
+	theirs := member.flow(member.account("checking", ""), "-8", fields{"category_id": from, "notes": "private note"})
+
+	removed := b.change(edit("categories", "delete", from, fields{"replace_with": to}))
+	b.has("transactions", entry, fields{"category_id": to})
+	b.has("categorization_rules", rule, fields{"category_id": to})
+	member.has("transactions", theirs, fields{"category_id": to})
+	if removed.OtherMembers != 1 || slices.ContainsFunc(removed.Changes, func(c records.Change) bool { return c.Table == "transactions" && c.ID == theirs }) {
+		t.Fatalf("another member's entry should only be counted: %+v", removed)
+	}
+
+	b.undo(removed)
+	b.has("categories", from, fields{"deleted_at": nil})
+	b.has("transactions", entry, fields{"category_id": from})
+	b.has("categorization_rules", rule, fields{"category_id": from})
+	member.has("transactions", theirs, fields{"category_id": from})
+
+	// A category in use cannot be undone away.
+	made := b.change(edit("categories", "create", 0, fields{"name": fmt.Sprint("Used ", b.user)}))
+	b.change(edit("transactions", "update", entry, fields{"category_id": made.IDs[0]}))
+	_, err := b.svc.Undo(t.Context(), b.user, made.ID, false)
+	b.refused(err, "is in use")
+}
+
+func TestBalanceReportsAndAdjustments(t *testing.T) {
+	b := newBook(t)
+	usd := testutil.LookupUSDAssetID(t, b.db)
+	account := b.account("checking", "100")
+	report := b.create("balance_reports", fields{"account_id": account, "balance": "90"})
+	b.has("balance_reports", report, fields{"observed_quantity": "90"})
+	b.holds(account, usd, "100") // a report is evidence and does not move money
+
+	fixed := b.change(edit("transactions", "create", 0, fields{"account_id": account, "amount": "-10", "kind": "adjustment",
+		"observation_id": report, "transaction_date": time.Now().UTC().Format(time.DateOnly)}))
+	b.has("transactions", fixed.IDs[0], fields{"kind": "adjustment", "caused_by_observation_id": report})
+	b.holds(account, usd, "90")
+	b.undo(fixed)
+	b.holds(account, usd, "100")
+
+	edited := b.change(edit("balance_reports", "update", report, fields{"balance": "95"}))
+	b.has("balance_reports", report, fields{"observed_quantity": "95"})
+	b.undo(edited)
+	gone := b.change(edit("balance_reports", "delete", report, nil))
+	_, err := b.svc.Row(t.Context(), b.user, "balance_reports", report)
+	b.refused(err, "no record")
+	b.undo(gone)
+	b.has("balance_reports", report, fields{"observed_quantity": "90"})
+	b.has("transactions", fixed.IDs[0], fields{"caused_by_observation_id": report})
+}
+
+func TestOpeningEntries(t *testing.T) {
+	b := newBook(t)
+	usd := testutil.LookupUSDAssetID(t, b.db)
+	account := b.account("checking", "26")
+	var opening model.Transaction
+	b.ok(b.db.Where("account_id = ? AND kind = ?", account, model.KindOpeningBalance).Take(&opening).Error)
+	edited := b.change(edit("transactions", "update", opening.ID, fields{"amount": "2.000000000000000001", "transaction_date": "2026-01-01"}))
+	b.holds(account, usd, "2.000000000000000001")
+	// Sync leaves an opening the owner set alone.
+	if b.row("transactions", opening.ID)["acknowledged_at"] == nil {
+		t.Error("an opening set by hand is not marked")
+	}
+	b.undo(edited)
+	b.holds(account, usd, "26")
+}
+
+func TestTablesAreDocumented(t *testing.T) {
+	for _, table := range records.Tables() {
+		if table.About == "" || len(table.Actions) == 0 || len(table.Fields) == 0 {
+			t.Errorf("%s is not described", table.Name)
+		}
+		for _, field := range table.Fields {
+			for _, use := range field.Use {
+				if !slices.Contains(table.Actions, use) {
+					t.Errorf("%s.%s is used by %s, which the table does not support", table.Name, field.Name, use)
+				}
+			}
+		}
+	}
+}

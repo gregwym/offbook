@@ -99,7 +99,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		}
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, item.UserID); err != nil {
+		if err := repository.LockLedger(ctx, tx, item.UserID); err != nil {
 			return err
 		}
 		activeItem, err := repository.NewPlaidItemRepository(tx).GetByID(ctx, item.UserID, item.ID)

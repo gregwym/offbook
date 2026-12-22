@@ -62,7 +62,7 @@ func newPortfolioOpeningFixture(t *testing.T, db *gorm.DB, userID int64, prefix 
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
 	t.Cleanup(func() {
-		for _, table := range []string{"correction_receipts", "ingestion_jobs", "plaid_source_rows", "plaid_account_links"} {
+		for _, table := range []string{"ingestion_jobs", "plaid_source_rows", "plaid_account_links"} {
 			if err := db.Exec("DELETE FROM "+table+" WHERE user_id = ?", userID).Error; err != nil {
 				t.Errorf("clean %s: %v", table, err)
 			}
@@ -742,13 +742,11 @@ func runPortfolioOpeningLateActivityCases(t *testing.T) {
 		}
 	})
 
-	t.Run("correction receipt and adjustment protect the opening", func(t *testing.T) {
+	t.Run("the owner's own amount and an adjustment protect the opening", func(t *testing.T) {
 		now := time.Date(2026, 12, 14, 4, 0, 0, 0, time.UTC)
 		l := build(t, now, "2026-12-13", 100)
 		openings := openingRows(t, l.f.db, l.account.ID)
-		changes := fmt.Sprintf(`[{"action":"opening","transaction_id":%d}]`, openings[l.stock].ID)
-		if err := l.f.db.Exec(`INSERT INTO correction_receipts (user_id,operation_hash,request_digest,changes)
-			VALUES (?,decode(repeat('a',64),'hex'),decode(repeat('b',64),'hex'),?::jsonb)`, l.f.userID, changes).Error; err != nil {
+		if err := l.f.db.Model(&model.Transaction{}).Where("id = ?", openings[l.stock].ID).Update("acknowledged_at", now).Error; err != nil {
 			t.Fatal(err)
 		}
 		l.f.setTransactions(buy(l, "2026-12-01", 2, 20))

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -18,13 +19,16 @@ import (
 
 // Domain errors for transactions.
 var (
-	ErrTransactionNotFound = errors.New("transaction not found")
-	ErrInvalidCategory     = errors.New("invalid category")
-	ErrInvalidAmount       = errors.New("amount must not be zero")
-	ErrInvalidSource       = errors.New("invalid source")
-	ErrMissingDate         = errors.New("transaction_date is required")
-	ErrInvalidSplits       = errors.New("invalid splits")
-	ErrSplitAmountLocked   = errors.New("transaction is split; clear its splits before changing the amount")
+	ErrTransactionNotFound = inputError("transaction not found")
+	ErrInvalidCategory     = inputError("invalid category")
+	ErrInvalidAmount       = inputError("amount must not be zero")
+	ErrInvalidSource       = inputError("invalid source")
+	ErrInvalidKind         = inputError("kind must be flow, adjustment or opening_balance")
+	ErrTradeKindFixed      = inputError("a trade keeps its kind; delete it and record a new one")
+	ErrUnknownObservation  = inputError("no balance report with that ID exists for this account and asset")
+	ErrMissingDate         = inputError("transaction_date is required")
+	ErrInvalidSplits       = inputError("invalid splits")
+	ErrSplitAmountLocked   = inputError("transaction is split; clear its splits before changing the amount")
 )
 
 // validSources mirrors the transactions.source CHECK constraint (migration
@@ -43,7 +47,13 @@ var validSources = map[string]struct{}{
 // from the parent account's primary_quote_asset — cash-transaction-only in
 // this PR; trade-pair entry (#238) will let callers override the asset.
 type CreateTransactionInput struct {
-	AccountID       int64
+	AccountID int64
+	// Kind is flow by default. AssetID defaults to the account's own currency.
+	Kind    string
+	AssetID *int64
+	// ObservationID links an opening or adjustment to the balance report it
+	// explains.
+	ObservationID   *int64
 	CategoryID      *int64
 	Amount          decimal.Decimal
 	Description     *string
@@ -54,10 +64,15 @@ type CreateTransactionInput struct {
 	Notes           *string
 }
 
-// UpdateTransactionInput is a sparse patch. Per ADR-0013, asset_id on an
-// existing transaction is not user-mutable — to "change the currency" of a
-// transaction, delete it and re-enter under a different account.
+// UpdateTransactionInput is a sparse patch. Moving a row to an account in
+// another currency also moves it to that account's currency, unless AssetID
+// says otherwise.
 type UpdateTransactionInput struct {
+	AccountID *int64
+	AssetID   *int64
+	Kind      *string
+	// ObservationID links the row to a balance report; 0 unlinks it.
+	ObservationID   *int64
 	CategoryID      *int64
 	ClearCategory   bool
 	Amount          *decimal.Decimal
@@ -121,71 +136,8 @@ func (s *TransactionService) WithJobRepo(r repository.IngestionJobRepository) *T
 	return s
 }
 
-// PrepareCreate validates a new flow and projects its rule effects without posting it.
-func (s *TransactionService) PrepareCreate(ctx context.Context, userID int64, in CreateTransactionInput) (*model.Transaction, error) {
-	src := strings.TrimSpace(in.Source)
-	if src == "" {
-		src = "manual"
-	}
-	if _, ok := validSources[src]; !ok {
-		return nil, ErrInvalidSource
-	}
-	if in.Amount.IsZero() {
-		return nil, ErrInvalidAmount
-	}
-	if in.TransactionDate.IsZero() {
-		return nil, ErrMissingDate
-	}
-	// Fetch the account against the session user — this rejects transactions
-	// targeting someone else's account and gives us the asset_id for the row.
-	account, err := s.fetchOwnedAccount(ctx, userID, in.AccountID)
-	if err != nil {
-		return nil, err
-	}
-	if in.CategoryID != nil {
-		if err := s.assertCategoryExists(ctx, userID, *in.CategoryID); err != nil {
-			return nil, err
-		}
-	}
-
-	t := &model.Transaction{
-		UserID:          userID,
-		AccountID:       in.AccountID,
-		AssetID:         account.PrimaryQuoteAssetID,
-		CategoryID:      in.CategoryID,
-		Amount:          in.Amount,
-		Description:     trimPtr(in.Description),
-		MerchantName:    trimPtr(in.MerchantName),
-		TransactionDate: in.TransactionDate,
-		PostedDate:      in.PostedDate,
-		Source:          src,
-		Notes:           in.Notes,
-	}
-	if src == "manual" {
-		// A row the user typed in themselves has, by definition, been seen.
-		now := time.Now().UTC()
-		t.ReviewedAt = &now
-	}
-	if in.CategoryID != nil {
-		method := "manual"
-		t.CategorizationMethod = &method
-	} else if s.ruleRepo != nil {
-		// No user-picked category — try the user's rules. We load and
-		// compile per-Create because manual-entry volume is low (a few
-		// rows per day per user); the cost is negligible and avoids
-		// stale-cache bugs when the user has just edited a rule.
-		rules, err := s.ruleRepo.List(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("load rules: %w", err)
-		}
-		categorization.Apply(t, categorization.Compile(rules))
-	}
-
-	return t, nil
-}
-
 func (s *TransactionService) Create(ctx context.Context, userID int64, in CreateTransactionInput) (*model.Transaction, error) {
-	t, err := s.PrepareCreate(ctx, userID, in)
+	t, err := s.newTransaction(ctx, userID, in)
 	if err != nil {
 		return nil, err
 	}
@@ -212,7 +164,130 @@ func (s *TransactionService) Create(ctx context.Context, userID int64, in Create
 	return t, nil
 }
 
+func (s *TransactionService) newTransaction(ctx context.Context, userID int64, in CreateTransactionInput) (*model.Transaction, error) {
+	src := strings.TrimSpace(in.Source)
+	if src == "" {
+		src = "manual"
+	}
+	if _, ok := validSources[src]; !ok {
+		return nil, ErrInvalidSource
+	}
+	if in.Amount.IsZero() {
+		return nil, ErrInvalidAmount
+	}
+	if in.TransactionDate.IsZero() {
+		return nil, ErrMissingDate
+	}
+	t := &model.Transaction{
+		UserID:          userID,
+		CategoryID:      in.CategoryID,
+		Amount:          in.Amount,
+		Description:     trimPtr(in.Description),
+		MerchantName:    trimPtr(in.MerchantName),
+		TransactionDate: in.TransactionDate,
+		PostedDate:      in.PostedDate,
+		Source:          src,
+		Notes:           in.Notes,
+	}
+	kind := cmp.Or(in.Kind, model.KindFlow)
+	if err := s.place(ctx, t, UpdateTransactionInput{
+		AccountID: &in.AccountID, AssetID: in.AssetID, Kind: &kind, ObservationID: in.ObservationID,
+	}); err != nil {
+		return nil, err
+	}
+	if in.CategoryID != nil {
+		if err := s.assertCategoryExists(ctx, userID, *in.CategoryID); err != nil {
+			return nil, err
+		}
+	}
+	if src == "manual" {
+		// A row the user typed in themselves has, by definition, been seen.
+		now := time.Now().UTC()
+		t.ReviewedAt = &now
+	}
+	if t.Kind == model.KindOpeningBalance {
+		t.AcknowledgedAt = new(time.Now().UTC())
+	}
+	if in.CategoryID != nil {
+		method := "manual"
+		t.CategorizationMethod = &method
+	} else if s.ruleRepo != nil && t.Kind == model.KindFlow {
+		// No user-picked category: try the user's rules. Manual entry is a few
+		// rows a day, so compiling per call is cheap and never stale.
+		rules, err := s.ruleRepo.List(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("load rules: %w", err)
+		}
+		categorization.Apply(t, categorization.Compile(rules))
+	}
+	return t, nil
+}
+
+// place sets where a row sits in the ledger: its account, asset, kind and the
+// balance report it explains. Trades have two linked rows and keep their kind.
+func (s *TransactionService) place(ctx context.Context, t *model.Transaction, in UpdateTransactionInput) error {
+	account, asset := t.AccountID, t.AssetID
+	if in.AccountID != nil && *in.AccountID != t.AccountID {
+		to, err := s.fetchOwnedAccount(ctx, t.UserID, *in.AccountID)
+		if err != nil {
+			return err
+		}
+		cash := true
+		if account != 0 {
+			from, err := s.fetchOwnedAccount(ctx, t.UserID, account)
+			if err != nil {
+				return err
+			}
+			cash = t.AssetID == from.PrimaryQuoteAssetID
+		}
+		if t.AccountID = to.ID; cash {
+			t.AssetID = to.PrimaryQuoteAssetID
+		}
+	}
+	if in.AssetID != nil && *in.AssetID != t.AssetID {
+		if s.assetRepo != nil {
+			if _, err := s.assetRepo.GetByID(ctx, *in.AssetID); errors.Is(err, repository.ErrNotFound) {
+				return ErrUnknownAsset
+			} else if err != nil {
+				return err
+			}
+		}
+		t.AssetID = *in.AssetID
+	}
+	if in.Kind != nil && *in.Kind != t.Kind {
+		switch {
+		case t.Kind == model.KindTradeLeg || t.TransferPairID != nil:
+			return ErrTradeKindFixed
+		case *in.Kind != model.KindFlow && *in.Kind != model.KindAdjustment && *in.Kind != model.KindOpeningBalance:
+			return ErrInvalidKind
+		}
+		t.Kind = *in.Kind
+	}
+	switch {
+	case in.ObservationID == nil && t.AccountID == account && t.AssetID == asset:
+		return nil
+	case in.ObservationID == nil || *in.ObservationID == 0:
+		// A balance report belongs to one account and asset.
+		t.CausedByObservationID = nil
+		return nil
+	}
+	t.CausedByObservationID = in.ObservationID
+	var n int64
+	if err := s.db.WithContext(ctx).Model(&model.AccountBalanceObservation{}).
+		Where("id = ? AND user_id = ? AND account_id = ? AND asset_id = ?", *in.ObservationID, t.UserID, t.AccountID, t.AssetID).
+		Count(&n).Error; err != nil {
+		return err
+	}
+	if n == 0 {
+		return ErrUnknownObservation
+	}
+	return nil
+}
+
 func shouldAutoClassifyNew(t *model.Transaction) bool {
+	if t.Kind != "" && t.Kind != model.KindFlow {
+		return false
+	}
 	method := strings.ToLower(value(t.CategorizationMethod))
 	return method == "" || method == "plaid_default"
 }
@@ -322,44 +397,16 @@ func (s *TransactionService) Get(ctx context.Context, userID, id int64) (*model.
 	return s.transactionForDisplay(ctx, t)
 }
 
-func (s *TransactionService) withUnpairedFlow(ctx context.Context, userID, id int64, apply func(*TransactionService) error) error {
-	return s.inTx(ctx, func(ts *TransactionService) error {
-		if err := ts.repo.LockUnpairedFlow(ctx, userID, id); err != nil {
-			if errors.Is(err, repository.ErrNotFound) {
-				return ErrTransactionNotFound
-			}
-			return err
-		}
-		return apply(ts)
-	})
-}
-
-func (s *TransactionService) UpdateFlow(ctx context.Context, userID, id int64, in UpdateTransactionInput) error {
-	return s.withUnpairedFlow(ctx, userID, id, func(ts *TransactionService) error {
-		_, err := ts.Update(ctx, userID, id, in)
-		return err
-	})
-}
-
-func (s *TransactionService) DeleteFlow(ctx context.Context, userID, id int64) error {
-	return s.withUnpairedFlow(ctx, userID, id, func(ts *TransactionService) error {
-		return ts.SoftDelete(ctx, userID, id)
-	})
-}
-
-func (s *TransactionService) SplitFlow(ctx context.Context, userID, id int64, lines []SplitInput) error {
-	return s.withUnpairedFlow(ctx, userID, id, func(ts *TransactionService) error {
-		_, err := ts.ReplaceSplits(ctx, userID, id, lines)
-		return err
-	})
-}
-
 func (s *TransactionService) Update(ctx context.Context, userID, id int64, in UpdateTransactionInput) (*model.Transaction, error) {
 	t, err := s.repo.GetByID(ctx, userID, id)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
 			return nil, ErrTransactionNotFound
 		}
+		return nil, err
+	}
+	previous := *t
+	if err := s.place(ctx, t, in); err != nil {
 		return nil, err
 	}
 
@@ -452,6 +499,12 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 			t.HiddenAt = nil
 		}
 	}
+	if t.Kind == model.KindOpeningBalance && t.AcknowledgedAt == nil &&
+		(!t.Amount.Equal(previous.Amount) || !t.TransactionDate.Equal(previous.TransactionDate)) {
+		// The owner's own opening wins over later sync estimates.
+		t.AcknowledgedAt = new(time.Now().UTC())
+	}
+	moved := t.AccountID != previous.AccountID || t.AssetID != previous.AssetID
 
 	var result *model.Transaction
 	err = s.inTx(ctx, func(ts *TransactionService) error {
@@ -466,7 +519,12 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 				return fmt.Errorf("clear classification work: %w", err)
 			}
 		}
-		if in.Amount != nil {
+		if moved {
+			if err := ts.refreshPosition(ctx, userID, previous.AccountID, previous.AssetID); err != nil {
+				return err
+			}
+		}
+		if moved || in.Amount != nil {
 			if err := ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID); err != nil {
 				return err
 			}
@@ -535,7 +593,7 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 }
 
 // ErrInvalidReviewBatch is returned for an empty id list.
-var ErrInvalidReviewBatch = errors.New("choose at least one transaction")
+var ErrInvalidReviewBatch = inputError("choose at least one transaction")
 
 // SetReviewed marks the given transactions reviewed (reviewed=true) or
 // unreviewed (false) in one statement and returns how many rows changed.
@@ -558,7 +616,7 @@ func (s *TransactionService) SetReviewed(ctx context.Context, userID int64, ids 
 }
 
 // ErrInvalidBulkEdit: a bulk edit must name exactly one action (#567).
-var ErrInvalidBulkEdit = errors.New("set exactly one of category_id, clear_category or hidden")
+var ErrInvalidBulkEdit = inputError("set exactly one of category_id, clear_category or hidden")
 
 // BulkEditInput is one bulk action over selected rows (#567).
 type BulkEditInput struct {

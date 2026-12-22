@@ -229,7 +229,7 @@ func persistSourceCaptures(ctx context.Context, tx *gorm.DB, item *model.PlaidIt
 			if err != nil {
 				return err
 			}
-			if _, err := repo.FillDescription(ctx, item.UserID, *row.AccountID, old.ID, text, true); err != nil {
+			if _, err := repo.FillDescription(ctx, item.UserID, *row.AccountID, old.ID, text); err != nil {
 				return err
 			}
 			if source.current && row.Reason == plaidsource.DuplicateAdded && row.TransactionID != nil && *row.TransactionID == *old.TransactionID {

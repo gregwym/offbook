@@ -114,7 +114,7 @@ func (s *Service) UndoReplacement(ctx context.Context, userID int64, replacement
 		return "", ErrOriginalConnectionUnavailable
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		items := repository.NewPlaidItemRepository(tx)

@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"time"
 
@@ -15,7 +14,7 @@ import (
 
 var (
 	// ErrBalanceAsOfInFuture rejects a balance dated after today.
-	ErrBalanceAsOfInFuture = errors.New("as_of must not be in the future")
+	ErrBalanceAsOfInFuture = inputError("as_of must not be in the future")
 )
 
 // UpdateBalanceInput is a balance the owner reports. Balance

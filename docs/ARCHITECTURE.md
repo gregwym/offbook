@@ -120,7 +120,7 @@ One instance hosts many users; each user belongs to at most one household. Two s
 
 ## MCP access
 
-The [stateless MCP endpoint](ADR/0025-unified-mcp.md) builds the tool catalog from the bearer key on every request. The web session alone manages keys. A gateway can restrict individual tools per client. Offbook still checks the issuing user's access before each read. The MCP adapter has no dependency on the account PII service.
+An assistant reads views, changes records and undoes changes through four tools with one key per user. Changes go through the same services as the web app. See [ADR 0042](ADR/0042-one-change-path.md).
 
 ## PII Isolation
 

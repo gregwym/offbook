@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
+	"github.com/gregwym/offbook/backend/internal/mcptools"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
@@ -219,37 +220,17 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	).WithHouseholdAccess(newAIHouseholdAccess(memberRepo, aggregator))
 	aiHandler := handler.NewAIHandler(aiSvc, memberRepo)
 
-	readKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
-	reports := mcpReports{dashboard: dashboardSvc, budgets: budgetSvc, accounts: accountSvc, household: aggregator,
-		positions: dashboardRepo, users: userRepo, assets: assetRepo, valuation: valuationSvc}
-	mcp, err := mcpserver.NewHandler(mcpGrants{readKeys}, reports, mcpserver.Options{
-		Version: build.Version, Logf: log.Printf,
-		DebugTools: func(t *mcpserver.DebugTools) {
-			registerDebugAccounts(t, accountSvc)
-			registerDebugTransactions(t, transactionSvc)
-			corrections := plaidsvc.NewCorrectionReceipts(gormDB)
-			registerDebugReconciliation(t, reconciliationSvc, corrections)
-			registerDebugPrices(t, accountSvc, positionRepo, priceRepo, transactionSvc)
-			registerDebugPlans(t, budgetSvc, savingsGoalSvc)
-			registerDebugCategories(t, categorySvc, ruleSvc, verdictSvc)
-			registerDebugDashboard(t, dashboardSvc)
-			registerDebugBalanceAt(t, accountSvc, householdInsightsRepo, transactionSvc, valuationSvc)
-			registerDebugHousehold(t, memberRepo, householdSvc, aggregator)
-			registerDebugAdvisor(t, memberRepo, aiSvc)
-			registerDebugPreferences(t, userRepo, userSettingsSvc, scopeSvc, assetRepo, householdSvc)
-			registerDebugImports(t, gormDB, transactionSvc)
-			registerDebugHistory(t, gormDB)
-			registerTransferActions(t, transferMatchingSvc)
-			registerDebugSync(t, gormDB, plaidSvc)
-			registerDebugPlaidArchive(t, plaidSourceSvc)
-			registerCorrectionTools(t, corrections)
-			registerRecords(t, corrections)
-			registerDebugPlaidSource(t, plaidSvc)
-		},
+	mcpKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
+	mcp := mcpserver.NewHandler(mcpserver.Options{
+		Version: build.Version, Instructions: mcptools.Instructions, Keys: mcpKeys, Logf: log.Printf,
+		Tools: mcptools.New(mcptools.Sources{
+			DB: gormDB, Accounts: accountSvc, Transactions: transactionSvc, Reconcile: reconciliationSvc,
+			Categories: categorySvc, Rules: ruleSvc, Verdicts: verdictSvc, Budgets: budgetSvc, Goals: savingsGoalSvc,
+			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Shared: aggregator, Advisor: aiSvc,
+			Plaid: plaidSvc, Originals: plaidSourceSvc, Prices: pricesSvc, Valuation: valuationSvc,
+			Users: userRepo, Members: memberRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Ledger: householdInsightsRepo,
+		}),
 	})
-	if err != nil {
-		panic(err)
-	}
 	v1 := r.Group("/api/v1")
 	{
 		// Open routes — no session required.
@@ -261,7 +242,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		secured := v1.Group("")
 		secured.Use(auth.RequireSession(authSvc))
 		authHandler.RegisterAuthenticated(secured)
-		handler.NewMCPKeyHandler(readKeys).Register(secured)
+		handler.NewMCPKeyHandler(mcpKeys).Register(secured)
 		accountHandler.Register(secured)
 		piiHandler.RegisterAccountRoutes(secured)
 		reconciliationHandler.Register(secured)

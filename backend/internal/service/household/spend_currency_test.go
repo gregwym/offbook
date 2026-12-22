@@ -264,7 +264,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		}
 	})
 	setCurrency(owner, usd)
-	t.Run("personal limit and alerts use the same reporting unit as spending", func(t *testing.T) {
+	t.Run("personal limits use the same reporting unit as spending", func(t *testing.T) {
 		setCurrency(member, jpy)
 		t.Cleanup(func() { setCurrency(member, usd) })
 		reader = member
@@ -273,11 +273,6 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		if string(summary["currency"]) != `"JPY"` || string(summary["budgeted"]) != `"10000"` || string(summary["remaining"]) != `"9200"` ||
 			string(card["limit"]) != `"10000"` || string(card["spent"]) != `"800"` || string(card["pct"]) != "0.08" {
 			t.Fatalf("personal JPY budget: summary %+v card %+v", summary, card)
-		}
-		alerts, err := service.NewBudgetService(repository.NewBudgetRepository(db), repository.NewCategoryRepository(db)).
-			WithNow(clock).Alerts(t.Context(), member)
-		if err != nil || len(alerts) != 0 {
-			t.Fatalf("8%% used must not trigger an alert: %+v, %v", alerts, err)
 		}
 	})
 	t.Run("a missing rate from a prior month marks the carried balance partial", func(t *testing.T) {

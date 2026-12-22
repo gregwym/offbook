@@ -103,26 +103,6 @@ func TestBudgetService_GroupBudget_CoversSubcategories(t *testing.T) {
 		}
 	})
 
-	t.Run("alert uses the group's covered spend", func(t *testing.T) {
-		alerts, err := svc.Alerts(ctx, userID)
-		if err != nil {
-			t.Fatalf("Alerts: %v", err)
-		}
-		var found bool
-		for _, a := range alerts {
-			if a.BudgetID != group.ID {
-				continue
-			}
-			found = true
-			if !a.Spent.Equal(decimal.RequireFromString("185.50")) || a.Severity != service.AlertWarning {
-				t.Errorf("group alert = %s %s, want 185.50 warning", a.Spent, a.Severity)
-			}
-		}
-		if !found {
-			t.Errorf("no alert for the group budget at 92.75%%")
-		}
-	})
-
 	t.Run("pausing the child's budget moves its spend to the group", func(t *testing.T) {
 		off := false
 		if _, err := svc.Update(ctx, owner, coffeeBudget.ID, service.UpdateBudgetInput{IsActive: &off}); err != nil {

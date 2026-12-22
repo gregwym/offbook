@@ -160,7 +160,7 @@ func lockBook(db *gorm.DB, uid int64) error {
 	if db == nil {
 		return nil
 	}
-	return db.Exec(`SELECT pg_advisory_xact_lock(hashtextextended(format('plaid-ledger:%s', ?::bigint), 0))`, uid).Error
+	return repository.LockLedger(db.Statement.Context, db, uid)
 }
 
 type accountBook struct {
@@ -213,8 +213,7 @@ func readBook(ctx context.Context, db *gorm.DB, uid, aid int64, lock bool) (acco
 	}
 	var protected []int64
 	if err := db.Raw(`SELECT DISTINCT t.asset_id FROM transactions t WHERE t.user_id=? AND t.account_id=?
- AND t.kind='opening_balance' AND EXISTS(SELECT FROM correction_receipts r WHERE r.user_id=t.user_id
- AND r.changes @> jsonb_build_array(jsonb_build_object('action','opening','transaction_id',t.id)))`, uid, aid).Scan(&protected).Error; err != nil {
+ AND t.kind='opening_balance' AND t.acknowledged_at IS NOT NULL`, uid, aid).Scan(&protected).Error; err != nil {
 		return b, err
 	}
 	for _, id := range protected {

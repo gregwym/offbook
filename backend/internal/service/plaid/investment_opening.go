@@ -273,21 +273,12 @@ func reverseInvestmentOpeningAbsorption(ctx context.Context, tx *gorm.DB, userID
 
 func investmentOpeningProtected(ctx context.Context, tx *gorm.DB, userID, accountID, openingID int64) (bool, error) {
 	var protected bool
-	if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
-		SELECT 1 FROM correction_receipts r
-		WHERE r.user_id = ? AND r.changes @> jsonb_build_array(
-			jsonb_build_object('action', 'opening', 'transaction_id', ?::bigint)))`,
-		userID, openingID).Scan(&protected).Error; err != nil || protected {
-		return protected, err
-	}
-	if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
+	err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
 		SELECT 1 FROM ingestion_jobs j, jsonb_array_elements(coalesce(j.reconciliation->'changes', '[]'::jsonb)) AS change
 		WHERE j.user_id = ? AND j.account_id = ? AND j.undone_at IS NULL
 		  AND change->>'proof' IS NOT NULL AND change->>'id' = ?)`,
-		userID, accountID, fmt.Sprint(openingID)).Scan(&protected).Error; err != nil || protected {
-		return protected, err
-	}
-	return protected, nil
+		userID, accountID, fmt.Sprint(openingID)).Scan(&protected).Error
+	return protected, err
 }
 
 func loadInvestmentOpeningState(

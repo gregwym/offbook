@@ -6,7 +6,7 @@ import { LINKED_INSTITUTIONS_ID } from '../lib/plaidReconnect'
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Info, Landmark, Palette, Pencil, Plug, Plus, RefreshCw, Tag, Trash2, X } from 'lucide-react'
 import { setThemePreference, useThemePreference, type ThemePreference } from '../lib/theme'
 import { PlaidRelinkModal } from '../components/PlaidRelinkModal'
-import { MCPAccess } from '../components/MCPKeySection'
+import { MCPKeySection } from '../components/MCPKeySection'
 import { TimeAgo } from '../components/TimeAgo'
 import {
   createLinkToken,
@@ -46,7 +46,7 @@ export function SettingsPage() {
       <AppearanceSection />
       <CategoriesSection />
       <GlobalAISettingsSection />
-      <MCPAccess />
+      <MCPKeySection />
       <PriceSettingsSection />
       <LinkedInstitutionsSection />
       <AboutSection />

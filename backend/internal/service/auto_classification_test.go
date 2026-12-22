@@ -1452,7 +1452,7 @@ func TestClassificationHistoryReplay(t *testing.T) {
 	_ = afterUndo
 
 	// Deleting a corrected row removes it from later examples.
-	if err := f.txSvc.DeleteFlow(ctx, f.uid, first.ID); err != nil {
+	if err := f.txSvc.SoftDelete(ctx, f.uid, first.ID); err != nil {
 		t.Fatal(err)
 	}
 	afterDelete, err := f.txSvc.Create(ctx, f.uid, service.CreateTransactionInput{

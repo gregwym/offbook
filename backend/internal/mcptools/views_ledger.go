@@ -1,0 +1,260 @@
+package mcptools
+
+import (
+	"context"
+	"slices"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/mcpserver"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+)
+
+type accountFilter struct {
+	mcpserver.Page
+	Type        string `json:"account_type,omitempty"`
+	Institution string `json:"institution_slug,omitempty"`
+	Active      *bool  `json:"is_active,omitempty"`
+}
+
+type positionFilter struct {
+	mcpserver.Page
+	AccountID mcpserver.ID `json:"account_id,omitempty"`
+}
+
+// position adds today's value to a holding.
+type position struct {
+	model.Position
+	Symbol             string           `json:"symbol"`
+	Kind               string           `json:"kind"`
+	Value              *decimal.Decimal `json:"value"`
+	Currency           string           `json:"value_currency"`
+	BalanceUnconfirmed bool             `json:"balance_unconfirmed"`
+}
+
+type priceFilter struct {
+	mcpserver.Page
+	days
+	AssetID mcpserver.ID `json:"asset_id"`
+	QuoteID mcpserver.ID `json:"quote_asset_id,omitempty" jsonschema:"The currency of the price. Your primary currency when left out."`
+}
+
+type transactionFilter struct {
+	mcpserver.Page
+	days
+	AccountID      mcpserver.ID   `json:"account_id,omitempty"`
+	AssetID        mcpserver.ID   `json:"asset_id,omitempty" jsonschema:"Needs account_id."`
+	CategoryID     mcpserver.ID   `json:"category_id,omitempty"`
+	Uncategorized  bool           `json:"uncategorized,omitempty"`
+	Method         string         `json:"categorization_method,omitempty" jsonschema:"manual, rule or plaid_default."`
+	Reviewed       *bool          `json:"reviewed,omitempty"`
+	Search         string         `json:"search,omitempty" jsonschema:"Part of the description or merchant name."`
+	Tag            string         `json:"tag,omitempty"`
+	GroupTrades    bool           `json:"group_trades,omitempty" jsonschema:"Count both sides of a trade as one row of the page."`
+	Spending       bool           `json:"spending,omitempty" jsonschema:"Only what spending reports count, with spend_total for all matches."`
+	Merchant       string         `json:"merchant,omitempty" jsonschema:"Exact merchant label. Needs spending."`
+	SubcategoryIDs []mcpserver.ID `json:"subcategory_ids,omitempty" jsonschema:"Also match these with category_id. Needs spending."`
+}
+
+type reconciliationFilter struct {
+	mcpserver.Page
+	days
+	AccountID mcpserver.ID `json:"account_id"`
+	AssetID   mcpserver.ID `json:"asset_id,omitempty"`
+}
+
+func (src Sources) ledgerViews() []View {
+	return []View{
+		view("accounts", "Your accounts with balances, bank sync status and the last balance report.",
+			func(ctx context.Context, userID int64, in accountFilter) (Result, error) {
+				rows, total, err := src.Accounts.ListResponse(ctx, userID, repository.AccountFilter{
+					AccountType: in.Type, InstitutionSlug: in.Institution, IsActive: in.Active, Limit: in.Size(), Offset: in.Skip(),
+				})
+				return Result{Data: rows, Total: &total}, err
+			}),
+		view("account", "One account, with its holdings.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
+			return one(src.Accounts.GetResponse(ctx, userID, int64(in.AccountID)))
+		}),
+		view("balance_at", "What an account held and was worth at the end of a past day, worked out from the ledger and saved prices. A null balance means there is no history that far back.",
+			src.balanceAt),
+		view("positions", "Your holdings with quantity, cost basis and today's value in your primary currency.", src.positions),
+		view("prices", "Saved prices of one asset.", src.prices),
+		view("transactions", "Ledger entries, newest first: bank entries, trades, openings and adjustments, with splits, tags, notes and links to their source.",
+			src.transactions),
+		view("transaction", "One ledger entry.", func(ctx context.Context, userID int64, in struct {
+			ID mcpserver.ID `json:"transaction_id"`
+		}) (Result, error) {
+			return one(src.Transactions.Get(ctx, userID, int64(in.ID)))
+		}),
+		view("tags", "Your tags and how many entries use each.", func(ctx context.Context, userID int64, _ none) (Result, error) {
+			return one(src.Transactions.ListTags(ctx, userID))
+		}),
+		view("reconciliation", "Every balance report for an account next to what the ledger said at that time, and the adjustments that explain the difference.",
+			src.reconciliation),
+	}
+}
+
+func (src Sources) positions(ctx context.Context, userID int64, in positionFilter) (Result, error) {
+	var held []model.Position
+	var err error
+	if in.AccountID == 0 {
+		held, err = src.Positions.ListByUserID(ctx, userID)
+	} else {
+		held, err = src.Positions.ListByAccountID(ctx, userID, int64(in.AccountID))
+	}
+	if err != nil {
+		return Result{}, err
+	}
+	user, err := src.Users.GetByID(ctx, userID)
+	if err != nil {
+		return Result{}, err
+	}
+	assets, err := src.Assets.List(ctx)
+	if err != nil {
+		return Result{}, err
+	}
+	byID := make(map[int64]model.Asset, len(assets))
+	for _, a := range assets {
+		byID[a.ID] = a
+	}
+	_, values, err := src.Valuation.ValuePositionsWithDetails(ctx, held, time.Now().UTC(), user.PrimaryCurrencyAssetID)
+	if err != nil {
+		return Result{}, err
+	}
+	rows := make([]position, 0, len(held))
+	for i, p := range held {
+		row := position{Position: p, Symbol: byID[p.AssetID].Symbol, Kind: byID[p.AssetID].Kind,
+			Currency: byID[user.PrimaryCurrencyAssetID].Symbol, BalanceUnconfirmed: p.BalanceUnconfirmed}
+		if values[i] != nil {
+			row.Value = &values[i].Value
+		}
+		rows = append(rows, row)
+	}
+	return page(rows, in.Page, nil)
+}
+
+func (src Sources) prices(ctx context.Context, userID int64, in priceFilter) (Result, error) {
+	from, until, err := in.period()
+	if err != nil {
+		return Result{}, err
+	}
+	quote := int64(in.QuoteID)
+	if quote == 0 {
+		user, err := src.Users.GetByID(ctx, userID)
+		if err != nil {
+			return Result{}, err
+		}
+		quote = user.PrimaryCurrencyAssetID
+	}
+	rows, err := src.PriceHistory.ListHistory(ctx, int64(in.AssetID), quote, from, until)
+	return page(rows, in.Page, err)
+}
+
+func (src Sources) transactions(ctx context.Context, userID int64, in transactionFilter) (Result, error) {
+	from, to, err := in.bounds()
+	switch {
+	case err != nil:
+		return Result{}, err
+	case in.AssetID != 0 && in.AccountID == 0:
+		return Result{}, service.NewInputError("asset_id needs account_id")
+	case in.Uncategorized && in.CategoryID != 0:
+		return Result{}, service.NewInputError("choose category_id or uncategorized")
+	case !in.Spending && (in.Merchant != "" || len(in.SubcategoryIDs) > 0):
+		return Result{}, service.NewInputError("merchant and subcategory_ids need spending")
+	case in.Method != "" && !slices.Contains([]string{"manual", "rule", "plaid_default"}, in.Method):
+		return Result{}, service.NewInputError("categorization_method must be manual, rule or plaid_default")
+	}
+	f := repository.TransactionFilter{
+		AccountID: optional(in.AccountID), AssetID: optional(in.AssetID), CategoryID: optional(in.CategoryID),
+		UncategorizedOnly: in.Uncategorized, CategorizationMethod: in.Method, Reviewed: in.Reviewed,
+		From: from, To: to, Search: in.Search, Tag: in.Tag, Spending: in.Spending, Merchant: in.Merchant,
+		GroupTrades: in.GroupTrades && in.AssetID == 0 && !in.Spending, Limit: in.Size(), Offset: in.Skip(),
+	}
+	for _, id := range in.SubcategoryIDs {
+		f.SubcategoryIDs = append(f.SubcategoryIDs, int64(id))
+	}
+	rows, total, err := src.Transactions.List(ctx, userID, f)
+	out := Result{Data: append([]model.Transaction{}, rows...), Total: &total}
+	if err != nil || !in.Spending {
+		return out, err
+	}
+	spent, err := src.Transactions.SpendTotal(ctx, userID, f)
+	out.SpendTotal = new(spent.String())
+	return out, err
+}
+
+func (src Sources) reconciliation(ctx context.Context, userID int64, in reconciliationFilter) (Result, error) {
+	from, to, err := in.bounds()
+	if err != nil {
+		return Result{}, err
+	}
+	report, err := src.Reconcile.Report(ctx, userID, int64(in.AccountID))
+	if err != nil {
+		return Result{}, err
+	}
+	report.Checkpoints = slices.DeleteFunc(report.Checkpoints, func(c service.ReconciliationCheckpoint) bool {
+		return in.AssetID != 0 && c.AssetID != int64(in.AssetID) ||
+			from != nil && c.AsOf.Before(*from) || to != nil && !c.AsOf.Before(to.AddDate(0, 0, 1))
+	})
+	rows, err := page(report.Checkpoints, in.Page, nil)
+	report.Checkpoints = rows.Data.([]service.ReconciliationCheckpoint)
+	return Result{Data: report, Total: rows.Total}, err
+}
+
+type heldThen struct {
+	AssetID  int64            `json:"asset_id"`
+	Quantity decimal.Decimal  `json:"quantity"`
+	Value    *decimal.Decimal `json:"value"`
+}
+
+type balanceThen struct {
+	AccountID      int64            `json:"account_id"`
+	Currency       string           `json:"currency"`
+	Balance        *decimal.Decimal `json:"balance"`
+	PricesComplete bool             `json:"prices_complete"`
+	Positions      []heldThen       `json:"positions"`
+}
+
+func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
+	accountID
+	On mcpserver.Day `json:"on" jsonschema:"A past day."`
+}) (Result, error) {
+	end := in.On.AddDate(0, 0, 1)
+	if end.After(time.Now().UTC()) {
+		return Result{}, service.NewInputError("choose a past day; the account view has the balance now")
+	}
+	account, err := src.Accounts.Get(ctx, userID, int64(in.AccountID))
+	if err != nil {
+		return Result{}, err
+	}
+	asOf := end.Add(-time.Microsecond)
+	held, err := src.Ledger.FoldByAccountSetAsOf(ctx, []int64{account.ID}, asOf)
+	if err != nil {
+		return Result{}, err
+	}
+	out := balanceThen{AccountID: account.ID, Currency: account.Currency, Positions: []heldThen{}}
+	if len(held) == 0 {
+		// Nothing held is a zero balance only when the ledger reaches back that far.
+		_, n, err := src.Transactions.List(ctx, userID, repository.TransactionFilter{AccountID: &account.ID, To: &in.On.Time, Limit: 1})
+		if err == nil && n > 0 {
+			out.Balance, out.PricesComplete = new(decimal.Zero), true
+		}
+		return one(out, err)
+	}
+	total, values, err := src.Valuation.ValuePositionsWithDetails(ctx, held, asOf, account.PrimaryQuoteAssetID)
+	if err != nil {
+		return Result{}, err
+	}
+	for i, p := range held {
+		row := heldThen{AssetID: p.AssetID, Quantity: p.Quantity}
+		if values[i] != nil {
+			row.Value = &values[i].Value
+		}
+		out.Positions = append(out.Positions, row)
+	}
+	out.Balance, out.PricesComplete = &total.Value, total.Complete()
+	return one(out, nil)
+}

@@ -72,8 +72,8 @@ type Transaction struct {
 	// before this column existed.
 	CausedByObservationID *int64 `json:"caused_by_observation_id,omitempty"`
 	// AcknowledgedAt/AcknowledgedNote let a user mark an adjustment reviewed
-	// (#370) without altering ledger fields. Only meaningful on kind=adjustment
-	// rows; nil everywhere else.
+	// (#370) without altering ledger fields. On an opening it means the owner
+	// set the amount or date, and sync leaves the row alone (ADR 0042).
 	AcknowledgedAt   *time.Time `json:"acknowledged_at,omitempty"`
 	AcknowledgedNote *string    `json:"acknowledged_note,omitempty"`
 	// ReviewedAt takes a transaction out of the review inbox. Set by

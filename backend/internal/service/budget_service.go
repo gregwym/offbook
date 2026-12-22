@@ -29,12 +29,12 @@ var validBudgetPeriods = map[string]struct{}{
 }
 
 var (
-	ErrBudgetNotFound        = errors.New("budget not found")
-	ErrInvalidBudgetPeriod   = errors.New("period must be one of: monthly, weekly, annual")
-	ErrInvalidBudgetAmount   = errors.New("amount must be > 0")
-	ErrDuplicateActiveBudget = errors.New("an active budget already exists for this user, category, and period")
-	ErrInvalidRolloverStart  = errors.New("rollover starting balance must be >= 0")
-	ErrBudgetDateInFuture    = errors.New("budget period date must not be after today")
+	ErrBudgetNotFound        = inputError("budget not found")
+	ErrInvalidBudgetPeriod   = inputError("period must be one of: monthly, weekly, annual")
+	ErrInvalidBudgetAmount   = inputError("amount must be > 0")
+	ErrDuplicateActiveBudget = inputError("an active budget already exists for this user, category, and period")
+	ErrInvalidRolloverStart  = inputError("rollover starting balance must be >= 0")
+	ErrBudgetDateInFuture    = inputError("budget period date must not be after today")
 )
 
 // CreateBudgetInput is the validated payload for budget creation.
@@ -450,20 +450,9 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 	return out, nil
 }
 
-// carryover returns the balance rolled into the period starting at
+// carryoverWith returns the balance rolled into the period starting at
 // currentFrom, counted from the period the budget was created in. Zero unless
 // b.Rollover; see RolloverBalance.
-func (s *BudgetService) carryover(ctx context.Context, userID, usdID int64, b *model.Budget, cats []int64, currentFrom time.Time) (repository.BudgetActual, error) {
-	if !b.Rollover {
-		return repository.BudgetActual{}, nil
-	}
-	limits, err := s.limits(ctx, b)
-	if err != nil {
-		return repository.BudgetActual{}, err
-	}
-	return s.carryoverWith(ctx, userID, usdID, b, cats, limits, currentFrom)
-}
-
 func (s *BudgetService) carryoverWith(ctx context.Context, userID, usdID int64, b *model.Budget, cats []int64, limits budgetLimits, currentFrom time.Time) (repository.BudgetActual, error) {
 	if !b.Rollover {
 		return repository.BudgetActual{}, nil
@@ -563,160 +552,6 @@ func nextPeriodStart(period string, from time.Time) time.Time {
 	default:
 		return from.AddDate(0, 1, 0)
 	}
-}
-
-// BudgetAlertSeverity classifies a budget over its threshold. "warning"
-// applies in [0.8, 1.0); "over" applies at pct ≥ 1.0.
-type BudgetAlertSeverity string
-
-const (
-	AlertWarning BudgetAlertSeverity = "warning"
-	AlertOver    BudgetAlertSeverity = "over"
-)
-
-// BudgetAlert is one item in the dashboard alerts response. The frontend
-// renders these as cards, color-coded by severity, linking back to the
-// budget on /budgets.
-type BudgetAlert struct {
-	Currency         string              `json:"currency"`
-	SpendingComplete bool                `json:"spending_complete"`
-	BudgetID         int64               `json:"budget_id"`
-	CategoryID       int64               `json:"category_id"`
-	CategoryName     string              `json:"category_name"`
-	Period           string              `json:"period"`
-	Spent            decimal.Decimal     `json:"spent"`
-	Limit            decimal.Decimal     `json:"limit"`
-	Pct              float64             `json:"pct"`
-	Severity         BudgetAlertSeverity `json:"severity"`
-}
-
-// Alerts returns all of the user's active budgets that are at 80%+ of their
-// limit for the current period. Excludes soft-deleted and inactive budgets,
-// and excludes anything under 80%.
-//
-// Implementation: one DB hit per distinct period (typically just monthly).
-// We deliberately do NOT call Spend() per budget — that would be N
-// round-trips for a hot dashboard endpoint.
-func (s *BudgetService) Alerts(ctx context.Context, userID int64) ([]BudgetAlert, error) {
-	budgets, err := s.repo.List(ctx, repository.UserOwner(userID))
-	if err != nil {
-		return nil, fmt.Errorf("list budgets: %w", err)
-	}
-	// Active only — repo returns both for the budgets page, but alerts
-	// shouldn't surface a paused budget.
-	active := make([]model.Budget, 0, len(budgets))
-	for _, b := range budgets {
-		if b.IsActive {
-			active = append(active, b)
-		}
-	}
-	if len(active) == 0 {
-		return []BudgetAlert{}, nil
-	}
-	covers, err := s.coverage(ctx, userID, budgets)
-	if err != nil {
-		return nil, err
-	}
-
-	// Bucket budgets by period so we issue exactly one spend-by-category
-	// query per distinct period. Most users only have one period, so this
-	// is one query.
-	byPeriod := map[string][]model.Budget{}
-	for _, b := range active {
-		byPeriod[b.Period] = append(byPeriod[b.Period], b)
-	}
-
-	// We also need category names for the response. One round-trip for the
-	// distinct ids.
-	catIDs := make([]int64, 0, len(active))
-	seen := map[int64]struct{}{}
-	for _, b := range active {
-		if _, ok := seen[b.CategoryID]; ok {
-			continue
-		}
-		seen[b.CategoryID] = struct{}{}
-		catIDs = append(catIDs, b.CategoryID)
-	}
-	catNames := map[int64]string{}
-	for _, id := range catIDs {
-		c, err := s.catRepo.GetVisible(ctx, &userID, id)
-		if err != nil {
-			// Category was deleted out from under the budget — fall back
-			// to "#<id>" so the alert still renders.
-			catNames[id] = fmt.Sprintf("#%d", id)
-			continue
-		}
-		catNames[id] = c.Name
-	}
-
-	now := s.now()
-	quote, err := s.repo.BudgetQuote(ctx, userID, now)
-	if err != nil {
-		return nil, err
-	}
-	out := make([]BudgetAlert, 0, len(active))
-	for period, bucket := range byPeriod {
-		from, to := budgetPeriodWindow(period, now)
-		// Distinct covered categories in this bucket.
-		bucketCatIDs := make([]int64, 0, len(bucket))
-		seen := map[int64]struct{}{}
-		for _, b := range bucket {
-			for _, id := range covers[b.ID] {
-				if _, ok := seen[id]; ok {
-					continue
-				}
-				seen[id] = struct{}{}
-				bucketCatIDs = append(bucketCatIDs, id)
-			}
-		}
-		spend, err := s.repo.SpendByCategoryInRange(ctx, userID, quote.AssetID, bucketCatIDs, from, to)
-		if err != nil {
-			return nil, fmt.Errorf("spend by category: %w", err)
-		}
-		for _, b := range bucket {
-			spent := decimal.Zero
-			missing := false
-			for _, id := range covers[b.ID] {
-				spent = spent.Add(spend[id].Amount)
-				missing = missing || spend[id].MissingRate
-			}
-			available := b.Amount
-			if b.Rollover {
-				carry, err := s.carryover(ctx, userID, quote.USDAssetID, &b, covers[b.ID], from)
-				if err != nil {
-					return nil, err
-				}
-				available = available.Add(carry.Amount)
-				missing = missing || carry.MissingRate
-			}
-			available = available.Mul(quote.USDRate)
-			pct := 0.0
-			if available.IsPositive() {
-				p, _ := spent.Div(available).Float64()
-				pct = p
-			}
-			if pct < 0.8 {
-				continue
-			}
-			sev := AlertWarning
-			if pct >= 1.0 {
-				sev = AlertOver
-			}
-			out = append(out, BudgetAlert{
-				Currency:         quote.Symbol,
-				SpendingComplete: !missing,
-				BudgetID:         b.ID,
-				CategoryID:       b.CategoryID,
-				CategoryName:     catNames[b.CategoryID],
-				Period:           b.Period,
-				Spent:            spent,
-				Limit:            available,
-				Pct:              pct,
-				Severity:         sev,
-			})
-		}
-	}
-	return out, nil
 }
 
 // budgetPeriodWindow returns [from, to) for the budget's current period

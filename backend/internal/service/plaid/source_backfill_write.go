@@ -102,7 +102,7 @@ func (s *Service) RecoverArchivedBankHistory(ctx context.Context, userID int64, 
 		return out, err
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		item, err := findDisconnectItem(ctx, repository.NewPlaidItemRepository(tx), userID, itemID)
@@ -225,7 +225,7 @@ func storeRecoveredEntries(ctx context.Context, tx *gorm.DB, userID int64, bindi
 func (s *Service) UndoRecoveredBankHistory(ctx context.Context, userID int64, itemID string, receiptID int64) error {
 	ctx = logging.WithPrivateLogs(ctx)
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := lockPlaidLedger(ctx, tx, userID); err != nil {
+		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
 		item, err := findDisconnectItem(ctx, repository.NewPlaidItemRepository(tx), userID, itemID)
