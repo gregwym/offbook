@@ -8,8 +8,6 @@ export const PHASE_LABEL: Record<ExtractionPhase, string> = {
   uploading: 'Uploading', extracting: 'Extracting', checking: 'Checking', failed: 'Failed',
 }
 
-export const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
-
 const isPdf = (file: File) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf')
 
 export const isPhoto = (file: File) => file.type.startsWith('image/') || /\.(png|jpe?g|gif|webp)$/i.test(file.name)

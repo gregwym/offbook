@@ -1,6 +1,6 @@
 import type { ColumnMapping } from '../../types/transaction'
-import { inputClass } from './importFile'
-import { Field } from './parts'
+import { Field } from '../Field'
+import { inputClass } from '../fieldStyles'
 
 // The column pickers for manual CSV mapping, per amount shape (#542): one
 // signed Amount column, or separate money-out (debit) and money-in (credit).

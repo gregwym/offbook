@@ -21,6 +21,7 @@ import {
   type AccountType,
   type CreateAccountInput,
 } from '../types/account'
+import { Field } from '../components/Field'
 
 type Mode = 'picker' | 'manual' | 'dismissed'
 
@@ -385,7 +386,7 @@ function ManualAccountForm({
             {error}
           </div>
         )}
-        <FormField label="Account name">
+        <Field label="Account name">
           <input
             className={inputClass}
             value={name}
@@ -393,17 +394,17 @@ function ManualAccountForm({
             placeholder="e.g. Ally HYSA"
             autoFocus
           />
-        </FormField>
-        <FormField label="Institution">
+        </Field>
+        <Field label="Institution">
           <input
             className={inputClass}
             value={institution}
             onChange={(e) => setInstitution(e.target.value)}
             placeholder="e.g. Ally Bank"
           />
-        </FormField>
+        </Field>
         <div className="grid grid-cols-2 gap-3">
-          <FormField label="Type">
+          <Field label="Type">
             <select
               className={inputClass}
               value={accountType}
@@ -415,17 +416,17 @@ function ManualAccountForm({
                 </option>
               ))}
             </select>
-          </FormField>
-          <FormField label="Currency">
+          </Field>
+          <Field label="Currency">
             <input
               className={inputClass}
               value={currency}
               maxLength={3}
               onChange={(e) => setCurrency(e.target.value.toUpperCase())}
             />
-          </FormField>
+          </Field>
         </div>
-        <FormField label={isLiabilityType(accountType) ? 'Amount owed (optional)' : 'Current balance (optional)'}>
+        <Field label={isLiabilityType(accountType) ? 'Amount owed (optional)' : 'Current balance (optional)'}>
           <input
             className={inputClass}
             value={balance}
@@ -433,7 +434,7 @@ function ManualAccountForm({
             inputMode="decimal"
             aria-describedby="manual-balance-hint"
           />
-        </FormField>
+        </Field>
         {isLiabilityType(accountType) ? (
           <div className="-mt-2">
             <LiabilityReading id="manual-balance-hint" entered={balance} currency={currency.trim().toUpperCase() || 'USD'} />
@@ -467,15 +468,6 @@ function ManualAccountForm({
 
 const inputClass =
   'w-full rounded border border-gray-300 px-2 py-1.5 text-sm focus:border-indigo-500 focus:outline-none'
-
-function FormField({ label, children }: { label: string; children: React.ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
-  )
-}
 
 function plaidLabel(s: PlaidStep): string | undefined {
   switch (s) {

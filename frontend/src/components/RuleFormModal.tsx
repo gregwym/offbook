@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState } from 'react'
 import { listAccounts } from '../api/accounts'
 import { previewDraftRule } from '../api/categorizationRules'
 import { listTransactionTags } from '../api/transactions'
@@ -20,13 +20,15 @@ import {
   type UpdateRuleInput,
 } from '../types/categorizationRule'
 import { describeError } from '../lib/errors'
+import { Field } from './Field'
+import { inputClass } from './fieldStyles'
 
 // Defaults used in 'create' mode. Edit mode ignores defaults and reads
 // initial values from the rule itself. Every field is optional so callers
 // can pre-fill as much or as little as makes sense (e.g. the transactions-
 // table "create rule from this txn" shortcut fills pattern + match_type +
 // category_id but leaves the rest at sensible defaults).
-export type RuleFormDefaults = {
+type RuleFormDefaults = {
   pattern?: string
   match_type?: MatchType
   category_id?: number
@@ -473,8 +475,6 @@ function describeDraftImpact(d: DraftPreview, draft: { rename: string; tags: str
   return out
 }
 
-const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
-
 const NO_ACTION_MESSAGE =
   'This rule would change nothing. Pick a category, or add a rename, tags, hide or mark reviewed.'
 
@@ -499,15 +499,4 @@ function compareDecimal(a: string, b: string): number {
 function trimDecimal(v: string | null | undefined): string {
   if (!v) return ''
   return v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v
-}
-
-function Field({ label, error, children, plain }: { label: string; error?: string | null; children: ReactNode; plain?: boolean }) {
-  const content = <>
-    <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-    {children}
-    {error && <span className="mt-1 block text-xs text-red-600">{error}</span>}
-  </>
-  return plain
-    ? <div className="block text-sm">{content}</div>
-    : <label className="block text-sm">{content}</label>
 }

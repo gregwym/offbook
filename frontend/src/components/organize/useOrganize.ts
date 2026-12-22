@@ -22,7 +22,7 @@ export const analysisErrors: Record<string, string> = {
   ANALYSIS_UNAVAILABLE: 'Could not reach the AI provider.',
 }
 
-export function explain(err: unknown, task: string): string {
+function explain(err: unknown, task: string): string {
   const data = isAxiosError<{ code?: string, error?: string }>(err) ? err.response?.data : undefined
   if (analysisErrors[data?.code ?? '']) return analysisErrors[data!.code!]
   if (!isAxiosError(err) || !err.response) return `Could not reach the server to ${task}. Check your connection and try again.`

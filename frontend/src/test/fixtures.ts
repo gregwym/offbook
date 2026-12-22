@@ -22,7 +22,6 @@ import type { PlaidItem } from '../types/plaid'
 import type { ReconciliationReport } from '../types/reconciliation'
 import type { SavingsGoal } from '../types/savingsGoal'
 import type { Transaction } from '../types/transaction'
-import type { UserSettingsView } from '../types/userSettings'
 
 const now = '2026-07-01T00:00:00Z'
 
@@ -38,7 +37,7 @@ export const categoryGroceries: Category = {
   updated_at: now,
 }
 
-export const categoryIncome: Category = {
+const categoryIncome: Category = {
   id: 2,
   parent_id: null,
   name: 'Income',
@@ -270,11 +269,6 @@ export const recurring: RecurringItem[] = [
     status: 'active',
   },
 ]
-
-export const userSettings: UserSettingsView = {
-  user_id: 1,
-  auto_price_refresh: false,
-}
 
 export const globalAISettings = {
   can_manage: true,

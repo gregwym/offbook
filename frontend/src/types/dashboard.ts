@@ -20,8 +20,7 @@ export type DashboardSummary = {
   by_category: Array<{ complete: boolean; category_id: number | null; name: string; amount: string }>
 }
 
-export const DASHBOARD_PERIODS = ['current_month', 'last_30d', 'ytd'] as const
-export type DashboardPeriod = (typeof DASHBOARD_PERIODS)[number]
+export type DashboardPeriod = 'current_month' | 'last_30d' | 'ytd'
 
 // Chart payload types — mirror service.SpendByCategoryItem, CashFlowMonth,
 // NetWorthPoint. Money fields are decimal strings; parse to Number only at

@@ -1,5 +1,5 @@
 // A report can establish the opening. Later differences are handled in Reconciliation.
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { updateAccountBalance } from '../api/accounts'
 import { AccountBalance } from './AccountBalance'
@@ -10,6 +10,9 @@ import { entryFromLedger, ledgerFromEntry } from '../lib/liabilityEntry'
 import { LiabilityReading } from './LiabilityReading'
 import { ModalShell } from './ModalShell'
 import { errMsg } from '../lib/errors'
+import { Field } from './Field'
+import { inputClass } from './fieldStyles'
+import { todayISO } from '../lib/today'
 
 type Props = {
   account: Account
@@ -187,17 +190,6 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
   )
 }
 
-const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
-  )
-}
-
 // RecordedDifference says what Offbook changed to match the reported balance,
 // as a plain sentence (#673): "Offbook added 100.00 on Aug 30 so your
 // transactions add up to it." For a card or loan the stored sign is the
@@ -224,14 +216,6 @@ function RecordedDifference({ amount, currency, liability, day }: {
       {on} so your transactions add up to it.
     </>
   )
-}
-
-function todayISO(): string {
-  const d = new Date()
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${dd}`
 }
 
 // formatDay renders a YYYY-MM-DD date for copy, e.g. "May 31, 2026".

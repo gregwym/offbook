@@ -6,6 +6,7 @@ import { ModalShell } from '../ModalShell'
 import { errMsg } from '../../lib/errors'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
+import { todayISO } from '../../lib/today'
 
 type AddProps = {
   accounts: Account[]
@@ -20,7 +21,7 @@ export function AddTransactionModal({ accounts, categories, onClose, onSubmit }:
   const [amount, setAmount] = useState('0.00')
   const [description, setDescription] = useState('')
   const [merchant, setMerchant] = useState('')
-  const [date, setDate] = useState<string>(new Date().toISOString().slice(0, 10))
+  const [date, setDate] = useState(todayISO)
   const [source, setSource] = useState<TransactionSource>('manual')
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)

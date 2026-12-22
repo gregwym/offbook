@@ -35,7 +35,7 @@ import type { SavingsGoal } from '../types/savingsGoal'
 import { SCOPE_HOUSEHOLD, type Scope } from '../types/scope'
 import { useBook } from './useBook'
 
-export type InsightsAccountRow = {
+type InsightsAccountRow = {
   id: number
   name: string
   account_type: string

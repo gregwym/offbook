@@ -4,7 +4,7 @@
 import { addDecimal } from './decimal'
 import { isLiabilityType, type Account, type AccountType } from '../types/account'
 
-export type AccountGroupKey = 'cash' | 'credit' | 'loans' | 'investments' | 'other'
+type AccountGroupKey = 'cash' | 'credit' | 'loans' | 'investments' | 'other'
 
 // CurrencyTotal is one currency's sum. complete=false when any balance in it
 // is a partial valuation, so the total must carry the partial badge too.
@@ -39,7 +39,7 @@ export function groupAccounts(accounts: Account[]): AccountGroup[] {
   }).filter((g) => g.accounts.length > 0)
 }
 
-export function totalsByCurrency(accounts: Account[]): CurrencyTotal[] {
+function totalsByCurrency(accounts: Account[]): CurrencyTotal[] {
   const out: CurrencyTotal[] = []
   for (const a of accounts) {
     let t = out.find((x) => x.currency === a.currency)

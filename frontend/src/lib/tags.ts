@@ -4,7 +4,7 @@ import type { TagCount } from '../types/transaction'
 export const MAX_TAG_LENGTH = 40
 const MAX_TAGS = 10
 
-export function cleanTag(raw: string): string {
+function cleanTag(raw: string): string {
   return raw.split(/\s+/).filter(Boolean).join(' ')
 }
 
