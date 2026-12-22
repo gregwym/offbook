@@ -148,6 +148,8 @@ func accountWriteError(err error) error {
 		return mcpserver.DebugError("Recheck the latest difference.")
 	case errors.Is(err, service.ErrAccountNotFound):
 		return mcpserver.DebugError("No account with that ID is available.")
+	case errors.Is(err, service.ErrBalanceNeedsHoldings):
+		return mcpserver.DebugError("An investment account's balance comes from its holdings.")
 	case errors.Is(err, service.ErrBalanceAsOfInFuture):
 		return mcpserver.DebugError("Choose a date no later than today.")
 	case errors.Is(err, service.ErrEmptyInstitution), errors.Is(err, service.ErrEmptyName), errors.Is(err, service.ErrInvalidType),
