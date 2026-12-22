@@ -425,7 +425,7 @@ func (b *accountBinder) guess(row DiscoveredAccount, link accountLink) (*quotedA
 		if a.PlaidPersistentID != nil && row.PersistentID != "" && *a.PlaidPersistentID != row.PersistentID && a.InstitutionSlug == b.institution {
 			continue
 		}
-		if link.Mask != nil && a.LastFour != nil && link.AccountType == a.AccountType && b.calls(a.ID, link.Name) {
+		if link.Mask != nil && a.LastFour != nil && link.AccountType == a.AccountType && b.goesBy(a, link.Name) {
 			same = append(same, a)
 		} else {
 			possible = append(possible, a)
@@ -441,11 +441,14 @@ func (b *accountBinder) guess(row DiscoveredAccount, link accountLink) (*quotedA
 	}
 }
 
-// calls reports whether the bank used this name for the account before. The
-// name on the account itself may be the owner's own.
-func (b *accountBinder) calls(accountID int64, name string) bool {
-	names := b.names[accountID]
-	return len(names) == 0 || slices.ContainsFunc(names, func(known string) bool {
+// goesBy reports whether the bank used this name for the account before.
+// Where Offbook has no record of that, the name on the account has to do.
+func (b *accountBinder) goesBy(a *quotedAccount, name string) bool {
+	names := b.names[a.ID]
+	if len(names) == 0 {
+		names = []string{a.Name}
+	}
+	return slices.ContainsFunc(names, func(known string) bool {
 		return strings.EqualFold(strings.TrimSpace(known), strings.TrimSpace(name))
 	})
 }

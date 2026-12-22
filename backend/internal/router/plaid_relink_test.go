@@ -351,18 +351,23 @@ func TestAccountIDChange(t *testing.T) {
 func TestAskWhichAccount(t *testing.T) {
 	const renamed = "Renamed by the bank"
 	for _, tc := range []struct {
-		name    string
-		changed fields
-		isNew   bool
+		name     string
+		changed  fields
+		isNew    bool
+		unlisted bool // the first connection left no record of the names it used
 	}{
-		{"no last digits, same account", fields{"mask": nil}, false},
-		{"another type, same account", fields{"subtype": "savings"}, false},
-		{"another name, same account", fields{"name": renamed}, false},
-		{"another name, new account", fields{"name": renamed}, true},
+		{"no last digits, same account", fields{"mask": nil}, false, false},
+		{"another type, same account", fields{"subtype": "savings"}, false, false},
+		{"another name, same account", fields{"name": renamed}, false, false},
+		{"another name, new account", fields{"name": renamed}, true, false},
+		{"another name, none on record", fields{"name": renamed}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			b := newRelinkBank(t)
 			b.connect(firstConnection())
+			if tc.unlisted {
+				b.ok(b.db.Exec("DELETE FROM plaid_account_links WHERE user_id = ?", b.user.ID).Error)
+			}
 			second := secondConnection()
 			maps.Copy(second.accounts[0], tc.changed)
 			b.connect(second)
