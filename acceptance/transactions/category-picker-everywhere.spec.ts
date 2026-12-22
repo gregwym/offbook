@@ -32,7 +32,7 @@ const transaction = {
   id: 101, user_id: 1, account_id: 1, asset_id: 1, category_id: 31, kind: 'flow', amount: '-42.00',
   description: txLabel, description_clean: txLabel, merchant_name: txLabel, transaction_date: '2026-07-02',
   posted_date: '2026-07-02', source: 'manual', external_id: null, plaid_transaction_id: null,
-  categorization_method: 'manual', is_transfer: false, transfer_pair_id: null, notes: null, reviewed_at: now,
+  categorization_method: 'manual', transfer_pair_id: null, notes: null, reviewed_at: now,
   pending: false, tags: [], auto_tags: [], hidden_at: null, created_at: now, updated_at: now,
 }
 const summary = {

@@ -4,7 +4,6 @@ import type { PlaidSource, PlaidSourceDetail } from '../types/plaidSource'
 import { AmountDisplay } from './AmountDisplay'
 import { Pagination } from './Pagination'
 import { DateDisplay } from './DateDisplay'
-import { PlaidReplayPreview } from './PlaidReplayPreview'
 
 const PAGE_SIZE = 25
 
@@ -27,8 +26,8 @@ const EVENTS: Record<PlaidSource['event'], string> = {
 
 const REASONS: Record<string, string> = {
   history_capture: 'Retrieved later for an existing ledger entry.',
-  account_retired: 'This is an older link for this account.',
-  account_or_history_review: 'The account or its history still needs review.',
+  account_retired: 'A newer connection updates this account.',
+  account_or_history_review: 'Offbook needs to know which account this belongs to.',
   account_not_in_import: 'This account was outside the selected import.',
   currency_not_account_quote: 'The source currency differs from the account currency.',
   date_outside_history: 'The source date is outside the import window.',
@@ -44,11 +43,10 @@ const REASONS: Record<string, string> = {
   provider_cancelled_entry: 'A separate Plaid event cancelled this transaction.',
   unresolved_security: 'Offbook could not match the security to an asset.',
   unverified_security_transfer: 'The source does not confirm a fee-free transfer of this asset.',
-  unverified_revision_order: 'The older archive cannot confirm which correction was applied. The booked entry is kept.',
-  pending_replaced_by_posted: 'The posted transaction replaced this authorization.',
-  invalid_source_payload: 'The saved record could not be read.',
-  invalid_source_security: 'The saved security could not be read.',
-  missing_source_payload: 'The original record is unavailable.',
+  replaced_pending: 'The posted transaction replaced this authorization.',
+  cursor_already_advanced: 'Another sync had already imported this.',
+  possible_overlap: 'It may be an entry you already have. Decide on the Organize page.',
+  invalid_date_or_provider_id: 'Plaid did not supply a usable date or transaction ID.',
   removed: 'Plaid removed this transaction.',
   cancelled: 'Plaid cancelled this transaction.',
   mapping_failed: 'Offbook could not create a ledger entry from the supplied fields.',
@@ -64,7 +62,6 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
   const [attempt, setAttempt] = useState(0)
   const [list, setList] = useState<Load<{ data: PlaidSource[]; total: number; page: number }>>({ kind: 'loading' })
   const [selected, setSelected] = useState<number>()
-  const [showPreview, setShowPreview] = useState(false)
   const invalidDates = from !== '' && to !== '' && from > to
 
   useEffect(() => {
@@ -89,7 +86,6 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
 
   const resetView = () => {
     setSelected(undefined)
-    setShowPreview(false)
     setPage(0)
     setList({ kind: 'loading' })
   }
@@ -114,12 +110,8 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
             <input type="checkbox" checked={unbooked} onChange={(e) => { setUnbooked(e.target.checked); resetView() }} />
             Only unbooked
           </label>
-          <button type="button" onClick={() => setShowPreview(true)} disabled={!from || !to || invalidDates || showPreview}
-            className="min-h-10 rounded border border-indigo-700 px-3 text-indigo-700 disabled:opacity-40">Preview backfill</button>
         </div>
       )}
-      {showPreview && <PlaidReplayPreview accountID={accountID} from={from} to={to} onClose={() => setShowPreview(false)}
-        reasonLabel={(reason) => REASONS[reason] ?? reason.replaceAll('_', ' ')} />}
       {invalidDates ? <p role="alert">The end date must be on or after the start date.</p> : (
         <>
           {list.kind === 'loading' && <p role="status">Loading Plaid sources…</p>}

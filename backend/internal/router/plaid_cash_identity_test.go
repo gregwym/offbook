@@ -62,7 +62,11 @@ func TestPlaidCashIdentity(t *testing.T) {
 				}
 				account := map[string]any{"account_id": accountID, "name": "Synthetic brokerage", "type": "investment", "subtype": "brokerage",
 					"balances": map[string]any{"current": total, "iso_currency_code": "USD"}}
-				response := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{account}}
+				granted := item
+				if phase.Load() == 0 {
+					granted = map[string]any{"item_id": itemID, "products": []string{"transactions"}, "consented_products": []string{"transactions"}}
+				}
+				response := map[string]any{"request_id": "fixture", "item": granted, "accounts": []any{account}}
 				securities := []any{map[string]any{"security_id": "same-cash", "type": "cash", "iso_currency_code": "USD", "ticker_symbol": ticker},
 					map[string]any{"security_id": "coin", "type": "cryptocurrency", "iso_currency_code": "USD", "ticker_symbol": "USDC", "is_cash_equivalent": true}}
 				switch r.URL.Path {
@@ -110,7 +114,8 @@ func TestPlaidCashIdentity(t *testing.T) {
 			itemPath := "/plaid/items/" + itemID
 			sync := func() { call(http.MethodPost, itemPath+"/sync", "", 204) }
 
-			call(http.MethodPost, itemPath+"/sync-accounts", "", 200)
+			// The account exists before the bank shares its holdings.
+			sync()
 			var account model.Account
 			check(db.First(&account, "user_id = ? AND plaid_account_id = ?", user.ID, accountID).Error)
 			cashID := account.PrimaryQuoteAssetID

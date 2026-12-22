@@ -14,7 +14,6 @@ import { EditDetailsModal } from '../components/EditDetailsModal'
 import { PlaidSourceList } from '../components/PlaidSourceList'
 import { RuleFormModal, type RuleFormDefaults } from '../components/RuleFormModal'
 import { listTransactions, listTransactionTags } from '../api/transactions'
-import { unlinkTransfer } from '../api/transfers'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAssetsStore } from '../store/assetsStore'
 import { useAuthStore } from '../store/authStore'
@@ -1074,10 +1073,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   onEditDetails={() => setEditing(t)}
                   onTagClick={(name) => setTag(name)}
                   onDelete={async () => setDeleting(t)}
-                  onUnlinkTransfer={async () => {
-                    await unlinkTransfer(t.id)
-                    await fetch()
-                  }}
                 />
               )
             })}
@@ -1326,9 +1321,6 @@ type RowProps = {
   selected?: boolean
   onSelect?: () => void
   onToggleReviewed?: () => void
-  // Unlinks a confirmed transfer match (#371). Absent for rows that can
-  // never be a transfer leg (e.g. paired-trade legs rendered read-only).
-  onUnlinkTransfer?: () => Promise<void>
   // Optional indent for rows rendered as legs of an expanded paired
   // trade. Keeps the visual hierarchy clear.
   indented?: boolean
@@ -1362,7 +1354,7 @@ function tradeLegDisplay(leg: Transaction, asset?: Asset, account?: Account) {
   }
 }
 
-function TransactionRow({ tx, focused, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, onUnlinkTransfer, indented, selected, onSelect, onToggleReviewed }: RowProps) {
+function TransactionRow({ tx, focused, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, indented, selected, onSelect, onToggleReviewed }: RowProps) {
   // Per ADR-0013, the unit on a transaction is asset_id. A cash row falls back
   // to the account currency for older rows without an id; a security row only
   // uses its own symbol, never the account currency while that symbol loads.
@@ -1398,11 +1390,11 @@ function TransactionRow({ tx, focused, account, showAccount = true, asset, categ
   // A bank row the user deleted that sync brought back (#696): say why it's
   // here until it's reviewed.
   const restoredAfterDelete = tx.restored_after_user_delete_at != null && tx.reviewed_at == null
-  const splittable = onSplit != null && tx.kind === 'flow' && !tx.is_transfer
+  const splittable = onSplit != null && tx.kind === 'flow'
   const stale = splitCount > 0 && tx.splits_need_attention === true
-  // An unpaired Transfer-category row is excluded from spending/income/budgets
+  // A Transfer-category row is excluded from spending/income/budgets
   // (#461) — say so, otherwise the list and Insights look inconsistent.
-  const unpairedTransfer = tx.kind === 'flow' && !tx.is_transfer && splitCount === 0 && currentCategory?.slug === 'transfer'
+  const movesMoney = tx.kind === 'flow' && excludedAsTransfer(tx, currentCategory)
   const categorySelect = splitCount > 0 ? (
     <button
       type="button"
@@ -1477,20 +1469,6 @@ function TransactionRow({ tx, focused, account, showAccount = true, asset, categ
                 {tx.kind === 'opening_balance' ? 'opening balance' : 'adjustment'}
               </Link>
             )}
-            {tx.is_transfer && onUnlinkTransfer && (
-              <button
-                type="button"
-                onClick={() => {
-                  if (window.confirm('Unlink this transfer? Both sides stay in the Transfer category until you change it.')) {
-                    void onUnlinkTransfer()
-                  }
-                }}
-                title="Confirmed transfer — click to unlink"
-                className="ml-1.5 inline-flex items-center rounded border border-indigo-200 bg-indigo-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-indigo-700 hover:bg-indigo-100"
-              >
-                transfer
-              </button>
-            )}
             {tx.pending && (
               <span
                 title={PENDING_HINT}
@@ -1518,9 +1496,9 @@ function TransactionRow({ tx, focused, account, showAccount = true, asset, categ
                 note
               </button>
             )}
-            {unpairedTransfer && (
+            {movesMoney && (
               <span
-                title="This row is in the Transfer category but has no matching leg, so it is not counted in spending, income or budgets."
+                title="Transfers are not counted in spending, income or budgets."
                 className="ml-1.5 inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-gray-600"
               >
                 not in spending
@@ -1928,11 +1906,10 @@ function Field({ label, className = 'block', children }: { label: string; classN
   )
 }
 
-// excludedAsTransfer: a paired transfer leg (filed under Transfer when it was
-// confirmed, #814), or an unsplit Transfer-category row (#461), is already
-// left out of spending, income and budgets.
+// excludedAsTransfer: an unsplit Transfer-category row (#461) is already left
+// out of spending, income and budgets.
 function excludedAsTransfer(tx: Transaction, category: Category | undefined): boolean {
-  return tx.is_transfer || ((tx.splits?.length ?? 0) === 0 && category?.slug === 'transfer')
+  return (tx.splits?.length ?? 0) === 0 && category?.slug === 'transfer'
 }
 
 function mapByID<T extends { id: number }>(items: T[]): Map<number, T> {

@@ -16,8 +16,7 @@ export type PlaidItem = {
   last_sync_status: 'never' | 'syncing' | 'ok' | 'ok_with_errors' | 'error' | 'reauth_required'
   unresolved_sync_errors?: number
   needs_relink_review?: boolean
-  replaces_item_id?: string
-  replacement_pending?: boolean
+  replaced?: boolean
   reauthorize_for?: Array<'transactions' | 'investments'>
   transactions_pending?: boolean
   created_at: string
@@ -57,22 +56,9 @@ export type ExchangeResponse = {
   status: string
 }
 
-type RelinkAccount = { id: number; name: string; mask?: string; currency: string; account_type: string }
+export type PlaidRelinkReview = {
+  account: { id: number; name: string; mask?: string; currency: string; account_type: string }
+  accounts: Array<{ id: number; name: string; last_four?: string }>
+}
 
-export type PlaidRelinkReview =
-  | {
-      kind: 'account'
-      account: RelinkAccount
-      accounts?: Array<{ id: number; name: string; last_four?: string }>
-    }
-  | {
-      kind: 'transaction'
-      account: RelinkAccount
-      transaction: { id: number; date: string; description: string; amount: string }
-      transactions?: Array<{ id: number; transaction_date: string; description?: string; amount: string; notes?: string }>
-    }
-
-export type PlaidRelinkSelection = {
-  kind: PlaidRelinkReview['kind']
-  review_id: number
-} & ({ new: true } | { match_id: number })
+export type PlaidRelinkSelection = { review_id: number } & ({ new: true } | { match_id: number })

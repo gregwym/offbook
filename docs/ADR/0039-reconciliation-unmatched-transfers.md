@@ -1,6 +1,8 @@
 # ADR 0039 · Reconciliation lists one-sided transfers on read
 
-Accepted for [#937](https://github.com/gregwym/offbook/issues/937). Supersedes the transfer-pairing queue, confirmation and dismissal parts of [ADR 0036](0036-transfers-by-category.md). Category-based reporting and unlinking remain.
+Accepted for [#937](https://github.com/gregwym/offbook/issues/937). Supersedes the transfer-pairing queue, confirmation and dismissal parts of [ADR 0036](0036-transfers-by-category.md). Category-based reporting remains.
+
+> [ADR 0045](0045-one-connection-per-account.md) removed the links this ADR kept between transfer rows, unlinking, and the table of dismissed suggestions. The hint under a mismatched checkpoint is unchanged.
 
 ## Context
 

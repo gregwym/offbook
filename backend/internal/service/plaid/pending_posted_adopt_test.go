@@ -285,9 +285,9 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 		} else if len(sources) != 2 {
 			t.Fatalf("amount correction produced %d revisions", len(sources))
 		} else if i >= 4 {
-			replay, err := plaidsource.New(g).Replay(t.Context(), userID, acct.ID, "2026-10-11", "2026-10-11")
-			if err != nil || len(replay) != 2 || replay[0].ID != sources[0].ID || replay[1].Event != "removed" || replay[1].ProviderID != "ptx-pending" {
-				t.Fatalf("sync %d: replay lost the return to the initial amount: %v", i+4, err)
+			latest, err := plaidsource.New(g).IsLatest(t.Context(), sources[0])
+			if err != nil || !latest {
+				t.Fatalf("sync %d: the return to the initial amount is not the latest revision: %v", i+4, err)
 			}
 		}
 	}
@@ -306,19 +306,13 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 		if !cancelled.DeletedAt.Valid || !cancelled.Amount.Equal(decimal.NewFromInt(-48)) {
 			t.Fatalf("deleted=%v amount=%s, want cancelled after correction", cancelled.DeletedAt.Valid, cancelled.Amount)
 		}
-		replay, err := plaidsource.New(g).Replay(t.Context(), userID, acct.ID, "2026-10-11", "2026-10-11")
-		if err != nil {
+		var last plaidsource.Row
+		if err := g.Where("user_id = ? AND provider_id = 'ptx-posted'", userID).Order("replay_seen_at DESC, id DESC").First(&last).Error; err != nil {
 			t.Fatal(err)
 		}
-		for _, row := range replay {
-			if row.ProviderID == "ptx-posted" {
-				if row.Event != "removed" || row.Outcome != "removed" {
-					t.Fatalf("replay selected %s/%s, want removed/removed", row.Event, row.Outcome)
-				}
-				return
-			}
+		if last.Event != "removed" || last.Outcome != "removed" {
+			t.Fatalf("the last original is %s/%s, want removed/removed", last.Event, last.Outcome)
 		}
-		t.Fatal("missing cancellation in replay")
 	})
 }
 

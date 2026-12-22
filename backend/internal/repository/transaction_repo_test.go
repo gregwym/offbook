@@ -350,7 +350,7 @@ func TestTransactionRepository_List_SpendingLens(t *testing.T) {
 		// Transfer, a Transfer subcategory, hidden and an uncategorized inflow
 		// never count as spend.
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &transferCat.ID, Amount: decimal.NewFromInt(-500),
-			Description: desc("To savings"), TransactionDate: d("2026-05-13"), Source: "manual", IsTransfer: true},
+			Description: desc("To savings"), TransactionDate: d("2026-05-13"), Source: "manual"},
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &transferChild.ID, Amount: decimal.NewFromInt(-300),
 			Description: desc("To brokerage"), TransactionDate: d("2026-05-13"), Source: "manual"},
 		{UserID: userID, AccountID: accA, AssetID: usdID, CategoryID: &catX, Amount: decimal.NewFromInt(-70),

@@ -112,32 +112,6 @@ type TransactionRepository interface {
 	// Returns the number of rows actually inserted — caller compares that
 	// to len(txns) to derive "skipped as duplicate" if needed.
 	CreateBatch(ctx context.Context, txns []model.Transaction) (int64, error)
-	// UpdateByPlaidTransactionID overwrites a row keyed by user_id +
-	// plaid_transaction_id. The caller supplies the post-merge row; this
-	// repo does not enforce field-level merge semantics — see
-	// plaid.MergePlaidUpdate for the policy.
-	// Returns ErrNotFound if no matching row exists (e.g. a `modified`
-	// for a transaction we never saw because it was added+modified+removed
-	// across syncs).
-	UpdateByPlaidTransactionID(ctx context.Context, userID int64, plaidTxnID string, merged model.Transaction) error
-	// SoftDeleteByPlaidTransactionID flips deleted_at for a transaction
-	// matched by user_id + plaid_transaction_id. Returns ErrNotFound when
-	// no live row exists. Idempotent: re-applying on an already-deleted
-	// row returns ErrNotFound (because the soft-delete partial index
-	// hides the row from the scope).
-	SoftDeleteByPlaidTransactionID(ctx context.Context, userID int64, plaidTxnID string) error
-	// FindSoftDeletedByPlaidTransactionIDs returns rows whose deleted_at IS
-	// NOT NULL and whose (user_id, plaid_transaction_id) matches one of the
-	// supplied IDs. Used by the Plaid sync path to detect a re-surfaced
-	// transaction that the user (or a prior sync) had previously soft-deleted
-	// — instead of inserting a duplicate, the service resurrects the row.
-	// Empty input → nil, nil.
-	FindSoftDeletedByPlaidTransactionIDs(ctx context.Context, userID int64, plaidTxnIDs []string) ([]model.Transaction, error)
-	// ResurrectByPlaidTransactionID clears deleted_at on a soft-deleted row
-	// and overlays the merged fields. Returns ErrNotFound when no row exists
-	// (live or soft-deleted) for the key. The caller is expected to pass a
-	// row produced by plaid.MergePlaidUpdate so user-edited fields survive.
-	ResurrectByPlaidTransactionID(ctx context.Context, userID int64, plaidTxnID string, merged model.Transaction) error
 	// CreateTradePair inserts two paired transaction rows in one DB
 	// transaction, generating a shared transfer_pair_id pointing at both
 	// rows' IDs. Used by manual trade entry and Plaid investment-
@@ -151,10 +125,6 @@ type TransactionRepository interface {
 	// legB.TransferPairID = legA.ID — symmetric, so either side can find
 	// its partner with one indexed lookup.
 	CreateTradePair(ctx context.Context, legA, legB *model.Transaction) error
-	// ListByTransferPairID returns the two (or rarely one — e.g. mid-
-	// migration) live transactions sharing a transfer_pair_id, scoped to
-	// the supplied user. Returns ErrNotFound when neither row exists.
-	ListByTransferPairID(ctx context.Context, userID, pairID int64) ([]model.Transaction, error)
 	// ListByAccountAndAsset returns every non-deleted transaction for the
 	// (account, asset) pair ordered by transaction_date ASC, id ASC. Used
 	// by the cost-basis recompute, which walks the entire trade history
@@ -264,11 +234,6 @@ type TransactionRepository interface {
 	SoftDeleteByImportJob(ctx context.Context, userID, jobID int64) (int64, error)
 	// CountLiveByImportJobs counts live rows with no other active support.
 	CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error)
-	// UnlinkTransferPair clears is_transfer+transfer_pair_id on transactionID
-	// and its live partner if the link is mutual, scoped to userID.
-	// Returns ErrNotFound if transactionID doesn't exist or isn't currently
-	// linked as a transfer.
-	UnlinkTransferPair(ctx context.Context, userID, transactionID int64) error
 	// ListUnmatchedTransfers returns the account's live, non-hidden,
 	// unpaired rows in the Transfer category or its subcategories, dated
 	// after after's calendar day when after is non-nil and through through's
@@ -626,110 +591,12 @@ func (r *transactionRepo) ImportBatch(ctx context.Context, txns []model.Transact
 	return res.RowsAffected, nil
 }
 
-func (r *transactionRepo) UpdateByPlaidTransactionID(ctx context.Context, userID int64, plaidTxnID string, merged model.Transaction) error {
-	// Save() needs the row's ID populated to issue an UPDATE rather than
-	// an INSERT; callers should be passing the merged row from a prior
-	// read so ID is set. Defensive: re-resolve if it isn't.
-	if merged.ID == 0 {
-		var existing model.Transaction
-		if err := r.db.WithContext(ctx).
-			Where("user_id = ? AND plaid_transaction_id = ?", userID, plaidTxnID).
-			First(&existing).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return ErrNotFound
-			}
-			return err
-		}
-		merged.ID = existing.ID
-		merged.CreatedAt = existing.CreatedAt
-	}
-	res := r.db.WithContext(ctx).
-		Where("user_id = ? AND plaid_transaction_id = ?", userID, plaidTxnID).
-		Save(&merged)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
-}
-
-// unlinkPartnersOf clears is_transfer+transfer_pair_id on every live
-// transfer partner of the live rows matching cond, so soft-deleting those
-// rows never strands a partner flagged as a transfer to nothing. Trade legs
-// (is_transfer = FALSE) are untouched. Call inside the delete's transaction.
-func unlinkPartnersOf(tx *gorm.DB, userID int64, cond string, args ...any) error {
-	sub := tx.Session(&gorm.Session{NewDB: true}).Model(&model.Transaction{}).
-		Select("id").Where("user_id = ?", userID).Where(cond, args...)
-	return tx.Session(&gorm.Session{NewDB: true}).Model(&model.Transaction{}).
-		Where("user_id = ? AND is_transfer = TRUE AND transfer_pair_id IN (?)", userID, sub).
-		Updates(map[string]any{"is_transfer": false, "transfer_pair_id": nil}).Error
-}
-
 // softDeleteWhere soft-deletes the live rows matching cond in one UPDATE,
 // recording who deleted them (#696) alongside deleted_at. updated_at is left
 // alone, matching GORM's own soft delete.
 func softDeleteWhere(tx *gorm.DB, by string, cond string, args ...any) *gorm.DB {
 	return tx.Model(&model.Transaction{}).Where(cond, args...).
 		UpdateColumns(map[string]any{"deleted_at": time.Now().UTC(), "deleted_by": by})
-}
-
-func (r *transactionRepo) SoftDeleteByPlaidTransactionID(ctx context.Context, userID int64, plaidTxnID string) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := unlinkPartnersOf(tx, userID, "plaid_transaction_id = ?", plaidTxnID); err != nil {
-			return err
-		}
-		res := softDeleteWhere(tx, model.DeletedBySync, "user_id = ? AND plaid_transaction_id = ?", userID, plaidTxnID)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
-}
-
-func (r *transactionRepo) FindSoftDeletedByPlaidTransactionIDs(ctx context.Context, userID int64, plaidTxnIDs []string) ([]model.Transaction, error) {
-	if len(plaidTxnIDs) == 0 {
-		return nil, nil
-	}
-	var out []model.Transaction
-	if err := r.db.WithContext(ctx).Unscoped().
-		Where("user_id = ? AND plaid_transaction_id IN ? AND deleted_at IS NOT NULL", userID, plaidTxnIDs).
-		Find(&out).Error; err != nil {
-		return nil, err
-	}
-	return out, nil
-}
-
-func (r *transactionRepo) ResurrectByPlaidTransactionID(ctx context.Context, userID int64, plaidTxnID string, merged model.Transaction) error {
-	// Locate the existing row Unscoped so we capture its ID + created_at
-	// even though deleted_at is set. Then Save() with DeletedAt zeroed to
-	// flip it back to live.
-	var existing model.Transaction
-	if err := r.db.WithContext(ctx).Unscoped().
-		Where("user_id = ? AND plaid_transaction_id = ?", userID, plaidTxnID).
-		First(&existing).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
-		return err
-	}
-	merged.ID = existing.ID
-	merged.CreatedAt = existing.CreatedAt
-	merged.DeletedAt = gorm.DeletedAt{} // clear soft-delete on the way out
-	res := r.db.WithContext(ctx).Unscoped().
-		Where("user_id = ? AND plaid_transaction_id = ?", userID, plaidTxnID).
-		Save(&merged)
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID int64, scope string, afterID int64, limit int) ([]model.Transaction, error) {
@@ -788,23 +655,6 @@ func (r *transactionRepo) CreateTradePair(ctx context.Context, legA, legB *model
 		}
 		return nil
 	})
-}
-
-func (r *transactionRepo) ListByTransferPairID(ctx context.Context, userID, pairID int64) ([]model.Transaction, error) {
-	if pairID <= 0 {
-		return nil, ErrNotFound
-	}
-	var out []model.Transaction
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ? AND (id = ? OR transfer_pair_id = ?)", userID, pairID, pairID).
-		Order("id ASC").
-		Find(&out).Error; err != nil {
-		return nil, err
-	}
-	if len(out) == 0 {
-		return nil, ErrNotFound
-	}
-	return out, nil
 }
 
 // lockPosition takes a transaction-scoped advisory lock on the (account,
@@ -1174,19 +1024,11 @@ func (r *transactionRepo) SetReviewed(ctx context.Context, userID int64, ids []i
 }
 
 func (r *transactionRepo) SoftDelete(ctx context.Context, userID, id int64) error {
-	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := unlinkPartnersOf(tx, userID, "id = ?", id); err != nil {
-			return err
-		}
-		res := softDeleteWhere(tx, model.DeletedByUser, "user_id = ? AND id = ?", userID, id)
-		if res.Error != nil {
-			return res.Error
-		}
-		if res.RowsAffected == 0 {
-			return ErrNotFound
-		}
-		return nil
-	})
+	res := softDeleteWhere(r.db.WithContext(ctx), model.DeletedByUser, "user_id = ? AND id = ?", userID, id)
+	if res.Error == nil && res.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return res.Error
 }
 
 func (r *transactionRepo) ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error) {
@@ -1213,16 +1055,8 @@ func (r *transactionRepo) ImportJobAssetIDs(ctx context.Context, userID, jobID i
 }
 
 func (r *transactionRepo) SoftDeleteByImportJob(ctx context.Context, userID, jobID int64) (int64, error) {
-	var n int64
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := unlinkPartnersOf(tx, userID, "import_job_id = ?", jobID); err != nil {
-			return err
-		}
-		res := softDeleteWhere(tx, model.DeletedByImportUndo, "user_id = ? AND import_job_id = ?", userID, jobID)
-		n = res.RowsAffected
-		return res.Error
-	})
-	return n, err
+	res := softDeleteWhere(r.db.WithContext(ctx), model.DeletedByImportUndo, "user_id = ? AND import_job_id = ?", userID, jobID)
+	return res.RowsAffected, res.Error
 }
 
 func (r *transactionRepo) CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error) {

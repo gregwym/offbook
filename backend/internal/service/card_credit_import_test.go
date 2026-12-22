@@ -131,7 +131,7 @@ func TestCardCredit_OriginalSamplePreviewCommitUndo(t *testing.T) {
 	if got := byDesc["Shop refund"]; !got.Amount.Equal(decimal.RequireFromString("20")) || got.CategoryID == nil || *got.CategoryID != shopping || got.CategorizationMethod == nil || *got.CategorizationMethod != "manual" {
 		t.Fatalf("refund = %+v", got)
 	}
-	if got := byDesc["Payment received"]; !got.Amount.Equal(decimal.RequireFromString("500")) || got.CategoryID == nil || *got.CategoryID != transfer || got.TransferPairID != nil || got.IsTransfer {
+	if got := byDesc["Payment received"]; !got.Amount.Equal(decimal.RequireFromString("500")) || got.CategoryID == nil || *got.CategoryID != transfer || got.TransferPairID != nil {
 		t.Fatalf("payment = %+v", got)
 	}
 

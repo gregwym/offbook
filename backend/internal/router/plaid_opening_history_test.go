@@ -200,10 +200,10 @@ func TestPlaidInvestmentHistory_FirstOpening(t *testing.T) {
 			itemPath := "/plaid/items/" + itemID
 			sync := func() { call(http.MethodPost, itemPath+"/sync", "", 204) }
 			if staged {
-				call(http.MethodPost, itemPath+"/sync-accounts", "", 200)
+				call(http.MethodPost, itemPath+"/sync", "", 204)
 				check(db.Model(&model.PlaidItem{}).Where("user_id = ? AND plaid_item_id = ?", user.ID, itemID).
 					Update("investment_transactions_enabled", false).Error)
-				call(http.MethodPost, itemPath+"/sync-holdings", "", 200)
+				sync()
 				phase.Store(1)
 				sync()
 				phase.Store(2)

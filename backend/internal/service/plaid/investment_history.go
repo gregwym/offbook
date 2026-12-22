@@ -27,27 +27,6 @@ type SyncInvestmentTransactionsResult struct {
 	assetConflict    bool
 }
 
-// SyncInvestmentTransactions applies the same eligibility and account selection
-// as the combined sync.
-func (s *Service) SyncInvestmentTransactions(ctx context.Context, userID int64, plaidItemID string) (SyncInvestmentTransactionsResult, error) {
-	if !s.Configured() || s.acctRepo == nil || s.txRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
-		return SyncInvestmentTransactionsResult{}, ErrNotConfigured
-	}
-	accounts, err := s.discoverAccounts(ctx, userID, plaidItemID, true)
-	if err != nil || len(accounts.investmentAccountIDs) == 0 {
-		return SyncInvestmentTransactionsResult{}, err
-	}
-	holdings, holdingsErr := s.syncHoldings(ctx, userID, plaidItemID, accounts.portfoliosNeedingHoldings, true, false)
-	if isReauthRequired(holdingsErr) {
-		return SyncInvestmentTransactionsResult{}, holdingsErr
-	}
-	result, err := s.syncInvestmentTransactions(ctx, accounts, holdings)
-	if errors.Is(holdingsErr, errInvestmentAssetConflict) && err == nil {
-		return result, holdingsErr
-	}
-	return result, err
-}
-
 func investmentHistoryStart(linked time.Time) time.Time {
 	year, month, day := linked.UTC().Date()
 	lastDay := time.Date(year-2, month+1, 0, 0, 0, 0, 0, time.UTC).Day()
@@ -59,11 +38,10 @@ func investmentHistoryStart(linked time.Time) time.Time {
 func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery SyncAccountsResult, holdings HoldingsReconcileResult) (SyncInvestmentTransactionsResult, error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	item := discovery.investmentItem
-	token, err := s.box.Decrypt(item.AccessTokenEnc)
+	token, err := s.accessToken(item)
 	if err != nil {
-		return SyncInvestmentTransactionsResult{}, errors.New("plaid: unable to read investment connection")
+		return SyncInvestmentTransactionsResult{}, err
 	}
-	defer zeroBytes(token)
 
 	start := investmentHistoryStart(item.CreatedAt)
 	end := s.nowUTC()
@@ -71,11 +49,10 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	slices.Sort(ids)
 	ids = slices.Compact(ids)
 	fetchCtx, stop := context.WithTimeout(ctx, 2*time.Minute)
-	fetched, err := s.client.FetchInvestmentTransactions(fetchCtx, string(token), ids, start, end)
+	fetched, err := s.client.FetchInvestmentTransactions(fetchCtx, token, ids, start, end)
 	stop()
 	if err != nil {
 		// A failed history request must not discard a valid snapshot.
-		// A replacement connection still has to pass its history check.
 		if holdings.deferred != nil && !isReauthRequired(err) {
 			_, saveErr := s.saveHoldings(ctx, item, *holdings.deferred)
 			if saveErr != nil {
@@ -89,9 +66,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	}
 
 	var result SyncInvestmentTransactionsResult
-	var reviewPending bool
 	var holdingsErr error
-	var reviewWait error
 	var sources []*sourceCapture
 	for _, row := range fetched.Transactions {
 		if row.source != nil {
@@ -132,49 +107,18 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 				}
 			}
 		}
-		state, err := loadItemHistory(tx, item.UserID, item.ID)
-		prepareSourceCaptures(sources, state)
-		if errors.Is(err, ErrRelinkReview) {
-			reviewPending = true
-			return persistSourceCaptures(ctx, tx, item, sources)
-		}
+		connection, err := loadItemAccounts(tx, item)
 		if err != nil {
 			return err
 		}
-		entries := make([]historyEntry, 0, len(fetched.Transactions))
-		for _, row := range fetched.Transactions {
-			if _, ok := selected[row.PlaidAccountID]; !ok {
-				continue
-			}
-			id := row.PlaidTransactionID
-			if strings.EqualFold(row.Type, "cancel") && row.CancelTransactionID != nil {
-				id = *row.CancelTransactionID
-			}
-			entries = append(entries, historyEntry{row.PlaidAccountID, id, "", row.Date, row.Name, row.Amount.Neg()})
-		}
-		reviewPending, err = state.check(tx, entries, true, true)
-		if errors.Is(err, errRelinkLoading) {
-			reviewWait = err
-			return persistSourceCaptures(ctx, tx, item, sources)
-		}
-		if err != nil {
+		prepareSourceCaptures(sources, connection)
+		if err := linkInvestmentHistory(tx, connection, selected, fetched); err != nil {
 			return err
-		}
-		if reviewPending {
-			return persistSourceCaptures(ctx, tx, item, sources)
 		}
 		if holdings.deferred != nil {
-			holdings, holdingsErr = holdings.deferred.apply(ctx, tx, activeItem, state)
+			holdings, holdingsErr = holdings.deferred.apply(ctx, tx, activeItem, connection)
 			if holdingsErr != nil && !errors.Is(holdingsErr, errInvestmentAssetConflict) {
 				return holdingsErr
-			}
-		}
-		for i := range fetched.Transactions {
-			row := &fetched.Transactions[i]
-			row.PlaidTransactionID = state.canonical(row.PlaidAccountID, row.PlaidTransactionID)
-			if row.CancelTransactionID != nil {
-				canonical := state.canonical(row.PlaidAccountID, *row.CancelTransactionID)
-				row.CancelTransactionID = &canonical
 			}
 		}
 		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, holdings, fetched, start, end)
@@ -192,16 +136,49 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 	if result.PairedInserted+result.CashInserted+result.SecurityInserted+result.Cancelled > 0 {
 		service.NotifyClassificationWork()
 	}
-	if reviewPending {
-		return result, ErrRelinkReview
-	}
-	if reviewWait != nil {
-		return result, reviewWait
-	}
 	if result.assetConflict || errors.Is(holdingsErr, errInvestmentAssetConflict) {
 		return result, errInvestmentAssetConflict
 	}
 	return result, nil
+}
+
+// linkInvestmentHistory finds the trades an earlier connection imported for
+// the portfolios this one took over.
+func linkInvestmentHistory(tx *gorm.DB, connection itemAccounts, accounts map[string]model.Account, fetched InvestmentTransactionsResult) error {
+	symbols := make(map[string]string, len(fetched.Securities))
+	for _, security := range fetched.Securities {
+		symbols[security.PlaidSecurityID] = SecuritySymbol(security)
+	}
+	reported := make(map[string][]historyRow)
+	for _, row := range fetched.Transactions {
+		account, ok := accounts[row.PlaidAccountID]
+		if !ok {
+			continue
+		}
+		// Only the amounts matter here, so any other asset ID will do.
+		plan, err := MapInvestmentTransaction(row, account.UserID, account.ID, account.PrimaryQuoteAssetID, -1)
+		if err != nil {
+			continue
+		}
+		entry, symbol := plan.Cash, account.Currency
+		if plan.Security != nil {
+			entry, symbol = plan.Security, ""
+			if row.PlaidSecurityID != nil {
+				symbol = symbols[*row.PlaidSecurityID]
+			}
+		}
+		if entry != nil {
+			reported[row.PlaidAccountID] = append(reported[row.PlaidAccountID], historyRow{row.PlaidTransactionID, entry.TransactionDate, row.Name, symbol, entry.Amount})
+		}
+	}
+	for id := range accounts {
+		if link := connection.takeover(id); link != nil {
+			if _, err := linkHistory(tx, *link, reported[id], true); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 type investmentTransactionKey struct {

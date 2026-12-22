@@ -16,11 +16,6 @@ import (
 
 type observedPositionKey struct{ accountID, assetID int64 }
 
-type ledgerPreviewChange struct {
-	before *model.Transaction
-	after  *model.Transaction
-}
-
 // An absent security with a prior report needs no inferred trade or opening.
 // Compare against reports, not just live positions: a sale may already have
 // brought the ledger to zero. The same check runs without transaction access.

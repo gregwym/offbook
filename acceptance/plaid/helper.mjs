@@ -37,22 +37,13 @@ export async function exchangePublicToken(cookie, publicToken) {
   return res.json()
 }
 
-export async function syncPlaidAccounts(cookie, plaidItemID) {
-  const res = await fetch(`${acceptanceAPIURL()}/plaid/items/${encodeURIComponent(plaidItemID)}/sync-accounts`, {
+// syncPlaidItem runs the sync the Settings page runs. It returns the raw
+// Response so that a test can also look at an expected failure.
+export async function syncPlaidItem(cookie, plaidItemID) {
+  return fetch(`${acceptanceAPIURL()}/plaid/items/${encodeURIComponent(plaidItemID)}/sync`, {
     method: 'POST',
     headers: { cookie },
   })
-  if (!res.ok) throw new Error(`Offbook Plaid account sync failed: HTTP ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-export async function syncPlaidTransactions(cookie, plaidItemID) {
-  const res = await fetch(`${acceptanceAPIURL()}/plaid/items/${encodeURIComponent(plaidItemID)}/sync-transactions`, {
-    method: 'POST',
-    headers: { cookie },
-  })
-  if (!res.ok) throw new Error(`Offbook Plaid transaction sync failed: HTTP ${res.status} ${await res.text()}`)
-  return res.json()
 }
 
 export async function listAccounts(cookie) {
@@ -90,16 +81,6 @@ export async function resetSandboxItemLogin(cookie, plaidItemID) {
     headers: { cookie },
   })
   if (!res.ok) throw new Error(`Offbook sandbox reset-login failed: HTTP ${res.status} ${await res.text()}`)
-}
-
-// attemptSyncTransactions is like syncPlaidTransactions but returns the raw
-// Response instead of throwing on a non-2xx status — used to observe the
-// expected failure once an item's access_token has been forced stale.
-export async function attemptSyncTransactions(cookie, plaidItemID) {
-  return fetch(`${acceptanceAPIURL()}/plaid/items/${encodeURIComponent(plaidItemID)}/sync-transactions`, {
-    method: 'POST',
-    headers: { cookie },
-  })
 }
 
 // createUpdateLinkToken requests a Plaid Link "update mode" token scoped to

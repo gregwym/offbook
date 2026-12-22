@@ -155,51 +155,6 @@ func TestUndoImport_RevertsStatementPositions(t *testing.T) {
 	}
 }
 
-// TestUndoImport_UnlinksTransferPartner is the #488 repro: undoing an import
-// whose row was matched as a transfer must release the surviving partner so
-// it counts as ordinary spending/income again. Single delete behaves alike (#484).
-func TestUndoImport_UnlinksTransferPartner(t *testing.T) {
-	svc, userID, accountID, g := newImportSvc(t)
-	ctx := context.Background()
-	t.Cleanup(func() { g.Where("account_id = ?", accountID).Delete(&model.IngestionJob{}) })
-	t.Cleanup(func() { g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}) })
-
-	other := seedAccount(t, g, userID)
-	assertFree := func(label string, id int64) {
-		var p model.Transaction
-		if err := g.First(&p, id).Error; err != nil {
-			t.Fatal(err)
-		}
-		if p.IsTransfer || p.TransferPairID != nil {
-			t.Errorf("%s: partner is_transfer=%v pair=%v, want unlinked", label, p.IsTransfer, p.TransferPairID)
-		}
-	}
-
-	res, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("t.pdf", "transfer-bytes"), stmtExtraction("900.00"), true)
-	if err != nil {
-		t.Fatalf("import: %v", err)
-	}
-	var rent model.Transaction
-	if err := g.Where("import_job_id = ? AND amount = ?", *res.JobID, decimal.NewFromInt(-100)).First(&rent).Error; err != nil {
-		t.Fatal(err)
-	}
-	partner := seedTransferTxn(t, g, userID, other, "", "100")
-	linkTransferDirect(t, g, &rent, partner)
-	if _, err := svc.UndoImport(ctx, userID, accountID, *res.JobID); err != nil {
-		t.Fatalf("undo: %v", err)
-	}
-	assertFree("import undo", partner.ID)
-
-	// Single delete of one leg releases the other.
-	a := seedTransferTxn(t, g, userID, accountID, "", "-100")
-	b := seedTransferTxn(t, g, userID, other, "", "100")
-	linkTransferDirect(t, g, a, b)
-	if err := svc.SoftDelete(ctx, userID, a.ID); err != nil {
-		t.Fatalf("delete: %v", err)
-	}
-	assertFree("single delete", b.ID)
-}
-
 // TestUndoImport_BlocksOlderWhileNewerStands is the #489 repro: undoing import
 // #1 while import #2 stands is refused; unwinding newest-first works.
 func TestUndoImport_BlocksOlderWhileNewerStands(t *testing.T) {

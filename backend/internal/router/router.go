@@ -90,12 +90,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		WithStatementPositions(gormDB, repository.NewAssetRepository(gormDB))
 	transactionHandler := handler.NewTransactionHandler(transactionSvc)
 
-	// Transfer links: unlinking a confirmed pair (#371, retained after #937).
-	// Read-only over transactionRepo like reconciliationSvc above — no
-	// pii_repo, no new tables.
-	transferMatchingSvc := service.NewTransferMatchingService(transactionRepo)
-	transferHandler := handler.NewTransferHandler(transferMatchingSvc)
-
 	tradeSvc := service.NewTradeService(gormDB, accountRepo, assetRepo, transactionRepo, positionRepo, priceRepo, userRepo)
 	tradeHandler := handler.NewTradeHandler(tradeSvc)
 	assetHandler := handler.NewAssetHandler(assetRepo)
@@ -199,7 +193,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		piiHandler.RegisterAccountRoutes(secured)
 		reconciliationHandler.Register(secured)
 		transactionHandler.Register(secured)
-		transferHandler.Register(secured)
 		tradeHandler.Register(secured)
 		assetHandler.Register(secured)
 		categoryHandler.Register(secured)

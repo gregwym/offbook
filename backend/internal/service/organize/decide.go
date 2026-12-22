@@ -81,7 +81,7 @@ func (b *book) decide(r *row) *group {
 	kind, subtype := strings.ToLower(r.bank.Kind), strings.ToLower(r.bank.Subtype)
 	// Brokers also file rewards and cash dividends under a bare "transfer",
 	// so its name has to say what it was, and the owner confirms it.
-	vague := r.investment() && !r.trade() && kind == "transfer" && subtype == "transfer" && !t.IsTransfer && t.TransferPairID == nil
+	vague := r.investment() && !r.trade() && kind == "transfer" && subtype == "transfer" && t.TransferPairID == nil
 	if !vague && (service.BankTransfer(r.bank.Primary, r.bank.Detailed) || kind == "transfer" || subtype == "transfer" || b.cats.isTransfer(mapped)) {
 		if id := b.cats.bySlug[model.TransferCategorySlug]; id != 0 {
 			g.local = suggestion{category: id, source: fromBank, ready: true, reason: "The bank reports a transfer between accounts"}

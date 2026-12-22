@@ -230,7 +230,7 @@ func TestPlaidSync_SoftDeletedReSurfaces(t *testing.T) {
 	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
-	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-resurface", AccessTokenEnc: enc, Status: "active"}
+	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-resurface", AccessTokenEnc: enc, Status: "active", Cursor: ptr("earlier")}
 	if err := itemRepo.Create(context.Background(), item); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}

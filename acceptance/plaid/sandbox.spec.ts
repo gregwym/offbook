@@ -5,8 +5,7 @@ import {
   listAccounts,
   listTransactions,
   plaidSandboxPublicToken,
-  syncPlaidAccounts,
-  syncPlaidTransactions,
+  syncPlaidItem,
 } from './helper.mjs'
 
 const plaidConfigured = Boolean(process.env.PLAID_CLIENT_ID && process.env.PLAID_SECRET)
@@ -30,26 +29,19 @@ test.describe('Plaid sandbox acceptance', () => {
       const plaidItemID = exchange.data.item_id
       expect(plaidItemID).toBeTruthy()
 
-      const accountSync = await syncPlaidAccounts(cookie, plaidItemID)
-      expect(accountSync.data.created + accountSync.data.updated).toBeGreaterThan(0)
+      // The bank may still be preparing its first transactions.
+      await expect.poll(async () => {
+        expect((await syncPlaidItem(cookie, plaidItemID)).status).toBe(204)
+        return (await listTransactions(cookie)).total
+      }, { timeout: 60_000, intervals: [3_000] }).toBeGreaterThan(0)
 
       const accounts = await listAccounts(cookie)
-      expect(accounts.total).toBeGreaterThan(0)
       expect(accounts.data.some((account: { plaid_item_id?: string }) => account.plaid_item_id === plaidItemID)).toBe(true)
 
-      const firstTxnSync = await syncPlaidTransactions(cookie, plaidItemID)
-      expect(firstTxnSync.data.inserted).toBeGreaterThan(0)
-      expect(firstTxnSync.data.failed).toBe(0)
-
-      const transactionsAfterFirstSync = await listTransactions(cookie)
-      expect(transactionsAfterFirstSync.total).toBeGreaterThan(0)
-
-      const secondTxnSync = await syncPlaidTransactions(cookie, plaidItemID)
-      expect(secondTxnSync.data.inserted).toBe(0)
-      expect(secondTxnSync.data.failed).toBe(0)
-
-      const transactionsAfterSecondSync = await listTransactions(cookie)
-      expect(transactionsAfterSecondSync.total).toBe(transactionsAfterFirstSync.total)
+      expect((await syncPlaidItem(cookie, plaidItemID)).status).toBe(204)
+      const transactions = (await listTransactions(cookie)).data as { plaid_transaction_id?: string }[]
+      const ids = transactions.flatMap((row) => row.plaid_transaction_id ?? [])
+      expect(new Set(ids).size).toBe(ids.length)
     } finally {
       await deleteThrowawayUsers('plaid')
     }

@@ -157,7 +157,7 @@ func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) 
 // trade the owner has not settled from then on.
 func (r ClassificationRepository) Rows(ctx context.Context, uid int64, since *time.Time) ([]model.Transaction, error) {
 	inbox := (&transactionRepo{db: r.db}).filtered(ctx, uid, TransactionFilter{Reviewed: new(false)}).Select("id")
-	open := r.db.Where("t.source = 'plaid' AND t.category_id IS NULL AND t.categorization_method IS NULL AND NOT t.is_transfer")
+	open := r.db.Where("t.source = 'plaid' AND t.category_id IS NULL AND t.categorization_method IS NULL")
 	if since != nil {
 		open = r.db.Where("NOT txn_in_transfer_category(t.category_id) AND (t.reviewed_at IS NULL OR t.reviewed_at < ?)", *since)
 	}

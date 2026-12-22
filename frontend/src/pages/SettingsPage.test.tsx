@@ -64,13 +64,12 @@ describe('SettingsPage smoke', () => {
       })),
       http.get(`${API}/plaid/items/relink-bank/relink`, () => HttpResponse.json({
         data: confirmed ? null : {
-          kind: 'account',
           account: { id: 11, name: 'Incoming checking', mask: '1234', account_type: 'checking', currency: 'USD' },
           accounts: [{ id: 2, name: 'Original checking', last_four: '1234' }],
         },
       })),
       http.post(`${API}/plaid/items/relink-bank/relink`, async ({ request }) => {
-        expect(await request.json()).toEqual({ kind: 'account', review_id: 11, match_id: 2 })
+        expect(await request.json()).toEqual({ review_id: 11, match_id: 2 })
         confirmed = true
         return new HttpResponse(null, { status: 204 })
       }),
@@ -142,7 +141,7 @@ describe('SettingsPage smoke', () => {
         }),
       ),
       http.post(`${API}/plaid/link/token`, () =>
-        HttpResponse.json({ error: 'plaid is not configured on this instance', code: 'PLAID_NOT_CONFIGURED' }, { status: 503 }),
+        HttpResponse.json({ error: 'Plaid is not configured on this instance. Ask the admin to set PLAID_CLIENT_ID and PLAID_SECRET.', code: 'PLAID_NOT_CONFIGURED' }, { status: 503 }),
       ),
     )
     renderPage(<SettingsPage />)
@@ -238,42 +237,29 @@ describe('SettingsPage smoke', () => {
     expect(screen.queryByText(/Reauthorize to share/)).not.toBeInTheDocument()
   })
 
-  it('undoes a pending replacement and resumes the original connection from Settings', async () => {
+  it('says when a newer connection took over, and lets the owner disconnect the old one', async () => {
     const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const connection = { user_id: 1, status: 'active', last_sync_status: 'ok', institution_name: 'Example Bank' }
-    const original = { ...connection, id: 1, plaid_item_id: 'original', created_at: '2026-01-01T00:00:00Z' }
-    const replacement = { ...connection, id: 2, plaid_item_id: 'replacement', created_at: '2026-02-01T00:00:00Z', replaces_item_id: 'original', replacement_pending: true, needs_relink_review: true }
-    let rows = [original, replacement]
-    const calls: string[] = []
+    const current = { ...connection, id: 2, plaid_item_id: 'new', created_at: '2026-02-01T00:00:00Z' }
+    let rows = [{ ...connection, id: 1, plaid_item_id: 'old', created_at: '2026-01-01T00:00:00Z', replaced: true }, current]
     server.use(
       http.get(`${API}/plaid/items`, () => HttpResponse.json({ data: rows, total: rows.length })),
-      http.delete(`${API}/plaid/items/replacement`, ({ request }) => {
-        calls.push(new URL(request.url).search)
-        rows = [original]
-        return HttpResponse.json({ data: { item_id: 'original' } })
-      }),
-      http.post(`${API}/plaid/items/original/sync`, () => {
-        calls.push('original sync')
+      http.delete(`${API}/plaid/items/old`, () => {
+        rows = [current]
         return new HttpResponse(null, { status: 204 })
       }),
     )
     try {
       renderPage(<SettingsPage />)
-      const undo = await screen.findByRole('button', { name: /^Undo replacement Example Bank/ })
-      expect(screen.getByRole('button', { name: /^Review connection for Example Bank, connected/ })).toBeInTheDocument()
-      expect(screen.getAllByRole('button', { name: /^Sync Example Bank, connected/ })).toHaveLength(2)
-      expect(screen.getByRole('button', { name: /^Disconnect Example Bank, connected/ })).toBeDisabled()
-      fireEvent.click(undo)
-      expect(confirmation).toHaveBeenCalledWith(expect.stringContaining('original connection'))
-      await waitFor(() => expect(undo).not.toBeInTheDocument())
-      expect(calls).toEqual(['?undo_replacement=true', 'original sync'])
+      const note = await screen.findByText(/newer connection now updates these accounts/)
+      const [old] = screen.getAllByRole('button', { name: /^Disconnect Example Bank, connected/ })
+      fireEvent.click(old)
+      await waitFor(() => expect(note).not.toBeInTheDocument())
       expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
     } finally {
       confirmation.mockRestore()
     }
   })
-
-
 })
 
 // #573: a user adds a category (optionally grouped), sees it listed and

@@ -2,7 +2,7 @@
 
 Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the report exclusion of proposed pairs from #371, #447 and #510. Transfer matching, confirmation, dismissal and unlinking remained at the time.
 
-> **Superseded in part by [ADR 0039](0039-reconciliation-unmatched-transfers.md) (#937):** the **Possible transfers** queue, confirmation, dismissal and their routes, MCP actions and history view are removed. Category-based reporting and unlinking remain; reconciliation hints for one-sided Transfer rows now live under a mismatched checkpoint and are computed on read.
+> **Superseded in part by [ADR 0039](0039-reconciliation-unmatched-transfers.md) (#937):** the **Possible transfers** queue, confirmation, dismissal and their routes, MCP actions and history view are removed. Category-based reporting remains; reconciliation hints for one-sided Transfer rows now live under a mismatched checkpoint and are computed on read. [ADR 0045](0045-one-connection-per-account.md) removed the remaining links between transfer rows and the `is_transfer` flag.
 
 ## Context
 

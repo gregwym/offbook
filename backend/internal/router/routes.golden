@@ -18,7 +18,6 @@ GET /api/v1/accounts/:id/imports
 GET /api/v1/accounts/:id/pii
 GET /api/v1/accounts/:id/plaid-sources
 GET /api/v1/accounts/:id/plaid-sources/:source_id
-GET /api/v1/accounts/:id/plaid-sources/preview
 GET /api/v1/accounts/:id/reconciliation
 GET /api/v1/accounts/:id/shares
 GET /api/v1/accounts/:id/transactions/evidence
@@ -110,15 +109,9 @@ POST /api/v1/organize/run
 POST /api/v1/organize/run/pause
 POST /api/v1/plaid/errors/:error_id/dismiss
 POST /api/v1/plaid/errors/:error_id/retry
-POST /api/v1/plaid/items/:item_id/archived-history
-POST /api/v1/plaid/items/:item_id/archived-history/undo
 POST /api/v1/plaid/items/:item_id/relink
 POST /api/v1/plaid/items/:item_id/sandbox/reset-login
 POST /api/v1/plaid/items/:item_id/sync
-POST /api/v1/plaid/items/:item_id/sync-accounts
-POST /api/v1/plaid/items/:item_id/sync-holdings
-POST /api/v1/plaid/items/:item_id/sync-investment-transactions
-POST /api/v1/plaid/items/:item_id/sync-transactions
 POST /api/v1/plaid/link/exchange
 POST /api/v1/plaid/link/token
 POST /api/v1/prices/refresh
@@ -126,7 +119,6 @@ POST /api/v1/savings-goals
 POST /api/v1/savings-goals/:id/contributions
 POST /api/v1/setup/admin
 POST /api/v1/transactions
-POST /api/v1/transactions/:id/unlink-transfer
 POST /api/v1/transactions/bulk-edit
 POST /api/v1/transactions/bulk-edit/undo
 POST /api/v1/transactions/import/jobs/:job_id/commit

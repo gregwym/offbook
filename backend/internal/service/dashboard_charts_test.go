@@ -83,7 +83,6 @@ func seedChartTxn(t *testing.T, g *gorm.DB, userID, accountID int64, categoryID 
 		UserID: userID, AccountID: accountID, CategoryID: categoryID,
 		Amount:          amt,
 		TransactionDate: date, Source: "manual",
-		IsTransfer: isTransfer,
 	}
 	if err := g.Create(tx).Error; err != nil {
 		t.Fatalf("seed: %v", err)
@@ -826,7 +825,6 @@ func seedMerchantTxn(
 		Amount:           amt,
 		TransactionDate:  date,
 		Source:           "manual",
-		IsTransfer:       isTransfer,
 	}
 	if err := g.Create(tx).Error; err != nil {
 		t.Fatalf("seed merchant txn: %v", err)

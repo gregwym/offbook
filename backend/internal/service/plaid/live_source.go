@@ -142,16 +142,15 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 		}
 		window = sourceWindow{from: *in.From, to: *in.To, limit: in.Limit, offset: in.Offset}
 	}
-	token, err := s.box.Decrypt(item.AccessTokenEnc)
+	token, err := s.accessToken(item)
 	if err != nil {
 		return out, ErrSourceUnavailable
 	}
-	defer zeroBytes(token)
 	product := "investments"
 	if in.View == "bank_transactions" {
 		product = "transactions"
 	}
-	provider, err := checkedSourceItem(ctx, client, string(token), item.PlaidItemID, product)
+	provider, err := checkedSourceItem(ctx, client, token, item.PlaidItemID, product)
 	if err != nil {
 		return out, err
 	}
@@ -169,7 +168,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 	switch in.View {
 	case "holdings":
 		out.Endpoint = "/investments/holdings/get"
-		batch, err := client.readHoldings(ctx, string(token), bindings.externalAccount)
+		batch, err := client.readHoldings(ctx, token, bindings.externalAccount)
 		if err != nil {
 			return out, err
 		}
@@ -190,7 +189,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 		if provider.Status.Transactions != nil {
 			out.LastPlaidUpdate = provider.Status.Transactions.LastSuccessfulUpdate
 		}
-		page, err := client.readBankPage(ctx, string(token), bindings.externalAccount, window)
+		page, err := client.readBankPage(ctx, token, bindings.externalAccount, window)
 		if err != nil {
 			return out, err
 		}
@@ -209,7 +208,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 		out.Data = rows
 	case "investment_transactions":
 		out.Endpoint = "/investments/transactions/get"
-		page, err := client.readInvestmentPage(ctx, string(token), bindings.externalAccount, window)
+		page, err := client.readInvestmentPage(ctx, token, bindings.externalAccount, window)
 		if err != nil {
 			return out, err
 		}

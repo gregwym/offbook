@@ -1,7 +1,7 @@
 # ADR 0011: Plaid `/transactions/sync` — Per-Row DLQ, Cursor Advances on Partial Failure
 
 ## Status
-Accepted
+Accepted. The code named here as `SyncTransactions` is now the bank import inside `SyncItem` ([ADR 0045](0045-one-connection-per-account.md)).
 
 ## Context
 Until this ADR, `service/plaid.SyncTransactions` was all-or-nothing per item: a single bad row (decimal overflow, malformed date, validation error, transient DB error on one INSERT) rolled back the entire transaction and left the Plaid sync cursor stuck on the prior page. The next sync re-fetched the same delta, hit the same bad row, and rolled back again. For a 10k-row initial pull with one poison row, 9,999 good rows were lost on every attempt and the user had no path forward short of manual SQL.

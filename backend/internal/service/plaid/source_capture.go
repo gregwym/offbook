@@ -22,8 +22,9 @@ type sourceCapture struct {
 	security json.RawMessage
 	ledgerID string
 	replaces string
-	prior    *plaidsource.Row
-	current  bool
+	prior    *plaidsource.Row // the saved original this one repeats
+	current  bool             // prior is the version in the ledger
+	revised  bool             // earlier versions are saved, but not this one
 }
 
 func newSourceCapture(product, event, account, id, date, request string, at time.Time, payload json.RawMessage) *sourceCapture {
@@ -50,13 +51,16 @@ func (s *sourceCapture) outcome(outcome, reason string) {
 	}
 }
 
-func prepareSourceCaptures(sources []*sourceCapture, history itemHistory) {
+// prepareSourceCaptures sets what holds unless the import says otherwise: a
+// record of an account that follows another connection is only kept, and one
+// of an account the owner still has to place waits.
+func prepareSourceCaptures(sources []*sourceCapture, accounts itemAccounts) {
 	for _, source := range sources {
-		link := history.accounts[source.row.ProviderAccountID]
-		if link.AccountID != nil {
-			source.bind(*link.AccountID, history.canonical(source.row.ProviderAccountID, source.row.ProviderID))
+		id := source.row.ProviderAccountID
+		if link := accounts.links[id]; link.AccountID != nil {
+			source.bind(*link.AccountID, source.row.ProviderID)
 		}
-		if link.Retired {
+		if accounts.standsBy(id) {
 			source.outcome("ignored", "account_retired")
 		} else {
 			source.outcome("pending_review", "account_or_history_review")

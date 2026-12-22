@@ -56,7 +56,7 @@ func TestBudgetService_MonthSummary_AddsUpToInsightsSpending(t *testing.T) {
 		}
 		tx := &model.Transaction{
 			UserID: userID, AccountID: acc.ID, CategoryID: cat, Amount: decimal.RequireFromString(amount),
-			TransactionDate: on, Source: "manual", IsTransfer: transfer,
+			TransactionDate: on, Source: "manual",
 		}
 		if err := g.Create(tx).Error; err != nil {
 			t.Fatalf("seed txn: %v", err)

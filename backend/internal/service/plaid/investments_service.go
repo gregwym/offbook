@@ -90,26 +90,14 @@ func (p completePortfolio) covers(currency string, cashID int64) bool {
 	return p.currency == currency && (!p.hasCashOrMargin || p.held[cashID])
 }
 
-// SyncHoldings reconciles one reported balance per account and resolved asset.
-func (s *Service) SyncHoldings(ctx context.Context, userID int64, plaidItemID string) (HoldingsReconcileResult, error) {
-	result, err := s.syncHoldings(ctx, userID, plaidItemID, nil, false, true)
-	if err == nil && result.deferred != nil {
-		return HoldingsReconcileResult{}, errRelinkLoading
-	}
-	return result, err
-}
-
 func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID string, portfoliosNeedingHoldings []string, withHistory, recordStatus bool) (result HoldingsReconcileResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil || s.assetRepo == nil || s.positionRepo == nil || s.db == nil {
 		return HoldingsReconcileResult{}, ErrNotConfigured
 	}
-	item, err := s.itemRepo.GetByPlaidItemID(ctx, userID, plaidItemID)
+	item, err := findItem(ctx, s.itemRepo, userID, plaidItemID)
 	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return HoldingsReconcileResult{}, ErrItemNotFound
-		}
-		return HoldingsReconcileResult{}, fmt.Errorf("plaid: lookup item: %w", err)
+		return HoldingsReconcileResult{}, err
 	}
 	statusCtx := context.WithoutCancel(ctx)
 	if recordStatus {
@@ -123,14 +111,13 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 			s.recordSyncFailure(statusCtx, item, retErr)
 		}
 	}()
-	tokenBytes, err := s.box.Decrypt(item.AccessTokenEnc)
+	token, err := s.accessToken(item)
 	if err != nil {
-		return HoldingsReconcileResult{}, fmt.Errorf("plaid: decrypt access_token: %w", err)
+		return HoldingsReconcileResult{}, err
 	}
-	defer zeroBytes(tokenBytes)
 
 	started := s.nowUTC()
-	snapshot, err := s.client.FetchHoldings(ctx, string(tokenBytes))
+	snapshot, err := s.client.FetchHoldings(ctx, token)
 	if err != nil {
 		return HoldingsReconcileResult{}, err
 	}
@@ -146,7 +133,7 @@ func (s *Service) syncHoldings(ctx context.Context, userID int64, plaidItemID st
 }
 
 func (s *Service) saveHoldings(ctx context.Context, item *model.PlaidItem, plan holdingsImport) (HoldingsReconcileResult, error) {
-	userID, recordStatus := item.UserID, plan.recordStatus
+	userID := item.UserID
 	var result HoldingsReconcileResult
 	var reconcileErr error
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -157,24 +144,11 @@ func (s *Service) saveHoldings(ctx context.Context, item *model.PlaidItem, plan 
 		if _, err := itemRepo.GetByID(ctx, userID, item.ID); err != nil {
 			return err
 		}
-		state, err := loadItemHistory(tx, userID, item.ID)
+		connection, err := loadItemAccounts(tx, item)
 		if err != nil {
 			return err
 		}
-		if state.awaitingHistory(true) {
-			// Keep this snapshot in memory until the investment history
-			// check can reconcile holdings and trades in one transaction.
-			result.deferred = &plan
-			if recordStatus {
-				message := errRelinkLoading.Error()
-				if item.LastSyncError != nil && strings.Contains(*item.LastSyncError, ErrRelinkReview.Error()) {
-					message = *item.LastSyncError
-				}
-				return itemRepo.UpdateSyncStatus(ctx, userID, item.ID, "error", &message)
-			}
-			return nil
-		}
-		result, reconcileErr = plan.apply(ctx, tx, item, state)
+		result, reconcileErr = plan.apply(ctx, tx, item, connection)
 		if reconcileErr == nil || errors.Is(reconcileErr, errInvestmentAssetConflict) {
 			if err := result.recordReports(ctx, tx, userID); err != nil {
 				return err
@@ -198,8 +172,8 @@ type holdingsImport struct {
 	recordStatus bool
 }
 
-func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, state itemHistory) (HoldingsReconcileResult, error) {
-	snapshot, userID, plaidItemID, asOf := h.snapshot, item.UserID, item.PlaidItemID, h.asOf
+func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, connection itemAccounts) (HoldingsReconcileResult, error) {
+	snapshot, userID, asOf := h.snapshot, item.UserID, h.asOf
 	result := HoldingsReconcileResult{Holdings: len(snapshot.Holdings)}
 	groups := groupHoldings(snapshot.Holdings)
 	snapshot.Holdings = uniqueReportedHoldings(snapshot.Holdings)
@@ -224,24 +198,11 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		}
 	}
 
-	holdingSecurities := make(map[string]string)
 	for _, h := range h.snapshot.Holdings {
-		security, known := securities[h.PlaidSecurityID]
-		if !known {
-			continue
-		}
-		// A missing quantity is a partial response. Keep its trades and
-		// other reports, but do not use it to establish a live security.
-		if h.MissingQuantity || !h.Quantity.IsZero() {
+		// A missing quantity is a partial response. Keep its trades and other
+		// reports, but do not count the account as missing.
+		if _, known := securities[h.PlaidSecurityID]; known && (h.MissingQuantity || !h.Quantity.IsZero()) {
 			delete(missing, h.PlaidAccountID)
-		}
-		if !h.Quantity.IsZero() {
-			symbol := SecuritySymbol(security)
-			if id, seen := holdingSecurities[symbol]; !seen {
-				holdingSecurities[symbol] = h.PlaidSecurityID
-			} else if id != h.PlaidSecurityID {
-				holdingSecurities[symbol] = ""
-			}
 		}
 	}
 	accountIDCache := map[string]accountRef{}
@@ -250,12 +211,10 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	var assetConflict bool
 
 	for id := range missing {
-		if !state.accounts[id].Retired {
+		if connection.open(id) {
 			return result, errors.New("investment holdings missing for a reported balance; retry sync in Linked Institutions")
 		}
 	}
-	acctRepo := repository.NewAccountRepository(tx)
-
 	priceRepo := repository.NewPriceRepository(tx)
 
 	assets := repository.NewAssetRepository(tx)
@@ -289,10 +248,10 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	identities := make(map[observedPositionKey][]investmentSecurityKey)
 	positions := make(map[observedPositionKey]reportedPosition)
 	for _, h := range snapshot.Holdings {
-		if state.accounts[h.PlaidAccountID].Retired {
+		if !connection.open(h.PlaidAccountID) {
 			continue
 		}
-		ref, err := resolveAccount(ctx, acctRepo, userID, plaidItemID, h.PlaidAccountID, accountIDCache)
+		ref, err := resolveAccount(ctx, tx, item, h.PlaidAccountID, accountIDCache)
 		if err != nil {
 			// No local account — caller should have run sync-accounts.
 			return result, fmt.Errorf("plaid: holdings: %w", err)
@@ -336,10 +295,6 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 				}
 			}
 			continue
-		}
-		if err == nil && !conflicting && !h.Quantity.IsZero() && SecurityKind(security.Type, security.IsCashEquivalent) == model.AssetKindCrypto {
-			err = repairLegacyCryptoHolding(ctx, tx, assets, userID, ref.ID, assetID,
-				holdingSecurities[SecuritySymbol(security)] == h.PlaidSecurityID)
 		}
 		if errors.Is(err, errInvestmentAssetConflict) {
 			assetConflict = true
@@ -428,7 +383,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	// An explicitly empty portfolio still needs a current ledger projection.
 	// A bank sync can succeed or fail independently on the same connection.
 	for id, portfolio := range complete {
-		if len(portfolio.held) != 0 || state.accounts[id].Retired ||
+		if len(portfolio.held) != 0 || !connection.open(id) ||
 			(h.required != nil && !slices.Contains(h.required, id)) {
 			continue
 		}
@@ -446,7 +401,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			continue
 		}
 		id := prior.PlaidAccountID
-		if state.accounts[id].Retired {
+		if !connection.open(id) {
 			continue
 		}
 		if h.required != nil && !slices.Contains(h.required, id) {

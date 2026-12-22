@@ -168,7 +168,6 @@ export const transaction1: Transaction = {
   external_id: null,
   plaid_transaction_id: null,
   categorization_method: 'manual',
-  is_transfer: false,
   transfer_pair_id: null,
   notes: null,
   created_at: now,

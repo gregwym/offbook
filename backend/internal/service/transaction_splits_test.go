@@ -152,7 +152,6 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	txRepo := repository.NewTransactionRepository(g)
 	from, to := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	spend := func() (sa, sb decimal.Decimal) {
 		spent, err := categorySpend(ctx, g, userID, from, to)
@@ -167,7 +166,7 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 			t.Fatal(err)
 		}
 		cur.Amount = d(amount)
-		if err := txRepo.UpdateByPlaidTransactionID(ctx, userID, ptxn, *cur); err != nil {
+		if err := g.Save(cur).Error; err != nil {
 			t.Fatal(err)
 		}
 	}

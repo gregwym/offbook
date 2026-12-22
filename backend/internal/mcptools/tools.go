@@ -76,7 +76,7 @@ type undoInput struct {
 
 type refreshInput struct {
 	ItemID    string       `json:"item_id,omitempty" jsonschema:"Sync this bank connection now. IDs are in the sync.connections view."`
-	AccountID mcpserver.ID `json:"account_id,omitempty" jsonschema:"Read this bank or card account's whole history again to fill in original records and descriptions its entries lack. Entries stay as they are."`
+	AccountID mcpserver.ID `json:"account_id,omitempty" jsonschema:"Read everything the bank still has for this account again. Books what is missing and applies the bank's corrections. Your own changes and deletions stay."`
 	Prices    bool         `json:"prices,omitempty" jsonschema:"Fetch current prices for your holdings."`
 }
 
@@ -122,12 +122,17 @@ func (src Sources) refresh(ctx context.Context, userID int64, in refreshInput) (
 	case in == refreshInput{Prices: true}:
 		return src.Prices.RefreshForUser(ctx, userID)
 	case in.AccountID != 0 && in == refreshInput{AccountID: in.AccountID}:
-		return src.Plaid.RefillOriginals(ctx, userID, int64(in.AccountID))
+		return synced(map[string]mcpserver.ID{"read_again": in.AccountID}, src.Plaid.RereadHistory(ctx, userID, int64(in.AccountID)))
 	case in.ItemID != "" && in == refreshInput{ItemID: in.ItemID}:
-		if err := src.Plaid.SyncItem(ctx, userID, in.ItemID); err != nil {
-			return nil, service.NewInputError("this connection did not finish syncing; the sync.connections view shows its status")
-		}
-		return map[string]string{"synced": in.ItemID}, nil
+		return synced(map[string]string{"synced": in.ItemID}, src.Plaid.SyncItem(ctx, userID, in.ItemID))
 	}
 	return nil, service.NewInputError("choose one of item_id, account_id or prices")
+}
+
+func synced(done any, err error) (any, error) {
+	var known *service.InputError
+	if err == nil || errors.As(err, &known) {
+		return done, err
+	}
+	return nil, service.NewInputError("this connection did not finish syncing; the sync.connections view shows its status")
 }

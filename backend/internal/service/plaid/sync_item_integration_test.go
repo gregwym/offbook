@@ -320,7 +320,7 @@ func checkBrokerageClosedHolding(t *testing.T, mode, closing string) {
 	}
 	id := "transfer-only"
 	movement := model.Transaction{UserID: userID, AccountID: initial.AccountID, AssetID: coin.ID, Amount: decimal.NewFromInt(-2),
-		Source: "plaid", PlaidTransactionID: &id, Kind: model.KindFlow, IsTransfer: true, TransactionDate: time.Now().UTC()}
+		Source: "plaid", PlaidTransactionID: &id, Kind: model.KindFlow, TransactionDate: time.Now().UTC()}
 	if err := g.Create(&movement).Error; err != nil {
 		t.Fatal(err)
 	}

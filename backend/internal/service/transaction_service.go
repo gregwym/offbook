@@ -523,8 +523,8 @@ type SplitInput struct {
 	Note       *string
 }
 
-// ReplaceSplits sets the category splits of a transaction (#438). Rules: flow,
-// non-transfer rows only; at least 2 lines (empty clears); every line non-zero
+// ReplaceSplits sets the category splits of a transaction (#438). Rules: flow
+// rows only; at least 2 lines (empty clears); every line non-zero
 // with the parent's sign; lines sum EXACTLY to the parent amount (decimal).
 // The parent's amount/ledger effect is never touched.
 func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64, in []SplitInput) (*model.Transaction, error) {
@@ -534,8 +534,8 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 	}
 	var splits []model.TransactionSplit
 	if len(in) > 0 {
-		if t.Kind != model.KindFlow || t.IsTransfer {
-			return nil, fmt.Errorf("%w: only non-transfer flow transactions can be split", ErrInvalidSplits)
+		if t.Kind != model.KindFlow {
+			return nil, fmt.Errorf("%w: only ordinary transactions can be split", ErrInvalidSplits)
 		}
 		if len(in) < 2 {
 			return nil, fmt.Errorf("%w: need at least 2 lines", ErrInvalidSplits)

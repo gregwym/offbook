@@ -13,7 +13,7 @@ import (
 )
 
 var (
-	errMissingBankAmount = errors.New("plaid: missing transaction amount")
+	errMissingBankAmount = invalidBankRow{errors.New("plaid: missing transaction amount")}
 	errBankAmountRange   = errors.New("plaid: transaction amount exceeds ledger precision")
 )
 
@@ -58,10 +58,10 @@ func fitsLedgerAmount(v decimal.Decimal) bool {
 // win on subsequent updates — see MergePlaidUpdate.
 func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, mapper *CategoryMapper, rules []categorization.CompiledRule) (model.Transaction, error) {
 	if p.PlaidTransactionID == "" {
-		return model.Transaction{}, fmt.Errorf("plaid: transaction_id empty")
+		return model.Transaction{}, invalidBankRow{fmt.Errorf("plaid: transaction_id empty")}
 	}
 	if p.PlaidAccountID == "" {
-		return model.Transaction{}, fmt.Errorf("plaid: account_id empty for transaction %s", p.PlaidTransactionID)
+		return model.Transaction{}, invalidBankRow{fmt.Errorf("plaid: account_id empty for transaction %s", p.PlaidTransactionID)}
 	}
 
 	if p.Amount == nil {
@@ -73,14 +73,14 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, m
 
 	txDate, err := time.Parse("2006-01-02", p.Date)
 	if err != nil {
-		return model.Transaction{}, fmt.Errorf("plaid: parse date %q: %w", p.Date, err)
+		return model.Transaction{}, invalidBankRow{fmt.Errorf("plaid: parse date %q: %w", p.Date, err)}
 	}
 
 	var postedDate *time.Time
 	if p.AuthorizedDate != nil {
 		pd, err := time.Parse("2006-01-02", *p.AuthorizedDate)
 		if err != nil {
-			return model.Transaction{}, fmt.Errorf("plaid: parse authorized_date %q: %w", *p.AuthorizedDate, err)
+			return model.Transaction{}, invalidBankRow{fmt.Errorf("plaid: parse authorized_date %q: %w", *p.AuthorizedDate, err)}
 		}
 		postedDate = &pd
 	}
@@ -166,7 +166,7 @@ func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, acc
 	// User-edited fields — preserve. Intentionally not enumerated as
 	// "deny-list overlay" because the safer default for unknown future
 	// fields is "leave it alone".
-	//   existing.Notes, existing.IsTransfer, existing.TransferPairID,
+	//   existing.Notes, existing.TransferPairID,
 	//   existing.MerchantEditedAt remain on `merged`.
 	return merged, nil
 }
@@ -186,7 +186,7 @@ func (s *Service) mergeSynced(tx *gorm.DB, old model.Transaction, pt PlaidTransa
 	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM transaction_splits WHERE transaction_id = ? AND user_id = ?)", old.ID, old.UserID).Scan(&split).Error; err != nil {
 		return model.Transaction{}, err
 	}
-	if split || old.IsTransfer || old.TransferPairID != nil || old.RestoredAfterUserDeleteAt != nil ||
+	if split || old.TransferPairID != nil || old.RestoredAfterUserDeleteAt != nil ||
 		(old.DeletedBy != nil && *old.DeletedBy == model.DeletedByUser) {
 		next.CategoryID, next.CategorizationMethod, next.CategorizationRuleID = old.CategoryID, old.CategorizationMethod, old.CategorizationRuleID
 		return next, nil
@@ -225,3 +225,8 @@ func ReviveSoftDeleted(existing model.Transaction, merged *model.Transaction, no
 		merged.RestoredAfterUserDeleteAt = &t
 	}
 }
+
+// invalidBankRow is a record the bank sent without something it must have.
+type invalidBankRow struct{ error }
+
+func (e invalidBankRow) Unwrap() error { return e.error }
