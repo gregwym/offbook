@@ -257,8 +257,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const leftAfter = (saved: Assignment[]) =>
     result?.inbox && Math.max(0, result.inbox.total - saved.reduce((n, g) => n + (g.unreviewed ?? 0), 0))
   const left = leftAfter(selected)
+  // A later preview may not repeat a proposal a row was given.
+  const given = new Set(Object.values(choices))
+  const kept = Object.fromEntries(proposals.filter(p => given.has(p.key)).map(p => [p.key, p.draft]))
   const draft: ReviewDraft = {
-    state: { picks, choices, drafts, own, excluded },
+    state: { picks, choices, drafts: { ...drafts, ...kept }, own, excluded },
     rows: assigned.map(g => ({ key: g.key, ids: (g.transactions ?? []).map(t => t.id), picked: picked(g) })),
   }
   const first = proposals.length ? 1 : groups.length ? 2 : 3
