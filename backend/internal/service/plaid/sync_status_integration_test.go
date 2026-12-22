@@ -12,7 +12,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -112,7 +111,6 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -123,7 +121,7 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	// Phase 1: forced error.
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-status"); err == nil {
@@ -236,7 +234,6 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -248,7 +245,7 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(fake)
 
 	// First sync call hits the forced 500 → error path → notifier fires.
@@ -347,7 +344,6 @@ func TestPlaidSync_NotifiesOnceAcrossRepeatedErrorRetries(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -359,7 +355,7 @@ func TestPlaidSync_NotifiesOnceAcrossRepeatedErrorRetries(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(fake)
 
 	// Attempts 1-3 all fail (never -> error, then error -> error twice more).
@@ -423,7 +419,6 @@ func TestPlaidSync_ReauthRequiredOnItemLoginRequired(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -434,7 +429,7 @@ func TestPlaidSync_ReauthRequiredOnItemLoginRequired(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	if _, err := svc.SyncTransactions(context.Background(), userID, plaidItemID); err == nil {
 		t.Fatal("expected error from forced ITEM_LOGIN_REQUIRED response")
@@ -489,7 +484,6 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -501,7 +495,7 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(fake)
 
 	if _, err := svc.SyncTransactions(context.Background(), userID, plaidItemID); err == nil {

@@ -10,7 +10,7 @@ import { AttentionLink } from '../components/AttentionLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { PartialBadge } from '../components/PartialBadge'
 import { PriceDate } from '../components/PriceDate'
-import { PIIPanel } from '../components/PIIPanel'
+import { AccountIdentityPanel } from '../components/AccountIdentityPanel'
 import { SetPriceModal } from '../components/SetPriceModal'
 import { SyncStatusPill } from '../components/SyncStatusPill'
 import { TimeAgo } from '../components/TimeAgo'
@@ -491,8 +491,7 @@ type FormProps = {
   onDelete?: () => Promise<void>
 }
 
-// Single form used for both create and edit. In edit mode, PII access is
-// available inline (PIIPanel fetches on-demand).
+// Single form used for both create and edit.
 function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }: FormProps) {
   const [name, setName] = useState(account?.name ?? '')
   const [institution, setInstitution] = useState(account?.institution_slug ?? '')
@@ -569,7 +568,7 @@ function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }: FormPr
           <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
           Active
         </label>
-        {mode === 'edit' && account && <PIIPanel accountID={account.id} />}
+        {mode === 'edit' && account && <AccountIdentityPanel accountID={account.id} />}
       </div>
       <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
         {onDelete && (

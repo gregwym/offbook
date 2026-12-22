@@ -29,11 +29,9 @@ func OriginalDescription(payload string) (string, error) {
 }
 
 func (r *Repository) BankPayload(ctx context.Context, userID, rowID int64) (string, error) {
-	var row Row
-	if err := r.db.WithContext(ctx).Select("id").Where("user_id = ? AND id = ? AND product = 'bank'", userID, rowID).Take(&row).Error; err != nil {
-		return "", err
-	}
-	return r.pii.Get(ctx, piiEntity, row.ID, "payload")
+	var row record
+	err := r.db.WithContext(ctx).Select("payload").Where("user_id = ? AND id = ? AND product = 'bank'", userID, rowID).Take(&row).Error
+	return row.Payload, err
 }
 
 // FillDescription runs under the owner's ledger lock. The stored
@@ -42,22 +40,19 @@ func (r *Repository) FillDescription(ctx context.Context, userID, accountID, row
 	if strings.TrimSpace(text) == "" {
 		return false, nil
 	}
-	var row Row
+	var row record
 	err := r.db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND id = ? AND product = 'bank' AND event IN ('added','modified')",
 		userID, accountID, rowID).Take(&row).Error
 	if err != nil {
 		return false, err
 	}
-	fields, err := r.pii.GetAll(ctx, piiEntity, row.ID)
-	if err != nil {
-		return false, err
-	}
-	if fields["payload"] == "" {
+	if row.Payload == "" {
 		return false, errors.New("missing original bank payload")
 	}
-	old, err := OriginalDescription(fields["payload"])
-	if err != nil || old != "" || fields["original_description"] != "" {
+	old, err := OriginalDescription(row.Payload)
+	if err != nil || old != "" || row.OriginalDescription != nil {
 		return false, err
 	}
-	return true, r.pii.Set(ctx, piiEntity, row.ID, "original_description", text)
+	return true, r.db.WithContext(ctx).Model(&record{}).Where("id = ?", row.ID).
+		Updates(map[string]any{"original_description": text, "original_description_at": time.Now().UTC()}).Error
 }

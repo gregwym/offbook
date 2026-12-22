@@ -1,7 +1,6 @@
 package router
 
 import (
-	"context"
 	"crypto/sha256"
 	"log"
 	"net/http"
@@ -20,7 +19,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/household"
-	"github.com/gregwym/offbook/backend/internal/service/notify"
 	"github.com/gregwym/offbook/backend/internal/service/organize"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
@@ -64,8 +62,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	transactionRepo := repository.NewTransactionRepository(gormDB)
 
 	// Reconciliation view + "needs attention" flag (#370): read-only over
-	// transaction/observation repos, same PII-free shape as every service
-	// outside pii_service.
+	// transaction/observation repos.
 	reconciliationSvc := service.NewReconciliationService(transactionRepo, balanceObservationRepo, accountRepo, cfg.ReconciliationFlagPercentThreshold)
 	reconciliationHandler := handler.NewReconciliationHandler(reconciliationSvc)
 
@@ -75,12 +72,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		WithBalanceObservationRepo(balanceObservationRepo).
 		WithReconciliation(reconciliationSvc)
 	accountHandler := handler.NewAccountHandler(accountSvc)
-
-	// PII flow: pii_repo is wired ONLY into pii_service, which is wired ONLY
-	// into pii_handler. account_service / account_handler never see it.
-	piiRepo := repository.NewPIIRepository(gormDB)
-	piiSvc := service.NewPIIService(piiRepo, accountSvc)
-	piiHandler := handler.NewPIIHandler(piiSvc)
 
 	categoryRepo := repository.NewCategoryRepository(gormDB)
 	ruleRepo := repository.NewCategorizationRuleRepository(gormDB)
@@ -138,13 +129,10 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	// service that returns ErrNotConfigured for every call. Handler still
 	// registers either way so the frontend gets a clear PLAID_NOT_CONFIGURED
 	// error rather than a 404.
-	plaidSyncErrRepo := repository.NewPlaidSyncErrorRepository(gormDB)
-	// Item sync-error alerting (#360). A separate Throttled instance from the
-	// one main.go builds for the job runner — each throttles on its own
-	// subject strings ("Plaid item sync error: <id>" vs "offbook job failed:
-	// <name>"), so independent throttle state is correct, not redundant.
-	notifier := notify.Build(cfg, log.Printf)
-	plaidSvc := newPlaidService(cfg, gormDB, plaidItemRepo, accountRepo, transactionRepo, plaidSyncErrRepo, assetRepo, positionRepo, piiSvc).WithRuleRepo(ruleRepo).WithNotifier(notifier)
+	plaidSvc, err := plaidsvc.FromConfig(cfg, gormDB)
+	if err != nil {
+		panic(err)
+	}
 	plaidHandler := handler.NewPlaidHandler(plaidSvc, cfg.PlaidEnv)
 
 	userSettingsSvc := service.NewUserSettingsService(repository.NewUserSettingsRepository(gormDB))
@@ -190,7 +178,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		authHandler.RegisterAuthenticated(secured)
 		handler.NewMCPKeyHandler(mcpKeys).Register(secured)
 		accountHandler.Register(secured)
-		piiHandler.RegisterAccountRoutes(secured)
 		reconciliationHandler.Register(secured)
 		transactionHandler.Register(secured)
 		tradeHandler.Register(secured)
@@ -211,64 +198,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	}
 
 	return r
-}
-
-// newPlaidService returns a configured *plaidsvc.Service when the instance
-// has PLAID_CLIENT_ID + PLAID_TOKEN_KEY, otherwise an unconfigured service
-// whose Plaid-calling methods return ErrNotConfigured. The unconfigured one
-// still gets the item and sync-error repos so the DB-only reads (list linked
-// institutions, their sync errors, disconnect) keep working: an instance
-// whose Plaid credentials were removed still shows which banks need a
-// reconnect instead of a 503 (#641). Panics on a configured-but-broken
-// secret key — config.Load() already validated key length, so this should
-// be unreachable in practice.
-func newPlaidService(
-	cfg config.Config,
-	gormDB *gorm.DB,
-	itemRepo repository.PlaidItemRepository,
-	acctRepo repository.AccountRepository,
-	txRepo repository.TransactionRepository,
-	syncErrRepo repository.PlaidSyncErrorRepository,
-	assetRepo repository.AssetRepository,
-	positionRepo repository.PositionRepository,
-	piiSvc *service.PIIService,
-) *plaidsvc.Service {
-	if !cfg.PlaidConfigured() {
-		return plaidsvc.NewService(nil, nil, itemRepo, nil, nil, syncErrRepo, nil, nil, nil, nil, nil)
-	}
-	client, err := plaidsvc.NewSDKClient(plaidsvc.Config{
-		ClientID:    cfg.PlaidClientID,
-		Secret:      cfg.PlaidSecret,
-		Env:         cfg.PlaidEnv,
-		RedirectURI: cfg.PlaidRedirectURI(),
-	})
-	if err != nil {
-		panic("plaid: " + err.Error())
-	}
-	box, err := crypto.NewSecretBox(cfg.PlaidTokenKey)
-	if err != nil {
-		panic("plaid: secretbox: " + err.Error())
-	}
-	// Load PFC → category map once at startup. A DB failure here is fatal
-	// because the rest of the app expects plaid_category_map to exist; if
-	// the migration hasn't run, the operator needs to know immediately.
-	mapper, err := plaidsvc.NewCategoryMapper(context.Background(), repository.NewPlaidCategoryMapRepository(gormDB))
-	if err != nil {
-		panic("plaid: load category map: " + err.Error())
-	}
-	return plaidsvc.NewService(
-		client,
-		box,
-		itemRepo,
-		acctRepo,
-		txRepo,
-		syncErrRepo,
-		assetRepo,
-		positionRepo,
-		piiSvc,
-		mapper,
-		gormDB,
-	)
 }
 
 func corsMiddleware(origin string) gin.HandlerFunc {

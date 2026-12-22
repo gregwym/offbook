@@ -17,7 +17,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -48,7 +47,6 @@ func seedPlaidPurposeHistory(t *testing.T, g *gorm.DB, uid, acctID, assetID int6
 		t.Fatalf("seed history source: %v", err)
 	}
 	t.Cleanup(func() {
-		_ = repository.NewPIIRepository(g).DeleteAll(context.Background(), "plaid_source_row", source.ID)
 		g.Unscoped().Delete(&item)
 	})
 	return row
@@ -150,7 +148,6 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	if err := itemRepo.Create(context.Background(), &model.PlaidItem{
 		UserID: uid, PlaidItemID: itemID, AccessTokenEnc: enc, Status: "active",
@@ -161,7 +158,7 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	if err != nil {
 		t.Fatalf("mapper: %v", err)
 	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, mapper, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), mapper, g)
 	ctx := t.Context()
 
 	byPlaidID := func(id string) *model.Transaction {

@@ -17,7 +17,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -111,14 +110,13 @@ func pendingPostingFixture(t *testing.T) (*gorm.DB, int64, *model.Account, *plai
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	if err := itemRepo.Create(context.Background(), &model.PlaidItem{
 		UserID: userID, PlaidItemID: "item-adopt-1", AccessTokenEnc: enc, Status: "active",
 	}); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	return g, userID, acct, svc
 }
@@ -278,8 +276,8 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 			if !stored.UpdatedAt.Equal(got.UpdatedAt) || len(sources) != 1 || sources[0].Reason != "replaced_pending" {
 				t.Fatalf("description only changed the booking or its evidence on sync %d", i+4)
 			}
-			text, err := repository.NewPIIRepository(g).Get(t.Context(), "plaid_source_row", sources[0].ID, "original_description")
-			if err != nil || text != "fixture bank text" {
+			detail, err := plaidsource.New(g).Find(t.Context(), userID, *sources[0].AccountID, sources[0].ID)
+			if err != nil || detail.SupplementalDescription == nil || detail.SupplementalDescription.Text != "fixture bank text" {
 				t.Fatal("missing bank text on existing source")
 			}
 		} else if len(sources) != 2 {
@@ -373,14 +371,13 @@ func TestService_SyncTransactions_PostedAdoptsPendingRemovedInEarlierSync(t *tes
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	if err := itemRepo.Create(context.Background(), &model.PlaidItem{
 		UserID: userID, PlaidItemID: "item-adopt-2", AccessTokenEnc: enc, Status: "active",
 	}); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 	sync := func(n int) {
 		t.Helper()
 		if _, err := svc.SyncTransactions(context.Background(), userID, "item-adopt-2"); err != nil {

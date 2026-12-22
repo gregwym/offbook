@@ -1,7 +1,7 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
   Account,
-  AccountPII,
+  AccountIdentity,
   HoldingSource,
   CreateAccountInput,
   UpdateAccountInput,
@@ -54,15 +54,15 @@ export async function deleteAccount(id: number): Promise<void> {
   await apiClient.delete(`/accounts/${id}`)
 }
 
-// PII reads/writes always hit a separate endpoint, by design — never bundled
-// into account responses. Mask in the UI; the network tab is auditable.
-export async function getAccountPII(id: number): Promise<AccountPII> {
-  const res = await apiClient.get<ApiItem<AccountPII>>(`/accounts/${id}/pii`)
+// Holder and full numbers are read only when the owner opens them, never with
+// the account itself.
+export async function getAccountIdentity(id: number): Promise<AccountIdentity> {
+  const res = await apiClient.get<ApiItem<AccountIdentity>>(`/accounts/${id}/identity`)
   return res.data.data
 }
 
-export async function updateAccountPII(id: number, fields: AccountPII): Promise<AccountPII> {
-  const res = await apiClient.put<ApiItem<AccountPII>>(`/accounts/${id}/pii`, fields)
+export async function saveAccountIdentity(id: number, identity: AccountIdentity): Promise<AccountIdentity> {
+  const res = await apiClient.put<ApiItem<AccountIdentity>>(`/accounts/${id}/identity`, identity)
   return res.data.data
 }
 

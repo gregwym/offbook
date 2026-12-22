@@ -24,7 +24,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
@@ -284,9 +283,8 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				}
 				items, accounts := repository.NewPlaidItemRepository(g), repository.NewAccountRepository(g)
 				assets, positions := repository.NewAssetRepository(g), repository.NewPositionRepository(g)
-				pii := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, accounts, assets, positions))
 				svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g),
-					repository.NewPlaidSyncErrorRepository(g), assets, positions, pii, nil, g).WithNotifier(notify.Build(cfg, log.Printf))
+					repository.NewPlaidSyncErrorRepository(g), assets, positions, nil, g).WithNotifier(notify.Build(cfg, log.Printf))
 				plaidsvc.NewSyncScheduler(svc, items, accounts).WithPause(0).RunOnce(t.Context())
 			} else {
 				request(http.MethodPost, "/plaid/items/"+itemID+"/sync?q="+private+"_query", "", tc.wantHTTP)

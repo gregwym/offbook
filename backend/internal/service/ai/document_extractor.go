@@ -7,10 +7,8 @@ import "github.com/gregwym/offbook/backend/internal/service/ingestion"
 // the deterministic CSV extractor) — keeping it in ingestion avoids an import
 // cycle, since service depends on ingestion but ai depends on service.
 //
-// A document extractor is a SEPARATE trust context from the chat Provider: it
-// deliberately handles raw, PII-bearing statement bytes, so it is intentionally
-// NOT bound by the chat provider's PII ban (ADR-0019 §2). The egress is gated by
-// per-import consent and audited at the call site.
+// The extractors send a whole statement to the provider. That is gated by
+// per-import consent and audited at the call site (ADR-0019).
 
 // extractedRow is one candidate transaction the model proposes. Every field is
 // a raw string: the extractor re-parses Date/Amount through ingestion's

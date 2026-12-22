@@ -38,25 +38,25 @@ func (s TransactionService) Reviewing(r ImportReview) *TransactionService {
 }
 
 type ActivityEvidence struct {
-	ID              int64                `json:"id"`
-	UserID          int64                `json:"-"`
-	AccountID       int64                `json:"-"`
-	Source          string               `json:"source"`
-	SourceKey       string               `json:"-"`
-	Digest          string               `json:"-"`
-	ReferenceDigest *string              `json:"-"`
-	JobID           *int64               `json:"job_id,omitempty"`
-	Line            int                  `json:"line"`
-	AssetID         int64                `json:"asset_id"`
-	Posted          time.Time            `json:"posted"`
-	Amount          decimal.Decimal      `json:"amount"`
-	TransactionID   *int64               `json:"transaction_id,omitempty"`
-	Decision        string               `json:"decision"`
-	CreatedAt       time.Time            `json:"created_at"`
-	WithdrawnAt     *time.Time           `json:"withdrawn_at,omitempty"`
-	Candidates      []Candidate          `json:"candidates,omitempty" gorm:"-"`
-	Version         string               `json:"version,omitempty" gorm:"-"`
-	Original        *ingestion.ParsedRow `json:"original,omitempty" gorm:"-"`
+	ID              int64               `json:"id"`
+	UserID          int64               `json:"-"`
+	AccountID       int64               `json:"-"`
+	Source          string              `json:"source"`
+	SourceKey       string              `json:"-"`
+	Digest          string              `json:"-"`
+	ReferenceDigest *string             `json:"-"`
+	JobID           *int64              `json:"job_id,omitempty"`
+	Line            int                 `json:"line"`
+	AssetID         int64               `json:"asset_id"`
+	Posted          time.Time           `json:"posted"`
+	Amount          decimal.Decimal     `json:"amount"`
+	TransactionID   *int64              `json:"transaction_id,omitempty"`
+	Decision        string              `json:"decision"`
+	CreatedAt       time.Time           `json:"created_at"`
+	WithdrawnAt     *time.Time          `json:"withdrawn_at,omitempty"`
+	Original        ingestion.ParsedRow `json:"original" gorm:"serializer:json"`
+	Candidates      []Candidate         `json:"candidates,omitempty" gorm:"-"`
+	Version         string              `json:"version,omitempty" gorm:"-"`
 }
 
 func (ActivityEvidence) TableName() string { return "activity_evidence" }
@@ -146,14 +146,8 @@ func (e *ActivityEvidence) save(ctx context.Context, db *gorm.DB, row ingestion.
 		key := checksum(e.UserID, e.AccountID, row.Reference)
 		e.ReferenceDigest = &key
 	}
-	b, err := json.Marshal(row)
-	if err != nil {
-		return err
-	}
-	if err = db.WithContext(ctx).Create(e).Error; err != nil {
-		return err
-	}
-	return repository.NewPIIRepository(db).Set(ctx, "activity_evidence", e.ID, "original", string(b))
+	e.Original = row
+	return db.WithContext(ctx).Create(e).Error
 }
 
 func lockBook(db *gorm.DB, uid int64) error {
@@ -396,30 +390,22 @@ func (s *TransactionService) Evidence(ctx context.Context, uid, aid int64) ([]Ac
 	if err != nil {
 		return nil, err
 	}
-	raw, err := repository.ActivityOriginals(ctx, s.db, uid, aid)
-	if err != nil {
-		return nil, err
-	}
 	version := checksum(b.Rows)
 	out := make([]ActivityEvidence, 0, len(b.Links))
 	for _, e := range b.Links {
-		if err := e.populate(raw[e.ID], b, version); err != nil {
-			return nil, err
-		}
+		e.describe(b, version)
 		out = append(out, e)
 	}
 	return out, nil
 }
 
-func (e *ActivityEvidence) populate(raw string, b accountBook, version string) error {
-	if err := json.Unmarshal([]byte(raw), &e.Original); err != nil {
-		return err
-	}
+// describe adds the entries this record could belong to, and the version a
+// later choice has to match.
+func (e *ActivityEvidence) describe(b accountBook, version string) {
 	if e.Decision != "report" && e.Decision != "created" && e.Decision != "pending" {
 		e.Candidates = e.candidates(b.Rows)
 	}
 	e.Version = checksum(e.ID, e.Digest, e.TransactionID, e.Decision, e.Candidates, version)
-	return nil
 }
 
 type EvidenceChoice struct {
@@ -442,13 +428,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 			if e.ID != in.ID {
 				continue
 			}
-			raw, err := repository.NewPIIRepository(ts.db).Get(ctx, "activity_evidence", e.ID, "original")
-			if err != nil {
-				return err
-			}
-			if err := e.populate(raw, b, checksum(b.Rows)); err != nil {
-				return err
-			}
+			e.describe(b, checksum(b.Rows))
 			if in.Version != e.Version || e.Decision == "pending" || e.Decision == "conflict" || e.Decision == "report" || e.Decision == "created" || in.Match == 0 {
 				return ErrDifferenceChanged
 			}
@@ -476,7 +456,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 						return ErrDifferenceChanged
 					}
 				}
-				t := buildImportTxn(uid, a, e.Source, *e.Original, "review:"+checksum(e.SourceKey), nil, e.JobID)
+				t := buildImportTxn(uid, a, e.Source, e.Original, "review:"+checksum(e.SourceKey), nil, e.JobID)
 				t.AssetID = e.AssetID
 				if e.Source == "plaid" {
 					t.PlaidTransactionID = &e.SourceKey
@@ -515,7 +495,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 			}
 			e.ID = 0
 			e.CreatedAt = time.Time{}
-			return e.save(ctx, ts.db, *e.Original)
+			return e.save(ctx, ts.db, e.Original)
 		}
 		return ErrDifferenceChanged
 	})

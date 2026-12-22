@@ -49,7 +49,7 @@ func (a SyncAccountsResult) syncsHoldings() bool {
 // owner's accounts each one is, and creates the new ones.
 func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemID string) (out SyncAccountsResult, retErr error) {
 	ctx = logging.WithPrivateLogs(ctx)
-	if !s.Configured() || s.acctRepo == nil || s.piiSvc == nil {
+	if !s.Configured() || s.acctRepo == nil || s.db == nil {
 		return out, ErrNotConfigured
 	}
 	item, err := findItem(ctx, s.itemRepo, userID, plaidItemID)
@@ -120,7 +120,7 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 		} else if reported.Balances.Current.Valid {
 			out.reportedCash[reported.PlaidAccountID] = cashQuantity(account.AccountType, reported.Balances.Current.Decimal)
 		}
-		if err := s.writeHolderNames(ctx, userID, account.ID, reported.HolderNames); err != nil {
+		if err := s.writeHolderNames(ctx, account.ID, reported.HolderNames); err != nil {
 			return out, err
 		}
 	}
@@ -198,7 +198,7 @@ func cashQuantity(accountType string, reported decimal.Decimal) decimal.Decimal 
 }
 
 // writeHolderNames keeps every owner of a joint account in one value.
-func (s *Service) writeHolderNames(ctx context.Context, userID, accountID int64, names []string) error {
+func (s *Service) writeHolderNames(ctx context.Context, accountID int64, names []string) error {
 	cleaned := make([]string, 0, len(names))
 	for _, n := range names {
 		if n = strings.TrimSpace(n); n != "" {
@@ -208,8 +208,9 @@ func (s *Service) writeHolderNames(ctx context.Context, userID, accountID int64,
 	if len(cleaned) == 0 {
 		return nil
 	}
-	if err := s.piiSvc.SetAccountPII(ctx, userID, accountID, map[string]string{"holder_name": strings.Join(cleaned, "; ")}); err != nil {
-		return fmt.Errorf("plaid: pii holder_name: %w", err)
+	err := repository.SaveAccountIdentity(ctx, s.db, model.AccountIdentity{AccountID: accountID, HolderName: strings.Join(cleaned, "; ")}, "holder_name")
+	if err != nil {
+		return fmt.Errorf("plaid: save holder name: %w", err)
 	}
 	return nil
 }

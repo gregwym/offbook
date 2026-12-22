@@ -19,7 +19,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -197,10 +196,9 @@ func newConsentService(t *testing.T, g *gorm.DB, client plaidsvc.Client) *plaids
 	acctRepo := repository.NewAccountRepository(g)
 	assetRepo := repository.NewAssetRepository(g)
 	positionRepo := repository.NewPositionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, assetRepo, positionRepo))
 	return plaidsvc.NewService(client, box, repository.NewPlaidItemRepository(g), acctRepo,
 		repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g),
-		assetRepo, positionRepo, piiSvc, nil, g)
+		assetRepo, positionRepo, nil, g)
 }
 
 func assertNoReauthorizePrompt(t *testing.T, summaries []plaidsvc.PlaidItemSummary) {

@@ -14,8 +14,8 @@ DELETE /api/v1/savings-goals/:id
 DELETE /api/v1/transactions/:id
 GET /api/v1/accounts
 GET /api/v1/accounts/:id
+GET /api/v1/accounts/:id/identity
 GET /api/v1/accounts/:id/imports
-GET /api/v1/accounts/:id/pii
 GET /api/v1/accounts/:id/plaid-sources
 GET /api/v1/accounts/:id/plaid-sources/:source_id
 GET /api/v1/accounts/:id/reconciliation
@@ -125,7 +125,7 @@ POST /api/v1/transactions/import/jobs/:job_id/commit
 POST /api/v1/transactions/import/jobs/:job_id/discard
 POST /api/v1/transactions/review
 PUT /api/v1/accounts/:id/holding-choice
-PUT /api/v1/accounts/:id/pii
+PUT /api/v1/accounts/:id/identity
 PUT /api/v1/accounts/:id/shares/:householdID
 PUT /api/v1/ai/use-cases/:key
 PUT /api/v1/me/mcp-key

@@ -19,7 +19,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
@@ -50,7 +49,6 @@ type Service struct {
 	syncErrRepo  repository.PlaidSyncErrorRepository
 	assetRepo    repository.AssetRepository
 	positionRepo repository.PositionRepository
-	piiSvc       *service.PIIService
 	// catMapper turns Plaid's categories into local ones. Nil leaves new
 	// entries uncategorized.
 	catMapper *CategoryMapper
@@ -77,7 +75,6 @@ func NewService(
 	syncErrRepo repository.PlaidSyncErrorRepository,
 	assetRepo repository.AssetRepository,
 	positionRepo repository.PositionRepository,
-	piiSvc *service.PIIService,
 	catMapper *CategoryMapper,
 	db *gorm.DB,
 ) *Service {
@@ -90,7 +87,6 @@ func NewService(
 		syncErrRepo:  syncErrRepo,
 		assetRepo:    assetRepo,
 		positionRepo: positionRepo,
-		piiSvc:       piiSvc,
 		catMapper:    catMapper,
 		db:           db,
 	}

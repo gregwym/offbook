@@ -153,46 +153,15 @@ func main() {
 
 	// plaid-transaction-sync (#363, docs/ADR/0021): hourly polling
 	// pass over every active plaid_item, since a Tailscale-private host
-	// can't receive Plaid webhooks (ADR-0016). Builds its own plaid.Service
-	// instance — the same construction router.go's newPlaidService and
-	// cmd/plaid-resync already duplicate — so the job runner doesn't share
-	// mutable state with the HTTP-facing service. No-op when Plaid isn't
-	// configured on this instance.
+	// can't receive Plaid webhooks (ADR-0016). It has its own plaid.Service,
+	// so the job doesn't share mutable state with the HTTP-facing one. No-op
+	// when Plaid isn't configured on this instance.
 	if cfg.PlaidConfigured() {
-		plaidClient, err := plaidsvc.NewSDKClient(plaidsvc.Config{
-			ClientID:    cfg.PlaidClientID,
-			Secret:      cfg.PlaidSecret,
-			Env:         cfg.PlaidEnv,
-			RedirectURI: cfg.PlaidRedirectURI(),
-		})
+		plaidSyncSvc, err := plaidsvc.FromConfig(cfg, gormDB)
 		if err != nil {
-			log.Fatalf("plaid: sdk client: %v", err)
+			log.Fatal(err)
 		}
-		plaidBox, err := crypto.NewSecretBox(cfg.PlaidTokenKey)
-		if err != nil {
-			log.Fatalf("plaid: secretbox: %v", err)
-		}
-		plaidMapper, err := plaidsvc.NewCategoryMapper(context.Background(), repository.NewPlaidCategoryMapRepository(gormDB))
-		if err != nil {
-			log.Fatalf("plaid: load category map: %v", err)
-		}
-		plaidAccountRepo := repository.NewAccountRepository(gormDB)
-		plaidAssetRepo := repository.NewAssetRepository(gormDB)
-		plaidPositionRepo := repository.NewPositionRepository(gormDB)
-		plaidPiiSvc := service.NewPIIService(
-			repository.NewPIIRepository(gormDB),
-			service.NewAccountService(gormDB, plaidAccountRepo, plaidAssetRepo, plaidPositionRepo),
-		)
-		plaidItemRepo := repository.NewPlaidItemRepository(gormDB)
-		plaidSyncSvc := plaidsvc.NewService(
-			plaidClient, plaidBox, plaidItemRepo, plaidAccountRepo,
-			repository.NewTransactionRepository(gormDB),
-			repository.NewPlaidSyncErrorRepository(gormDB),
-			plaidAssetRepo, plaidPositionRepo, plaidPiiSvc, plaidMapper, gormDB,
-		).WithRuleRepo(repository.NewCategorizationRuleRepository(gormDB)).
-			WithNotifier(notify.Build(cfg, log.Printf))
-
-		plaidScheduler := plaidsvc.NewSyncScheduler(plaidSyncSvc, plaidItemRepo, plaidAccountRepo)
+		plaidScheduler := plaidsvc.NewSyncScheduler(plaidSyncSvc, repository.NewPlaidItemRepository(gormDB), repository.NewAccountRepository(gormDB))
 		job := plaidSyncJob(plaidScheduler)
 		runner.Register(job)
 		log.Printf("[job] %s: registered interval=%s initial_delay=%s", job.Name, job.Interval, job.InitialDelay)

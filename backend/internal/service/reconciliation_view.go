@@ -84,9 +84,7 @@ type ReconciliationReport struct {
 }
 
 // ReconciliationService builds the read-only reconciliation view and handles
-// adjustment acknowledgment. It depends only on transaction + balance-
-// observation repos — same PII-free, pii_repo-free shape as every other
-// service outside pii_service (see docs/ARCHITECTURE.md § PII Isolation).
+// adjustment acknowledgment.
 type ReconciliationService struct {
 	txRepo           repository.TransactionRepository
 	obsRepo          repository.BalanceObservationRepository

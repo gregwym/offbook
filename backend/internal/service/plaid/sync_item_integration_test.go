@@ -226,7 +226,7 @@ func brokerageServices(t *testing.T, g *gorm.DB, userID int64, endpoint string) 
 	assets := repository.NewAssetRepository(g)
 	positions := repository.NewPositionRepository(g)
 	acctSvc := service.NewAccountService(g, accounts, assets, positions).WithPlaidItemRepo(items).WithValuation(valuation.NewService(positions, repository.NewPriceRepository(g), assets, accounts))
-	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, service.NewPIIService(repository.NewPIIRepository(g), acctSvc), nil, g)
+	svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), assets, positions, nil, g)
 	if err := items.Create(ctx, &model.PlaidItem{UserID: userID, PlaidItemID: "review", AccessTokenEnc: token, Status: "active"}); err != nil {
 		t.Fatal(err)
 	}
