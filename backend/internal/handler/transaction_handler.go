@@ -761,7 +761,7 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 		// or dispatching a job. Unsupported image input is blocked entirely;
 		// no other provider or model is tried.
 		probeCtx, cancel := context.WithTimeout(c.Request.Context(), 5*time.Second)
-		ok, perr := ai.NewOllamaProvider(ai.OllamaConfig{BaseURL: resolved.Endpoint}).OllamaSupportsImages(probeCtx, resolved.Model)
+		ok, perr := ai.Connection{Protocol: resolved.Provider, Endpoint: resolved.Endpoint}.ReadsImages(probeCtx, resolved.Model)
 		cancel()
 		if perr != nil || !ok {
 			c.JSON(http.StatusUnprocessableEntity, gin.H{

@@ -19,12 +19,12 @@ func TestOpenAIModelsListsSortedIDsWithBearer(t *testing.T) {
 		_, _ = w.Write([]byte(`{"object":"list","data":[{"id":"gpt-6-luna","object":"model"},{"id":"gpt-5.6-sol","object":"model"},{"id":"gpt-6-luna","object":"model"}]}`))
 	}))
 	defer srv.Close()
-	got, err := NewOpenAIProvider(OpenAIConfig{APIKey: "sk-test", BaseURL: srv.URL + "/v1/"}).Models(t.Context())
+	got, err := Connection{Protocol: "openai", Token: "sk-test", Endpoint: srv.URL + "/v1/"}.ModelCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want := []string{"gpt-5.6-sol", "gpt-6-luna"}; !slices.Equal(got, want) {
-		t.Fatalf("models = %v, want %v", got, want)
+	if want := []string{"gpt-5.6-sol", "gpt-6-luna"}; !slices.Equal(got.Models, want) {
+		t.Fatalf("models = %v, want %v", got.Models, want)
 	}
 }
 
@@ -36,9 +36,9 @@ func TestOpenAIModelsOmitsBearerWithoutToken(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"local"}]}`))
 	}))
 	defer srv.Close()
-	got, err := NewOpenAIProvider(OpenAIConfig{BaseURL: srv.URL}).Models(t.Context())
-	if err != nil || !slices.Equal(got, []string{"local"}) {
-		t.Fatalf("models = %v, %v", got, err)
+	got, err := Connection{Protocol: "openai", Endpoint: srv.URL}.ModelCatalog(t.Context())
+	if err != nil || !slices.Equal(got.Models, []string{"local"}) {
+		t.Fatalf("models = %v, %v", got.Models, err)
 	}
 }
 
@@ -56,16 +56,13 @@ func TestClaudeModelsFollowsPagesBesideMessagesURL(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"claude-haiku-5-5","type":"model"}],"has_more":false,"last_id":"claude-haiku-5-5"}`))
 	}))
 	defer srv.Close()
-	p, err := NewClaudeProvider(ClaudeConfig{APIKey: "key", Endpoint: srv.URL + "/v1/messages"})
+	p := Connection{Protocol: "claude", Token: "key", Endpoint: srv.URL + "/v1/messages"}
+	got, err := p.ModelCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, err := p.Models(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
-	if want := []string{"claude-haiku-5-5", "claude-sonnet-5-5"}; !slices.Equal(got, want) {
-		t.Fatalf("models = %v, want %v", got, want)
+	if want := []string{"claude-haiku-5-5", "claude-sonnet-5-5"}; !slices.Equal(got.Models, want) {
+		t.Fatalf("models = %v, want %v", got.Models, want)
 	}
 	if !slices.Equal(afters, []string{"", "claude-sonnet-5-5"}) {
 		t.Fatalf("after_id sequence = %v", afters)
@@ -83,7 +80,7 @@ func TestModelsDoesNotFollowRedirectWithSavedKey(t *testing.T) {
 		http.Redirect(w, r, "/target", http.StatusFound)
 	}))
 	defer srv.Close()
-	if _, err := NewOpenAIProvider(OpenAIConfig{APIKey: "sk-test", BaseURL: srv.URL}).Models(t.Context()); err == nil || err.Error() != "ai: model list: HTTP 302" {
+	if _, err := (Connection{Protocol: "openai", Token: "sk-test", Endpoint: srv.URL}).ModelCatalog(t.Context()); err == nil || err.Error() != "ai: model list: HTTP 302" {
 		t.Fatalf("err = %v", err)
 	}
 	if leaked.Load() {
@@ -97,7 +94,7 @@ func TestModelsErrorKeepsResponseBodyOut(t *testing.T) {
 		_, _ = w.Write([]byte(`{"error":"bad key sk-secret"}`))
 	}))
 	defer srv.Close()
-	_, err := NewOpenAIProvider(OpenAIConfig{APIKey: "sk-secret", BaseURL: srv.URL}).Models(t.Context())
+	_, err := Connection{Protocol: "openai", Token: "sk-secret", Endpoint: srv.URL}.ModelCatalog(t.Context())
 	if err == nil || err.Error() != "ai: model list: HTTP 401" {
 		t.Fatalf("err = %v", err)
 	}

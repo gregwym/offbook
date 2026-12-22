@@ -34,23 +34,23 @@ const Instructions = "Offbook is this user's personal finance ledger. Amounts ar
 
 // Sources are the services and repositories the tools read from.
 type Sources struct {
-	DB           *gorm.DB
-	Accounts     *service.AccountService
-	Transactions *service.TransactionService
-	Reconcile    *service.ReconciliationService
-	Categories   *service.CategoryService
-	Rules        *service.CategorizationRuleService
-	Organize     *organize.Service
-	Budgets      *service.BudgetService
-	Goals        *service.SavingsGoalService
-	Dashboard    *service.DashboardService
-	Settings     *service.UserSettingsService
-	Household    *household.Service
-	Advisor      *ai.Service
-	Plaid        *plaid.Service
-	Originals    *plaid.SourceService
-	Prices       *prices.Service
-	Valuation    *valuation.Service
+	DB            *gorm.DB
+	Accounts      *service.AccountService
+	Transactions  *service.TransactionService
+	Reconcile     *service.ReconciliationService
+	Categories    *service.CategoryService
+	Rules         *service.CategorizationRuleService
+	Organize      *organize.Service
+	Budgets       *service.BudgetService
+	Goals         *service.SavingsGoalService
+	Dashboard     *service.DashboardService
+	Settings      *service.UserSettingsService
+	Household     *household.Service
+	Conversations *repository.ConversationRepository
+	Plaid         *plaid.Service
+	Originals     *plaid.SourceService
+	Prices        *prices.Service
+	Valuation     *valuation.Service
 
 	Users        repository.UserRepository
 	Assets       repository.AssetRepository

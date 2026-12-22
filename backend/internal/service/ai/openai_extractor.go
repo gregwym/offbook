@@ -29,6 +29,13 @@ type OpenAIExtractor struct {
 	http      *http.Client
 }
 
+// OpenAIConfig is an OpenAI-compatible connection. Local servers may need no
+// key; an empty BaseURL is OpenAI's own.
+type OpenAIConfig struct {
+	APIKey  string
+	BaseURL string
+}
+
 func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePDF bool) *OpenAIExtractor {
 	base := strings.TrimRight(cfg.BaseURL, "/")
 	if base == "" {
@@ -38,13 +45,7 @@ func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePD
 	if effort != nil {
 		effortValue = *effort
 	}
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{
-			Timeout:       replyTimeout(effortValue),
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	}
+	client := &http.Client{Timeout: replyTimeout(effortValue), CheckRedirect: noRedirect}
 	maxTokens := DefaultExtractMaxTokens
 	if effortValue != "" {
 		maxTokens = categorization.MaxTokens(effortValue)

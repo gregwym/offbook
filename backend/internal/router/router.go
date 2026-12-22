@@ -163,34 +163,14 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	}
 	globalAISvc := service.NewGlobalAISettingsService(gormDB, settingsBox).
 		WithClassificationSample(ai.NewPatternCategorizerWithTransport, opts.AISampleTransport).
-		WithModelCatalogReader(ai.NewModelCatalogReader())
+		WithModelCatalogReader(ai.ModelCatalogReader{})
 	organizeSvc := organize.New(gormDB, globalAISvc.ResolveCategorization, ai.NewPatternCategorizer, organize.Config{
 		Batch: cfg.AICategorizeBatchSize, Threshold: cfg.AICategorizeConfidenceThreshold, DailyCalls: cfg.AICategorizeDailyBudget,
 	})
 	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
 	globalAIHandler := handler.NewGlobalAISettingsHandler(globalAISvc)
 
-	// AI statement import and Q&A read the same instance-wide use-case rows.
 	transactionHandler.WithGlobalAI(globalAISvc)
-
-	// AI advisor: personal and household Q&A each resolve their own global
-	// use case. The service still registers when nothing is configured so
-	// threads/history remain readable; SendMessage returns ErrNoProvider.
-	aiBuilder := ai.NewContextBuilder(dashboardSvc, budgetSvc, savingsGoalSvc, categorySvc)
-	aiSvc := ai.NewService(
-		repository.NewAIThreadRepository(gormDB),
-		repository.NewAIMessageRepository(gormDB),
-		aiBuilder,
-		func(ctx context.Context, useCase string) (ai.Provider, error) {
-			resolved, err := globalAISvc.Resolve(ctx, useCase)
-			if err != nil {
-				return nil, err
-			}
-			return ai.NewChatProvider(resolved)
-		},
-		householdSvc.Book,
-	)
-	aiHandler := handler.NewAIHandler(aiSvc, books)
 
 	mcpKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
 	mcp := mcpserver.NewHandler(mcpserver.Options{
@@ -198,7 +178,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		Tools: mcptools.New(mcptools.Sources{
 			DB: gormDB, Accounts: accountSvc, Transactions: transactionSvc, Reconcile: reconciliationSvc,
 			Categories: categorySvc, Rules: ruleSvc, Organize: organizeSvc, Budgets: budgetSvc, Goals: savingsGoalSvc,
-			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Advisor: aiSvc,
+			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Conversations: repository.NewConversationRepository(gormDB),
 			Plaid: plaidSvc, Originals: plaidSourceSvc, Prices: pricesSvc, Valuation: valuationSvc,
 			Users: userRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Reports: dashboardRepo,
 		}),
@@ -233,7 +213,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		scopeHandler.Register(secured)
 		plaidHandler.Register(secured)
 		handler.NewPlaidSourceHandler(plaidSourceSvc).Register(secured)
-		aiHandler.Register(secured)
 		userSettingsHandler.Register(secured)
 		globalAIHandler.Register(secured)
 	}

@@ -33,7 +33,7 @@ func NewOllamaExtractor(baseURL, model, effort string) *OllamaExtractor {
 		baseURL: base, model: model, effort: effort,
 		http: &http.Client{
 			Timeout:       replyTimeout(effort),
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			CheckRedirect: noRedirect,
 		},
 	}
 }

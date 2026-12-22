@@ -2,6 +2,7 @@ package ai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -39,8 +40,7 @@ Rules:
 const extractUserPrompt = `Extract all transactions from this statement as the JSON object described. Output only the JSON.`
 
 // ClaudeExtractor implements ingestion.Extractor against the Anthropic Messages
-// API (non-streaming) using document/image content blocks. No SDK — net/http,
-// matching ClaudeProvider's house style. It re-parses every model-proposed row
+// API using document/image content blocks. It re-parses every model-proposed row
 // through ingestion.NewRow so the deterministic validators (not the LLM) decide
 // admissibility.
 type ClaudeExtractor struct {
@@ -52,32 +52,27 @@ type ClaudeExtractor struct {
 	http      *http.Client
 }
 
-// NewClaudeExtractor reuses ClaudeConfig (APIKey required; Endpoint/HTTPClient
-// for tests). Model defaults to DefaultClaudeModel.
+// ClaudeConfig is a Claude connection. The key is required.
+type ClaudeConfig struct {
+	APIKey   string
+	Endpoint string // the Messages address; empty is Anthropic's own
+	Model    string // empty is DefaultClaudeModel
+	Effort   *string
+}
+
+// DefaultClaudeModel reads statements when no model is chosen.
+const DefaultClaudeModel = "claude-sonnet-4-6"
+
 func NewClaudeExtractor(cfg ClaudeConfig) (*ClaudeExtractor, error) {
 	if cfg.APIKey == "" {
 		return nil, fmt.Errorf("ai: claude extractor requires APIKey")
 	}
-	endpoint := cfg.Endpoint
-	if endpoint == "" {
-		endpoint = defaultClaudeEndpoint
-	}
+	endpoint, model := cmp.Or(cfg.Endpoint, defaultClaudeEndpoint), cmp.Or(cfg.Model, DefaultClaudeModel)
 	effort := ""
 	if cfg.Effort != nil {
 		effort = *cfg.Effort
 	}
-	timeout := replyTimeout(effort)
-	client := cfg.HTTPClient
-	if client == nil {
-		client = &http.Client{
-			Timeout:       timeout,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		}
-	}
-	model := cfg.Model
-	if model == "" {
-		model = DefaultClaudeModel
-	}
+	client := &http.Client{Timeout: replyTimeout(effort), CheckRedirect: noRedirect}
 	maxTokens := DefaultExtractMaxTokens
 	if effort != "" {
 		maxTokens = categorization.MaxTokens(effort)

@@ -6,9 +6,8 @@ import (
 	"gorm.io/gorm"
 )
 
-// AIThread is the renamed ai_conversations table with multi-tenant columns.
-// shared_with_household = true makes a thread visible to other household
-// members via the household aggregator's AIContext.
+// AIThread is a conversation with the assistant earlier versions had, private
+// to its user or shared in a household.
 type AIThread struct {
 	ID                  int64          `gorm:"primaryKey" json:"id"`
 	UserID              int64          `gorm:"not null" json:"user_id"`
