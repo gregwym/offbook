@@ -182,7 +182,8 @@ var errStopped = errors.New("run stopped")
 
 // askAll sends every open question of a run. The ledger is read again before
 // each request, so a category created or a transaction settled meanwhile
-// counts, and so does a changed AI connection. before may stop the run.
+// counts, and so does a changed AI connection. before runs ahead of every
+// request, repeated ones included, and may stop the run.
 func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load func() (*book, error), before func() error) error {
 	size := max(s.Batch, 1)
 	for {
@@ -200,25 +201,29 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 			_, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, progress)
 			return err
 		}
-		if before != nil {
-			if err := before(); err != nil {
-				return err
-			}
-		}
 		// One request never needs more than the first account's questions.
 		next := pending[:min(len(pending), size)]
 		if err := s.prepare(ctx, b, next); err != nil {
 			return err
 		}
 		next = b.batch(next, size)
-		run.Calls++
-		progress["calls"] = run.Calls
-		if ok, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, progress); err != nil || !ok {
-			return errors.Join(err, errStopped)
+		claim := func() error {
+			if before != nil {
+				if err := before(); err != nil {
+					return err
+				}
+			}
+			run.Calls++
+			progress["calls"] = run.Calls
+			ok, err := s.runs.UpdateRun(ctx, run.ID, []string{model.RunRunning}, progress)
+			if err != nil || !ok {
+				return errors.Join(err, errStopped)
+			}
+			return nil
 		}
-		asked := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: run.ID, Sequence: run.Calls})
-		answers, err := s.send(asked, b, next)
-		if errors.Is(err, service.AnalysisTruncated) {
+		asked := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: run.ID, Sequence: run.Calls + 1})
+		answers, sent := s.send(asked, b, next, claim)
+		if errors.Is(sent, service.AnalysisTruncated) {
 			// The reply did not fit. Ask for less at a time.
 			if len(next) > 1 {
 				size = len(next) / 2
@@ -226,16 +231,16 @@ func (s *Service) askAll(ctx context.Context, run *model.ClassificationRun, load
 			}
 			unreadable := b.answer(next[0].question, categorization.Verdict{Reason: categorization.NoSuggestionReason}, s.now())
 			unreadable.Unusable = true
-			answers, err = []model.ClassificationAnswer{unreadable}, nil
-		}
-		if err != nil {
-			return err
+			answers, sent = []model.ClassificationAnswer{unreadable}, nil
 		}
 		for i := range answers {
 			answers[i].RunID = run.ID
 		}
 		if ok, err := s.runs.SaveAnswers(ctx, run.ID, answers); err != nil || !ok {
 			return errors.Join(err, errStopped)
+		}
+		if sent != nil {
+			return sent
 		}
 	}
 }
@@ -291,12 +296,14 @@ func (s *Service) autoUser(ctx context.Context, uid int64, since time.Time) erro
 	if err != nil || b.target == nil || len(b.pending()) == 0 {
 		return err
 	}
+	// Calls count for the day their run began, so no run outlives its day.
+	day := s.now().UTC().Truncate(24 * time.Hour)
 	before := func() error {
-		used, err := s.runs.AutoCallsSince(ctx, s.now().UTC().Truncate(24*time.Hour))
+		used, err := s.runs.AutoCallsSince(ctx, day)
 		if err != nil {
 			return err
 		}
-		if used >= s.DailyCalls {
+		if used >= s.DailyCalls || !s.now().UTC().Before(day.Add(24*time.Hour)) {
 			return errStopped
 		}
 		waiting, err := s.runs.RunningOwnerRuns(ctx)

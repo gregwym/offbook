@@ -154,6 +154,63 @@ func TestAFailedRunContinues(t *testing.T) {
 	}
 }
 
+// A repeated request costs as much as the first one.
+func TestRepeatedRequestsCountTowardsTheDay(t *testing.T) {
+	w := newWorld(t)
+	w.automatic()
+	w.svc.DailyCalls = 2
+	w.spend("Aa", "-1")
+	w.spend("Bb", "-1")
+	w.model.hook = func(int, []categorization.Candidate) ([]categorization.Verdict, error) {
+		return nil, service.AnalysisLimited
+	}
+	w.pass()
+	if len(w.model.calls) != 2 {
+		t.Fatalf("%d calls, want 2", len(w.model.calls))
+	}
+}
+
+// What was answered before the day's limit is kept.
+func TestTheDayEndsInTheMiddleOfAQuestion(t *testing.T) {
+	w := newWorld(t)
+	w.automatic()
+	w.svc.DailyCalls = 1
+	w.spend("Aa", "-1")
+	w.spend("Bb", "-1")
+	w.model.hook = func(_ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+		if len(asked) == 1 {
+			return []categorization.Verdict{{Ref: asked[0].Ref, CategorySlug: "shopping", Confidence: 0.9}}, nil
+		}
+		return []categorization.Verdict{{Ref: asked[0].Ref, CategorySlug: "shopping", Confidence: 0.9}}, service.AnalysisInvalid
+	}
+	w.pass()
+	w.svc.now = func() time.Time { return time.Now().Add(24 * time.Hour) }
+	w.pass()
+	if w.model.questions() != 3 {
+		t.Fatalf("%d questions, want both and then only the open one", w.model.questions())
+	}
+}
+
+func TestAutomaticRunsEndWithTheirDay(t *testing.T) {
+	w := newWorld(t)
+	w.automatic()
+	w.svc.Batch = 1
+	w.spend("Aa", "-1")
+	w.spend("Bb", "-1")
+	w.model.hook = func(_ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+		w.svc.now = func() time.Time { return time.Now().Add(24 * time.Hour) }
+		return w.model.script(asked), nil
+	}
+	w.pass()
+	if len(w.model.calls) != 1 {
+		t.Fatalf("%d calls, want 1 before midnight", len(w.model.calls))
+	}
+	w.pass()
+	if len(w.model.calls) != 2 {
+		t.Fatalf("%d calls, want the rest the next day", len(w.model.calls))
+	}
+}
+
 // One garbled or oversized reply never holds up the rest.
 func TestUnreadableReplies(t *testing.T) {
 	w := newWorld(t)

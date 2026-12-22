@@ -49,6 +49,8 @@ export const transactions = (n: number) => number(n) + (n === 1 ? ' transaction'
 export const field = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-surface px-3 text-base text-gray-900'
 
 const proposalKey = (c: NewCategory) => ['new', c.parent_id ?? c.parent_name?.toLowerCase() ?? '', clean(c.name).toLowerCase()].join(':')
+// Until 0.58 the place of a new category was not part of its key.
+const formerKey = (c: NewCategory) => 'new:' + clean(c.name).toLowerCase()
 const draftFrom = (c: NewCategory): CategoryDraft =>
   ({ mode: 'create', name: clean(c.name), parent: c.parent_id, newParent: c.parent_name || undefined })
 
@@ -61,7 +63,7 @@ export function proposals(view: OrganizeView, draft: OrganizeDraft): Proposal[] 
     const key = proposalKey(created)
     const known = out.get(key)
     if (known) known.groups.push(g)
-    else out.set(key, { key, title: clean(created.name), groups: [g], draft: draft.created[key] ?? draftFrom(created) })
+    else out.set(key, { key, title: clean(created.name), groups: [g], draft: draft.created[key] ?? draft.created[formerKey(created)] ?? draftFrom(created) })
   }
   return [...out.values()]
 }

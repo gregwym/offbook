@@ -82,10 +82,11 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 				t := &rows[i]
 				change := model.ChangeFromTransaction(t)
 				t.ReviewedAt = &w.now
-				if !d.Keep && !splits[t.ID] {
-					t.CategoryID = &category
-				}
-				if t.CategoryID != nil && !splits[t.ID] {
+				if !splits[t.ID] {
+					if !d.Keep {
+						t.CategoryID = &category
+					}
+					// Leaving it uncategorized is a choice like any other.
 					t.CategorizationMethod, t.CategorizationRuleID = new("manual"), nil
 				}
 				if err := w.save(ctx, t, change); err != nil {

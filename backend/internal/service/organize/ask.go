@@ -126,8 +126,10 @@ func (b *book) batch(asks []*ask, size int) []*ask {
 
 // send asks one batch. Rows the model garbled are asked once more on their
 // own and then saved as unusable, so they never block the others. A row it
-// leaves out of a readable reply is an answer: it has no suggestion.
-func (s *Service) send(ctx context.Context, b *book, batch []*ask) ([]model.ClassificationAnswer, error) {
+// leaves out of a readable reply is an answer: it has no suggestion. claim runs
+// before every request and may refuse it; answers received by then are returned
+// with its error.
+func (s *Service) send(ctx context.Context, b *book, batch []*ask, claim func() error) ([]model.ClassificationAnswer, error) {
 	client, err := s.client(b)
 	if err != nil {
 		return nil, err
@@ -141,12 +143,15 @@ func (s *Service) send(ctx context.Context, b *book, batch []*ask) ([]model.Clas
 		}
 		var verdicts []categorization.Verdict
 		err := s.retry(ctx, func() (err error) {
+			if err := claim(); err != nil {
+				return err
+			}
 			verdicts, err = client.Categorize(ctx, candidates, b.options)
 			return err
 		})
 		garbled := errors.Is(err, service.AnalysisInvalid)
 		if err != nil && !garbled {
-			return nil, err
+			return out, err
 		}
 		answered := map[int]bool{}
 		for _, v := range verdicts {

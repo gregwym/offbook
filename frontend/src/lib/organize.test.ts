@@ -131,4 +131,13 @@ describe('organize draft storage', () => {
       created: { 'own:pets': { mode: 'create', name: 'Pets' } },
     })
   })
+
+  it('keeps edits to a suggested category saved before its place was part of the key', () => {
+    window.localStorage.setItem('offbook.organize.1', JSON.stringify({
+      state: { drafts: { 'new:pets': { mode: 'create', name: 'Animals', parent: 2 } } }, rows: [],
+    }))
+    const v = view([group('Vet', [1], { suggestion: { new: { name: 'Pets', parent_name: 'Home' } }, ready: true })])
+    expect(proposals(v, loadOrganizeDraft(1))[0].draft.name).toBe('Animals')
+    expect(decisions(rowsFor(v, loadOrganizeDraft(1), true))[0].new?.name).toBe('Animals')
+  })
 })

@@ -257,6 +257,21 @@ func TestApplyIsFinal(t *testing.T) {
 
 // Categories are shared, so only an administrator adds one. The rest of the
 // submission is saved.
+// Leaving something uncategorized settles it, also when it was reviewed before.
+func TestLeftUncategorizedStaysAway(t *testing.T) {
+	w := newWorld(t)
+	spent := w.spend("Aa", "-1")
+	fee := w.bank(w.spend("", "-2", described("Synthetic fee"), inAccount(w.newAccount("investment")), reviewed), "investment",
+		map[string]any{"type": "fee", "subtype": "miscellaneous fee"})
+	w.apply(Decision{Key: "a", TransactionIDs: []int64{spent.ID}, Keep: true}, Decision{Key: "b", TransactionIDs: []int64{w.group(fee).Transactions[0].ID}, Keep: true})
+	if v := w.view(); len(v.Groups) != 0 {
+		t.Fatalf("still asking about %+v", v.Groups)
+	}
+	if row := w.read(fee.ID); row.CategoryID != nil || value(row.CategorizationMethod) != "manual" {
+		t.Fatalf("got %+v", row)
+	}
+}
+
 func TestOnlyAnAdministratorAddsCategories(t *testing.T) {
 	w := newWorld(t)
 	w.user = w.newUser(false)
