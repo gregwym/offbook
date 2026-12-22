@@ -40,7 +40,8 @@ func organizerSource(source string) bool {
 // conditions mirror ListForCategorizationScope(CategorizationScopeOrganize):
 // pending, split, hidden, restored or unsupported-source rows are excluded
 // there, never filled in from whatever is left over after decisions. These
-// groups only settle review and never enter analysis, rules or suggestions.
+// groups never enter analysis, rules or suggestions; the owner can mark them
+// reviewed or choose their category.
 func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid int64, b *patternBook) error {
 	rows, err := repository.ReviewRows(ctx, s.db, uid)
 	if err != nil {
@@ -117,8 +118,8 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 				PatternGroup: PatternGroup{
 					Merchant: name, Direction: direction, AccountID: t.AccountID, Source: t.Source,
 					Symbol: symbol, From: b.cats[cat].Name, To: b.cats[cat].Name,
-					Review: true, ReviewOnly: true, Status: status, NoSuggestion: true,
-					MarksReviewed: true, FromID: cat, Reason: markOnlyReason(status, t.Pending, cat),
+					Review: true, ReviewOnly: true, MarkOnly: splits[t.ID], Status: status, NoSuggestion: true,
+					MarksReviewed: true, FromID: cat, Reason: reviewOnlyReason(status, t.Pending, cat),
 					BudgetFrom: b.budget(cat), BudgetTo: b.budget(cat),
 				},
 				mapped: 0, fixed: true,
@@ -150,14 +151,13 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 	return nil
 }
 
-// markOnlyReason explains why a review-only entry cannot take a category.
-// An ordinary uncategorized pending expense is waiting for the bank, not for
-// an analysis retry or a review tick.
-func markOnlyReason(status string, pending bool, category int64) string {
+// reviewOnlyReason explains why a row was not analyzed. The owner may still
+// choose its category, except for a split row.
+func reviewOnlyReason(status string, pending bool, category int64) string {
 	if pending && category == 0 && status == "Pending" {
-		return "Pending · waiting for the bank to post; not sent for analysis while pending; marks reviewed only"
+		return "Pending · waiting for the bank to post; not sent for analysis while pending"
 	}
-	return status + " · marks reviewed only"
+	return status + " · not sent for analysis"
 }
 
 // An unrelated use of the merchant still requires opt-in. Only collapse
@@ -225,7 +225,7 @@ func merchantDecisionKey(g *pattern) string {
 	if !ok {
 		return ""
 	}
-	return digest(name, g.ToID, g.To, value(g.parentID), g.Parent, g.ParentNew, g.Create, g.Review, g.ReviewOnly,
+	return digest(name, g.ToID, g.To, value(g.parentID), g.Parent, g.ParentNew, g.Create, g.Review, g.ReviewOnly, g.MarkOnly,
 		g.NoSuggestion, g.Limitation, g.ChangesTags)
 }
 

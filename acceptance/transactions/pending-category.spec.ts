@@ -138,9 +138,9 @@ test.describe('organize pending category (#977)', () => {
       { ...reviewBase, key: 'ready', merchant: 'CORNER MARKET', count: 1, unreviewed: 1, amount: '-18', to: 'Dining',
         changes_category: true, marks_reviewed: true, review: false, no_suggestion: false, reason: 'Bank mapping', evidence: 'FOOD_AND_DRINK HIGH' },
       { ...reviewBase, key: 'waiting', merchant: 'ALDER FERRY', count: 1, unreviewed: 1, amount: '-23',
-        review_only: true, status: 'Pending', reason: 'Pending · waiting for the bank to post; not sent for analysis while pending; marks reviewed only' },
+        review_only: true, status: 'Pending', reason: 'Pending · waiting for the bank to post; not sent for analysis while pending' },
       { ...reviewBase, key: 'split', merchant: 'WILLOW SPLIT', count: 1, unreviewed: 1, amount: '-10', from: 'Groceries', from_id: 6,
-        to: 'Groceries', review_only: true, status: 'Split', reason: 'Split · marks reviewed only' },
+        to: 'Groceries', review_only: true, mark_only: true, status: 'Split', reason: 'Split' },
     ]
     await mockBase(page, rows, async (body, route) => {
       applyBodies.push(body)
@@ -168,7 +168,9 @@ test.describe('organize pending category (#977)', () => {
     const splitBox = dialog.getByRole('checkbox', { name: 'Select WILLOW SPLIT' })
     await expect(waitingBox).not.toBeChecked()
     await expect(splitBox).not.toBeChecked()
-    await expect(dialog.getByRole('button', { name: 'Category for ALDER FERRY' })).toHaveCount(0)
+    // #1042: the owner may file a pending purchase here too; a split has no single category.
+    await expect(dialog.getByRole('button', { name: 'Category for ALDER FERRY' })).toContainText('Leave uncategorized')
+    await expect(dialog.getByRole('button', { name: 'Category for WILLOW SPLIT' })).toHaveCount(0)
     const splitStatus = dialog.getByText('Split · marks reviewed only')
     const pendingStatus = dialog.getByText('Pending · waiting for the bank to post')
     await expect(splitStatus).toBeVisible()

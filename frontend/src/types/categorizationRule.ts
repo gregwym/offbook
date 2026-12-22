@@ -147,12 +147,14 @@ export type PatternGroup = {
   reason: string
   evidence?: string
   review: boolean
-  // Review-only groups can only be marked reviewed; they have no category choice.
+  // Review-only groups are not analyzed. They are marked reviewed unless the
+  // owner chooses a category.
   review_only?: boolean
+  // Split transactions keep a category on each part, so they take no choice here.
+  mark_only?: boolean
   status?: string
   no_suggestion?: boolean
   pending?: boolean
-  limitation?: string
   from_id: number
   changes_category: boolean
   changes_tags: boolean
@@ -166,6 +168,8 @@ export type PatternGroup = {
   conflict?: boolean
   from_mixed?: boolean
 }
+// A submitted group that was not saved, and why. The others were.
+export type RefusedGroup = { key: string, merchant: string, reason: string }
 // Rows awaiting review across the personal book (#939).
 export type ReviewInbox = { total: number }
 export type ApplyResult = {
@@ -177,6 +181,7 @@ export type ApplyResult = {
   calls?: number
   failed_tasks?: string[]
   groups?: PatternGroup[]
+  refused?: RefusedGroup[]
   options?: PatternOption[]
   scanned: number
   updated: number

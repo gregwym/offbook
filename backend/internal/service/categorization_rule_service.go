@@ -405,6 +405,8 @@ type ApplyResult struct {
 	Hidden         int `json:"hidden"`
 	MarkedReviewed int `json:"marked_reviewed"`
 	Tagged         int `json:"tagged"`
+	// Refused lists submitted groups that could not be saved; the rest were.
+	Refused []RefusedGroup `json:"refused,omitempty"`
 	// DryRun is true when nothing was written; Updated and the per-action
 	// counts then describe the rows that would change.
 	DryRun bool `json:"dry_run"`
