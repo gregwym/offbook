@@ -250,6 +250,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
   },
 }))
 
+export type TransactionsStore = ReturnType<typeof createTransactionsStore>
 export const useTransactionsStore = createTransactionsStore()
 
 // Highest valid 0-based page for `total` rows (0 when the list is empty).
