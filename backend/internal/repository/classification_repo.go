@@ -29,11 +29,6 @@ func (r ClassificationRepository) LastAutoRun(ctx context.Context, uid int64) (*
 	return r.first(r.db.WithContext(ctx).Where("user_id = ? AND trigger = ?", uid, model.ClassifyAuto).Order("id DESC"))
 }
 
-// Run returns a run by id, or nil when it was discarded.
-func (r ClassificationRepository) Run(ctx context.Context, id int64) (*model.ClassificationRun, error) {
-	return r.first(r.db.WithContext(ctx).Where("id = ?", id))
-}
-
 func (ClassificationRepository) first(q *gorm.DB) (*model.ClassificationRun, error) {
 	var run model.ClassificationRun
 	err := q.First(&run).Error

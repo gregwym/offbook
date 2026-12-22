@@ -342,16 +342,3 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		return nil
 	})
 }
-
-// looksLikeNumericOverflow lets the retry handler distinguish "data still
-// bad" from "replay infra broken" so the UI can render a useful message.
-// Kept here (not in service.go) because it's only used by retry.
-//
-//nolint:unused // reserved for richer retry-error classification (see #80 follow-up)
-func looksLikeNumericOverflow(err error) bool {
-	if err == nil {
-		return false
-	}
-	msg := strings.ToLower(err.Error())
-	return strings.Contains(msg, "numeric field overflow") || strings.Contains(msg, "value out of range")
-}

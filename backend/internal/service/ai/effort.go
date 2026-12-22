@@ -29,3 +29,11 @@ func newOllamaThinkValue(effort string) *ollamaThinkValue {
 		return &ollamaThinkValue{value: effort}
 	}
 }
+
+// claudeThinkingFor pairs a depth with the thinking mode Claude expects.
+func claudeThinkingFor(effort string) (*claudeThinking, *claudeOutputConfig) {
+	if effort == categorization.EffortNone {
+		return &claudeThinking{Type: "disabled"}, &claudeOutputConfig{Effort: categorization.EffortLow}
+	}
+	return &claudeThinking{Type: "adaptive"}, &claudeOutputConfig{Effort: effort}
+}

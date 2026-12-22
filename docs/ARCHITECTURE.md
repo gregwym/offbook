@@ -71,22 +71,20 @@ Plaid API → plaid_service.go → transaction_service.go → transaction_repo.g
 
 CSV uses the deterministic extractor. PDF and images require consent and stage the extraction once. The [shared preview](ADR/0032-activity-evidence.md) compares each occurrence with existing entries and prior decisions. Owner confirmation writes postings, evidence, any verified opening revision and the import receipt together. Provider sync uses the same overlap candidates. Only the owner can change matches or withdraw evidence. Snapshots stay separate from transactions.
 
-### AI Query
+### Questions to a model
 ```
-User message → ai_service.go → context_builder.go (queries DB, EXCLUDES pii_store)
-                                     ↓
-                              provider.go → Claude API or Ollama
-                                     ↓
-                              Response → stored in ai_messages with context_snapshot
+use case → ai_use_cases row → ai_connections → service/ai (OpenAI-compatible, Claude or Ollama)
+                                                   ↓
+                              ordinary code checks the answer, then writes the book
 ```
 
-**Critical constraint:** `context_builder.go` and `ai_service.go` must NEVER receive `pii_repo` as a dependency. This is the architectural enforcement of PII isolation.
+See [ADR 0005](ADR/0005-pluggable-ai.md) and [ADR 0037](ADR/0037-global-ai-use-cases.md).
 
 ### Personal and household reports
 ```
 request + ?scope → handler/books.go → Book (accounts, currency, plan owner)
                                          ↓
-                              dashboard, budgets, goals, assistant, MCP
+                              dashboard, budgets, goals, MCP
 ```
 
 A book names the accounts a report may read. A person's book covers their own; a household's covers what its members share. Reports never ask whose book it is. See [ADR 0044](ADR/0044-one-book.md).
@@ -238,9 +236,6 @@ The GORM connection is opened with `SkipDefaultTransaction: true` (`backend/inte
 ```go
 // Constructor receives interfaces
 func NewAccountService(repo repository.AccountRepository, piiSvc *PIIService) *AccountService
-
-// AI service — note: NO pii access
-func NewAIService(repo repository.AIRepository, provider ai.Provider, builder *ContextBuilder) *AIService
 ```
 
 ### Error handling
@@ -294,8 +289,6 @@ func (h *AccountHandler) Create(c *gin.Context) {
 | `PLAID_CLIENT_ID` | No | Plaid API client ID |
 | `PLAID_SECRET` | No | Plaid API secret |
 | `PLAID_ENV` | No | Plaid environment: sandbox, development, production |
-| `CLAUDE_API_KEY` | No | Anthropic API key for AI assistant |
-| `OLLAMA_BASE_URL` | No | Ollama server URL (default: http://localhost:11434) |
 
 ## Extension Points
 
@@ -304,11 +297,8 @@ func (h *AccountHandler) Create(c *gin.Context) {
 2. Register in the ingestion handler's source router
 3. Add `source` enum value to transaction model
 
-### Adding a new AI provider
-1. Implement the `ai.Provider` interface in `service/ai/`
-2. Add provider config to `config.go`
-3. Register in `ai_service.go` provider map
-4. **Never inject pii_repo into the provider**
+### Adding an AI provider
+A service that speaks one of the three protocols needs only a connection in Settings. A new protocol implements classification, statement extraction and the model list in `service/ai/`.
 
 ### Adding a report
 Take a `repository.Book` and read only its `Balances` or `Flows` accounts. It then works for a person and a household, in the web app and through MCP.

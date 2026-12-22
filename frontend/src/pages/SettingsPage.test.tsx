@@ -801,8 +801,6 @@ describe('SettingsPage model picker', () => {
         enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
         host: 'api.openai.com', model: 'gpt-6-luna', effort: null,
       }),
-      aiUseCase('personal_qa'),
-      aiUseCase('household_qa'),
     ],
     ...overrides,
   })
@@ -821,8 +819,6 @@ describe('SettingsPage model picker', () => {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
           host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high',
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     const writes: unknown[] = []
@@ -886,8 +882,6 @@ describe('SettingsPage model picker', () => {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
           host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high',
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     server.use(
@@ -986,8 +980,6 @@ describe('SettingsPage model picker', () => {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
           host: 'api.openai.com', model: 'gpt-6-luna', effort: null,
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     const saved: Array<Record<string, unknown>> = []
@@ -1056,7 +1048,7 @@ describe('SettingsPage model picker', () => {
       host: 'api.openai.com', model: 'gpt-6-luna', effort: null,
     })
     const settings = makeSettings({
-      use_cases: [enabled('categorization'), enabled('statement_extraction'), enabled('personal_qa'), enabled('household_qa')],
+      use_cases: [enabled('categorization'), enabled('statement_extraction')],
     })
     const writes: unknown[] = []
     server.use(
@@ -1070,7 +1062,7 @@ describe('SettingsPage model picker', () => {
       }),
     )
     renderPage(<SettingsPage />)
-    for (const label of ['Categorization', 'Statement extraction', 'Personal Q&A', 'Household Q&A']) {
+    for (const label of ['Categorization', 'Statement extraction']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${label}.*Edit`) }))
       const input = await screen.findByLabelText('Model') as HTMLInputElement
       expect(input).toHaveValue('gpt-6-luna')
@@ -1088,7 +1080,7 @@ describe('SettingsPage model picker', () => {
 
   it('never saves or calls the model while picking', async () => {
     const settings = makeSettings({
-      use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction'), aiUseCase('personal_qa'), aiUseCase('household_qa')],
+      use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction')],
     })
     const saved: Array<Record<string, unknown>> = []
     let sampleCalls = 0
@@ -1218,7 +1210,7 @@ describe('SettingsPage model picker', () => {
       connections: [connection(), connection({
         id: 2, name: 'Local Ollama', protocol: 'ollama', host: 'localhost:11434', key_set: false, used_by: [],
       })],
-      use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction'), aiUseCase('personal_qa'), aiUseCase('household_qa')],
+      use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction')],
     })
     const pending: Record<string, Array<(models: string[]) => void>> = { '1': [], '2': [] }
     server.use(
@@ -1317,8 +1309,6 @@ describe('SettingsPage reasoning effort capabilities', () => {
         enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
         host: 'api.openai.com', model: 'old-model', effort: null,
       }),
-      aiUseCase('personal_qa'),
-      aiUseCase('household_qa'),
     ],
     ...overrides,
   })
@@ -1334,8 +1324,6 @@ describe('SettingsPage reasoning effort capabilities', () => {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
           host: 'api.openai.com', model: 'old-model', effort: 'low',
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     const saved: Array<Record<string, unknown>> = []
@@ -1405,7 +1393,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
       host: 'api.openai.com', model: 'future-model', effort: 'xhigh',
     })
     const settings = makeSettings({
-      use_cases: [enabled('categorization'), enabled('statement_extraction'), enabled('personal_qa'), enabled('household_qa')],
+      use_cases: [enabled('categorization'), enabled('statement_extraction')],
     })
     const writes: unknown[] = []
     server.use(
@@ -1424,7 +1412,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
       }),
     )
     renderPage(<SettingsPage />)
-    for (const label of ['Categorization', 'Statement extraction', 'Personal Q&A', 'Household Q&A']) {
+    for (const label of ['Categorization', 'Statement extraction']) {
       fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${label}.*Edit`) }))
       await waitFor(() => expect(effortSelect()).toBeEnabled())
       expect(effortSelect()).toHaveValue('xhigh')
@@ -1443,8 +1431,6 @@ describe('SettingsPage reasoning effort capabilities', () => {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
           host: 'api.openai.com', model: 'supported-a', effort: 'none',
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     const saved: Array<Record<string, unknown>> = []
@@ -1505,8 +1491,6 @@ describe('SettingsPage reasoning effort capabilities', () => {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
           host: 'api.openai.com', model: 'saved-model', effort: 'xhigh',
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     let attempts = 0
@@ -1557,8 +1541,6 @@ describe('SettingsPage reasoning effort capabilities', () => {
           enabled: true, connection_id: 2, connection_name: 'Local Ollama', protocol: 'ollama',
           host: 'localhost:11434', model: 'qwen3', effort: null,
         }),
-        aiUseCase('personal_qa'),
-        aiUseCase('household_qa'),
       ],
     })
     const saved: Array<Record<string, unknown>> = []

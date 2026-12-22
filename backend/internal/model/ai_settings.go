@@ -6,16 +6,12 @@ import "time"
 const (
 	AIUseCaseCategorization      = "categorization"
 	AIUseCaseStatementExtraction = "statement_extraction"
-	AIUseCasePersonalQA          = "personal_qa"
-	AIUseCaseHouseholdQA         = "household_qa"
 )
 
 // AIUseCases is the fixed display and validation order.
 var AIUseCases = []string{
 	AIUseCaseCategorization,
 	AIUseCaseStatementExtraction,
-	AIUseCasePersonalQA,
-	AIUseCaseHouseholdQA,
 }
 
 // AIConnection is one administrator-managed provider connection. It has no

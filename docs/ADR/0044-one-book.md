@@ -17,13 +17,13 @@ Membership followed a commercial model. Someone who left stayed in a grace perio
 - `PersonalBook(userID)` covers everything a person owns.
 - `household.Service.Book` covers the accounts members share. A `balance_only` share adds to the balances. A `balance_and_txns` share adds to both. Private accounts are in neither.
 
-Reports, budgets, goals, the assistant and MCP take a book and never ask whose it is. A query cannot read an account the book does not name, so a new report respects sharing without a rule of its own.
+Reports, budgets, goals and MCP take a book and never ask whose it is. A query cannot read an account the book does not name, so a new report respects sharing without a rule of its own.
 
 **One set of routes.** `?scope=household` on `/dashboard/*`, `/budgets*` and `/savings-goals*` asks for the shared book. Without it the caller gets their own. The pages pass their scope to the same functions.
 
 **A person is in a household or not.** Leaving, or being removed, ends membership and sharing at once. Coming back takes a new invite and a new choice of what to share. An owner transfers ownership before leaving, or deletes the household. There is no grace period, purge or daily job.
 
-**What a household never sees** stays the same: private accounts, the transactions behind a total, what a `balance_only` account holds, and assistant threads that were not shared. A missing price counts as partial even when its name may not be shown.
+**What a household never sees** stays the same: private accounts, the transactions behind a total, what a `balance_only` account holds, and conversations that were not shared. A missing price counts as partial even when its name may not be shown.
 
 ## Alternatives
 

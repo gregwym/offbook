@@ -3,7 +3,6 @@ package household_test
 import (
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -13,7 +12,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -108,20 +106,6 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		if len(budgets) != 1 || !budgets[0].Spent.Equal(decimal.NewFromInt(15)) {
 			t.Errorf("budgets for %d: %+v", reader, budgets)
 		}
-	}
-
-	// The advisor sees the same book.
-	book, err := a.households.Book(t.Context(), owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	got, err := ai.NewContextBuilder(a.reports, a.budgets, a.goals, service.NewCategoryService(db)).Build(t.Context(), book)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got.NetWorth != "1230" || len(got.Budgets) != 1 || got.Budgets[0].Category != food.Name ||
-		slices.ContainsFunc(got.SpendByCategory, func(c ai.SpendCategory) bool { return c.Category == secret.Name }) {
-		t.Errorf("advisor context: %+v", got)
 	}
 
 	// Each member's own reports still cover all of their accounts.

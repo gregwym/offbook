@@ -2,6 +2,7 @@ package mcptools
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -98,7 +99,7 @@ func (src Sources) planViews() []View {
 				"default_scope": user.DefaultScope, "preferences": settings,
 			}, err)
 		}),
-		view("advisor.threads", "Saved advisor conversations.", func(ctx context.Context, userID int64, in struct {
+		view("advisor.threads", "Conversations with the assistant that earlier versions had.", func(ctx context.Context, userID int64, in struct {
 			mcpserver.Page
 			scope
 		}) (Result, error) {
@@ -106,17 +107,16 @@ func (src Sources) planViews() []View {
 			if err != nil {
 				return Result{}, err
 			}
-			rows, err := src.Advisor.ListThreads(ctx, book)
+			rows, err := src.Conversations.List(ctx, book.Plans)
 			return page(rows, in.Page, err)
 		}),
-		view("advisor.messages", "The messages of one advisor conversation.", func(ctx context.Context, userID int64, in struct {
+		view("advisor.messages", "The messages of one saved conversation.", func(ctx context.Context, userID int64, in struct {
 			mcpserver.Page
 			ThreadID mcpserver.ID `json:"thread_id"`
 		}) (Result, error) {
-			rows, err := src.Advisor.ListMessages(ctx, userID, int64(in.ThreadID))
-			// The saved prompt context can hold figures of accounts no longer shared.
-			for i := range rows {
-				rows[i].ContextSnapshot = nil
+			rows, err := src.Conversations.Messages(ctx, userID, int64(in.ThreadID))
+			if errors.Is(err, repository.ErrNotFound) {
+				err = service.NewInputError("conversation not found")
 			}
 			return page(rows, in.Page, err)
 		}),

@@ -40,7 +40,7 @@ func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport h
 		guidance: p.ClassificationPrompt, provider: p.Provider, apiKey: p.Token, model: p.Model, effort: p.Effort,
 		http: &http.Client{
 			Timeout: replyTimeout(p.Effort), Transport: transport,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+			CheckRedirect: noRedirect,
 		},
 	}
 	base := func(fallback, path string) string {

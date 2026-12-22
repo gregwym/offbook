@@ -2,13 +2,11 @@ import { AISettingsError } from '../../api/aiSettings'
 import type { AIProtocol, AIUseCaseKey, GlobalAIConnection } from '../../types/aiSettings'
 
 export const PROTOCOLS: AIProtocol[] = ['openai', 'claude', 'ollama']
-export const USE_CASES: AIUseCaseKey[] = ['categorization', 'statement_extraction', 'personal_qa', 'household_qa']
+export const USE_CASES: AIUseCaseKey[] = ['categorization', 'statement_extraction']
 
 export const USE_CASE_LABELS: Record<AIUseCaseKey, string> = {
   categorization: 'Categorization',
   statement_extraction: 'Statement extraction',
-  personal_qa: 'Personal Q&A',
-  household_qa: 'Household Q&A',
 }
 
 // What each use case sends. The same sentence is shown to the administrator
@@ -16,8 +14,6 @@ export const USE_CASE_LABELS: Record<AIUseCaseKey, string> = {
 export const USE_CASE_DATA: Record<AIUseCaseKey, string> = {
   categorization: 'Sends account type, institution and currency, merchant names, transaction descriptions, bank categories, direction, category names and your earlier corrections. IDs, contacts, credentials and other users’ data are left out.',
   statement_extraction: 'Only after you click Send & preview: sends the statement content shown in the import dialog.',
-  personal_qa: 'Sends your messages and the financial context needed to answer them.',
-  household_qa: 'Sends your messages and the financial context shared with the household.',
 }
 
 export const PROTOCOL_LABELS: Record<AIProtocol, string> = {

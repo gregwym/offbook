@@ -24,8 +24,6 @@ GET /api/v1/accounts/:id/shares
 GET /api/v1/accounts/:id/transactions/evidence
 GET /api/v1/ai/connections/:id/models
 GET /api/v1/ai/settings
-GET /api/v1/ai/threads
-GET /api/v1/ai/threads/:id/messages
 GET /api/v1/assets
 GET /api/v1/budgets
 GET /api/v1/budgets/:id
@@ -87,8 +85,6 @@ POST /api/v1/accounts/:id/transactions/evidence
 POST /api/v1/accounts/:id/transactions/import
 POST /api/v1/accounts/:id/transactions/import/extract
 POST /api/v1/ai/connections
-POST /api/v1/ai/threads
-POST /api/v1/ai/threads/:id/messages
 POST /api/v1/ai/use-cases/categorization/sample
 POST /api/v1/assets/:id/prices
 POST /api/v1/assets/ensure

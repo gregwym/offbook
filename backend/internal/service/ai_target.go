@@ -27,13 +27,6 @@ type ResolvedProvider struct {
 	ClassificationPrompt string `json:"-"`
 }
 
-// SameDestination reports whether two resolutions send the same request to
-// the same place. A replaced key is still the same destination.
-func (p *ResolvedProvider) SameDestination(o *ResolvedProvider) bool {
-	return p != nil && o != nil && p.ConnectionID == o.ConnectionID && p.Provider == o.Provider &&
-		p.Endpoint == o.Endpoint && p.Model == o.Model && p.Effort == o.Effort
-}
-
 // TargetSource answers where classification requests go right now. It returns
 // nil when classification is switched off.
 type TargetSource func(ctx context.Context) (*ResolvedProvider, error)

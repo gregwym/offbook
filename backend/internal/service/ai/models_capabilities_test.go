@@ -26,10 +26,7 @@ func TestClaudeModelCatalogPaginatesEffortAndThinking(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"claude-haiku-5-5","capabilities":{"effort":{"supported":true,"low":{"supported":true},"medium":{"supported":true},"high":{"supported":true},"xhigh":{"supported":true},"max":{"supported":true}},"thinking":{"supported":true,"types":{"adaptive":{"supported":true},"disabled":{"supported":true}}}}},{"id":"claude-null","capabilities":null},{"id":"claude-off","capabilities":{"effort":{"supported":false},"thinking":{"supported":false,"types":{}}}}],"has_more":false,"last_id":"claude-off"}`))
 	}))
 	defer srv.Close()
-	p, err := NewClaudeProvider(ClaudeConfig{APIKey: "key", Endpoint: srv.URL + "/v1/messages"})
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := Connection{Protocol: "claude", Token: "key", Endpoint: srv.URL + "/v1/messages"}
 	catalog, err := p.ModelCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -67,7 +64,7 @@ func TestClaudeModelCatalogCancelledReturnsError(t *testing.T) {
 		<-r.Context().Done()
 	}))
 	defer srv.Close()
-	p, _ := NewClaudeProvider(ClaudeConfig{APIKey: "key", Endpoint: srv.URL + "/v1/messages"})
+	p := Connection{Protocol: "claude", Token: "key", Endpoint: srv.URL + "/v1/messages"}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	if _, err := p.ModelCatalog(ctx); err == nil {
@@ -80,7 +77,7 @@ func TestOpenAIModelCatalogListsEveryModelWithUnknownDepth(t *testing.T) {
 		_, _ = w.Write([]byte(`{"data":[{"id":"official-model"},{"id":"proxy-custom"}]}`))
 	}))
 	defer srv.Close()
-	catalog, err := NewOpenAIProvider(OpenAIConfig{BaseURL: srv.URL}).ModelCatalog(t.Context())
+	catalog, err := Connection{Protocol: "openai", Endpoint: srv.URL}.ModelCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -123,7 +120,7 @@ func TestOllamaModelCatalogReadsShowBooleanNamedAndUnknown(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	catalog, err := NewOllamaProvider(OllamaConfig{BaseURL: srv.URL}).ModelCatalog(t.Context())
+	catalog, err := Connection{Protocol: "ollama", Endpoint: srv.URL}.ModelCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -162,7 +159,7 @@ func TestOllamaModelCatalogFailsWhenShowFails(t *testing.T) {
 		http.Error(w, "bad", http.StatusBadGateway)
 	}))
 	defer srv.Close()
-	if _, err := NewOllamaProvider(OllamaConfig{BaseURL: srv.URL}).ModelCatalog(t.Context()); err == nil {
+	if _, err := (Connection{Protocol: "ollama", Endpoint: srv.URL}).ModelCatalog(t.Context()); err == nil {
 		t.Fatal("show failure returned nil error")
 	}
 }

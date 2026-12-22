@@ -1,23 +1,21 @@
-# ADR 0005: Pluggable AI Providers
+# ADR 0005: Pluggable AI providers
 
 ## Status
-Accepted. Extended by [ADR-0012](0012-ai-provider-resolution-and-household-routing.md), which covers per-user API keys, the `ProviderResolver` indirection, household-context routing, and per-message authorship on shared threads.
+
+Accepted. The assistant this ADR started with was removed; see below. Connections and use cases are in [ADR 0037](0037-global-ai-use-cases.md).
 
 ## Context
-The AI financial assistant should support both cloud (Claude API) and local (Ollama) inference. Users should choose based on their privacy comfort level.
+
+Offbook asks a model two things: which category a merchant belongs to, and what a statement says. The owner chooses between a cloud service and a model at home, by quality and by what they are willing to send.
 
 ## Decision
-Define an `ai.Provider` interface. Implement `ClaudeProvider` and `OllamaProvider`. Users switch between them at runtime via the settings page.
 
-## Rationale
-- Maximum user choice: cloud for quality, local for absolute privacy
-- Interface-based design prevents vendor lock-in
-- Both providers receive the same anonymized context from `context_builder.go`
-- Adding future providers (OpenAI, local llama.cpp) requires only implementing the interface
+Support three protocols: OpenAI-compatible, Claude and Ollama. Each use case calls the connection the administrator chose, over plain HTTP and without an SDK. A new service that speaks one of the protocols needs no code. A new protocol implements classification, statement extraction and the model list in `internal/service/ai`.
 
-## Consequences
-- Must maintain two provider implementations
-- Ollama requires the user to install and run Ollama separately
-- Claude API requires an API key and internet access
-- Context builder must produce provider-agnostic prompts (no Anthropic-specific features in the shared context)
-- SSE streaming implementation differs between providers — each handles its own streaming protocol
+A model answers a question. Ordinary code checks the answer and writes the book.
+
+## No built-in assistant
+
+Earlier versions had a chat page with its own streaming clients and a prompt built from the reports. The page had been unreachable for a long time, while its API, settings and prompt remained. They are gone. To talk about the book, connect an assistant through MCP: it reads the same reports, can correct records, and every correction can be undone ([ADR 0042](0042-one-change-path.md)).
+
+Conversations from those versions are kept and readable in the MCP views `advisor.threads` and `advisor.messages`. A shared one is readable by the current members of its household only.

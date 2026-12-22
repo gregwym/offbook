@@ -66,10 +66,8 @@ func saveAIUseCase(t *testing.T, svc *service.GlobalAISettingsService, uid int64
 func TestAIUseCaseRouting(t *testing.T) {
 	svc, _, uid := aiSettingsFixture(t)
 	depths := map[string]string{
-		model.AIUseCaseCategorization:      "high",
+		model.AIUseCaseCategorization:      "future-level",
 		model.AIUseCaseStatementExtraction: "",
-		model.AIUseCasePersonalQA:          "future-level",
-		model.AIUseCaseHouseholdQA:         "",
 	}
 	for key, depth := range depths {
 		saveAIUseCase(t, svc, uid, key, "openai", "https://"+strings.ReplaceAll(key, "_", "-")+".example.test/v1", "model-for-"+key, depth)

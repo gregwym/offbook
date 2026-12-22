@@ -29,8 +29,6 @@ function initialSettings() {
         key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary',
         protocol: 'openai', host: 'api.openai.com', model: 'model-alpha', effort: 'low',
       },
-      { key: 'personal_qa', enabled: false, model: '', effort: null },
-      { key: 'household_qa', enabled: false, model: '', effort: null },
     ],
   }
 }

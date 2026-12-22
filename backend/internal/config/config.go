@@ -41,11 +41,6 @@ type Config struct {
 	PlaidRedirectURIOverride string
 	PlaidTokenKey            []byte // 32 raw bytes (decoded from PLAID_TOKEN_KEY hex)
 
-	// AI providers (M7+). Both optional — when absent, the corresponding
-	// provider is unavailable in the settings UI rather than fatal at boot.
-	ClaudeAPIKey  string
-	OllamaBaseURL string
-
 	// AlphaVantageAPIKey (#372, ADR-0014 equity addendum) enables the keyed
 	// equity/ETF price provider as a reliability fallback behind the keyless
 	// Stooq default. Optional — absent means the fallback is simply unused;
@@ -105,12 +100,6 @@ func (c Config) PlaidRedirectURI() string {
 // Handlers that touch Plaid should refuse the request when this is false.
 func (c Config) PlaidConfigured() bool {
 	return c.PlaidClientID != "" && c.PlaidSecret != "" && len(c.PlaidTokenKey) == 32
-}
-
-// ClaudeConfigured reports whether the Claude provider can be constructed.
-// The AI service hides Claude from settings when this is false.
-func (c Config) ClaudeConfigured() bool {
-	return c.ClaudeAPIKey != ""
 }
 
 // AlphaVantageConfigured reports whether the keyed equity/ETF fallback
@@ -194,8 +183,6 @@ func Load() (Config, error) {
 		PlaidSecret:              os.Getenv("PLAID_SECRET"),
 		PlaidEnv:                 getenv("PLAID_ENV", "sandbox"),
 		PlaidRedirectURIOverride: os.Getenv("PLAID_REDIRECT_URI"),
-		ClaudeAPIKey:             os.Getenv("CLAUDE_API_KEY"),
-		OllamaBaseURL:            getenv("OLLAMA_BASE_URL", "http://localhost:11434"),
 
 		AlphaVantageAPIKey: os.Getenv("ALPHA_VANTAGE_API_KEY"),
 

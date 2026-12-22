@@ -1,5 +1,5 @@
 export type AIProtocol = 'openai' | 'claude' | 'ollama'
-export type AIUseCaseKey = 'categorization' | 'statement_extraction' | 'personal_qa' | 'household_qa'
+export type AIUseCaseKey = 'categorization' | 'statement_extraction'
 
 export type EffortCapabilityStatus = 'supported' | 'unsupported' | 'unknown'
 

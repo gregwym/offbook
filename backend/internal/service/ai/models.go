@@ -2,10 +2,13 @@ package ai
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -14,43 +17,72 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-// Model lists back the Settings model picker (#954) and its server-owned
-// effort capabilities (#970). Neither list endpoint reports prices. Errors
-// carry only the status code: the response body of a proxy can echo request
-// headers.
+// Connection is what an administrator saved for a provider. Its methods read
+// what the provider says about its models. Errors carry only the status code:
+// a proxy's reply can echo request headers.
+type Connection struct {
+	Protocol string // openai | claude | ollama
+	Endpoint string // empty is the provider's own address
+	Token    string
+}
 
 const maxModelPages = 10
 
-// Models returns the model IDs from GET {base}/models (OpenAI-compatible;
-// one unpaged list).
-func (p *OpenAIProvider) Models(ctx context.Context) ([]string, error) {
+// ModelCatalogReader serves Settings from the saved connections.
+type ModelCatalogReader struct{}
+
+func (ModelCatalogReader) ReadModelCatalog(ctx context.Context, protocol, endpoint, token string) (categorization.ModelCatalog, error) {
+	return Connection{Protocol: protocol, Endpoint: endpoint, Token: token}.ModelCatalog(ctx)
+}
+
+// ModelCatalog lists the exact model IDs with the thinking depths each one
+// supports, as far as the provider says so.
+func (c Connection) ModelCatalog(ctx context.Context) (categorization.ModelCatalog, error) {
+	var (
+		catalog categorization.ModelCatalog
+		err     error
+	)
+	switch c.Protocol {
+	case "openai":
+		catalog, err = c.openAIModels(ctx)
+	case "claude":
+		catalog, err = c.claudeModels(ctx)
+	case "ollama":
+		catalog, err = c.ollamaModels(ctx)
+	default:
+		err = errors.New("unsupported AI connection protocol")
+	}
+	if err != nil {
+		return categorization.ModelCatalog{}, err
+	}
+	catalog.Models = slices.DeleteFunc(catalog.Models, func(id string) bool { return strings.TrimSpace(id) == "" })
+	slices.Sort(catalog.Models)
+	catalog.Models = slices.Compact(catalog.Models)
+	return categorization.NormalizeModelCatalog(catalog), nil
+}
+
+func (c Connection) base(fallback string) string {
+	return strings.TrimRight(cmp.Or(c.Endpoint, fallback), "/")
+}
+
+// openAIModels reads GET {base}/models. The list says nothing about thinking
+// depth, so every model's depth stays unknown.
+func (c Connection) openAIModels(ctx context.Context) (categorization.ModelCatalog, error) {
 	var body struct {
 		Data []struct {
 			ID string `json:"id"`
 		} `json:"data"`
 	}
-	if err := getModels(ctx, p.http, p.baseURL+"/models", func(r *http.Request) {
-		if p.apiKey != "" {
-			r.Header.Set("Authorization", "Bearer "+p.apiKey)
-		}
-	}, &body); err != nil {
-		return nil, err
+	header := http.Header{}
+	if c.Token != "" {
+		header.Set("Authorization", "Bearer "+c.Token)
 	}
-	ids := make([]string, 0, len(body.Data))
+	err := readJSON(ctx, http.MethodGet, c.base(DefaultOpenAIBaseURL)+"/models", header, nil, &body)
+	var out categorization.ModelCatalog
 	for _, m := range body.Data {
-		ids = append(ids, m.ID)
+		out.Models = append(out.Models, m.ID)
 	}
-	return sortedIDs(ids), nil
-}
-
-// ModelCatalog returns the connection's exact IDs. The Chat Completions model
-// list says nothing about thinking depth, so every model's depth is unknown.
-func (p *OpenAIProvider) ModelCatalog(ctx context.Context) (categorization.ModelCatalog, error) {
-	ids, err := p.Models(ctx)
-	if err != nil {
-		return categorization.ModelCatalog{}, err
-	}
-	return categorization.NormalizeModelCatalog(categorization.ModelCatalog{Models: ids}), nil
+	return out, err
 }
 
 type claudeModelInfo struct {
@@ -58,66 +90,39 @@ type claudeModelInfo struct {
 	Capabilities json.RawMessage `json:"capabilities"`
 }
 
-func (p *ClaudeProvider) listModels(ctx context.Context) ([]claudeModelInfo, error) {
-	base := strings.TrimSuffix(strings.TrimRight(p.endpoint, "/"), "/messages") + "/models"
-	var out []claudeModelInfo
-	after := ""
+// claudeModels follows the pages of the model list, which sits beside the
+// Messages address. A depth is offered only when the API reports that level
+// and the thinking mode this app pairs with it: adaptive for explicit levels,
+// disabled + low for none.
+func (c Connection) claudeModels(ctx context.Context) (categorization.ModelCatalog, error) {
+	out := categorization.ModelCatalog{Capabilities: map[string]categorization.ModelCapability{}}
+	if c.Token == "" {
+		return out, errors.New("claude connection has no usable key")
+	}
+	base := strings.TrimSuffix(c.base(defaultClaudeEndpoint), "/messages") + "/models"
+	header := http.Header{}
+	header.Set("x-api-key", c.Token)
+	header.Set("anthropic-version", anthropicVersion)
+	query := url.Values{"limit": {"1000"}}
 	for range maxModelPages {
-		q := url.Values{"limit": {"1000"}}
-		if after != "" {
-			q.Set("after_id", after)
-		}
-		var body struct {
+		var page struct {
 			Data    []claudeModelInfo `json:"data"`
 			HasMore bool              `json:"has_more"`
 			LastID  string            `json:"last_id"`
 		}
-		if err := getModels(ctx, p.http, base+"?"+q.Encode(), func(r *http.Request) {
-			r.Header.Set("x-api-key", p.apiKey)
-			r.Header.Set("anthropic-version", anthropicVersion)
-		}, &body); err != nil {
-			return nil, err
+		if err := readJSON(ctx, http.MethodGet, base+"?"+query.Encode(), header, nil, &page); err != nil {
+			return out, err
 		}
-		out = append(out, body.Data...)
-		if !body.HasMore || body.LastID == "" {
+		for _, m := range page.Data {
+			out.Models = append(out.Models, m.ID)
+			out.Capabilities[m.ID] = categorization.ModelCapability{Effort: claudeEffortCapability(m.Capabilities)}
+		}
+		if !page.HasMore || page.LastID == "" {
 			break
 		}
-		after = body.LastID
+		query.Set("after_id", page.LastID)
 	}
 	return out, nil
-}
-
-// Models returns the model IDs from Anthropic's GET /v1/models, following
-// after_id while has_more is set. The list URL sits beside the configured
-// Messages URL.
-func (p *ClaudeProvider) Models(ctx context.Context) ([]string, error) {
-	items, err := p.listModels(ctx)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(items))
-	for _, m := range items {
-		ids = append(ids, m.ID)
-	}
-	return sortedIDs(ids), nil
-}
-
-// ModelCatalog keeps each page's per-model capabilities while following the
-// same pagination as Models. An effort level is offered only when the API
-// reports that level supported and the thinking mode this app pairs with it
-// is also supported: adaptive for explicit levels, disabled + low for none.
-func (p *ClaudeProvider) ModelCatalog(ctx context.Context) (categorization.ModelCatalog, error) {
-	items, err := p.listModels(ctx)
-	if err != nil {
-		return categorization.ModelCatalog{}, err
-	}
-	ids := make([]string, 0, len(items))
-	caps := make(map[string]categorization.ModelCapability, len(items))
-	for _, item := range items {
-		ids = append(ids, item.ID)
-		caps[item.ID] = categorization.ModelCapability{Effort: claudeEffortCapability(item.Capabilities)}
-	}
-	return categorization.NormalizeModelCatalog(categorization.ModelCatalog{Models: ids, Capabilities: caps}), nil
 }
 
 func claudeEffortCapability(raw json.RawMessage) categorization.EffortCapability {
@@ -192,52 +197,35 @@ func claudeEffortCapability(raw json.RawMessage) categorization.EffortCapability
 	return categorization.SupportedEffortCapability(options...)
 }
 
-// Models returns installed Ollama tags from GET /api/tags. It uses the same
-// no-redirect, no-response-body error policy as the other model lists.
-func (p *OllamaProvider) Models(ctx context.Context) ([]string, error) {
+// ollamaModels reads the installed tags and what each says about itself.
+func (c Connection) ollamaModels(ctx context.Context) (categorization.ModelCatalog, error) {
+	out := categorization.ModelCatalog{Capabilities: map[string]categorization.ModelCapability{}}
 	var body struct {
 		Models []struct {
 			Name  string `json:"name"`
 			Model string `json:"model"`
 		} `json:"models"`
 	}
-	if err := getModels(ctx, p.http, p.baseURL+"/api/tags", func(*http.Request) {}, &body); err != nil {
-		return nil, err
+	if err := readJSON(ctx, http.MethodGet, c.base(DefaultOllamaBaseURL)+"/api/tags", nil, nil, &body); err != nil {
+		return out, err
 	}
-	ids := make([]string, 0, len(body.Models))
 	for _, m := range body.Models {
-		id := m.Name
+		id := cmp.Or(m.Name, m.Model)
 		if id == "" {
-			id = m.Model
+			continue
 		}
-		ids = append(ids, id)
-	}
-	return sortedIDs(ids), nil
-}
-
-// ModelCatalog reads each installed tag's official /api/show metadata.
-// thinking.values is preserved as boolean or named choices without guessing
-// support when metadata is absent.
-func (p *OllamaProvider) ModelCatalog(ctx context.Context) (categorization.ModelCatalog, error) {
-	ids, err := p.Models(ctx)
-	if err != nil {
-		return categorization.ModelCatalog{}, err
-	}
-	caps := make(map[string]categorization.ModelCapability, len(ids))
-	for _, id := range ids {
-		info, err := p.ollamaShow(ctx, id)
+		info, err := c.ollamaShow(ctx, id)
 		if err != nil {
-			return categorization.ModelCatalog{}, err
+			return out, err
 		}
-		var effort categorization.EffortCapability
-		if info.Thinking == nil {
-			effort = categorization.UnknownEffortCapability()
-		} else {
+		effort := categorization.UnknownEffortCapability()
+		if info.Thinking != nil {
 			effort = ollamaEffortCapability(info.Thinking.Values)
 		}
-		caps[id] = categorization.ModelCapability{Effort: effort}
+		out.Models = append(out.Models, id)
+		out.Capabilities[id] = categorization.ModelCapability{Effort: effort}
 	}
-	return categorization.NormalizeModelCatalog(categorization.ModelCatalog{Models: ids, Capabilities: caps}), nil
+	return out, nil
 }
 
 type ollamaShowResponse struct {
@@ -295,54 +283,32 @@ func ollamaEffortCapability(values []json.RawMessage) categorization.EffortCapab
 	return categorization.SupportedEffortCapability(options...)
 }
 
-// OllamaSupportsImages reads POST {base}/api/show to decide whether the chosen
-// model advertises image input. Unknown fields or an unavailable daemon are
-// reported as false so the UI can explain the unsupported path without a retry.
-func (p *OllamaProvider) OllamaSupportsImages(ctx context.Context, model string) (bool, error) {
-	info, err := p.ollamaShow(ctx, model)
+// ReadsImages reports whether an Ollama model says it accepts images.
+func (c Connection) ReadsImages(ctx context.Context, model string) (bool, error) {
+	info, err := c.ollamaShow(ctx, model)
 	if err != nil {
 		return false, err
 	}
 	return slices.Contains(info.Capabilities, "vision") || slices.Contains(info.Capabilities, "image"), nil
 }
 
-func (p *OllamaProvider) ollamaShow(ctx context.Context, model string) (*ollamaShowResponse, error) {
+func (c Connection) ollamaShow(ctx context.Context, model string) (*ollamaShowResponse, error) {
 	raw, err := json.Marshal(map[string]string{"model": model})
 	if err != nil {
 		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.baseURL+"/api/show", strings.NewReader(string(raw)))
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	httpClient := *p.http
-	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := httpClient.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = res.Body.Close() }()
-	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("ai: model info: HTTP %d", res.StatusCode)
-	}
-	var body ollamaShowResponse
-	if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&body); err != nil {
-		return nil, err
-	}
-	return &body, nil
+	var out ollamaShowResponse
+	header := http.Header{"Content-Type": {"application/json"}}
+	return &out, readJSON(ctx, http.MethodPost, c.base(DefaultOllamaBaseURL)+"/api/show", header, bytes.NewReader(raw), &out)
 }
 
-func getModels(ctx context.Context, client *http.Client, target string, auth func(*http.Request), out any) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+func readJSON(ctx context.Context, method, target string, header http.Header, body io.Reader, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, target, body)
 	if err != nil {
 		return fmt.Errorf("ai: model list request: %w", err)
 	}
-	auth(req)
-	// Never forward the saved token to a redirect destination.
-	httpClient := *client
-	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	res, err := httpClient.Do(req)
+	maps.Copy(req.Header, header)
+	res, err := (&http.Client{CheckRedirect: noRedirect}).Do(req)
 	if err != nil {
 		return fmt.Errorf("ai: model list: %w", err)
 	}
@@ -354,10 +320,4 @@ func getModels(ctx context.Context, client *http.Client, target string, auth fun
 		return fmt.Errorf("ai: model list: decode: %w", err)
 	}
 	return nil
-}
-
-func sortedIDs(ids []string) []string {
-	ids = slices.DeleteFunc(ids, func(id string) bool { return strings.TrimSpace(id) == "" })
-	slices.Sort(ids)
-	return slices.Compact(ids)
 }
