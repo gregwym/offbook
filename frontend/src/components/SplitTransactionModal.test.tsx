@@ -200,7 +200,8 @@ describe('SplitTransactionModal (#438)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog', { name: 'New category' })).toBeNull())
     expect(created).toEqual([{ name: 'Pet', parent_id: null }])
     expect(part2).toHaveTextContent('Pet')
-    expect(part2).toHaveFocus()
+    // Focus returns in an effect that runs after the dialog leaves the page.
+    await waitFor(() => expect(part2).toHaveFocus())
     expect(screen.getByRole('button', { name: 'Category for part 1' })).toHaveTextContent('Food')
     expect(screen.getByLabelText('Amount for part 2')).toHaveValue('40.10')
     expect(saved).toHaveLength(0)
