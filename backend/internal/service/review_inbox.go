@@ -69,7 +69,7 @@ func (s *CategorizationRuleService) addReviewOnlyGroups(ctx context.Context, uid
 		if !hasName {
 			hasName = transactionClassificationName(&t) != ""
 		}
-		mainPending := b.config != nil && t.Pending && t.Kind == model.KindFlow && t.CategoryID == nil && t.CategorizationMethod == nil && hasName
+		mainPending := b.target != nil && t.Pending && t.Kind == model.KindFlow && t.CategoryID == nil && t.CategorizationMethod == nil && hasName
 		if !excluded && mainPending {
 			continue
 		}

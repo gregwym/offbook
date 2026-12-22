@@ -40,8 +40,6 @@ type ClassificationQueueRepository interface {
 	ReserveCall(ctx context.Context, day string, limit int, now time.Time) (bool, error)
 	RemainingCalls(ctx context.Context, day string, limit int) (int, error)
 	PendingCount(ctx context.Context, now time.Time) (int64, error)
-	LegacyHandoffCandidates(ctx context.Context) ([]int64, error)
-	AdoptLegacyUser(ctx context.Context, userID int64, since *time.Time, now time.Time) (int64, error)
 
 	CreateAnalysisJob(ctx context.Context, userID int64, spec AnalysisJobSpec, tasks []AnalysisJobTask, now time.Time) (*model.ClassificationAnalysisJob, bool, error)
 	LatestAnalysisJob(ctx context.Context, userID int64) (*model.ClassificationAnalysisJob, error)
@@ -53,7 +51,6 @@ type ClassificationQueueRepository interface {
 	UpsertAnalysisVerdict(ctx context.Context, jobID, userID int64, verdict *model.ClassificationAnalysisVerdict) error
 	ClaimAnalysisJob(ctx context.Context, now time.Time, lease time.Duration) (*model.ClassificationAnalysisJob, error)
 	UpdateAnalysisJobProgress(ctx context.Context, id int64, analysisKey string, completed, remaining, failed, batches int, now time.Time, leaseUntil *time.Time) (*model.ClassificationAnalysisJob, error)
-	SetAnalysisJobWaiting(ctx context.Context, id int64, code string, now time.Time) error
 	ReleaseAnalysisJobLease(ctx context.Context, id int64, now time.Time) error
 	FinishAnalysisJob(ctx context.Context, id int64, state, lastError, analysisKey string, completed, remaining, failed, batches int, now time.Time) (*model.ClassificationAnalysisJob, error)
 	BeginAnalysisJobSummary(ctx context.Context, id int64, now time.Time, lease time.Duration) (*model.ClassificationAnalysisJob, error)
@@ -437,89 +434,6 @@ func (r *classificationQueueRepo) PendingCount(ctx context.Context, now time.Tim
 		JOIN transactions t ON t.id = w.transaction_id AND t.user_id = w.user_id AND t.deleted_at IS NULL
 		WHERE w.kind = 'auto' AND w.state = 'pending' AND w.available_at <= ?`, now).Scan(&n).Error
 	return n, err
-}
-
-// LegacyHandoffCandidates returns users whose old cached classification
-// result is evidence that the retired daily pass ran for them. Users already
-// handed off, or with no old verdict evidence, are never scanned.
-func (r *classificationQueueRepo) LegacyHandoffCandidates(ctx context.Context) ([]int64, error) {
-	var ids []int64
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT DISTINCT v.user_id
-		FROM ai_categorization_verdicts v
-		WHERE v.pattern IS NOT NULL
-		  AND v.merchant_key NOT LIKE 'draft:%'
-		  AND v.merchant_key NOT LIKE 'skip:%'
-		  AND NOT EXISTS (
-		      SELECT 1 FROM classification_legacy_handoffs h WHERE h.user_id = v.user_id
-		  )
-		ORDER BY v.user_id`).Scan(&ids).Error
-	return ids, err
-}
-
-// AdoptLegacyUser performs the one-time handoff from the retired daily pass.
-// The old job kept no run log, so its latest cached verdict update is the
-// available "last processing" boundary. Only unreviewed ordinary flows first
-// committed after both that boundary and the user's effective old enable
-// start, and before this handoff, are queued. A nil since (or missing
-// evidence) records the handoff without selecting anything. The marker makes
-// restarts and later enable/model changes idempotent and never rescans the
-// old ledger.
-func (r *classificationQueueRepo) AdoptLegacyUser(ctx context.Context, userID int64, since *time.Time, now time.Time) (int64, error) {
-	var inserted int64
-	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		marker := tx.Exec(`
-			INSERT INTO classification_legacy_handoffs (user_id, completed_at)
-			VALUES (?, ?)
-			ON CONFLICT (user_id) DO NOTHING`, userID, now)
-		if marker.Error != nil {
-			return marker.Error
-		}
-		if marker.RowsAffected == 0 || since == nil {
-			return nil
-		}
-		res := tx.Exec(`
-			WITH evidence AS (
-			    SELECT MAX(v.updated_at) AS processed_at
-			    FROM ai_categorization_verdicts v
-			    WHERE v.user_id = ? AND v.pattern IS NOT NULL
-			      AND v.merchant_key NOT LIKE 'draft:%'
-			      AND v.merchant_key NOT LIKE 'skip:%'
-			)
-			INSERT INTO classification_work_items
-			    (user_id, account_id, transaction_id, transaction_updated_at, state,
-			     available_at, locked_until, attempts, guidance, guidance_digest,
-			     last_error, created_at, updated_at)
-			SELECT t.user_id, t.account_id, t.id, t.updated_at, 'pending',
-			       ?, NULL, 0, NULL, NULL, NULL, ?, ?
-			FROM transactions t
-			CROSS JOIN evidence e
-			WHERE t.user_id = ?
-			  AND e.processed_at IS NOT NULL
-			  AND t.deleted_at IS NULL
-			  AND t.created_at >= ?
-			  AND t.transaction_date >= (?::timestamptz AT TIME ZONE 'UTC')::date
-			  AND t.created_at > e.processed_at
-			  AND t.kind = 'flow'
-			  AND t.restored_after_user_delete_at IS NULL
-			  AND NOT EXISTS (
-			      SELECT 1 FROM transaction_splits sp WHERE sp.transaction_id = t.id
-			  )
-			  AND t.pending = FALSE
-			  AND t.hidden_at IS NULL
-			  AND NOT txn_in_transfer_category(t.category_id)
-			  AND t.reviewed_at IS NULL
-			  AND ((t.category_id IS NULL AND t.categorization_method IS NULL)
-			       OR t.categorization_method = 'plaid_default')
-			ON CONFLICT (user_id, transaction_id) WHERE kind = 'auto' DO NOTHING`,
-			userID, now, now, now, userID, *since, *since)
-		if res.Error != nil {
-			return res.Error
-		}
-		inserted = res.RowsAffected
-		return nil
-	})
-	return inserted, err
 }
 
 // slicesChunk is a tiny local chunker that avoids importing slices just for

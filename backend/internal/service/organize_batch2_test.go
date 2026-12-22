@@ -226,7 +226,7 @@ func TestReanalyzeWholePlan(t *testing.T) {
 	// Batch size 1 makes each group a separate batch; prior proposal
 	// summaries and next keys must remain stable.
 	svc, settings := patternsForTest(t, db, uid, fake)
-	svc.WithPatterns(settings, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 1)
+	svc.WithPatterns(settings.source, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 1)
 
 	// Manual and rule rows from history plus a fresh row.
 	manual := mkTxn(t, db, uid, acct, merchant("Alpha Market"), withDescription("Alpha Market"), withManualCategory(groceries), func(r *model.Transaction) {
@@ -339,7 +339,7 @@ func TestReanalyzeWholePlan(t *testing.T) {
 	}}
 	_, uid3, acct3, _, db3 := newRuleApplySvc(t)
 	svc3, settings3 := patternsForTest(t, db3, uid3, fake2)
-	svc3.WithPatterns(settings3, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake2, nil }, 20)
+	svc3.WithPatterns(settings3.source, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake2, nil }, 20)
 	mkTxn(t, db3, uid3, acct3, merchant("Conflict East"))
 	mkTxn(t, db3, uid3, acct3, merchant("Conflict West"))
 	start3, err := svc3.Organize(ctx, uid3, true, service.PatternRequest{Reanalyze: true})
@@ -618,7 +618,7 @@ func TestDailyClassificationContext(t *testing.T) {
 	fake := &fakeCategorizer{respond: groceryAnswer}
 	svc, settings := patternsForTest(t, db, uid, fake)
 	var runtimes []service.ResolvedProvider
-	svc.WithPatterns(settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+	svc.WithPatterns(settings.source, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
 		runtimes = append(runtimes, *p)
 		return fake, nil
 	}, 20)

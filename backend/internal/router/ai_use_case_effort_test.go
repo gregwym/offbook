@@ -17,7 +17,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-func TestAIUseCaseModelCapabilitiesContract(t *testing.T) {
+func TestAIModelListReportsThinkingDepths(t *testing.T) {
 	db := openTestDB(t).Begin()
 	t.Cleanup(func() { db.Rollback() })
 	check := func(err error) {
@@ -99,63 +99,23 @@ func TestAIUseCaseModelCapabilitiesContract(t *testing.T) {
 	if fmt.Sprint(modelsReply.Data.Models) != "[gpt-6-luna gpt-6.2-sol proxy-new]" {
 		t.Fatalf("models = %v", modelsReply.Data.Models)
 	}
-	luna := modelsReply.Data.Capabilities["gpt-6-luna"].Effort
-	if luna.Status != "supported" || !strings.Contains(fmt.Sprint(luna.Options), "none") || !strings.Contains(fmt.Sprint(luna.Options), "xhigh") || !strings.Contains(fmt.Sprint(luna.Options), "max") {
-		t.Fatalf("luna capability = %+v", luna)
-	}
-	sol := modelsReply.Data.Capabilities["gpt-6.2-sol"].Effort
-	if sol.Status != "supported" || strings.Contains(fmt.Sprint(sol.Options), "none") || fmt.Sprint(sol.Options) != "[low medium high xhigh max]" {
-		t.Fatalf("sol capability = %+v", sol)
-	}
 	unknown := modelsReply.Data.Capabilities["proxy-new"].Effort
 	if unknown.Status != "unknown" || len(unknown.Options) != 0 {
 		t.Fatalf("unknown capability = %+v", unknown)
 	}
 
-	settings := decodeAISettings(t, request("GET", "/ai/settings", "", cookie, http.StatusOK).Body.Bytes())
-	version := settings.Data.Version
-	request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"gpt-6.2-sol","effort":"none","revision":0,"config_version":%q}`, connReply.Data.ID, version), cookie, http.StatusBadRequest)
-	if resp := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new","effort":"high","revision":0,"config_version":%q}`, connReply.Data.ID, version), cookie, http.StatusBadRequest); !strings.Contains(resp.Body.String(), `"code":"INVALID_REASONING_EFFORT"`) {
-		t.Fatalf("unknown model effort response = %s", resp.Body)
-	}
-	saved := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"gpt-6.2-sol","effort":"xhigh","revision":0,"config_version":%q}`, connReply.Data.ID, version), cookie, http.StatusOK).Body.Bytes()
-	decoded := decodeAISettings(t, saved)
-	qa := useCaseByKey(t, decoded, model.AIUseCasePersonalQA)
-	if qa.Effort == nil || *qa.Effort != "xhigh" {
-		t.Fatalf("saved QA = %+v", qa)
-	}
-	reopened := decodeAISettings(t, request("GET", "/ai/settings", "", cookie, http.StatusOK).Body.Bytes())
-	if got := useCaseByKey(t, reopened, model.AIUseCasePersonalQA); got.Effort == nil || *got.Effort != "xhigh" {
-		t.Fatalf("reopened QA effort = %+v", got)
-	}
-
-	// Unchanged saved choice survives a metadata outage; a changed target does not.
-	current := decodeAISettings(t, request("GET", "/ai/settings", "", cookie, http.StatusOK).Body.Bytes())
+	// Missing model metadata never stops a save: the owner's choice is stored
+	// as given.
 	modelsFail.Store(true)
-	again := decodeAISettings(t, request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"gpt-6.2-sol","effort":"xhigh","revision":%d,"config_version":%q}`, connReply.Data.ID, qa.Revision, current.Data.Version), cookie, http.StatusOK).Body.Bytes())
-	if got := useCaseByKey(t, again, model.AIUseCasePersonalQA); got.Effort == nil || *got.Effort != "xhigh" {
-		t.Fatalf("unchanged outage save changed effort: %+v", got)
-	}
-	maxed := useCaseByKey(t, again, model.AIUseCasePersonalQA)
 	if resp := request("GET", fmt.Sprintf("/ai/connections/%d/models", connReply.Data.ID), "", cookie, http.StatusBadGateway); !strings.Contains(resp.Body.String(), `"code":"MODELS_UNAVAILABLE"`) {
 		t.Fatalf("model list outage response = %s", resp.Body)
 	}
-	// A compatible proxy's own /models may be unavailable (the QA mock
-	// scenario); a documented exact OpenAI Chat Completions ID still saves an
-	// explicit level using the checked table without any extra list call.
-	changed := decodeAISettings(t, request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"gpt-6-luna","effort":"xhigh","revision":%d,"config_version":%q}`, connReply.Data.ID, maxed.Revision, again.Data.Version), cookie, http.StatusOK).Body.Bytes())
-	changedQA := useCaseByKey(t, changed, model.AIUseCasePersonalQA)
-	if changedQA.Effort == nil || *changedQA.Effort != "xhigh" {
-		t.Fatalf("documented OpenAI proxy save = %+v", changedQA)
+	if saved := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new","effort":"high"}`, connReply.Data.ID), cookie, http.StatusOK).Body.String(); !strings.Contains(saved, `"model":"proxy-new","effort":"high"`) {
+		t.Fatalf("saved = %s", saved)
 	}
-	if resp := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new-2","effort":"high","revision":%d,"config_version":%q}`, connReply.Data.ID, changedQA.Revision, changed.Data.Version), cookie, http.StatusBadRequest); !strings.Contains(resp.Body.String(), `"code":"INVALID_REASONING_EFFORT"`) {
-		t.Fatalf("unknown changed target response = %s", resp.Body)
-	}
-	modelsFail.Store(false)
-	request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new-2","effort":null,"revision":%d,"config_version":%q}`, connReply.Data.ID, changedQA.Revision, changed.Data.Version), cookie, http.StatusOK)
 }
 
-func TestOllamaMetadataAuthorizesNewUseCaseEffortWithoutRelease(t *testing.T) {
+func TestOllamaReportsThinkingDepths(t *testing.T) {
 	db := openTestDB(t).Begin()
 	t.Cleanup(func() { db.Rollback() })
 	check := func(err error) {
@@ -220,9 +180,7 @@ func TestOllamaMetadataAuthorizesNewUseCaseEffortWithoutRelease(t *testing.T) {
 	if !strings.Contains(modelsBody, `"status":"supported"`) || !strings.Contains(modelsBody, `"minimal"`) || !strings.Contains(modelsBody, `"future-level"`) {
 		t.Fatalf("Ollama capability response = %s", modelsBody)
 	}
-	version := decodeAISettings(t, request("GET", "/ai/settings", "", cookie, http.StatusOK).Body.Bytes()).Data.Version
-	saved := decodeAISettings(t, request("PUT", "/ai/use-cases/statement_extraction", fmt.Sprintf(`{"connection_id":%d,"model":"future-model","effort":"future-level","revision":0,"config_version":%q}`, connReply.Data.ID, version), cookie, http.StatusOK).Body.Bytes())
-	if got := useCaseByKey(t, saved, model.AIUseCaseStatementExtraction); got.Effort == nil || *got.Effort != "future-level" {
-		t.Fatalf("saved Ollama effort = %+v", got)
+	if saved := request("PUT", "/ai/use-cases/statement_extraction", fmt.Sprintf(`{"connection_id":%d,"model":"future-model","effort":"future-level"}`, connReply.Data.ID), cookie, http.StatusOK).Body.String(); !strings.Contains(saved, `"effort":"future-level"`) {
+		t.Fatalf("saved = %s", saved)
 	}
 }

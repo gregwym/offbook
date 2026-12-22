@@ -43,19 +43,14 @@ func (p *OpenAIProvider) Models(ctx context.Context) ([]string, error) {
 	return sortedIDs(ids), nil
 }
 
-// ModelCatalog returns the connection's exact IDs with documented Chat
-// Completions effort metadata for matching IDs. Unknown IDs stay selectable
-// with unknown capabilities; family names and prefixes are never guessed.
+// ModelCatalog returns the connection's exact IDs. The Chat Completions model
+// list says nothing about thinking depth, so every model's depth is unknown.
 func (p *OpenAIProvider) ModelCatalog(ctx context.Context) (categorization.ModelCatalog, error) {
 	ids, err := p.Models(ctx)
 	if err != nil {
 		return categorization.ModelCatalog{}, err
 	}
-	caps := make(map[string]categorization.ModelCapability, len(ids))
-	for _, id := range ids {
-		caps[id] = categorization.ModelCapability{Effort: categorization.OpenAIEffortCapability(id)}
-	}
-	return categorization.NormalizeModelCatalog(categorization.ModelCatalog{Models: ids, Capabilities: caps}), nil
+	return categorization.NormalizeModelCatalog(categorization.ModelCatalog{Models: ids}), nil
 }
 
 type claudeModelInfo struct {

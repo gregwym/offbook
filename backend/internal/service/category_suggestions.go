@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"sort"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -39,15 +38,6 @@ type categoryReviewEntry struct {
 	category model.Category
 	usage    repository.CategoryUsage
 	examples []string
-}
-
-func categoryDisplayPath(cats map[int64]model.Category, c model.Category) string {
-	if c.ParentID != nil {
-		if p, ok := cats[*c.ParentID]; ok && p.ID != 0 {
-			return p.Name + " › " + c.Name
-		}
-	}
-	return c.Name
 }
 
 func (s *CategorizationRuleService) categoryReviewExamples(ctx context.Context, uid, categoryID int64) []string {
@@ -193,23 +183,14 @@ func (s *CategorizationRuleService) buildCategoryReviewInput(ctx context.Context
 }
 
 func (s *CategorizationRuleService) reviewGlobalCategories(ctx context.Context, uid int64, b *patternBook, beforeCall func(context.Context) error) ([]CategorySuggestion, error) {
-	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.factory == nil {
+	if b.target == nil || s.factory == nil {
 		return nil, ErrCategorizationSettings
 	}
-	var p *ResolvedProvider
-	var err error
-	if s.globalSettings != nil {
-		p, err = s.globalSettings.ResolveCategorizationForUser(ctx, uid)
-	} else {
-		p, err = s.settings.Resolve(ctx, uid)
-	}
+	p, err := s.currentTarget(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if p == nil || p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) || p.Effort != b.sentEffort() {
-		return nil, ErrCategorizationSettings
-	}
-	if s.globalSettings != nil && (p.ConnectionID != b.targetConnection || p.Revision != b.targetRevision) {
+	if !b.target.sameDestination(p) {
 		return nil, ErrCategorizationSettings
 	}
 	runtime := *p
@@ -248,13 +229,11 @@ func (s *CategorizationRuleService) reviewGlobalCategories(ctx context.Context, 
 
 func (s *CategorizationRuleService) resolveCategorySuggestions(input categorization.CategoryReviewInput, cats []model.Category, entries map[string]categoryReviewEntry, raw []categorization.CategoryReviewSuggestion) []CategorySuggestion {
 	bySlug := map[string]model.Category{}
-	byID := map[int64]model.Category{}
+	all := newCategoryCatalog(cats)
 	for _, c := range cats {
-		if c.IsReconciliationCategory() {
-			continue
+		if !c.IsReconciliationCategory() {
+			bySlug[c.Slug] = c
 		}
-		bySlug[c.Slug] = c
-		byID[c.ID] = c
 	}
 	threshold := s.verdictThreshold
 	out := make([]CategorySuggestion, 0, len(raw))
@@ -287,91 +266,9 @@ func (s *CategorizationRuleService) resolveCategorySuggestions(input categorizat
 			ParentID: src.ParentID, Reason: reason,
 			Examples: examples, Usage: entry.usage, Confidence: item.Confidence,
 		}
-		if src.ParentID != nil {
-			if p, ok := byID[*src.ParentID]; ok {
-				suggestion.Parent = p.Name
-			}
-		}
-		before := categoryDisplayPath(byID, src)
-		parentPath := ""
-		if src.ParentID != nil {
-			if p, ok := byID[*src.ParentID]; ok {
-				parentPath = p.Name
-			}
-		}
-		switch action {
-		case "rename":
-			name := strings.Join(strings.Fields(item.NewName), " ")
-			if name == "" || utf8.RuneCountInString(name) > MaxCategoryName || strings.EqualFold(name, src.Name) {
-				continue
-			}
-			taken := false
-			for _, other := range bySlug {
-				if other.ID != src.ID && strings.EqualFold(other.Name, name) {
-					taken = true
-					break
-				}
-			}
-			if taken {
-				continue
-			}
-			suggestion.ProposedName = name
-			suggestion.ProposedParentID = src.ParentID
-			suggestion.ProposedParent = suggestion.Parent
-			after := name
-			if parentPath != "" {
-				after = parentPath + " › " + name
-			}
-			suggestion.Before, suggestion.After = before, after
-		case "move":
-			parentSlug := strings.TrimSpace(item.NewParentSlug)
-			var targetParent *model.Category
-			if parentSlug != "" {
-				p, ok := bySlug[parentSlug]
-				if !ok || p.ID == src.ID || p.ParentID != nil || p.IsReconciliationCategory() {
-					continue
-				}
-				targetParent = &p
-			}
-			if src.ParentID == nil && targetParent == nil {
-				continue
-			}
-			if targetParent != nil && src.ParentID != nil && *src.ParentID == targetParent.ID {
-				continue
-			}
-			// The taxonomy is two levels deep: a category that still groups
-			// subcategories cannot move under another parent.
-			if entry.usage.Subcategories > 0 && targetParent != nil {
-				continue
-			}
-			suggestion.ProposedName = src.Name
-			after := src.Name
-			if targetParent != nil {
-				id := targetParent.ID
-				suggestion.ProposedParentID = &id
-				suggestion.ProposedParent = targetParent.Name
-				after = targetParent.Name + " › " + src.Name
-			}
-			suggestion.Before, suggestion.After = before, after
-		case "merge":
-			targetSlug := strings.TrimSpace(item.TargetSlug)
-			target, ok := bySlug[targetSlug]
-			if !ok || target.ID == src.ID || target.IsReconciliationCategory() {
-				continue
-			}
-			if target.ParentID != nil && *target.ParentID == src.ID {
-				continue
-			}
-			suggestion.TargetID = target.ID
-			suggestion.Target = target.Name
-			suggestion.ProposedName = target.Name
-			suggestion.ProposedParentID = target.ParentID
-			suggestion.Before = before
-			suggestion.After = categoryDisplayPath(byID, target)
-		default:
-			continue
-		}
-		if suggestion.Before == "" || suggestion.After == "" || suggestion.Before == suggestion.After {
+		suggestion.Parent = all[value(src.ParentID)].Name
+		suggestion.Before = all.path(src)
+		if !all.settle(&suggestion, item, bySlug) {
 			continue
 		}
 		seenCategory[src.ID] = true
@@ -387,6 +284,55 @@ func (s *CategorizationRuleService) resolveCategorySuggestions(input categorizat
 		return out[i].Action < out[j].Action
 	})
 	return out
+}
+
+// settle fills in what a suggestion would change. It reports false when the
+// change names an unknown category, does nothing or would not save.
+func (all categoryCatalog) settle(out *CategorySuggestion, item categorization.CategoryReviewSuggestion, bySlug map[string]model.Category) bool {
+	after := all[out.CategoryID]
+	switch out.Action {
+	case "rename":
+		after.Name = strings.Join(strings.Fields(item.NewName), " ")
+	case "move":
+		after.ParentID = nil
+		if slug := strings.TrimSpace(item.NewParentSlug); slug != "" {
+			parent, ok := bySlug[slug]
+			if !ok {
+				return false
+			}
+			after.ParentID = &parent.ID
+		}
+	case "merge":
+		target, ok := bySlug[strings.TrimSpace(item.TargetSlug)]
+		if !ok {
+			return false
+		}
+		out.TargetID, out.Target = target.ID, target.Name
+		after = target
+	default:
+		return false
+	}
+	out.ProposedName, out.ProposedParentID = after.Name, after.ParentID
+	out.ProposedParent = all[value(after.ParentID)].Name
+	out.After = all.path(after)
+	return out.Before != out.After && all.stillApplies(*out)
+}
+
+// stillApplies reports whether accepting a suggestion would change something
+// and save.
+func (all categoryCatalog) stillApplies(s CategorySuggestion) bool {
+	src := all[s.CategoryID]
+	switch s.Action {
+	case "rename":
+		name, err := all.checkUpdate(src.ID, s.ProposedName, src.ParentID)
+		return err == nil && !strings.EqualFold(name, src.Name)
+	case "move":
+		_, err := all.checkUpdate(src.ID, src.Name, s.ProposedParentID)
+		return err == nil && value(src.ParentID) != value(s.ProposedParentID)
+	case "merge":
+		return s.TargetID != 0 && all.checkRemoval(src.ID, &s.TargetID) == nil
+	}
+	return false
 }
 
 // estimateCategoryReviewTokens approximates the additional global summary
@@ -469,47 +415,12 @@ func (s *CategorizationRuleService) previewCategorySuggestions(ctx context.Conte
 	if err != nil {
 		return nil
 	}
-	byID := make(map[int64]model.Category, len(cats))
-	for _, c := range cats {
-		if c.IsReconciliationCategory() {
-			continue
-		}
-		byID[c.ID] = c
-	}
+	all := newCategoryCatalog(cats)
 	out := make([]CategorySuggestion, 0, len(suggestions))
 	for _, suggestion := range suggestions {
-		src, ok := byID[suggestion.CategoryID]
-		if !ok {
-			continue
+		if all.stillApplies(suggestion) {
+			out = append(out, suggestion)
 		}
-		switch suggestion.Action {
-		case "rename":
-			if strings.TrimSpace(suggestion.ProposedName) != "" &&
-				strings.EqualFold(strings.TrimSpace(src.Name), strings.TrimSpace(suggestion.ProposedName)) {
-				continue
-			}
-		case "move":
-			if suggestion.ProposedParentID == nil {
-				if src.ParentID == nil {
-					continue
-				}
-			} else {
-				if _, ok := byID[*suggestion.ProposedParentID]; !ok {
-					continue
-				}
-				if src.ParentID != nil && *src.ParentID == *suggestion.ProposedParentID {
-					continue
-				}
-			}
-		case "merge":
-			if suggestion.TargetID == 0 {
-				continue
-			}
-			if _, ok := byID[suggestion.TargetID]; !ok {
-				continue
-			}
-		}
-		out = append(out, suggestion)
 	}
 	return out
 }

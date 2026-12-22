@@ -183,7 +183,7 @@ func TestOrganizeInvestmentIncomeProposalMergesParentVariants(t *testing.T) {
 func TestOrganizeExistingCategoryNameMatchesPluralParent(t *testing.T) {
 	ctx := t.Context()
 	f, usdID, reviewedAt := reviewedInvestmentFlowFixture(t)
-	catSvc := service.NewCategoryService(repository.NewCategoryRepository(f.db))
+	catSvc := service.NewCategoryService(f.db)
 	root, err := catSvc.Create(ctx, f.uid, service.CreateCategoryInput{Name: "Investments"})
 	if err != nil {
 		t.Fatal(err)

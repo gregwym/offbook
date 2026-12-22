@@ -833,7 +833,7 @@ func TestOrganizeProposalConsistency(t *testing.T) {
 		if err := db.First(&account, acct).Error; err != nil {
 			t.Fatal(err)
 		}
-		catSvc := service.NewCategoryService(repository.NewCategoryRepository(db))
+		catSvc := service.NewCategoryService(db)
 		root, err := catSvc.Create(ctx, uid, service.CreateCategoryInput{Name: "Synthetic Holdings"})
 		if err != nil {
 			t.Fatal(err)
@@ -936,7 +936,7 @@ func TestOrganizeProposalPriorSummaryCurrentCache(t *testing.T) {
 		return out
 	}
 	svc, settings := patternsForTest(t, db, uid, fake)
-	svc.WithPatterns(settings, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 1)
+	svc.WithPatterns(settings.source, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 1)
 	for _, name := range []string{"Synthetic First", "Synthetic Second"} {
 		mkTxn(t, db, uid, acct, merchant(name), func(r *model.Transaction) {
 			r.Amount = decimal.NewFromInt(-17)

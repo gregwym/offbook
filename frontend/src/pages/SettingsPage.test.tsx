@@ -701,7 +701,7 @@ describe('SettingsPage global AI settings', () => {
     resetStores()
   })
 
-  it('saves a chosen connection, model and explicit effort for everyone with the config version', async () => {
+  it('saves a chosen connection, model and explicit effort for everyone in one click', async () => {
     let saved: Record<string, unknown> | null = null
     server.use(
       http.put(`${API}/ai/use-cases/categorization`, async ({ request }) => {
@@ -717,63 +717,16 @@ describe('SettingsPage global AI settings', () => {
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-6-luna' } })
     await waitFor(() => expect(screen.getByLabelText('Reasoning effort')).toBeEnabled())
     fireEvent.change(screen.getByLabelText('Reasoning effort'), { target: { value: 'high' } })
-    const save = screen.getByRole('button', { name: 'Save for everyone' })
-    expect(save).toBeDisabled()
-    fireEvent.click(screen.getByRole('checkbox', { name: /applies only from now to new transactions/i }))
-    fireEvent.click(save)
+    expect(screen.getByText(/categorizes new transactions automatically for everyone/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).not.toBeNull())
-    expect(saved).toEqual({
-      connection_id: 1, model: 'gpt-6-luna', effort: 'high', revision: 0,
-      config_version: 'v1', confirm: true,
-    })
-  })
-
-  it('shows the full adoption preview and requires explicit confirmation', async () => {
-    const offPreview = {
-      can_manage: true, version: 'v1', connections: [],
-      use_cases: [
-        { key: 'categorization', enabled: false, model: '', effort: null, revision: 0 },
-        { key: 'statement_extraction', enabled: false, model: '', effort: null, revision: 0 },
-        { key: 'personal_qa', enabled: false, model: '', effort: null, revision: 0 },
-        { key: 'household_qa', enabled: false, model: '', effort: null, revision: 0 },
-      ],
-      adoption: {
-        preview_version: 'preview-123', connection_name: 'Existing OpenAI connection', protocol: 'openai', host: 'api.openai.com',
-        model: 'gpt-6-luna', bill_payer: true, auto_categorize: true,
-        use_cases: [
-          { key: 'categorization', enabled: true, model: 'gpt-6-luna', effort: 'high', revision: 0 },
-          { key: 'statement_extraction', enabled: true, model: 'gpt-6-luna', effort: null, revision: 0 },
-          { key: 'personal_qa', enabled: true, model: 'gpt-4o-mini', effort: null, revision: 0 },
-          { key: 'household_qa', enabled: true, model: 'gpt-4o-mini', effort: null, revision: 0 },
-        ],
-      },
-    }
-    let adopted: unknown = null
-    server.use(
-      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: offPreview })),
-      http.post(`${API}/ai/connections`, async ({ request }) => {
-        adopted = await request.json()
-        const fx = await import('../test/fixtures')
-        return HttpResponse.json({ data: fx.globalAISettings })
-      }),
-    )
-    renderPage(<SettingsPage />)
-    expect(await screen.findByRole('heading', { name: 'Use my existing connection for everyone' })).toBeVisible()
-    expect(screen.getByText(/You remain billed for all requests/)).toBeVisible()
-    expect(screen.getByText(/Automatic categorization applies across the instance to new transactions only/)).toBeVisible()
-    expect(screen.getAllByText(/gpt-4o-mini/).length).toBeGreaterThanOrEqual(1)
-    const confirm = screen.getByRole('button', { name: 'Use my existing connection for everyone' })
-    expect(confirm).toBeDisabled()
-    expect(adopted).toBeNull()
-    fireEvent.click(screen.getByRole('checkbox', { name: /shares my connection/ }))
-    fireEvent.click(confirm)
-    await waitFor(() => expect(adopted).toEqual({ adopt_existing: true, confirm: true, preview_version: 'preview-123' }))
+    expect(saved).toEqual({ connection_id: 1, model: 'gpt-6-luna', effort: 'high' })
   })
 
   it('shows non-administrators only active use-case summaries and consent text', async () => {
     server.use(http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: {
       can_manage: false, version: 'v1', use_cases: [
-        { key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1 },
+        { key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: null },
       ],
     } })))
     renderPage(<SettingsPage />)
@@ -784,148 +737,37 @@ describe('SettingsPage global AI settings', () => {
     expect(screen.queryByText(/Connections$/)).not.toBeInTheDocument()
   })
 
-  it('Test classification checks permission, unsaved state, confirmation, cancel, duplicate blocking, failure and success feedback', async () => {
-    const enabledSettings = {
-      can_manage: true,
-      version: 'v-sample',
-      connections: [{
-        id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true, revision: 1, used_by: ['categorization'],
-      }],
-      use_cases: [
-        { key: 'categorization', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: 'medium', efforts: ['none', 'low', 'medium', 'high'], revision: 2 },
-        { key: 'statement_extraction', enabled: false, model: '', effort: null, revision: 0 },
-        { key: 'personal_qa', enabled: false, model: '', effort: null, revision: 0 },
-        { key: 'household_qa', enabled: false, model: '', effort: null, revision: 0 },
-      ],
-    }
-    const reset = () => {
-      cleanup()
-      server.resetHandlers()
-    }
-
-    // Non-administrators see no test button at all.
-    server.use(http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: {
-      can_manage: false, version: 'v1', use_cases: [
-        { key: 'categorization', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: 'medium', revision: 2 },
-      ],
-    } })))
-    renderPage(<SettingsPage />)
-    expect(await screen.findByText(/An instance administrator manages these AI services/)).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Test classification' })).not.toBeInTheDocument()
-    expect(screen.queryByText('Test classification')).not.toBeInTheDocument()
-    reset()
-
-    // An off or unsaved target explains why no request can be sent.
-    const callsBefore = { count: 0 }
+  it('tests the saved categorization model in one click and reports failures', async () => {
+    const settings = (enabled: boolean) => ({
+      can_manage: true, version: 'v1', connections: [],
+      use_cases: [enabled
+        ? { key: 'categorization', enabled: true, connection_id: 1, connection_name: 'Local models', protocol: 'ollama', host: 'localhost:11434', model: 'any-model', effort: 'high' }
+        : { key: 'categorization', enabled: false, model: '', effort: null }],
+    })
+    let calls = 0
     server.use(
-      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: {
-        ...enabledSettings,
-        use_cases: [
-          { key: 'categorization', enabled: false, model: '', effort: null, revision: 0 },
-          ...enabledSettings.use_cases.slice(1),
-        ],
-      } })),
+      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings(false) })),
       http.post(`${API}/ai/use-cases/categorization/sample`, () => {
-        callsBefore.count += 1
-        return HttpResponse.json({ data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
+        calls += 1
+        if (calls === 1) return HttpResponse.json({ error: 'The model did not answer with one category', code: 'AI_SAMPLE_INVALID_RESPONSE' }, { status: 502 })
+        return HttpResponse.json({ data: { category_slug: 'coffee', category_name: 'Coffee', confidence: 0.97, reason: 'A coffee shop' } })
       }),
     )
     renderPage(<SettingsPage />)
-    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
-    const offButton = screen.getByRole('button', { name: 'Test classification' })
-    expect(offButton).toBeDisabled()
-    expect(screen.getByText('Turn on and save Categorization before running the test.')).toBeVisible()
-    fireEvent.click(offButton)
-    expect(screen.queryByText('Confirm test classification')).not.toBeInTheDocument()
-    expect(callsBefore.count).toBe(0)
-    reset()
+    expect(await screen.findByRole('button', { name: 'Test classification' })).toBeDisabled()
+    expect(screen.getByText('Turn on Categorization first.')).toBeVisible()
+    cleanup()
 
-    server.use(
-      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: enabledSettings })),
-      http.post(`${API}/ai/use-cases/categorization/sample`, () => {
-        callsBefore.count += 1
-        return HttpResponse.json({ data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
-      }),
-    )
+    server.use(http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings(true) })))
     renderPage(<SettingsPage />)
-    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
-    const enabledButton = screen.getByRole('button', { name: 'Test classification' })
-    expect(enabledButton).toBeEnabled()
-    fireEvent.click(screen.getByRole('button', { name: /Categorization.*Edit/ }))
-    fireEvent.change(await screen.findByLabelText('Reasoning effort'), { target: { value: 'high' } })
-    expect(screen.getByRole('button', { name: 'Test classification' })).toBeDisabled()
-    expect(screen.getByText('Save your categorization changes before testing.')).toBeVisible()
-    expect(callsBefore.count).toBe(0)
-    reset()
-
-    // Confirmation, cancel, single in-flight submit, failure and success.
-    const sampleCalls: unknown[] = []
-    let releaseFirst: (() => void) | null = null
-    server.use(
-      http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: enabledSettings })),
-      http.post(`${API}/ai/use-cases/categorization/sample`, async ({ request }) => {
-        sampleCalls.push(await request.json())
-        if (sampleCalls.length === 1) {
-          await new Promise<void>((resolve) => { releaseFirst = resolve })
-          return HttpResponse.json(
-            { error: 'The test response was not a single valid classification; it may have been charged and was not retried', code: 'AI_SAMPLE_INVALID_RESPONSE' },
-            { status: 502 },
-          )
-        }
-        return HttpResponse.json({
-          data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.97, reason: 'Example Coffee is a coffee shop' },
-        })
-      }),
-    )
-    renderPage(<SettingsPage />)
-    expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
-
+    expect(await screen.findByText(/“Example Coffee”, to Local models · any-model · High/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Test classification' }))
-    expect(screen.getByText('Confirm test classification')).toBeVisible()
-    expect(screen.getByText('Example Coffee · debit expense')).toBeVisible()
-    expect(screen.getByText('Coffee, Groceries')).toBeVisible()
-    expect(screen.getByText('OpenAI · api.openai.com · gpt-6-luna · Medium')).toBeVisible()
-    expect(screen.getByText('$0.01 USD · one request, no automatic retry')).toBeVisible()
-    const send = screen.getByRole('button', { name: 'Send test request' })
-    expect(send).toBeDisabled()
-    expect(sampleCalls).toHaveLength(0)
-
-    // Cancel closes the confirmation without sending anything.
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.queryByText('Confirm test classification')).not.toBeInTheDocument()
-    expect(sampleCalls).toHaveLength(0)
-
+    expect(await screen.findByRole('alert')).toHaveTextContent('The model did not answer with one category')
     fireEvent.click(screen.getByRole('button', { name: 'Test classification' }))
-    fireEvent.click(screen.getByRole('checkbox', { name: /makes one paid request/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send test request' }))
-    await waitFor(() => expect(sampleCalls).toHaveLength(1))
-    const pending = screen.getByRole('button', { name: 'Testing…' })
-    expect(pending).toBeDisabled()
-    expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
-    fireEvent.click(pending)
-    expect(sampleCalls).toHaveLength(1)
-
-    // The delayed failure says it may have been charged and never retries itself.
-    act(() => { releaseFirst?.() })
-    expect(await screen.findByRole('alert')).toHaveTextContent('may have been charged and was not retried')
-    await act(async () => { await new Promise((resolve) => setTimeout(resolve, 25)) })
-    expect(sampleCalls).toHaveLength(1)
-    expect(screen.queryByText('Test succeeded')).not.toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Send test request' })).toBeDisabled()
-
-    // A fresh confirmation succeeds and shows only the single preview.
-    fireEvent.click(screen.getByRole('checkbox', { name: /makes one paid request/ }))
-    fireEvent.click(screen.getByRole('button', { name: 'Send test request' }))
-    expect(await screen.findByText('Test succeeded')).toBeVisible()
-    expect(screen.getByText(/Preview: Coffee \(coffee\) · 97% confidence/)).toBeVisible()
-    expect(screen.getByText('Reason: Example Coffee is a coffee shop')).toBeVisible()
-    expect(screen.getByText('Preview only. Nothing was saved to your ledger.')).toBeVisible()
-    expect(screen.queryByRole('button', { name: 'Testing…' })).not.toBeInTheDocument()
-    expect(sampleCalls).toEqual([
-      { confirm: true, config_version: 'v-sample' },
-      { confirm: true, config_version: 'v-sample' },
-    ])
-    reset()
+    expect(await screen.findByText('It answered Coffee, 97% sure')).toBeVisible()
+    expect(screen.getByText('A coffee shop')).toBeVisible()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(calls).toBe(2)
   })
 })
 
@@ -938,10 +780,10 @@ describe('SettingsPage model picker', () => {
 
   const connection = (overrides: Record<string, unknown> = {}) => ({
     id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true,
-    revision: 1, used_by: ['statement_extraction'], ...overrides,
+    used_by: ['statement_extraction'], ...overrides,
   })
   const aiUseCase = (key: string, overrides: Record<string, unknown> = {}) => ({
-    key, enabled: false, model: '', effort: null, revision: 0, ...overrides,
+    key, enabled: false, model: '', effort: null, ...overrides,
   })
   type TestSettings = {
     can_manage: boolean
@@ -957,7 +799,7 @@ describe('SettingsPage model picker', () => {
       aiUseCase('categorization'),
       aiUseCase('statement_extraction', {
         enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-        host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1,
+        host: 'api.openai.com', model: 'gpt-6-luna', effort: null,
       }),
       aiUseCase('personal_qa'),
       aiUseCase('household_qa'),
@@ -977,7 +819,7 @@ describe('SettingsPage model picker', () => {
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-          host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high', revision: 1,
+          host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high',
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),
@@ -1042,7 +884,7 @@ describe('SettingsPage model picker', () => {
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-          host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high', revision: 1,
+          host: 'api.openai.com', model: 'gpt-5.6-sol', effort: 'high',
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),
@@ -1142,7 +984,7 @@ describe('SettingsPage model picker', () => {
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-          host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1,
+          host: 'api.openai.com', model: 'gpt-6-luna', effort: null,
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),
@@ -1167,7 +1009,6 @@ describe('SettingsPage model picker', () => {
             connection_id: body.connection_id,
             model: body.model,
             effort: body.effort,
-            revision: Number(uc.revision) + 1,
           } : uc),
         }
         return HttpResponse.json({ data: current })
@@ -1183,13 +1024,13 @@ describe('SettingsPage model picker', () => {
     expect(optionTexts()).toEqual(['gpt-6-luna', 'acme-new-model-9'])
     fireEvent.click(option('acme-new-model-9'))
     expect(input).toHaveValue('acme-new-model-9')
-    expect(screen.getByLabelText('Reasoning effort')).toBeDisabled()
+    expect(screen.getByLabelText('Reasoning effort')).toBeEnabled()
     expect(saved).toHaveLength(0)
 
     fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toEqual({
-      connection_id: 1, model: 'acme-new-model-9', effort: null, revision: 1, config_version: 'v1', confirm: false,
+      connection_id: 1, model: 'acme-new-model-9', effort: null,
     })
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
     expect(screen.getByRole('button', { name: /Statement extraction.*acme-new-model-9/ })).toBeVisible()
@@ -1201,7 +1042,7 @@ describe('SettingsPage model picker', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).toHaveLength(2))
     expect(saved[1]).toEqual({
-      connection_id: 1, model: 'org/private-model:v7', effort: null, revision: 2, config_version: 'v2', confirm: false,
+      connection_id: 1, model: 'org/private-model:v7', effort: null,
     })
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
     expect(screen.getByRole('button', { name: /Statement extraction.*org\/private-model:v7/ })).toBeVisible()
@@ -1212,7 +1053,7 @@ describe('SettingsPage model picker', () => {
   it('offers the picker on all four use cases and filters only by the search text', async () => {
     const enabled = (key: string) => aiUseCase(key, {
       enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-      host: 'api.openai.com', model: 'gpt-6-luna', effort: null, revision: 1,
+      host: 'api.openai.com', model: 'gpt-6-luna', effort: null,
     })
     const settings = makeSettings({
       use_cases: [enabled('categorization'), enabled('statement_extraction'), enabled('personal_qa'), enabled('household_qa')],
@@ -1245,7 +1086,7 @@ describe('SettingsPage model picker', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('keeps the categorization confirmation on save and never runs inference when picking', async () => {
+  it('never saves or calls the model while picking', async () => {
     const settings = makeSettings({
       use_cases: [aiUseCase('categorization'), aiUseCase('statement_extraction'), aiUseCase('personal_qa'), aiUseCase('household_qa')],
     })
@@ -1259,7 +1100,7 @@ describe('SettingsPage model picker', () => {
       }),
       http.post(`${API}/ai/use-cases/categorization/sample`, () => {
         sampleCalls += 1
-        return HttpResponse.json({ data: { success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
+        return HttpResponse.json({ data: { category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
       }),
     )
     renderPage(<SettingsPage />)
@@ -1272,18 +1113,11 @@ describe('SettingsPage model picker', () => {
     expect(input).toHaveValue('gpt-6-luna')
     expect(saved).toHaveLength(0)
     expect(sampleCalls).toBe(0)
-    expect(screen.queryByText('Confirm test classification')).not.toBeInTheDocument()
 
-    const save = screen.getByRole('button', { name: 'Save for everyone' })
-    const ack = screen.getByRole('checkbox', { name: /applies only from now to new transactions/i })
-    expect(ack).not.toBeChecked()
-    expect(save).toBeDisabled()
-    fireEvent.click(ack)
-    expect(save).toBeEnabled()
-    fireEvent.click(save)
+    fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toEqual({
-      connection_id: 1, model: 'gpt-6-luna', effort: null, revision: 0, config_version: 'v1', confirm: true,
+      connection_id: 1, model: 'gpt-6-luna', effort: null,
     })
     expect(sampleCalls).toBe(0)
   })
@@ -1436,7 +1270,7 @@ describe('SettingsPage model picker', () => {
         })
       }),
       http.patch(`${API}/ai/connections/1`, () => HttpResponse.json({
-        data: connection({ revision: 2 }),
+        data: connection(),
       })),
     )
     renderPage(<SettingsPage />)
@@ -1449,7 +1283,7 @@ describe('SettingsPage model picker', () => {
 
     fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }))
     fireEvent.change(screen.getByLabelText('Replace API key'), { target: { value: 'sk-replacement' } })
-    fireEvent.click(screen.getByRole('checkbox', { name: /Replacing this key affects/ }))
+    expect(screen.getByText('Replacing this key affects: Statement extraction.')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(attempts).toBe(2))
     expect(input).toHaveValue('gpt-6-luna')
@@ -1468,10 +1302,10 @@ describe('SettingsPage reasoning effort capabilities', () => {
 
   const connection = (overrides: Record<string, unknown> = {}) => ({
     id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true,
-    revision: 1, used_by: ['statement_extraction'], ...overrides,
+    used_by: ['statement_extraction'], ...overrides,
   })
   const aiUseCase = (key: string, overrides: Record<string, unknown> = {}) => ({
-    key, enabled: false, model: '', effort: null, revision: 0, ...overrides,
+    key, enabled: false, model: '', effort: null, ...overrides,
   })
   const makeSettings = (overrides: Record<string, unknown> = {}) => ({
     can_manage: true,
@@ -1481,7 +1315,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
       aiUseCase('categorization'),
       aiUseCase('statement_extraction', {
         enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-        host: 'api.openai.com', model: 'old-model', effort: null, revision: 1,
+        host: 'api.openai.com', model: 'old-model', effort: null,
       }),
       aiUseCase('personal_qa'),
       aiUseCase('household_qa'),
@@ -1498,7 +1332,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-          host: 'api.openai.com', model: 'old-model', effort: 'low', revision: 1,
+          host: 'api.openai.com', model: 'old-model', effort: 'low',
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),
@@ -1524,7 +1358,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
           ...current,
           version: `v${saved.length + 1}`,
           use_cases: current.use_cases.map((uc) => uc.key === String(params.key) ? {
-            ...uc, model: String(body.model ?? ''), effort: body.effort, revision: Number(uc.revision) + 1,
+            ...uc, model: String(body.model ?? ''), effort: body.effort,
           } : uc),
         } as typeof current
         return HttpResponse.json({ data: current })
@@ -1546,7 +1380,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toEqual({
-      connection_id: 1, model: 'new-future-model', effort: 'future-level', revision: 1, config_version: 'v1', confirm: false,
+      connection_id: 1, model: 'new-future-model', effort: 'future-level',
     })
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
     expect(screen.getByRole('button', { name: /Statement extraction.*new-future-model.*future-level/ })).toBeVisible()
@@ -1560,7 +1394,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).toHaveLength(2))
     expect(saved[1]).toEqual({
-      connection_id: 1, model: 'new-future-model', effort: null, revision: 2, config_version: 'v2', confirm: false,
+      connection_id: 1, model: 'new-future-model', effort: null,
     })
     expect(current.use_cases.find((uc) => uc.key === 'statement_extraction')?.effort).toBeNull()
   })
@@ -1568,7 +1402,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
   it('shows server options for all four use cases without any frontend model-name list', async () => {
     const enabled = (key: string) => aiUseCase(key, {
       enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-      host: 'api.openai.com', model: 'future-model', effort: 'xhigh', revision: 1,
+      host: 'api.openai.com', model: 'future-model', effort: 'xhigh',
     })
     const settings = makeSettings({
       use_cases: [enabled('categorization'), enabled('statement_extraction'), enabled('personal_qa'), enabled('household_qa')],
@@ -1601,13 +1435,13 @@ describe('SettingsPage reasoning effort capabilities', () => {
     expect(writes).toHaveLength(0)
   })
 
-  it('distinguishes default, unsupported and unknown models, clears incompatible draft depth with notice and keeps saved on cancel', async () => {
+  it('distinguishes default, unsupported and unknown models, resets an unsupported draft depth with a notice and keeps saved on cancel', async () => {
     const current = makeSettings({
       use_cases: [
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-          host: 'api.openai.com', model: 'supported-a', effort: 'none', revision: 1,
+          host: 'api.openai.com', model: 'supported-a', effort: 'none',
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),
@@ -1642,8 +1476,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'sol-model' } })
     expect(effortSelect()).toHaveValue('')
     expect(effortOptions()).toEqual(['', 'low', 'medium', 'high'])
-    expect(screen.getByText(/not available for this model and was cleared in this draft/i)).toBeVisible()
-    expect(screen.getByText(/Model default sends no effort field/)).toBeVisible()
+    expect(screen.getByText(/does not accept None \(explicitly off\), so it now uses the model default/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(saved).toHaveLength(0)
     expect(screen.getByRole('button', { name: /Statement extraction.*supported-a.*None \(explicitly off\)/ })).toBeVisible()
@@ -1657,9 +1490,9 @@ describe('SettingsPage reasoning effort capabilities', () => {
     expect(screen.getByText(/does not support reasoning effort/)).toBeVisible()
 
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'unknown-model' } })
-    expect(effortSelect()).toBeDisabled()
-    expect(effortOptions()).toEqual([''])
-    expect(screen.getByText(/No effort metadata was returned for this model ID/)).toBeVisible()
+    expect(effortSelect()).toBeEnabled()
+    expect(effortOptions()).toEqual(['', 'none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+    expect(screen.getByText(/does not say which levels the model accepts/)).toBeVisible()
     // Changing neither target nor effort cannot accidentally write.
     expect(saved).toHaveLength(0)
   })
@@ -1670,7 +1503,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai',
-          host: 'api.openai.com', model: 'saved-model', effort: 'xhigh', revision: 1,
+          host: 'api.openai.com', model: 'saved-model', effort: 'xhigh',
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),
@@ -1698,10 +1531,10 @@ describe('SettingsPage reasoning effort capabilities', () => {
     )
     renderPage(<SettingsPage />)
     fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
-    expect(await screen.findByText(/Could not load effort levels\. The saved depth is kept/)).toBeVisible()
+    expect(await screen.findByText(/Could not load the model list/)).toBeVisible()
     expect(effortSelect()).toBeEnabled()
     expect(effortSelect()).toHaveValue('xhigh')
-    expect(effortOptions()).toEqual(['', 'xhigh'])
+    expect(effortOptions()).toContain('max')
 
     fireEvent.click(screen.getByRole('button', { name: 'Save for everyone' }))
     await waitFor(() => expect(saved).toHaveLength(1))
@@ -1722,7 +1555,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
         aiUseCase('categorization'),
         aiUseCase('statement_extraction', {
           enabled: true, connection_id: 2, connection_name: 'Local Ollama', protocol: 'ollama',
-          host: 'localhost:11434', model: 'qwen3', effort: null, revision: 1,
+          host: 'localhost:11434', model: 'qwen3', effort: null,
         }),
         aiUseCase('personal_qa'),
         aiUseCase('household_qa'),

@@ -22,21 +22,19 @@ import (
 
 type CategorizerFactory func(*ResolvedProvider) (categorization.Categorizer, error)
 
-func (s *CategorizationRuleService) WithPatterns(settings *UserSettingsService, factory CategorizerFactory, batch int) *CategorizationRuleService {
-	s.settings = settings
-	s.factory = factory
-	s.batchSize = batch
+// WithPatterns wires AI suggestions: where requests go, how to build the
+// client and how many merchants one request carries.
+func (s *CategorizationRuleService) WithPatterns(target TargetSource, factory CategorizerFactory, batch int) *CategorizationRuleService {
+	s.target, s.factory, s.batchSize = target, factory, batch
 	return s
 }
 
-// WithGlobalPatterns is the #960 wiring: categorization reads the one global
-// use-case row (and only that row) instead of per-user provider settings.
-func (s *CategorizationRuleService) WithGlobalPatterns(settings *GlobalAISettingsService, factory CategorizerFactory, batch int) *CategorizationRuleService {
-	s.globalSettings = settings
-	s.settings = nil
-	s.factory = factory
-	s.batchSize = batch
-	return s
+// currentTarget is nil while classification is switched off.
+func (s *CategorizationRuleService) currentTarget(ctx context.Context) (*ResolvedProvider, error) {
+	if s.target == nil {
+		return nil, nil
+	}
+	return s.target(ctx)
 }
 
 var ErrPatternChanged = errors.New("patterns changed; preview again")
@@ -87,7 +85,6 @@ func logPatternChanged(uid int64, check string, fields ...any) {
 
 var ErrAnalysisBusy = errors.New("analysis already running")
 var ErrAnalysisSave = errors.New("could not save analysis")
-var errAnalysisBudget = errors.New("analysis budget exhausted")
 
 // Only these fixed classifications cross the provider boundary.
 type AnalysisFailure string
@@ -282,15 +279,11 @@ type patternBook struct {
 	// The owner can also choose Transfer. The model cannot.
 	picks   []categorization.CategoryOption
 	cache   map[string]model.AICategorizationVerdict
-	config  *model.UserSettings
 	budgets map[int64]bool
+	// target is where this preview's requests go; nil when AI is off.
+	target *ResolvedProvider
 	// since is set during a re-analysis (#954).
-	since            *time.Time
-	targetConnection int64
-	targetRevision   int64
-	globalTarget     bool
-	globalEffort     string
-	officialTarget   bool
+	since *time.Time
 	// repeatHistory holds reviewed ordinary expenses from the same scan,
 	// keyed like owner choices. Explicit organizer previews only.
 	repeatHistory map[merchantKey][]repeatHistoryEntry
@@ -328,57 +321,16 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 	b := &patternBook{prompt: res.ClassificationPrompt, daily: daily, ctx: ctx, db: s.db, uid: uid,
 		accountCache: map[int64]classificationAccount{}, historyCache: map[int64]accountHistorySnapshot{},
 		bankCache: newBankCategoryCache(ctx, s.db, uid),
-		cats:      map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since, officialTarget: true}
-	var settings *model.UserSettings
-	var err error
-	if s.globalSettings != nil {
-		var p *ResolvedProvider
-		p, err = s.globalSettings.ResolveCategorizationForUser(ctx, uid)
-		if err != nil {
-			return nil, err
-		}
-		if p != nil {
-			sinceGlobal := p.Since
-			if sinceGlobal == nil {
-				return nil, ErrCategorizationSettings
-			}
-			modelID, endpoint := p.Model, p.Endpoint
-			effort := categorization.EffortNone
-			if p.Effort != "" {
-				effort = p.Effort
-			}
-			settings = &model.UserSettings{
-				UserID:            uid,
-				PreferredProvider: p.Provider,
-				PreferredModel:    &modelID,
-				APIEndpoint:       &endpoint,
-				ReasoningEffort:   effort,
-				AutoCategorize:    true,
-				CategorizeSince:   sinceGlobal,
-				APITokenEnc:       []byte{1},
-			}
-			b.targetConnection, b.targetRevision = p.ConnectionID, p.Revision
-			b.globalTarget, b.globalEffort = true, p.Effort
-			b.config = settings
-			res.Model = p.Provider + " / " + p.Model
-		} else if daily {
-			return b, nil
-		}
-	} else {
-		var err error
-		settings, err = repository.NewUserSettingsRepository(s.db).Get(ctx, uid)
-		if err != nil && !errors.Is(err, repository.ErrNotFound) {
-			return nil, err
-		}
-		if settings != nil && settings.AutoCategorize && settings.CategorizeSince != nil && settings.PreferredModel != nil && len(settings.APITokenEnc) > 0 && (settings.PreferredProvider == "claude" || settings.PreferredProvider == "openai" || settings.PreferredProvider == "ollama") {
-			b.config = settings
-			res.Model = settings.PreferredProvider + " / " + *settings.PreferredModel
-		} else if daily {
-			return b, nil
-		}
+		cats:      map[int64]model.Category{0: {Name: "Uncategorized"}}, slugs: map[string]int64{}, budgets: map[int64]bool{}, since: since}
+	target, err := s.currentTarget(ctx)
+	if err != nil {
+		return nil, err
 	}
-	if b.config != nil {
-		b.officialTarget = officialModelPriceTarget(b.config.PreferredProvider, value(b.config.APIEndpoint))
+	if target != nil {
+		b.target = target
+		res.Model = target.Provider + " / " + target.Model
+	} else if daily {
+		return b, nil
 	}
 	b.cache, err = repository.PatternVerdicts(ctx, s.db, uid)
 	if err != nil {
@@ -540,7 +492,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		pairRoots := pairRootsForRows(rows)
 		for i := range rows {
 			t := &rows[i]
-			if daily && (t.CreatedAt.Before(*settings.CategorizeSince) || t.TransactionDate.Format("2006-01-02") < settings.CategorizeSince.UTC().Format("2006-01-02")) {
+			if daily && (t.CreatedAt.Before(value(target.Since)) || t.TransactionDate.Format("2006-01-02") < value(target.Since).UTC().Format("2006-01-02")) {
 				continue
 			}
 			src := bank[t.ID]
@@ -568,7 +520,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				transfer = false
 			}
 			pendingName := strings.TrimSpace(value(t.MerchantName)) != "" || transactionClassificationName(t) != ""
-			if t.Pending && !daily && (b.config == nil || t.Kind != model.KindFlow || cat != 0 || value(t.CategorizationMethod) != "" || !pendingName) {
+			if t.Pending && !daily && (b.target == nil || t.Kind != model.KindFlow || cat != 0 || value(t.CategorizationMethod) != "" || !pendingName) {
 				continue
 			}
 			if filed {
@@ -798,8 +750,8 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		if !daily && g.exactHistory && ordinary && o.exactChoiceBefore(g) {
 			g.mixed = false
 		}
-		if b.config != nil {
-			g.cacheKey = digest(g.cacheKey, b.config.PreferredProvider, value(b.config.PreferredModel), value(b.config.APIEndpoint), b.sentEffort(), b.targetConnection)
+		if b.target != nil {
+			g.cacheKey = digest(g.cacheKey, b.target.Provider, b.target.Model, b.target.Endpoint, b.target.Effort, b.target.ConnectionID)
 		}
 		baseKeys[g] = g.cacheKey
 		if variants[g.cacheKey] == nil {
@@ -839,7 +791,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 				r.after.CategorizationRuleID, r.after.ReviewedAt = r.before.CategorizationRuleID, r.before.ReviewedAt
 			}
 		}
-		if _, hit := b.cache[g.cacheKey]; b.config != nil && g.eligible && !g.evidenceOnly && !hit && (!daily || !g.skipped) {
+		if _, hit := b.cache[g.cacheKey]; b.target != nil && g.eligible && !g.evidenceOnly && !hit && (!daily || !g.skipped) {
 			pending = append(pending, g)
 		}
 	}
@@ -848,7 +800,7 @@ func (s *CategorizationRuleService) patterns(ctx context.Context, uid int64, dai
 		b.refreshPriorProposals()
 	}
 	res.PendingPatterns = len(b.pending)
-	if b.config != nil && !daily {
+	if b.target != nil && !daily {
 		res.AnalysisKey = b.analysisKey()
 	}
 	return b, nil
@@ -972,15 +924,12 @@ func buildAnalysisTasks(groups []*pattern) []*analysisTask {
 // Bind each preview to the exact remaining work, including the category
 // context sent with the candidates. A completed batch advances this key.
 func (b *patternBook) analysisKey() string {
-	settings := b.config
+	t := b.target
 	scope := make([]string, len(b.pending))
 	for i, task := range b.pending {
 		scope[i] = digest(task.cacheKey, task.candidate)
 	}
-	fields := []any{settings.PreferredProvider, value(settings.PreferredModel), value(settings.APIEndpoint), settings.CategorizeSince, b.effectiveEffort(), b.options, scope}
-	if b.targetConnection != 0 {
-		fields = append(fields, b.targetConnection, b.targetRevision)
-	}
+	fields := []any{t.Provider, t.Model, t.Endpoint, t.ConnectionID, t.Effort, b.options, scope}
 	if b.since != nil {
 		fields = append(fields, "reanalyze", b.since.UTC(), b.prompt)
 	}
@@ -1035,7 +984,7 @@ func (s *CategorizationRuleService) analyze(ctx context.Context, uid int64, b *p
 }
 
 func (s *CategorizationRuleService) analyzeWithHook(ctx context.Context, uid int64, b *patternBook, budget *int, deferred map[string]bool, res *ApplyResult, beforeCall func(context.Context) error) error {
-	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
+	if b.target == nil || s.batchSize <= 0 {
 		return ErrCategorizationSettings
 	}
 	repo := repository.NewAICategorizationVerdictRepository(s.db)
@@ -1055,20 +1004,13 @@ func (s *CategorizationRuleService) analyzeWithHook(ctx context.Context, uid int
 			break
 		}
 		batch := firstAccountBatch(open, b.options, s.batchSize, categorization.MaxCompactPromptChars)
-		var p *ResolvedProvider
-		var err error
-		if s.globalSettings != nil {
-			p, err = s.globalSettings.ResolveCategorizationForUser(ctx, uid)
-		} else {
-			p, err = s.settings.Resolve(ctx, uid)
-		}
+		// Settings may have changed since the preview; its verdict cache is
+		// keyed by destination, so another destination needs a new preview.
+		p, err := s.currentTarget(ctx)
 		if err != nil {
 			return err
 		}
-		if p == nil || p.Since == nil || !p.Since.Equal(*b.config.CategorizeSince) || p.Provider != b.config.PreferredProvider || p.Model != value(b.config.PreferredModel) || p.Endpoint != value(b.config.APIEndpoint) || p.Effort != b.sentEffort() {
-			return ErrCategorizationSettings
-		}
-		if s.globalSettings != nil && (p.ConnectionID != b.targetConnection || p.Revision != b.targetRevision) {
+		if !b.target.sameDestination(p) {
 			return ErrCategorizationSettings
 		}
 		runtime := *p
@@ -1795,10 +1737,10 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		res.DefaultPrompt = categorization.DefaultGuidance
 	}
 	b, err := s.patterns(ctx, uid, daily, req.Since, &res)
-	if err != nil || daily && b.config == nil {
+	if err != nil || daily && b.target == nil {
 		return res, err
 	}
-	if b.since != nil && b.config != nil {
+	if b.since != nil && b.target != nil {
 		res.Estimate = b.estimate(s.batchSize)
 	}
 	if req.Analyze {
@@ -1833,7 +1775,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			return true
 		}
 		cached := b.cache[g.cacheKey]
-		if !g.eligible || b.config == nil || cached.Pattern == nil {
+		if !g.eligible || b.target == nil || cached.Pattern == nil {
 			return false
 		}
 		g.verdict = new(categorization.Verdict)

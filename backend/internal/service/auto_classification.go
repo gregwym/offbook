@@ -33,17 +33,16 @@ type AutoClassificationResult struct {
 // queue. It never scans an account ledger to discover work; the queue is the
 // only source of tasks.
 type AutoClassificationWorker struct {
-	db             *gorm.DB
-	globalSettings *GlobalAISettingsService
-	settings       *UserSettingsService
-	factory        CategorizerFactory
-	batchSize      int
-	maxCalls       int
-	threshold      float64
-	clock          func() time.Time
-	retryDelay     time.Duration
-	lease          time.Duration
-	analysisRules  *CategorizationRuleService
+	db            *gorm.DB
+	target        TargetSource
+	factory       CategorizerFactory
+	batchSize     int
+	maxCalls      int
+	threshold     float64
+	clock         func() time.Time
+	retryDelay    time.Duration
+	lease         time.Duration
+	analysisRules *CategorizationRuleService
 }
 
 func NewAutoClassificationWorker(db *gorm.DB, factory CategorizerFactory, batchSize, maxCalls int, threshold float64) *AutoClassificationWorker {
@@ -54,15 +53,9 @@ func NewAutoClassificationWorker(db *gorm.DB, factory CategorizerFactory, batchS
 	}
 }
 
-func (w *AutoClassificationWorker) WithGlobalSettings(s *GlobalAISettingsService) *AutoClassificationWorker {
-	w.globalSettings = s
-	w.settings = nil
-	return w
-}
-
-func (w *AutoClassificationWorker) WithSettings(s *UserSettingsService) *AutoClassificationWorker {
-	w.settings = s
-	w.globalSettings = nil
+// WithTarget sets where automatic classification sends its requests.
+func (w *AutoClassificationWorker) WithTarget(target TargetSource) *AutoClassificationWorker {
+	w.target = target
 	return w
 }
 
@@ -86,8 +79,8 @@ func (w *AutoClassificationWorker) WithLease(d time.Duration) *AutoClassificatio
 }
 
 // WithAnalysisRules attaches the Organize service used to run persisted
-// manual analysis jobs. The same worker loop, queue recovery and UTC-day
-// budget counter serve automatic and manual classification work.
+// manual analysis jobs. They share the worker loop and queue recovery, not the
+// daily request limit: that one bounds unattended work only.
 func (w *AutoClassificationWorker) WithAnalysisRules(s *CategorizationRuleService) *AutoClassificationWorker {
 	w.analysisRules = s
 	return w
@@ -108,38 +101,7 @@ func (w *AutoClassificationWorker) Recover(ctx context.Context) (int64, error) {
 		n += manual
 	}
 	_, _ = queue.CleanupOrphans(ctx)
-	if err := w.adoptLegacyWork(ctx, queue, now); err != nil {
-		return n, err
-	}
 	return n, nil
-}
-
-// adoptLegacyWork hands off only the small slice of work the retired daily
-// pass took responsibility for but had not processed when the upgrade
-// happened. It records completion even when adoption is unsafe or empty, so a
-// later restart, model switch or re-enable never rescans old ledger rows.
-func (w *AutoClassificationWorker) adoptLegacyWork(ctx context.Context, queue repository.ClassificationQueueRepository, now time.Time) error {
-	if w.settings == nil && w.globalSettings == nil {
-		return nil
-	}
-	candidates, err := queue.LegacyHandoffCandidates(ctx)
-	if err != nil {
-		return err
-	}
-	for _, uid := range candidates {
-		p, err := w.resolveTarget(ctx, uid)
-		if err != nil {
-			return err
-		}
-		var since *time.Time
-		if p != nil {
-			since = p.Since
-		}
-		if _, err := queue.AdoptLegacyUser(ctx, uid, since, now); err != nil {
-			return err
-		}
-	}
-	return nil
 }
 
 // classificationWake is a best-effort in-process wake-up for the worker in
@@ -167,44 +129,23 @@ type autoTask struct {
 	incomeSupported bool
 }
 
-func (w *AutoClassificationWorker) resolveTarget(ctx context.Context, uid int64) (*ResolvedProvider, error) {
-	if w.globalSettings != nil {
-		p, err := w.globalSettings.ResolveCategorizationForUser(ctx, uid)
-		if err != nil || p == nil || p.Since == nil {
-			return nil, err
-		}
-		return p, nil
+// resolveTarget is nil while automatic classification is switched off.
+func (w *AutoClassificationWorker) resolveTarget(ctx context.Context) (*ResolvedProvider, error) {
+	if w.target == nil {
+		return nil, nil
 	}
-	if w.settings != nil {
-		row, err := repository.NewUserSettingsRepository(w.db).Get(ctx, uid)
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, nil
-		}
-		if err != nil {
-			return nil, err
-		}
-		if row == nil || !row.AutoCategorize || row.CategorizeSince == nil || row.PreferredModel == nil || len(row.APITokenEnc) == 0 {
-			return nil, nil
-		}
-		switch row.PreferredProvider {
-		case "claude", "openai", "ollama":
-		default:
-			return nil, nil
-		}
-		p, err := w.settings.Resolve(ctx, uid)
-		if err != nil || p == nil || p.Since == nil {
-			return nil, err
-		}
-		return p, nil
+	p, err := w.target(ctx)
+	if err != nil || p == nil || p.Since == nil {
+		return nil, err
 	}
-	return nil, nil
+	return p, nil
 }
 
 func providerSignature(p *ResolvedProvider) string {
 	if p == nil {
 		return "none"
 	}
-	return digest("provider", p.Provider, p.Model, p.Endpoint, p.Effort, p.ConnectionID, p.Revision, p.Since, p.Key)
+	return digest("provider", p.Provider, p.Model, p.Endpoint, p.Effort, p.ConnectionID, p.Since)
 }
 
 func autoGuidance() (string, string) {
@@ -353,7 +294,7 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 		_ = queue.Defer(context.WithoutCancel(ctx), items, availableAt, code, w.now())
 		out.Deferred += len(items)
 	}
-	p, err := w.resolveTarget(ctx, claim.UserID)
+	p, err := w.resolveTarget(ctx)
 	if err != nil {
 		deferAll(now.Add(w.retryDelay), "settings_unavailable")
 		return out, fmt.Errorf("db: %w", err)
@@ -602,7 +543,7 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 	remaining := activeTasks
 	var modelCtx *autoModelContext
 	for len(remaining) > 0 {
-		pNow, rerr := w.resolveTarget(ctx, claim.UserID)
+		pNow, rerr := w.resolveTarget(ctx)
 		if rerr != nil {
 			w.deferTasks(ctx, queue, remaining, w.now().Add(w.retryDelay), "settings_unavailable")
 			out.Deferred += taskItemCount(remaining)
@@ -656,7 +597,7 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 		}
 		// Check the target again immediately before sending; if it changed,
 		// recompute keys and loop without sending under the old choice.
-		pCheck, perr := w.resolveTarget(ctx, claim.UserID)
+		pCheck, perr := w.resolveTarget(ctx)
 		if perr != nil {
 			w.deferTasks(ctx, queue, remaining, w.now().Add(w.retryDelay), "settings_unavailable")
 			return out, fmt.Errorf("db: %w", perr)
@@ -726,7 +667,7 @@ func (w *AutoClassificationWorker) processAccount(ctx context.Context, queue rep
 		// If the model target changed while the call was in flight, do not
 		// save or apply this result; retry the unfinished work under the new
 		// target/config later.
-		pAfter, aerr := w.resolveTarget(ctx, claim.UserID)
+		pAfter, aerr := w.resolveTarget(ctx)
 		if aerr != nil {
 			w.deferTasks(ctx, queue, remaining, w.now().Add(w.retryDelay), "settings_unavailable")
 			return out, fmt.Errorf("db: %w", aerr)
@@ -1032,11 +973,6 @@ func (w *AutoClassificationWorker) finishVerdictTask(ctx context.Context, queue 
 		if task.reportLimited && task.incomeSupported {
 			limited = false
 		} else if !task.incomeSupported {
-			limited = true
-		}
-	}
-	for _, row := range task.rows {
-		if row.Kind == model.KindFlow && row.Amount.IsPositive() && !income {
 			limited = true
 		}
 	}

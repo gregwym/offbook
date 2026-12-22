@@ -371,7 +371,7 @@ func TestOrganizeRenamedTargetKeepsTransactions(t *testing.T) {
 		t.Fatalf("preview before rename: %+v", before.Groups)
 	}
 	renamed := fmt.Sprintf("After Rename %d", suffix)
-	if _, err := service.NewCategoryService(repository.NewCategoryRepository(db)).Update(ctx, uid, target.ID, service.UpdateCategoryInput{Name: &renamed}); err != nil {
+	if _, err := service.NewCategoryService(db).Update(ctx, uid, target.ID, service.UpdateCategoryInput{Name: &renamed}); err != nil {
 		t.Fatal(err)
 	}
 	after, err := svc.Preview(ctx, uid, "organize")

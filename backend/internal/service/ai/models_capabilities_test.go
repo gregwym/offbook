@@ -75,34 +75,18 @@ func TestClaudeModelCatalogCancelledReturnsError(t *testing.T) {
 	}
 }
 
-func TestOpenAIModelCatalogExactDocsAndUnknown(t *testing.T) {
+func TestOpenAIModelCatalogListsEveryModelWithUnknownDepth(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = w.Write([]byte(`{"data":[{"id":"gpt-6-luna"},{"id":"gpt-6.2-sol"},{"id":"gpt-5.6"},{"id":"gpt-4o-mini"},{"id":"proxy-custom"}]}`))
+		_, _ = w.Write([]byte(`{"data":[{"id":"official-model"},{"id":"proxy-custom"}]}`))
 	}))
 	defer srv.Close()
 	catalog, err := NewOpenAIProvider(OpenAIConfig{BaseURL: srv.URL}).ModelCatalog(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	luna := catalog.Capability("gpt-6-luna")
-	if luna.Status != categorization.EffortStatusSupported || !luna.Supports("none") || !luna.Supports("xhigh") || !luna.Supports("max") {
-		t.Fatalf("luna capability = %+v", luna)
-	}
-	sol := catalog.Capability("gpt-6.2-sol")
-	if sol.Status != categorization.EffortStatusSupported || sol.Supports("none") || !slices.Equal(sol.Options, []string{"low", "medium", "high", "xhigh", "max"}) {
-		t.Fatalf("sol capability = %+v", sol)
-	}
-	alias := catalog.Capability("gpt-5.6")
-	if alias.Status != categorization.EffortStatusSupported || !alias.Supports("none") || !alias.Supports("max") {
-		t.Fatalf("alias capability = %+v", alias)
-	}
-	for _, unknown := range []string{"gpt-4o-mini", "proxy-custom"} {
-		cap := catalog.Capability(unknown)
-		if cap.Status != categorization.EffortStatusUnknown || cap.Options == nil || len(cap.Options) != 0 {
-			t.Fatalf("%s capability = %+v", unknown, cap)
-		}
-		if !slices.Contains(catalog.Models, unknown) {
-			t.Fatalf("unknown model %q was filtered out of models", unknown)
+	for _, id := range []string{"official-model", "proxy-custom"} {
+		if got := catalog.Capability(id); !slices.Contains(catalog.Models, id) || got.Status != categorization.EffortStatusUnknown {
+			t.Fatalf("%s: models=%v capability=%+v", id, catalog.Models, got)
 		}
 	}
 }

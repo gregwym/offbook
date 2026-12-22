@@ -76,7 +76,7 @@ func writeRecord(tx *gorm.DB, user int64, e RecordEdit, expected *recordEffects)
 			return 0, err
 		}
 		if e.Table == "categories" {
-			svc := service.NewCategoryService(cats).WithUsers(repository.NewUserRepository(tx))
+			svc := service.NewCategoryService(tx)
 			if _, err := svc.Delete(ctx, user, id, nil); err != nil {
 				return 0, err
 			}
@@ -118,7 +118,7 @@ func writeRecord(tx *gorm.DB, user int64, e RecordEdit, expected *recordEffects)
 			ClearCategory:   clear("category_id"),
 		})
 	case "categories":
-		svc := service.NewCategoryService(cats).WithUsers(repository.NewUserRepository(tx))
+		svc := service.NewCategoryService(tx)
 		if create {
 			row, err := svc.Create(ctx, user, service.CreateCategoryInput{Name: f["name"], ParentID: num("parent_id")})
 			if err != nil {

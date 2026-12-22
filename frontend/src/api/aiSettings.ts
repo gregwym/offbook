@@ -1,6 +1,6 @@
 import { apiClient, type ApiItem } from './client'
 import type {
-  AIClassificationSamplePreview,
+  AIClassificationSample,
   AIConnectionModelCatalog,
   AIProtocol,
   AIUseCaseKey,
@@ -51,8 +51,6 @@ export async function updateAIConnection(
   input: {
     name?: string
     api_key?: string
-    revision: number
-    confirm_affected?: boolean
   },
 ): Promise<GlobalAIConnection> {
   try {
@@ -90,9 +88,6 @@ export async function saveAIUseCase(
     connection_id: number | null
     model: string
     effort: string | null
-    revision: number
-    config_version: string
-    confirm?: boolean
   },
 ): Promise<GlobalAISettings> {
   try {
@@ -103,25 +98,9 @@ export async function saveAIUseCase(
   }
 }
 
-export async function testCategorizationSample(input: {
-  confirm: boolean
-  config_version: string
-}): Promise<AIClassificationSamplePreview> {
+export async function testCategorizationSample(): Promise<AIClassificationSample> {
   try {
-    const res = await apiClient.post<ApiItem<AIClassificationSamplePreview>>('/ai/use-cases/categorization/sample', input)
-    return res.data.data
-  } catch (err) {
-    return wrap(err)
-  }
-}
-
-export async function adoptExistingAIConnection(previewVersion: string): Promise<GlobalAISettings> {
-  try {
-    const res = await apiClient.post<ApiItem<GlobalAISettings>>('/ai/connections', {
-      adopt_existing: true,
-      confirm: true,
-      preview_version: previewVersion,
-    })
+    const res = await apiClient.post<ApiItem<AIClassificationSample>>('/ai/use-cases/categorization/sample')
     return res.data.data
   } catch (err) {
     return wrap(err)

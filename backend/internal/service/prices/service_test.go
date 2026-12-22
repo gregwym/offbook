@@ -398,8 +398,8 @@ func TestScheduler_RunOnce_RefreshesOptedInUsersOnly(t *testing.T) {
 	seedPosition(t, g, optOut, acctOut.ID, eth, "1")
 
 	for _, s := range []*model.UserSettings{
-		{UserID: optIn, PreferredProvider: "claude", AutoPriceRefresh: true},
-		{UserID: optOut, PreferredProvider: "claude", AutoPriceRefresh: false},
+		{UserID: optIn, AutoPriceRefresh: true},
+		{UserID: optOut, AutoPriceRefresh: false},
 	} {
 		if err := g.Create(s).Error; err != nil {
 			t.Fatalf("seed settings: %v", err)
