@@ -79,6 +79,7 @@ func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, s
 		if err != nil {
 			return err
 		}
+		src.revised = true
 		for i, old := range revisions[key] {
 			match, err := src.matchesRevision(ctx, repo, old, incoming)
 			if err != nil {
@@ -89,6 +90,7 @@ func matchBankSources(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, s
 			}
 			src.row.PayloadDigest = old.PayloadDigest
 			src.prior = &old
+			src.revised = false
 			src.current = i == 0 && old.Outcome == "booked" && old.TransactionID != nil && !changed[key]
 			break
 		}

@@ -250,7 +250,6 @@ func TestBudgetService_Spend_TransfersExcluded(t *testing.T) {
 		Amount:          decimal.NewFromInt(-200),
 		TransactionDate: time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC),
 		Source:          "manual",
-		IsTransfer:      true,
 	}).Error; err != nil {
 		t.Fatalf("seed transfer: %v", err)
 	}
@@ -568,24 +567,6 @@ func TestBudgetService_Spend_RolloverStart(t *testing.T) {
 	if err != nil || !got.RolloverStart.IsZero() {
 		t.Errorf("zero patch: start=%v err=%v", got, err)
 	}
-}
-
-// seedAccount returns a throwaway checking account owned by userID.
-func seedAccount(t *testing.T, g *gorm.DB, userID int64) int64 {
-	t.Helper()
-	suffix := time.Now().Format("150405.000000")
-	acc := &model.Account{
-		UserID: userID, Name: "Acct-" + suffix, InstitutionSlug: "fixture",
-		AccountType: "checking", Currency: "USD",
-	}
-	if err := g.Create(acc).Error; err != nil {
-		t.Fatalf("seed account: %v", err)
-	}
-	t.Cleanup(func() {
-		g.Unscoped().Where("account_id = ?", acc.ID).Delete(&model.Transaction{})
-		g.Unscoped().Delete(&model.Account{}, acc.ID)
-	})
-	return acc.ID
 }
 
 // midMay is the day the fixed clocks in these tests read.

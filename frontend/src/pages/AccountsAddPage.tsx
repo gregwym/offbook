@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { errMsg } from '../lib/errors'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { usePlaidLink } from 'react-plaid-link'
 import { ArrowLeft, Landmark, PenLine } from 'lucide-react'
@@ -490,18 +491,4 @@ function plaidLabel(s: PlaidStep): string | undefined {
     case 'syncing':
       return 'Syncing account data…'
   }
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string; code?: string } } }).response
-    if (r?.data?.error) {
-      if (r.data.code === 'PLAID_NOT_CONFIGURED') {
-        return 'Plaid is not configured on this instance. Ask the admin to set PLAID_CLIENT_ID and PLAID_SECRET.'
-      }
-      return r.data.error
-    }
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

@@ -190,16 +190,8 @@ func TestReconciliationService_UnmatchedTransfers(t *testing.T) {
 		otherID := seedUnmatchedAccount(t, g, userID, usdID, "savings")
 		transferID := transfer(t, g)
 		groceriesID := categorySlugID(t, g, "groceries")
-		linkedOut := seedUnmatchedTxn(t, g, userID, accountID, usdID, "-500.00", 10, &transferID, "Paired out")
-		linkedIn := seedUnmatchedTxn(t, g, userID, otherID, usdID, "500.00", 10, &transferID, "Paired in")
-		if err := g.Model(&model.Transaction{}).Where("id = ?", linkedOut.ID).
-			Updates(map[string]any{"is_transfer": true, "transfer_pair_id": linkedIn.ID}).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := g.Model(&model.Transaction{}).Where("id = ?", linkedIn.ID).
-			Updates(map[string]any{"is_transfer": true, "transfer_pair_id": linkedOut.ID}).Error; err != nil {
-			t.Fatal(err)
-		}
+		seedUnmatchedTxn(t, g, userID, accountID, usdID, "-500.00", 10, &transferID, "Paired out")
+		seedUnmatchedTxn(t, g, userID, otherID, usdID, "500.00", 10, &transferID, "Paired in")
 		seedUnmatchedTxn(t, g, userID, accountID, usdID, "-300.00", 12, &groceriesID, "Groceries")
 		seedUnmatchedObservation(t, g, userID, accountID, usdID, "-700.00", asOf)
 

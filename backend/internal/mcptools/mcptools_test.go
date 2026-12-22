@@ -243,10 +243,9 @@ func TestEveryView(t *testing.T) {
 		"category_usage": {"category_id": 1}, "budgets.limits": {"budget_id": ids[0]},
 		"savings_goals.contributions": {"goal_id": ids[1]},
 		"account_shares":              account, "advisor.messages": {"thread_id": h.ownThread},
-		"sync.errors": bank, "sync.account_links": bank, "sync.transaction_links": bank,
+		"sync.errors": bank, "sync.account_links": bank,
 		"bank.originals": account, "imports": account, "imports.jobs": account, "imports.rows": {"account_id": h.theirs.ID, "job_id": job.ID},
-		"bank.replay": {"account_id": h.theirs.ID, "from": "2026-01-01", "to": "2026-01-02"},
-		"record":      {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"}, "rules.changes": {"run_id": run.ID},
+		"record": {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"}, "rules.changes": {"run_id": run.ID},
 	}
 	// These need a bank that answers or a saved original; see bank_test.go.
 	elsewhere := []string{"bank.current", "bank.original"}
@@ -312,7 +311,6 @@ func TestReadRefusals(t *testing.T) {
 		"transaction": {"transaction_id": entry.ID}, "record": {"table": "transactions", "id": entry.ID},
 		"budgets.limits": {"budget_id": budget.ID}, "savings_goals.contributions": {"goal_id": goal.ID},
 		"bank.current": {"account_id": h.private.ID, "records": "holdings"}, "bank.original": {"account_id": h.private.ID, "source_id": 1},
-		"bank.replay":  {"account_id": h.private.ID, "from": "2026-01-01", "to": "2026-01-02"},
 		"imports.rows": {"account_id": h.private.ID, "job_id": job.ID}, "advisor.messages": {"thread_id": h.oldThread},
 	} {
 		c.refuses(view, input, "")

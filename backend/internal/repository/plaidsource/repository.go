@@ -134,6 +134,16 @@ func (r *Repository) LinkRetry(ctx context.Context, source Row, accountID int64,
 		source.UserID, source.PlaidItemID, source.ProviderAccountID, source.ProviderID, source.PayloadDigest, accountID, ledgerID).Error
 }
 
+// IsLatest reports whether the bank sent nothing newer for this record.
+func (r *Repository) IsLatest(ctx context.Context, row Row) (bool, error) {
+	var latest string
+	err := r.db.WithContext(ctx).Model(&Row{}).Select("payload_digest").
+		Where("user_id = ? AND plaid_item_id = ? AND product = ? AND provider_account_id = ? AND provider_id = ?",
+			row.UserID, row.PlaidItemID, row.Product, row.ProviderAccountID, row.ProviderID).
+		Order("COALESCE(replay_seen_at, first_seen_at) DESC, id DESC").Limit(1).Scan(&latest).Error
+	return latest != "" && latest == row.PayloadDigest, err
+}
+
 type Filter struct {
 	ProviderID    string
 	TransactionID int64

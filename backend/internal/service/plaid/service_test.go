@@ -111,6 +111,8 @@ func (r *fakeRepo) SoftDelete(context.Context, int64, int64) error { return nil 
 func (r *fakeRepo) UpdateCursor(context.Context, int64, int64, string, time.Time) error {
 	return nil
 }
+func (*fakeRepo) ClearCursor(context.Context, int64, int64) error { return nil }
+
 func (r *fakeRepo) SetInvestmentTransactionsEnabled(context.Context, int64, int64, bool) error {
 	return nil
 }

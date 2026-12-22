@@ -10,16 +10,7 @@ import (
 )
 
 func plaidSyncRequest(c *gin.Context) bool {
-	if c.Request.Method != http.MethodPost {
-		return false
-	}
-	switch c.FullPath() {
-	case "/api/v1/plaid/items/:item_id/sync", "/api/v1/plaid/items/:item_id/sync-accounts",
-		"/api/v1/plaid/items/:item_id/sync-transactions", "/api/v1/plaid/items/:item_id/sync-holdings":
-		return true
-	default:
-		return false
-	}
+	return c.Request.Method == http.MethodPost && c.FullPath() == "/api/v1/plaid/items/:item_id/sync"
 }
 
 func requestRecovery() gin.HandlerFunc {

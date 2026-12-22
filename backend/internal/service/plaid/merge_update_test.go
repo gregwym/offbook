@@ -27,7 +27,6 @@ func TestMergePlaidUpdate_PendingToPosted(t *testing.T) {
 		PlaidTransactionID: ptr("ptx-1"),
 		CategoryID:         &categoryID,
 		Notes:              &notes,
-		IsTransfer:         false,
 	}
 
 	// Plaid now reports the cleared amount and a different merchant name.

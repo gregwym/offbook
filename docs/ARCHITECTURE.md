@@ -166,7 +166,7 @@ Otherwise re-importing a previously-deleted transaction fails.
 
 ### Core tables
 - **accounts** — `id, name, institution_slug, account_type, currency, balance, last_four, plaid_account_id, plaid_item_id, is_active, created_at, updated_at, deleted_at`
-- **transactions** — `id, account_id, category_id, amount, currency, description, description_clean, merchant_name, transaction_date, posted_date, source, external_id, plaid_transaction_id, categorization_method, categorization_rule_id, is_transfer, transfer_pair_id, notes, created_at, updated_at, deleted_at`
+- **transactions** — `id, account_id, category_id, amount, currency, description, description_clean, merchant_name, transaction_date, posted_date, source, external_id, plaid_transaction_id, categorization_method, categorization_rule_id, transfer_pair_id, notes, created_at, updated_at, deleted_at`
   - `source`: `'plaid' | 'csv' | 'pdf' | 'manual'`
   - `auto_tags` is the current subset of `tags` added by automation. Undo restores both lists.
   - `categorization_method` records the source of a category. A manual choice, including an explicit clear on a manual or imported row, wins. See [ADR 0043](ADR/0043-one-classification-flow.md) for how a category is decided.

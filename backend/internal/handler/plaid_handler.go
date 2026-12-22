@@ -36,12 +36,6 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.POST("/plaid/items/:item_id/sync", h.SyncItem)
 	g.GET("/plaid/items/:item_id/relink", h.RelinkReview)
 	g.POST("/plaid/items/:item_id/relink", h.ConfirmRelink)
-	g.POST("/plaid/items/:item_id/sync-accounts", h.SyncAccounts)
-	g.POST("/plaid/items/:item_id/sync-transactions", h.SyncTransactions)
-	g.POST("/plaid/items/:item_id/archived-history", h.RecoverArchivedHistory)
-	g.POST("/plaid/items/:item_id/archived-history/undo", h.UndoRecoveredHistory)
-	g.POST("/plaid/items/:item_id/sync-investment-transactions", h.SyncInvestmentTransactions)
-	g.POST("/plaid/items/:item_id/sync-holdings", h.SyncHoldings)
 	g.GET("/plaid/items/:item_id/errors", h.ListSyncErrors)
 	g.POST("/plaid/errors/:error_id/retry", h.RetrySyncError)
 	g.POST("/plaid/errors/:error_id/dismiss", h.DismissSyncError)
@@ -147,86 +141,6 @@ func (h *PlaidHandler) SyncItem(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-// SyncAccounts pulls /accounts/get (+ best-effort /identity/get) for the
-// given item and upserts matching accounts rows. Response is intentionally
-// narrow: counts and enabled sync products, without account details.
-func (h *PlaidHandler) SyncAccounts(c *gin.Context) {
-	plaidItemID := c.Param("item_id")
-	if plaidItemID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "item_id is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	userID := auth.MustUserID(c.Request.Context())
-	result, err := h.svc.SyncAccounts(c.Request.Context(), userID, plaidItemID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": result})
-}
-
-// SyncTransactions runs /transactions/sync for the given item, persisting
-// added transactions and the resulting cursor. Response is a narrow
-// {inserted, modified, removed, failed} count — never the transactions
-// themselves. failed > 0 means rows landed in plaid_sync_errors; see
-// GET /plaid/items/:id/errors.
-func (h *PlaidHandler) SyncTransactions(c *gin.Context) {
-	plaidItemID := c.Param("item_id")
-	if plaidItemID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "item_id is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	userID := auth.MustUserID(c.Request.Context())
-	result, err := h.svc.SyncTransactions(c.Request.Context(), userID, plaidItemID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{
-		"data": gin.H{
-			"inserted": result.Inserted,
-			"modified": result.Modified,
-			"removed":  result.Removed,
-			"failed":   result.Failed,
-		},
-	})
-}
-
-// SyncInvestmentTransactions drains /investments/transactions/get for
-// the item, writing paired-row trades or single-leg cash rows (#238).
-// Response mirrors SyncTransactions: a narrow counts envelope.
-func (h *PlaidHandler) SyncInvestmentTransactions(c *gin.Context) {
-	plaidItemID := c.Param("item_id")
-	if plaidItemID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "item_id is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	userID := auth.MustUserID(c.Request.Context())
-	result, err := h.svc.SyncInvestmentTransactions(c.Request.Context(), userID, plaidItemID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": result})
-}
-
-// SyncHoldings pulls a /investments/holdings/get snapshot and adjusts
-// positions on disagreement (ADR-0013 §3 — no synthetic transactions).
-func (h *PlaidHandler) SyncHoldings(c *gin.Context) {
-	plaidItemID := c.Param("item_id")
-	if plaidItemID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "item_id is required", "code": "INVALID_REQUEST"})
-		return
-	}
-	userID := auth.MustUserID(c.Request.Context())
-	result, err := h.svc.SyncHoldings(c.Request.Context(), userID, plaidItemID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": result})
-}
-
 // ListItems returns the user's linked Plaid items for the Settings page,
 // each annotated with its unresolved DLQ count so the UI can render the
 // ⚠️ badge in one round trip (no per-item N+1). AccessToken is never
@@ -317,8 +231,8 @@ func parseErrorID(c *gin.Context) (int64, bool) {
 	return id, true
 }
 
-// DisconnectItem stops syncing an Item. An explicit undo returns the original
-// connection so the caller can resume its normal sync.
+// DisconnectItem stops syncing an Item. An older connection to the same
+// accounts takes them back on its next sync.
 func (h *PlaidHandler) DisconnectItem(c *gin.Context) {
 	plaidItemID := c.Param("item_id")
 	if plaidItemID == "" {
@@ -326,15 +240,6 @@ func (h *PlaidHandler) DisconnectItem(c *gin.Context) {
 		return
 	}
 	userID := auth.MustUserID(c.Request.Context())
-	if c.Query("undo_replacement") == "true" {
-		originalID, err := h.svc.UndoReplacement(c.Request.Context(), userID, plaidItemID)
-		if err != nil {
-			h.writeError(c, err)
-			return
-		}
-		c.JSON(http.StatusOK, gin.H{"data": gin.H{"item_id": originalID}})
-		return
-	}
 	if err := h.svc.DisconnectItem(c.Request.Context(), userID, plaidItemID); err != nil {
 		h.writeError(c, err)
 		return
@@ -366,52 +271,13 @@ func (h *PlaidHandler) ConfirmRelink(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (h *PlaidHandler) RecoverArchivedHistory(c *gin.Context) {
-	var input struct {
-		Accounts []plaidsvc.ArchivedBankSelection `json:"accounts" binding:"required,min=1,dive"`
-	}
-	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose the accounts and preview to recover", "code": "INVALID_REQUEST"})
-		return
-	}
-	result, err := h.svc.RecoverArchivedBankHistory(c.Request.Context(), auth.MustUserID(c.Request.Context()), c.Param("item_id"), input.Accounts)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.Header("Cache-Control", "no-store")
-	c.JSON(http.StatusOK, gin.H{"data": result})
-}
-
-func (h *PlaidHandler) UndoRecoveredHistory(c *gin.Context) {
-	var input struct {
-		ReceiptID int64 `json:"receipt_id" binding:"gt=0"`
-	}
-	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "Choose the batch to undo", "code": "INVALID_REQUEST"})
-		return
-	}
-	if err := h.svc.UndoRecoveredBankHistory(c.Request.Context(), auth.MustUserID(c.Request.Context()), c.Param("item_id"), input.ReceiptID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
-}
-
 func (h *PlaidHandler) writeError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, plaidsvc.ErrUndoReplacementRequired),
-		errors.Is(err, plaidsvc.ErrUndoReplacementChanged),
-		errors.Is(err, plaidsvc.ErrOriginalConnectionUnavailable),
-		errors.Is(err, plaidsvc.ErrPendingReplacementDependsOnOriginal):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_REPLACEMENT_UNDO"})
-	case errors.Is(err, plaidsvc.ErrArchiveHistoryChanged):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "ARCHIVED_HISTORY_CHANGED"})
-	case errors.Is(err, plaidsvc.ErrRelinkReview), errors.Is(err, plaidsvc.ErrRelinkSelection):
+	case errors.Is(err, plaidsvc.ErrRelinkSelection):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "PLAID_RELINK_REVIEW"})
 	case errors.Is(err, plaidsvc.ErrNotConfigured):
 		c.JSON(http.StatusServiceUnavailable, gin.H{
-			"error": err.Error(),
+			"error": "Plaid is not configured on this instance. Ask the admin to set PLAID_CLIENT_ID and PLAID_SECRET.",
 			"code":  "PLAID_NOT_CONFIGURED",
 		})
 	case errors.Is(err, plaidsvc.ErrInvalidPublicToken):

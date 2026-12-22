@@ -109,14 +109,14 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			wantLog: []string{"received=1 credit_received=1 credit_imported=0", "credit_present=no unresolved=1", "storage_failed=1"},
 		},
 		{
-			name: "manual pending to posted conflict", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
-			cursor: private + "_cursor", row: "posted_conflict", wantStatus: "ok_with_errors", wantCalls: 2, wantRows: 2, wantHTTP: 204,
-			wantLog: []string{"source=manual", "credit_received=1 credit_imported=0", "credit_present=yes unresolved=1", "storage_failed=1"},
+			name: "manual pending entry of a posted one", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "posted_first", wantStatus: "ok", wantCalls: 2, wantRows: 1, wantHTTP: 204,
+			wantLog: []string{"source=manual", "credit_received=1 credit_imported=1", "credit_present=yes unresolved=0"},
 		},
 		{
-			name: "scheduled pending to posted conflict", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
-			cursor: private + "_cursor", row: "posted_conflict", wantStatus: "ok_with_errors", wantCalls: 2, wantRows: 2, scheduled: true,
-			wantLog: []string{"source=scheduled", "credit_received=1 credit_imported=0", "credit_present=yes unresolved=1", "storage_failed=1"},
+			name: "scheduled pending entry of a posted one", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
+			cursor: private + "_cursor", row: "posted_first", wantStatus: "ok", wantCalls: 2, wantRows: 1, scheduled: true,
+			wantLog: []string{"source=scheduled", "credit_received=1 credit_imported=1", "credit_present=yes unresolved=0"},
 		},
 		{
 			name: "row imported", product: "transactions", status: "HISTORICAL_UPDATE_COMPLETE",
@@ -193,7 +193,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 								bad["transaction_id"], bad["amount"] = postedID+"-too-small", json.Number("0.0000000000000000001")
 								added = append(added, bad)
 							}
-							if tc.row == "posted_conflict" {
+							if tc.row == "posted_first" {
 								if call == 1 {
 									pending := maps.Clone(row)
 									pending["transaction_id"], pending["pending"] = pendingID, true
@@ -262,7 +262,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				}
 			}()
 
-			if tc.row == "posted_conflict" || tc.row == "source_pending" {
+			if tc.row == "posted_first" || tc.row == "source_pending" {
 				request(http.MethodPost, "/plaid/items/"+itemID+"/sync", "", 204)
 			}
 			if tc.row == "source_retry" {
@@ -296,12 +296,6 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			itemList := request(http.MethodGet, "/plaid/items", "", 200)
 			if !strings.Contains(itemList.Body.String(), `"last_sync_status":"`+tc.wantStatus+`"`) {
 				t.Fatalf("Linked Institutions status did not show %s: %s", tc.wantStatus, itemList.Body)
-			}
-			if tc.row == "posted_conflict" {
-				failures := request(http.MethodGet, "/plaid/items/"+itemID+"/errors", "", 200)
-				if !strings.Contains(failures.Body.String(), `"error_message":"posted Plaid transaction already exists"`) {
-					t.Fatal("Linked Institutions did not return the fixed conflict message")
-				}
 			}
 			rows := request(http.MethodGet, "/transactions?search="+private+"_description", "", 200)
 			if !strings.Contains(rows.Body.String(), fmt.Sprintf(`"total":%d`, tc.wantRows)) || calls.Load() != int32(tc.wantCalls) {

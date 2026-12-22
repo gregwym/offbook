@@ -3,7 +3,7 @@ import type { Transaction } from '../types/transaction'
 export function reviewGroups(rows: Transaction[]) {
   const groups = new Map<string, { merchant: string, row: Transaction, ids: number[] }>()
   for (const row of rows) {
-    if (row.kind !== 'flow' || row.pending || row.hidden_at || row.reviewed_at || row.splits?.length || row.is_transfer ||
+    if (row.kind !== 'flow' || row.pending || row.hidden_at || row.reviewed_at || row.splits?.length ||
         row.transfer_pair_id || row.restored_after_user_delete_at || row.categorization_method === 'manual') continue
     const merchant = row.merchant_name?.trim() || row.description_clean?.trim()
     if (!merchant) continue

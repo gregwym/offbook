@@ -3,6 +3,7 @@ package mcptools_test
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -54,7 +55,7 @@ func (b *bank) serve(w http.ResponseWriter, r *http.Request) {
 	b.paths = append(b.paths, r.URL.Path)
 	w.Header().Set("Content-Type", "application/json")
 	item := fmt.Sprintf(`"item":{"item_id":%q,"billed_products":[%q],"access_token":"bank-secret"},"request_id":"r"`, in.Token, b.product)
-	if r.URL.Path != "/item/get" && r.URL.Path != "/transactions/sync" && !slices.Equal(in.Options.Accounts, []string{in.Token + "-account"}) {
+	if r.URL.Path != "/item/get" && r.URL.Path != "/accounts/get" && r.URL.Path != "/transactions/sync" && !slices.Equal(in.Options.Accounts, []string{in.Token + "-account"}) {
 		b.Errorf("%s asked for accounts %v", r.URL.Path, in.Options.Accounts)
 	}
 	switch r.URL.Path {
@@ -69,6 +70,8 @@ func (b *bank) serve(w http.ResponseWriter, r *http.Request) {
 	case "/transactions/get":
 		fmt.Fprintf(w, `{%s,"total_transactions":1,"transactions":[
 			{"transaction_id":"lunch","account_id":"%s-account","original_description":"bank-memo","account_owner":"bank-owner","name":"Lunch","amount":7.1250000000000001,"date":"2026-12-01","pending":false}]}`, item, in.Token)
+	case "/accounts/get":
+		fmt.Fprintf(w, `{%s,"accounts":[{"account_id":"%s-account","name":"Card","type":"credit","subtype":"credit card","balances":{"current":null,"iso_currency_code":"USD"}}]}`, item, in.Token)
 	case "/transactions/sync":
 		fmt.Fprint(w, b.history(in.Cursor))
 	default:
@@ -158,60 +161,46 @@ func TestBankOriginals(t *testing.T) {
 	list := c.call("read", obj{"view": "bank.originals", "input": obj{"account_id": card.ID, "unbooked_only": true}})
 	dinner := list["data"].([]any)[0].(obj)["id"]
 	contains(t, c.read("bank.original", obj{"account_id": card.ID, "source_id": dinner}), `"amount":"11.250000000000000001"`, "plaid_saved_by_offbook_sync")
-	replay := c.read("bank.replay", obj{"account_id": card.ID, "from": "2026-12-01", "to": "2026-12-01"})
-	contains(t, replay, `"amount":"-11.250000000000000001"`)
-	lacks(t, replay, "bank-memo", "bank-owner")
 }
 
-func TestRefillOriginals(t *testing.T) {
+func TestReadHistoryAgain(t *testing.T) {
 	b := newBank(t)
 	b.product = "transactions"
-	user := b.user("refill")
+	user := b.user("again")
 	c := b.connect(user)
-	card, item := b.connection(user, "refill-card", "credit_card")
-	saved, early := b.booked(card, "saved", "-7"), b.booked(card, "early", "-7")
-	b.booked(card, "changed", "-7")
-	b.booked(card, "gone", "-7")
-	line := func(id, amount, more string) string {
-		return fmt.Sprintf(`{"account_id":"refill-card-account","amount":%s,"date":"2026-12-01","iso_currency_code":"USD","pending":false,"transaction_id":%q%s}`, amount, id, more)
+	card, item := b.connection(user, "again-card", "credit_card")
+	same, changed, deleted := b.booked(card, "same", "-7"), b.booked(card, "changed", "-7"), b.booked(card, "deleted", "-7")
+	c.call("change", obj{"edits": []obj{{"table": "transactions", "action": "delete", "id": deleted.ID}}})
+	line := func(id, amount string) string {
+		return fmt.Sprintf(`{"account_id":"again-card-account","amount":%s,"date":"2026-12-01","iso_currency_code":"USD","pending":false,"transaction_id":%q}`, amount, id)
 	}
-	b.original(card, item, "saved", "bank", line("saved", "7", ""), &saved.ID)
-	memo := `,"original_description":"bank-memo"`
-	pages := map[string]string{
-		"":     fmt.Sprintf(`{"added":[%s],"modified":[],"removed":[],"has_more":true,"next_cursor":"next","request_id":"a"}`, line("saved", "7", memo)),
-		"next": fmt.Sprintf(`{"added":[%s,%s,%s],"modified":[],"removed":[],"has_more":false,"next_cursor":"end","request_id":"b"}`, line("early", "7", memo), line("changed", "9", memo), line("unknown", "1", memo)),
-	}
-	b.history = func(cursor string) string { return pages[cursor] }
-	refill := func() string {
-		t.Helper()
-		out, err := json.Marshal(c.call("refresh", obj{"account_id": card.ID}))
-		b.ok(err)
-		lacks(t, string(out), "bank-memo")
-		return string(out)
-	}
-	contains(t, refill(), `"filled_descriptions":1`, `"added_originals":1`, `"different_revision":1`, `"ledger_without_unique_match":1`, `"unmatched_or_ambiguous":1`)
-	contains(t, refill(), `"filled_descriptions":0`, `"added_originals":0`, `"already_saved":2`)
-
-	// Entries and the sync position stay as they were.
-	for _, row := range []*model.Transaction{saved, early} {
-		var now model.Transaction
-		b.ok(b.db.First(&now, row.ID).Error)
-		if !now.Amount.Equal(row.Amount) || now.UpdatedAt.UnixMicro() != row.UpdatedAt.UnixMicro() {
-			t.Errorf("entry %d changed", row.ID)
+	b.original(card, item, "changed", "bank", line("changed", "7"), &changed.ID)
+	b.history = func(cursor string) string {
+		if cursor != "" {
+			t.Errorf("read from %q, not from the start", cursor)
 		}
+		return fmt.Sprintf(`{"added":[%s,%s,%s,%s],"modified":[],"removed":[],"has_more":false,"next_cursor":"end","request_id":"r"}`,
+			line("same", "7"), line("changed", "9"), line("deleted", "7"), line("missing", "1"))
 	}
-	var after model.PlaidItem
-	b.ok(b.db.First(&after, item.ID).Error)
-	if *after.Cursor != "saved-cursor" {
-		t.Errorf("sync position is now %s", *after.Cursor)
+	c.call("refresh", obj{"account_id": card.ID})
+
+	amounts := map[string]string{}
+	var rows []model.Transaction
+	b.ok(b.db.Where("account_id = ? AND source = 'plaid'", card.ID).Find(&rows).Error)
+	for _, row := range rows {
+		amounts[*row.PlaidTransactionID] = row.Amount.String()
 	}
+	if want := map[string]string{"same": "-7", "changed": "-9", "missing": "-1"}; !maps.Equal(amounts, want) {
+		t.Errorf("entries are %v, want %v", amounts, want)
+	}
+	contains(t, c.read("bank.originals", obj{"account_id": card.ID, "transaction_id": same.ID}), `"total":1`)
 
 	other := b.connect(b.user("other"))
 	if text, failed := other.try("refresh", obj{"account_id": card.ID}); !failed || !strings.Contains(text, "no active Plaid connection") {
-		t.Errorf("another user's refill: %s", text)
+		t.Errorf("another user's refresh: %s", text)
 	}
 	b.ok(b.db.Model(item).UpdateColumn("last_sync_status", "syncing").Error)
 	if text, failed := c.try("refresh", obj{"account_id": card.ID}); !failed || !strings.Contains(text, "is syncing") {
-		t.Errorf("a refill during a sync: %s", text)
+		t.Errorf("a refresh during a sync: %s", text)
 	}
 }

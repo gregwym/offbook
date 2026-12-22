@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -70,16 +71,25 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var transactionRequests, balanceRequests atomic.Int32
+	var transactionRequests atomic.Int32
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/accounts/get" {
+			// The bank reports the accounts without a balance.
+			accounts := []map[string]any{}
+			for _, id := range []string{checkedPlaidID, uncheckedPlaidID} {
+				accounts = append(accounts, map[string]any{"account_id": id, "name": id, "type": "depository", "subtype": "checking",
+					"balances": map[string]any{"current": nil, "iso_currency_code": "USD"}})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": accounts, "request_id": "synthetic-provider",
+				"item": map[string]any{"item_id": itemID, "products": []string{"transactions"}, "consented_products": []string{"transactions"}}})
+			return
+		}
 		if r.URL.Path != "/transactions/sync" {
-			balanceRequests.Add(1)
-			t.Errorf("unexpected provider request: %s", r.URL.Path)
-			w.WriteHeader(http.StatusBadRequest)
+			w.WriteHeader(http.StatusNotFound)
 			return
 		}
 		transactionRequests.Add(1)
-		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{
 			"added": []map[string]any{{
 				"transaction_id": "review-debit", "account_id": checkedPlaidID, "amount": 9.99,
@@ -113,7 +123,8 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	assets := repository.NewAssetRepository(db)
 	txs := repository.NewTransactionRepository(db)
 	svc := plaidsvc.NewService(client, box, items, accounts, txs,
-		repository.NewPlaidSyncErrorRepository(db), assets, positions, nil, nil, db)
+		repository.NewPlaidSyncErrorRepository(db), assets, positions,
+		service.NewPIIService(repository.NewPIIRepository(db), service.NewAccountService(db, accounts, assets, positions)), nil, db)
 
 	handler.NewPlaidHandler(svc, "sandbox").Register(a.api)
 
@@ -139,13 +150,9 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	if before := read(); !reflect.DeepEqual(before, want) {
 		t.Fatalf("before sync: got %+v, want %+v", before, want)
 	}
-	synced := a.send(t, owner, http.MethodPost, "/plaid/items/"+itemID+"/sync-transactions", "")
-	var result struct{ Data struct{ Inserted int } }
-	if err := json.Unmarshal(synced.Body.Bytes(), &result); err != nil {
-		t.Fatal(err)
-	}
-	if result.Data.Inserted != 1 || transactionRequests.Load() != 1 || balanceRequests.Load() != 0 {
-		t.Fatalf("inserted %d, provider requests: %d transactions, %d other", result.Data.Inserted, transactionRequests.Load(), balanceRequests.Load())
+	a.send(t, owner, http.MethodPost, "/plaid/items/"+itemID+"/sync", "")
+	if transactionRequests.Load() != 1 {
+		t.Fatalf("asked for transactions %d times", transactionRequests.Load())
 	}
 	// The debit affects only its own account. Neither report date advances.
 	want[checked.ID] = summary{checked.ID, "190.01", previousDay}

@@ -70,7 +70,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 				affected[t.ID] = true
 			}
 			d, ok := entries[t.ID]
-			if !ok || t.ReviewedAt != nil || t.MerchantEditedAt != nil || t.Notes != nil || t.HiddenAt != nil || len(t.Tags) > 0 || !t.UpdatedAt.Truncate(time.Microsecond).Equal(d.Updated.Truncate(time.Microsecond)) || t.IsTransfer || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
+			if !ok || t.ReviewedAt != nil || t.MerchantEditedAt != nil || t.Notes != nil || t.HiddenAt != nil || len(t.Tags) > 0 || !t.UpdatedAt.Truncate(time.Microsecond).Equal(d.Updated.Truncate(time.Microsecond)) || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
 				preserved[t.ID] = true
 			}
 		}

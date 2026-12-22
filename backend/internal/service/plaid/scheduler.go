@@ -90,7 +90,7 @@ func (s *SyncScheduler) RunOnce(ctx context.Context) SyncScheduleResult {
 		}
 
 		attempt := s.svc.forScheduledSync(previousStatus)
-		accounts, err := attempt.discoverAccounts(ctx, item.UserID, item.PlaidItemID, true)
+		accounts, err := attempt.discoverAccounts(ctx, item.UserID, item.PlaidItemID)
 		if err != nil {
 			s.logf("plaid sync: source=scheduled accounts=failed error=%s", syncErrorKind(err))
 			res.AccountsFailed++

@@ -26,6 +26,8 @@ type PlaidItemRepository interface {
 	// 'ok' and clears last_sync_error — the cursor only advances on a
 	// successful drain.
 	UpdateCursor(ctx context.Context, userID, id int64, cursor string, lastSyncedAt time.Time) error
+	// ClearCursor makes the next sync read the bank's whole history again.
+	ClearCursor(ctx context.Context, userID, id int64) error
 	SetInvestmentTransactionsEnabled(ctx context.Context, userID, id int64, enabled bool) error
 	MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error
 	// UpdateSyncStatus writes the per-sync lifecycle fields. Called at the
@@ -159,6 +161,12 @@ func (r *plaidItemRepo) UpdateCursor(ctx context.Context, userID, id int64, curs
 		return ErrNotFound
 	}
 	return nil
+}
+
+func (r *plaidItemRepo) ClearCursor(ctx context.Context, userID, id int64) error {
+	return r.db.WithContext(ctx).Model(&model.PlaidItem{}).
+		Where("user_id = ? AND id = ?", userID, id).
+		Update("cursor", nil).Error
 }
 
 func (r *plaidItemRepo) MarkHoldingsSynced(ctx context.Context, userID, id int64, lastSyncedAt time.Time) error {

@@ -35,7 +35,6 @@ export type Transaction = {
   external_id?: string | null
   plaid_transaction_id?: string | null
   categorization_method?: string | null
-  is_transfer: boolean
   transfer_pair_id?: number | null
   trade_partner?: Transaction
   notes?: string | null

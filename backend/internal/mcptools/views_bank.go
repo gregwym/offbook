@@ -48,8 +48,7 @@ func (src Sources) bankViews() []View {
 			return one(src.Plaid.ListItemsWithSyncErrors(ctx, userID))
 		}),
 		view("sync.errors", "Bank records a connection could not import.", src.syncErrors),
-		view("sync.account_links", "Which bank account each of your accounts follows, now and before.", src.accountLinks),
-		view("sync.transaction_links", "Bank transaction IDs that belong to an entry imported under another ID.", src.transactionLinks),
+		view("sync.account_links", "Which bank account each of your accounts follows, now and before. A connection only imports the accounts where current is true.", src.accountLinks),
 		view("bank.current", "What the bank connection reports right now, with its own signs. The answer comes from Plaid, not from Offbook.",
 			func(ctx context.Context, userID int64, in currentFilter) (Result, error) {
 				from, to, err := in.bounds()
@@ -79,14 +78,6 @@ func (src Sources) bankViews() []View {
 		}) (Result, error) {
 			row, err := src.Originals.Original(ctx, userID, int64(in.AccountID), int64(in.ID))
 			return Result{Source: savedOriginals, Data: row}, err
-		}),
-		view("bank.replay", "What booking the saved bank records of a period again would change. Nothing is written.", func(ctx context.Context, userID int64, in struct {
-			accountID
-			From mcpserver.Day `json:"from"`
-			To   mcpserver.Day `json:"to"`
-		}) (Result, error) {
-			data, err := src.Originals.Preview(ctx, userID, int64(in.AccountID), iso(in.From), iso(in.To))
-			return Result{Source: savedOriginals, Data: data}, err
 		}),
 		view("imports", "Statements and files imported into an account.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
 			return one(src.Transactions.ListImportHistory(ctx, userID, int64(in.AccountID)))
@@ -124,45 +115,23 @@ func (src Sources) syncErrors(ctx context.Context, userID int64, in struct {
 
 func (src Sources) accountLinks(ctx context.Context, userID int64, in linkFilter) (Result, error) {
 	query := src.DB.WithContext(ctx).Table("plaid_account_links").
-		Select("plaid_account_links.id, plaid_account_links.account_id, external_id, plaid_account_links.account_type, currency, confirmed_new, retired, relinked_at, history_verified").
+		Select("plaid_account_links.id, plaid_account_links.account_id, external_id, plaid_account_links.account_type, currency, confirmed_new, relinked_at, COALESCE(a.plaid_item_id = i.plaid_item_id AND a.plaid_account_id = external_id, FALSE) AS current").
 		Joins("JOIN plaid_items i ON i.id = plaid_account_links.plaid_item_id AND i.user_id = plaid_account_links.user_id").
+		Joins("LEFT JOIN accounts a ON a.id = plaid_account_links.account_id AND a.deleted_at IS NULL").
 		Where("plaid_account_links.user_id = ? AND i.plaid_item_id = ?", userID, in.ItemID)
 	if in.AccountID != 0 {
 		query = query.Where("plaid_account_links.account_id = ?", in.AccountID)
 	}
 	return stored[struct {
-		ID              int64      `json:"id"`
-		AccountID       *int64     `json:"account_id"`
-		ExternalID      string     `json:"plaid_account_id"`
-		AccountType     string     `json:"account_type"`
-		Currency        string     `json:"currency"`
-		ConfirmedNew    bool       `json:"confirmed_new"`
-		Retired         bool       `json:"retired"`
-		RelinkedAt      *time.Time `json:"relinked_at"`
-		HistoryVerified bool       `json:"history_verified"`
+		ID           int64      `json:"id"`
+		AccountID    *int64     `json:"account_id"`
+		ExternalID   string     `json:"plaid_account_id"`
+		AccountType  string     `json:"account_type"`
+		Currency     string     `json:"currency"`
+		ConfirmedNew bool       `json:"confirmed_new"`
+		RelinkedAt   *time.Time `json:"relinked_at"`
+		Current      bool       `json:"current"`
 	}](query, "plaid_account_links.id", in.Page)
-}
-
-func (src Sources) transactionLinks(ctx context.Context, userID int64, in linkFilter) (Result, error) {
-	query := src.DB.WithContext(ctx).Table("plaid_transaction_links").
-		Select("plaid_transaction_links.id, account_link_id, transaction_id, plaid_transaction_links.external_id, canonical_id, plaid_transaction_links.confirmed_new, date, amount, description").
-		Joins("JOIN plaid_account_links a ON a.id = plaid_transaction_links.account_link_id AND a.user_id = plaid_transaction_links.user_id").
-		Joins("JOIN plaid_items i ON i.id = a.plaid_item_id AND i.user_id = a.user_id").
-		Where("plaid_transaction_links.user_id = ? AND i.plaid_item_id = ?", userID, in.ItemID)
-	if in.AccountID != 0 {
-		query = query.Where("a.account_id = ?", in.AccountID)
-	}
-	return stored[struct {
-		ID            int64           `json:"id"`
-		AccountLinkID int64           `json:"account_link_id"`
-		TransactionID *int64          `json:"transaction_id"`
-		ExternalID    string          `json:"plaid_transaction_id"`
-		CanonicalID   *string         `json:"canonical_plaid_transaction_id"`
-		ConfirmedNew  bool            `json:"confirmed_new"`
-		Date          string          `json:"date"`
-		Amount        decimal.Decimal `json:"amount"`
-		Description   string          `json:"description"`
-	}](query, "plaid_transaction_links.id", in.Page)
 }
 
 type importJob struct {

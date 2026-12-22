@@ -23,7 +23,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
-	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
 func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
@@ -231,24 +230,13 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		}
 	}
 
-	// Model the old entry in a disposable account. Normal sync preserves it;
-	// the read-only preview can identify it from the unchanged raw source.
+	// An entry the owner corrected stays as they left it.
 	const note = "fixture owner note"
 	check(db.Model(&debit).Updates(map[string]any{"asset_id": account.PrimaryQuoteAssetID, "amount": -104, "notes": note}).Error)
 	request("POST", syncPath, "", 204)
-	previewURL := fmt.Sprintf("%s/preview?from=%s&to=%s", sourcePath, day(60), day(60))
-	var preview struct {
-		Data plaid.SourcePreview `json:"data"`
-	}
-	check(json.Unmarshal(request("GET", previewURL, "", 200).Body.Bytes(), &preview))
-	if len(preview.Data.Changes) == 0 || preview.Data.Changes[0].Before == nil ||
-		preview.Data.Changes[0].Before.Amount.String() != "-104" ||
-		preview.Data.Changes[0].After.Amount.String() != "-80" || preview.Data.Changes[0].After.Symbol != symbols[0] {
-		t.Fatalf("the preview did not project the debit from its retained source: %+v", preview.Data)
-	}
 	check(db.First(&debit, debit.ID).Error)
 	if debit.AssetID != account.PrimaryQuoteAssetID || debit.Amount.String() != "-104" || debit.Notes == nil || *debit.Notes != note {
-		t.Fatal("sync or preview rewrote an existing ledger entry")
+		t.Fatal("sync rewrote an existing ledger entry")
 	}
 	request("DELETE", fmt.Sprintf("/transactions/%d", debit.ID), "", 204)
 	request("POST", syncPath, "", 204)
@@ -443,10 +431,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	check(db.Model(connection).Update("cursor", cursor).Error)
 	request("DELETE", fmt.Sprintf("/accounts/%d", account.ID), "", 204)
 	request("GET", sourcePath, "", 404)
-	syncAfterDelete := request("POST", syncPath, "", 502).Body.String()
-	if !strings.Contains(syncAfterDelete, "no local account for plaid_account_id") {
-		t.Fatalf("expected the disclosed account to stay deleted: %s", syncAfterDelete)
-	}
+	request("POST", syncPath, "", 204)
 	request("GET", sourcePath, "", 404)
 	var retained int64
 	check(db.Model(&plaidsource.Row{}).Where("user_id = ? AND account_id = ?", user.ID, account.ID).Count(&retained).Error)

@@ -345,7 +345,7 @@ func TestCardCreditImport(t *testing.T) {
 		if r := byDesc["Shop refund"]; !r.Amount.Equal(decimal.RequireFromString("20")) || r.CategoryID == nil || *r.CategoryID != shopping || r.CategorizationMethod == nil || *r.CategorizationMethod != "manual" {
 			t.Fatalf("refund stored = %+v", r)
 		}
-		if r := byDesc["Payment received"]; !r.Amount.Equal(decimal.RequireFromString("500")) || r.CategoryID == nil || *r.CategoryID != transfer || r.CategorizationMethod == nil || *r.CategorizationMethod != "plaid_default" || r.TransferPairID != nil || r.IsTransfer {
+		if r := byDesc["Payment received"]; !r.Amount.Equal(decimal.RequireFromString("500")) || r.CategoryID == nil || *r.CategoryID != transfer || r.CategorizationMethod == nil || *r.CategorizationMethod != "plaid_default" || r.TransferPairID != nil {
 			t.Fatalf("payment stored = %+v", r)
 		}
 		if got := h.balance(card); !got.Equal(decimal.RequireFromString("515.5")) {

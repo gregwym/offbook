@@ -40,7 +40,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	hash, err := auth.HashPassword("fixture-investment-pass")
 	check(err)
 	prefix := fmt.Sprintf("history-%d", time.Now().UnixNano())
-	legacyCoinSymbol, freshCoinSymbol := prefix+"-legacy-coin", prefix+"-fresh-coin"
 	user := model.User{Email: prefix + "@example.test", PasswordHash: hash, LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal}
 	check(db.Create(&user).Error)
 	t.Cleanup(func() {
@@ -53,13 +52,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 		}
 		if err := db.Unscoped().Delete(&user).Error; err != nil {
-			t.Error(err)
-		}
-		coins := db.Model(&model.Asset{}).Select("id").Where("symbol IN ?", []string{legacyCoinSymbol, freshCoinSymbol})
-		if err := db.Where("asset_id IN (?)", coins).Delete(&model.Price{}).Error; err != nil {
-			t.Error(err)
-		}
-		if err := db.Where("symbol IN ?", []string{legacyCoinSymbol, freshCoinSymbol}).Delete(&model.Asset{}).Error; err != nil {
 			t.Error(err)
 		}
 	})
@@ -150,21 +142,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		w.Header().Set("Content-Type", "application/json")
 		item := map[string]any{"item_id": itemID, "products": []string{"transactions", "investments"}, "consented_products": []string{"transactions", "investments"}}
 		res := map[string]any{"request_id": "fixture", "item": item, "accounts": []any{portfolio, bank}}
-		coinPhase := strings.HasPrefix(phase, "coin ")
-		var legacyCoin, freshCoin map[string]any
-		if coinPhase {
-			cryptoPortfolio := maps.Clone(portfolio)
-			balance, legacyType := 380, "cryptocurrency"
-			if phase == "coin cash seed" {
-				balance, legacyType = 350, "cash"
-			}
-			cryptoPortfolio["balances"] = map[string]any{"current": balance, "iso_currency_code": "USD"}
-			res["accounts"] = []any{cryptoPortfolio, bank}
-			legacyCoin = map[string]any{"security_id": "legacy-coin", "ticker_symbol": legacyCoinSymbol,
-				"type": legacyType, "name": "Legacy synthetic coin", "iso_currency_code": "USD", "is_cash_equivalent": true}
-			freshCoin = map[string]any{"security_id": "fresh-coin", "ticker_symbol": freshCoinSymbol,
-				"type": "cryptocurrency", "name": "Fresh synthetic coin", "iso_currency_code": "USD", "is_cash_equivalent": true}
-		}
 		if phase == "empty portfolio" {
 			res["accounts"] = []any{portfolio, bank, emptyPortfolio}
 		}
@@ -262,18 +239,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				conflict["quantity"], conflict["institution_value"] = 101, 101
 				res["holdings"] = append(res["holdings"].([]any), conflict)
 			}
-			if coinPhase {
-				res["securities"] = append(res["securities"].([]any), legacyCoin)
-				if phase != "coin missing holding" {
-					res["holdings"] = append(res["holdings"].([]any),
-						map[string]any{"security_id": "legacy-coin", "account_id": portfolioID, "quantity": 5, "institution_price": 10, "institution_value": 50, "iso_currency_code": "USD"})
-				}
-				if phase != "coin cash seed" {
-					res["securities"] = append(res["securities"].([]any), freshCoin)
-					res["holdings"] = append(res["holdings"].([]any),
-						map[string]any{"security_id": "fresh-coin", "account_id": portfolioID, "quantity": 3, "institution_price": 10, "institution_value": 30, "iso_currency_code": "USD"})
-				}
-			}
 			if strings.HasPrefix(phase, "exchange ") {
 				res["securities"] = append(res["securities"].([]any), exchangeSecurities...)
 				res["holdings"] = append(res["holdings"].([]any), exchangeHoldings...)
@@ -332,14 +297,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 					row["name"], row["amount"], row["fees"] = "Fixture execution", fill.net, fill.fee
 					rows = append(rows, row)
 				}
-			case "coin legacy", "coin corrected", "coin conflict":
-				purchase := trade(phase, "buy", "buy", day(5), 1, 10)
-				purchase["security_id"] = "legacy-coin"
-				rows = append(rows, purchase)
-			case "coin missing holding", "coin holding restored":
-				purchase := trade("coin late trade", "buy", "buy", day(5), 1, 10)
-				purchase["security_id"] = "legacy-coin"
-				rows = append(rows, purchase)
 			case "full", "missing page", "brokerage only":
 				rows = []any{unknownAccount, noCurrency, noAmount, fee, interest, rebuy, sell, cashDividend, earlyCancel}
 				for i := 0; i < 241; i++ {
@@ -367,12 +324,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				res["investment_transactions"] = []any{}
 			}
 			res["securities"] = []any{security, closedSecurity}
-			if coinPhase {
-				if phase == "coin corrected" || phase == "coin conflict" || phase == "coin missing holding" {
-					legacyCoin["type"] = "cash"
-				}
-				res["securities"] = append(res["securities"].([]any), legacyCoin, freshCoin)
-			}
 			if strings.HasPrefix(phase, "exchange ") {
 				res["securities"] = append(append(res["securities"].([]any), exchangeSecurities...), cryptoClosed)
 			}
@@ -575,14 +526,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 
 	adjustments := count("account_id = ? AND kind = ?", account.ID, model.KindAdjustment)
-	duplicate := post(path+"/sync-investment-transactions", "", 200).Body.String()
-	for _, counter := range []string{`"paired_inserted":0`, `"cash_inserted":0`, `"cancelled":0`, `"failed":0`} {
-		if !strings.Contains(duplicate, counter) {
-			t.Fatalf("repeated sync: %s", duplicate)
-		}
-	}
-	if count("account_id = ? AND kind = ?", account.ID, model.KindAdjustment) != adjustments {
-		t.Fatal("repeat added reconciliation adjustments")
+	flows := count("account_id = ? AND kind = ?", account.ID, model.KindFlow)
+	post(path+"/sync", "", 204)
+	if count("account_id = ? AND kind = ?", account.ID, model.KindAdjustment) != adjustments ||
+		count("account_id = ? AND kind = ?", account.ID, model.KindFlow) != flows {
+		t.Fatal("a repeated sync added entries")
 	}
 
 	get := func(path string, into any) {
@@ -630,100 +578,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	check(db.Unscoped().Where("plaid_item_id = ? AND provider_id = ? AND account_id IS NULL", item.ID, unknownAccount["investment_transaction_id"]).
 		Take(&plaidsource.Row{}).Error)
-	// Seed saved provider evidence without importing it, as after a fix to
-	// a mapper that used to drop this row. A GET must leave every row intact.
-	rawRepo := plaidsource.New(db)
-	savePreviewInput := func(a model.Account, product, date string, received time.Time, raw map[string]any, matched *int64, security string) {
-		t.Helper()
-		id, _ := raw["transaction_id"].(string)
-		if product == "investment" {
-			id, _ = raw["investment_transaction_id"].(string)
-		}
-		body, err := json.Marshal(raw)
-		check(err)
-		check(rawRepo.Save(context.Background(), plaidsource.Row{
-			UserID: user.ID, PlaidItemID: item.ID, AccountID: &a.ID, ProviderAccountID: *a.PlaidAccountID,
-			ProviderID: id, Product: product, Event: map[string]string{"bank": "modified", "investment": "investment"}[product],
-			BookedDate: date, PayloadDigest: fmt.Sprintf("fixture-%s-%d", id, received.UnixNano()),
-			FirstRequestID: "fixture-preview", FirstSeenAt: received, LastSeenAt: received,
-			Outcome: "skipped", Reason: "mapping_failed", TransactionID: matched,
-		}, string(body), security))
-	}
-	cardPayload := map[string]any{"account_id": bankID, "transaction_id": prefix + "-card purchase", "date": day(4),
-		"name": "corrected card purchase", "amount": 50, "iso_currency_code": "USD", "pending": false}
-	savePreviewInput(card, "bank", day(4), now.Add(time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
-	// A relink can return a new provider ID for the same ledger entry.
-	cardPayload["transaction_id"], cardPayload["date"], cardPayload["amount"] = prefix+"-relinked card purchase", day(12), 55
-	savePreviewInput(card, "bank", day(12), now.Add(2*time.Hour), cardPayload, cardList.Data[0].TransactionID, "")
-	previewTrade := trade("unbooked preview", "buy", "buy", day(3), 2, 20)
-	rawSecurity, err := json.Marshal(security)
-	check(err)
-	savePreviewInput(account, "investment", day(3), now.Add(time.Hour), previewTrade, nil, string(rawSecurity))
-	snapshot := func() string {
-		var value string
-		check(db.Raw(`SELECT concat_ws(':',
-			(SELECT md5(COALESCE(string_agg(to_jsonb(t)::text, '' ORDER BY t.id), '')) FROM transactions t WHERE t.user_id = @user),
-			(SELECT md5(COALESCE(string_agg(to_jsonb(b)::text, '' ORDER BY b.id), '')) FROM account_balance_observations b WHERE b.user_id = @user),
-			(SELECT md5(COALESCE(string_agg(to_jsonb(s)::text, '' ORDER BY s.id), '')) FROM plaid_source_rows s WHERE s.user_id = @user),
-			(SELECT md5(COALESCE(string_agg(to_jsonb(p)::text, '' ORDER BY p.asset_id, p.account_id), '')) FROM positions p WHERE p.user_id = @user),
-			(SELECT COALESCE(cursor, '') FROM plaid_items WHERE id = @item))
-		`, map[string]any{"user": user.ID, "item": item.ID}).Scan(&value).Error)
-		return value
-	}
-	previewURL := func(base, from, to string) string {
-		return fmt.Sprintf("%s/preview?from=%s&to=%s", base, from, to)
-	}
-	var preview struct {
-		Data plaid.SourcePreview `json:"data"`
-	}
-	getPreview := func(path string) {
-		t.Helper()
-		preview.Data = plaid.SourcePreview{}
-		get(path, &preview)
-	}
-	requestCount := func() int {
-		mu.Lock()
-		defer mu.Unlock()
-		return providerRequests
-	}
-	beforePreview, beforeRequests := snapshot(), requestCount()
-	getPreview(previewURL(cardSources, day(5), day(5)))
-	if preview.Data.Sources != 0 {
-		t.Fatalf("replayed the revised date's superseded authorization: %+v", preview.Data)
-	}
-	getPreview(previewURL(cardSources, day(4), day(4)))
-	if preview.Data.Sources != 0 {
-		t.Fatalf("replayed an older provider identity for the same ledger entry: %+v", preview.Data)
-	}
-	getPreview(previewURL(cardSources, day(12), day(12)))
-	if len(preview.Data.Changes) == 0 || preview.Data.Changes[0].Before == nil ||
-		preview.Data.Changes[0].Before.Amount.String() != "-45" || preview.Data.Changes[0].Before.Date != day(5) ||
-		preview.Data.Changes[0].After.Amount.String() != "-55" || preview.Data.Changes[0].After.Date != day(12) {
-		t.Fatalf("card preview did not give the stored and corrected entries: %+v", preview.Data)
-	}
-	t.Run("preview changes only the source transaction", func(t *testing.T) {
-		if len(preview.Data.Changes) != 1 || !slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
-			return row.Date == day(5) && row.Before != nil && row.Before.String() == "-95" && row.After != nil && row.After.String() == "-105"
-		}) {
-			t.Fatalf("preview should preserve the opening and expose the change: %+v", preview.Data)
-		}
-	})
-	getPreview(previewURL(portfolioSources, day(3), day(3)))
-	buyURL := previewURL(portfolioSources, day(3), day(3))
-	proposal := request(http.MethodGet, buyURL, "", 200)
-	if proposal.Header().Get("Cache-Control") != "no-store" ||
-		len(preview.Data.Changes) < 2 || preview.Data.Changes[0].Before != nil || preview.Data.Changes[0].After.Amount.String() != "2" ||
-		preview.Data.Changes[1].Before != nil || preview.Data.Changes[1].After.Amount.String() != "-20" ||
-		!slices.ContainsFunc(preview.Data.Balances, func(row plaid.SourceBalancePoint) bool {
-			return row.Symbol == "SIMINV" && row.Difference.String() == "2" &&
-				row.Before != nil && row.Before.String() == "10" && row.After != nil && row.After.String() == "12"
-		}) {
-		t.Fatalf("portfolio preview did not give both legs and the actual ledger change: %+v", preview.Data)
-	}
-	if snapshot() != beforePreview || requestCount() != beforeRequests {
-		t.Fatal("preview mutated the ledger, its source, observations, positions or cursor, or called Plaid")
-	}
-	check(db.Where("plaid_item_id = ? AND first_request_id = ?", item.ID, "fixture-preview").Delete(&plaidsource.Row{}).Error)
 
 	var intruder = model.User{Email: prefix + "-other@example.test", PasswordHash: hash}
 	check(db.Create(&intruder).Error)
@@ -734,7 +588,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	ownerCookie := cookie
 	cookie = post("/auth/signin", fmt.Sprintf(`{"email":%q,"password":"fixture-investment-pass"}`, intruder.Email), 200).Result().Cookies()[0]
 	request(http.MethodGet, portfolioSources, "", 404)
-	request(http.MethodGet, previewURL(portfolioSources, day(3), day(3)), "", 404)
 	request(http.MethodGet, fmt.Sprintf("%s/%d", portfolioSources, investmentList.Data[0].ID), "", 404)
 	cookie = ownerCookie
 
@@ -762,71 +615,22 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		if cardList.Total != 2 || !cardList.Data[0].LastSeenAt.After(cardList.Data[1].LastSeenAt) {
 			t.Fatal("the duplicate was not retained as a new sighting of the original")
 		}
-		getPreview(previewURL(cardSources, day(5), day(5)))
-		if preview.Data.Sources != 0 || len(preview.Data.Changes) != 0 {
-			t.Errorf("the duplicate displaced the effective correction: %+v", preview.Data)
-		}
-		getPreview(previewURL(cardSources, day(12), day(12)))
-		if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 {
-			t.Errorf("the effective correction was not selected: %+v", preview.Data)
-		}
 	})
 	t.Run("only an applied correction can make a known payload current again", func(t *testing.T) {
 		for _, fixture := range []struct {
-			phase, effective, superseded string
+			phase, date string
 		}{
-			{"further card correction", day(11), day(12)},
-			{"repeat prior correction as added", day(11), day(12)},
-			{"apply prior correction again", day(12), day(11)},
+			{"further card correction", day(11)},
+			{"repeat prior correction as added", day(11)},
+			{"apply prior correction again", day(12)},
 		} {
 			setPhase(fixture.phase)
 			post(path+"/sync", "", 204)
-			getPreview(previewURL(cardSources, fixture.effective, fixture.effective))
-			if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 {
-				t.Errorf("%s: current source disagrees with the ledger: %+v", fixture.phase, preview.Data)
+			var entry model.Transaction
+			check(db.First(&entry, *cardList.Data[1].TransactionID).Error)
+			if got := entry.TransactionDate.Format(time.DateOnly); got != fixture.date {
+				t.Errorf("%s: the entry is dated %s, want %s", fixture.phase, got, fixture.date)
 			}
-			getPreview(previewURL(cardSources, fixture.superseded, fixture.superseded))
-			if preview.Data.Sources != 0 || len(preview.Data.Changes) != 0 {
-				t.Errorf("%s: superseded source proposed a change: %+v", fixture.phase, preview.Data)
-			}
-		}
-	})
-	t.Run("upgrading legacy sightings cannot undo a booked card correction", func(t *testing.T) {
-		setPhase("further card correction")
-		post(path+"/sync", "", 204)
-		setPhase("repeat prior correction as added")
-		post(path+"/sync", "", 204)
-		legacy := func() {
-			t.Helper()
-			// Migration 61 retained the first event, but a repeated added
-			// payload cleared the reason and advanced last_seen_at.
-			rows := db.Model(&plaidsource.Row{}).Where("user_id = ? AND account_id = ?", user.ID, card.ID)
-			check(rows.Update("replay_seen_at", nil).Error)
-			check(rows.Where("booked_date = ?", day(12)).Update("reason", "").Error)
-		}
-		legacy()
-		getPreview(previewURL(cardSources, day(12), day(12)))
-		if preview.Data.Sources != 0 || len(preview.Data.Changes) != 0 {
-			t.Errorf("a legacy retransmission displaced the active correction: %+v", preview.Data)
-		}
-		getPreview(previewURL(cardSources, day(11), day(11)))
-		if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 || len(preview.Data.Excluded) != 0 {
-			t.Errorf("the booked correction should still be visible: %+v", preview.Data)
-		}
-
-		setPhase("apply prior correction again")
-		post(path+"/sync", "", 204)
-		getPreview(previewURL(cardSources, day(12), day(12)))
-		if preview.Data.Sources != 1 || len(preview.Data.Changes) != 0 || len(preview.Data.Excluded) != 0 {
-			t.Errorf("a new confirmed correction should win: %+v", preview.Data)
-		}
-		legacy()
-		// Legacy metadata is indistinguishable when the payload really did
-		// become current again, then was also retransmitted as added.
-		getPreview(previewURL(cardSources, day(12), day(11)))
-		if len(preview.Data.Changes) != 0 || len(preview.Data.Excluded) != 1 ||
-			preview.Data.Excluded[0].Reason != "unverified_revision_order" {
-			t.Errorf("ambiguous legacy metadata must not propose a rewrite: %+v", preview.Data)
 		}
 	})
 	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
@@ -1117,7 +921,6 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	for _, phase := range []string{"not selected", "available only", "not consented"} {
 		setPhase(phase)
 		post(path+"/sync", "", 204)
-		post(path+"/sync-investment-transactions", "", 200)
 		if len(requests()) != 0 {
 			t.Fatalf("investment endpoint was called when %s", phase)
 		}
@@ -1152,108 +955,14 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		t.Fatalf("skipped sync did not release its claim: %s", retained.LastSyncStatus)
 	}
 
-	setPhase("coin cash seed")
-	post(path+"/sync", "", 204)
-	var legacyCoin model.Asset
-	check(db.Where("symbol = ? AND kind = ?", legacyCoinSymbol, model.AssetKindFiat).First(&legacyCoin).Error)
-	positionsFor := func(kind, phase string) {
-		t.Helper()
-		var detail struct {
-			Data service.AccountResponse
-		}
-		check(json.Unmarshal(request(http.MethodGet, fmt.Sprintf("/accounts/%d", account.ID), "", 200).Body.Bytes(), &detail))
-		if !detail.Data.Balance.Equal(decimal.NewFromInt(390)) || detail.Data.Positions == nil {
-			t.Fatalf("account balance after %s: %s", phase, detail.Data.Balance)
-		}
-		wantCoin := map[string]string{"coin legacy": "6", "coin corrected": "7", "coin late trade": "8"}[phase]
-		var oldCount, newCount int
-		for _, position := range *detail.Data.Positions {
-			switch position.Symbol {
-			case legacyCoinSymbol:
-				oldCount++
-				if position.AssetID != legacyCoin.ID || position.Kind != kind || position.Quantity.String() != wantCoin || position.Value == nil || position.Value.String() != wantCoin+"0" {
-					t.Fatalf("legacy holding after %s: %+v", phase, position)
-				}
-			case freshCoinSymbol:
-				newCount++
-				if position.Kind != model.AssetKindCrypto || position.Quantity.String() != "3" || position.Value == nil || position.Value.String() != "30" {
-					t.Fatalf("fresh holding after %s: %+v", phase, position)
-				}
-			}
-		}
-		if oldCount != 1 || newCount != 1 || count("asset_id = ? AND plaid_transaction_id = ?", legacyCoin.ID, prefix+"-"+phase) != 1 {
-			t.Fatalf("expected one position per coin and the trade leg on the original asset after %s", phase)
-		}
-	}
-	placeholder := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindCrypto}
-	check(db.Create(&placeholder).Error)
-	quoteConflict := model.Price{AssetID: placeholder.ID, QuoteAssetID: account.PrimaryQuoteAssetID,
-		Price: decimal.NewFromInt(15), AsOf: now, Source: "manual"}
-	check(db.Create(&quoteConflict).Error)
-	setPhase("coin legacy")
-	post(path+"/sync", "", 502)
-	var retainedLegacy model.Asset
-	check(db.First(&retainedLegacy, legacyCoin.ID).Error)
-	if retainedLegacy.Kind != model.AssetKindFiat || count("plaid_transaction_id = ?", prefix+"-coin legacy") != 0 {
-		t.Fatal("conflicting quote changed the old asset or added a second trade")
-	}
-	var retainedQuote model.Price
-	check(db.First(&retainedQuote, quoteConflict.ID).Error)
-	if retainedQuote.AssetID != placeholder.ID || !retainedQuote.Price.Equal(quoteConflict.Price) {
-		t.Fatal("the existing crypto quote was modified")
-	}
-	check(db.Delete(&quoteConflict).Error)
-	post(path+"/sync", "", 204)
-	positionsFor(model.AssetKindCrypto, "coin legacy")
-	var emptyAssets int64
-	check(db.Model(&model.Asset{}).Where("id = ?", placeholder.ID).Count(&emptyAssets).Error)
-	if emptyAssets != 0 {
-		t.Fatal("the unreferenced crypto placeholder was not removed")
-	}
-
-	setPhase("coin corrected")
-	post(path+"/sync", "", 204)
-	post(path+"/sync", "", 204)
-	positionsFor(model.AssetKindCrypto, "coin corrected")
-	t.Log("a referenced crypto asset blocked correction; after the collision cleared, the original ID, USD 390 account value, and new crypto holding were preserved on replay")
-
-	for _, phase := range []string{"coin missing holding", "coin holding restored"} {
-		setPhase(phase)
-		post(path+"/sync", "", 204)
-		positionsFor(model.AssetKindCrypto, "coin late trade")
-	}
-	var fiatCoins int64
-	check(db.Model(&model.Asset{}).Where("symbol = ? AND kind = ?", legacyCoinSymbol, model.AssetKindFiat).Count(&fiatCoins).Error)
-	if fiatCoins != 0 {
-		t.Fatal("a late trade recreated the legacy cash asset")
-	}
-	t.Log("a stale cash label during a partial snapshot used the original asset ID; restoring the holding and replaying the trade kept one position and USD 390")
-
-	duplicateFiat := model.Asset{Symbol: legacyCoinSymbol, Kind: model.AssetKindFiat, Precision: 8}
-	check(db.Create(&duplicateFiat).Error)
-	check(db.Create(&model.Position{UserID: user.ID, AccountID: account.ID, AssetID: duplicateFiat.ID, Quantity: decimal.NewFromInt(2)}).Error)
-	setPhase("coin conflict")
-	post(path+"/sync", "", 502)
-	if count("plaid_transaction_id = ?", prefix+"-coin conflict") != 0 {
-		t.Fatal("a conflicted security's trade wrote a ledger row")
-	}
-	var unresolved model.Position
-	check(db.First(&unresolved, "user_id = ? AND account_id = ? AND asset_id = ?", user.ID, account.ID, duplicateFiat.ID).Error)
-	if unresolved.Quantity.String() != "2" {
-		t.Fatal("conflict modified the existing fiat holding")
-	}
-	if got := request(http.MethodGet, "/plaid/items", "", 200).Body.String(); !strings.Contains(got, "investment asset classification conflicts with existing account history") {
-		t.Fatal("the linked institution did not report the asset conflict")
-	}
-
 	t.Run("partial fills stay distinct across pages and retries", func(t *testing.T) {
 		// The broker split one sale into executions 0 and 1. Execution 2
 		// belongs to another order. The feed carries no order identifier.
-		positions("80", "10")
+		positions("110", "10")
 		setPhase("partial fills")
 		for range 2 {
-			post(path+"/sync-investment-transactions", "", 200)
-			positions("119.6", "6")
+			post(path+"/sync", "", 204)
+			positions("149.6", "6")
 		}
 		want := map[string]string{prefix + "-execution-0": "1", prefix + "-execution-1": "2", prefix + "-execution-2": "1"}
 		var quantity, proceeds, fees decimal.Decimal

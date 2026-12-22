@@ -1,7 +1,7 @@
 # ADR 0021: Scheduled Plaid Transaction Sync via Polling, Not Webhooks
 
 ## Status
-Accepted (M14 / #363). [ADR 0033](0033-hourly-plaid-sync.md) supersedes only the daily interval and per-run jitter. The original decision follows.
+Accepted (M14 / #363). [ADR 0033](0033-hourly-plaid-sync.md) supersedes only the daily interval and per-run jitter. The original decision follows. The scheduled job and the Sync button now run the same `SyncItem`; the separate steps named below are inside it ([ADR 0045](0045-one-connection-per-account.md)).
 
 See [ADR-0023](0023-confirm-reconciliation-differences.md) for the current treatment of reported balances. Polling still fetches reports and transactions. A transaction-only refresh updates ledger quantities without inventing an observation.
 
@@ -103,8 +103,7 @@ sign-in requirement still triggers its own reconnect alert.
   `household.RunPurge` already use. No other read path on
   `PlaidItemRepository` crosses `user_id`.
 - `cmd/server/main.go` builds its own `plaid.Service` instance for the job —
-  the same construction `internal/router`'s `newPlaidService` and
-  `cmd/plaid-resync` already duplicate, kept separate so the job runner
+  the same construction `internal/router`'s `newPlaidService` already duplicates, kept separate so the job runner
   doesn't share mutable state with the HTTP-facing service.
 - A failed item sync still routes through the existing `plaid.Notifier` seam
   (#360) — no new alerting path, just a new caller of the existing one.

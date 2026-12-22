@@ -85,7 +85,7 @@ describe('TransactionsPage review inbox (#424)', () => {
   it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {
     const same = { ...fx.transaction1, merchant_name: 'Tulip', categorization_method: null, reviewed_at: null }
     const data = [{}, { merchant_name: null, description_clean: 'TULIP' }, { kind: 'trade_leg' },
-      { splits: [{ id: 8 }] }, { account_id: 4 }, { asset_id: 3 }, { amount: '5' }, { is_transfer: true },
+      { splits: [{ id: 8 }] }, { account_id: 4 }, { asset_id: 3 }, { amount: '5' },
       { categorization_method: 'manual' }, { restored_after_user_delete_at: '2026-07-02' }]
       .map((item, i) => ({ ...same, id: i + 1, ...item }))
     const bodies: unknown[] = []
@@ -225,19 +225,18 @@ describe('TransactionsPage review inbox (#424)', () => {
   })
 })
 
-// #463: an unpaired Transfer-category row is excluded from spending (#461) and
-// the list must say so; confirmed pairs and other categories get no such chip.
-describe('TransactionsPage unpaired transfer chip (#463)', () => {
+// #463: a Transfer-category row is excluded from spending (#461) and the list
+// must say so; other categories get no such chip.
+describe('TransactionsPage transfer chip (#463)', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('flags only unpaired Transfer-category flow rows as not in spending', async () => {
+  it('flags only Transfer-category flow rows as not in spending', async () => {
     const transferCat = { ...fx.categoryGroceries, id: 9, name: 'Transfer', slug: 'transfer' }
     const rows = [
-      { ...bankRow, id: 11, description: 'CARD PAYMENT', category_id: 9, is_transfer: false },
-      { ...bankRow, id: 12, description: 'PAIRED LEG', category_id: 9, is_transfer: true },
-      { ...bankRow, id: 13, description: 'GROCER', category_id: 1, is_transfer: false },
+      { ...bankRow, id: 11, description: 'CARD PAYMENT', category_id: 9 },
+      { ...bankRow, id: 13, description: 'GROCER', category_id: 1 },
     ]
     server.use(
       http.get(`${API}/categories`, () => HttpResponse.json({ data: [...fx.categories, transferCat], total: 3 })),
@@ -272,7 +271,7 @@ describe('TransactionsPage unpaired transfer chip (#463)', () => {
   })
 
   it('hides and unhides a flow row via PATCH and shows a hidden chip', async () => {
-    const rows = [{ ...bankRow, id: 21, description: 'ONE OFF', is_transfer: false, hidden_at: null }]
+    const rows = [{ ...bankRow, id: 21, description: 'ONE OFF', hidden_at: null }]
     let body: unknown = null
     server.use(
       http.get(`${API}/transactions`, () => HttpResponse.json({ data: rows, total: 1 })),
@@ -298,10 +297,9 @@ describe('TransactionsPage unpaired transfer chip (#463)', () => {
   it('offers no Hide on transfer legs, but keeps Unhide on a hidden one', async () => {
     const transferCat = { ...fx.categoryGroceries, id: 9, name: 'Transfer', slug: 'transfer' }
     const rows = [
-      { ...bankRow, id: 41, description: 'PAIRED LEG', is_transfer: true, hidden_at: null },
-      { ...bankRow, id: 42, description: 'CARD PAYMENT', category_id: 9, is_transfer: false, hidden_at: null },
-      { ...bankRow, id: 43, description: 'OLD HIDDEN LEG', is_transfer: true, hidden_at: '2026-05-05T00:00:00Z' },
-      { ...bankRow, id: 44, description: 'GROCER', category_id: 1, is_transfer: false, hidden_at: null },
+      { ...bankRow, id: 42, description: 'CARD PAYMENT', category_id: 9, hidden_at: null },
+      { ...bankRow, id: 43, description: 'OLD HIDDEN LEG', category_id: 9, hidden_at: '2026-05-05T00:00:00Z' },
+      { ...bankRow, id: 44, description: 'GROCER', category_id: 1, hidden_at: null },
     ]
     server.use(
       http.get(`${API}/categories`, () => HttpResponse.json({ data: [...fx.categories, transferCat], total: 3 })),
@@ -309,15 +307,13 @@ describe('TransactionsPage unpaired transfer chip (#463)', () => {
     )
 
     renderPage(<TransactionsPage />)
-    await screen.findByText('PAIRED LEG')
-    await screen.findByText('not in spending')
+    await screen.findAllByText('not in spending')
     const menuLabels = (label: string) => {
       fireEvent.click(screen.getAllByRole('button', { name: `More actions for ${label}` })[0])
       const names = within(screen.getByRole('menu')).getAllByRole('menuitem').map((i) => i.getAttribute('aria-label'))
       fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
       return names
     }
-    expect(menuLabels('PAIRED LEG')).not.toContain('Hide PAIRED LEG')
     expect(menuLabels('CARD PAYMENT')).not.toContain('Hide CARD PAYMENT')
     expect(menuLabels('OLD HIDDEN LEG')).toContain('Unhide OLD HIDDEN LEG')
     expect(menuLabels('GROCER')).toContain('Hide GROCER')
@@ -645,7 +641,10 @@ describe('TransactionsPage bulk edit (#567)', () => {
   // and doesn't appear when only transfers are selected.
   it('bulk Hide skips transfer legs', async () => {
     const { rows, bodies } = installBulkApi()
-    Object.assign(rows[0], { is_transfer: true })
+    Object.assign(rows[0], { category_id: 9 })
+    server.use(http.get(`${API}/categories`, () => HttpResponse.json({
+      data: [...fx.categories, { ...fx.categoryGroceries, id: 9, name: 'Transfer', slug: 'transfer' }], total: 3,
+    })))
     renderPage(<TransactionsPage />)
     await screen.findAllByText('Shop 1')
 

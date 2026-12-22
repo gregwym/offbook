@@ -1,14 +1,12 @@
 import { expect, test } from '@playwright/test'
 import { createThrowawayUser, deleteThrowawayUsers, signin } from '../fixtures/state.mjs'
 import {
-  attemptSyncTransactions,
   createUpdateLinkToken,
   exchangePublicToken,
   listPlaidItems,
   plaidSandboxPublicToken,
   resetSandboxItemLogin,
-  syncPlaidAccounts,
-  syncPlaidTransactions,
+  syncPlaidItem,
 } from './helper.mjs'
 
 const plaidConfigured = Boolean(process.env.PLAID_CLIENT_ID && process.env.PLAID_SECRET)
@@ -36,13 +34,11 @@ test.describe('Plaid re-auth acceptance', () => {
       const plaidItemID = exchange.data.item_id
       expect(plaidItemID).toBeTruthy()
 
-      await syncPlaidAccounts(cookie, plaidItemID)
-      const baselineSync = await syncPlaidTransactions(cookie, plaidItemID)
-      expect(baselineSync.data.failed).toBe(0)
+      expect((await syncPlaidItem(cookie, plaidItemID)).status).toBe(204)
 
       await resetSandboxItemLogin(cookie, plaidItemID)
 
-      const failedSync = await attemptSyncTransactions(cookie, plaidItemID)
+      const failedSync = await syncPlaidItem(cookie, plaidItemID)
       expect(failedSync.ok).toBe(false)
 
       const items = await listPlaidItems(cookie)
