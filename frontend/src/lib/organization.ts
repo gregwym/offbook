@@ -46,11 +46,21 @@ export function proposalsFor(groups: PatternGroup[], options: PatternOption[], d
 // A category the owner adds from a row's picker. Like a proposed one, it is
 // created only when the changes are applied, and only if a row still uses it.
 export const ownProposal = (name: string, parent?: number): Proposal =>
-  ({ key: 'own:' + clean(name).toLowerCase(), groups: [], draft: { mode: 'create', name: clean(name), parent } })
+  ({ key: 'own:' + (parent ?? '') + ':' + clean(name).toLowerCase(), groups: [], draft: { mode: 'create', name: clean(name), parent } })
+
+// Two categories may share a name under different parents.
+const siblingKey = (name: string, parent?: number | string) => (parent ?? '') + '\n' + clean(name).toLowerCase()
+
+// The category a draft asks for, once it exists under the same parent.
+function createdFrom(draft: CategoryDraft, options: PatternOption[]) {
+  if (draft.newParent !== undefined) return undefined
+  const key = siblingKey(draft.name, draft.parent)
+  return options.find(o => siblingKey(o.name, o.parent_id) === key)
+}
 
 export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
   const existing = new Set(options.map(o => o.name.toLowerCase()))
-  const names = new Set(existing)
+  const names = new Set(options.map(o => siblingKey(o.name, o.parent_id)))
   for (const { draft } of proposals) {
     if (draft.mode === 'decline') continue
     if (draft.mode === 'existing') {
@@ -59,14 +69,16 @@ export function draftProblem(proposals: Proposal[], options: PatternOption[]) {
     }
     const name = clean(draft.name)
     if (!name || Array.from(name).length > 60) return 'Category names must contain 1–60 characters.'
-    if (names.has(name.toLowerCase())) return name + ' is already in use. Rename it or choose an existing category.'
+    const key = siblingKey(name, draft.newParent !== undefined ? 'new:' + clean(draft.newParent).toLowerCase() : draft.parent)
+    const parent = options.find(o => o.id === draft.parent)
+    if (names.has(key) || parent?.name.toLowerCase() === name.toLowerCase()) return name + ' is already in use. Rename it or choose an existing category.'
     if (draft.newParent !== undefined) {
-      const parent = clean(draft.newParent)
-      if (!parent || Array.from(parent).length > 60) return 'Parent category names must contain 1–60 characters.'
-      if (parent.toLowerCase() === name.toLowerCase()) return 'Choose a different name for the parent category.'
-      if (existing.has(parent.toLowerCase())) return parent + ' is already in use. Choose it as the parent category.'
+      const added = clean(draft.newParent)
+      if (!added || Array.from(added).length > 60) return 'Parent category names must contain 1–60 characters.'
+      if (added.toLowerCase() === name.toLowerCase()) return 'Choose a different name for the parent category.'
+      if (existing.has(added.toLowerCase())) return added + ' is already in use. Choose it as the parent category.'
     }
-    names.add(name.toLowerCase())
+    names.add(key)
   }
   return ''
 }
@@ -261,21 +273,31 @@ export function carryReview(
 ): ReviewState {
   const live = <T extends number | undefined>(id: T) => merged && id === merged.from ? merged.to : id
   const proposed = new Set(next.filter(g => g.create).map(proposalKey))
+  const liveDraft = (d: CategoryDraft): CategoryDraft => {
+    const { newParent, ...rest } = d
+    const parent = newParent === undefined ? undefined
+      : options.find(o => o.parent_id == null && o.name.toLowerCase() === clean(newParent).toLowerCase())
+    return {
+      ...(parent ? { ...rest, parent: parent.id } : d),
+      ...(d.parent !== undefined ? { parent: live(d.parent) } : {}),
+      ...(d.existing !== undefined ? { existing: live(d.existing) } : {}),
+    }
+  }
+  const own = state.own.map(p => ({ ...p, draft: liveDraft(p.draft) }))
+  const drafts = Object.fromEntries(Object.entries(state.drafts).map(([key, d]) => [key, liveDraft(d)]))
+  // A proposal the new preview no longer makes stays as the owner's own.
+  for (const [key, draft] of Object.entries(drafts)) {
+    if (!proposed.has(key) && !own.some(p => p.key === key)) own.push({ key, groups: [], draft })
+  }
   const liveChoice = (c: string | undefined) => {
     if (!c || /^\d+$/.test(c)) return merged && c === String(merged.from) ? String(merged.to) : c
     if (proposed.has(c)) return c
     // A category that was only proposed may have been created since.
-    const draft = state.own.find(p => p.key === c)?.draft ?? state.drafts[c]
-    if (draft?.mode === 'existing') return String(live(draft.existing))
-    const name = clean(draft?.name ?? c.slice(c.indexOf(':') + 1)).toLowerCase()
-    const created = options.find(o => o.name.toLowerCase() === name)
+    const draft = own.find(p => p.key === c)?.draft
+    if (draft?.mode === 'existing') return String(draft.existing)
+    const created = draft && createdFrom(draft, options)
     return created ? String(created.id) : c
   }
-  const liveDraft = (d: CategoryDraft): CategoryDraft => ({
-    ...d,
-    ...(d.parent !== undefined ? { parent: live(d.parent) } : {}),
-    ...(d.existing !== undefined ? { existing: live(d.existing) } : {}),
-  })
   const byKey = new Map(before.map(b => [b.key, b]))
   const byTransaction = new Map(before.flatMap(b => b.ids.map(id => [id, b] as const)))
   const picks: ReviewState['picks'] = {}
@@ -303,9 +325,8 @@ export function carryReview(
   }
   const used = new Set(Object.values(choices))
   return {
-    picks, choices, excluded,
-    drafts: Object.fromEntries(Object.entries(state.drafts).map(([key, d]) => [key, liveDraft(d)])),
-    own: state.own.filter(p => used.has(p.key)).map(p => ({ ...p, draft: liveDraft(p.draft) })),
+    picks, choices, excluded, drafts,
+    own: own.filter(p => used.has(p.key)),
   }
 }
 
