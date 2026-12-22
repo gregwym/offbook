@@ -26,7 +26,7 @@ var (
 	ErrInvalidPriority    = inputError("priority must be >= 0")
 	ErrInvalidRuleOrder   = inputError("rule order must list each of your rules exactly once")
 	ErrUnknownCategory    = inputError("category does not exist")
-	ErrInvalidApplyScope  = inputError("scope must be one of: all, uncategorized, plaid_default, organize")
+	ErrInvalidApplyScope  = inputError("scope must be one of: all, uncategorized, plaid_default")
 	ErrRenameTooLong      = inputError("rename_merchant must be at most 200 characters")
 	ErrUnknownRuleAccount = inputError("account does not exist")
 	ErrInvalidAmountRange = inputError("amount_min and amount_max must be >= 0 and amount_min <= amount_max")
@@ -133,19 +133,11 @@ func normRename(p *string) *string {
 // work without them; if Apply is called and they're nil, it returns
 // ErrInvalidApplyScope so the router can fail loudly during wiring.
 type CategorizationRuleService struct {
-	target           TargetSource
-	factory          CategorizerFactory
-	batchSize        int
-	verdictThreshold float64
-
 	repo     repository.CategorizationRuleRepository
 	catRepo  repository.CategoryRepository
 	txRepo   repository.TransactionRepository
 	acctRepo repository.AccountRepository
 	db       *gorm.DB
-
-	// Test-only observer for the final organizer groups; nil in production.
-	organizeObserver func([]*pattern)
 }
 
 func NewCategorizationRuleService(
@@ -378,23 +370,9 @@ func (s *CategorizationRuleService) Reorder(ctx context.Context, userID int64, i
 
 // ApplyResult summarizes a bulk-apply run.
 type ApplyResult struct {
-	ScanRows             []ScanRow    `json:"scan_rows,omitempty"`
-	DefaultPrompt        string       `json:"default_prompt,omitempty"`
-	ClassificationPrompt string       `json:"classification_prompt,omitempty"`
-	Inbox                *ReviewInbox `json:"inbox,omitempty"`
-	Model                string       `json:"model,omitempty"`
-	AnalysisKey          string       `json:"analysis_key,omitempty"`
-	SavedPatterns        int          `json:"saved_patterns,omitempty"`
-	PendingPatterns      int          `json:"pending_patterns,omitempty"`
-	Calls                int          `json:"calls,omitempty"`
-	// FailedTasks are pending tasks whose batch reply was unusable in this
-	// call; the client defers them for the rest of its run.
-	FailedTasks   []string        `json:"failed_tasks,omitempty"`
-	Groups        []PatternGroup  `json:"groups,omitempty"`
-	Options       []PatternOption `json:"options,omitempty"`
-	Scanned       int             `json:"scanned"`
-	Updated       int             `json:"updated"`
-	SkippedManual int             `json:"skipped_manual"`
+	Scanned       int `json:"scanned"`
+	Updated       int `json:"updated"`
+	SkippedManual int `json:"skipped_manual"`
 	// Per-action subsets of Updated (#552), so the UI can say what changed
 	// rather than calling every update a re-categorization. A row counts
 	// once per action it gets; a row whose only change is the rule
@@ -404,28 +382,12 @@ type ApplyResult struct {
 	Hidden         int `json:"hidden"`
 	MarkedReviewed int `json:"marked_reviewed"`
 	Tagged         int `json:"tagged"`
-	// Refused lists submitted groups that could not be saved; the rest were.
-	Refused []RefusedGroup `json:"refused,omitempty"`
 	// DryRun is true when nothing was written; Updated and the per-action
 	// counts then describe the rows that would change.
 	DryRun bool `json:"dry_run"`
 	// RunID identifies the committed run so it can be undone (#565). Nil on
 	// a dry run and when nothing changed.
 	RunID *int64 `json:"run_id,omitempty"`
-	// ReanalyzeSince and Estimate describe a re-analysis (#954).
-	ReanalyzeSince *time.Time        `json:"reanalyze_since,omitempty"`
-	Estimate       *AnalysisEstimate `json:"estimate,omitempty"`
-	// AnalysisJob describes an unfinished server-side manual analysis job.
-	AnalysisJob *AnalysisJobView `json:"analysis_job,omitempty"`
-	// AnalysisRound identifies the latest non-discarded manual analysis round
-	// so Organize can discard its unapplied results with owner-safe identity.
-	AnalysisRound *AnalysisJobView `json:"analysis_round,omitempty"`
-	// DiscardNote explains why older unowned cached suggestions were retained.
-	DiscardNote string `json:"discard_note,omitempty"`
-	// CategorySuggestions are read-only recommendations for existing categories
-	// produced by a completed global analysis summary. Applying transactions
-	// never changes categories from these suggestions.
-	CategorySuggestions []CategorySuggestion `json:"category_suggestions,omitempty"`
 }
 
 // count adds the actions d takes on t to the per-action counters. Call it
@@ -470,7 +432,7 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 		scope = repository.CategorizationScopeAll
 	}
 	switch scope {
-	case repository.CategorizationScopeAll, repository.CategorizationScopeOrganize,
+	case repository.CategorizationScopeAll,
 		repository.CategorizationScopeUncategorized,
 		repository.CategorizationScopePlaidDefault:
 	default:
@@ -483,9 +445,6 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 		return ApplyResult{}, ErrInvalidApplyScope
 	}
 
-	if scope == repository.CategorizationScopeOrganize {
-		return s.Organize(ctx, userID, dryRun, PatternRequest{})
-	}
 	stored, err := s.repo.List(ctx, userID)
 	if err != nil {
 		return ApplyResult{}, fmt.Errorf("load rules: %w", err)

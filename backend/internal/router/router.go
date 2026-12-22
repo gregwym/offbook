@@ -21,6 +21,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
+	"github.com/gregwym/offbook/backend/internal/service/organize"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
@@ -102,14 +103,8 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	categorySvc := service.NewCategoryService(gormDB)
 	categoryHandler := handler.NewCategoryHandler(categorySvc)
 
-	ruleSvc := service.NewCategorizationRuleService(ruleRepo, categoryRepo).WithBulkApply(transactionRepo, gormDB).WithAccounts(accountRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold)
+	ruleSvc := service.NewCategorizationRuleService(ruleRepo, categoryRepo).WithBulkApply(transactionRepo, gormDB).WithAccounts(accountRepo)
 	ruleHandler := handler.NewCategorizationRuleHandler(ruleSvc)
-
-	// AI verdict cache (#366, ADR-0022 §6): read-only, populated by the
-	// scheduled categorization job (main.go), surfaced here for the
-	// frontend's "promote to rule" affordance.
-	verdictSvc := service.NewAICategorizationVerdictService(repository.NewAICategorizationVerdictRepository(gormDB))
-	verdictHandler := handler.NewAICategorizationVerdictHandler(verdictSvc)
 
 	dashboardRepo := repository.NewDashboardRepository(gormDB)
 	dashboardSvc := service.NewDashboardService(dashboardRepo, transactionRepo, userRepo, valuationSvc).WithAssetRepo(assetRepo)
@@ -201,7 +196,9 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	globalAISvc := service.NewGlobalAISettingsService(gormDB, settingsBox).
 		WithClassificationSample(ai.NewPatternCategorizerWithTransport, opts.AISampleTransport).
 		WithModelCatalogReader(ai.NewModelCatalogReader())
-	ruleSvc.WithPatterns(globalAISvc.ResolveCategorization, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
+	organizeSvc := organize.New(gormDB, globalAISvc.ResolveCategorization, ai.NewPatternCategorizer, organize.Config{
+		Batch: cfg.AICategorizeBatchSize, Threshold: cfg.AICategorizeConfidenceThreshold, DailyCalls: cfg.AICategorizeDailyBudget,
+	})
 	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
 	globalAIHandler := handler.NewGlobalAISettingsHandler(globalAISvc)
 
@@ -225,7 +222,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		Version: build.Version, Instructions: mcptools.Instructions, Keys: mcpKeys, Logf: log.Printf,
 		Tools: mcptools.New(mcptools.Sources{
 			DB: gormDB, Accounts: accountSvc, Transactions: transactionSvc, Reconcile: reconciliationSvc,
-			Categories: categorySvc, Rules: ruleSvc, Verdicts: verdictSvc, Budgets: budgetSvc, Goals: savingsGoalSvc,
+			Categories: categorySvc, Rules: ruleSvc, Organize: organizeSvc, Budgets: budgetSvc, Goals: savingsGoalSvc,
 			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Shared: aggregator, Advisor: aiSvc,
 			Plaid: plaidSvc, Originals: plaidSourceSvc, Prices: pricesSvc, Valuation: valuationSvc,
 			Users: userRepo, Members: memberRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Ledger: householdInsightsRepo,
@@ -252,7 +249,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		assetHandler.Register(secured)
 		categoryHandler.Register(secured)
 		ruleHandler.Register(secured)
-		verdictHandler.Register(secured)
+		handler.NewOrganizeHandler(organizeSvc).Register(secured)
 		dashboardHandler.Register(secured)
 		priceHandler.Register(secured)
 		budgetHandler.Register(secured)

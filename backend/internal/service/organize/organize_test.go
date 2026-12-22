@@ -1,0 +1,313 @@
+package organize
+
+import (
+	"context"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
+)
+
+// What the ledger already knows is never a question: the model is only asked
+// about the rest.
+func TestTheLedgerAnswersBeforeTheModel(t *testing.T) {
+	w := newWorld(t)
+	groceries, shopping, transfer := w.category("groceries"), w.category("shopping"), w.category("transfer")
+	w.ok(w.db.Create(&model.CategorizationRule{UserID: w.user, Pattern: "RULED", MatchType: "contains", CategoryID: &shopping, IsActive: true}).Error)
+	w.spend("Known Market", "-5", filed(groceries, "manual"), reviewed)
+	w.spend("Known Market", "-6", filed(groceries, "manual"), reviewed)
+
+	cases := []struct {
+		name   string
+		txn    *model.Transaction
+		source string
+		to     int64
+		ready  bool
+	}{
+		{"the owner's own category", w.spend("Kept", "-1", filed(groceries, "manual")), fromCurrent, groceries, true},
+		{"a rule", w.spend("Ruled Shop", "-2"), fromRule, shopping, true},
+		{"an earlier choice", w.spend("Known Market", "-3"), fromHistory, groceries, true},
+		{"the bank reports a transfer", w.bank(w.spend("Move", "-4"), "bank", says("TRANSFER_OUT", "TRANSFER_OUT_SAVINGS", "LOW")), fromBank, transfer, true},
+		{"the bank is sure", w.bank(w.spend("Sure Food", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH")), fromBank, groceries, true},
+		{"the bank guesses", w.bank(w.spend("Maybe Food", "-6"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "LOW")), fromBank, groceries, false},
+		{"nobody knows", w.spend("Mystery", "-7"), "", 0, false},
+	}
+	for _, c := range cases {
+		g := w.group(c.txn)
+		if g.Source != c.source || g.Ready != c.ready || value(g.Suggestion).CategoryID != c.to {
+			t.Errorf("%s: got %s ready=%v %+v", c.name, g.Source, g.Ready, g.Suggestion)
+		}
+	}
+	w.run(false)
+	var asked []string
+	for _, c := range w.model.calls[0] {
+		asked = append(asked, *c.MerchantName)
+	}
+	slices.Sort(asked)
+	if len(w.model.calls) != 1 || !slices.Equal(asked, []string{"Maybe Food", "Mystery"}) {
+		t.Fatalf("asked %v in %d calls", asked, len(w.model.calls))
+	}
+}
+
+// A merchant the owner filed under several categories stays the owner's
+// decision, whatever the bank or the model says.
+func TestConflictingChoicesNeverStartSelected(t *testing.T) {
+	w := newWorld(t)
+	w.spend("Superstore", "-5", filed(w.category("groceries"), "manual"), reviewed)
+	w.spend("Superstore", "-6", filed(w.category("shopping"), "manual"), reviewed)
+	txn := w.spend("Superstore", "-7")
+	w.model.verdicts["SUPERSTORE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.99}
+	w.run(false)
+	if g := w.group(txn); g.Source != fromAI || g.Ready {
+		t.Fatalf("got %+v", g)
+	}
+}
+
+func TestOneMerchantIsOneDecision(t *testing.T) {
+	w := newWorld(t)
+	other := w.newAccount("credit_card")
+	first := w.spend("Coffee Bar #12", "-5", described("COFFEE BAR 0012 REF 99812"))
+	w.spend("Coffee Bar #48", "-6", described("COFFEE BAR 0048 REF 55120"))
+	w.spend("Coffee Bar", "-7", inAccount(other))
+	w.model.verdicts["COFFEE BAR #12"] = categorization.Verdict{CategorySlug: "food-and-dining", Confidence: 0.9}
+	w.model.verdicts["COFFEE BAR"] = categorization.Verdict{CategorySlug: "food-and-dining", Confidence: 0.8}
+	w.run(false)
+	if w.model.questions() != 2 {
+		t.Fatalf("asked %d questions, want one per account", w.model.questions())
+	}
+	g := w.group(first)
+	if len(w.view().Groups) != 1 || len(g.Transactions) != 3 || !g.Transactions[0].Unreviewed || !g.Ready || g.Confidence != 0.8 {
+		t.Fatalf("got %+v", g)
+	}
+}
+
+// The model names missing categories freely. Spellings of one name become
+// one new category, and a name that exists is that category.
+func TestNewCategoriesAreConsistent(t *testing.T) {
+	w := newWorld(t)
+	a, b, c, d := w.spend("A", "-1"), w.spend("A2X", "-2"), w.spend("Cc", "-3"), w.spend("Dd", "-4")
+	w.model.verdicts["A"] = categorization.Verdict{NewName: "Pet Supplies", Parent: "shopping", Confidence: 0.9}
+	w.model.verdicts["A2X"] = categorization.Verdict{NewName: "pet supply", Parent: "Animals", Confidence: 0.9}
+	w.model.verdicts["CC"] = categorization.Verdict{NewName: "Pet Supplies", Parent: "Shopping", Confidence: 0.9}
+	w.model.verdicts["DD"] = categorization.Verdict{NewName: "Subscription", Confidence: 0.9}
+	w.run(false)
+	shopping := w.category("shopping")
+	for _, txn := range []*model.Transaction{a, c} {
+		s := w.group(txn).Suggestion
+		if s == nil || s.New == nil || s.New.Name != "Pet Supplies" || value(s.New.ParentID) != shopping {
+			t.Errorf("got %+v", s)
+		}
+	}
+	if s := w.group(b).Suggestion; s == nil || s.New == nil {
+		t.Errorf("another new name: %+v", s)
+	}
+	if s := w.group(d).Suggestion; s == nil || s.CategoryID != w.category("subscriptions") {
+		t.Errorf("an existing name: %+v", s)
+	}
+}
+
+func TestInvestmentActivity(t *testing.T) {
+	w := newWorld(t)
+	broker := w.newAccount("investment")
+	activity := func(kind, subtype string) map[string]any { return map[string]any{"type": kind, "subtype": subtype} }
+	cases := []struct {
+		kind, subtype, amount, slug string
+		ready                       bool
+	}{
+		{"cash", "deposit", "50", "transfer", true},
+		{"cash", "dividend", "5", "income", true},
+		{"fee", "account fee", "-3", "fees-and-charges", true},
+		{"cash", "dividend", "-5", "", false},
+		// Brokers file rewards and dividends under a bare "transfer" too.
+		{"transfer", "transfer", "9", "", false},
+	}
+	for i, c := range cases {
+		txn := w.bank(w.spend("", c.amount, inAccount(broker), described(fmt.Sprintf("Activity %c", 'A'+i)), reviewed), "investment", activity(c.kind, c.subtype))
+		g := w.group(txn)
+		want := int64(0)
+		if c.slug != "" {
+			want = w.category(c.slug)
+		}
+		if value(g.Suggestion).CategoryID != want || g.Ready != c.ready {
+			t.Errorf("%s %s %s: got %+v ready=%v", c.kind, c.subtype, c.amount, g.Suggestion, g.Ready)
+		}
+	}
+	// A trade is one decision with both of its legs.
+	stock := model.Asset{Symbol: fmt.Sprintf("ORG%d", w.user), Kind: "equity"}
+	w.ok(w.db.Create(&stock).Error)
+	leg := func(t *model.Transaction) { t.AccountID, t.Kind = broker, model.KindTradeLeg }
+	shares := w.spend("", "2", leg, described("Bought 2 ORG @ 10"), func(t *model.Transaction) { t.AssetID = stock.ID }, reviewed)
+	cash := w.spend("", "-20", leg, described("Bought 2 ORG @ 10"), reviewed)
+	w.ok(w.db.Exec("UPDATE transactions SET transfer_pair_id = CASE id WHEN ? THEN ?::bigint ELSE ? END WHERE id IN (?, ?)", shares.ID, cash.ID, shares.ID, shares.ID, cash.ID).Error)
+	w.bank(shares, "investment", activity("buy", "buy"))
+	w.ok(w.db.Exec("UPDATE transactions SET source = 'plaid' WHERE id = ?", cash.ID).Error)
+	g := w.group(cash)
+	if len(g.Transactions) != 1 || g.Transactions[0].Amount != "-20" {
+		t.Fatalf("trade: %+v", g)
+	}
+	out := w.apply(Decision{Key: g.Key, TransactionIDs: []int64{cash.ID}, CategoryID: w.category("fees-and-charges")})
+	if out.Updated != 2 || value(w.read(shares.ID).CategoryID) != w.category("fees-and-charges") {
+		t.Fatalf("both legs follow the decision: %+v", out)
+	}
+}
+
+// Asking about everything reconsiders settled transactions, but only a
+// confident, different answer reaches the owner, and nothing is selected.
+func TestAskingAboutEverything(t *testing.T) {
+	w := newWorld(t)
+	groceries, shopping := w.category("groceries"), w.category("shopping")
+	moved := w.spend("Moved", "-1", filed(groceries, "manual"), reviewed)
+	same := w.spend("Same", "-2", filed(groceries, "manual"), reviewed)
+	unsure := w.spend("Unsure", "-3", filed(groceries, "manual"), reviewed)
+	w.spend("Between accounts", "-4", filed(w.category("transfer"), "manual"), reviewed)
+	w.model.verdicts["MOVED"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.9}
+	w.model.verdicts["SAME"] = categorization.Verdict{CategorySlug: "groceries", Confidence: 0.9}
+	w.model.verdicts["UNSURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.4}
+	w.model.review = []categorization.CategoryReviewSuggestion{
+		{Action: "rename", CategorySlug: "groceries", NewName: "Food at home", Confidence: 0.9, Reason: "Clearer"},
+		{Action: "merge", CategorySlug: "groceries", TargetSlug: "missing", Confidence: 0.9},
+		{Action: "rename", CategorySlug: "travel", NewName: "Trips", Confidence: 0.9},
+	}
+	if run := w.run(true); run.State != model.RunDone || run.Remaining != 0 {
+		t.Fatalf("run: %+v", run)
+	}
+	if w.model.questions() != 3 {
+		t.Fatalf("asked %d", w.model.questions())
+	}
+	v := w.view()
+	if len(v.Groups) != 1 {
+		t.Fatalf("groups: %+v", v.Groups)
+	}
+	g := w.group(moved)
+	if g.FromID != groceries || g.Suggestion.CategoryID != shopping || g.Ready {
+		t.Fatalf("got %+v", g)
+	}
+	if len(v.Suggestions) != 1 || v.Suggestions[0].ProposedName != "Food at home" || v.Suggestions[0].Usage.Transactions == 0 {
+		t.Fatalf("category suggestions: %+v", v.Suggestions)
+	}
+	// They are read against the catalog of the moment.
+	w.ok(w.db.Exec("UPDATE categories SET name = 'Food at home' WHERE id = ?", groceries).Error)
+	defer w.db.Exec("UPDATE categories SET name = 'Groceries' WHERE id = ?", groceries)
+	if v := w.view(); len(v.Suggestions) != 0 {
+		t.Fatalf("already accepted: %+v", v.Suggestions)
+	}
+	_, _ = same, unsure
+}
+
+func TestApplyIsFinal(t *testing.T) {
+	w := newWorld(t)
+	groceries, shopping := w.category("groceries"), w.category("shopping")
+	chosen, kept, blank := w.spend("Chosen", "-1", filed(groceries, "ai")), w.spend("Kept", "-2", filed(groceries, "ai")), w.spend("Blank", "-3")
+	fresh, twin := w.spend("Fresh", "-4"), w.spend("Twin", "-5")
+	split := w.spend("Split", "-6")
+	w.ok(w.db.Create(&[]model.TransactionSplit{
+		{TransactionID: split.ID, UserID: w.user, CategoryID: &groceries, Amount: decimal.NewFromInt(-4)},
+		{TransactionID: split.ID, UserID: w.user, CategoryID: &shopping, Amount: decimal.NewFromInt(-2)},
+	}).Error)
+	if g := w.group(split); !g.MarkOnly {
+		t.Fatalf("split: %+v", g)
+	}
+	hobby := &NewCategory{Name: "Model Trains", ParentName: "Hobbies"}
+	out := w.apply(
+		Decision{Key: "chosen", TransactionIDs: []int64{chosen.ID}, CategoryID: shopping},
+		Decision{Key: "kept", TransactionIDs: []int64{kept.ID}, Keep: true},
+		Decision{Key: "blank", TransactionIDs: []int64{blank.ID}, Keep: true},
+		Decision{Key: "fresh", TransactionIDs: []int64{fresh.ID}, New: hobby},
+		Decision{Key: "twin", TransactionIDs: []int64{twin.ID}, New: &NewCategory{Name: "model  trains", ParentName: "hobbies"}},
+		Decision{Key: "split", TransactionIDs: []int64{split.ID}, CategoryID: shopping},
+		Decision{Key: "gone", TransactionIDs: []int64{twin.ID}, CategoryID: 1 << 40},
+		Decision{Key: "bad", TransactionIDs: []int64{twin.ID}, New: &NewCategory{Name: strings.Repeat("x", 200)}},
+	)
+	if out.Updated != 6 || len(out.Refused) != 2 || out.Refused[0].Key != "gone" || out.Refused[1].Key != "bad" {
+		t.Fatalf("got %+v", out)
+	}
+	if row := w.read(chosen.ID); value(row.CategoryID) != shopping || value(row.CategorizationMethod) != "manual" || row.ReviewedAt == nil {
+		t.Errorf("chosen: %+v", row)
+	}
+	if row := w.read(kept.ID); value(row.CategoryID) != groceries || value(row.CategorizationMethod) != "manual" {
+		t.Errorf("kept: %+v", row)
+	}
+	if row := w.read(blank.ID); row.CategoryID != nil || row.ReviewedAt == nil {
+		t.Errorf("blank: %+v", row)
+	}
+	if row := w.read(split.ID); row.CategoryID != nil || row.ReviewedAt == nil {
+		t.Errorf("split: %+v", row)
+	}
+	trains := w.category("model-trains")
+	if value(w.read(fresh.ID).CategoryID) != trains || value(w.read(twin.ID).CategoryID) != trains {
+		t.Error("both decisions use one new category")
+	}
+	if v := w.view(); v.Inbox != 0 || len(v.Groups) != 0 {
+		t.Errorf("left: %+v", v)
+	}
+	w.undo(out.RunID)
+	if row := w.read(chosen.ID); value(row.CategoryID) != groceries || row.ReviewedAt != nil {
+		t.Errorf("undone: %+v", row)
+	}
+	if v := w.view(); v.Inbox != 6 || slices.ContainsFunc(v.Options, func(o Option) bool { return o.Name == "Model Trains" || o.Name == "Hobbies" }) {
+		t.Errorf("undo also removes the new categories: %+v", v.Options)
+	}
+}
+
+// Categories are shared, so only an administrator adds one. The rest of the
+// submission is saved.
+func TestOnlyAnAdministratorAddsCategories(t *testing.T) {
+	w := newWorld(t)
+	w.user = w.newUser(false)
+	w.account = w.newAccount("checking")
+	a, b := w.spend("A", "-1"), w.spend("B", "-2")
+	out := w.apply(
+		Decision{Key: "a", TransactionIDs: []int64{a.ID}, New: &NewCategory{Name: "Hobbies"}},
+		Decision{Key: "b", TransactionIDs: []int64{b.ID}, CategoryID: w.category("shopping")},
+	)
+	if out.Updated != 1 || len(out.Refused) != 1 || out.Refused[0].Reason != service.ErrCategoryAdminRequired.Error() {
+		t.Fatalf("got %+v", out)
+	}
+}
+
+func TestApplyLeavesOtherPeopleAlone(t *testing.T) {
+	w := newWorld(t)
+	theirs := w.spend("Theirs", "-1")
+	w.user = w.newUser(true)
+	if out := w.apply(Decision{TransactionIDs: []int64{theirs.ID}, CategoryID: w.category("shopping")}); out.Updated != 0 || out.RunID != nil {
+		t.Fatalf("got %+v", out)
+	}
+}
+
+func TestTheModelSeesNoIdentifiers(t *testing.T) {
+	w := newWorld(t)
+	w.spend("Corner Shop", "-12.34", filed(w.category("shopping"), "manual"), reviewed, described("Corner Shop visit"))
+	w.spend("Corner Shop Two", "-12.34", described("Corner Shop Two user@example.test 415-555-0100 acct: 99887766 ref 123456789012 https://pay.example.test/x"))
+	var prompt string
+	w.model.hook = func(_ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
+		prompt = categorization.BuildCompactPrompt(asked, nil)
+		return nil, nil
+	}
+	w.run(false)
+	for _, secret := range []string{"user@example.test", "555-0100", "99887766", "123456789012", "pay.example.test"} {
+		if strings.Contains(prompt, secret) {
+			t.Errorf("prompt contains %q", secret)
+		}
+	}
+	if !strings.Contains(prompt, "Corner Shop Two") || !strings.Contains(prompt, "Shopping") {
+		t.Errorf("prompt lacks the name or how similar ones were filed: %s", prompt)
+	}
+}
+
+func TestNothingWorksWithoutAModel(t *testing.T) {
+	w := newWorld(t)
+	w.target = nil
+	known := w.bank(w.spend("Sure Food", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
+	if _, err := w.svc.Start(context.Background(), w.user, false, ""); err != service.ErrCategorizationSettings {
+		t.Fatalf("start: %v", err)
+	}
+	if g := w.group(known); !g.Ready || g.Pending {
+		t.Fatalf("the ledger's own answers stay: %+v", g)
+	}
+}

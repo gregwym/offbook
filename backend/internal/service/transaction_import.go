@@ -613,7 +613,6 @@ func (s *TransactionService) createActivity(ctx context.Context, quote int64, t 
 func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
 	organizer := ImportOrganizer(ctx, s.db, a.UserID)
 	touched := map[int64]bool{}
-	var createdIDs []int64
 	for i := range lines {
 		l := &lines[i]
 		if l.repeat || l.result.Status == ImportError {
@@ -634,7 +633,6 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 			e.Decision = "created"
 			e.TransactionID = &t.ID
 			for _, entry := range entries {
-				createdIDs = append(createdIDs, entry.ID)
 				touched[entry.AssetID] = true
 				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
 				for _, v := range r.Changes {
@@ -680,11 +678,6 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 	for id := range touched {
 		if err := s.refreshPosition(ctx, a.UserID, a.ID, id); err != nil {
 			return err
-		}
-	}
-	if s.db != nil && len(createdIDs) > 0 {
-		if _, err := repository.EnqueueClassificationTransactions(ctx, s.db, a.UserID, createdIDs, time.Now().UTC()); err != nil {
-			return fmt.Errorf("enqueue classification: %w", err)
 		}
 	}
 	return nil

@@ -42,7 +42,7 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 
 	alice := seedTestUser(t, g)
 	bob := seedTestUser(t, g)
-	t.Cleanup(func() { g.Exec("DELETE FROM ai_categorization_verdicts WHERE user_id IN (?, ?)", alice, bob) })
+	t.Cleanup(func() { g.Exec("DELETE FROM classification_runs WHERE user_id IN (?, ?)", alice, bob) })
 	acc := &model.Account{UserID: alice, Name: "Checking", InstitutionSlug: "fixture", AccountType: "checking"}
 	if err := g.Create(acc).Error; err != nil {
 		t.Fatalf("seed account: %v", err)
@@ -81,9 +81,12 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		t.Fatalf("seed splits: %v", err)
 	}
 	mkTxn(t, g, alice, acc.ID, amt("-5"), withManualCategory(cafes.ID))
-	if err := g.Exec(`INSERT INTO ai_categorization_verdicts (user_id, merchant_key, category_id, confidence, provider)
-		VALUES (?, 'starbucks', ?, 0.9, 'test')`, alice, coffee.ID).Error; err != nil {
-		t.Fatalf("seed verdict: %v", err)
+	run := model.ClassificationRun{UserID: alice, Trigger: model.ClassifyOwner, State: model.RunDone}
+	if err := g.Create(&run).Error; err != nil {
+		t.Fatalf("seed run: %v", err)
+	}
+	if err := g.Create(&model.ClassificationAnswer{UserID: alice, RunID: run.ID, Question: "q", CategoryID: &coffee.ID, Confidence: 0.9}).Error; err != nil {
+		t.Fatalf("seed answer: %v", err)
 	}
 	mkBudget := func(cat int64, amount int64) *model.Budget {
 		t.Helper()
@@ -197,10 +200,10 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		if esp.ParentID == nil || *esp.ParentID != cafes.ID {
 			t.Errorf("Espresso parent = %v, want Cafes", esp.ParentID)
 		}
-		var verdictCat int64
-		g.Raw("SELECT category_id FROM ai_categorization_verdicts WHERE user_id = ?", alice).Scan(&verdictCat)
-		if verdictCat != cafes.ID {
-			t.Errorf("AI verdict category = %d, want Cafes", verdictCat)
+		var answerCat int64
+		g.Raw("SELECT category_id FROM classification_answers WHERE user_id = ?", alice).Scan(&answerCat)
+		if answerCat != cafes.ID {
+			t.Errorf("AI answer category = %d, want Cafes", answerCat)
 		}
 
 		// The Coffee budget folds into the Cafes budget for the same period.
@@ -261,10 +264,10 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		if _, err := budgets.Get(ctx, repository.UserOwner(alice), cafesBudget.ID); err == nil {
 			t.Error("Cafes budget still live")
 		}
-		var verdicts int64
-		g.Raw("SELECT count(*) FROM ai_categorization_verdicts WHERE user_id = ?", alice).Scan(&verdicts)
-		if verdicts != 0 {
-			t.Errorf("verdicts = %d, want 0", verdicts)
+		var answers int64
+		g.Raw("SELECT count(*) FROM classification_answers WHERE user_id = ?", alice).Scan(&answers)
+		if answers != 0 {
+			t.Errorf("answers = %d, want 0", answers)
 		}
 		var esp model.Category
 		g.First(&esp, espresso.ID)

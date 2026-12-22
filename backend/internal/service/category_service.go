@@ -72,7 +72,7 @@ func (s *CategoryService) List(ctx context.Context, userID int64) ([]model.Categ
 
 // change runs one administrator change in a transaction. Changes to the
 // catalog wait for each other, so each one is checked against current names.
-func (s *CategoryService) change(ctx context.Context, actorID int64, fn func(repo repository.CategoryRepository, all categoryCatalog) error) error {
+func (s *CategoryService) change(ctx context.Context, actorID int64, fn func(repo repository.CategoryRepository, all CategoryCatalog) error) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		repo := repository.NewCategoryRepository(tx)
 		if err := (&CategoryService{db: tx, repo: repo}).requireAdmin(ctx, actorID); err != nil {
@@ -85,14 +85,14 @@ func (s *CategoryService) change(ctx context.Context, actorID int64, fn func(rep
 		if err != nil {
 			return err
 		}
-		return fn(repo, newCategoryCatalog(cats))
+		return fn(repo, NewCategoryCatalog(cats))
 	})
 }
 
 // Create adds a shared category.
 func (s *CategoryService) Create(ctx context.Context, actorID int64, in CreateCategoryInput) (*model.Category, error) {
 	c := &model.Category{UserID: &actorID, ParentID: in.ParentID}
-	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all categoryCatalog) (err error) {
+	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all CategoryCatalog) (err error) {
 		if err = all.checkParent(in.ParentID); err != nil {
 			return err
 		}
@@ -117,7 +117,7 @@ func (s *CategoryService) Rename(ctx context.Context, actorID, id int64, name st
 // Update renames and/or moves a shared category.
 func (s *CategoryService) Update(ctx context.Context, actorID, id int64, in UpdateCategoryInput) (*model.Category, error) {
 	var c model.Category
-	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all categoryCatalog) (err error) {
+	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all CategoryCatalog) (err error) {
 		c = all[id]
 		if in.Name != nil {
 			c.Name = *in.Name
@@ -125,7 +125,7 @@ func (s *CategoryService) Update(ctx context.Context, actorID, id int64, in Upda
 		if in.SetParent {
 			c.ParentID = in.ParentID
 		}
-		if c.Name, err = all.checkUpdate(id, c.Name, c.ParentID); err != nil {
+		if c.Name, err = all.CheckUpdate(id, c.Name, c.ParentID); err != nil {
 			return err
 		}
 		return repo.Update(ctx, id, c.Name, c.ParentID)
@@ -169,8 +169,8 @@ func (s *CategoryService) exists(ctx context.Context, id int64) error {
 // instance to replaceWith (nil = Uncategorized).
 func (s *CategoryService) Delete(ctx context.Context, actorID, id int64, replaceWith *int64) (repository.CategoryUsage, error) {
 	var moved repository.CategoryUsage
-	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all categoryCatalog) (err error) {
-		if err = all.checkRemoval(id, replaceWith); err != nil {
+	err := s.change(ctx, actorID, func(repo repository.CategoryRepository, all CategoryCatalog) (err error) {
+		if err = all.CheckRemoval(id, replaceWith); err != nil {
 			return err
 		}
 		from, to := all[id], (*model.Category)(nil)
@@ -189,12 +189,12 @@ func (s *CategoryService) Delete(ctx context.Context, actorID, id int64, replace
 
 // freeSlug derives an unused slug from the name, suffixing -2, -3, … when two
 // names slug the same.
-func (all categoryCatalog) freeSlug(name string) string {
+func (all CategoryCatalog) freeSlug(name string) string {
 	taken := make(map[string]bool, len(all))
 	for _, c := range all {
 		taken[c.Slug] = true
 	}
-	base := slugify(name)
+	base := CategorySlug(name)
 	slug := base
 	for i := 2; taken[slug]; i++ {
 		slug = fmt.Sprintf("%s-%d", base, i)
@@ -202,9 +202,9 @@ func (all categoryCatalog) freeSlug(name string) string {
 	return slug
 }
 
-// slugify lowercases letters and digits and joins the runs between them
+// CategorySlug lowercases letters and digits and joins the runs between them
 // with "-". A name with none (all emoji) slugs to "category".
-func slugify(name string) string {
+func CategorySlug(name string) string {
 	var b strings.Builder
 	dash := false
 	for _, r := range strings.ToLower(name) {

@@ -1,4 +1,4 @@
-import type { ApplyResult, ApplyScope, RuleApplyRun } from '../types/categorizationRule'
+import type { ApplyResult, RuleApplyRun } from '../types/categorizationRule'
 
 // Words for what rules change (#552), shared by the Rules page's
 // preview/apply banner and the rule form's live impact so both describe a
@@ -16,16 +16,14 @@ type Tense = 'would' | 'did'
 
 // The first part carries the verb ("3 would change category, 2 renamed");
 // zero counts are omitted. Returns '' when nothing visible changes.
-export function describeRuleChanges(c: RuleChangeCounts, tense: Tense, scope?: ApplyScope): string {
+export function describeRuleChanges(c: RuleChangeCounts, tense: Tense): string {
   const parts: [number, string, string, string][] = [
     // [count, would-first, did-first, later]
     [c.category, 'would change category', 'changed category', 'changed category'],
     [c.renamed, 'would be renamed', 'renamed', 'renamed'],
     [c.hidden, 'would be hidden', 'hidden', 'hidden'],
     [c.reviewed, 'would be marked reviewed', 'marked reviewed', 'marked reviewed'],
-    scope === 'organize'
-      ? [c.tagged, 'would have tag changes', 'had tag changes', 'with tag changes']
-      : [c.tagged, 'would be tagged', 'tagged', 'tagged'],
+    [c.tagged, 'would be tagged', 'tagged', 'tagged'],
   ]
   return parts
     .filter(([n]) => n > 0)
@@ -44,7 +42,7 @@ export function describeManualPicks(n: number, tense: Tense): string {
 // Says what a bulk preview/apply changes per action (#552), e.g.
 // "3 transactions: 3 would change category, 2 renamed; 1 manual pick stays
 // as it is."
-export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
+export function formatApplyResult(r: ApplyResult): string {
   const tense = r.dry_run ? 'would' : 'did'
   const changes = describeRuleChanges(
     {
@@ -55,7 +53,6 @@ export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
       tagged: r.tagged ?? 0,
     },
     tense,
-    scope,
   )
   const manual = describeManualPicks(r.skipped_manual, tense)
   let body: string
@@ -65,9 +62,7 @@ export function formatApplyResult(r: ApplyResult, scope?: ApplyScope): string {
       : 'Nothing to update'
     if (manual) body += `; ${manual}`
   } else {
-    const sourceChange = scope === 'organize'
-      ? (r.dry_run ? 'only the category source would change' : 'category choices saved without changing the categories')
-      : (r.dry_run ? 'they would only record a rule as their source' : 'they now record a rule as their source')
+    const sourceChange = r.dry_run ? 'they would only record a rule as their source' : 'they now record a rule as their source'
     const what = changes || sourceChange
     body = r.dry_run
       ? `${plural(r.updated, 'transaction', 'transactions')}: ${what}`

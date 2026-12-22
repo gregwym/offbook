@@ -40,9 +40,12 @@ func (src Sources) planViews() []View {
 		view("rules.latest_run", "What the last rules run on past entries did.", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Rules.LatestApplyRun(ctx, userID))
 		}),
-		view("ai_categories", "What AI concluded about each merchant.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
-			rows, err := src.Verdicts.List(ctx, userID)
-			return page(rows, in, err)
+		view("suggestions", "Suggested categories, grouped by merchant, that wait for your decision.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
+			v, err := src.Organize.View(ctx, userID)
+			if err != nil {
+				return Result{}, err
+			}
+			return page(v.Groups, in, nil)
 		}),
 		view("budgets", "Your personal budgets.", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Budgets.List(ctx, repository.UserOwner(userID)))

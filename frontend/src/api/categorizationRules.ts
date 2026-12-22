@@ -1,9 +1,7 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
-  AnalysisJob,
   ApplyResult,
   ApplyScope,
-  PatternCategory,
   CategorizationRule,
   CreateRuleInput,
   DraftPreview,
@@ -39,19 +37,8 @@ export async function reorderRules(ruleIds: number[]): Promise<CategorizationRul
 
 // Empty body defaults to scope='all' on the backend.
 // dryRun reports what would change without writing.
-export async function applyRules(scope?: ApplyScope, dryRun?: boolean, patterns?: {
-  analyze?: boolean
-  analysis_key?: string
-  selected?: string[]
-  choices?: Record<string, number>
-  creates?: Record<string, PatternCategory>
-  classification_prompt?: string
-  reanalyze?: boolean
-  since?: string
-  deferred?: string[]
-  excluded?: number[]
-}): Promise<ApplyResult> {
-  const body = { ...patterns, ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
+export async function applyRules(scope?: ApplyScope, dryRun?: boolean): Promise<ApplyResult> {
+  const body = { ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
   const res = await apiClient.post<ApiItem<ApplyResult>>('/categorization-rules/apply', body)
   return res.data.data
 }
@@ -80,30 +67,5 @@ export async function previewDraftRule(
     { ...input, ...(ruleId ? { rule_id: ruleId } : {}) },
     { signal },
   )
-  return res.data.data
-}
-
-export type StartAnalysisInput = {
-  reanalyze?: boolean
-  since?: string
-  analysis_key?: string
-  classification_prompt?: string
-}
-
-// Starts (or returns the active) persisted manual analysis job. The server
-// performs the paid batches in the background.
-export async function startAnalysis(input: StartAnalysisInput): Promise<AnalysisJob> {
-  const res = await apiClient.post<ApiItem<AnalysisJob>>('/categorization-rules/analysis', { action: 'start', ...input })
-  return res.data.data
-}
-
-export async function getAnalysisJob(): Promise<AnalysisJob | null> {
-  const res = await apiClient.get<ApiItem<AnalysisJob | null>>('/categorization-rules/analysis')
-  return res.data.data
-}
-
-export async function analysisAction(action: 'pause' | 'resume' | 'retry' | 'discard', jobId?: number): Promise<AnalysisJob> {
-  const body = action === 'discard' ? { action, job_id: jobId } : { action }
-  const res = await apiClient.post<ApiItem<AnalysisJob>>('/categorization-rules/analysis', body)
   return res.data.data
 }

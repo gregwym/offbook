@@ -57,10 +57,4 @@ describe('formatApplyResult (#552)', () => {
   ])('%s', (_, result, want) => {
     expect(formatApplyResult(result)).toBe(want)
   })
-
-  it('acknowledges keeping the current category without claiming a rule matched', () => {
-    expect(formatApplyResult({ ...base, updated: 1 }, 'organize')).toBe(
-      'Updated 1 transaction: category choices saved without changing the categories.',
-    )
-  })
 })

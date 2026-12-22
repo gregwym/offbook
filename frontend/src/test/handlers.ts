@@ -61,7 +61,6 @@ export const handlers = [
   ),
   // No rules were ever re-applied, so nothing to undo (#565).
   http.get(`${API}/categorization-rules/apply-runs/latest`, () => HttpResponse.json({ data: null })),
-  http.get(`${API}/categorization-verdicts`, () => list(fx.categorizationVerdicts)),
 
   // Dashboard (personal Insights band)
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),

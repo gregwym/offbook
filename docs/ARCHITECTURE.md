@@ -179,7 +179,7 @@ Otherwise re-importing a previously-deleted transaction fails.
 - **transactions** — `id, account_id, category_id, amount, currency, description, description_clean, merchant_name, transaction_date, posted_date, source, external_id, plaid_transaction_id, categorization_method, categorization_rule_id, is_transfer, transfer_pair_id, notes, created_at, updated_at, deleted_at`
   - `source`: `'plaid' | 'csv' | 'pdf' | 'manual'`
   - `auto_tags` is the current subset of `tags` added by automation. Undo restores both lists.
-  - `categorization_method` records the source of a category. A manual choice, including an explicit clear on a manual or imported row, wins. Imports check rules, consistent same-purpose manual history and bank evidence locally. See [ADR 0034](ADR/0034-transaction-organization.md) for tags and undo, and [ADR 0035](ADR/0035-category-patterns.md) for provider consent, pattern analysis and proposal review.
+  - `categorization_method` records the source of a category. A manual choice, including an explicit clear on a manual or imported row, wins. See [ADR 0043](ADR/0043-one-classification-flow.md) for how a category is decided.
   - `categorization_rule_id`: nullable FK to `categorization_rules(id)`, `ON DELETE SET NULL`. Records which rule fired; pure provenance — the row's `category_id` is the source of truth.
   - Partial unique index on `(account_id, external_id) WHERE deleted_at IS NULL` for deduplication (see Soft-delete-safe uniqueness above)
   - Partial unique index on `(user_id, plaid_transaction_id) WHERE deleted_at IS NULL AND plaid_transaction_id IS NOT NULL` (migration 000004) — user-scoped Plaid dedup

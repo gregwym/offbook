@@ -122,13 +122,6 @@ func (r *categoryRepo) Create(ctx context.Context, c *model.Category) error {
 }
 
 func (r *categoryRepo) Update(ctx context.Context, id int64, name string, parentID *int64) error {
-	var before struct{ ParentID *int64 }
-	if err := r.db.WithContext(ctx).Model(&model.Category{}).Select("parent_id").Where("id = ?", id).Take(&before).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return ErrNotFound
-		}
-		return err
-	}
 	res := r.db.WithContext(ctx).Model(&model.Category{}).
 		Where("id = ?", id).
 		Updates(map[string]any{"name": name, "parent_id": parentID, "updated_at": gorm.Expr("now()")})
@@ -138,14 +131,7 @@ func (r *categoryRepo) Update(ctx context.Context, id int64, name string, parent
 	if res.RowsAffected == 0 {
 		return ErrNotFound
 	}
-	return invalidateCategorySuggestions(r.db.WithContext(ctx), id, idOfPtr(before.ParentID), idOfPtr(parentID))
-}
-
-func idOfPtr(p *int64) int64 {
-	if p == nil {
-		return 0
-	}
-	return *p
+	return nil
 }
 
 func (r *categoryRepo) Usage(ctx context.Context, userID, id int64) (CategoryUsage, error) {
@@ -194,10 +180,7 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 	if to != nil {
 		toID = &to.ID
 	}
-	args := map[string]any{"from": from.ID, "to": toID, "fromSlug": from.Slug}
-	if to != nil {
-		args["toSlug"] = to.Slug
-	}
+	args := map[string]any{"from": from.ID, "to": toID}
 	steps := []string{
 		// Transactions, soft-deleted ones included so a restore can't point
 		// at a deleted category. Moving to another category keeps each row's
@@ -227,33 +210,15 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		  WHERE CAST(@from AS bigint) = ANY(created_categories)`,
 	}
 	if to == nil {
-		// The verdict cache can't hold "uncategorized"; budgets keep their
-		// history rows but stop being live budgets.
+		// Budgets keep their history rows but stop being live budgets.
 		steps = append(steps,
-			`DELETE FROM ai_categorization_verdicts
-			  WHERE category_id = @from OR (pattern IS NOT NULL AND pattern->>'category_slug' = @fromSlug)`,
-			`DELETE FROM classification_analysis_verdicts
-			  WHERE category_id = @from OR pattern->>'category_slug' = @fromSlug`,
+			`DELETE FROM classification_answers WHERE category_id = @from`,
 			`DELETE FROM plaid_category_map WHERE category_id = @from`,
 			`UPDATE budgets SET deleted_at = now(), updated_at = now()
 			  WHERE category_id = @from AND deleted_at IS NULL`)
 	} else {
 		steps = append(steps,
-			`UPDATE ai_categorization_verdicts SET
-			   category_id = CASE WHEN category_id = @from THEN @to ELSE category_id END,
-			   pattern = CASE WHEN pattern IS NOT NULL AND pattern->>'category_slug' = @fromSlug
-			     THEN jsonb_set(pattern, '{category_slug}', to_jsonb(CAST(@toSlug AS text)), false)
-			     ELSE pattern END,
-			   updated_at = now()
-			 WHERE category_id = @from
-			    OR (pattern IS NOT NULL AND pattern->>'category_slug' = @fromSlug)`,
-			`UPDATE classification_analysis_verdicts SET
-			   category_id = CASE WHEN category_id = @from THEN @to ELSE category_id END,
-			   pattern = CASE WHEN pattern->>'category_slug' = @fromSlug
-			     THEN jsonb_set(pattern, '{category_slug}', to_jsonb(CAST(@toSlug AS text)), false)
-			     ELSE pattern END,
-			   updated_at = now()
-			 WHERE category_id = @from OR pattern->>'category_slug' = @fromSlug`,
+			`UPDATE classification_answers SET category_id = @to WHERE category_id = @from`,
 			`UPDATE plaid_category_map SET category_id = @to WHERE category_id = @from`,
 			// An active budget whose period the target already budgets for the
 			// same owner adds its amount to the target's and is retired; the
@@ -300,47 +265,44 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 			return usage, err
 		}
 	}
-	ids := []int64{from.ID}
-	if to != nil {
-		ids = append(ids, to.ID)
-	}
-	if err := invalidateCategorySuggestions(db, ids...); err != nil {
-		return usage, err
-	}
 	return usage, nil
 }
 
-// invalidateCategorySuggestions clears persisted global-analysis suggestions
-// that reference changed category IDs. They are advisory only; dropping them
-// is safer than presenting a recommendation for a renamed, moved, merged or
-// deleted category.
-func invalidateCategorySuggestions(db *gorm.DB, ids ...int64) error {
-	ids = slicesCompactIDs(ids)
-	if len(ids) == 0 {
-		return nil
+// CategoryUse counts one user's references to every category, with the names
+// of its most recent transactions.
+func CategoryUse(ctx context.Context, db *gorm.DB, uid int64) (map[int64]CategoryUsage, map[int64][]string, error) {
+	var counts []struct {
+		ID int64
+		CategoryUsage
 	}
-	return db.Exec(`
-		UPDATE classification_analysis_jobs j
-		SET summary_state = '', summary_result = NULL, summary_error = NULL, updated_at = now()
-		WHERE j.summary_state = 'completed' AND j.summary_result IS NOT NULL
-		  AND EXISTS (
-		    SELECT 1 FROM jsonb_array_elements(j.summary_result) s
-		    WHERE COALESCE((s->>'category_id')::bigint, 0) IN ?
-		       OR COALESCE((s->>'parent_id')::bigint, 0) IN ?
-		       OR COALESCE((s->>'proposed_parent_id')::bigint, 0) IN ?
-		       OR COALESCE((s->>'target_id')::bigint, 0) IN ?
-		  )`, ids, ids, ids, ids).Error
-}
-
-func slicesCompactIDs(ids []int64) []int64 {
-	out := make([]int64, 0, len(ids))
-	seen := map[int64]bool{}
-	for _, id := range ids {
-		if id <= 0 || seen[id] {
-			continue
-		}
-		seen[id] = true
-		out = append(out, id)
+	if err := db.WithContext(ctx).Raw(`
+		SELECT c.id,
+		  (SELECT count(*) FROM transactions WHERE user_id = @u AND category_id = c.id AND deleted_at IS NULL) AS transactions,
+		  (SELECT count(*) FROM transaction_splits s JOIN transactions t ON t.id = s.transaction_id
+		    WHERE s.user_id = @u AND s.category_id = c.id AND t.deleted_at IS NULL) AS splits,
+		  (SELECT count(*) FROM categorization_rules WHERE user_id = @u AND category_id = c.id AND deleted_at IS NULL) AS rules,
+		  (SELECT count(*) FROM budgets WHERE user_id = @u AND category_id = c.id AND deleted_at IS NULL) AS budgets,
+		  (SELECT count(*) FROM categories k WHERE k.parent_id = c.id AND k.deleted_at IS NULL) AS subcategories
+		FROM categories c WHERE c.deleted_at IS NULL`, map[string]any{"u": uid}).Scan(&counts).Error; err != nil {
+		return nil, nil, err
 	}
-	return out
+	usage := make(map[int64]CategoryUsage, len(counts))
+	for _, c := range counts {
+		usage[c.ID] = c.CategoryUsage
+	}
+	var recent []struct {
+		CategoryID int64
+		Name       string
+	}
+	err := db.WithContext(ctx).Raw(`
+		SELECT category_id, name FROM (
+		  SELECT category_id, COALESCE(NULLIF(TRIM(description_clean), ''), NULLIF(TRIM(description), ''), TRIM(merchant_name)) AS name,
+		    row_number() OVER (PARTITION BY category_id ORDER BY transaction_date DESC, id DESC) AS n
+		  FROM transactions WHERE user_id = ? AND category_id IS NOT NULL AND deleted_at IS NULL
+		) t WHERE n <= 8 AND name <> '' ORDER BY category_id, n`, uid).Scan(&recent).Error
+	names := map[int64][]string{}
+	for _, r := range recent {
+		names[r.CategoryID] = append(names[r.CategoryID], r.Name)
+	}
+	return usage, names, err
 }

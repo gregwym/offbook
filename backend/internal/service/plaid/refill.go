@@ -214,7 +214,6 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 		}
 	}
 	repo := plaidsource.New(tx)
-	var changed []int64
 	out.Missing = out.Ledger
 	for _, pt := range rows {
 		if out.FirstDate == "" || pt.Date < out.FirstDate {
@@ -285,13 +284,8 @@ func (out *OriginalRefill) reconcile(ctx context.Context, tx *gorm.DB, userID in
 			}
 			out.Descriptions++
 		}
-		changed = append(changed, id)
 	}
-	if len(changed) == 0 {
-		return nil
-	}
-	_, err := repository.EnqueueClassificationTransactions(ctx, tx, userID, changed, time.Now().UTC())
-	return err
+	return nil
 }
 
 // Resolve all references before selecting a row. A reviewed alias and a

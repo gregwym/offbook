@@ -12,8 +12,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
-	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // systemCategoryID returns a seeded system category (migration 000002).
@@ -317,61 +315,4 @@ func hasCategory(cs []model.Category, id int64) bool {
 		}
 	}
 	return false
-}
-
-func TestCategoryMaintenance_NonAdminOrganizeCannotCreate(t *testing.T) {
-	ctx := context.Background()
-	_, _, _, _, g := newRuleApplySvc(t)
-	member := seedMemberUser(t, g)
-	usd := testutil.LookupUSDAssetID(t, g)
-	acct := &model.Account{UserID: member, Name: "Member Organize", InstitutionSlug: "fixture", AccountType: "checking", PrimaryQuoteAssetID: usd, IsActive: true}
-	if err := g.Create(acct).Error; err != nil {
-		t.Fatal(err)
-	}
-	fake := &fakeCategorizer{respond: func(in []categorization.Candidate) []categorization.Verdict {
-		out := make([]categorization.Verdict, 0, len(in))
-		for _, c := range in {
-			out = append(out, categorization.Verdict{Ref: c.Ref, NewName: "Nebula New", Parent: "food-and-dining", Confidence: .95, Reason: "synthetic", AnalyzedCount: 1})
-		}
-		return out
-	}}
-	svc, _ := patternsForTest(t, g, member, fake)
-	for _, name := range []string{"Nebula Shop", "Nebula Cafe"} {
-		row := mkTxn(t, g, member, acct.ID, merchant(name), withDescription(name), func(r *model.Transaction) {
-			r.Amount = decimal.NewFromInt(-15)
-			r.TransactionDate = time.Now().UTC().UTC().AddDate(0, 0, -1)
-		})
-		sourceFor(t, g, row, "bank", `{"personal_finance_category":{"primary":"GENERAL_SERVICES","detailed":"GENERAL_SERVICES_OTHER_GENERAL_SERVICES","confidence_level":"LOW"}}`)
-	}
-	preview, err := svc.Organize(ctx, member, true, service.PatternRequest{})
-	if err != nil || preview.PendingPatterns == 0 || preview.AnalysisKey == "" {
-		t.Fatalf("preview=%+v err=%v", preview, err)
-	}
-	analyzed, err := svc.Organize(ctx, member, true, service.PatternRequest{Analyze: true, AnalysisKey: preview.AnalysisKey})
-	if err != nil {
-		t.Fatalf("analyze: %v", err)
-	}
-	var createGroup *service.PatternGroup
-	for i := range analyzed.Groups {
-		if analyzed.Groups[i].Create {
-			createGroup = &analyzed.Groups[i]
-		}
-	}
-	if createGroup == nil {
-		t.Fatalf("analysis produced no new-category proposal: %+v", analyzed.Groups)
-	}
-	before := 0
-	if err := g.Raw("SELECT count(*) FROM categories WHERE name = ? AND deleted_at IS NULL", "Nebula New").Scan(&before).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Organize(ctx, member, false, service.PatternRequest{Selected: []string{createGroup.Key}}); !errors.As(err, new(*service.OrganizeSelectionError)) || !strings.Contains(err.Error(), service.ErrCategoryAdminRequired.Error()) {
-		t.Fatalf("non-admin organize create err=%v want a refusal explaining the admin requirement", err)
-	}
-	var after int
-	if err := g.Raw("SELECT count(*) FROM categories WHERE name = ? AND deleted_at IS NULL", "Nebula New").Scan(&after).Error; err != nil {
-		t.Fatal(err)
-	}
-	if after != before {
-		t.Fatalf("non-admin organize created category: %d -> %d", before, after)
-	}
 }

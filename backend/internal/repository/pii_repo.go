@@ -7,6 +7,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"maps"
+	"slices"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -113,6 +115,18 @@ type BankCategory struct {
 func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (map[int64]BankCategory, error) {
 	if len(ids) == 0 {
 		return nil, nil
+	}
+	const chunk = 1000
+	if len(ids) > chunk {
+		out := make(map[int64]BankCategory, len(ids))
+		for part := range slices.Chunk(ids, chunk) {
+			found, err := BankCategories(ctx, db, uid, part)
+			if err != nil {
+				return nil, err
+			}
+			maps.Copy(out, found)
+		}
+		return out, nil
 	}
 	type source struct {
 		TransactionID    int64

@@ -76,3 +76,12 @@ func seedMemberUser(t testing.TB, g *gorm.DB) int64 {
 	})
 	return u.ID
 }
+
+func categorySlugID(t testing.TB, g *gorm.DB, slug string) int64 {
+	t.Helper()
+	var c model.Category
+	if err := g.Where("slug = ?", slug).First(&c).Error; err != nil {
+		t.Fatalf("load category %q: %v", slug, err)
+	}
+	return c.ID
+}

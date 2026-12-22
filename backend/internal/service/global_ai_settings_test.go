@@ -135,7 +135,7 @@ func TestClassificationSampleAnyTarget(t *testing.T) {
 			if err := g.Create(&acct).Error; err != nil {
 				t.Fatal(err)
 			}
-			mkTxn(t, g, uid, acct.ID, merchant("Private Merchant"))
+			mkTxn(t, g, uid, acct.ID, func(t *model.Transaction) { t.MerchantName = new("Private Merchant") })
 
 			got, err := svc.PreviewCategorizationSample(t.Context(), uid)
 			if err != nil || got.CategorySlug != "coffee" || got.CategoryName != "Coffee" || got.Confidence != .97 || got.Reason == "" {

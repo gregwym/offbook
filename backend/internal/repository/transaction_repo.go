@@ -294,16 +294,12 @@ type TransactionRepository interface {
 // ListForCategorizationScope and the bulk re-categorize endpoint.
 const (
 	CategorizationScopeAll           = "all"
-	CategorizationScopeOrganize      = "organize"
 	CategorizationScopeUncategorized = "uncategorized"
 	CategorizationScopePlaidDefault  = "plaid_default"
-	// CategorizationScopeAIEligible selects the set the AI batch pass (#366,
-	// ADR-0022 §2) is allowed to touch: uncategorized OR plaid_default rows,
-	// restricted to kind='flow' (trade legs / opening balances / adjustments
-	// have no merchant text and aren't spending categorization targets).
-	// Manual and rule-categorized rows are structurally excluded — this is
-	// how "AI never overrules a choice I or my rules made" is enforced.
-	CategorizationScopeAIEligible = "ai_eligible"
+
+	// Scopes of apply runs that Organize records (ADR 0043).
+	ApplyScopeOrganize = "organize"
+	ApplyScopeAuto     = "auto"
 )
 
 type transactionRepo struct {
@@ -763,10 +759,6 @@ func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID
 		q = q.Where("category_id IS NULL")
 	case CategorizationScopePlaidDefault:
 		q = q.Where("categorization_method = ?", "plaid_default")
-	case CategorizationScopeOrganize:
-		q = organizableFlows(q).Where("source IN ?", []string{"plaid", "csv", "pdf", "photo", "manual"})
-	case CategorizationScopeAIEligible:
-		q = ordinaryFlows(q).Where("reviewed_at IS NULL AND ((category_id IS NULL AND categorization_method IS NULL) OR categorization_method = ?)", "plaid_default")
 	case CategorizationScopeAll, "":
 		// no extra predicate
 	default:
