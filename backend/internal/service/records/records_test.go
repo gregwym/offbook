@@ -407,6 +407,22 @@ func TestUndo_StopsAtLaterEdits(t *testing.T) {
 	b.has("transactions", entry, fields{"notes": "third", "amount": "-4"})
 }
 
+func TestUndo_KeepsAddedRecordsEditedSince(t *testing.T) {
+	b := newBook(t)
+	account := b.change(edit("accounts", "create", 0, fields{"name": "New", "account_type": "checking", "institution_slug": "other"}))
+	entry := b.change(edit("transactions", "create", 0, fields{"account_id": account.IDs[0], "amount": "-3", "transaction_date": "2026-03-01"}))
+	b.ok(b.db.Exec("UPDATE transactions SET amount = -7, updated_at = now() WHERE id = ?", entry.IDs[0]).Error)
+	_, err := b.svc.Undo(t.Context(), b.user, entry.ID, false)
+	b.refused(err, "changed again after this receipt (amount)")
+	_, err = b.svc.Undo(t.Context(), b.user, account.ID, false)
+	b.refused(err, "has entries added since")
+	b.has("transactions", entry.IDs[0], fields{"amount": "-7", "deleted_at": nil})
+
+	b.ok(b.db.Exec("UPDATE transactions SET amount = -3, updated_at = now() WHERE id = ?", entry.IDs[0]).Error)
+	b.undo(entry)
+	b.undo(account)
+}
+
 func TestUndo_Preview(t *testing.T) {
 	b := newBook(t)
 	entry := b.flow(b.account("checking", ""), "-3", nil)

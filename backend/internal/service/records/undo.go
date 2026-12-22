@@ -70,32 +70,14 @@ func (s *session) reverse(receiptID int64) error {
 
 func (s *session) reverseRow(r changeRow) error {
 	table := clause.Table{Name: r.TableName}
-	switch {
-	case r.Before == nil:
-		if r.TableName == "categories" {
-			usage, err := repository.NewCategoryRepository(s.tx).GlobalUsage(s.ctx, r.RowID)
-			if err != nil {
-				return err
-			}
-			if usage != (repository.CategoryUsage{}) {
-				return service.NewInputError("category %d is in use; delete it with a replacement instead", r.RowID)
-			}
-		}
-		if !slices.Contains(softDeleted, r.TableName) {
-			return s.tx.Exec("DELETE FROM ? WHERE id = ?", table, r.RowID).Error
-		}
-		by := ""
-		if r.TableName == "transactions" {
-			by = ", deleted_by = 'user'"
-		}
-		return s.tx.Exec("UPDATE ? SET deleted_at = now(), updated_at = now()"+by+" WHERE id = ? AND deleted_at IS NULL", table, r.RowID).Error
-	case r.After == nil:
+	if r.After == nil {
 		return s.tx.Exec("INSERT INTO ? SELECT * FROM jsonb_populate_record(NULL::?, ?::jsonb)", table, table, string(r.Before)).Error
 	}
 
+	// Later edits win, whether the receipt added the row or changed it.
 	var changed []string
 	if err := s.tx.Raw(`SELECT e.key FROM jsonb_each(?::jsonb) e
-		WHERE e.value IS DISTINCT FROM (SELECT to_jsonb(t) FROM ? t WHERE t.id = ?) -> e.key ORDER BY e.key`,
+		WHERE e.key <> 'updated_at' AND e.value IS DISTINCT FROM (SELECT to_jsonb(t) FROM ? t WHERE t.id = ?) -> e.key ORDER BY e.key`,
 		string(r.After), table, r.RowID).Scan(&changed).Error; err != nil {
 		return err
 	}
@@ -106,7 +88,40 @@ func (s *session) reverseRow(r changeRow) error {
 		}
 		return service.NewInputError("%s %d changed again after this receipt (%s)", r.TableName, r.RowID, strings.Join(changed, ", "))
 	}
-	return s.restore(table, r)
+	if r.Before != nil {
+		return s.restore(table, r)
+	}
+	return s.remove(table, r)
+}
+
+// remove takes away a row the receipt added, unless later records need it.
+func (s *session) remove(table clause.Table, r changeRow) error {
+	switch r.TableName {
+	case "categories":
+		usage, err := repository.NewCategoryRepository(s.tx).GlobalUsage(s.ctx, r.RowID)
+		if err != nil {
+			return err
+		}
+		if usage != (repository.CategoryUsage{}) {
+			return service.NewInputError("category %d is in use; delete it with a replacement instead", r.RowID)
+		}
+	case "accounts":
+		var entries int64
+		if err := s.tx.Model(&model.Transaction{}).Where("account_id = ?", r.RowID).Count(&entries).Error; err != nil {
+			return err
+		}
+		if entries > 0 {
+			return service.NewInputError("account %d has entries added since; delete it instead", r.RowID)
+		}
+	}
+	if !slices.Contains(softDeleted, r.TableName) {
+		return s.tx.Exec("DELETE FROM ? WHERE id = ?", table, r.RowID).Error
+	}
+	by := ""
+	if r.TableName == "transactions" {
+		by = ", deleted_by = 'user'"
+	}
+	return s.tx.Exec("UPDATE ? SET deleted_at = now(), updated_at = now()"+by+" WHERE id = ?", table, r.RowID).Error
 }
 
 // restore puts back the columns an update changed.
