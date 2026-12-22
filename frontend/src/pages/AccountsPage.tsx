@@ -1,37 +1,27 @@
-import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { CheckCircle2, LineChart, Pencil, Plus, Trash2, Upload, X } from 'lucide-react'
+import { CheckCircle2, LineChart, Pencil, Plus, Upload, X } from 'lucide-react'
 import { accountHoldingsHref, accountTransactionsHref, canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { listItems } from '../api/plaid'
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { AccountVisibilityChip } from '../components/AccountVisibilityChip'
-import { AccountBalance, LedgerBalance } from '../components/AccountBalance'
+import { LedgerBalance } from '../components/AccountBalance'
 import { AttentionLink } from '../components/AttentionLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { PartialBadge } from '../components/PartialBadge'
 import { PriceDate } from '../components/PriceDate'
-import { AccountIdentityPanel } from '../components/AccountIdentityPanel'
 import { SetPriceModal } from '../components/SetPriceModal'
 import { SyncStatusPill } from '../components/SyncStatusPill'
-import { TimeAgo } from '../components/TimeAgo'
 import { TradeFormModal } from '../components/TradeFormModal'
 import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
 import { useMinWidth } from '../hooks/useMinWidth'
-import { reportedBy, reportedSubject } from '../lib/balanceSource'
-import { formatReportedDay, reportedLine } from '../lib/reportedBalance'
-import { groupAccounts, institutionLabel, summarizeAccounts, type CurrencyTotal } from '../lib/accountGroups'
+import { groupAccounts, institutionLabel, summarizeAccounts } from '../lib/accountGroups'
 import { useAccountsStore } from '../store/accountsStore'
 import { useScopeStore } from '../store/scopeStore'
-import {
-  ACCOUNT_TYPES,
-  accountTypeLabel,
-  type Account,
-  type AccountType,
-  type CreateAccountInput,
-  type UpdateAccountInput,
-} from '../types/account'
-import { ModalShell } from '../components/ModalShell'
-import { errMsg } from '../lib/errors'
+import { type Account, accountTypeLabel } from '../types/account'
+import { Subtotals, SummaryTile } from '../components/accounts/Totals'
+import { AccountFormModal } from '../components/accounts/AccountFormModal'
+import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 
 export function AccountsPage() {
   const { accounts, loading, error, fetch, update, remove } = useAccountsStore()
@@ -447,191 +437,4 @@ export function AccountsPage() {
 
 type CreatedAccount = { id: number; name: string }
 
-function SummaryTile({ label, amount, currency, complete, strong, liability }: {
-  label: string
-  amount: string
-  currency: string
-  complete: boolean
-  strong?: boolean
-  liability?: boolean
-}) {
-  return (
-    // Phones: one card, a row per figure (label left, amount right) so a long
-    // balance never squeezes. From sm up: three tiles.
-    <div className="flex min-w-0 items-baseline justify-between gap-3 px-4 py-2 sm:block sm:rounded-lg sm:border sm:border-gray-200 sm:bg-surface sm:py-3">
-      <dt className="text-xs font-medium uppercase tracking-wider text-gray-500">{label}</dt>
-      <dd className={`${strong ? 'font-semibold text-gray-900' : 'text-gray-800'} text-sm sm:mt-0.5 sm:text-lg`}>
-        <AccountBalance balance={amount} currency={currency} liability={liability} />
-        {!complete && <PartialBadge />}
-      </dd>
-    </div>
-  )
-}
-
-// Subtotals renders a group's total, one line per currency when it mixes them.
-function Subtotals({ totals, liability }: { totals: CurrencyTotal[]; liability: boolean }) {
-  return (
-    <>
-      {totals.map((t) => (
-        <div key={t.currency}>
-          <AccountBalance liability={liability} balance={t.amount} currency={t.currency} />
-          {!t.complete && <PartialBadge />}
-        </div>
-      ))}
-    </>
-  )
-}
-
-type FormProps = {
-  mode: 'create' | 'edit'
-  account?: Account
-  onClose: () => void
-  onSubmit: (input: CreateAccountInput | UpdateAccountInput) => Promise<void>
-  // Edit mode only: the account's Delete, kept out of the row (#657).
-  onDelete?: () => Promise<void>
-}
-
-// Single form used for both create and edit.
-function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }: FormProps) {
-  const [name, setName] = useState(account?.name ?? '')
-  const [institution, setInstitution] = useState(account?.institution_slug ?? '')
-  const [accountType, setAccountType] = useState<AccountType>(account?.account_type ?? 'checking')
-  const [currency, setCurrency] = useState(account?.currency ?? 'USD')
-  const [lastFour, setLastFour] = useState(account?.last_four ?? '')
-  const [isActive, setIsActive] = useState(account?.is_active ?? true)
-  const [submitting, setSubmitting] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-
-  const validate = (): string | null => {
-    if (!name.trim()) return 'Name is required.'
-    if (!institution.trim()) return 'Institution is required.'
-    if (currency.trim().length !== 3) return 'Currency must be a 3-letter code.'
-    if (lastFour && !/^\d{4}$/.test(lastFour)) return 'Last 4 must be exactly 4 digits.'
-    return null
-  }
-
-  const submit = async () => {
-    const v = validate()
-    if (v) {
-      setError(v)
-      return
-    }
-    setError(null)
-    setSubmitting(true)
-    try {
-      await onSubmit({
-        name: name.trim(),
-        institution_slug: institution.trim(),
-        account_type: accountType,
-        currency: currency.trim().toUpperCase(),
-        last_four: lastFour.trim() === '' ? null : lastFour.trim(),
-        is_active: isActive,
-      })
-    } catch (err) {
-      setError(errMsg(err))
-    } finally {
-      setSubmitting(false)
-    }
-  }
-
-  return (
-    <ModalShell aria-label={mode === 'create' ? 'Add account' : `Edit "${account?.name}"`}>
-      <div className="border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">
-        {mode === 'create' ? 'Add account' : `Edit "${account?.name}"`}
-      </div>
-      <div className="space-y-3 px-5 py-4">
-        {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
-        <Field label="Name">
-          <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
-        </Field>
-        <Field label="Institution">
-          <input className={inputClass} value={institution} onChange={(e) => setInstitution(e.target.value)} placeholder="e.g. Chase" />
-        </Field>
-        <div className="grid grid-cols-2 gap-3">
-          <Field label="Type">
-            <select className={inputClass} value={accountType} onChange={(e) => setAccountType(e.target.value as AccountType)}>
-              {ACCOUNT_TYPES.map((t) => (
-                <option key={t} value={t}>{accountTypeLabel(t)}</option>
-              ))}
-            </select>
-          </Field>
-          <Field label="Currency">
-            <input className={inputClass} value={currency} maxLength={3} onChange={(e) => setCurrency(e.target.value.toUpperCase())} />
-          </Field>
-        </div>
-        {/* No balance field: balance is derived from positions × prices
-            (ADR-0013) — to change it, record a transaction or trade. */}
-        <Field label="Last 4 (optional)">
-          <input className={inputClass} value={lastFour ?? ''} maxLength={4} onChange={(e) => setLastFour(e.target.value)} />
-        </Field>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
-          <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
-          Active
-        </label>
-        {mode === 'edit' && account && <AccountIdentityPanel accountID={account.id} />}
-      </div>
-      <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
-        {onDelete && (
-          <button
-            type="button"
-            onClick={() => {
-              void onDelete().catch((err) => setError(errMsg(err)))
-            }}
-            disabled={submitting}
-            className="mr-auto inline-flex min-h-10 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
-          >
-            <Trash2 size={14} aria-hidden="true" /> Delete account
-          </button>
-        )}
-        <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">Cancel</button>
-        <button
-          type="button"
-          onClick={submit}
-          disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-        >
-          {submitting ? 'Saving…' : mode === 'create' ? 'Create' : 'Save'}
-        </button>
-      </div>
-    </ModalShell>
-  )
-}
-
-const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
 const iconButtonClass = 'inline-flex h-10 w-10 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-indigo-700'
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
-  )
-}
-
-
-// ReportedProvenance is the line under an account's balance naming its
-// latest balance report (#673). A past-dated report, or one the balance has
-// since moved from, says what was reported rather than stamping a date on
-// today's figure.
-function ReportedProvenance({ account: a }: { account: Account }) {
-  const line = reportedLine(a)
-  if (line.kind === 'none') return null
-  if (line.kind === 'when' && a.card_balance && a.last_observed_balance != null) {
-    return <div className="mt-0.5 text-xs text-gray-500">Bank reported <AccountBalance liability balance={a.last_observed_balance} currency={a.currency} /> <TimeAgo when={line.at} /></div>
-  }
-  if (line.kind === 'when') {
-    return (
-      <div className="mt-0.5 text-xs text-gray-500">
-        {a.holdings_notice ? 'Partial report' : 'Reported'} <TimeAgo when={line.at} /> {reportedBy(a.last_observed_source)}
-      </div>
-    )
-  }
-  return (
-    <div className="mt-0.5 text-xs text-gray-500">
-      {reportedSubject(a.last_observed_source)}{' '}
-      <AccountBalance accountType={a.account_type} balance={line.amount} currency={a.currency} />{' '}
-      {line.day ? <span className="whitespace-nowrap">for {formatReportedDay(line.day)}</span> : <TimeAgo when={line.at} />}
-    </div>
-  )
-}

@@ -50,7 +50,7 @@ func CountStaleAIStaging(ctx context.Context, db *gorm.DB, now time.Time, retent
 // with an explanatory error_message.
 //
 // It deliberately does NOT delete the row: ingestion_jobs is an append-only
-// audit trail (see docs/ARCHITECTURE.md), so the import attempt stays on record
+// audit trail, so the import attempt stays on record
 // — only the heavy, no-longer-committable staged payload is discarded. Flipping
 // out of 'extracted' also removes the ghost job from the "awaiting commit" UI so
 // it can't be committed against an emptied stage.

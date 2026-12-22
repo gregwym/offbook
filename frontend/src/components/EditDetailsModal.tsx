@@ -13,8 +13,8 @@ type Props = {
   onSaved: () => void
 }
 
-export const MAX_MERCHANT_LENGTH = 200
-export const MAX_NOTES_LENGTH = 1000
+const MAX_MERCHANT_LENGTH = 200
+const MAX_NOTES_LENGTH = 1000
 
 // EditDetailsModal fixes one transaction's merchant name and note (#569). A
 // merchant the user types is kept when the bank syncs again or a rule renames

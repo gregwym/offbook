@@ -3,7 +3,7 @@ import { useSyncExternalStore } from 'react'
 export type ThemePreference = 'system' | 'light' | 'dark'
 
 export const THEME_STORAGE_KEY = 'offbook.theme'
-export const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)'
+const DARK_MEDIA_QUERY = '(prefers-color-scheme: dark)'
 
 const listeners = new Set<() => void>()
 let memoryPreference: ThemePreference | null = null
@@ -40,13 +40,13 @@ function systemPrefersDark(): boolean {
   return window.matchMedia(DARK_MEDIA_QUERY).matches
 }
 
-export function resolveDark(preference: ThemePreference): boolean {
+function resolveDark(preference: ThemePreference): boolean {
   if (preference === 'dark') return true
   if (preference === 'light') return false
   return systemPrefersDark()
 }
 
-export function applyTheme(preference: ThemePreference = getThemePreference()): void {
+function applyTheme(preference: ThemePreference = getThemePreference()): void {
   if (typeof document === 'undefined') return
   const dark = resolveDark(preference)
   const root = document.documentElement

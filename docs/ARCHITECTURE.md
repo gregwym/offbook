@@ -1,271 +1,135 @@
-# Offbook Architecture
+# Offbook architecture
 
-Privacy-first personal finance app. All data stays local. Self-hostable via Docker.
+Offbook is one family's own books: accounts, transactions, holdings, balances and budgets, kept on one instance that the family runs. This page explains how the parts fit together and where a new one goes. Why each choice was made is in the [decision records](ADR/). The tables and their columns are in the generated [schema](db/schema.md).
 
-## Guiding Principles
+## What everything else rests on
 
-1. **Private details stay put** — Holder names and full account numbers have their own table and one screen that reads them. AI requests and MCP views are built from named fields and never include them ([ADR-0046](ADR/0046-private-fields-with-their-rows.md)).
-2. **Precision over convenience** — All monetary values use PostgreSQL `NUMERIC(30,18)` and Go `shopspring/decimal`. No floats, no integer cents. Required for crypto (18 decimal places).
-3. **Local-first** — Runs on localhost. No external services except Plaid (opt-in) and AI providers (opt-in, data-minimized).
-4. **Soft deletes everywhere** — Financial data is never hard-deleted. `deleted_at TIMESTAMPTZ` on all domain tables.
-5. **Multi-tenant by structure** — Every domain row is owned by a `user_id`. Reports read across users only through a household's book (see [ADR-0044](ADR/0044-one-book.md)), which covers only the accounts each member shares.
+1. **The books are the transactions.** The quantity of an asset in an account is the sum of its transactions. `positions` is a stored copy of that sum and can be rebuilt at any time ([ADR 0017](ADR/0017-event-sourced-quantity.md)). A reported balance or a statement is evidence to compare with the books. It is never added to them by itself.
+2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The backend does the arithmetic. The frontend turns a string into a number only to show or compare it, in a chart or a budget bar.
+3. **What came in is kept as it came in.** The content of bank records stays in `plaid_source_rows` and that of imported lines in `activity_evidence`, with the entry each became. What Offbook made of them can change, for example when an import is withdrawn. Reading the same thing twice changes nothing.
+4. **The owner's decision is final.** Offbook may use what it worked out as a default, a hint, or something it fills in by itself. It never uses it to refuse, change or undo what the owner entered. Only what cannot be written is refused.
+5. **Large changes can be undone.** Bulk edits, the latest rule or Organize run, imports and everything an assistant changes record what each row was before. A single edit in the web app is simply edited again.
+6. **Deleting hides.** Rows a person owns carry `deleted_at`. Audit rows and history stay.
 
-## Tech Stack
+## The parts
 
-| Layer | Choice | Notes |
+```mermaid
+flowchart LR
+    web[Web app] --> handler[handler]
+    assistant[Assistant] --> mcp[mcpserver · mcptools]
+    mcp --> records[records]
+    handler --> service[domain services]
+    records --> service
+    mcp --> service
+    bank[Plaid] --> plaid[service/plaid]
+    file[Statement] --> ingestion[service/ingestion]
+    plaid --> repo[repository]
+    ingestion --> service
+    service --> repo
+    organize[service/organize] --> repo
+    organize --> model[service/ai]
+    repo --> db[(PostgreSQL)]
+```
+
+A call goes one way: **handler → service → repository → database**.
+
+| Package | Does |
+|---|---|
+| `handler` | Reads a request, calls one service, writes the response. No business rules. |
+| `mcpserver`, `mcptools` | The same for an assistant: four tools over views and changes. |
+| `service` | Accounts, transactions, trades, imports, reconciliation, budgets, goals and reports. |
+| `service/plaid` | Bank connections and sync. |
+| `service/organize` | Decides the category of transactions. |
+| `service/categorization` | Evaluates the owner's rules, and describes a question to a model. |
+| `service/ai` | Speaks to a model: classify, read a statement, list models. |
+| `service/ingestion` | Reads files into statement lines. |
+| `service/records` | Changes and undoes records for an assistant. |
+| `service/household` | Membership, and what a household may see. |
+| `service/valuation`, `service/prices` | What holdings are worth, and where prices come from. |
+| `service/jobs`, `service/notify`, `backup` | Scheduled work, alerts and database dumps. |
+| `repository` | All queries. |
+| `router` | Builds every service and registers every route. |
+
+In the frontend, `pages/` put a screen together, `components/<page>/` hold its parts, `hooks/` load and change its data, `store/` keeps what several pages share, `lib/` holds plain functions, and `api/` and `types/` mirror the backend.
+
+## How money gets in
+
+**From a bank.** `service/plaid` reads each connection hourly, or when asked. The files follow the order of the work: `connections.go`, `accounts.go` (which account is this?), `bank_sync.go` and `bank_import.go`, then the `investment_*.go` files. One connection holds an account and a newer one takes over from an older one ([ADR 0045](ADR/0045-one-connection-per-account.md)). A failed row is set aside and the rest is saved ([ADR 0011](ADR/0011-plaid-sync-partial-success.md)).
+
+**From a file.** CSV is read by ordinary code. A PDF or a photo is sent to the model chosen for statements, once, after the owner agrees ([ADR 0019](ADR/0019-ai-assisted-statement-import.md)). Both produce the same statement lines and the same preview. The preview compares each line with the books, whatever source they came from, so a payment seen twice is booked once ([ADR 0032](ADR/0032-activity-evidence.md)). Confirming writes the entries, their evidence and the receipt together.
+
+**By hand.** Transactions, trades and balances. Setting a balance adds an adjustment for the difference, so rule 1 still holds.
+
+## How a transaction gets its category
+
+The first source with an answer wins: the category it has, a rule, a bank transfer, how the owner filed the merchant before, a bank category the bank is sure of, a model. New transactions go through this by themselves; Organize goes through it when the owner asks and shows the result for confirmation. A model is only asked what is left, and its answer is kept. See [ADR 0043](ADR/0043-one-classification-flow.md).
+
+A transfer is a category and reports leave that category out ([ADR 0036](ADR/0036-transfers-by-category.md)). Categories are shared by the whole instance and administrators edit them ([ADR 0038](ADR/0038-shared-category-catalog.md)).
+
+## Reports for a person and for the household
+
+```
+request + ?scope → handler.Books → repository.Book → dashboard, budgets, goals, MCP
+```
+
+A `Book` names the accounts whose balances count and those whose transactions may be read, the reporting currency, and whose budgets and goals apply. A report takes a book and does not ask whose it is. A household's book holds only what its members share, so a report cannot show more than that ([ADR 0044](ADR/0044-one-book.md)).
+
+One instance has many users, and a user is in at most one household. Each account is private, shared as a balance, or shared with its transactions. Private is the default. Every row a user owns carries `user_id`.
+
+## An assistant
+
+`read`, `change`, `undo` and `refresh`, with one key per user. Changes go through the same services as the web app, inside one database transaction. A trigger records every row that moved, which gives preview, retry and undo without code for each kind of change. See [ADR 0042](ADR/0042-one-change-path.md).
+
+## Models
+
+Each use (classification, statement reading) names a connection and a model in Settings. A connection speaks one of three protocols: OpenAI-compatible, Claude or Ollama ([ADR 0037](ADR/0037-global-ai-use-cases.md)). Requests are built from named fields. Ordinary code checks each answer before anything is saved.
+
+## Private details and secrets
+
+- Holder name, full account number, routing number and address are in `account_identities`. One screen reads them ([ADR 0046](ADR/0046-private-fields-with-their-rows.md)).
+- Bank tokens and AI keys are encrypted ([ADR 0010](ADR/0010-plaid-token-encryption.md)). Passwords, session tokens and assistant keys are stored as hashes.
+- SQL logs hold placeholders instead of values. Alerts name a bank and a job, not a person or a record.
+- Data leaves the instance only for Plaid, the price sources, the chosen model and the alert address, each of them optional.
+
+## Running it
+
+One backend image, one frontend image and PostgreSQL ([ADR 0041](ADR/0041-one-instance.md)). The backend migrates the database when it starts and, with `BACKUP_DIR` set, dumps it first and every night. Everything on a schedule runs in the backend and is listed in [scheduled jobs](ops/scheduled-jobs.md). See also [backup and restore](ops/backup-restore.md) and [deploy and rollback](ops/deploy-rollback.md).
+
+## Conventions
+
+**HTTP.** Routes are under `/api/v1`. A list is `{"data": [...], "total": n}`, one item is `{"data": {...}}`, and an error is `{"error": "for people", "code": "FOR_CODE"}`. Lists take `limit` (50, at most 200) and `offset`. A day is `2024-01-15` and a moment is RFC 3339. `routes.golden` lists every route, and CI checks that each call in `frontend/src/api` has one.
+
+**Database.** The schema changes only through a numbered pair of files in `backend/migrations`. CI runs each of them up, down and up again. A unique rule on a table with `deleted_at` is a partial index that leaves deleted rows out. GORM runs without implicit transactions, so work that writes more than one row opens one.
+
+**Go.** Constructors take what they need. An error the owner can act on is made with `inputError` and shown as it is; anything else is logged and answered in general terms.
+
+**Tests.** Go tests run against a real PostgreSQL, one database per package. The browser journeys in `acceptance/` run against the whole app on a desktop and a phone screen.
+
+## Adding something
+
+| To add | Do this | You get |
 |---|---|---|
-| Backend | Go + Gin | Handlers → Services → Repositories |
-| Database | PostgreSQL | NUMERIC type for exact decimal arithmetic |
-| Migrations | golang-migrate | Sequential SQL files in `backend/migrations/` |
-| Frontend | React + Vite + TypeScript | Zustand for state, Recharts for charts |
-| Containerization | Docker Compose | backend + frontend + postgres |
-| AI | Pluggable (Claude API / Ollama) | Switchable at runtime |
+| A report | Take a `repository.Book` and read only its `Balances` or `Flows` accounts. | Personal, household and assistant versions, with sharing respected |
+| A reason for a category | Add a step to `organize/decide.go`. | Automatic and manual runs |
+| A file format | Implement the extractor in `service/ingestion` and register it. | Preview, matching, receipt and undo |
+| An AI provider | Add a connection in Settings. A new protocol goes in `service/ai`. | Classification and statement reading |
+| A price source | Implement `prices.Provider` and list it in `router`. | Refresh, history and valuation |
+| Something an assistant can read | Add a view to `mcptools`. | Its input type is its description |
+| Something an assistant can change | Add the table to `records/tables.go` and its trigger to a migration. | Preview, retry and undo |
+| Scheduled work | Register a `jobs.Job` in `cmd/server`. | Logs, alerts and no overlapping runs |
 
-## Directory Layout
+## Settings from the environment
 
-```
-backend/
-├── cmd/server/main.go            # Entry point
-├── internal/
-│   ├── config/config.go          # Env-based config struct (godotenv + struct)
-│   ├── db/db.go                  # GORM connection (schema is owned by golang-migrate, NOT AutoMigrate)
-│   ├── model/                    # GORM models — one file per domain entity. Models mirror migrations; never use AutoMigrate.
-│   ├── handler/                  # Gin handlers — thin, parse request → call service → respond
-│   ├── service/                  # Business logic — receives repo interfaces
-│   │   ├── ai/                   # AI provider protocol, context builder, service
-│   │   ├── auth/                 # Session middleware, signup, first-boot wizard
-│   │   └── household/            # Membership and the shared book (ADR-0044)
-│   ├── repository/               # DB access — interfaces + GORM implementations
-│   └── router/router.go          # Route registration, middleware
-├── cmd/
-│   ├── server/                   # Entry point
-│   └── migrate/                  # golang-migrate wrapper
-├── migrations/                   # golang-migrate SQL files (000001_init.up.sql, etc.)
-├── go.mod
-└── Dockerfile
-
-frontend/
-├── src/
-│   ├── api/                      # Typed API client layer (one file per domain)
-│   ├── types/                    # TypeScript interfaces mirroring backend schemas
-│   ├── store/                    # Zustand stores
-│   ├── hooks/                    # Custom React hooks
-│   ├── pages/                    # Route-level components
-│   └── components/               # Reusable UI components
-├── package.json
-└── Dockerfile
-```
-
-## Data Flow
-
-### Transaction Ingestion (Plaid)
-```
-Plaid API → service/plaid → transactions (the book)
-                          → plaid_source_rows (what the bank sent, and what became of it)
-                          → account_identities (holder name)
-```
-
-### Statement import and reconciliation
-
-CSV uses the deterministic extractor. PDF and images require consent and stage the extraction once. The [shared preview](ADR/0032-activity-evidence.md) compares each occurrence with existing entries and prior decisions. Owner confirmation writes postings, evidence, any verified opening revision and the import receipt together. Provider sync uses the same overlap candidates. Only the owner can change matches or withdraw evidence. Snapshots stay separate from transactions.
-
-### Questions to a model
-```
-use case → ai_use_cases row → ai_connections → service/ai (OpenAI-compatible, Claude or Ollama)
-                                                   ↓
-                              ordinary code checks the answer, then writes the book
-```
-
-See [ADR 0005](ADR/0005-pluggable-ai.md) and [ADR 0037](ADR/0037-global-ai-use-cases.md).
-
-### Personal and household reports
-```
-request + ?scope → handler/books.go → Book (accounts, currency, plan owner)
-                                         ↓
-                              dashboard, budgets, goals, MCP
-```
-
-A book names the accounts a report may read. A person's book covers their own; a household's covers what its members share. Reports never ask whose book it is. See [ADR 0044](ADR/0044-one-book.md).
-
-## Multi-Tenant Model
-
-One instance hosts many users; each user belongs to at most one household. Two scopes — personal and household — drive mutually exclusive route lists in the sidebar. Account-level visibility (3 levels) gates what household members see. Leaving a household ends sharing at once. Full rationale in [ADR-0006](ADR/0006-multi-tenant-model.md) and [ADR-0044](ADR/0044-one-book.md).
-
-**Tables added in M2.5:**
-- `users` — auth principal. `email`, `password_hash`, `is_admin`, `last_scope`, `default_scope`
-- `sessions` — cookie-backed; rotated on signin
-- `instance_config` — singleton row; `signup_mode` ∈ {`local_multi_tenant`, `invite_only`}
-- `households` — `name`; the owner is the member with role `owner`
-- `household_members` — `household_id`, `user_id`, `role` ∈ {`owner`, `contributor`, `view_only`}, `joined_at`. Unique on `user_id`: one household per person.
-- `household_invites` — token-based invites for `invite_only` mode
-- `account_shares` — `account_id`, `household_id`, `visibility` ∈ {`private`, `balance_only`, `balance_and_txns`}. Absence of row = `private`. Unique on `(account_id, household_id)`.
-- `shared_budgets`, `shared_goals` — household-scoped versions of personal counterparts (tables only in M2.5; CRUD/UI later)
-
-**Tables augmented in M2.5:**
-- `accounts`, `transactions`, `budgets`, `savings_goals`, `investments` — add `user_id BIGINT NOT NULL REFERENCES users(id)`. All M2-era endpoints derive `user_id` from session.
-- `ai_conversations` is renamed to `ai_threads` and gains `user_id`, `household_id NULL`, `shared_with_household BOOLEAN DEFAULT false`. `ai_messages.conversation_id` becomes `thread_id`.
-
-**Scope state:** `users.last_scope` ∈ {`personal`, `household`}. `GET /me/scope` returns active + available scopes. `PATCH /me/scope` persists the switch. Defaults to `household` if the user is a member of one, else `personal`.
-
-## MCP access
-
-An assistant reads views, changes records and undoes changes through four tools with one key per user. Changes go through the same services as the web app. See [ADR 0042](ADR/0042-one-change-path.md).
-
-## Private details
-
-Holder name, full account number, routing number and address are in `account_identities`, one row per account. `GET` and `PATCH /accounts/:id/identity` serve the owner's account form, and nothing else reads them. Accounts carry a label and the last four digits. See [ADR-0046](ADR/0046-private-fields-with-their-rows.md).
-
-## Database Schema
-
-### Money columns
-All monetary values: `NUMERIC(30, 18)`. In Go: `github.com/shopspring/decimal`.
-
-### IDs
-All primary keys: `BIGSERIAL` / `BIGINT`. Future-proof for high-volume tables (transactions, ai_messages).
-
-### Soft-delete-safe uniqueness
-Any `UNIQUE` constraint on a soft-deletable table must be a partial index excluding deleted rows. Example:
-```sql
-CREATE UNIQUE INDEX uq_transactions_external
-  ON transactions (account_id, external_id)
-  WHERE deleted_at IS NULL;
-```
-Otherwise re-importing a previously-deleted transaction fails.
-
-### Core tables
-- **accounts** — `id, name, institution_slug, account_type, currency, balance, last_four, plaid_account_id, plaid_item_id, is_active, created_at, updated_at, deleted_at`
-- **transactions** — `id, account_id, category_id, amount, currency, description, description_clean, merchant_name, transaction_date, posted_date, source, external_id, plaid_transaction_id, categorization_method, categorization_rule_id, transfer_pair_id, notes, created_at, updated_at, deleted_at`
-  - `source`: `'plaid' | 'csv' | 'pdf' | 'manual'`
-  - `auto_tags` is the current subset of `tags` added by automation. Undo restores both lists.
-  - `categorization_method` records the source of a category. A manual choice, including an explicit clear on a manual or imported row, wins. See [ADR 0043](ADR/0043-one-classification-flow.md) for how a category is decided.
-  - `categorization_rule_id`: nullable FK to `categorization_rules(id)`, `ON DELETE SET NULL`. Records which rule fired; pure provenance — the row's `category_id` is the source of truth.
-  - Partial unique index on `(account_id, external_id) WHERE deleted_at IS NULL` for deduplication (see Soft-delete-safe uniqueness above)
-  - Partial unique index on `(user_id, plaid_transaction_id) WHERE deleted_at IS NULL AND plaid_transaction_id IS NOT NULL` (migration 000004) — user-scoped Plaid dedup
-- **categories** — one instance-wide shared two-level catalog, seeded once with the default categories; every account reads/selects it and only instance administrators maintain it. `slug` is globally unique and stable across renames (Income, Transfer and Reconciliation roles are protected); merge/delete reassigns every owner reference including budgets, undo history, Plaid mappings and AI caches. See ADR 0038.
-- **categorization_rules** — `user_id, pattern, category_id, match_type ('contains'|'regex'|'exact'), priority, is_active`. User-scoped (no cross-user sharing). CRUD lives at `/api/v1/categorization-rules` via `service.CategorizationRuleService`; evaluation lives at `service/categorization.Categorize`. Plaid sync loads the user's compiled rules once per drain via `service.WithRuleRepo`; manual `transaction_service.Create` loads them lazily when no `CategoryID` is supplied.
-- **plaid_category_map** — `plaid_primary, plaid_detailed, category_id`. Static lookup table (migration 000005) mapping the Plaid `personal_finance_category` taxonomy to local categories. Editable by SQL migration only — keeps the mapping reviewable in git. Loaded into a `CategoryMapper` whose table refreshes when category maintenance bumps the catalog generation, so new syncs follow merges/deletes.
-- **plaid_items** — link to one Plaid Item per user (`access_token_enc`, institution metadata, cursor). Carries per-sync lifecycle fields: `last_sync_status` (enum `never|syncing|ok|error`), `last_synced_at`, `last_sync_error`. Lifecycle is owned by `service/plaid`: `UpdateSyncStatus("syncing")` at start, `UpdateCursor(...)` flips to `ok` and clears the error on success (same transaction as txn writes), deferred `UpdateSyncStatus("error", msg)` on panic/error. See ADR-0010 for token encryption.
-- **budgets** — `category_id, period ('monthly'|'weekly'|'annual'), amount, rollover, is_active`
-- **savings_goals** — `name, target_amount, current_amount, target_date, account_id`
-- **investments** — append-only snapshots: `account_id, ticker, name, asset_class, quantity, cost_basis, market_value, snapshot_date, source`
-- **ai_threads** — `id, user_id, household_id NULL, shared_with_household BOOL DEFAULT false, title, created_at, updated_at, deleted_at` (renamed from `ai_conversations` in M2.5)
-- **ai_messages** — `thread_id, role, content, context_snapshot (JSONB), provider, model_name, created_at`
-- **account_identities** — `account_id, holder_name, account_number, routing_number, address`. See Private details.
-- **users / sessions / instance_config / households / household_members / household_invites / account_shares / shared_budgets / shared_goals** — see Multi-Tenant Model section
-
-## API Conventions
-
-### Base path
-All routes under `/api/v1/`.
-
-### Response format
-**Every** JSON response from the backend wraps. No bare-object responses, including infra/health endpoints — this keeps the frontend `ApiList<T>` / `ApiItem<T>` / `ApiError` typing uniform and avoids per-route special cases.
-
-```json
-// Success (list)
-{"data": [...], "total": 42}
-
-// Success (single)
-{"data": {...}}
-
-// Error
-{"error": "Human-readable message", "code": "MACHINE_READABLE_CODE"}
-```
-
-`/api/v1/health` returns `{"data": {"status": "ok"}}` on success and `{"data": {"status": "down", "db": "..."}, "error": "...", "code": "DB_UNAVAILABLE"}` on failure. Liveness probes that only care about HTTP status (e.g. `curl -sf`) keep working; consumers that parse the body get the envelope.
-
-### Pagination
-Query params: `?limit=50&offset=0`. Default limit: 50, max: 200.
-
-### Dates
-RFC3339 in JSON. `DATE` columns as `"2024-01-15"`. `TIMESTAMPTZ` as `"2024-01-15T10:30:00Z"`.
-
-### Soft deletes
-Domain tables that carry `deleted_at TIMESTAMPTZ`: `accounts`, `transactions`, `categories`, `budgets`, `savings_goals`, `categorization_rules`, `ai_threads`. Queries exclude `deleted_at IS NOT NULL` by default (GORM `gorm.DeletedAt` embedding).
-
-Tables that do **not** carry `deleted_at` (by design):
-- `investments` — append-only snapshots; soft-deleting a snapshot silently corrupts historical state.
-- `ai_messages` — turn log; cascades on `ai_threads.deleted_at` via thread scoping.
-- `ingestion_jobs` — append-only audit trail.
-- `rule_apply_runs` / `rule_apply_changes` — append-only audit of committed "Apply rules" runs and each changed row's prior state, so the latest run can be undone (#565). `undone_at` marks a reverted run.
-- `savings_goal_contributions` — append-only history of each goal contribution/withdrawal with the goal's total after it (#682); written in the same transaction as the `savings_goals.current_amount` update.
-- `account_identities` — removed with its account row.
-- `sessions` — short-lived auth state; hard-delete on signout/expiry.
-- `household_members`, `account_shares` — deleted when a person leaves. See [ADR-0044](ADR/0044-one-book.md).
-
-See also `.claude/rules/database.md`.
-
-## Go Patterns
-
-### Transactions
-The GORM connection is opened with `SkipDefaultTransaction: true` (`backend/internal/db/db.go`) — single-row writes skip the implicit per-statement transaction for throughput. **Any service method that writes more than one row, or across more than one table, MUST wrap the work in `db.Transaction(func(tx *gorm.DB) error { ... })`** or torn updates become possible (e.g. an import that books half a statement).
-
-### Dependency injection
-```go
-// Constructor receives interfaces
-func NewReconciliationService(txRepo repository.TransactionRepository, …) *ReconciliationService
-```
-
-### Error handling
-```go
-// Domain errors in service layer
-var ErrAccountNotFound = errors.New("account not found")
-var ErrDuplicateTransaction = errors.New("duplicate transaction")
-
-// Handler maps to HTTP
-switch {
-case errors.Is(err, service.ErrAccountNotFound):
-    c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "ACCOUNT_NOT_FOUND"})
-}
-```
-
-### Handler pattern
-```go
-func (h *AccountHandler) Create(c *gin.Context) {
-    var req CreateAccountRequest
-    if err := c.ShouldBindJSON(&req); err != nil {
-        c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-        return
-    }
-    account, err := h.service.Create(c.Request.Context(), req)
-    if err != nil {
-        // map domain error to HTTP
-        return
-    }
-    c.JSON(http.StatusCreated, gin.H{"data": account})
-}
-```
-
-## Testing Strategy
-
-- **Unit tests**: table-driven, test service logic with real test DB
-- **Integration tests**: test HTTP handlers via `httptest`, real PostgreSQL
-- **No DB mocks**: use a test PostgreSQL instance (Docker or testcontainers)
-- **Test naming**: `Test{Function}_{scenario}` e.g. `TestCreateAccount_DuplicateName`
-
-## Environment Variables
-
-| Variable | Required | Description |
+| Variable | Needed | Meaning |
 |---|---|---|
-| `APP_ENV` | No | `dev` \| `qa` \| `test` \| `prod`. Default `dev`. Selects the default DB when `DATABASE_URL` is unset: `dev` → `offbook_dev`, `qa` → `offbook_qa`, `test` → `offbook_test`, `prod` → no default (refuses to start). See #183. |
-| `DATABASE_URL` | Yes in prod, optional elsewhere | PostgreSQL connection string. Overrides the `APP_ENV`-derived default. docker-compose injects this internally so the container uses the in-network `postgres` hostname. |
-| `PORT` | No | Backend port (default: 8000) |
-| `FRONTEND_URL` | No | CORS origin (default: http://localhost:5173) |
-| `MIGRATIONS_PATH` | No | Path to golang-migrate SQL dir (default: `migrations`) |
-| `SESSION_SECRET` | Yes (M2.5+) | HMAC key for cookie sessions. Generate with `openssl rand -hex 32`. |
-| `PLAID_CLIENT_ID` | No | Plaid API client ID |
-| `PLAID_SECRET` | No | Plaid API secret |
-| `PLAID_ENV` | No | Plaid environment: sandbox, development, production |
-
-## Extension Points
-
-### Adding a new ingestion source
-1. Implement the `StatementIngester` interface in `service/ingestion/`
-2. Register in the ingestion handler's source router
-3. Add `source` enum value to transaction model
-
-### Adding an AI provider
-A service that speaks one of the three protocols needs only a connection in Settings. A new protocol implements classification, statement extraction and the model list in `service/ai/`.
-
-### Adding a report
-Take a `repository.Book` and read only its `Balances` or `Flows` accounts. It then works for a person and a household, in the web app and through MCP.
+| `DATABASE_URL` | in production | PostgreSQL address. Elsewhere `APP_ENV` picks a local database. |
+| `SESSION_SECRET` | yes | Signs sessions and derives the key for stored AI keys. Changing it signs everyone out and makes stored AI keys unreadable. |
+| `FRONTEND_URL` | in production | The address people open. |
+| `APP_ENV` | no | `dev` (default), `qa`, `test` or `prod`. |
+| `PORT`, `MIGRATIONS_PATH` | no | `8000`, `migrations`. |
+| `BACKUP_DIR` | no | Where database dumps go. Empty turns them off. |
+| `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_TOKEN_KEY`, `PLAID_ENV`, `PLAID_REDIRECT_URI` | for banks | See [Plaid in production](ops/plaid-production.md). |
+| `ALPHA_VANTAGE_API_KEY` | no | A second source for stock and fund prices. |
+| `AI_CATEGORIZE_BATCH_SIZE`, `AI_CATEGORIZE_CONFIDENCE_THRESHOLD`, `AI_CATEGORIZE_DAILY_BUDGET` | no | Automatic classification: 20 questions a request, saved from 0.6 up, 200 requests a day. |
+| `NOTIFY_NTFY_URL`, `NOTIFY_WEBHOOK_URL`, `NOTIFY_THROTTLE_MINUTES`, `LOW_DISK_THRESHOLD_PCT`, `DISK_CHECK_PATH` | no | See [monitoring](ops/monitoring.md). |
+| `RECONCILIATION_FLAG_PERCENT_THRESHOLD` | no | How large an unexplained difference must be before an account asks for attention. `0.01` is 1%. |

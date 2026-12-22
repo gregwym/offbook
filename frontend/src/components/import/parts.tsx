@@ -15,15 +15,3 @@ export function StatusTag({ status }: { status: ImportRowStatus }) {
 export function Pill({ children, className }: { children: ReactNode; className: string }) {
   return <span className={`rounded-full border px-2.5 py-0.5 font-medium ${className}`}>{children}</span>
 }
-
-export function Field({ label, children, after }: { label: string; children: ReactNode; after?: ReactNode }) {
-  return (
-    <div className="block">
-      <label className="block">
-        <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-        {children}
-      </label>
-      {after}
-    </div>
-  )
-}

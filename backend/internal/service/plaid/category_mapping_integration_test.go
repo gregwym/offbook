@@ -127,9 +127,6 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if err != nil {
 		t.Fatalf("NewCategoryMapper: %v", err)
 	}
-	if mapper.Size() == 0 {
-		t.Fatal("plaid_category_map appears empty — migration 000005 didn't seed?")
-	}
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-pfc", AccessTokenEnc: enc, Status: "active"}

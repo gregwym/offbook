@@ -76,23 +76,11 @@ func (m *CategoryMapper) MapPlaidCategory(primary, detailed string) (int64, bool
 	return id, ok
 }
 
-// Size reports how many mappings are loaded. Useful for /health-style
-// surfaces and for tests that want to assert the seed actually loaded.
-func (m *CategoryMapper) Size() int {
-	if m == nil {
-		return 0
-	}
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	return len(m.table)
-}
-
 func pfcKey(primary, detailed string) string {
 	return primary + "|" + detailed
 }
 
 // CategorizationMethodPlaidDefault is the value written into
 // transactions.categorization_method when the Plaid PFC mapper assigned
-// a default category. The other documented value is "manual" (user
-// picked the category). Both are documented in docs/ARCHITECTURE.md.
+// a default category.
 const CategorizationMethodPlaidDefault = "plaid_default"

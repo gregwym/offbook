@@ -7,7 +7,7 @@
 // list or types a new ticker — on submit we ensure (find-or-create) the
 // asset and feed the id to the trade endpoint. Fiat assets are filtered
 // out of the picker; the cash leg's asset is derived from the account.
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { recordTrade } from '../api/trades'
 import { useAssetsStore } from '../store/assetsStore'
 import type { Account } from '../types/account'
@@ -15,6 +15,9 @@ import { assetKindLabel, type Asset, type AssetKind } from '../types/asset'
 import type { TradeKind } from '../types/trade'
 import { ModalShell } from './ModalShell'
 import { errMsg } from '../lib/errors'
+import { Field } from './Field'
+import { inputClass } from './fieldStyles'
+import { todayISO } from '../lib/today'
 
 type Props = {
   account: Account
@@ -198,23 +201,4 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
       </div>
     </ModalShell>
   )
-}
-
-const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
-  )
-}
-
-function todayISO(): string {
-  const d = new Date()
-  const y = d.getFullYear()
-  const m = String(d.getMonth() + 1).padStart(2, '0')
-  const dd = String(d.getDate()).padStart(2, '0')
-  return `${y}-${m}-${dd}`
 }

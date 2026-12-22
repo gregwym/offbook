@@ -1,6 +1,6 @@
 export type TreeCategory = { id: number, name: string, parent_id?: number | null }
 
-export type CategoryTreeChild<T extends TreeCategory> = { category: T, path: string }
+type CategoryTreeChild<T extends TreeCategory> = { category: T, path: string }
 
 export type CategoryTreeNode<T extends TreeCategory> = {
   category: T

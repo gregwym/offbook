@@ -31,8 +31,9 @@ import { SendDestination } from './import/SendDestination'
 import { SignCheck } from './import/SignCheck'
 import { StatementChecks } from './import/StatementChecks'
 import { StatementPreviewHeader } from './import/StatementPreviewHeader'
-import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, inputClass, isUnread, jobFailureMessage, type ExtractionPhase } from './import/importFile'
-import { Field } from './import/parts'
+import { PHASE_LABEL, csvErrMsg, errMsg, fileMode, importErrMsg, isUnread, jobFailureMessage, type ExtractionPhase } from './import/importFile'
+import { Field } from './Field'
+import { inputClass } from './fieldStyles'
 import { useOriginalDocument } from './import/useOriginalDocument'
 
 type Props = {

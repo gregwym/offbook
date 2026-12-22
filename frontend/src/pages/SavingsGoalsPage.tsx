@@ -12,6 +12,8 @@ import { ModalShell } from '../components/ModalShell'
 import { GoalHistory } from '../components/GoalHistory'
 import type { GoalContribution, SavingsGoal } from '../types/savingsGoal'
 import { errMsg } from '../lib/errors'
+import { Field } from '../components/Field'
+import { inputClass } from '../components/fieldStyles'
 
 export function SavingsGoalsPage() {
   const {
@@ -401,16 +403,5 @@ function ModalFooter({ submitting, submitLabel, onCancel, onSubmit }: { submitti
         {submitting ? 'Saving…' : submitLabel}
       </button>
     </div>
-  )
-}
-
-const inputClass = 'w-full rounded border border-gray-300 px-2 py-1 text-sm'
-
-function Field({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <label className="block text-sm">
-      <span className="mb-1 block text-xs font-medium text-gray-600">{label}</span>
-      {children}
-    </label>
   )
 }

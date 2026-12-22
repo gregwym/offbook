@@ -7,7 +7,7 @@ import { ModalShell } from './ModalShell'
 
 // Staging keeps the category in the caller until it applies its changes
 // (#954): `submit` returns an error to show, or null once it took the name.
-export type StageCategory = {
+type StageCategory = {
   parents: { id: number, name: string }[]
   submit: (name: string, parentID?: number) => string | null
 }

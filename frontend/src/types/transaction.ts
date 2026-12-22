@@ -69,8 +69,7 @@ export type Transaction = {
 export const TRANSACTION_SOURCES = ['manual', 'plaid', 'csv', 'pdf'] as const
 export type TransactionSource = (typeof TRANSACTION_SOURCES)[number]
 
-export const TRANSACTION_KINDS = ['flow', 'trade_leg', 'opening_balance', 'adjustment'] as const
-export type TransactionKind = (typeof TRANSACTION_KINDS)[number]
+export type TransactionKind = 'flow' | 'trade_leg' | 'opening_balance' | 'adjustment'
 
 // CreateTransactionInput mirrors backend handler.createTransactionRequest.
 // Per ADR-0013, no `currency` field — the asset is derived server-side

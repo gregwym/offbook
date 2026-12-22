@@ -196,63 +196,24 @@ func Compile(rules []model.CategorizationRule) []CompiledRule {
 	return out
 }
 
-// Categorize evaluates rules in order and returns the first match. The
-// matcher considers, in order: description_clean, description, merchant_name.
-// "contains" and "exact" are case-insensitive; "regex" uses the pattern as
-// authored (callers can prefix `(?i)` if they want case-insensitivity).
-//
-// assetID, when non-zero, narrows the candidate set: rules with a non-nil
-// CompiledRule.AssetID only fire on a matching assetID. Rules with a nil
-// AssetID stay asset-agnostic. Pass 0 to skip the asset filter entirely
-// (matches the M2-era behavior for callers that pre-date the column).
-//
-// Categorize knows no account or amount, so rules with an account or amount
-// condition (#550) never fire here. Callers holding a transaction use Match.
-func Categorize(rules []CompiledRule, assetID int64, descriptionClean, description, merchantName *string) (Decision, bool) {
-	return categorize(rules, subject{assetID: assetID}, descriptionClean, description, merchantName)
-}
-
-// Match is Categorize for a stored or about-to-be-stored transaction: it
-// also checks each rule's account and amount conditions against t.
+// Match evaluates rules in order and returns the first that fits t. A rule's
+// text is compared with description_clean, description and merchant_name:
+// "contains" and "exact" ignore case, "regex" uses the pattern as authored
+// (prefix `(?i)` to ignore case). Its asset, account and amount conditions
+// must hold as well. An unknown asset or account (0) meets no such condition.
 func Match(rules []CompiledRule, t *model.Transaction) (Decision, bool) {
-	if t == nil {
+	if t == nil || len(rules) == 0 {
 		return Decision{}, false
 	}
-	amount := t.Amount
-	return categorize(rules, subject{assetID: t.AssetID, accountID: t.AccountID, amount: &amount}, t.DescriptionClean, t.Description, t.MerchantName)
-}
-
-// subject is the non-text part of what a rule matches against. accountID 0
-// and a nil amount mean unknown: rules conditioned on them don't fire.
-type subject struct {
-	assetID   int64
-	accountID int64
-	amount    *decimal.Decimal
-}
-
-func categorize(rules []CompiledRule, sub subject, descriptionClean, description, merchantName *string) (Decision, bool) {
-	if len(rules) == 0 {
-		return Decision{}, false
-	}
-	fields := collectFields(descriptionClean, description, merchantName)
+	fields := collectFields(t.DescriptionClean, t.Description, t.MerchantName)
 	for _, r := range rules {
-		if r.AssetID != nil {
-			if sub.assetID == 0 || *r.AssetID != sub.assetID {
-				continue
-			}
-		}
-		if !r.conditionsMatch(sub) {
+		if !r.conditionsMatch(t) {
 			continue
 		}
-		// Asset-bound rules with no pattern match purely on asset_id —
-		// useful for "all AAPL legs → Investments". collectFields can
-		// return empty for trade legs (which have no merchant text);
-		// don't reject them up-front.
-		if len(fields) == 0 {
-			if r.AssetID != nil && r.Pattern == "" {
-				return r.decision(), true
-			}
-			continue
+		// A rule for one asset with no pattern matches on the asset alone
+		// ("all AAPL legs → Investments"); trade legs may carry no text.
+		if len(fields) == 0 && r.AssetID != nil && r.Pattern == "" {
+			return r.decision(), true
 		}
 		if matches(r, fields) {
 			return r.decision(), true
@@ -261,20 +222,17 @@ func categorize(rules []CompiledRule, sub subject, descriptionClean, description
 	return Decision{}, false
 }
 
-// conditionsMatch checks the rule's account and amount conditions (#550).
+// conditionsMatch checks the rule's asset, account and amount conditions (#550).
 // Amounts compare the magnitude, so a $15.49 band matches both the charge
 // (-15.49) and its refund (+15.49); both bounds are inclusive.
-func (r CompiledRule) conditionsMatch(sub subject) bool {
-	if r.AccountID != nil && (sub.accountID == 0 || *r.AccountID != sub.accountID) {
+func (r CompiledRule) conditionsMatch(t *model.Transaction) bool {
+	if r.AssetID != nil && (t.AssetID == 0 || *r.AssetID != t.AssetID) {
 		return false
 	}
-	if r.AmountMin == nil && r.AmountMax == nil {
-		return true
-	}
-	if sub.amount == nil {
+	if r.AccountID != nil && (t.AccountID == 0 || *r.AccountID != t.AccountID) {
 		return false
 	}
-	mag := sub.amount.Abs()
+	mag := t.Amount.Abs()
 	if r.AmountMin != nil && mag.LessThan(*r.AmountMin) {
 		return false
 	}
@@ -288,7 +246,7 @@ func (r CompiledRule) decision() Decision {
 	return Decision{RuleID: r.ID, CategoryID: r.CategoryID, RenameMerchant: r.RenameMerchant, Hide: r.Hide, MarkReviewed: r.MarkReviewed, AddTags: r.AddTags}
 }
 
-// Apply runs Categorize and, when a rule matches, mutates tx in place to
+// Apply runs Match and, when a rule matches, mutates tx in place to
 // reflect the decision: when the rule sets a category, CategoryID,
 // CategorizationMethod="rule" and CategorizationRuleID; when it renames,
 // hides, marks reviewed or tags, MerchantName, HiddenAt, ReviewedAt and Tags.

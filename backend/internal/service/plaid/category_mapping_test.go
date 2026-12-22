@@ -31,9 +31,6 @@ func TestCategoryMapper_LookupTable(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewCategoryMapper: %v", err)
 	}
-	if m.Size() != 6 {
-		t.Errorf("Size = %d, want 6", m.Size())
-	}
 
 	cases := []struct {
 		name     string
@@ -74,18 +71,12 @@ func TestCategoryMapper_NilSafe(t *testing.T) {
 	if id, ok := m.MapPlaidCategory("FOOD_AND_DRINK", "GROCERIES"); ok || id != 0 {
 		t.Errorf("nil receiver should return (0, false), got (%d, %v)", id, ok)
 	}
-	if m.Size() != 0 {
-		t.Errorf("nil receiver Size = %d, want 0", m.Size())
-	}
 }
 
 func TestCategoryMapper_EmptyLoad(t *testing.T) {
 	m, err := plaidsvc.NewCategoryMapper(context.Background(), &fakeMapRepo{})
 	if err != nil {
 		t.Fatalf("NewCategoryMapper: %v", err)
-	}
-	if m.Size() != 0 {
-		t.Errorf("Size = %d, want 0 for empty repo", m.Size())
 	}
 	if _, ok := m.MapPlaidCategory("FOOD_AND_DRINK", "GROCERIES"); ok {
 		t.Error("empty mapper should not return a hit")
