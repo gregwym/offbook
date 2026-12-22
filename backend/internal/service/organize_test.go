@@ -38,9 +38,6 @@ func TestOrganize_ImportAndRepeat(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := g.Create(&model.UserSettings{UserID: uid, AutoCategorize: true}).Error; err != nil {
-		t.Fatal(err)
-	}
 	csv := "Date,Description,Amount\n2026-05-16,Flower,-2\n2026-05-17,SQ *MARKET #22,-5\n2026-05-18,Coffee,-4\n2026-05-19,Tulip,-6\n2026-05-20,Low,-3\n"
 	for i, want := range []int{5, 0} {
 		res, err := svc.ImportDocument(ctx, uid, account, csvDoc("fixture.csv", csv), mustExtract(t, csv), true)

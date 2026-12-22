@@ -40,7 +40,7 @@ func reviewExtraAccount(t *testing.T, db *gorm.DB, uid, usdID int64, name string
 
 func reviewCategory(t *testing.T, db *gorm.DB, uid int64, name string, parentID *int64) *model.Category {
 	t.Helper()
-	c, err := service.NewCategoryService(repository.NewCategoryRepository(db)).Create(t.Context(), uid, service.CreateCategoryInput{Name: name, ParentID: parentID})
+	c, err := service.NewCategoryService(db).Create(t.Context(), uid, service.CreateCategoryInput{Name: name, ParentID: parentID})
 	if err != nil {
 		t.Fatalf("create category %q: %v", name, err)
 	}

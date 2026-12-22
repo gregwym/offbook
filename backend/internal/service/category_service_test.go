@@ -33,7 +33,7 @@ func systemCategoryID(t *testing.T, slug string) int64 {
 func TestCategoryService_CreateRename(t *testing.T) {
 	ctx := context.Background()
 	g := openTestDB(t)
-	svc := service.NewCategoryService(repository.NewCategoryRepository(g)).WithDB(g)
+	svc := service.NewCategoryService(g)
 	alice := seedTestUser(t, g)
 	bob := seedTestUser(t, g)
 	member := seedMemberUser(t, g)
@@ -159,7 +159,7 @@ func TestCategoryService_CreateRename(t *testing.T) {
 func TestCategoryService_UpdateMoveAndRoles(t *testing.T) {
 	ctx := context.Background()
 	g := openTestDB(t)
-	svc := service.NewCategoryService(repository.NewCategoryRepository(g)).WithDB(g)
+	svc := service.NewCategoryService(g)
 	admin := seedTestUser(t, g)
 	member := seedMemberUser(t, g)
 	food := systemCategoryID(t, "food-and-dining")
@@ -231,7 +231,7 @@ func TestCategoryOwnership_WritePaths(t *testing.T) {
 	ctx := context.Background()
 	svc, userID, accountID, _, g := newTxSvc(t)
 	catRepo := repository.NewCategoryRepository(g)
-	catSvc := service.NewCategoryService(catRepo).WithDB(g)
+	catSvc := service.NewCategoryService(g)
 	other := seedTestUser(t, g)
 	member := seedMemberUser(t, g)
 	// Registered last so it runs first: transactions reference the categories.

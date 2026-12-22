@@ -158,8 +158,6 @@ func writeCategoryError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "CATEGORY_NAME_TAKEN"})
 	case errors.Is(err, service.ErrInvalidReplacement):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REPLACEMENT"})
-	case errors.Is(err, service.ErrCategoryReadOnly):
-		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "CATEGORY_READ_ONLY"})
 	case errors.Is(err, service.ErrCategoryAdminRequired):
 		c.JSON(http.StatusForbidden, gin.H{"error": "Only an instance administrator can manage categories.", "code": "CATEGORY_ADMIN_REQUIRED"})
 	case errors.Is(err, service.ErrCategoryRoleProtected):

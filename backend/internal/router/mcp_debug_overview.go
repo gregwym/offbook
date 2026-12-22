@@ -3,7 +3,6 @@ package router
 import (
 	"context"
 	"errors"
-	"net/url"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -37,19 +36,7 @@ func registerDebugPreferences(t *mcpserver.DebugTools, users repository.UserRepo
 					DefaultScope           string `json:"default_scope"`
 				}{row.ID, row.PrimaryCurrencyAssetID, row.DefaultScope}, nil)
 			case "settings":
-				view, err := settings.Peek(ctx, userID)
-				if err != nil {
-					return mcpserver.DebugResult{}, err
-				}
-				if view.APIEndpoint != nil {
-					endpoint, err := url.Parse(*view.APIEndpoint)
-					view.APIEndpoint = nil
-					if err == nil && endpoint != nil && endpoint.Hostname() != "" {
-						host := endpoint.Hostname()
-						view.APIEndpoint = &host
-					}
-				}
-				return debugRecord(view, nil)
+				return debugRecord(settings.Get(ctx, userID))
 			case "scope":
 				return debugRecord(scope.Get(ctx, userID))
 			case "assets":

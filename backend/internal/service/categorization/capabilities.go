@@ -17,10 +17,6 @@ const (
 	// never be confused with a named string level.
 	OllamaThinkFalse = "bool:false"
 	OllamaThinkTrue  = "bool:true"
-
-	// OpenAIDocsChecked is the date the official Chat Completions model pages
-	// were checked for the exact IDs and documented aliases below.
-	OpenAIDocsChecked = "2026-12-17"
 )
 
 // EffortCapability is the server's answer for one exact model ID. Options is
@@ -143,44 +139,4 @@ func canonicalEfforts(options []string) []string {
 		}
 	})
 	return out
-}
-
-// openAIEffortDocs records effort levels supported by exact Chat Completions
-// model IDs and documented aliases from official OpenAI model pages as of
-// OpenAIDocsChecked. It deliberately excludes Responses-only Pro models and
-// never falls back to a family/prefix match. Models outside this table remain
-// selectable with unknown capabilities and only Model default.
-var openAIEffortDocs = map[string][]string{
-	"gpt-6.3-astra": {"low", "medium", "high", "xhigh", "max"},
-	// GPT-6.2 Sol/Astra reject none; their catalog cards and migration guide
-	// document low, medium, high, xhigh and max.
-	"gpt-6.2-sol":             {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6.2-astra":           {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6.1-terra":           {"none", "low", "medium", "high", "xhigh", "max"},
-	"gpt-6.1-sol":             {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6-astra":             {"low", "medium", "high", "xhigh", "max"},
-	"gpt-6-sol":               {"none", "low", "medium", "high", "xhigh", "max"},
-	"gpt-6-luna":              {"none", "low", "medium", "high", "xhigh", "max"},
-	"gpt-5.6-sol":             {"none", "low", "medium", "high", "xhigh", "max"},
-	"gpt-5.6-terra":           {"none", "low", "medium", "high", "xhigh", "max"},
-	"gpt-5.6-luna":            {"none", "low", "medium", "high", "xhigh", "max"},
-	"gpt-5.6":                 {"none", "low", "medium", "high", "xhigh", "max"}, // documented alias for gpt-5.6-sol
-	"gpt-5.5":                 {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.5-2026-04-23":      {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.4":                 {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.4-2026-03-05":      {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.4-mini":            {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.4-mini-2026-03-17": {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.2":                 {"none", "low", "medium", "high", "xhigh"},
-	"gpt-5.2-2025-12-11":      {"none", "low", "medium", "high", "xhigh"},
-}
-
-// OpenAIEffortCapability returns the documented Chat Completions effort
-// support for one exact model ID. Unknown IDs stay unknown.
-func OpenAIEffortCapability(model string) EffortCapability {
-	options, ok := openAIEffortDocs[strings.TrimSpace(model)]
-	if !ok {
-		return UnknownEffortCapability()
-	}
-	return SupportedEffortCapability(options...)
 }

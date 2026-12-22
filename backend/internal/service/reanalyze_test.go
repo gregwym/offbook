@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -118,8 +117,8 @@ func TestReanalyzeSuggestsForOwnCategories(t *testing.T) {
 	}
 }
 
-// TestReanalyzeEstimateUsesThinkingDepth checks the depth setting, its
-// validation and the priced estimate for a known model.
+// TestReanalyzeEstimateUsesThinkingDepth checks the priced estimate for a
+// known model at the saved thinking depth.
 func TestReanalyzeEstimateUsesThinkingDepth(t *testing.T) {
 	_, uid, acct, _, g := newRuleApplySvc(t)
 	ctx := t.Context()
@@ -127,25 +126,7 @@ func TestReanalyzeEstimateUsesThinkingDepth(t *testing.T) {
 	svc, settings := patternsForTest(t, g, uid, f)
 	mkTxn(t, g, uid, acct, merchant("Cafe"))
 
-	view, err := settings.Get(ctx, uid)
-	if err != nil || view.ReasoningEffort != categorization.EffortNone || view.ReasoningEfforts == nil || len(view.ReasoningEfforts) != 0 {
-		t.Fatalf("unknown model %+v %v", view, err)
-	}
-	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{ReasoningEffort: new("high")}); !errors.Is(err, service.ErrReasoningEffort) {
-		t.Fatal("unknown model accepted a depth", err)
-	}
-	view, err = settings.Update(ctx, uid, service.UpdateUserSettingsInput{PreferredModel: new("gpt-6-luna"), AutoCategorize: new(true), ConfirmCategorization: true, ReasoningEffort: new("high")})
-	if err != nil || view.ReasoningEffort != "high" || !slices.Equal(view.ReasoningEfforts, []string{"none", "low", "medium", "high"}) {
-		t.Fatalf("luna %+v %v", view, err)
-	}
-	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{ReasoningEffort: new("xhigh")}); !errors.Is(err, service.ErrReasoningEffort) {
-		t.Fatal("unsupported depth accepted", err)
-	}
-	p, err := settings.Resolve(ctx, uid)
-	if err != nil || p.Effort != "high" {
-		t.Fatal(p, err)
-	}
-
+	settings.use("gpt-6-luna", "high")
 	res, err := svc.Organize(ctx, uid, true, service.PatternRequest{Reanalyze: true})
 	e := res.Estimate
 	if err != nil || e == nil || e.Effort != "high" || e.Calls != 2 || e.OutputTokens != categorization.EstimatedOutputPerPattern+2*categorization.ReasoningAllowance("high")+categorization.EstimatedCategoryReviewOutput || e.USD == nil || *e.USD <= 0 {
@@ -155,9 +136,7 @@ func TestReanalyzeEstimateUsesThinkingDepth(t *testing.T) {
 	// Changing the depth after the estimate invalidates its analysis key, so
 	// the model is not asked at a cost the owner did not approve.
 	staleKey := res.AnalysisKey
-	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{ReasoningEffort: new("low")}); err != nil {
-		t.Fatal(err)
-	}
+	settings.use("gpt-6-luna", "low")
 	if _, err := svc.Organize(ctx, uid, true, service.PatternRequest{Reanalyze: true, Since: res.ReanalyzeSince, Analyze: true, AnalysisKey: staleKey}); !errors.Is(err, service.ErrPatternChanged) || f.calls != 0 {
 		t.Fatalf("stale effort key accepted: calls=%d err=%v", f.calls, err)
 	}
@@ -166,14 +145,6 @@ func TestReanalyzeEstimateUsesThinkingDepth(t *testing.T) {
 		t.Fatalf("updated estimate %+v %v", updated, err)
 	}
 
-	// Switching to a model without a known parameter drops the depth.
-	view, err = settings.Update(ctx, uid, service.UpdateUserSettingsInput{PreferredModel: new("fixture-model"), AutoCategorize: new(true), ConfirmCategorization: true})
-	if err != nil || view.ReasoningEffort != categorization.EffortNone {
-		t.Fatalf("model switch %+v %v", view, err)
-	}
-	if p, err = settings.Resolve(ctx, uid); err != nil || p.Effort != "" {
-		t.Fatal(p, err)
-	}
 }
 
 // A re-analysis may propose a new category for the owner's current category,

@@ -146,22 +146,17 @@ func main() {
 	if err != nil {
 		log.Fatalf("ai categorize: secretbox: %v", err)
 	}
-	aiCategorizeGlobalSvc := service.NewGlobalAISettingsService(
-		repository.NewGlobalAISettingsRepository(gormDB),
-		repository.NewUserSettingsRepository(gormDB),
-		repository.NewUserRepository(gormDB),
-		aiCategorizeBox,
-	).WithDB(gormDB)
+	classifyTarget := service.NewGlobalAISettingsService(gormDB, aiCategorizeBox).ResolveCategorization
 	analysisRules := service.NewCategorizationRuleService(
 		repository.NewCategorizationRuleRepository(gormDB),
 		repository.NewCategoryRepository(gormDB),
 	).WithBulkApply(repository.NewTransactionRepository(gormDB), gormDB).
 		WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold).
-		WithGlobalPatterns(aiCategorizeGlobalSvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
+		WithPatterns(classifyTarget, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 	autoWorker := service.NewAutoClassificationWorker(
 		gormDB, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize,
 		cfg.AICategorizeDailyBudget, cfg.AICategorizeConfidenceThreshold,
-	).WithGlobalSettings(aiCategorizeGlobalSvc).WithAnalysisRules(analysisRules)
+	).WithTarget(classifyTarget).WithAnalysisRules(analysisRules)
 	if recovered, rerr := autoWorker.Recover(context.Background()); rerr != nil {
 		log.Printf("[job] ai-auto-classification: recover: %v", rerr)
 	} else if recovered > 0 {

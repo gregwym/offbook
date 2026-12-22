@@ -9,13 +9,13 @@ import (
 	"net/http/httptest"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
@@ -75,22 +75,45 @@ func categorySlugID(t testing.TB, g *gorm.DB, slug string) int64 {
 	return c.ID
 }
 
-func patternsForTest(t testing.TB, g *gorm.DB, uid int64, fake *fakeCategorizer) (*service.CategorizationRuleService, *service.UserSettingsService) {
+// testTarget is where classification requests go in tests. Tests change it the
+// way an administrator would between two requests.
+type testTarget struct {
+	mu sync.Mutex
+	p  *service.ResolvedProvider
+}
+
+func newTestTarget() *testTarget {
+	return &testTarget{p: &service.ResolvedProvider{Key: model.AIUseCaseCategorization, ConnectionID: 1, Provider: "openai", Model: "fixture-model", Endpoint: "https://api.openai.com/v1", Token: "fixture", Since: new(time.Now().UTC())}}
+}
+
+func (t *testTarget) source(context.Context) (*service.ResolvedProvider, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.p == nil {
+		return nil, nil
+	}
+	p := *t.p
+	return &p, nil
+}
+
+func (t *testTarget) set(p *service.ResolvedProvider) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.p = p
+}
+
+// use switches to another model at the same destination.
+func (t *testTarget) use(modelID, effort string) {
+	p := newTestTarget().p
+	p.Model, p.Effort = modelID, effort
+	t.set(p)
+}
+
+func patternsForTest(t testing.TB, g *gorm.DB, uid int64, fake *fakeCategorizer) (*service.CategorizationRuleService, *testTarget) {
 	t.Helper()
-	box, err := crypto.NewSecretBox(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := service.NewUserSettingsService(repository.NewUserSettingsRepository(g), box)
-	_, err = settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredProvider: new("openai"), APIToken: new("fixture"), PreferredModel: new("fixture-model"), AutoCategorize: new(true), ConfirmCategorization: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		g.Where("user_id=?", uid).Delete(&model.AICategorizationVerdict{})
-		g.Where("user_id=?", uid).Delete(&model.UserSettings{})
-	})
-	svc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), repository.NewCategoryRepository(g)).WithBulkApply(repository.NewTransactionRepository(g), g).WithVerdictThreshold(.6).WithPatterns(settings, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 20)
+	settings := newTestTarget()
+	t.Cleanup(func() { g.Where("user_id=?", uid).Delete(&model.AICategorizationVerdict{}) })
+	svc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), repository.NewCategoryRepository(g)).WithBulkApply(repository.NewTransactionRepository(g), g).WithVerdictThreshold(.6).WithPatterns(settings.source, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, 20)
 	return svc, settings
 }
 func merchant(name string) func(*model.Transaction) {
@@ -351,23 +374,12 @@ func TestPatternConsentAndModelSwitch(t *testing.T) {
 	f := &fakeCategorizer{respond: groceryAnswer}
 	svc, settings := patternsForTest(t, g, uid, f)
 	mkTxn(t, g, uid, acct, merchant("Store"))
-	if err := g.Model(&model.UserSettings{}).Where("user_id=?", uid).Update("categorize_since", nil).Error; err != nil {
-		t.Fatal(err)
-	}
-	if _, err := svc.Daily(ctx, uid, new(2)); err != nil || f.calls != 0 {
-		t.Fatal(err)
-	}
 	if _, err := svc.Organize(ctx, uid, true, service.PatternRequest{Analyze: true}); err == nil || f.calls != 0 {
-		t.Fatal("legacy consent")
-	}
-	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{AutoCategorize: new(true)}); err == nil {
-		t.Fatal("legacy patch")
+		t.Fatal("analysis without the previewed key")
 	}
 	var lastKey string
 	for _, modelID := range []string{"a", "b"} {
-		if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{AutoCategorize: new(true), PreferredModel: &modelID, ConfirmCategorization: true}); err != nil {
-			t.Fatal(err)
-		}
+		settings.use(modelID, "")
 		preview, err := svc.Preview(ctx, uid, "organize")
 		if err != nil {
 			t.Fatal(err)
@@ -385,13 +397,6 @@ func TestPatternConsentAndModelSwitch(t *testing.T) {
 				t.Fatal(r, err)
 			}
 		}
-	}
-	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{PreferredProvider: new("claude")}); err != nil {
-		t.Fatal(err)
-	}
-	p, err := settings.Resolve(ctx, uid)
-	if err != nil || p.Token != "" || p.Endpoint != "" || p.Model != "" || p.Since != nil {
-		t.Fatal("provider settings leaked")
 	}
 }
 func TestPatternPlaid_HistoryConfidenceAndConflict(t *testing.T) {
@@ -544,7 +549,7 @@ func TestPatternEarlierSkipStaysVisible(t *testing.T) {
 func TestPatternConfiguredProvider(t *testing.T) {
 	_, uid, acct, _, db := newRuleApplySvc(t)
 	svc, settings := patternsForTest(t, db, uid, &fakeCategorizer{})
-	svc.WithPatterns(settings, ai.NewPatternCategorizer, 20)
+	svc.WithPatterns(settings.source, ai.NewPatternCategorizer, 20)
 	for _, provider := range []string{"openai", "claude"} {
 		t.Run(provider, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -567,10 +572,7 @@ func TestPatternConfiguredProvider(t *testing.T) {
 				}
 			}))
 			defer server.Close()
-			_, err := settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredProvider: &provider, APIEndpoint: &server.URL, APIToken: new(provider + "-fixture"), PreferredModel: new(provider + "-model"), AutoCategorize: new(true), ConfirmCategorization: true})
-			if err != nil {
-				t.Fatal(err)
-			}
+			settings.set(&service.ResolvedProvider{Provider: provider, Endpoint: server.URL, Token: provider + "-fixture", Model: provider + "-model"})
 			sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Market"), withDescription("Private")), "bank", mediumBank)
 			sourceFor(t, db, mkTxn(t, db, uid, acct, merchant("Wire")), "bank", `{"personal_finance_category":{"primary":"TRANSFER_IN"}}`)
 			res, err := svc.Daily(t.Context(), uid, new(1))

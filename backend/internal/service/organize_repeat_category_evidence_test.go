@@ -14,7 +14,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func repeatEvidenceFixture(t *testing.T) (svc *service.CategorizationRuleService, settings *service.UserSettingsService, uid, acct, sub, shop int64, db *gorm.DB, fake *fakeCategorizer) {
+func repeatEvidenceFixture(t *testing.T) (svc *service.CategorizationRuleService, settings *testTarget, uid, acct, sub, shop int64, db *gorm.DB, fake *fakeCategorizer) {
 	t.Helper()
 	_, uid, acct, _, db = newRuleApplySvc(t)
 	fake = &fakeCategorizer{}
@@ -260,11 +260,7 @@ func TestOrganizeRepeatCategoryEvidence(t *testing.T) {
 
 		// Switching model invalidates the cache key for pending work but the
 		// history suggestion is recomputed locally and no call happens yet.
-		if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{
-			PreferredModel: new("gpt-6-luna"), AutoCategorize: new(true), ConfirmCategorization: true, ReasoningEffort: new("low"),
-		}); err != nil {
-			t.Fatal(err)
-		}
+		settings.use("gpt-6-luna", "low")
 		switched, err := svc.Preview(ctx, uid, "organize")
 		if err != nil || switched.PendingPatterns != 2 || fake.calls != 1 {
 			t.Fatalf("switched preview: %+v calls=%d %v", switched, fake.calls, err)
@@ -298,9 +294,7 @@ func TestOrganizeRepeatCategoryEvidence(t *testing.T) {
 		}
 
 		// Effort depth is part of the cache key too.
-		if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{ReasoningEffort: new("high")}); err != nil {
-			t.Fatal(err)
-		}
+		settings.use("gpt-6-luna", "high")
 		deeper, err := svc.Preview(ctx, uid, "organize")
 		if err != nil || deeper.PendingPatterns != 2 || fake.calls != 2 {
 			t.Fatalf("depth preview: %+v calls=%d %v", deeper, fake.calls, err)
@@ -319,11 +313,7 @@ func TestOrganizeRepeatCategoryEvidence(t *testing.T) {
 		}
 		// Switching back to the first model reuses its isolated cache entry
 		// without another call; history remains local.
-		if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{
-			PreferredModel: new("fixture-model"), AutoCategorize: new(true), ConfirmCategorization: true,
-		}); err != nil {
-			t.Fatal(err)
-		}
+		settings.use("fixture-model", "")
 		back, err := svc.Preview(ctx, uid, "organize")
 		if err != nil || back.PendingPatterns != 0 || fake.calls != 3 {
 			t.Fatalf("switched back: %+v calls=%d %v", back, fake.calls, err)

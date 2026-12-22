@@ -78,7 +78,7 @@ func TestReanalyzeFullRequestCycle(t *testing.T) {
 	f := newMPFixture(t)
 	svc, settings := patternsForTest(t, f.db, f.uid, f.fake)
 	w := &reanalyzeScanWire{seen: map[string]bool{}}
-	svc.WithPatterns(settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+	svc.WithPatterns(settings.source, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
 		return ai.NewPatternCategorizerWithTransport(p, w)
 	}, 20)
 	ids := map[int64]bool{}
@@ -246,7 +246,7 @@ func TestReanalyzePromptCycle(t *testing.T) {
 	f := newMPFixture(t)
 	svc, settings := patternsForTest(t, f.db, f.uid, f.fake)
 	w := &reanalyzeScanWire{}
-	svc.WithPatterns(settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+	svc.WithPatterns(settings.source, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
 		return ai.NewPatternCategorizerWithTransport(p, w)
 	}, 2)
 	for i := range 4 {

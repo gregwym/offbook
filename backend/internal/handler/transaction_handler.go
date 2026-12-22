@@ -13,6 +13,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
@@ -745,8 +746,8 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 
 	if h.globalAI != nil {
 		submittedVersion := strings.TrimSpace(c.PostForm("config_version"))
-		resolved, snapshotVersion, rerr := h.globalAI.ResolveSnapshot(c.Request.Context(), "statement_extraction", submittedVersion)
-		if errors.Is(rerr, service.ErrAIRevisionConflict) {
+		resolved, rerr := h.globalAI.ResolveVersion(c.Request.Context(), model.AIUseCaseStatementExtraction, submittedVersion)
+		if errors.Is(rerr, service.ErrAISettingsChanged) {
 			settings, gerr := h.globalAI.Get(c.Request.Context(), userID)
 			if gerr != nil {
 				h.writeImportError(c, gerr)
@@ -790,7 +791,7 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 			MIME:     mimeForUpload(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
 			Data:     data,
 		}
-		job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, snapshotVersion, c.PostForm("allow_duplicate") == "true")
+		job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, submittedVersion, c.PostForm("allow_duplicate") == "true")
 		if serr != nil {
 			h.writeImportError(c, serr)
 			return

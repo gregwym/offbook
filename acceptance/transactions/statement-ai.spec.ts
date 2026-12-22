@@ -99,7 +99,7 @@ test('global statement extraction works across entries, upload limits, resume an
     })
     const connID = connReply.data.id
     await api(cookie, 'PUT', '/ai/use-cases/statement_extraction', {
-      connection_id: connID, model: 'gpt-6-luna', effort: 'high', revision: 0, confirmed: true,
+      connection_id: connID, model: 'gpt-6-luna', effort: 'high',
     })
     const accountReply = await api(cookie, 'POST', '/accounts', {
       name: accountName, institution_slug: 'manual', account_type: 'checking', currency: 'USD',

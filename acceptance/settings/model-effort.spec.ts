@@ -21,16 +21,16 @@ function initialSettings() {
     can_manage: true,
     version: 'v-browser-effort',
     connections: [
-      { id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true, revision: 1, used_by: ['statement_extraction'] },
+      { id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true, used_by: ['statement_extraction'] },
     ],
     use_cases: [
-      { key: 'categorization', enabled: false, model: '', effort: null, revision: 0 },
+      { key: 'categorization', enabled: false, model: '', effort: null },
       {
         key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary',
-        protocol: 'openai', host: 'api.openai.com', model: 'model-alpha', effort: 'low', revision: 1,
+        protocol: 'openai', host: 'api.openai.com', model: 'model-alpha', effort: 'low',
       },
-      { key: 'personal_qa', enabled: false, model: '', effort: null, revision: 0 },
-      { key: 'household_qa', enabled: false, model: '', effort: null, revision: 0 },
+      { key: 'personal_qa', enabled: false, model: '', effort: null },
+      { key: 'household_qa', enabled: false, model: '', effort: null },
     ],
   }
 }
@@ -64,7 +64,6 @@ async function mockAPI(page: Page) {
           ...uc,
           model: String(body.model ?? ''),
           effort: body.effort ?? null,
-          revision: Number(uc.revision) + 1,
         } : uc),
       }
       return json(route, { data: settings })
@@ -133,7 +132,7 @@ async function runFlow(page: Page) {
   await section.getByRole('button', { name: 'Save for everyone' }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0]).toEqual({
-    connection_id: 1, model: 'model-future', effort: 'future-level', revision: 1, config_version: 'v-browser-effort', confirm: false,
+    connection_id: 1, model: 'model-future', effort: 'future-level',
   })
   await expect(section.getByText(/Statement extraction saved for everyone/)).toBeVisible()
   await expect(section.getByRole('button', { name: /Statement extraction.*model-future.*future-level/ })).toBeVisible()
@@ -144,23 +143,22 @@ async function runFlow(page: Page) {
   await expect(effort()).toHaveValue('future-level')
 
   // Typing a different listed model shows that model's options immediately,
-  // clears an incompatible draft level with a notice, and cancels cleanly.
+  // resets an unsupported draft level with a notice, and cancels cleanly.
   await modelInput.fill('sol-6-2')
   await expect.poll(optionValues).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
   await expect(effort()).toHaveValue('')
-  await expect(section.getByText(/not available for this model and was cleared in this draft/i)).toBeVisible()
+  await expect(section.getByText(/does not accept future-level, so it now uses the model default/)).toBeVisible()
   await section.getByRole('button', { name: 'Cancel' }).click()
   await expect(section.getByRole('button', { name: /Statement extraction.*model-future.*future-level/ })).toBeVisible()
 
-  // Unknown and explicitly unsupported models stay selectable with Model
-  // default and explain why no explicit level is offered. A listed model
-  // chosen after them restores its levels.
+  // A model without reported levels offers the usual ones; a model that
+  // reports none offers only its default.
   await openStatement()
   await section.getByRole('button', { name: 'Browse models' }).click()
   await list.getByRole('option', { name: 'model-unknown', exact: true }).click()
-  await expect(effort()).toBeDisabled()
-  await expect.poll(optionValues).toEqual([''])
-  await expect(section.getByText(/No effort metadata was returned for this model ID/)).toBeVisible()
+  await expect(effort()).toBeEnabled()
+  await expect.poll(optionValues).toContain('medium')
+  await expect(section.getByText(/does not say which levels the model accepts/)).toBeVisible()
   await section.getByRole('button', { name: 'Browse models' }).click()
   await list.getByRole('option', { name: 'model-off', exact: true }).click()
   await expect(effort()).toBeDisabled()

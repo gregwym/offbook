@@ -23,7 +23,7 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 	ctx := context.Background()
 	g := openTestDB(t)
 	catRepo := repository.NewCategoryRepository(g)
-	svc := service.NewCategoryService(catRepo).WithDB(g)
+	svc := service.NewCategoryService(g)
 	now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
 	budgets := service.NewBudgetService(repository.NewBudgetRepository(g), catRepo).WithNow(func() time.Time { return now })
 	dash := service.NewDashboardService(

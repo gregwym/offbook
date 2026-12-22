@@ -361,12 +361,6 @@ func (r *classificationQueueRepo) UpdateAnalysisJobProgress(ctx context.Context,
 	return r.GetAnalysisJob(ctx, id)
 }
 
-func (r *classificationQueueRepo) SetAnalysisJobWaiting(ctx context.Context, id int64, code string, now time.Time) error {
-	return r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
-		Where("id = ? AND state = 'running'", id).
-		Updates(map[string]any{"last_error": code, "locked_until": nil, "updated_at": now}).Error
-}
-
 func (r *classificationQueueRepo) ReleaseAnalysisJobLease(ctx context.Context, id int64, now time.Time) error {
 	return r.db.WithContext(ctx).Model(&model.ClassificationAnalysisJob{}).
 		Where("id = ? AND state IN ('running', 'paused')", id).

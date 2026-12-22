@@ -92,13 +92,6 @@ func TestSystemPromptIsolatedToActiveOrganize(t *testing.T) {
 			if req.Messages[0].Content != tc.want {
 				t.Fatalf("system prompt = %q, want %q", req.Messages[0].Content, tc.want)
 			}
-			bound, _, err := CategorizeRequestBound(p, cands, opts)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if bound <= len(gotBody) {
-				t.Fatalf("request bound %d does not cover payload %d", bound, len(gotBody))
-			}
 		})
 	}
 }
