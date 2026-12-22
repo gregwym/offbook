@@ -79,16 +79,20 @@ func SplitTransactionIDs(ctx context.Context, db *gorm.DB, uid int64) (map[int64
 	return out, err
 }
 
-// SaveReviewOnly marks one review-only row reviewed without touching its
-// category, ownership, tags, splits or pending state. The snapshot, state and
-// unreviewed guards make a stale organizer return false.
+// SaveReviewOnly saves the owner's review of one row the organizer does not
+// analyze, with the category they chose if any. Tags, splits and pending state
+// stay. The snapshot, state and unreviewed guards make a stale organizer
+// return false.
 func SaveReviewOnly(ctx context.Context, db *gorm.DB, t *model.Transaction, priorUpdatedAt time.Time) (bool, error) {
 	result := db.WithContext(ctx).Model(&model.Transaction{}).
 		Where("transactions.id = ? AND transactions.user_id = ? AND transactions.kind = ? AND transactions.reviewed_at IS NULL AND transactions.updated_at = ?",
 			t.ID, t.UserID, model.KindFlow, priorUpdatedAt).
 		Where("(transactions.pending OR transactions.hidden_at IS NOT NULL OR transactions.restored_after_user_delete_at IS NOT NULL OR transactions.source NOT IN ? OR EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = transactions.id))",
 			[]string{"plaid", "csv", "pdf", "photo", "manual"}).
-		UpdateColumns(map[string]any{"reviewed_at": t.ReviewedAt, "updated_at": t.UpdatedAt})
+		UpdateColumns(map[string]any{
+			"category_id": t.CategoryID, "categorization_method": t.CategorizationMethod, "categorization_rule_id": t.CategorizationRuleID,
+			"reviewed_at": t.ReviewedAt, "updated_at": t.UpdatedAt,
+		})
 	return result.RowsAffected == 1, result.Error
 }
 

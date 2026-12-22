@@ -4,16 +4,17 @@ import { useAuthStore } from '../store/authStore'
 import { analysisAction, applyRules, getAnalysisJob, startAnalysis, undoApplyRun, type StartAnalysisInput } from '../api/categorizationRules'
 import { deleteCategory, updateCategory } from '../api/categories'
 import { describeRuleChanges, formatUndoResult } from '../lib/ruleChanges'
-import type { AnalysisEstimate, AnalysisJob, ApplyResult, CategorySuggestion } from '../types/categorizationRule'
+import type { AnalysisEstimate, AnalysisJob, ApplyResult, CategorySuggestion, RefusedGroup } from '../types/categorizationRule'
 import { ModalShell } from './ModalShell'
 import { CategoryEditor, Impact } from './OrganizationPreview'
 import { NewCategoryDialog } from './NewCategoryDialog'
 import { OrganizeReviewTable, ReviewSummary } from './OrganizeReview'
 import {
   applySelection, assign, buildMerchantMatchers, carryReview, clean, draftProblem, effectiveCount, firstSentence,
-  isReviewRiskyPrepared, number, ownProposal, proposalsFor, transactions,
-  type Assignment, type CategoryDraft, type Proposal, type ReviewState,
+  isReviewRiskyPrepared, number, ownProposal, proposalsFor, transactions, withoutApplied,
+  type Assignment, type CategoryDraft, type Proposal, type ReviewDraft,
 } from '../lib/organization'
+import { clearReviewDraft, loadReviewDraft, saveReviewDraft } from '../lib/reviewDraft'
 
 // Opening the organizer only previews locally. When the confirmed model has
 // pending merchants, the owner chooses whether to analyze new merchants or
@@ -190,6 +191,20 @@ function CategorySuggestionList({ suggestions, canManageCategories, dismissed, e
   </section>
 }
 
+type ResetOptions = { keepStep?: boolean, merged?: { from: number, to: number } }
+
+// The server saves every other group, so a refused one only needs its own fix.
+function RefusedGroups({ groups, saved, onReview }: { groups: RefusedGroup[], saved: boolean, onReview?: () => void }) {
+  return <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
+    <p className="font-medium">{saved ? `${groupCount(groups.length)} could not be saved. Everything else was.`
+      : 'Nothing was saved. Your choices are still here.'}</p>
+    <ul className="space-y-1">
+      {groups.map(g => <li key={g.key} className="break-words"><b>{g.merchant}</b>: {g.reason}</li>)}
+    </ul>
+    {onReview && <button type="button" className="min-h-11 font-medium text-indigo-700" onClick={onReview}>Review these</button>}
+  </div>
+}
+
 export function OrganizeTransactions({ onChange, accountName }: {
   onChange: () => void
   accountName: (id: number) => string | undefined
@@ -219,14 +234,16 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const [since, setSince] = useState<string>()
   // First-screen choice when the confirmed model has pending merchants.
   const [choosing, setChoosing] = useState(false)
-  const [errorKind, setErrorKind] = useState<'ordinary' | 'scan' | 'offer' | 'preview'>()
+  const [errorKind, setErrorKind] = useState<'ordinary' | 'scan' | 'offer' | 'preview' | 'apply'>()
   const [activePrompt, setActivePrompt] = useState<string>()
   const [retryOfferPrompt, setRetryOfferPrompt] = useState<string>()
   const [working, setWorking] = useState('')
+  const [refused, setRefused] = useState<RefusedGroup[]>([])
   const scan = since ? { reanalyze: true, since, classification_prompt: activePrompt } : {}
   const groups = result?.groups ?? []
   const options = result?.options ?? []
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
+  const userId = useAuthStore((s) => s.user?.id ?? 0)
   const proposals = canManageCategories ? proposalsFor(groups, options, drafts) : []
   const staged = [...proposals, ...own]
   const problem = draftProblem(staged, options)
@@ -238,9 +255,22 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const picked = (g: Assignment) => picks[g.key] ?? (g.ready && !isReviewRiskyPrepared(g, riskyMatchers))
   const selected = assigned.filter(g => !g.blocked && picked(g) && effectiveCount(g, excludedSet) > 0)
   const count = selected.reduce((n, g) => n + effectiveCount(g, excludedSet), 0)
-  const left = result?.inbox && Math.max(0, result.inbox.total - selected.reduce((n, g) => n + (g.unreviewed ?? 0), 0))
+  const leftAfter = (saved: Assignment[]) =>
+    result?.inbox && Math.max(0, result.inbox.total - saved.reduce((n, g) => n + (g.unreviewed ?? 0), 0))
+  const left = leftAfter(selected)
+  const draft: ReviewDraft = {
+    state: { picks, choices, drafts, own, excluded },
+    rows: assigned.map(g => ({ key: g.key, ids: (g.transactions ?? []).map(t => t.id), picked: picked(g) })),
+  }
   const first = proposals.length ? 1 : groups.length ? 2 : 3
   const current = Math.max(step, first)
+
+  // Choices outlive this dialog: closing, reloading, a failed request or a new
+  // analysis never drops them. Only applying or discarding does.
+  useEffect(() => {
+    if (result?.dry_run && groups.length) saveReviewDraft(userId, draft)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [userId, result, picks, choices, drafts, own, excluded])
 
   function changeDraft(proposal: Proposal, draft: CategoryDraft) {
     const affected = new Set(proposal.groups.map(g => g.key))
@@ -463,6 +493,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setSuggestionErrors({})
     setOwn([])
     setAdding(undefined)
+    setRefused([])
     setStep(0)
   }
 
@@ -482,12 +513,14 @@ export function OrganizeTransactions({ onChange, accountName }: {
   }
 
   async function discardRound(target: AnalysisJob) {
+    if (loadReviewDraft(userId) && !window.confirm('Discard this analysis and the choices you made?')) return
     setBusy(true)
     setError('')
     setErrorKind(undefined)
     setMessage('')
     try {
       const discarded = await analysisAction('discard', target.id)
+      clearReviewDraft(userId)
       await refreshAfterDiscard(discarded?.discard_note || 'Analysis discarded.')
     } catch (err) {
       const code = isAxiosError<{ code?: string }>(err) ? err.response?.data?.code ?? '' : ''
@@ -509,7 +542,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     setChoosing(false)
     setJob(undefined)
     setUndoRunId(undefined)
-    setExcluded({})
+    setRefused([])
     setDismissedSuggestions({})
     setSuggestionErrors({})
   }
@@ -538,10 +571,11 @@ export function OrganizeTransactions({ onChange, accountName }: {
     }
   }
 
-  function reset(next: ApplyResult, restore?: ReviewState, options?: { keepStep?: boolean; merged?: { from: number; to: number } }) {
-    const kept = restore && carryReview(restore, assigned.map(g => ({ group: g, picked: picked(g) })), next.groups ?? [], options?.merged)
+  function reset(next: ApplyResult, { keepStep, merged }: ResetOptions = {}) {
+    const saved = loadReviewDraft(userId)
+    const kept = saved && carryReview(saved, next.groups ?? [], { merged, options: next.options })
     showResult(next)
-    if (!options?.keepStep) setStep(0)
+    if (!keepStep) setStep(0)
     setDrafts(kept?.drafts ?? {})
     setChoices(kept?.choices ?? {})
     setPicks(kept?.picks ?? {})
@@ -580,7 +614,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
       } else {
         return
       }
-      await run('preview', undefined, { picks, choices, drafts, own, excluded }, {
+      await run('preview', undefined, {
         keepStep: true,
         ...(suggestion.action === 'merge' && suggestion.target_id != null
           ? { merged: { from: suggestion.category_id, to: suggestion.target_id } } : {}),
@@ -598,28 +632,29 @@ export function OrganizeTransactions({ onChange, accountName }: {
   // name of one already waiting to be created selects that one.
   function stageCategory(key: string, name: string, parent?: number) {
     if (!canManageCategories) return 'Only an instance administrator can add shared categories.'
-    const same = staged.find(p => p.draft.mode === 'create' && clean(p.draft.name).toLowerCase() === clean(name).toLowerCase())
+    // A category only this row was going to create gives way to the new one.
+    const others = own.filter(p => Object.entries(choices).some(([row, choice]) => row !== key && choice === p.key))
+    const same = [...proposals, ...others].find(p => p.draft.mode === 'create' && clean(p.draft.name).toLowerCase() === clean(name).toLowerCase())
     if (same && same.draft.parent === parent) {
       choose(key, same.key)
     } else {
       const added = ownProposal(name, parent)
-      const problem = draftProblem([...staged, added], options)
+      const problem = draftProblem([...proposals, ...others, added], options)
       if (problem) return problem
-      setOwn([...own, added])
+      setOwn([...others, added])
       choose(key, added.key)
     }
     setAdding(undefined)
     return null
   }
 
-  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, restore?: ReviewState, options?: { keepStep?: boolean; merged?: { from: number; to: number }; working?: string; doneMessage?: string }): Promise<boolean | undefined> {
+  async function run(action: 'preview' | 'analyze-new' | 'retry-ordinary' | 'apply' | 'undo' | 'offer' | 'scan-retry' | 'reanalyze', guidance = activePrompt, options?: ResetOptions & { working?: string, doneMessage?: string }): Promise<boolean | undefined> {
     setBusy(true)
     setError('')
     setErrorKind(undefined)
     setMessage('')
     setWorking(options?.working ?? (action === 'offer' ? 'Preparing the re-analysis estimate. This won’t call the model.'
       : action === 'scan-retry' ? 'Refreshing the estimate for the remaining work. This won’t call the model.'
-      : action === 'preview' && restore ? staleApplyNotice
       : action === 'preview' || action === 'retry-ordinary' ? 'Checking transactions and building choices…'
       : ''))
     try {
@@ -629,6 +664,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         const undo = await undoApplyRun(runId)
         setMessage(formatUndoResult(undo) + (undo.retained_categories ? ' Categories still in use were kept.' : ''))
         setUndoRunId(undefined)
+        setRefused([])
         setResult(undefined)
         onChange()
         return
@@ -708,18 +744,24 @@ export function OrganizeTransactions({ onChange, accountName }: {
           adoptPreviewJob(restored)
           return true
         }
-        reset(next, restore, options)
+        reset(next, options)
         if (options?.doneMessage) setMessage(options.doneMessage)
         setChoosing(!since && !!next.model && (next.pending_patterns ?? 0) > 0)
         adoptPreviewJob(next)
         return true
       }
+      setRefused([])
       const next = await applyRules('organize', false, groups.length
         ? { ...applySelection(selected, excludedSet), ...scan }
         : since ? scan : undefined)
       if (next.run_id) setUndoRunId(next.run_id)
+      const failed = new Set(next.refused?.map(g => g.key))
+      const saved = selected.filter(g => !failed.has(g.key))
+      const waiting = leftAfter(saved)
+      saveReviewDraft(userId, withoutApplied(draft, groups, new Set(saved.map(g => g.key))))
+      setRefused(next.refused ?? [])
       setResult(next)
-      setMessage((changes(next) || 'Nothing changed') + '.' + (left === undefined ? '' : ' ' + stillToReview(left) + '.'))
+      setMessage((changes(next) || 'Nothing changed') + '.' + (waiting === undefined ? '' : ' ' + stillToReview(waiting) + '.'))
       onChange()
     } catch (err) {
       if (action === 'offer' || action === 'scan-retry') {
@@ -734,15 +776,23 @@ export function OrganizeTransactions({ onChange, accountName }: {
         setResult(undefined)
         return false
       }
-      const responseData = isAxiosError<{ code?: string; error?: string }>(err) ? err.response?.data : undefined
+      const responseData = isAxiosError<{ code?: string; error?: string; refused?: RefusedGroup[] }>(err) ? err.response?.data : undefined
       if (action === 'apply' && responseData?.code === 'PATTERN_CHANGED') {
-        const refreshed = await run('preview', undefined, { picks, choices, drafts, own, excluded })
+        const refreshed = await run('preview', undefined, { working: staleApplyNotice })
         if (refreshed) setMessage(staleApplyNotice)
         return refreshed
       }
-      if (action === 'apply' && responseData?.code === 'ORGANIZE_SELECTION_INVALID') {
-        const reason = typeof responseData.error === 'string' ? responseData.error.trim() : ''
-        setError(reason || 'Check the selection and try again.')
+      if (action === 'apply') {
+        const invalid = responseData?.code === 'ORGANIZE_SELECTION_INVALID'
+        if (invalid && responseData.refused?.length) {
+          setRefused(responseData.refused)
+          return false
+        }
+        // Whatever went wrong, the review stays open and Try again resends it.
+        const reason = invalid && typeof responseData.error === 'string' ? responseData.error.trim() : ''
+        setError(reason || preparationError(err, 'finish organizing'))
+        setErrorKind('apply')
+        if (!invalid) onChange()
         return false
       }
       if (action === 'undo') {
@@ -752,10 +802,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
         onChange()
         return false
       }
-      setErrorKind(action === 'analyze-new' ? 'ordinary' : undefined)
+      setErrorKind('ordinary')
       setError(preparationError(err, 'finish organizing'))
-      setResult(undefined)
-      onChange()
       return false
     } finally {
       setWorking('')
@@ -767,6 +815,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
     if (errorKind === 'scan') void run('scan-retry')
     else if (errorKind === 'ordinary') void run('retry-ordinary')
     else if (errorKind === 'offer') void run('offer', retryOfferPrompt)
+    else if (errorKind === 'apply') void run('apply')
     else void run('preview')
   }
 
@@ -842,6 +891,8 @@ export function OrganizeTransactions({ onChange, accountName }: {
           <span className="text-gray-600">Unapplied suggestions from this analysis round.</span>
           <button type="button" disabled={busy} className="min-h-10 font-medium text-indigo-700" onClick={() => void discardRound(discardTarget)}>Discard</button>
         </p>}
+        {!activeJob && refused.length > 0 && <RefusedGroups groups={refused} saved={!result?.dry_run}
+          onReview={busy || work && current === 2 ? undefined : () => result?.dry_run ? setStep(2) : void run('preview')} />}
         {!activeJob && !failedJob && message && <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{message}</p>}
         {!activeJob && !failedJob && result?.discard_note && result.discard_note !== message &&
           <p role="status" className="rounded-xl bg-gray-50 p-4 text-gray-700">{result.discard_note}</p>}

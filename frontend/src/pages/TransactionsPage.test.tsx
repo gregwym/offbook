@@ -307,7 +307,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(bodies.some(b => b.analyze)).toBe(false)
   })
 
-  it('shows review-only pending and split rows unchecked without a category picker and submits only review', async () => {
+  it('shows review-only pending and split rows unchecked and submits only review', async () => {
     const calls: Record<string, unknown>[] = []
     const base = { account_id: 1, source: 'plaid', direction: 'debit', amount: '-12', symbol: 'USD',
       from: 'Uncategorized', from_id: 0, to: 'Uncategorized', budget_from: 'No active budget', budget_to: 'No active budget',
@@ -315,9 +315,9 @@ describe('TransactionsPage review inbox (#424)', () => {
     const ready = { ...base, key: 'ready', merchant: 'Shop', count: 2, unreviewed: 2,
       from: 'Groceries', from_id: 1, to: 'Groceries', review: false, reason: 'Matches the current category' }
     const pending = { ...base, key: 'pending', merchant: 'Late Pending', count: 1, unreviewed: 1,
-      review_only: true, status: 'Pending', no_suggestion: true, reason: 'Pending · marks reviewed only' }
+      review_only: true, status: 'Pending', no_suggestion: true, reason: 'Pending' }
     const split = { ...base, key: 'split', merchant: 'Split Cafe', count: 1, unreviewed: 1,
-      review_only: true, status: 'Split', no_suggestion: true, reason: 'Split · marks reviewed only' }
+      review_only: true, mark_only: true, status: 'Split', no_suggestion: true, reason: 'Split' }
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const body = await request.json() as { dry_run?: boolean }
       calls.push(body)
@@ -333,7 +333,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     const splitBox = screen.getByRole('checkbox', { name: 'Select Split Cafe' })
     expect(pendingBox).not.toBeChecked()
     expect(splitBox).not.toBeChecked()
-    expect(screen.queryByRole('button', { name: 'Category for Late Pending' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Category for Late Pending' })).toHaveTextContent('Leave uncategorized')
     expect(screen.queryByRole('button', { name: 'Category for Split Cafe' })).toBeNull()
     expect(screen.getByText('Pending · waiting for the bank to post')).toBeVisible()
     expect(screen.getByText('Split · marks reviewed only')).toBeVisible()
@@ -363,7 +363,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     const ready = { ...base, key: 'ready', merchant: 'Corner Market', count: 1, unreviewed: 1,
       to: 'Groceries', changes_category: true, review: false, no_suggestion: false, reason: 'Bank mapping' }
     const pending = { ...base, key: 'waiting', merchant: 'Alder Ferry', count: 1, unreviewed: 1,
-      review_only: true, status: 'Pending', no_suggestion: true, reason: 'Pending · waiting for the bank to post; not sent for analysis while pending; marks reviewed only' }
+      review_only: true, status: 'Pending', no_suggestion: true, reason: 'Pending · waiting for the bank to post; not sent for analysis while pending' }
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
       const body = await request.json() as { dry_run?: boolean, selected?: string[] }
       calls.push(body)
@@ -380,7 +380,7 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.getByText('Pending · waiting for the bank to post')).toBeVisible()
     const waiting = screen.getByRole('checkbox', { name: 'Select Alder Ferry' })
     expect(waiting).not.toBeChecked()
-    expect(screen.queryByRole('button', { name: 'Category for Alder Ferry' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Category for Alder Ferry' })).toHaveTextContent('Leave uncategorized')
     expect(screen.getByRole('checkbox', { name: 'Select Corner Market' })).toBeChecked()
     press('Continue')
     expect(screen.getByText('Uncategorized → Groceries')).toBeVisible()
@@ -547,16 +547,15 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(calls).toEqual([{ scope: 'organize', dry_run: true }])
   })
 
-  it('proposes a missing parent with its child and keeps report-limited suggestions visible', async () => {
+  it('proposes a missing parent with its child', async () => {
     const calls: Record<string, unknown>[] = []
-    const limit = 'Applying this category would change how this investment activity appears in reports; kept as a proposal with reports unchanged'
     const base = { count: 2, unreviewed: 2, direction: 'debit', from: 'Uncategorized', from_id: 0,
       amount: '-20', symbol: 'USD', create: true, reliable: true, review: true, changes_category: true,
       parent: 'Investments', parent_new: true, budget_from: 'No active budget', budget_to: 'No active budget' }
     const groups = [
       { ...base, key: 'rewards', merchant: 'Rewards Activity', to: 'Rewards', reason: 'Regular rewards' },
       { ...base, key: 'dividends', merchant: 'Dividend Activity', to: 'Dividends', reliable: false,
-        reason: 'AI 90% · dividend · ' + limit, limitation: limit },
+        reason: 'AI 90% · dividend' },
     ]
     const options = [{ id: 1, name: 'Dining', can_parent: true, budget: 'Dining' }]
     server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
@@ -572,7 +571,6 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.getByTitle('Regular rewards')).toBeVisible()
     expect(screen.getAllByText('Regular rewards')).toHaveLength(1)
     press('Continue')
-    expect(screen.getByText('Applying this category would change how this investment activity appears in reports')).toBeVisible()
     expect(screen.getByRole('checkbox', { name: 'Select Rewards Activity' })).toBeChecked()
     expect(screen.getByRole('checkbox', { name: 'Select Dividend Activity' })).not.toBeChecked()
     press('Continue')
@@ -653,7 +651,8 @@ describe('TransactionsPage review inbox (#424)', () => {
 
     await open()
     fireEvent.click(await screen.findByRole('button', { name: 'Category for Kiosk' }))
-    expect(listed()).not.toContain('Create Pets')
+    expect(listed()).toContain('Create Pets')
+    expect(screen.getByRole('button', { name: 'Category for Kiosk' })).toHaveTextContent('Pets')
     fireEvent.click(screen.getByRole('button', { name: 'Category for Kiosk' }))
     await stage('dining')
     press('Add')

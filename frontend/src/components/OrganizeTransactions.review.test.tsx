@@ -85,7 +85,7 @@ describe('OrganizeTransactions merchant review redesign', () => {
       {
         ...base, key: 'pending', merchant: 'Pending Shop', count: 1, unreviewed: 1, review: true,
         from: 'Uncategorized', from_id: 0, to: 'Uncategorized', changes_category: false, no_suggestion: true,
-        pending: true, limitation: 'This merchant is waiting for the bank.', reason: 'No reliable match',
+        pending: true, reason: 'No reliable match',
       },
     ]
     server.use(http.post(`${API}/categorization-rules/apply`, () => HttpResponse.json(preview(groups))))
@@ -117,7 +117,6 @@ describe('OrganizeTransactions merchant review redesign', () => {
     expect(cornerPicker).not.toHaveTextContent('Suggested ·')
     const pending = screen.getByRole('button', { name: 'Category for Pending Shop' }).closest('tr')!
     expect(pending).toHaveTextContent('Pending · posts later')
-    expect(pending).toHaveTextContent('This merchant is waiting for the bank')
     expect(pending).toHaveTextContent('No reliable match')
   })
 

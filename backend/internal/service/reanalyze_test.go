@@ -327,8 +327,8 @@ func TestReanalyzeEligiblePatterns(t *testing.T) {
 		case "MOVE":
 			t.Fatalf("excluded pattern analyzed: %+v", s)
 		case "UNITS":
-			if !s.Review || !s.ChangesCategory || s.To != "Shopping" || s.Limitation == "" || !strings.Contains(s.Reason, "reports") {
-				t.Fatalf("security movement proposal must stay limited: %+v", s)
+			if !s.Review || !s.ChangesCategory || s.To != "Shopping" || s.Limitation == "" {
+				t.Fatalf("security movement proposal must wait for the owner: %+v", s)
 			}
 		case "CAFE":
 			if s.Review || !s.ChangesCategory || s.To != "Groceries" {

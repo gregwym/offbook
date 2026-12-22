@@ -203,4 +203,114 @@ describe('OrganizeTransactions apply failures and counts', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('The server could not undo the last run. run is locked')
   })
+
+  async function choose(merchant: string, category: string) {
+    fireEvent.click(await screen.findByRole('button', { name: 'Category for ' + merchant }))
+    fireEvent.click(await screen.findByRole('option', { name: category }))
+  }
+
+  const twoShops = [
+    reviewGroup({ key: 'a', merchant: 'Corner Market', transactions: [{ id: 1, account_id: 1, amount: '-5' }] }),
+    reviewGroup({ key: 'b', merchant: 'Book Stall', transactions: [{ id: 2, account_id: 1, amount: '-9' }] }),
+  ]
+
+  it('keeps every choice after an apply error and retries the same submission', async () => {
+    const applies: Record<string, unknown>[] = []
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>
+      if (body.dry_run) return HttpResponse.json(preview({ inbox: { total: 2 }, groups: twoShops }))
+      applies.push(body)
+      if (applies.length === 1) return HttpResponse.json({ error: 'database restarting' }, { status: 503 })
+      return HttpResponse.json({ data: { dry_run: false, scanned: 2, updated: 2, recategorized: 2, skipped_manual: 0, run_id: 5 } })
+    }))
+    renderOrganizer()
+    await openReview()
+    await choose('Corner Market', 'Dining')
+    await choose('Book Stall', 'Groceries')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 transactions' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('The server could not finish organizing. database restarting')
+    fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+    expect(screen.getByRole('button', { name: 'Category for Corner Market' })).toHaveTextContent('Dining')
+    expect(screen.getByRole('button', { name: 'Category for Book Stall' })).toHaveTextContent('Groceries')
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(await screen.findByText('2 changed category. Nothing left to review.')).toBeVisible()
+    expect(applies[0]).toEqual({ scope: 'organize', selected: ['a', 'b'], choices: { a: 2, b: 1 } })
+    expect(applies[1]).toEqual(applies[0])
+  })
+
+  it('keeps choices when every group is refused', async () => {
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>
+      if (body.dry_run) return HttpResponse.json(preview({ groups: [twoShops[0]] }))
+      return HttpResponse.json({ code: 'ORGANIZE_SELECTION_INVALID', error: 'Corner Market: chosen category is not available',
+        refused: [{ key: 'a', merchant: 'Corner Market', reason: 'chosen category is not available' }] }, { status: 422 })
+    }))
+    renderOrganizer()
+    await openReview()
+    await choose('Corner Market', 'Dining')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 1 transaction' }))
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('Nothing was saved. Your choices are still here.')
+    expect(alert).toHaveTextContent('Corner Market: chosen category is not available')
+    fireEvent.click(await screen.findByRole('button', { name: 'Review these' }))
+    expect(screen.getByRole('button', { name: 'Category for Corner Market' })).toHaveTextContent('Dining')
+    expect(screen.getByRole('checkbox', { name: 'Select Corner Market' })).toBeChecked()
+  })
+
+  it('shows saved and refused groups after a partial apply', async () => {
+    let applied = false
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>
+      if (body.dry_run) return HttpResponse.json(preview({ inbox: { total: applied ? 1 : 2 }, groups: applied ? [twoShops[1]] : twoShops }))
+      applied = true
+      return HttpResponse.json({ data: { dry_run: false, scanned: 2, updated: 1, recategorized: 1, skipped_manual: 0, run_id: 5,
+        refused: [{ key: 'b', merchant: 'Book Stall', reason: 'chosen category is not available' }] } })
+    }))
+    renderOrganizer()
+    await openReview()
+    await choose('Corner Market', 'Dining')
+    await choose('Book Stall', 'Groceries')
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 2 transactions' }))
+    expect(await screen.findByText('1 changed category. 1 transaction still needs review.')).toBeVisible()
+    expect(screen.getByRole('alert')).toHaveTextContent('1 group could not be saved. Everything else was.')
+    expect(screen.getByRole('alert')).toHaveTextContent('Book Stall: chosen category is not available')
+    expect(screen.getByRole('button', { name: 'Undo' })).toBeVisible()
+    fireEvent.click(await screen.findByRole('button', { name: 'Review these' }))
+    expect(await screen.findByRole('button', { name: 'Category for Book Stall' })).toHaveTextContent('Groceries')
+    expect(screen.getByRole('checkbox', { name: 'Select Book Stall' })).toBeChecked()
+    expect(screen.queryByRole('button', { name: 'Category for Corner Market' })).toBeNull()
+  })
+
+  it('offers a category choice on reliable, pending and investment groups', async () => {
+    const applies: Record<string, unknown>[] = []
+    const groups = [
+      { ...baseGroup, key: 'ready', merchant: 'Ready Shop' },
+      reviewGroup({ key: 'hold', merchant: 'Held Shop', review_only: true, status: 'Hidden · Pending' }),
+      reviewGroup({ key: 'split', merchant: 'Split Shop', review_only: true, mark_only: true, status: 'Split' }),
+      reviewGroup({ key: 'rebate', merchant: 'Subscription Rebate', to: 'Dining', no_suggestion: false, confidence: .9,
+        reason: 'AI 90% · rebate' }),
+    ]
+    server.use(http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+      const body = await request.json() as Record<string, unknown>
+      if (body.dry_run) return HttpResponse.json(preview({ inbox: { total: 4 }, groups }))
+      applies.push(body)
+      return HttpResponse.json({ data: { dry_run: false, scanned: 3, updated: 3, recategorized: 3, skipped_manual: 0 } })
+    }))
+    renderOrganizer()
+    await openReview()
+    const order = () => screen.getAllByRole('checkbox', { name: /^Select .* (Shop|Rebate)$/ }).map(el => el.getAttribute('aria-label'))
+    const before = order()
+    expect(screen.queryByRole('button', { name: 'Category for Split Shop' })).toBeNull()
+    await choose('Ready Shop', 'Dining')
+    await choose('Held Shop', 'Dining')
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Select Subscription Rebate' }))
+    expect(order()).toEqual(before)
+    fireEvent.click(screen.getByRole('button', { name: 'Continue' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to 3 transactions' }))
+    await waitFor(() => expect(applies).toHaveLength(1))
+    expect(applies[0]).toEqual({ scope: 'organize', selected: ['ready', 'hold', 'rebate'], choices: { ready: 2, hold: 2 } })
+  })
 })

@@ -142,6 +142,9 @@ func TestOrganizeReviewOnly(t *testing.T) {
 		}
 		return g
 	}
+	if byMerchant["LATE PENDING"].MarkOnly || !byMerchant["SPLIT CAFE"].MarkOnly || !byMerchant["BOTH PENDING SPLIT"].MarkOnly {
+		t.Fatalf("only split rows are limited to marking reviewed: %+v", p.Groups)
+	}
 	keyPending := checkGroup("LATE PENDING", "Pending · Hidden", "Uncategorized", 0).Key
 	keySplit := checkGroup("SPLIT CAFE", "Split", "Groceries", groceries).Key
 	keyBoth := checkGroup("BOTH PENDING SPLIT", "Pending · Split", "Uncategorized", 0).Key
@@ -181,29 +184,16 @@ func TestOrganizeReviewOnly(t *testing.T) {
 		}
 	}
 
-	// Review-only groups refuse forged category choices and drafts.
-	for _, tc := range []struct {
-		name    string
-		choices map[string]int64
-		creates map[string]service.PatternCategory
-	}{
-		{name: "category choice", choices: map[string]int64{keyPending: shopping}},
-		{name: "zero choice", choices: map[string]int64{keyPending: 0}},
-		{name: "new category", creates: map[string]service.PatternCategory{keyPending: {Name: "Forged"}}},
+	// Each split part has its own category, so a group choice has no meaning.
+	for name, req := range map[string]service.PatternRequest{
+		"category choice": {Choices: map[string]int64{keySplit: shopping}},
+		"new category":    {Creates: map[string]service.PatternCategory{keySplit: {Name: "Split Forged"}}},
 	} {
-		if _, err := svc.Organize(ctx, uid, false, service.PatternRequest{
-			Selected: []string{keyPending}, Choices: tc.choices, Creates: tc.creates,
-		}); !errors.As(err, new(*service.OrganizeSelectionError)) {
-			t.Fatalf("%s: want OrganizeSelectionError, got %v", tc.name, err)
+		req.Selected = []string{keySplit}
+		if _, err := svc.Organize(ctx, uid, false, req); !errors.As(err, new(*service.OrganizeSelectionError)) {
+			t.Fatalf("split %s: want OrganizeSelectionError, got %v", name, err)
 		}
-		got := unreviewed(pending.ID)
-		if got.CategoryID != nil || got.CategorizationMethod != nil {
-			t.Fatalf("%s: forged request changed row %d: %+v", tc.name, pending.ID, got)
-		}
-	}
-	var forged int64
-	if err := db.Model(&model.Category{}).Where("user_id = ? AND name = ?", uid, "Forged").Count(&forged).Error; err != nil || forged != 0 {
-		t.Fatalf("forged category was created: count=%d err=%v", forged, err)
+		sameSplits(baseline[split.ID], unreviewed(split.ID))
 	}
 
 	// Another user cannot see or settle these rows with a stolen key.

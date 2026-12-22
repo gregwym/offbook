@@ -41,24 +41,34 @@ func (s *CategorizationRuleService) WithGlobalPatterns(settings *GlobalAISetting
 
 var ErrPatternChanged = errors.New("patterns changed; preview again")
 
-// OrganizeSelectionError refuses an invalid Organize request without treating
-// it as a stale preview. The message names the group and reason in English,
-// without transaction details.
+// RefusedGroup is one submitted group Organize could not save, with the
+// reason in English and without transaction details.
+type RefusedGroup struct {
+	Key      string `json:"key"`
+	Merchant string `json:"merchant"`
+	Reason   string `json:"reason"`
+}
+
+// OrganizeSelectionError means nothing submitted could be saved. It is not a
+// stale preview: the owner's choices are still valid input to correct.
 type OrganizeSelectionError struct {
-	Group  string
-	Reason string
+	Refused []RefusedGroup
 }
 
 func (e *OrganizeSelectionError) Error() string {
-	return fmt.Sprintf("group %q: %s", e.Group, e.Reason)
+	parts := make([]string, 0, len(e.Refused))
+	for _, r := range e.Refused {
+		parts = append(parts, fmt.Sprintf("group %q: %s", r.Merchant, r.Reason))
+	}
+	return strings.Join(parts, "; ")
 }
 
-func selectionInvalid(g *pattern, reason string) error {
+func refusal(g *pattern, reason string) RefusedGroup {
 	label := strings.TrimSpace(g.Merchant)
 	if label == "" || strings.HasPrefix(label, "Unidentified #") {
 		label = "unidentified " + g.Direction + " group"
 	}
-	return &OrganizeSelectionError{Group: label, Reason: reason}
+	return RefusedGroup{Key: g.Key, Merchant: label, Reason: reason}
 }
 
 // logPatternChanged records why a request still needs a fresh preview without
@@ -153,19 +163,22 @@ type PatternGroup struct {
 	From       string `json:"from"`
 	To         string `json:"to"`
 	// The existing category To names. Names repeat under different parents.
-	ToID            int64           `json:"to_id,omitempty"`
-	Parent          string          `json:"parent,omitempty"`
-	ParentNew       bool            `json:"parent_new,omitempty"`
-	Create          bool            `json:"create,omitempty"`
-	Reason          string          `json:"reason"`
-	Evidence        string          `json:"evidence,omitempty"`
-	Reliable        bool            `json:"reliable,omitempty"`
-	Review          bool            `json:"review"`
-	ReviewOnly      bool            `json:"review_only,omitempty"`
+	ToID       int64  `json:"to_id,omitempty"`
+	Parent     string `json:"parent,omitempty"`
+	ParentNew  bool   `json:"parent_new,omitempty"`
+	Create     bool   `json:"create,omitempty"`
+	Reason     string `json:"reason"`
+	Evidence   string `json:"evidence,omitempty"`
+	Reliable   bool   `json:"reliable,omitempty"`
+	Review     bool   `json:"review"`
+	ReviewOnly bool   `json:"review_only,omitempty"`
+	// MarkOnly groups hold split transactions, whose categories live on the
+	// split parts, so the group can only be marked reviewed.
+	MarkOnly        bool            `json:"mark_only,omitempty"`
 	Status          string          `json:"status,omitempty"`
 	NoSuggestion    bool            `json:"no_suggestion,omitempty"`
 	Pending         bool            `json:"pending,omitempty"`
-	Limitation      string          `json:"limitation,omitempty"`
+	Limitation      string          `json:"-"`
 	FromID          int64           `json:"from_id"`
 	ChangesCategory bool            `json:"changes_category"`
 	ChangesTags     bool            `json:"changes_tags"`
@@ -1352,12 +1365,6 @@ func (b *patternBook) propose(g *pattern, threshold float64, daily bool) bool {
 		g.Review = true
 		g.Reliable = false
 		g.NoSuggestion = false
-		if !strings.Contains(g.Reason, limit) {
-			if g.Reason != "" {
-				g.Reason += " · "
-			}
-			g.Reason += limit
-		}
 	} else {
 		g.Limitation = ""
 	}
@@ -1717,7 +1724,7 @@ func (r *patternRow) count(res *ApplyResult) {
 
 func (b *patternBook) canParent(id int64) bool {
 	c, ok := b.cats[id]
-	return ok && id != 0 && c.ParentID == nil && c.Slug != "transfer"
+	return ok && id != 0 && c.ParentID == nil
 }
 
 type PatternOption struct {
@@ -1887,7 +1894,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		for id := range excludedIDs {
 			if !allowed[id] {
-				return res, &OrganizeSelectionError{Group: "excluded transactions", Reason: "excluded transaction is not in a selected group"}
+				return res, &OrganizeSelectionError{Refused: []RefusedGroup{{Merchant: "excluded transactions", Reason: "excluded transaction is not in a selected group"}}}
 			}
 		}
 		// Excluding either leg of a paired investment trade excludes both,
@@ -1930,107 +1937,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		}
 		if selected[g.Key] {
 			delete(selected, g.Key)
-			id := req.Choices[g.Key]
-			if g.ReviewOnly {
-				// Review-only groups mark rows reviewed and never change their
-				// category, so any category draft or choice is refused.
-				if _, ok := req.Creates[g.Key]; ok {
-					return res, selectionInvalid(g, "review-only groups cannot create a category")
-				}
-				if _, ok := req.Choices[g.Key]; ok {
-					return res, selectionInvalid(g, "review-only groups cannot choose a category")
-				}
-				now := time.Now().UTC().Truncate(time.Microsecond)
-				for i := range g.rows {
-					r := &g.rows[i]
-					r.after, r.changedRule = r.before, false
-					r.after.ReviewedAt = new(now)
-					r.after.UpdatedAt = now
-				}
-			} else if draft, ok := req.Creates[g.Key]; ok {
-				name := strings.Join(strings.Fields(draft.Name), " ")
-				if !g.Review {
-					return res, selectionInvalid(g, "this group does not accept a new category")
-				}
-				if id != 0 {
-					return res, selectionInvalid(g, "choose a category or a new category, not both")
-				}
-				if name == "" {
-					return res, selectionInvalid(g, "new category name is required")
-				}
-				if len([]rune(name)) > MaxCategoryName {
-					return res, selectionInvalid(g, "new category name is too long")
-				}
-				if draft.ParentID != nil && draft.ParentName != "" {
-					return res, selectionInvalid(g, "new category parent is ambiguous")
-				}
-				g.Create = true
-				g.To = name
-				g.parentID = draft.ParentID
-				g.newParent = ""
-				g.ParentNew = false
-				if parentName := strings.Join(strings.Fields(draft.ParentName), " "); parentName != "" {
-					if len([]rune(parentName)) > MaxCategoryName {
-						return res, selectionInvalid(g, "parent category name is too long")
-					}
-					if strings.EqualFold(parentName, name) {
-						return res, selectionInvalid(g, "parent category must differ from the new category")
-					}
-					if pid, ok := b.findCategoryByName(parentName); ok {
-						if !b.canParent(pid) {
-							return res, selectionInvalid(g, "parent category cannot be used as a parent")
-						}
-						g.parentID = &pid
-						g.Parent = b.cats[pid].Name
-					} else {
-						g.newParent = parentName
-						g.ParentNew = true
-						g.Parent = parentName
-					}
-				}
-				if g.parentID != nil && !b.canParent(*g.parentID) {
-					return res, selectionInvalid(g, "chosen parent category cannot be used as a parent")
-				}
-				if limit := b.investmentLimit(g, 0, true); limit != "" {
-					return res, selectionInvalid(g, limit)
-				}
-			} else if id != 0 {
-				if !g.Review {
-					return res, selectionInvalid(g, "this group does not accept a category choice")
-				}
-				if !slices.ContainsFunc(b.picks, func(o categorization.CategoryOption) bool { return o.ID == id }) {
-					return res, selectionInvalid(g, "chosen category is not available")
-				}
-				g.Create = false
-				if g.CanKeep && id == g.FromID {
-					// Confirm the review, not a new merchant preference.
-					g.Review = false
-					for i := range g.rows {
-						r := &g.rows[i]
-						r.after, r.changedRule = r.before, false
-						r.after.ReviewedAt = new(time.Now().UTC())
-					}
-				} else {
-					for i := range g.rows {
-						setCategory(&g.rows[i].after, id, "manual")
-					}
-				}
-			}
-			if !g.ReviewOnly && g.Review && !g.Create && id != 0 {
-				if limit := b.investmentLimit(g, id, false); limit != "" {
-					return res, selectionInvalid(g, limit)
-				}
-			}
-			if !g.ReviewOnly && g.Create {
-				if limit := b.investmentLimit(g, 0, true); limit != "" {
-					return res, selectionInvalid(g, limit)
-				}
-			}
-			if !g.ReviewOnly && g.Review && !g.Create && (g.rows[0].after.CategoryID == nil || g.NoSuggestion && id == 0) {
-				if g.rows[0].after.CategoryID == nil {
-					return res, selectionInvalid(g, "choose a category for this group")
-				}
-				return res, selectionInvalid(g, "no category suggestion is available for this group")
+			if reason := b.resolveSelection(g, req); reason != "" {
+				res.Refused = append(res.Refused, refusal(g, reason))
+				continue
 			}
 		} else if req.Selected != nil || g.Review {
 			continue
@@ -2062,6 +1971,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		return res, ErrPatternChanged
 	}
 	if len(apply) == 0 {
+		if len(res.Refused) > 0 {
+			return res, &OrganizeSelectionError{Refused: res.Refused}
+		}
 		if !daily {
 			s.attachAnalysisRound(ctx, uid, &res)
 		}
@@ -2071,42 +1983,19 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 		repo := repository.NewRuleApplyRunRepository(tx)
 		var changes []model.RuleApplyChange
 		run := &model.RuleApplyRun{UserID: uid, Scope: repository.CategorizationScopeOrganize}
-		created := map[string]int64{}
-		createdRoots := map[string]int64{}
+		created := newCategories{run: run, ids: map[string]int64{}}
 		attempted, saved := 0, 0
-		catSvc := NewCategoryService(repository.NewCategoryRepository(tx)).WithUsers(repository.NewUserRepository(tx))
 		for _, g := range apply {
 			var id int64
 			if g.Create {
-				parentID := g.parentID
-				if g.newParent != "" {
-					rootKey := strings.ToLower(strings.Join(strings.Fields(g.newParent), " "))
-					rootID := createdRoots[rootKey]
-					if rootID == 0 {
-						c, err := catSvc.Create(ctx, uid, CreateCategoryInput{Name: g.newParent})
-						if err != nil {
-							return err
-						}
-						rootID = c.ID
-						createdRoots[rootKey] = rootID
-						run.CreatedCategories = append(run.CreatedCategories, rootID)
-					}
-					parentID = &rootID
-				}
-				parentKey := int64(0)
-				if parentID != nil {
-					parentKey = *parentID
-				}
-				key := digest(strings.ToLower(g.To), parentKey)
-				id = created[key]
-				if id == 0 {
-					c, err := catSvc.Create(ctx, uid, CreateCategoryInput{Name: g.To, ParentID: parentID})
-					if err != nil {
+				var err error
+				if id, err = created.category(ctx, tx, uid, g); err != nil {
+					reason := categoryRefusal(err)
+					if reason == "" {
 						return err
 					}
-					id = c.ID
-					created[key] = id
-					run.CreatedCategories = append(run.CreatedCategories, id)
+					res.Refused = append(res.Refused, refusal(g, reason))
+					continue
 				}
 			}
 			for i := range g.rows {
@@ -2114,10 +2003,14 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 				if excludedIDs[r.before.ID] {
 					continue
 				}
+				if g.Create {
+					setCategory(&r.after, id, "manual")
+				}
 				if g.ReviewOnly {
 					if !r.changed() {
 						continue
 					}
+					r.after.UpdatedAt = time.Now().UTC().Truncate(time.Microsecond)
 					ok, err := repository.SaveReviewOnly(ctx, tx, &r.after, r.before.UpdatedAt)
 					if err != nil {
 						return err
@@ -2134,9 +2027,7 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 					changes = append(changes, change)
 					continue
 				}
-				if g.Create {
-					setCategory(&r.after, id, "manual")
-				} else if g.Review {
+				if !g.Create && g.Review {
 					setCategory(&r.after, *r.after.CategoryID, "manual")
 				}
 				if !r.changed() {
@@ -2164,6 +2055,9 @@ func (s *CategorizationRuleService) organize(ctx context.Context, uid int64, pre
 			}
 		}
 		if len(changes) == 0 {
+			if len(res.Refused) > 0 {
+				return &OrganizeSelectionError{Refused: res.Refused}
+			}
 			return nil
 		}
 		if err := repo.Create(ctx, run); err != nil {

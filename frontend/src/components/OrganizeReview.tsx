@@ -79,9 +79,9 @@ function basis(group: PatternGroup) {
 
 function statusSentence(group: Assignment) {
   if (group.markOnly) {
-    const pendingWaiting = !!group.review_only && group.from_id === 0 && (group.status ?? '').split(' · ').includes('Pending')
-    if (pendingWaiting) return 'Pending · waiting for the bank to post'
-    return group.status ? group.status + ' · marks reviewed only' : 'Marks reviewed only'
+    if (group.mark_only) return group.status ? group.status + ' · marks reviewed only' : 'Marks reviewed only'
+    if (group.from_id === 0 && (group.status ?? '').split(' · ').includes('Pending')) return 'Pending · waiting for the bank to post'
+    return group.status || reasonText(group)
   }
   return reasonText(group)
 }
@@ -145,7 +145,6 @@ function AiCell({ group, badge, warning, reason }: {
     <span className={'rounded-full px-2 py-0.5 text-[11px] font-medium ' + badge.tone} title={group.evidence}>{badge.label}</span>
     {warning && <p className="text-xs font-medium text-amber-800">{warning}</p>}
     <p className={'text-xs text-gray-600 ' + (group.markOnly ? '' : 'line-clamp-2')} title={group.reason}>{reason || '—'}</p>
-    {group.limitation && <p className="truncate text-xs text-amber-800" title={group.limitation}>{firstSentence(group.limitation)}</p>}
     {group.pending && !group.markOnly && <p className="truncate text-xs text-amber-800">Pending · posts later</p>}
   </div>
 }
@@ -268,8 +267,10 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
   const riskyOf = (g: Assignment) => riskByKey.get(g.key) ?? false
   const defaultPicked = (g: Assignment) => g.ready && !riskyOf(g)
   const picked = (g: Assignment) => picks[g.key] ?? defaultPicked(g)
+  // Sorted by the suggestion, so a row stays in place when its category changes.
+  const bucket = (g: Assignment) => reviewBucket(originals?.get(g.key) ?? g, riskyOf(g))
   const sorted = [...groups].sort((a, b) =>
-    reviewBucket(a, riskyOf(a)) - reviewBucket(b, riskyOf(b)) ||
+    bucket(a) - bucket(b) ||
     b.count - a.count ||
     a.merchant.localeCompare(b.merchant))
   const selectable = sorted.filter(g => !g.blocked)
@@ -287,8 +288,9 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
     const targetLabel = targetCategoryLabel(g, options)
     const original = originals?.get(g.key) ?? g
     const originalTarget = targetCategoryLabel(original, options)
-    const keepLabel = 'Keep ' + fromLabel
-    const editable = g.review && !g.markOnly
+    const keepLabel = g.from_mixed ? 'Keep current categories' : g.from_id ? 'Keep ' + fromLabel : 'Leave uncategorized'
+    const defaultLabel = original.markOnly || original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…' : ''
+    const editable = !g.mark_only
     const count = effectiveCount(g, excluded)
     const totals = effectiveTotals([g], excluded)
     const showStrike = !!g.from_mixed || !!g.changes_category || !!g.create ||
@@ -297,13 +299,12 @@ export function OrganizeReviewTable({ groups, originals, allGroups, options, sta
     const extras = [
       {
         value: '',
-        label: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…'
-          : (original.creation ? 'Create ' : 'Suggested · ') + originalTarget,
-        display: original.keepOnly ? keepLabel : original.blocked ? 'Choose a category…' : originalTarget,
+        label: defaultLabel || (original.creation ? 'Create ' : 'Suggested · ') + originalTarget,
+        display: defaultLabel || originalTarget,
       },
       ...staged.filter(p => p.draft.mode === 'create' && !p.groups.some(row => row.key === g.key))
         .map(p => ({ value: p.key, label: 'Create ' + destinationPath(p.draft, options), display: destinationPath(p.draft, options) })),
-      ...(g.can_keep && !original.keepOnly ? [{ value: String(g.from_id), label: keepLabel, display: keepLabel }] : []),
+      ...(g.can_keep && !original.keepOnly && !original.markOnly ? [{ value: String(g.from_id), label: keepLabel, display: keepLabel }] : []),
     ]
     const categoryProps = {
       group: g, fromLabel, targetLabel, showStrike, editable, options, choices, extras,

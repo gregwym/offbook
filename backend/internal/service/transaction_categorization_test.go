@@ -732,11 +732,27 @@ func TestPatternWizardSharedCategoryApplyUndo(t *testing.T) {
 		Creates:  map[string]service.PatternCategory{keys["cafe"]: draft, keys["bistro"]: {Name: "Coffee", ParentID: new(int64(-1))}},
 		Choices:  map[string]int64{keys["shop"]: shopping},
 	}
-	if _, err := svc.Organize(ctx, uid, false, req); !errors.As(err, new(*service.OrganizeSelectionError)) {
+	// The invalid parent refuses one group; the other two save together.
+	partial, err := svc.Organize(ctx, uid, false, req)
+	if err != nil || partial.Updated != 4 || partial.RunID == nil || len(partial.Refused) != 1 || partial.Refused[0].Key != keys["bistro"] {
+		t.Fatal(partial, err)
+	}
+	if _, err := svc.UndoApply(ctx, uid, *partial.RunID); err != nil {
 		t.Fatal(err)
 	}
 	check(false)
-	req.Creates[keys["bistro"]] = draft
+	p, err = svc.Preview(ctx, uid, "organize")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range p.Groups {
+		keys[strings.ToLower(g.Merchant)] = g.Key
+	}
+	req = service.PatternRequest{
+		Selected: []string{keys["cafe"], keys["bistro"], keys["shop"]},
+		Creates:  map[string]service.PatternCategory{keys["cafe"]: draft, keys["bistro"]: draft},
+		Choices:  map[string]int64{keys["shop"]: shopping},
+	}
 	res, err := svc.Organize(ctx, uid, false, req)
 	if err != nil || res.Updated != 6 || res.RunID == nil || f.calls != 1 {
 		t.Fatal(res, err)
