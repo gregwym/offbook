@@ -43,7 +43,7 @@ async function serve(page: Page) {
       '/me/settings': { user_id: 1, auto_price_refresh: false },
       '/ai/settings': { connections: [], use_cases: [] },
       '/categories': categories, '/accounts': [account],
-      '/categorization-rules/apply-runs/latest': null, '/categorization-rules/apply-runs/21/undo': { rows_restored: 3 },
+      '/categorization-rules/apply-runs': [], '/categorization-rules/apply-runs/21/undo': { rows_restored: 3 },
     }
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {

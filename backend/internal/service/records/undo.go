@@ -33,6 +33,9 @@ func (s *session) reverse(receiptID int64) error {
 	if err != nil {
 		return err
 	}
+	if err := s.splitsAsLeft(rows); err != nil {
+		return err
+	}
 	var positions []changeRow
 	categories := false
 	for _, r := range rows {
@@ -64,6 +67,35 @@ func (s *session) reverse(receiptID int64) error {
 	}
 	if categories {
 		repository.BumpCategoryCatalogGeneration()
+	}
+	return nil
+}
+
+// splitsAsLeft checks that the splits the receipt replaced or removed were not
+// replaced again. The lines of an entry are one decision, and the old ones
+// next to newer ones would count its amount twice.
+func (s *session) splitsAsLeft(rows []changeRow) error {
+	var removed, known []int64
+	for _, r := range rows {
+		if r.TableName != "transaction_splits" {
+			continue
+		}
+		known = append(known, r.RowID)
+		if r.After == nil {
+			removed = append(removed, r.ID)
+		}
+	}
+	if len(removed) == 0 {
+		return nil
+	}
+	var entries []int64
+	if err := s.tx.Raw(`SELECT DISTINCT transaction_id FROM transaction_splits WHERE id NOT IN ?
+		AND transaction_id IN (SELECT (before ->> 'transaction_id')::bigint FROM record_changes WHERE id IN ?) ORDER BY 1`,
+		known, removed).Scan(&entries).Error; err != nil {
+		return err
+	}
+	if len(entries) > 0 {
+		return service.NewInputError("transactions %d was split again after this receipt", entries[0])
 	}
 	return nil
 }

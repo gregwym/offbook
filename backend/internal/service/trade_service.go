@@ -33,14 +33,6 @@ var (
 // set-price surface, #373) so provenance stays inspectable.
 const priceSourceTrade = "trade"
 
-// Brokerage-style accounts are the only ones that accept trades. The
-// list mirrors the position-model intent: bank-style accounts hold a
-// single cash position and don't need trade pairing.
-var brokerageAccountTypes = map[string]struct{}{
-	"investment": {},
-	"crypto":     {},
-}
-
 // RecordTradeInput is the validated payload for POST /accounts/:id/trades.
 // Kind ∈ {"buy", "sell"}. Quantity and Price are always supplied positive;
 // the service handles sign and pairing.
@@ -129,7 +121,7 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		}
 		return nil, fmt.Errorf("trade: load account: %w", err)
 	}
-	if _, ok := brokerageAccountTypes[acct.AccountType]; !ok {
+	if !model.IsPortfolioAccountType(acct.AccountType) {
 		return nil, ErrUnsupportedAccount
 	}
 	if in.AssetID == acct.PrimaryQuoteAssetID {

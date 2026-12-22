@@ -29,9 +29,8 @@ var (
 	ErrRuleHasNoAction    = inputError("rule must set a category, rename the merchant, add tags, hide or mark reviewed")
 	// ErrRuleApplyRunNotFound: no such apply run for this user (#565).
 	ErrRuleApplyRunNotFound = inputError("rule apply run not found")
-	// ErrRuleApplyNotUndoable: the run was already undone, or a newer run
-	// exists and must be undone first (#565).
-	ErrRuleApplyNotUndoable = inputError("only your latest rules run can be undone, once")
+	// ErrRuleApplyNotUndoable: the run was already undone (#565).
+	ErrRuleApplyNotUndoable = inputError("this run was already undone")
 	// ErrAnalysisJobNotFound: no such manual analysis job for this owner.
 	ErrAnalysisJobNotFound = inputError("analysis job not found")
 )

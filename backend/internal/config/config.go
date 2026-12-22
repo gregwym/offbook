@@ -102,12 +102,6 @@ func (c Config) PlaidConfigured() bool {
 	return c.PlaidClientID != "" && c.PlaidSecret != "" && len(c.PlaidTokenKey) == 32
 }
 
-// AlphaVantageConfigured reports whether the keyed equity/ETF fallback
-// provider should be wired in alongside the always-on keyless Stooq default.
-func (c Config) AlphaVantageConfigured() bool {
-	return c.AlphaVantageAPIKey != ""
-}
-
 // ResolveAppEnv normalizes and validates APP_ENV. Empty → "dev" (the default
 // for a fresh local checkout).
 func ResolveAppEnv(raw string) (string, error) {

@@ -144,7 +144,8 @@ export function rowsFor(view: OrganizeView, draft: OrganizeDraft, canCreate: boo
       const choice = draft.choices[t.id] ?? ''
       byChoice.set(choice, [...byChoice.get(choice) ?? [], t])
     }
-    // A new transaction joins the one choice made for its merchant.
+    // A new transaction joins the one choice made for its merchant, but the
+    // owner has not seen it yet, so it is not selected.
     if (byChoice.size === 2 && byChoice.has('')) {
       const [only] = [...byChoice.keys()].filter(Boolean)
       byChoice.clear()
@@ -153,11 +154,10 @@ export function rowsFor(view: OrganizeView, draft: OrganizeDraft, canCreate: boo
     const suggested = suggestion(group)
     return [...byChoice].map(([choice, list]): OrganizeRow => {
       const target = choice ? chosen(group, choice) : suggested
-      const byDefault = choice ? list.some(t => draft.picks[t.id]) : group.ready
       return {
         key: byChoice.size > 1 ? group.key + '/' + choice : group.key,
         group, transactions: list, choice, suggested, target,
-        selected: target ? list.filter(t => draft.picks[t.id] ?? byDefault) : [],
+        selected: target ? list.filter(t => draft.picks[t.id] ?? (choice ? false : group.ready)) : [],
       }
     })
   }).sort((a, b) => Number(a.group.ready) - Number(b.group.ready) ||

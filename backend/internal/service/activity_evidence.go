@@ -113,11 +113,22 @@ func descriptionTokens(description string) map[string]struct{} {
 	return out
 }
 
+// sharedWords counts the words two descriptions have in common.
+func sharedWords(a, b string) (n int) {
+	words := descriptionTokens(a)
+	for word := range descriptionTokens(b) {
+		if _, ok := words[word]; ok {
+			n++
+		}
+	}
+	return n
+}
+
 // pickCandidate chooses the closest description among already eligible
 // occurrences, falling back to the oldest row when descriptions do not share
-// a token.
-func pickCandidate(description string, candidates []Candidate) int64 {
-	incoming := descriptionTokens(description)
+// a word. An entry in named goes by the name of another incoming row, so
+// without a shared word it is not this one.
+func pickCandidate(description string, candidates []Candidate, named map[int64]bool) int64 {
 	var best int64
 	bestScore := -1
 	for _, c := range candidates {
@@ -128,11 +139,9 @@ func pickCandidate(description string, candidates []Candidate) int64 {
 		if c.Description != nil {
 			candidate = *c.Description
 		}
-		score := 0
-		for token := range descriptionTokens(candidate) {
-			if _, ok := incoming[token]; ok {
-				score++
-			}
+		score := sharedWords(description, candidate)
+		if score == 0 && named[c.ID] {
+			continue
 		}
 		if score > bestScore || (score == bestScore && (best == 0 || c.ID < best)) {
 			best, bestScore = c.ID, score
@@ -357,7 +366,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transac
 				}
 				available = append(available, Candidate{ID: c.ID, Source: c.Source, Description: c.Description, Pending: c.Pending})
 			}
-			id := pickCandidate(input.Description, available)
+			id := pickCandidate(input.Description, available, nil)
 			if id == 0 {
 				return false, nil
 			}

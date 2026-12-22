@@ -35,8 +35,11 @@ type Refused struct {
 
 type Applied struct {
 	// RunID identifies the change for undo; nil when nothing changed.
-	RunID   *int64    `json:"run_id"`
-	Updated int       `json:"updated"`
+	RunID   *int64 `json:"run_id"`
+	Updated int    `json:"updated"`
+	// Skipped lists transactions that were removed or split meanwhile, so the
+	// chosen category does not apply to them.
+	Skipped []int64   `json:"skipped,omitempty"`
 	Refused []Refused `json:"refused,omitempty"`
 }
 
@@ -77,6 +80,11 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 			rows, err := lockRows(ctx, tx, uid, d.TransactionIDs)
 			if err != nil {
 				return err
+			}
+			for _, id := range d.TransactionIDs {
+				if !slices.ContainsFunc(rows, func(t model.Transaction) bool { return t.ID == id }) || !d.Keep && splits[id] {
+					out.Skipped = append(out.Skipped, id)
+				}
 			}
 			for i := range rows {
 				t := &rows[i]

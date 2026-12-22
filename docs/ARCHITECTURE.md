@@ -8,7 +8,7 @@ Offbook is one family's own books: accounts, transactions, holdings, balances an
 2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The backend does the arithmetic. The frontend turns a string into a number only to show or compare it, in a chart or a budget bar.
 3. **What came in is kept as it came in.** The content of bank records stays in `plaid_source_rows` and that of imported lines in `activity_evidence`, with the entry each became. What Offbook made of them can change, for example when an import is withdrawn. Reading the same thing twice changes nothing.
 4. **The owner's decision is final.** Offbook may use what it worked out as a default, a hint, or something it fills in by itself. It never uses it to refuse, change or undo what the owner entered. Only what cannot be written is refused.
-5. **Large changes can be undone.** Bulk edits, the latest rule or Organize run, imports and everything an assistant changes record what each row was before. A single edit in the web app is simply edited again.
+5. **Large changes can be undone.** Bulk edits, rule and Organize runs, imports and everything an assistant changes record what each row was before. A single edit in the web app is simply edited again.
 6. **Deleting hides.** Rows a person owns carry `deleted_at`. Audit rows and history stay.
 
 ## The parts
@@ -113,7 +113,7 @@ One backend image, one frontend image and PostgreSQL ([ADR 0041](ADR/0041-one-in
 | A reason for a category | Add a step to `organize/decide.go`. | Automatic and manual runs |
 | A file format | Implement the extractor in `service/ingestion` and register it. | Preview, matching, receipt and undo |
 | An AI provider | Add a connection in Settings. A new protocol goes in `service/ai`. | Classification and statement reading |
-| A price source | Implement `prices.Provider` and list it in `router`. | Refresh, history and valuation |
+| A price source | Implement `prices.Provider` and add it to `prices.Providers`. | Refresh, history and valuation |
 | Something an assistant can read | Add a view to `mcptools`. | Its input type is its description |
 | Something an assistant can change | Add the table to `records/tables.go` and its trigger to a migration. | Preview, retry and undo |
 | Scheduled work | Register a `jobs.Job` in `cmd/server`. | Logs, alerts and no overlapping runs |

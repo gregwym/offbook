@@ -31,7 +31,7 @@ function explain(err: unknown, task: string): string {
 
 export const active = (run?: OrganizeRun | null) => run?.state === 'running' || run?.state === 'paused'
 
-export type Saved = { runId: number | null, count: number, left: number, more: boolean, refused: { merchant: string, reason: string }[] }
+export type Saved = { runId: number | null, count: number, skipped: number, left: number, more: boolean, refused: { merchant: string, reason: string }[] }
 
 // useOrganize holds everything behind the Organize dialog: what the server
 // suggests, what the owner decided so far and the analysis in progress.
@@ -150,11 +150,12 @@ export function useOrganize(userId: number, onChange: () => void) {
     const result = await applyOrganize(sent)
     const refused = new Map((result.refused ?? []).map(r => [r.key, r.reason]))
     const done = rows.filter(r => !refused.has(r.key)).flatMap(r => r.selected)
+    const skipped = new Set(result.skipped)
     const rest = forget(draft, done)
     change(rest)
     onChange()
     setSaved({
-      runId: result.run_id, count: done.length,
+      runId: result.run_id, count: done.filter(t => !skipped.has(t.id)).length, skipped: skipped.size,
       left: Math.max(0, view!.inbox - done.filter(t => t.unreviewed).length),
       more: view!.groups.flatMap(g => g.transactions).length > done.length,
       refused: rows.filter(r => refused.has(r.key)).map(r => ({ merchant: r.group.merchant, reason: refused.get(r.key)! })),
@@ -197,6 +198,7 @@ export function useOrganize(userId: number, onChange: () => void) {
   }
 }
 
-export const savedText = ({ count, left }: Saved) =>
+export const savedText = ({ count, skipped, left }: Saved) =>
   (count ? `Saved ${transactions(count)}.` : 'Nothing was saved.') +
+  (skipped ? ` ${transactions(skipped)} ${skipped === 1 ? 'was' : 'were'} removed or split in the meantime, so the category was not changed.` : '') +
   (left ? ` ${transactions(left)} still ${left === 1 ? 'needs' : 'need'} review.` : ' Nothing left to review.')

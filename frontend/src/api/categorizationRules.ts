@@ -43,14 +43,14 @@ export async function applyRules(scope?: ApplyScope, dryRun?: boolean): Promise<
   return res.data.data
 }
 
-// The latest committed apply run, or null when rules were never applied
-// (#565).
-export async function getLatestApplyRun(): Promise<RuleApplyRun | null> {
-  const res = await apiClient.get<ApiItem<RuleApplyRun | null>>('/categorization-rules/apply-runs/latest')
+// The last run the owner started and the last automatic one, newest first,
+// without the ones already undone (#565).
+export async function getApplyRuns(): Promise<RuleApplyRun[]> {
+  const res = await apiClient.get<ApiList<RuleApplyRun>>('/categorization-rules/apply-runs')
   return res.data.data
 }
 
-// Reverts the latest apply run; rows changed since it are kept (#565).
+// Reverts an apply run; rows changed since it are kept (#565).
 export async function undoApplyRun(id: number): Promise<RuleApplyRun> {
   const res = await apiClient.post<ApiItem<RuleApplyRun>>(`/categorization-rules/apply-runs/${id}/undo`)
   return res.data.data

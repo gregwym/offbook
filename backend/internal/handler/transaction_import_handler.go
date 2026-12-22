@@ -289,7 +289,7 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 	}
 	doc := ingestion.Document{
 		Filename: fileHeader.Filename,
-		MIME:     mimeForUpload(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
+		MIME:     ingestion.MediaType(fileHeader.Header.Get("Content-Type"), fileHeader.Filename),
 		Data:     data,
 	}
 	job, created, serr := h.svc.StartStatementExtraction(c.Request.Context(), userID, id, resolved.ConnectionID, doc, &now, submittedVersion, c.PostForm("allow_duplicate") == "true")

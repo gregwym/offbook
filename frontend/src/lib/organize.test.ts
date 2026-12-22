@@ -39,6 +39,14 @@ describe('organize rows', () => {
     ])
   })
 
+  it('leaves a transaction the owner has not seen out of a choice made before it arrived', () => {
+    const draft = choose(emptyDraft(), rowsFor(view([kiosk]), emptyDraft(), true)[0], '3')
+    const v = view([group('Kiosk', [3, 9], { key: 'kiosk' })])
+    const [row] = rowsFor(v, draft, true)
+    expect([row.choice, row.transactions.map(t => t.id), row.selected.map(t => t.id)]).toEqual(['3', [3, 9], [3]])
+    expect(rowsFor(v, pick(draft, row.transactions, true), true)[0].selected.map(t => t.id)).toEqual([3, 9])
+  })
+
   it('splits a group whose transactions have different choices', () => {
     const v = view([group('Shop', [1, 2, 3])])
     const draft = { ...emptyDraft(), picks: { 1: true, 2: true }, choices: { 1: '1', 2: '3' } }

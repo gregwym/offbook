@@ -1,0 +1,70 @@
+package ingestion
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+)
+
+// MediaType is the type of a file without its parameters. The name decides
+// when the sender declared none.
+func MediaType(declared, filename string) string {
+	mt, _, _ := strings.Cut(declared, ";")
+	mt = strings.ToLower(strings.TrimSpace(mt))
+	if mt != "" && mt != "application/octet-stream" {
+		return mt
+	}
+	switch strings.ToLower(filepath.Ext(filename)) {
+	case ".pdf":
+		return "application/pdf"
+	case ".png":
+		return "image/png"
+	case ".jpg", ".jpeg":
+		return "image/jpeg"
+	case ".gif":
+		return "image/gif"
+	case ".webp":
+		return "image/webp"
+	}
+	return mt
+}
+
+// StatementKind is what an uploaded statement is stored as: pdf or photo.
+func StatementKind(doc Document) (string, error) {
+	switch MediaType(doc.MIME, doc.Filename) {
+	case "application/pdf":
+		if !strings.HasPrefix(string(doc.Data[:min(len(doc.Data), 5)]), "%PDF-") {
+			return "", ErrInvalidPDF
+		}
+		return "pdf", nil
+	case "image/png", "image/jpeg", "image/gif", "image/webp":
+		return "photo", nil
+	}
+	return "", ErrUnsupportedMediaType
+}
+
+// Prepare reads the pages of a PDF statement on this server, and renders them
+// when the model only takes images. The file is on disk only meanwhile.
+func (doc *Document) Prepare(pageImages bool) error {
+	kind, err := StatementKind(*doc)
+	if err != nil || kind != "pdf" {
+		return err
+	}
+	dir, err := os.MkdirTemp("", "offbook-statement-")
+	if err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(dir) }()
+	path := filepath.Join(dir, "statement.pdf")
+	if err := os.WriteFile(path, doc.Data, 0o600); err != nil {
+		return fmt.Errorf("prepare statement: %w", err)
+	}
+	if doc.PDF, err = AnalyzePDF(path); err != nil {
+		return err
+	}
+	if pageImages {
+		doc.PageImages, err = RenderPDFPages(path, dir)
+	}
+	return err
+}

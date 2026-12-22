@@ -45,8 +45,8 @@ func (src Sources) planViews() []View {
 		view("rules", "Your categorization rules in the order they run.", func(ctx context.Context, userID int64, _ none) (Result, error) {
 			return one(src.Rules.List(ctx, userID))
 		}),
-		view("rules.latest_run", "What the last rules run on past entries did.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			return one(src.Rules.LatestApplyRun(ctx, userID))
+		view("rules.runs", "Your last rules or Organize run and the last automatic one, unless undone.", func(ctx context.Context, userID int64, _ none) (Result, error) {
+			return one(src.Rules.ApplyRuns(ctx, userID))
 		}),
 		view("suggestions", "Suggested categories, grouped by merchant, that wait for your decision.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
 			v, err := src.Organize.View(ctx, userID)

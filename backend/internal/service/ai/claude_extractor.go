@@ -93,7 +93,7 @@ func (e *ClaudeExtractor) Name() string { return "claude" }
 // Handles reports the document types this extractor can send to Claude: PDFs,
 // common image formats, and CSV/text (the unmappable-CSV→AI fallback).
 func (e *ClaudeExtractor) Handles(mime string) bool {
-	switch normalizeMediaType(mime) {
+	switch ingestion.MediaType(mime, "") {
 	case "application/pdf",
 		"image/png", "image/jpeg", "image/gif", "image/webp",
 		"text/csv", "application/csv", "text/plain":
@@ -174,7 +174,7 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 	// a hallucinated date/amount becomes an error row, never a transaction.
 	method := doc.Method
 	if method == "" {
-		if normalizeMediaType(doc.MIME) == "application/pdf" {
+		if ingestion.MediaType(doc.MIME, "") == "application/pdf" {
 			method = "native_pdf"
 		} else {
 			method = "photo"
@@ -186,7 +186,7 @@ func (e *ClaudeExtractor) Extract(ctx context.Context, doc ingestion.Document) (
 // blockAndSource maps a document to its Anthropic content block and the
 // transactions.source value the extracted rows carry.
 func blockAndSource(doc ingestion.Document) (claudeContentBlock, string, error) {
-	mt := normalizeMediaType(doc.MIME)
+	mt := ingestion.MediaType(doc.MIME, "")
 	switch mt {
 	case "application/pdf":
 		return base64Block("document", mt, doc.Data), "pdf", nil
@@ -208,15 +208,6 @@ func base64Block(blockType, mediaType string, data []byte) claudeContentBlock {
 			Data:      base64.StdEncoding.EncodeToString(data),
 		},
 	}
-}
-
-// normalizeMediaType lowercases and strips any "; charset=..." parameter.
-func normalizeMediaType(mime string) string {
-	mime = strings.ToLower(strings.TrimSpace(mime))
-	if i := strings.IndexByte(mime, ';'); i >= 0 {
-		mime = strings.TrimSpace(mime[:i])
-	}
-	return mime
 }
 
 // parseExtractionJSON tolerates a leading/trailing markdown fence or stray

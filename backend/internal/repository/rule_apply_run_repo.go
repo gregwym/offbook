@@ -19,8 +19,9 @@ type RuleApplyRunRepository interface {
 	// AddChanges records changed rows for runID and adds len(changes) to the
 	// run's rows_changed.
 	AddChanges(ctx context.Context, runID int64, changes []model.RuleApplyChange) error
-	// Latest returns the user's most recent run, or ErrNotFound.
-	Latest(ctx context.Context, userID int64) (*model.RuleApplyRun, error)
+	// Undoable returns the last run the owner started and the last automatic
+	// one, newest first, without the ones already undone.
+	Undoable(ctx context.Context, userID int64) ([]model.RuleApplyRun, error)
 	// GetForUpdate returns the run iff it belongs to userID, locking it for
 	// the surrounding transaction; else ErrNotFound.
 	GetForUpdate(ctx context.Context, userID, id int64) (*model.RuleApplyRun, error)
@@ -59,18 +60,12 @@ func (r *ruleApplyRunRepo) AddChanges(ctx context.Context, runID int64, changes 
 		UpdateColumn("rows_changed", gorm.Expr("rows_changed + ?", len(changes))).Error
 }
 
-func (r *ruleApplyRunRepo) Latest(ctx context.Context, userID int64) (*model.RuleApplyRun, error) {
-	var run model.RuleApplyRun
-	if err := r.db.WithContext(ctx).
-		Where("user_id = ?", userID).
-		Order("id DESC").
-		First(&run).Error; err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, ErrNotFound
-		}
-		return nil, err
-	}
-	return &run, nil
+func (r *ruleApplyRunRepo) Undoable(ctx context.Context, userID int64) ([]model.RuleApplyRun, error) {
+	runs := []model.RuleApplyRun{}
+	last := r.db.Model(&model.RuleApplyRun{}).Select("max(id)").
+		Where("user_id = ? AND undone_at IS NULL", userID).Group("scope = '" + ApplyScopeAuto + "'")
+	err := r.db.WithContext(ctx).Where("id IN (?)", last).Order("id DESC").Find(&runs).Error
+	return runs, err
 }
 
 func (r *ruleApplyRunRepo) GetForUpdate(ctx context.Context, userID, id int64) (*model.RuleApplyRun, error) {

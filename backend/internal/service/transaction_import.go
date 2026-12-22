@@ -336,6 +336,18 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for _, id := range opt.Matches {
 		chosen[id] = id > 0
 	}
+	// Entries that carry the name of a line in this file belong to that line.
+	named := map[int64]bool{}
+	for i := range lines {
+		if !lines[i].row.Valid() || lines[i].row.Report() {
+			continue
+		}
+		for _, c := range lines[i].evidence.candidates(b.Rows) {
+			if c.Description != nil && sharedWords(lines[i].row.Description, *c.Description) > 0 {
+				named[c.ID] = true
+			}
+		}
+	}
 	assets := []int64{}
 	for i := range lines {
 		l := &lines[i]
@@ -417,7 +429,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 				available = append(available, c)
 			}
-			if id := pickCandidate(row.Description, available); id != 0 {
+			if id := pickCandidate(row.Description, available, named); id != 0 {
 				rr.Status, rr.Match = ImportDuplicate, id
 				e.TransactionID = &rr.Match
 				used[id] = true

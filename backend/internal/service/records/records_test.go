@@ -365,6 +365,20 @@ func TestChange_Splits(t *testing.T) {
 	}
 	b.undo(cleared)
 	split("lamp")
+
+	// The owner clears them again and splits it anew in the web app. The old
+	// lines next to the new ones would count the amount twice.
+	cleared = b.change(edit("transactions", "update", entry, fields{"splits": []fields{}}))
+	b.ok(repository.NewTransactionRepository(b.db).ReplaceSplits(t.Context(), b.user, entry, []model.TransactionSplit{
+		{TransactionID: entry, UserID: b.user, CategoryID: &food, Amount: decimal.NewFromInt(-3)},
+		{TransactionID: entry, UserID: b.user, CategoryID: &home, Amount: decimal.NewFromInt(-7)},
+	}))
+	_, err := b.svc.Undo(t.Context(), b.user, cleared.ID, false)
+	b.refused(err, "was split again after this receipt")
+	split(`"-7"`)
+	if got := fmt.Sprint(b.row("transactions", entry)["splits"]); strings.Contains(got, "lamp") {
+		t.Errorf("the old lines came back: %s", got)
+	}
 }
 
 func TestChange_Trades(t *testing.T) {

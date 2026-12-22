@@ -106,4 +106,6 @@ export type OrganizeApplied = {
   run_id: number | null
   updated: number
   refused?: { key: string, reason: string }[]
+  // Removed or split meanwhile, so the category does not apply to them.
+  skipped?: number[]
 }

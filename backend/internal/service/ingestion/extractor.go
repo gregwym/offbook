@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -167,7 +166,7 @@ func (CSVExtractor) Name() string { return "csv" }
 // Handles matches the MIME types browsers and OSes attach to .csv uploads.
 // text/plain is included because many clients send CSVs as plain text.
 func (CSVExtractor) Handles(mime string) bool {
-	switch normalizeMIME(mime) {
+	switch MediaType(mime, "") {
 	case "text/csv", "application/csv", "text/plain", "application/vnd.ms-excel":
 		return true
 	default:
@@ -220,14 +219,4 @@ func (r *Registry) For(mime string) Extractor {
 		}
 	}
 	return r.fallback
-}
-
-// normalizeMIME lowercases and strips any "; charset=..." parameter so
-// "text/csv; charset=utf-8" matches "text/csv".
-func normalizeMIME(mime string) string {
-	mime = strings.ToLower(strings.TrimSpace(mime))
-	if i := strings.IndexByte(mime, ';'); i >= 0 {
-		mime = strings.TrimSpace(mime[:i])
-	}
-	return mime
 }

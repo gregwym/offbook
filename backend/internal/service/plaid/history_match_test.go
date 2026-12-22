@@ -44,3 +44,32 @@ func TestMatchHistory(t *testing.T) {
 		})
 	}
 }
+
+// An unrelated purchase of the same amount is a new entry, not one the ledger
+// already has. A deleted one that swallowed it would lose the purchase.
+func TestMatchHistory_Names(t *testing.T) {
+	for _, tc := range []struct {
+		name, entry, row string
+		later            int // days from the entry to the row
+		deleted, paired  bool
+	}{
+		{"the bank rewords it", "Cafe", "CAFE 001", 3, false, true},
+		{"another purchase days later", "Coffee", "Pharmacy", 3, false, false},
+		{"another name on the same day", "Coffee", "SQ *BEANS", 0, false, true},
+		{"deleted, same name", "Coffee", "COFFEE", 0, true, true},
+		{"deleted, same name days later", "Coffee", "COFFEE", 2, true, true},
+		{"deleted, another name on the same day", "Coffee", "Pharmacy", 0, true, false},
+		{"deleted, another name days later", "Coffee", "Pharmacy", 3, true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			date := time.Date(2026, time.December, 4, 0, 0, 0, 0, time.UTC)
+			entries := make([]historyEntry, 1)
+			e := &entries[0]
+			e.Asset, e.Amount, e.Date, e.Text, e.Deleted = "USD", decimal.NewFromInt(-5), date, tc.entry, tc.deleted
+			row := historyRow{id: "1", asset: "USD", amount: e.Amount, date: date.AddDate(0, 0, tc.later), text: tc.row}
+			if got := matchHistory([]historyRow{row}, entries)["1"] != nil; got != tc.paired {
+				t.Errorf("paired: %v", got)
+			}
+		})
+	}
+}

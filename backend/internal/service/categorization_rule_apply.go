@@ -169,26 +169,19 @@ func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, sco
 	return result, nil
 }
 
-// LatestApplyRun returns the user's most recent committed apply run (#565),
-// or ErrRuleApplyRunNotFound when there is none.
-func (s *CategorizationRuleService) LatestApplyRun(ctx context.Context, userID int64) (*model.RuleApplyRun, error) {
-	if s.db == nil {
-		return nil, ErrRuleApplyRunNotFound
-	}
-	run, err := repository.NewRuleApplyRunRepository(s.db).Latest(ctx, userID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return nil, ErrRuleApplyRunNotFound
-	}
-	return run, err
+// ApplyRuns returns the last run the owner started and the last automatic one,
+// newest first, leaving out what was undone (#565).
+func (s *CategorizationRuleService) ApplyRuns(ctx context.Context, userID int64) ([]model.RuleApplyRun, error) {
+	return repository.NewRuleApplyRunRepository(s.db).Undoable(ctx, userID)
 }
 
-// UndoApply reverts the user's latest apply run (#565): every row it changed
+// UndoApply reverts one apply run (#565): every row it changed
 // gets its prior category, provenance, merchant, hidden, review and tag state
 // back, in one DB transaction. A row modified since the run (a manual edit, a
 // sync merge, a later rule at import) is kept as it is and counted in
-// RowsKept. Amounts and balances are never touched — a rule run doesn't
-// change them. Undoing twice, or undoing a run that isn't the latest, is
-// ErrRuleApplyNotUndoable.
+// RowsKept, so a later run over other rows does not stand in the way. Amounts
+// and balances are never touched — a rule run doesn't change them. Undoing
+// twice is ErrRuleApplyNotUndoable.
 func (s *CategorizationRuleService) UndoApply(ctx context.Context, userID, runID int64) (*model.RuleApplyRun, error) {
 	if s.db == nil {
 		return nil, ErrRuleApplyRunNotFound
@@ -206,13 +199,6 @@ func (s *CategorizationRuleService) UndoApply(ctx context.Context, userID, runID
 		if run.UndoneAt != nil {
 			return ErrRuleApplyNotUndoable
 		}
-		latest, err := runRepo.Latest(ctx, userID)
-		if err != nil {
-			return err
-		}
-		if latest.ID != run.ID {
-			return ErrRuleApplyNotUndoable
-		}
 		restored, err := runRepo.Restore(ctx, userID, run.ID)
 		if err != nil {
 			return fmt.Errorf("restore transactions: %w", err)
@@ -222,7 +208,12 @@ func (s *CategorizationRuleService) UndoApply(ctx context.Context, userID, runID
 		// pair is removed completely on undo.
 		for i := len(run.CreatedCategories) - 1; i >= 0; i-- {
 			id := run.CreatedCategories[i]
-			usage, e := categories.Usage(ctx, userID, id)
+			// The whole family files under one list. The lock keeps anyone
+			// from starting to use the category in between.
+			if err := tx.Exec("SELECT 1 FROM categories WHERE id = ? FOR UPDATE", id).Error; err != nil {
+				return err
+			}
+			usage, e := categories.GlobalUsage(ctx, id)
 			if e != nil {
 				return e
 			}

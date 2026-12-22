@@ -41,7 +41,7 @@ func NewOllamaExtractor(baseURL, model, effort string) *OllamaExtractor {
 func (e *OllamaExtractor) Name() string { return "ollama" }
 
 func (e *OllamaExtractor) Handles(mime string) bool {
-	switch normalizeMediaType(mime) {
+	switch ingestion.MediaType(mime, "") {
 	case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
 		return true
 	default:
@@ -141,7 +141,7 @@ func ollamaExtractSchema() map[string]any {
 }
 
 func (e *OllamaExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
-	mt := normalizeMediaType(doc.MIME)
+	mt := ingestion.MediaType(doc.MIME, "")
 	method := ""
 	user := extractUserPrompt
 	var images []string

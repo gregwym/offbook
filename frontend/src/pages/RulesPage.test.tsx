@@ -51,12 +51,18 @@ describe('RulesPage smoke', () => {
   // and what was kept, and the offer goes away.
   it('undoes a re-apply and says what was restored and kept', async () => {
     const undone: string[] = []
+    let applied = false
     server.use(
-      http.post(`${API}/categorization-rules/apply`, () =>
-        HttpResponse.json({
+      http.get(`${API}/categorization-rules/apply-runs`, () => {
+        const list = applied && undone.length === 0 ? [{ id: 31, scope: 'all', rows_changed: 12, created_at: '2026-10-21T12:00:00Z' }] : []
+        return HttpResponse.json({ data: list, total: list.length })
+      }),
+      http.post(`${API}/categorization-rules/apply`, () => {
+        applied = true
+        return HttpResponse.json({
           data: { scanned: 40, updated: 12, skipped_manual: 0, recategorized: 12, renamed: 0, hidden: 0, marked_reviewed: 0, tagged: 0, dry_run: false, run_id: 31 },
-        }),
-      ),
+        })
+      }),
       http.post(`${API}/categorization-rules/apply-runs/:id/undo`, ({ params }) => {
         undone.push(String(params.id))
         return HttpResponse.json({
@@ -78,25 +84,21 @@ describe('RulesPage smoke', () => {
   })
 
   it('offers undo for the last re-apply after a reload, and explains a stale undo', async () => {
-    let latestCalls = 0
+    let calls = 0
     server.use(
-      http.get(`${API}/categorization-rules/apply-runs/latest`, () => {
-        latestCalls++
-        return HttpResponse.json({
-          data:
-            latestCalls === 1
-              ? { id: 8, scope: 'all', rows_changed: 1, created_at: '2026-10-21T12:00:00Z' }
-              : { id: 8, scope: 'all', rows_changed: 1, created_at: '2026-10-21T12:00:00Z', undone_at: '2026-10-21T12:05:00Z', rows_restored: 1, rows_kept: 0 },
-        })
+      http.get(`${API}/categorization-rules/apply-runs`, () => {
+        calls++
+        const data = calls === 1 ? [{ id: 8, scope: 'all', rows_changed: 1, created_at: '2026-10-21T12:00:00Z' }] : []
+        return HttpResponse.json({ data, total: data.length })
       }),
       http.post(`${API}/categorization-rules/apply-runs/:id/undo`, () =>
-        HttpResponse.json({ error: 'only your latest rules run can be undone, once', code: 'RULE_APPLY_NOT_UNDOABLE' }, { status: 409 }),
+        HttpResponse.json({ error: 'this run was already undone', code: 'RULE_APPLY_NOT_UNDOABLE' }, { status: 409 }),
       ),
     )
     renderPage(<RulesPage />)
     expect(await screen.findByText(/Last re-apply changed 1 transaction\./)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo re-apply' }))
-    expect(await screen.findByRole('alert')).toHaveTextContent('only the latest apply run can be undone, once')
+    expect(await screen.findByRole('alert')).toHaveTextContent('That run was already undone.')
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo re-apply' })).toBeNull())
   })
 
@@ -544,12 +546,16 @@ describe('RulesPage empty state (#627)', () => {
     expect(screen.queryByRole('button', { name: /re-apply to all transactions/i })).toBeNull()
     expect(await screen.findByRole('dialog', { name: 'New rule' })).toBeTruthy()
   })
-  it('offers undo for the latest automatic classification batch', async () => {
+  it('offers undo for the last automatic run and the owner’s own run', async () => {
     const undone: string[] = []
     server.use(
-      http.get(`${API}/categorization-rules/apply-runs/latest`, () =>
-        HttpResponse.json({ data: { id: 44, scope: 'auto', rows_changed: 2, created_at: '2026-12-18T08:00:00Z' } }),
-      ),
+      http.get(`${API}/categorization-rules/apply-runs`, () => {
+        const list = [
+          { id: 44, scope: 'auto', rows_changed: 2, created_at: '2026-12-18T08:00:00Z' },
+          { id: 43, scope: 'organize', rows_changed: 5, created_at: '2026-12-18T07:00:00Z' },
+        ].filter(run => !undone.includes(String(run.id)))
+        return HttpResponse.json({ data: list, total: list.length })
+      }),
       http.post(`${API}/categorization-rules/apply-runs/:id/undo`, ({ params }) => {
         undone.push(String(params.id))
         return HttpResponse.json({ data: { id: 44, scope: 'auto', rows_changed: 2, created_at: '2026-12-18T08:00:00Z', undone_at: '2026-12-18T08:01:00Z', rows_restored: 2, rows_kept: 0 } })
@@ -560,6 +566,10 @@ describe('RulesPage empty state (#627)', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Undo automatic changes' }))
     await waitFor(() => expect(undone).toEqual(['44']))
     expect(await screen.findByText(/Undone: 2 transactions are back as they were/)).toBeTruthy()
+    expect(screen.queryByText(/Last automatic classification/)).toBeNull()
+    expect(screen.getByText('Last Organize run changed 5 transactions.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo Organize' }))
+    await waitFor(() => expect(undone).toEqual(['44', '43']))
   })
 
 })

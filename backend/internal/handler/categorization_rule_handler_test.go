@@ -50,10 +50,8 @@ func TestCategorizationRuleReorder_RequestValidation(t *testing.T) {
 	}
 }
 
-// TestCategorizationRuleApplyRuns_Routes covers the apply-run routes (#565)
-// without a DB: they register next to GET /categorization-rules/:id, "no
-// run yet" is {"data": null} rather than a 404, and an unknown run or a bad
-// id maps to 404 / 400. Restore semantics are covered by the service DB tests.
+// TestCategorizationRuleApplyRuns_Routes: an unknown run or a bad id maps to
+// 404 / 400 (#565). Restore semantics are covered by the service DB tests.
 func TestCategorizationRuleApplyRuns_Routes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
@@ -67,11 +65,10 @@ func TestCategorizationRuleApplyRuns_Routes(t *testing.T) {
 	tests := []struct {
 		name, method, path string
 		wantStatus         int
-		wantCode, wantBody string
+		wantCode           string
 	}{
-		{"latest with no run", http.MethodGet, "/api/v1/categorization-rules/apply-runs/latest", http.StatusOK, "", `{"data":null}`},
-		{"undo unknown run", http.MethodPost, "/api/v1/categorization-rules/apply-runs/42/undo", http.StatusNotFound, "RULE_APPLY_RUN_NOT_FOUND", ""},
-		{"undo bad id", http.MethodPost, "/api/v1/categorization-rules/apply-runs/x/undo", http.StatusBadRequest, "INVALID_REQUEST", ""},
+		{"undo unknown run", http.MethodPost, "/api/v1/categorization-rules/apply-runs/42/undo", http.StatusNotFound, "RULE_APPLY_RUN_NOT_FOUND"},
+		{"undo bad id", http.MethodPost, "/api/v1/categorization-rules/apply-runs/x/undo", http.StatusBadRequest, "INVALID_REQUEST"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -84,9 +81,6 @@ func TestCategorizationRuleApplyRuns_Routes(t *testing.T) {
 				if got := codeOf(t, w.Body.Bytes()); got != tc.wantCode {
 					t.Errorf("code = %q, want %q", got, tc.wantCode)
 				}
-			}
-			if tc.wantBody != "" && w.Body.String() != tc.wantBody {
-				t.Errorf("body = %s, want %s", w.Body.String(), tc.wantBody)
 			}
 		})
 	}

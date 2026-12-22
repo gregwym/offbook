@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -134,6 +135,29 @@ func TestImportStatement_CommitThenReimportIsIdempotent(t *testing.T) {
 	}
 	if n := liveTxnCount(t, g, accountID); n != 2 {
 		t.Errorf("after re-import live=%d, want 2 (no dupes)", n)
+	}
+}
+
+// Two purchases of one amount on one day, one of them known. The one that goes
+// by the known name is the duplicate, whatever the order in the file.
+func TestImportStatement_KnownNameKeepsItsEntry(t *testing.T) {
+	for _, order := range [][]string{{"Pharmacy", "Coffee Bar"}, {"Coffee Bar", "Pharmacy"}} {
+		svc, userID, accountID, g := newAtomicImportSvc(t)
+		known := mkTxn(t, g, userID, accountID, withDescription("Coffee"), func(tx *model.Transaction) {
+			tx.Amount, tx.AssetID = decimal.RequireFromString("-4.50"), testutil.LookupUSDAssetID(t, g)
+		})
+		csv := "Date,Description,Amount\n2026-05-15," + order[0] + ",-4.50\n2026-05-15," + order[1] + ",-4.50\n"
+		res, err := svc.ImportStatement(t.Context(), userID, accountID, mustExtract(t, csv), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.InsertedCount != 1 || res.DuplicateCount != 1 {
+			t.Errorf("%v: inserted %d, known %d", order, res.InsertedCount, res.DuplicateCount)
+		}
+		var added model.Transaction
+		if err := g.Where("account_id = ? AND id <> ?", accountID, known.ID).First(&added).Error; err != nil || added.Description == nil || *added.Description != "Pharmacy" {
+			t.Errorf("%v: added %+v, %v", order, added, err)
+		}
 	}
 }
 
