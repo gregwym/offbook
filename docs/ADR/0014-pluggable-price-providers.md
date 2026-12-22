@@ -170,10 +170,11 @@ only cash remains. Reading the chart makes no provider request.
 The [history client](../../backend/internal/service/prices/coinbase.go)
 requests missing completed UTC days from Coinbase Exchange via
 `GET https://api.exchange.coinbase.com/products/{pair}/candles`. It sends
-only a reviewed USD pair (BTC, ETH, SOL, ATOM, GRT or ADA), calendar
-bounds and daily granularity. The IP and pair can reveal past holdings.
+only the USD pair of a coin in the book, calendar bounds and daily
+granularity. A coin Coinbase does not list keeps its other prices. The IP and pair can reveal past holdings.
 The bounds follow the chart calendar, independent of transaction dates.
-Legacy fiat records require a matching asset name and a Plaid security leg.
+A coin that an older record filed as a currency counts when it has a coin
+name and a Plaid security leg.
 
 A positive price already visible for the same pair and UTC day at insert
 time takes precedence. Store closes at 23:59:59 UTC with source `coinbase`.

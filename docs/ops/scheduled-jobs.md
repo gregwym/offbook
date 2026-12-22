@@ -1,10 +1,7 @@
 # Scheduled Jobs
 
 Offbook runs periodic maintenance in-app via a single job runner
-(`internal/service/jobs`, [ADR-0020](../ADR/0020-in-app-job-runner.md)). This is
-separate from the **backup** timer (systemd, `infra/backup`) and the
-**auto-deploy** timer (systemd, `infra/auto-deploy`), which are host-level and
-must survive an app crash.
+(`internal/service/jobs`, [ADR-0020](../ADR/0020-in-app-job-runner.md)).
 
 ## Jobs that run in-app
 
@@ -14,6 +11,7 @@ must survive an app crash.
 | `price-refresh` | daily | Refreshes prices/FX for users who opted in via Settings (ADR-0014 §3). |
 | `ingestion-jobs-purge` | daily | Reclaims abandoned AI-import staging payloads: an `ingestion_jobs` row left at `status='extracted'` past the retention window (7 days) has its staged `extraction` JSONB nulled and moves to a terminal `failed` state. The audit row survives (append-only). |
 | `plaid-transaction-sync` | hourly, starting 3 minutes after boot | Checks active connections for accounts, bank transactions, holdings and investment transactions under the [existing product rules](plaid-production.md#connecting-an-institution). Skips busy connections and those awaiting reauthorization. Retries temporary failures on the next pass. See [ADR 0033](../ADR/0033-hourly-plaid-sync.md). |
+| `database-backup` | daily, with `BACKUP_DIR` set | Writes a dump and keeps the newest 14. See [backup and restore](backup-restore.md). |
 | `disk-space-check` | every 6h | Alerts when free disk space on `DISK_CHECK_PATH` (default `/`) drops below `LOW_DISK_THRESHOLD_PCT` (default 10%). |
 
 Automatic transaction classification is not a scheduled daily job. Changed rows committed by sync, imports, manual entry and investment history persist work in `classification_work_items`; the background worker wakes after commit, recovers unfinished items at startup and retries due items without depending on a browser. Confirmed manual Organize analysis jobs persist in `classification_analysis_jobs` and reuse the same work queue (`kind = 'manual'`), worker recovery loop and UTC-day request counter in `classification_budget_days`, so closing the browser or restarting the server continues progress and supports pause, continue and retrying only unfinished groups. Full re-analysis also makes one budgeted global category review request through the same worker and counter; its result stays suggestions-only on the job, and a failed summary retries without re-sending completed groups. Discarding a round marks only that owner-identified job discarded, stops future batches, clears its manual queue and round-owned cached suggestions/summary, and leaves automatic work, applied decisions, undo runs and spent budget calls untouched; worker writes and recovery skip discarded jobs. See [ADR 0022](../ADR/0022-ai-transaction-categorization.md) and [ADR 0035](../ADR/0035-category-patterns.md).
@@ -47,23 +45,11 @@ per window, not every run.
 
 ### Reading the logs
 
-- **Docker / compose deploy** (dev or prod flavor):
+```sh
+docker compose -p offbook-prod logs backend | grep '\[job\]'
+```
 
-  ```sh
-  docker compose -p offbook      logs backend | grep '\[job\]'   # dev
-  docker compose -p offbook-prod logs backend | grep '\[job\]'   # prod
-  # follow live:
-  docker compose -p offbook-prod logs -f backend | grep --line-buffered '\[job\]'
-  ```
-
-- **Just the failures/alerts:**
-
-  ```sh
-  docker compose -p offbook-prod logs backend | grep '\[job\]\[ALERT\]'
-  ```
-
-- **Running the server directly** (`make dev`): the same lines go to
-  `/tmp/offbook-server.log` (`command make logs`).
+With `make dev` the same lines go to `/tmp/offbook-server.log` (`command make logs`).
 
 ## Running a job manually
 
@@ -81,9 +67,4 @@ cd backend && go run ./cmd/ingestion-jobs-purge --retention-days 14 # custom win
 
 ## Failure handling
 
-A job failure is logged, alerted through the `Notifier` seam, and — because
-panics are recovered per run — never crashes the server or the other jobs. The
-M13 notifier (#360) is wired in `cmd/server/main.go` via
-`internal/service/notify.Build(cfg, log.Printf)`, replacing `jobs.LogNotifier`;
-see `docs/ops/monitoring.md` for the full alerting surface (job failures,
-Plaid item errors, backup/deploy failures, low disk) and env vars.
+A failure or panic in one run is logged and sent as an [alert](monitoring.md). It stops neither the server nor the other jobs, and the next run tries again.

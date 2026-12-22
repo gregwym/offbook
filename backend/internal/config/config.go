@@ -28,6 +28,7 @@ type Config struct {
 	FrontendURL    string
 	MigrationsPath string
 	SessionSecret  string
+	BackupDir      string // BACKUP_DIR: where database dumps go; empty turns them off
 
 	// Plaid (M3+). Optional as a group; if PlaidClientID is set then
 	// PlaidSecret and PlaidTokenKey must also be set or Load() returns an error.
@@ -188,6 +189,7 @@ func Load() (Config, error) {
 		FrontendURL:              getenv("FRONTEND_URL", "http://localhost:5173"),
 		MigrationsPath:           getenv("MIGRATIONS_PATH", "migrations"),
 		SessionSecret:            os.Getenv("SESSION_SECRET"),
+		BackupDir:                os.Getenv("BACKUP_DIR"),
 		PlaidClientID:            os.Getenv("PLAID_CLIENT_ID"),
 		PlaidSecret:              os.Getenv("PLAID_SECRET"),
 		PlaidEnv:                 getenv("PLAID_ENV", "sandbox"),

@@ -130,7 +130,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	budgetSvc := service.NewBudgetService(budgetRepo, categoryRepo)
 	budgetHandler := handler.NewBudgetHandler(budgetSvc)
 
-	dashboardHandler := handler.NewDashboardHandler(dashboardSvc, budgetSvc)
+	dashboardHandler := handler.NewDashboardHandler(dashboardSvc)
 
 	savingsGoalRepo := repository.NewSavingsGoalRepository(gormDB)
 	savingsGoalSvc := service.NewSavingsGoalService(savingsGoalRepo, accountRepo)

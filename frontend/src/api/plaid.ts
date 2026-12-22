@@ -68,14 +68,6 @@ export async function dismissSyncError(errorID: number): Promise<void> {
   await apiClient.post(`/plaid/errors/${errorID}/dismiss`)
 }
 
-// resetSandboxItemLogin forces plaidItemID into ITEM_LOGIN_REQUIRED via
-// Plaid's sandbox-only endpoint. 404s on any non-sandbox instance — only
-// used by acceptance tests to exercise the #364 reconnect flow
-// deterministically, never a normal-user code path.
-export async function resetSandboxItemLogin(itemID: string): Promise<void> {
-  await apiClient.post(`/plaid/items/${encodeURIComponent(itemID)}/sandbox/reset-login`)
-}
-
 export function needsPlaidRelinkReview(err: unknown): boolean {
   return isAxiosError<ApiError>(err) && err.response?.data.code === 'PLAID_RELINK_REVIEW'
 }

@@ -4,7 +4,7 @@
 Accepted
 
 ## Context
-M0–M2 modeled Offbook as a single-user app. A self-hosted family instance needs to host multiple users and let some of them share a financial view. Designs (`docs/designs/App Hierarchy v4.html`, v4 · lifecycle locked) settled the model: one instance, many users, optional household membership, and a binary scope picker. This ADR ratifies it.
+M0–M2 modeled Offbook as a single-user app. A self-hosted family instance needs to host multiple users and let some of them share a financial view. Designs settled the model: one instance, many users, optional household membership, and a binary scope picker. This ADR ratifies it.
 
 ## Decision
 

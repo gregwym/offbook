@@ -1,4 +1,4 @@
-# Overlay for the lost-volume backup→restore drill (drill.sh, #605). Layer it on
+# Overlay for the lost-volume backup and restore drill (drill.sh). Layer it on
 # the base stack as its own compose project (offbook-drill) so the drill never
 # touches a dev, QA or prod instance:
 #
@@ -22,6 +22,7 @@ services:
     env_file: !reset []
     environment:
       SESSION_SECRET: ${DRILL_SESSION_SECRET:?drill.sh sets a throwaway secret}
+      BACKUP_DIR: /backups
 
 volumes:
   drill_postgres_data:

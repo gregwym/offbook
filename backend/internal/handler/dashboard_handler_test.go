@@ -25,7 +25,7 @@ func TestDashboard_MonthValidation(t *testing.T) {
 		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), 7))
 		c.Next()
 	})
-	handler.NewDashboardHandler(service.NewDashboardService(nil, nil, nil, nil), nil).Register(api)
+	handler.NewDashboardHandler(service.NewDashboardService(nil, nil, nil, nil)).Register(api)
 
 	nextMonth := time.Now().UTC().AddDate(0, 1, 0).Format("2006-01")
 	tests := []struct {
