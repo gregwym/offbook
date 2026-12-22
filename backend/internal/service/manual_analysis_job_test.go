@@ -7,7 +7,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -20,7 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
-func manualAnalysisFixture(t *testing.T, batch int) (*gorm.DB, int64, int64, *fakeCategorizer, *service.UserSettingsService, *service.CategorizationRuleService) {
+func manualAnalysisFixture(t *testing.T, batch int) (*gorm.DB, int64, int64, *fakeCategorizer, *testTarget, *service.CategorizationRuleService) {
 	t.Helper()
 	_, uid, acct, _, g := newRuleApplySvc(t)
 	g.Exec("DELETE FROM classification_budget_days")
@@ -33,14 +32,48 @@ func manualAnalysisFixture(t *testing.T, batch int) (*gorm.DB, int64, int64, *fa
 	})
 	fake := &fakeCategorizer{respond: groceryAnswer}
 	svc, settings := patternsForTest(t, g, uid, fake)
-	svc.WithPatterns(settings, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, batch)
+	svc.WithPatterns(settings.source, func(*service.ResolvedProvider) (categorization.Categorizer, error) { return fake, nil }, batch)
 	return g, uid, acct, fake, settings, svc
 }
 
-func manualWorkerFor(g *gorm.DB, fake *fakeCategorizer, settings *service.UserSettingsService, svc *service.CategorizationRuleService, calls int) *service.AutoClassificationWorker {
+func manualWorkerFor(g *gorm.DB, fake *fakeCategorizer, settings *testTarget, svc *service.CategorizationRuleService, calls int) *service.AutoClassificationWorker {
 	return service.NewAutoClassificationWorker(g, func(*service.ResolvedProvider) (categorization.Categorizer, error) {
 		return fake, nil
-	}, 20, calls, .6).WithSettings(settings).WithAnalysisRules(svc).WithRetryDelay(0)
+	}, 20, calls, .6).WithTarget(settings.source).WithAnalysisRules(svc).WithRetryDelay(0)
+}
+
+// runBatches runs the worker until n requests were answered and then stops it,
+// as a server restart would.
+func runBatches(t *testing.T, g *gorm.DB, fake *fakeCategorizer, settings *testTarget, svc *service.CategorizationRuleService, n int) {
+	t.Helper()
+	ctx, stop := context.WithCancel(t.Context())
+	defer stop()
+	respond, review, err := fake.respond, fake.review, fake.err
+	fake.respond = func(in []categorization.Candidate) []categorization.Verdict {
+		if n--; n < 0 {
+			fake.calls--
+			fake.candidates = fake.candidates[:len(fake.candidates)-1]
+			fake.err = context.Canceled
+			stop()
+			return nil
+		}
+		return respond(in)
+	}
+	fake.review = func(in categorization.CategoryReviewInput) ([]categorization.CategoryReviewSuggestion, error) {
+		if n--; n < 0 {
+			fake.reviewCalls--
+			stop()
+			return nil, context.Canceled
+		}
+		if review == nil {
+			return nil, fake.reviewErr
+		}
+		return review(in)
+	}
+	defer func() { fake.respond, fake.review, fake.err = respond, review, err }()
+	if _, err := manualWorkerFor(g, fake, settings, svc, 100).RunOnce(ctx); err != nil {
+		t.Fatalf("worker: %v", err)
+	}
 }
 
 func startOrdinaryJob(t *testing.T, svc *service.CategorizationRuleService, uid int64) service.ApplyResult {
@@ -201,12 +234,8 @@ func TestManualAnalysisBackgroundRestartContinuesUnfinished(t *testing.T) {
 		}
 		return groceryAnswer(in)
 	}
-	// The first process handles one batch, then stops before the rest (here
-	// through the same persisted budget wait a shutdown can leave behind).
-	first := manualWorkerFor(g, fake, settings, svc, 1)
-	if _, err := first.RunOnce(t.Context()); err != nil {
-		t.Fatalf("first worker: %v", err)
-	}
+	// The first process handles one batch, then stops before the rest.
+	runBatches(t, g, fake, settings, svc, 1)
 	interrupted := jobFromDB(t, g, uid)
 	if interrupted.State != "running" || interrupted.CompletedTasks != 1 || interrupted.RemainingTasks != 2 || fake.calls != 1 {
 		t.Fatalf("interrupted job=%+v calls=%d", interrupted, fake.calls)
@@ -343,44 +372,43 @@ func TestManualAnalysisBackgroundProviderTimeoutRetriesOnlyRemaining(t *testing.
 	}
 }
 
-func TestManualAnalysisBackgroundUsesPersistentBudget(t *testing.T) {
+// The owner started this work, so the daily limit on unattended requests does
+// not stop it. A job an earlier version left waiting for that limit continues,
+// while new activity still waits for the next day.
+func TestManualAnalysisIgnoresDailyLimit(t *testing.T) {
 	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
-	mkTxn(t, g, uid, acct, merchant("Budget Market"))
-	mkTxn(t, g, uid, acct, merchant("Budget Cafe"))
+	for _, name := range []string{"Limit Market", "Limit Cafe", "Limit Books"} {
+		mkTxn(t, g, uid, acct, merchant(name))
+	}
 	startOrdinaryJob(t, svc, uid)
-
-	now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-	var mu sync.Mutex
-	clock := func() time.Time { mu.Lock(); defer mu.Unlock(); return now }
-	worker := manualWorkerFor(g, fake, settings, svc, 1).WithClock(clock)
-	if _, err := worker.RunOnce(t.Context()); err != nil {
-		t.Fatalf("first budget pass: %v", err)
+	now := time.Now().UTC()
+	if err := g.Exec("INSERT INTO classification_budget_days (day, calls) VALUES (?::date, 5)", now.Format("2006-01-02")).Error; err != nil {
+		t.Fatal(err)
 	}
-	waiting := jobFromDB(t, g, uid)
-	if waiting.State != "running" || waiting.CompletedTasks != 1 || waiting.RemainingTasks != 1 || waiting.LastError == nil || *waiting.LastError != "ANALYSIS_BUDGET" || fake.calls != 1 {
-		t.Fatalf("budget pass job=%+v calls=%d", waiting, fake.calls)
+	if err := g.Model(&model.ClassificationAnalysisJob{}).Where("user_id = ?", uid).Update("last_error", "ANALYSIS_BUDGET").Error; err != nil {
+		t.Fatal(err)
 	}
-	var budgetCalls int
-	if err := g.Raw("SELECT calls FROM classification_budget_days WHERE day = ?::date", "2026-12-19").Scan(&budgetCalls).Error; err != nil || budgetCalls != 1 {
-		t.Fatalf("budget day calls=%d err=%v", budgetCalls, err)
+	auto := mkTxn(t, g, uid, acct, merchant("Unattended Market"))
+	if _, err := repository.EnqueueClassificationTransactions(t.Context(), g, uid, []int64{auto.ID}, now); err != nil {
+		t.Fatal(err)
 	}
-	mu.Lock()
-	now = now.Add(24 * time.Hour)
-	mu.Unlock()
-	if _, err := worker.RunOnce(t.Context()); err != nil {
-		t.Fatalf("next budget day: %v", err)
+	if _, err := manualWorkerFor(g, fake, settings, svc, 5).RunOnce(t.Context()); err != nil {
+		t.Fatal(err)
 	}
-	completed := jobFromDB(t, g, uid)
-	if completed.State != "completed" || completed.CompletedTasks != 2 || completed.RemainingTasks != 0 || fake.calls != 2 {
-		t.Fatalf("next day job=%+v calls=%d", completed, fake.calls)
+	job := jobFromDB(t, g, uid)
+	if job.State != "completed" || job.RemainingTasks != 0 || job.LastError != nil {
+		t.Fatalf("job=%+v calls=%d", job, fake.calls)
 	}
-	if err := g.Raw("SELECT calls FROM classification_budget_days WHERE day = ?::date", "2026-12-20").Scan(&budgetCalls).Error; err != nil || budgetCalls != 1 {
-		t.Fatalf("next budget day calls=%d err=%v", budgetCalls, err)
+	if got := reloadTxn(t, g, uid, auto.ID); got.CategoryID != nil {
+		t.Fatalf("unattended work ignored its daily limit: %+v", got)
+	}
+	if n := countRows(t, g, `SELECT calls FROM classification_budget_days`); n != 5 {
+		t.Fatalf("the owner's analysis used the unattended limit: %d", n)
 	}
 }
 
-// The number of resends belongs to the task, not to one worker run: neither a
-// new budget day nor a restart gives an unusable row extra automatic tries.
+// The number of resends belongs to the task, not to one worker run: a restart
+// gives an unusable row no extra automatic tries.
 func TestManualAnalysisBackgroundResendsUnusableRowOnce(t *testing.T) {
 	for _, joined := range []bool{false, true} {
 		t.Run(fmt.Sprintf("joined after start=%v", joined), func(t *testing.T) {
@@ -394,12 +422,8 @@ func TestManualAnalysisBackgroundResendsUnusableRowOnce(t *testing.T) {
 			}
 			fake.respond = func([]categorization.Candidate) []categorization.Verdict { return nil }
 			fake.err = service.AnalysisInvalid
-			now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-			for day := range want + 1 {
-				clock := func() time.Time { return now.Add(time.Duration(day) * 24 * time.Hour) }
-				if _, err := manualWorkerFor(g, fake, settings, svc, 1).WithClock(clock).RunOnce(t.Context()); err != nil {
-					t.Fatalf("day %d: %v", day, err)
-				}
+			for range want + 1 {
+				runBatches(t, g, fake, settings, svc, 1)
 			}
 			job := jobFromDB(t, g, uid)
 			if job.State != "failed" || job.FailedTasks != want/2 || job.LastError == nil || *job.LastError != string(service.AnalysisInvalid) || fake.calls != want {
@@ -503,18 +527,17 @@ func TestManualAnalysisBackgroundFollowsLedgerChanges(t *testing.T) {
 	}
 }
 
-func TestManualAnalysisBackgroundStopsAfterSettingsChange(t *testing.T) {
+// A job the owner started follows the model that is saved now.
+func TestManualAnalysisBackgroundFollowsSettingsChange(t *testing.T) {
 	g, uid, acct, fake, settings, svc := manualAnalysisFixture(t, 1)
 	mkTxn(t, g, uid, acct, merchant("Settings Market"))
 	startOrdinaryJob(t, svc, uid)
-	if _, err := settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredModel: new("other-model"), AutoCategorize: new(true), ConfirmCategorization: true}); err != nil {
-		t.Fatal(err)
-	}
+	settings.use("other-model", "")
 	if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
 		t.Fatalf("worker: %v", err)
 	}
 	job := jobFromDB(t, g, uid)
-	if job.State != "failed" || job.LastError == nil || *job.LastError != "PATTERN_CHANGED" || fake.calls != 0 {
+	if job.State != "completed" || job.RemainingTasks != 0 || fake.calls != 1 {
 		t.Fatalf("job=%+v calls=%d", job, fake.calls)
 	}
 }
@@ -606,9 +629,9 @@ func TestManualAnalysisBackgroundProposesMissingTradeCategories(t *testing.T) {
 				return ai.NewPatternCategorizer(&q)
 			}
 			_, settings := patternsForTest(t, f.db, f.uid, f.fake)
-			f.svc.WithPatterns(settings, factory, 3)
+			f.svc.WithPatterns(settings.source, factory, 3)
 			startOrdinaryJob(t, f.svc, f.uid)
-			worker := service.NewAutoClassificationWorker(f.db, factory, 20, 10, .6).WithSettings(settings).WithAnalysisRules(f.svc).WithRetryDelay(0)
+			worker := service.NewAutoClassificationWorker(f.db, factory, 20, 10, .6).WithTarget(settings.source).WithAnalysisRules(f.svc).WithRetryDelay(0)
 			if _, err := worker.RunOnce(t.Context()); err != nil {
 				t.Fatal(err)
 			}
@@ -641,7 +664,7 @@ func TestManualAnalysisBackgroundReanalyzePreservesScanPromptAndSince(t *testing
 	custom := "Keep refunds in their original category."
 	var promptSeen string
 	var scanSeen bool
-	svc.WithPatterns(settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+	svc.WithPatterns(settings.source, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
 		promptSeen, scanSeen = p.ClassificationPrompt, p.ScanAnalysis
 		return fake, nil
 	}, 1)

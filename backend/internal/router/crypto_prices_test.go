@@ -157,7 +157,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	settings := repository.NewUserSettingsRepository(db)
 	scheduler := prices.NewScheduler(svc, settings.ListAutoRefreshUserIDs)
 	check(db.Exec("CREATE TEMP TABLE user_settings (LIKE public.user_settings INCLUDING ALL) ON COMMIT DROP").Error)
-	opts := &model.UserSettings{UserID: user.ID, PreferredProvider: "claude"}
+	opts := &model.UserSettings{UserID: user.ID}
 	check(settings.Upsert(t.Context(), opts))
 	previous := calls
 	scheduler.RunOnce(t.Context())

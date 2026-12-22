@@ -1,8 +1,10 @@
 package service_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -21,7 +23,7 @@ type globalSuggestionFixture struct {
 	uid       int64
 	acct      int64
 	fake      *fakeCategorizer
-	settings  *service.UserSettingsService
+	settings  *testTarget
 	svc       *service.CategorizationRuleService
 	root      model.Category
 	lifestyle model.Category
@@ -44,7 +46,7 @@ func newGlobalSuggestionFixture(t *testing.T) *globalSuggestionFixture {
 	})
 	fake := &fakeCategorizer{respond: groceryAnswer}
 	svc, settings := patternsForTest(t, db, uid, fake)
-	catSvc := service.NewCategoryService(repository.NewCategoryRepository(db))
+	catSvc := service.NewCategoryService(db)
 	root, err := catSvc.Create(t.Context(), uid, service.CreateCategoryInput{Name: "Synthetic Dining"})
 	if err != nil {
 		t.Fatal(err)
@@ -187,10 +189,6 @@ func TestGlobalCategorySuggestions(t *testing.T) {
 			job.Batches != f.fake.calls+1 || f.fake.reviewCalls != 1 {
 			t.Fatalf("job=%+v candidate calls=%d review calls=%d", job, f.fake.calls, f.fake.reviewCalls)
 		}
-		var budgetCalls int
-		if err := f.db.Raw("SELECT calls FROM classification_budget_days WHERE day = ?::date", time.Now().UTC().Format("2006-01-02")).Scan(&budgetCalls).Error; err != nil || budgetCalls != f.fake.calls+1 {
-			t.Fatalf("budget calls=%d want %d err=%v", budgetCalls, f.fake.calls+1, err)
-		}
 		if after := categorySnapshot(t, f.db, f.uid); after != beforeCategories {
 			t.Fatalf("global summary changed user categories")
 		}
@@ -307,68 +305,112 @@ func TestGlobalCategorySuggestions(t *testing.T) {
 			t.Fatalf("recovered summary changed categories")
 		}
 	})
-	t.Run("summary uses the existing daily budget and resumes alone on the next day", func(t *testing.T) {
-		f := newGlobalSuggestionFixture(t)
-		f.fake.review = f.categorySuggestionReview
-		offer, _ := f.startGlobal(t)
-		now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-		worker := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 1).WithClock(func() time.Time { return now })
-		if _, err := worker.RunOnce(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		waiting := jobFromDB(t, f.db, f.uid)
-		if waiting.State != "running" || waiting.SummaryState != "pending" || waiting.LastError == nil || *waiting.LastError != "ANALYSIS_BUDGET" ||
-			f.fake.reviewCalls != 0 || f.fake.calls != 1 {
-			t.Fatalf("waiting summary=%+v reviews=%d calls=%d", waiting, f.fake.reviewCalls, f.fake.calls)
-		}
-		preview, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
-		if err != nil || preview.PendingPatterns != 0 || preview.Estimate == nil || preview.Estimate.Patterns != 0 ||
-			preview.Estimate.Calls != 1 || len(preview.Groups) == 0 || len(preview.CategorySuggestions) != 0 {
-			t.Fatalf("waiting preview=%+v estimate=%+v err=%v", preview, preview.Estimate, err)
-		}
-		now = now.Add(24 * time.Hour)
-		if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 1).WithClock(func() time.Time { return now }).RunOnce(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		completed := jobFromDB(t, f.db, f.uid)
-		if completed.State != "completed" || completed.SummaryState != "completed" || f.fake.calls != 1 || f.fake.reviewCalls != 1 {
-			t.Fatalf("resumed summary=%+v candidate calls=%d reviews=%d", completed, f.fake.calls, f.fake.reviewCalls)
-		}
-		var dayCalls int
-		if err := f.db.Raw("SELECT calls FROM classification_budget_days WHERE day = ?::date", "2026-12-20").Scan(&dayCalls).Error; err != nil || dayCalls != 1 {
-			t.Fatalf("next day budget=%d err=%v", dayCalls, err)
-		}
-		final, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
-		if err != nil || len(final.CategorySuggestions) != 3 {
-			t.Fatalf("final suggestions=%+v err=%v", final.CategorySuggestions, err)
-		}
-	})
+	// "" is a job row from before the summary columns were added.
+	for _, state := range []string{"pending", ""} {
+		t.Run("summary resumes alone after a restart, summary state "+strconv.Quote(state), func(t *testing.T) {
+			f := newGlobalSuggestionFixture(t)
+			f.fake.review = f.categorySuggestionReview
+			offer, _ := f.startGlobal(t)
+			runBatches(t, f.db, f.fake, f.settings, f.svc, 1)
+			waiting := jobFromDB(t, f.db, f.uid)
+			if waiting.State != "running" || waiting.SummaryState != "pending" || f.fake.reviewCalls != 0 || f.fake.calls != 1 {
+				t.Fatalf("waiting summary=%+v reviews=%d calls=%d", waiting, f.fake.reviewCalls, f.fake.calls)
+			}
+			preview, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
+			if err != nil || preview.PendingPatterns != 0 || preview.Estimate == nil || preview.Estimate.Patterns != 0 ||
+				preview.Estimate.Calls != 1 || len(preview.Groups) == 0 || len(preview.CategorySuggestions) != 0 {
+				t.Fatalf("waiting preview=%+v estimate=%+v err=%v", preview, preview.Estimate, err)
+			}
+			if err := f.db.Model(&model.ClassificationAnalysisJob{}).Where("id = ?", waiting.ID).Update("summary_state", state).Error; err != nil {
+				t.Fatal(err)
+			}
+			if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 10).RunOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			completed := jobFromDB(t, f.db, f.uid)
+			if completed.State != "completed" || completed.SummaryState != "completed" || f.fake.calls != 1 || f.fake.reviewCalls != 1 {
+				t.Fatalf("resumed summary=%+v candidate calls=%d reviews=%d", completed, f.fake.calls, f.fake.reviewCalls)
+			}
+			final, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
+			if err != nil || len(final.CategorySuggestions) != 3 {
+				t.Fatalf("final suggestions=%+v err=%v", final.CategorySuggestions, err)
+			}
+		})
+	}
+}
 
-	t.Run("legacy running reanalysis with no summary state completes its summary", func(t *testing.T) {
-		f := newGlobalSuggestionFixture(t)
-		f.fake.review = f.categorySuggestionReview
-		_, _ = f.startGlobal(t)
-		now := time.Date(2026, 12, 19, 10, 0, 0, 0, time.UTC)
-		// Finish the candidate batch but leave the summary waiting on budget.
-		if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 1).WithClock(func() time.Time { return now }).RunOnce(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		waiting := jobFromDB(t, f.db, f.uid)
-		if waiting.State != "running" || waiting.SummaryState != "pending" || waiting.LastError == nil || *waiting.LastError != "ANALYSIS_BUDGET" {
-			t.Fatalf("waiting summary=%+v", waiting)
-		}
-		// Simulate a job row created before migration 000076, whose summary
-		// columns were added with the empty default.
-		if err := f.db.Model(&model.ClassificationAnalysisJob{}).Where("id = ?", waiting.ID).Update("summary_state", "").Error; err != nil {
-			t.Fatal(err)
-		}
-		if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 10).WithClock(func() time.Time { return now.Add(24 * time.Hour) }).RunOnce(t.Context()); err != nil {
-			t.Fatal(err)
-		}
-		completed := jobFromDB(t, f.db, f.uid)
-		if completed.State != "completed" || completed.SummaryState != "completed" || f.fake.calls != 1 || f.fake.reviewCalls != 1 {
-			t.Fatalf("legacy completed=%+v candidate calls=%d reviews=%d", completed, f.fake.calls, f.fake.reviewCalls)
-		}
-	})
-
+// A suggestion is shown exactly when accepting it would save in Settings.
+func TestCategorySuggestionsMatchSettingsRules(t *testing.T) {
+	for name, tc := range map[string]struct {
+		suggest func(f *globalSuggestionFixture) categorization.CategoryReviewSuggestion
+		save    func(ctx context.Context, svc *service.CategoryService, f *globalSuggestionFixture) error
+		ok      bool
+	}{
+		"rename": {
+			func(f *globalSuggestionFixture) categorization.CategoryReviewSuggestion {
+				return categorization.CategoryReviewSuggestion{Action: "rename", CategorySlug: f.coffee.Slug, NewName: "Synthetic Cafes"}
+			},
+			func(ctx context.Context, svc *service.CategoryService, f *globalSuggestionFixture) error {
+				_, err := svc.Rename(ctx, f.uid, f.coffee.ID, "Synthetic Cafes")
+				return err
+			}, true,
+		},
+		"rename to a sibling's name": {
+			func(f *globalSuggestionFixture) categorization.CategoryReviewSuggestion {
+				return categorization.CategoryReviewSuggestion{Action: "rename", CategorySlug: f.coffee.Slug, NewName: "synthetic  snacks"}
+			},
+			func(ctx context.Context, svc *service.CategoryService, f *globalSuggestionFixture) error {
+				_, err := svc.Rename(ctx, f.uid, f.coffee.ID, "synthetic  snacks")
+				return err
+			}, false,
+		},
+		"move": {
+			func(f *globalSuggestionFixture) categorization.CategoryReviewSuggestion {
+				return categorization.CategoryReviewSuggestion{Action: "move", CategorySlug: f.coffee.Slug, NewParentSlug: f.lifestyle.Slug}
+			},
+			func(ctx context.Context, svc *service.CategoryService, f *globalSuggestionFixture) error {
+				_, err := svc.Update(ctx, f.uid, f.coffee.ID, service.UpdateCategoryInput{SetParent: true, ParentID: &f.lifestyle.ID})
+				return err
+			}, true,
+		},
+		"move under a subcategory": {
+			func(f *globalSuggestionFixture) categorization.CategoryReviewSuggestion {
+				return categorization.CategoryReviewSuggestion{Action: "move", CategorySlug: f.coffee.Slug, NewParentSlug: f.outings.Slug}
+			},
+			func(ctx context.Context, svc *service.CategoryService, f *globalSuggestionFixture) error {
+				_, err := svc.Update(ctx, f.uid, f.coffee.ID, service.UpdateCategoryInput{SetParent: true, ParentID: &f.outings.ID})
+				return err
+			}, false,
+		},
+		"merge": {
+			func(f *globalSuggestionFixture) categorization.CategoryReviewSuggestion {
+				return categorization.CategoryReviewSuggestion{Action: "merge", CategorySlug: f.snacks.Slug, TargetSlug: f.coffee.Slug}
+			},
+			func(ctx context.Context, svc *service.CategoryService, f *globalSuggestionFixture) error {
+				_, err := svc.Delete(ctx, f.uid, f.snacks.ID, &f.coffee.ID)
+				return err
+			}, true,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newGlobalSuggestionFixture(t)
+			f.fake.review = func(categorization.CategoryReviewInput) ([]categorization.CategoryReviewSuggestion, error) {
+				s := tc.suggest(f)
+				s.Reason, s.Confidence = "Synthetic reason.", .95
+				return []categorization.CategoryReviewSuggestion{s}, nil
+			}
+			offer, _ := f.startGlobal(t)
+			if _, err := manualWorkerFor(f.db, f.fake, f.settings, f.svc, 10).RunOnce(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			preview, err := f.svc.Organize(t.Context(), f.uid, true, service.PatternRequest{Reanalyze: true, Since: offer.ReanalyzeSince})
+			if err != nil {
+				t.Fatal(err)
+			}
+			saveErr := tc.save(t.Context(), service.NewCategoryService(f.db), f)
+			if (len(preview.CategorySuggestions) == 1) != tc.ok || (saveErr == nil) != tc.ok {
+				t.Fatalf("suggestions=%+v save err=%v, want ok=%v", preview.CategorySuggestions, saveErr, tc.ok)
+			}
+		})
+	}
 }

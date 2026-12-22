@@ -90,11 +90,8 @@ func TestPatternHistory_AnalysisResume(t *testing.T) {
 		fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":"{\"verdicts\":[{\"ref\":0,\"category_slug\":\"groceries\",\"confidence\":0.9}]}"}}]}`)
 	}))
 	defer srv.Close()
-	_, err := settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredModel: new("gpt-6-luna"), ConfirmCategorization: true, AutoCategorize: new(true)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	svc.WithPatterns(settings, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+	settings.use("gpt-6-luna", "none")
+	svc.WithPatterns(settings.source, func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
 		p.Endpoint = srv.URL
 		return ai.NewPatternCategorizer(p)
 	}, 20)

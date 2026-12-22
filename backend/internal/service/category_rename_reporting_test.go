@@ -40,7 +40,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	}
 	admin, member := mkUser("admin", true), mkUser("member", false)
 	catRepo := repository.NewCategoryRepository(g)
-	catSvc := service.NewCategoryService(catRepo).WithDB(g)
+	catSvc := service.NewCategoryService(g)
 	mustCat := func(name string, parent *int64) *model.Category {
 		t.Helper()
 		c, err := catSvc.Create(ctx, admin, service.CreateCategoryInput{Name: name, ParentID: parent})

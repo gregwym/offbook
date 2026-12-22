@@ -173,7 +173,7 @@ func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid in
 	if err != nil {
 		return res, err
 	}
-	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
+	if b.target == nil || s.batchSize <= 0 {
 		return res, ErrCategorizationSettings
 	}
 	res.AnalysisKey = b.analysisKey()
@@ -182,7 +182,7 @@ func (s *CategorizationRuleService) StartAnalysisJob(ctx context.Context, uid in
 		return res, ErrPatternChanged
 	}
 	res.PendingPatterns = len(b.pending)
-	if b.since != nil && b.config != nil {
+	if b.since != nil && b.target != nil {
 		res.Estimate = b.estimate(s.batchSize)
 	}
 	tasks := make([]repository.AnalysisJobTask, 0, len(b.pending))
@@ -217,7 +217,7 @@ func (s *CategorizationRuleService) analysisJobBook(ctx context.Context, uid int
 	if err != nil {
 		return nil, res, err
 	}
-	if b.config == nil || (s.settings == nil && s.globalSettings == nil) || s.batchSize <= 0 {
+	if b.target == nil || s.batchSize <= 0 {
 		return nil, res, ErrCategorizationSettings
 	}
 	res.AnalysisKey = b.analysisKey()

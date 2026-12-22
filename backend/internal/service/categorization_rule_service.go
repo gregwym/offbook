@@ -133,8 +133,7 @@ func normRename(p *string) *string {
 // work without them; if Apply is called and they're nil, it returns
 // ErrInvalidApplyScope so the router can fail loudly during wiring.
 type CategorizationRuleService struct {
-	settings         *UserSettingsService
-	globalSettings   *GlobalAISettingsService
+	target           TargetSource
 	factory          CategorizerFactory
 	batchSize        int
 	verdictThreshold float64

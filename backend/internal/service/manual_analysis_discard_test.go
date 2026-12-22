@@ -135,9 +135,7 @@ func TestManualAnalysisDiscard(t *testing.T) {
 		beforeManual := reloadTxn(t, g, uid, manualRow.ID)
 
 		// Complete one paid batch and leave the rest of the round running.
-		if _, err := manualWorkerFor(g, fake, settings, svc, 1).RunOnce(t.Context()); err != nil {
-			t.Fatal(err)
-		}
+		runBatches(t, g, fake, settings, svc, 1)
 		progress := jobFromDB(t, g, uid)
 		if progress.State != "running" || progress.CompletedTasks != 1 || progress.RemainingTasks != 2 || ownedVerdicts(t, g, job.ID) != 1 {
 			t.Fatalf("progress job=%+v owned=%d calls=%d", progress, ownedVerdicts(t, g, job.ID), fake.calls)
@@ -210,15 +208,13 @@ func TestManualAnalysisDiscard(t *testing.T) {
 						t.Fatal(err)
 					}
 				case "failed":
-					if _, err := manualWorkerFor(g, fake, settings, svc, 1).RunOnce(t.Context()); err != nil {
-						t.Fatal(err)
-					}
-					if _, err := settings.Update(t.Context(), uid, service.UpdateUserSettingsInput{PreferredModel: new("other-model"), AutoCategorize: new(true), ConfirmCategorization: true}); err != nil {
-						t.Fatal(err)
-					}
+					runBatches(t, g, fake, settings, svc, 1)
+					respond := fake.respond
+					fake.respond, fake.err = nil, service.AnalysisInvalid
 					if _, err := manualWorkerFor(g, fake, settings, svc, 10).RunOnce(t.Context()); err != nil {
 						t.Fatal(err)
 					}
+					fake.respond, fake.err = respond, nil
 					if got := jobFromDB(t, g, uid); got.State != "failed" {
 						t.Fatalf("expected failed job, got %+v", got)
 					}
@@ -365,9 +361,6 @@ func TestManualAnalysisDiscard(t *testing.T) {
 		got := jobFromDB(t, g, uid)
 		if got.State != "discarded" || got.SummaryState != "" || got.SummaryResult != nil {
 			t.Fatalf("job after late response=%+v", got)
-		}
-		if countRows(t, g, `SELECT COUNT(*) FROM classification_budget_days`) != 1 {
-			t.Fatalf("spent call budget was not preserved")
 		}
 		preview, err := svc.Organize(t.Context(), uid, true, service.PatternRequest{})
 		if err != nil || preview.PendingPatterns == 0 {

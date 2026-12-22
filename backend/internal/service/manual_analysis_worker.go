@@ -17,8 +17,7 @@ import (
 const analysisAttempts = 3
 
 // analysisResent marks a queued task whose automatic resend was unusable too.
-// It is stored with the task, so a pause, a restart or a new budget day does not
-// add tries; only the owner's Try again clears it.
+// It is stored with the task, so a pause or a restart does not add tries; only the owner's Try again clears it.
 const analysisResent = "ANALYSIS_INVALID_RESENT"
 
 func queueTask(task *analysisTask) repository.AnalysisJobTask {
@@ -40,8 +39,6 @@ func analysisJobErrorCode(err error) string {
 		return "ANALYSIS_SETTINGS"
 	case errors.Is(err, ErrAnalysisSave):
 		return "ANALYSIS_SAVE"
-	case errors.Is(err, errAnalysisBudget):
-		return "ANALYSIS_BUDGET"
 	}
 	var failure AnalysisFailure
 	if errors.As(err, &failure) {
@@ -54,15 +51,6 @@ func (w *AutoClassificationWorker) runAnalysisJobs(ctx context.Context, queue re
 	for i := 0; i < 1000; i++ {
 		if ctx.Err() != nil {
 			return nil
-		}
-		if w.maxCalls > 0 {
-			remaining, err := queue.RemainingCalls(ctx, w.now().Format("2006-01-02"), w.maxCalls)
-			if err != nil {
-				return err
-			}
-			if remaining <= 0 {
-				return nil
-			}
 		}
 		lease := 15 * time.Minute
 		if w.lease > lease {
@@ -88,7 +76,8 @@ func (w *AutoClassificationWorker) runAnalysisJobs(ctx context.Context, queue re
 
 // runAnalysisJob executes persisted batches for one confirmed manual job.
 // Every batch re-reads the persisted job and task state, so pause, retry,
-// restart and budget exhaustion converge on the same stored progress.
+// and restart converge on the same stored progress. The owner started this work,
+// so the daily limit on unattended requests does not apply.
 func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue repository.ClassificationQueueRepository, job *model.ClassificationAnalysisJob, lease time.Duration) (bool, error) {
 	if _, busy := activeAnalyses.LoadOrStore(job.UserID, struct{}{}); busy {
 		_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
@@ -129,41 +118,14 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		b, res, berr := w.analysisRules.analysisJobBook(ctx, job.UserID, job)
 		if berr != nil {
 			code := analysisJobErrorCode(berr)
-			remaining := job.RemainingTasks
-			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, job.AnalysisKey,
-				job.CompletedTasks, remaining, remaining, job.Batches, w.now())
-			if ferr != nil {
-				return true, ferr
-			}
-			if finished != nil {
-				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s",
-					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
-			}
-			return true, nil
+			return true, w.finishAnalysisJob(ctx, queue, job, code, job.CompletedTasks, job.RemainingTasks)
 		}
-		// A long job outlives ordinary syncs, so it follows the current ledger.
-		// Only AI settings confirmed after the start end it.
-		if res.AnalysisKey != job.AnalysisKey && !b.config.CategorizeSince.After(job.CreatedAt) {
+		// A long job outlives syncs and settings changes: it follows the
+		// current ledger and the current model.
+		if res.AnalysisKey != job.AnalysisKey {
 			job.AnalysisKey = res.AnalysisKey
 			job.RemainingTasks = len(b.pending)
 			job.TotalTasks = job.CompletedTasks + job.RemainingTasks
-		}
-		if res.AnalysisKey != job.AnalysisKey {
-			remaining := len(b.pending)
-			completed := job.TotalTasks - remaining
-			if completed < 0 {
-				completed = job.CompletedTasks
-			}
-			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", "PATTERN_CHANGED", job.AnalysisKey,
-				completed, remaining, remaining, job.Batches, w.now())
-			if ferr != nil {
-				return true, ferr
-			}
-			if finished != nil {
-				log.Printf("categorization: analysis job id=%d user=%d check=analysis_key_mismatch state=%s completed=%d remaining=%d failed=%d batches=%d error=PATTERN_CHANGED",
-					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches)
-			}
-			return true, nil
 		}
 		// Unusable rows get one more try after everything else is done.
 		failure := string(AnalysisInvalid)
@@ -177,37 +139,13 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 				if job.Reanalyze && job.SummaryState != "completed" {
 					return w.runAnalysisSummary(ctx, queue, job, b, lease)
 				}
-				finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "completed", "", job.AnalysisKey,
-					job.TotalTasks, 0, 0, job.Batches, w.now())
-				if ferr != nil {
-					return true, ferr
-				}
-				if finished != nil {
-					log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d",
-						finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches)
-				}
-				return true, nil
+				return true, w.finishAnalysisJob(ctx, queue, job, "", job.TotalTasks, 0)
 			}
-			completed := job.TotalTasks - len(b.pending)
-			if completed < 0 {
-				completed = job.CompletedTasks
-			}
-			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", string(AnalysisInvalid), job.AnalysisKey,
-				completed, len(b.pending), len(b.pending), job.Batches, w.now())
-			if ferr != nil {
-				return true, ferr
-			}
-			if finished != nil {
-				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s",
-					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, AnalysisInvalid)
-			}
-			return true, nil
+			return true, w.finishAnalysisJob(ctx, queue, job, string(AnalysisInvalid), analysisCompleted(job, len(b.pending)), len(b.pending))
 		}
 		batch := firstAccountBatch(open, b.options, w.analysisRules.batchSize, categorization.MaxCompactPromptChars)
 		if len(batch) == 0 {
-			_, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", "ANALYSIS_SETTINGS", job.AnalysisKey,
-				job.CompletedTasks, job.RemainingTasks, job.RemainingTasks, job.Batches, w.now())
-			return true, ferr
+			return true, w.finishAnalysisJob(ctx, queue, job, "ANALYSIS_SETTINGS", job.CompletedTasks, job.RemainingTasks)
 		}
 		batchIDs := make([]string, len(batch))
 		for i, task := range batch {
@@ -231,34 +169,13 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 		budget := 1
 		resBatch := *res
 		ctxBatch := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: job.Batches + 1})
-		reserve := func(callCtx context.Context) error {
-			fresh, ferr := queue.GetAnalysisJob(callCtx, job.ID)
-			if ferr != nil {
-				return ferr
-			}
-			if fresh == nil || fresh.State != "running" {
-				return repository.ErrAnalysisJobInactive
-			}
-			ok, rerr := queue.ReserveCall(callCtx, w.now().Format("2006-01-02"), w.maxCalls, w.now())
-			if rerr != nil {
-				return rerr
-			}
-			if !ok {
-				return errAnalysisBudget
-			}
-			return nil
-		}
-		aerr := w.analysisRules.analyzeWithHook(ctxBatch, job.UserID, b, &budget, deferred, &resBatch, reserve)
+		aerr := w.analysisRules.analyzeWithHook(ctxBatch, job.UserID, b, &budget, deferred, &resBatch, stillRunning(queue, job.ID))
 		if aerr != nil {
 			if errors.Is(aerr, repository.ErrAnalysisJobInactive) {
 				return true, nil
 			}
 			if ctx.Err() != nil {
 				_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
-				return false, nil
-			}
-			if errors.Is(aerr, errAnalysisBudget) {
-				_ = queue.SetAnalysisJobWaiting(context.WithoutCancel(ctx), job.ID, "ANALYSIS_BUDGET", w.now())
 				return false, nil
 			}
 			if attempts++; temporaryAnalysisFailure(aerr) && attempts < analysisAttempts {
@@ -290,7 +207,6 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 			if !b.daily {
 				b.refreshPriorProposals()
 			}
-			newKey := b.analysisKey()
 			_, _ = queue.CompleteAnalysisTasks(context.WithoutCancel(ctx), job.ID, completedIDs, w.now())
 			if ferr := queue.FailAnalysisTasks(context.WithoutCancel(ctx), job.UserID, job.ID, failedTasks, code, w.now()); ferr != nil {
 				if errors.Is(ferr, repository.ErrAnalysisJobInactive) {
@@ -298,21 +214,8 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 				}
 				return true, ferr
 			}
-			remaining := len(b.pending)
-			completed := job.TotalTasks - remaining
-			if completed < 0 {
-				completed = job.CompletedTasks
-			}
-			finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, newKey,
-				completed, remaining, remaining, job.Batches, w.now())
-			if ferr != nil {
-				return true, ferr
-			}
-			if finished != nil {
-				log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s",
-					finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
-			}
-			return true, nil
+			job.AnalysisKey = b.analysisKey()
+			return true, w.finishAnalysisJob(ctx, queue, job, code, analysisCompleted(job, len(b.pending)), len(b.pending))
 		}
 		attempts = 0
 		var completedIDs []string
@@ -366,6 +269,42 @@ func (w *AutoClassificationWorker) runAnalysisJob(ctx context.Context, queue rep
 	return true, nil
 }
 
+// stillRunning stops a request when the owner paused or discarded the job.
+func stillRunning(queue repository.ClassificationQueueRepository, jobID int64) func(context.Context) error {
+	return func(ctx context.Context) error {
+		job, err := queue.GetAnalysisJob(ctx, jobID)
+		if err != nil {
+			return err
+		}
+		if job == nil || job.State != "running" {
+			return repository.ErrAnalysisJobInactive
+		}
+		return nil
+	}
+}
+
+func analysisCompleted(job *model.ClassificationAnalysisJob, remaining int) int {
+	if done := job.TotalTasks - remaining; done >= 0 {
+		return done
+	}
+	return job.CompletedTasks
+}
+
+// finishAnalysisJob ends a job; code is why it failed, or "" when it completed.
+func (w *AutoClassificationWorker) finishAnalysisJob(ctx context.Context, queue repository.ClassificationQueueRepository, job *model.ClassificationAnalysisJob, code string, completed, remaining int) error {
+	state := "completed"
+	if code != "" {
+		state = "failed"
+	}
+	finished, err := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, state, code, job.AnalysisKey,
+		completed, remaining, remaining, job.Batches, w.now())
+	if err == nil && finished != nil {
+		log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d batches=%d error=%s",
+			finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.Batches, code)
+	}
+	return err
+}
+
 // runAnalysisSummary makes the one additional global category review request
 // for a completed re-analysis. Candidate results stay saved if it fails, and
 // an owner retry runs only this summary step.
@@ -378,26 +317,8 @@ func (w *AutoClassificationWorker) runAnalysisSummary(ctx context.Context, queue
 		return true, nil
 	}
 	job = begun
-	batches := job.Batches
-	summaryCtx := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: batches + 1})
-	reserve := func(callCtx context.Context) error {
-		fresh, ferr := queue.GetAnalysisJob(callCtx, job.ID)
-		if ferr != nil {
-			return ferr
-		}
-		if fresh == nil || fresh.State != "running" {
-			return repository.ErrAnalysisJobInactive
-		}
-		ok, rerr := queue.ReserveCall(callCtx, w.now().Format("2006-01-02"), w.maxCalls, w.now())
-		if rerr != nil {
-			return rerr
-		}
-		if !ok {
-			return errAnalysisBudget
-		}
-		return nil
-	}
-	suggestions, err := w.analysisRules.reviewGlobalCategories(summaryCtx, job.UserID, b, reserve)
+	summaryCtx := categorization.WithAnalysisBatch(ctx, categorization.AnalysisBatchInfo{JobID: job.ID, Sequence: job.Batches + 1})
+	suggestions, err := w.analysisRules.reviewGlobalCategories(summaryCtx, job.UserID, b, stillRunning(queue, job.ID))
 	if err != nil {
 		if errors.Is(err, repository.ErrAnalysisJobInactive) {
 			return true, nil
@@ -407,58 +328,30 @@ func (w *AutoClassificationWorker) runAnalysisSummary(ctx context.Context, queue
 			_ = queue.ReleaseAnalysisJobLease(context.WithoutCancel(ctx), job.ID, w.now())
 			return false, nil
 		}
-		if errors.Is(err, errAnalysisBudget) {
-			_ = queue.SetAnalysisJobSummaryWaiting(context.WithoutCancel(ctx), job.ID, "ANALYSIS_BUDGET", w.now())
-			return false, nil
-		}
 		code := analysisJobErrorCode(err)
 		var failure AnalysisFailure
 		attempted := errors.As(err, &failure)
 		if attempted {
-			batches++
+			job.Batches++
 		}
-		if _, ferr := queue.FailAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, code, batches, w.now()); ferr != nil {
+		if _, ferr := queue.FailAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, code, job.Batches, w.now()); ferr != nil {
 			return true, ferr
 		}
-		finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, job.AnalysisKey,
-			job.TotalTasks, 0, 0, batches, w.now())
-		if ferr != nil {
-			return true, ferr
-		}
-		if finished != nil {
-			log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d error=%s summary=failed",
-				finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, code)
-		}
-		return true, nil
+		return true, w.finishAnalysisJob(ctx, queue, job, code, job.TotalTasks, 0)
 	}
-	batches++
+	job.Batches++
 	encoded, err := encodeCategorySuggestions(suggestions)
 	if err != nil {
 		code := "ANALYSIS_SAVE"
-		_, _ = queue.FailAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, code, batches, w.now())
-		finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "failed", code, job.AnalysisKey,
-			job.TotalTasks, 0, 0, batches, w.now())
-		if ferr != nil {
-			return true, ferr
-		}
-		_ = finished
-		return true, nil
+		_, _ = queue.FailAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, code, job.Batches, w.now())
+		return true, w.finishAnalysisJob(ctx, queue, job, code, job.TotalTasks, 0)
 	}
-	completed, err := queue.CompleteAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, encoded, batches, w.now())
+	completed, err := queue.CompleteAnalysisJobSummary(context.WithoutCancel(ctx), job.ID, encoded, job.Batches, w.now())
 	if err != nil {
 		return true, err
 	}
 	if completed != nil && (completed.State == "paused" || completed.State == "discarded") {
 		return true, nil
 	}
-	finished, ferr := queue.FinishAnalysisJob(context.WithoutCancel(ctx), job.ID, "completed", "", job.AnalysisKey,
-		job.TotalTasks, 0, 0, batches, w.now())
-	if ferr != nil {
-		return true, ferr
-	}
-	if finished != nil {
-		log.Printf("categorization: analysis job id=%d user=%d state=%s completed=%d remaining=%d failed=%d batches=%d suggestions=%d summary=completed",
-			finished.ID, finished.UserID, finished.State, finished.CompletedTasks, finished.RemainingTasks, finished.FailedTasks, finished.Batches, len(suggestions))
-	}
-	return true, nil
+	return true, w.finishAnalysisJob(ctx, queue, job, "", job.TotalTasks, 0)
 }

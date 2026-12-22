@@ -23,14 +23,14 @@ function initialSettings() {
     can_manage: true,
     version: 'v-browser',
     connections: [
-      { id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true, revision: 1, used_by: ['statement_extraction'] },
-      { id: 2, name: 'Flaky relay', protocol: 'openai', host: 'relay.example.test', key_set: true, revision: 1, used_by: [] },
+      { id: 1, name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', key_set: true, used_by: ['statement_extraction'] },
+      { id: 2, name: 'Flaky relay', protocol: 'openai', host: 'relay.example.test', key_set: true, used_by: [] },
     ],
     use_cases: [
-      { key: 'categorization', enabled: false, model: '', effort: null, revision: 0 },
-      { key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: savedModel, effort: null, revision: 1 },
-      { key: 'personal_qa', enabled: false, model: '', effort: null, revision: 0 },
-      { key: 'household_qa', enabled: false, model: '', effort: null, revision: 0 },
+      { key: 'categorization', enabled: false, model: '', effort: null },
+      { key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: savedModel, effort: null },
+      { key: 'personal_qa', enabled: false, model: '', effort: null },
+      { key: 'household_qa', enabled: false, model: '', effort: null },
     ],
   }
 }
@@ -137,8 +137,7 @@ async function runFlow(page: Page) {
   await expect(modelInput).toHaveValue(savedModel)
   await section.getByRole('button', { name: 'Cancel' }).click()
 
-  // A failed lookup explains itself and retries; selecting a model still needs
-  // the original categorization confirmation before anything is saved.
+  // A failed lookup explains itself and retries; nothing is saved until Save.
   await section.getByRole('button', { name: /Categorization.*Edit/ }).click()
   const connection = section.getByRole('combobox', { name: 'Connection', exact: true })
   await connection.selectOption('2')
@@ -157,25 +156,20 @@ async function runFlow(page: Page) {
   await expectNoOverflow(page)
   await catList.getByRole('option').last().click()
   await expect(catInput).toHaveValue(pickedModel)
-  const save = section.getByRole('button', { name: 'Save for everyone' })
-  await expect(save).toBeDisabled()
-  const ack = section.getByRole('checkbox', { name: /applies only from now to new transactions/i })
-  await expect(ack).not.toBeChecked()
+  await expect(section.getByText(/categorizes new transactions automatically for everyone/)).toBeVisible()
   expect(writes).toHaveLength(0)
-  await ack.check()
-  await expect(save).toBeEnabled()
-  await save.click()
+  await section.getByRole('button', { name: 'Save for everyone' }).click()
   await expect(section.getByText(/Categorization saved for everyone/)).toBeVisible()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0]).toEqual({
-    connection_id: 1, model: pickedModel, effort: null, revision: 0, config_version: 'v-browser', confirm: true,
+    connection_id: 1, model: pickedModel, effort: null,
   })
   await expectNoOverflow(page)
   expect(errors).toEqual([])
 }
 
 test.describe('settings model picker (#970)', () => {
-  test('browses, picks, cancels, reopens and confirms at desktop and 390px', async ({ page }, testInfo) => {
+  test('browses, picks, cancels, reopens and saves at desktop and 390px', async ({ page }, testInfo) => {
     if (testInfo.project.name === 'mobile-chromium') {
       await page.setViewportSize({ width: 390, height: 852 })
     }

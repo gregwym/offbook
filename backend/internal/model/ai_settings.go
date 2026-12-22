@@ -26,7 +26,6 @@ type AIConnection struct {
 	Protocol  string    `gorm:"not null"` // openai | claude | ollama
 	Endpoint  string    `gorm:"not null"`
 	TokenEnc  []byte    `gorm:"column:token_enc"`
-	Revision  int64     `gorm:"not null;default:1"`
 	CreatedAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"not null"`
 }
@@ -34,26 +33,16 @@ type AIConnection struct {
 func (AIConnection) TableName() string { return "ai_connections" }
 
 // AIUseCaseConfig selects a connection and optional model/thinking depth for
-// one use case. A nil ConnectionID is an explicitly closed use case; it is
-// different from an unconfigured instance for migration and adoption checks.
+// one use case. A nil ConnectionID means the use case is off.
 type AIUseCaseConfig struct {
-	Key          string     `gorm:"primaryKey"`
-	ConnectionID *int64     `gorm:"column:connection_id"`
-	Model        string     `gorm:"not null;default:''"`
-	Effort       *string    `gorm:"column:effort"`
-	ActiveSince  *time.Time `gorm:"column:active_since"`
-	// CategorizationLicense records where the categorization permission scope
-	// came from: "instance" (explicit administrator enable, new transactions
-	// from ActiveSince) or "legacy" (one administrator adopted their personal
-	// connection; each member's own verified historical permission applies).
-	CategorizationLicense string    `gorm:"column:categorization_license;not null;default:'instance'"`
-	Revision              int64     `gorm:"not null;default:1"`
-	UpdatedAt             time.Time `gorm:"not null"`
+	Key          string  `gorm:"primaryKey"`
+	ConnectionID *int64  `gorm:"column:connection_id"`
+	Model        string  `gorm:"not null;default:''"`
+	Effort       *string `gorm:"column:effort"`
+	// ActiveSince is when automatic classification was switched on; only
+	// transactions added after it are classified without being asked.
+	ActiveSince *time.Time `gorm:"column:active_since"`
+	UpdatedAt   time.Time  `gorm:"not null"`
 }
-
-const (
-	AICategorizationLicenseInstance = "instance"
-	AICategorizationLicenseLegacy   = "legacy"
-)
 
 func (AIUseCaseConfig) TableName() string { return "ai_use_cases" }

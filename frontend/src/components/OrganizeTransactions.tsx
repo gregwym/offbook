@@ -37,7 +37,6 @@ const analysisErrors = new Map([
   ['ANALYSIS_INVALID', 'The model returned unusable suggestions.'],
   ['ANALYSIS_UNAVAILABLE', 'Could not reach the AI provider.'],
   ['ANALYSIS_SAVE', 'Could not save the analysis.'],
-  ['ANALYSIS_BUDGET', 'The daily AI analysis budget is used up.'],
 ])
 // These leave the preview out of date, so the list stays hidden until a retry.
 const stale = ['PATTERN_CHANGED', 'ANALYSIS_BUSY', 'ANALYSIS_SAVE']
@@ -867,7 +866,6 @@ export function OrganizeTransactions({ onChange, accountName }: {
           <p className="text-sm text-gray-600">Completed {activeJob.completed_groups} {activeJob.completed_groups === 1 ? 'group' : 'groups'} · Remaining {activeJob.remaining_groups} · Failed {activeJob.failed_groups}</p>
           <p className="text-xs text-gray-600">Analysis runs on the server. You can close this page or switch devices; it keeps going. Nothing is applied automatically.</p>
           {activeJob.state === 'paused' && <p className="text-sm text-amber-800">Paused. Continue when you are ready.</p>}
-          {activeJob.state === 'running' && activeJob.error_code === 'ANALYSIS_BUDGET' && <p className="text-sm text-amber-800">Waiting for the daily AI analysis budget to reset.</p>}
           <div className="flex justify-center gap-2">
             <button type="button" disabled={busy} className="min-h-10 rounded-lg border border-gray-300 px-4 py-2 font-medium text-gray-800 disabled:text-gray-400" onClick={() => void toggleJob()}>
               {activeJob.state === 'paused' ? 'Continue' : 'Pause'}

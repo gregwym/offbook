@@ -98,7 +98,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	tradeHandler := handler.NewTradeHandler(tradeSvc)
 	assetHandler := handler.NewAssetHandler(assetRepo)
 
-	categorySvc := service.NewCategoryService(categoryRepo).WithDB(gormDB)
+	categorySvc := service.NewCategoryService(gormDB)
 	categoryHandler := handler.NewCategoryHandler(categorySvc)
 
 	ruleSvc := service.NewCategorizationRuleService(ruleRepo, categoryRepo).WithBulkApply(transactionRepo, gormDB).WithAccounts(accountRepo).WithVerdictThreshold(cfg.AICategorizeConfidenceThreshold)
@@ -189,26 +189,18 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	plaidSvc := newPlaidService(cfg, gormDB, plaidItemRepo, accountRepo, transactionRepo, plaidSyncErrRepo, assetRepo, positionRepo, piiSvc).WithRuleRepo(ruleRepo).WithNotifier(notifier)
 	plaidHandler := handler.NewPlaidHandler(plaidSvc, cfg.PlaidEnv)
 
-	// User settings: per-user AI provider config (Claude key, Ollama URL,
-	// preferred provider). The Claude key is encrypted with a SecretBox
-	// derived from SESSION_SECRET — no new operator secret.
-	userSettingsSvc := newUserSettingsService(cfg, gormDB)
+	userSettingsSvc := service.NewUserSettingsService(repository.NewUserSettingsRepository(gormDB))
+	// AI keys are encrypted with a key derived from SESSION_SECRET, so the
+	// operator manages no extra secret.
 	settingsSum := sha256.Sum256([]byte(cfg.SessionSecret))
 	settingsBox, err := crypto.NewSecretBox(settingsSum[:])
 	if err != nil {
 		panic("global ai settings: secretbox: " + err.Error())
 	}
-	globalAISvc := service.NewGlobalAISettingsService(
-		repository.NewGlobalAISettingsRepository(gormDB),
-		repository.NewUserSettingsRepository(gormDB),
-		userRepo,
-		settingsBox,
-	).WithDB(gormDB).WithClassificationSample(service.ClassificationSampleKit{
-		NewCategorizer: ai.NewPatternCategorizerWithTransport,
-		RequestBound:   ai.CategorizeRequestBound,
-		Transport:      opts.AISampleTransport,
-	}).WithModelCatalogReader(ai.NewModelCatalogReader())
-	ruleSvc.WithGlobalPatterns(globalAISvc, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
+	globalAISvc := service.NewGlobalAISettingsService(gormDB, settingsBox).
+		WithClassificationSample(ai.NewPatternCategorizerWithTransport, opts.AISampleTransport).
+		WithModelCatalogReader(ai.NewModelCatalogReader())
+	ruleSvc.WithPatterns(globalAISvc.ResolveCategorization, ai.NewPatternCategorizer, cfg.AICategorizeBatchSize)
 	userSettingsHandler := handler.NewUserSettingsHandler(userSettingsSvc)
 	globalAIHandler := handler.NewGlobalAISettingsHandler(globalAISvc)
 
@@ -353,23 +345,6 @@ func newPlaidService(
 		mapper,
 		gormDB,
 	)
-}
-
-// newUserSettingsService derives a SecretBox key from SESSION_SECRET via
-// SHA-256 (SESSION_SECRET is hex-encoded in operator config but the
-// existing auth code treats it as raw bytes — hashing normalizes either
-// shape to 32 bytes for AES-256). One SecretBox per process; the cipher
-// is concurrent-safe.
-func newUserSettingsService(cfg config.Config, gormDB *gorm.DB) *service.UserSettingsService {
-	sum := sha256.Sum256([]byte(cfg.SessionSecret))
-	box, err := crypto.NewSecretBox(sum[:])
-	if err != nil {
-		// SESSION_SECRET is required from M2.5+; the only way NewSecretBox
-		// fails here is a panic-worthy bug (it accepts 32 bytes and we
-		// just gave it exactly that).
-		panic("user_settings: secretbox: " + err.Error())
-	}
-	return service.NewUserSettingsService(repository.NewUserSettingsRepository(gormDB), box)
 }
 
 // aiProviderResolver resolves personal Q&A and household Q&A independently

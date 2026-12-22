@@ -102,9 +102,7 @@ func NewPatternCategorizer(p *service.ResolvedProvider) (categorization.Categori
 // unchanged. Isolated tests use this to capture the exact serialized request
 // without network access.
 func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport http.RoundTripper) (categorization.Categorizer, error) {
-	// Global keyless compatible endpoints are allowed; legacy callers still
-	// require a persisted token because they predate that setting.
-	if p.Since == nil || p.Model == "" || (p.Token == "" && p.Key == "" && p.Provider != "ollama") {
+	if p.Model == "" {
 		return nil, service.ErrCategorizationSettings
 	}
 	effort := p.Effort
@@ -342,26 +340,6 @@ func (c *PatternCategorizer) requestBody(candidates []categorization.Candidate, 
 		}
 		return request, maxTokens
 	}
-}
-
-// CategorizeRequestBound returns a conservative input token upper bound and
-// the exact output token cap (including reasoning) for the payload Categorize
-// would send with p. It builds the same serialized payload without sending
-// anything. Each token covers at least one byte, so the serialized payload
-// length bounds content tokens; a small fixed allowance covers provider chat
-// framing and special tokens added outside the payload.
-func CategorizeRequestBound(p *service.ResolvedProvider, candidates []categorization.Candidate, options []categorization.CategoryOption) (inputTokens int, outputTokens int, err error) {
-	if p == nil || p.Model == "" {
-		return 0, 0, service.ErrCategorizationSettings
-	}
-	c := &PatternCategorizer{guidance: p.ClassificationPrompt, scan: p.ScanAnalysis, provider: p.Provider, model: p.Model, effort: p.Effort}
-	reqBody, maxTokens := c.requestBody(candidates, options)
-	raw, err := json.Marshal(reqBody)
-	if err != nil {
-		return 0, 0, fmt.Errorf("ai: marshal categorize request: %w", err)
-	}
-	const providerFramingTokenAllowance = 64
-	return len(raw) + providerFramingTokenAllowance, maxTokens, nil
 }
 
 func categorizationTransportError(err error) error {

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
@@ -41,15 +42,6 @@ func (h *TransactionHandler) failJob(userID, jobID int64, code, message, dispatc
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = h.svc.FailImportJob(ctx, userID, jobID, code, message, dispatch)
-}
-
-func sameStatementTarget(a, b *service.ResolvedProvider) bool {
-	if a == nil || b == nil {
-		return false
-	}
-	return a.Key == b.Key && a.ConnectionID == b.ConnectionID && a.Provider == b.Provider &&
-		a.Model == b.Model && a.Endpoint == b.Endpoint && a.Token == b.Token &&
-		a.Effort == b.Effort && a.Revision == b.Revision
 }
 
 // runStatementExtraction prepares local PDF facts/images, rechecks the
@@ -128,8 +120,9 @@ func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProv
 		reconfirm()
 		return
 	}
-	current, _, rerr := h.globalAI.ResolveSnapshot(ctx, "statement_extraction", persistedVersion)
-	if errors.Is(rerr, service.ErrAIRevisionConflict) || (rerr == nil && (current == nil || current.ConnectionID != persistedConnection || !sameStatementTarget(target, current))) {
+	// An unchanged version means the same connection, address, model and key.
+	current, rerr := h.globalAI.ResolveVersion(ctx, model.AIUseCaseStatementExtraction, persistedVersion)
+	if errors.Is(rerr, service.ErrAISettingsChanged) || (rerr == nil && current == nil) {
 		reconfirm()
 		return
 	}

@@ -21,11 +21,7 @@ export const handlers = [
   http.get(`${API}/me/settings`, () => item({ user_id: 1, auto_price_refresh: false })),
   http.patch(`${API}/me/settings`, () => item({ user_id: 1, auto_price_refresh: false })),
   http.get(`${API}/ai/settings`, () => item(fx.globalAISettings)),
-  http.post(`${API}/ai/connections`, async ({ request }) => {
-    const body = await request.json() as { adopt_existing?: boolean }
-    if (body.adopt_existing) return item(fx.globalAISettings)
-    return HttpResponse.json({ data: fx.globalAISettings.connections[0] }, { status: 201 })
-  }),
+  http.post(`${API}/ai/connections`, () => HttpResponse.json({ data: fx.globalAISettings.connections[0] }, { status: 201 })),
   http.patch(`${API}/ai/connections/:id`, () => item(fx.globalAISettings.connections[0])),
   http.delete(`${API}/ai/connections/:id`, () => new HttpResponse(null, { status: 204 })),
   http.get(`${API}/ai/connections/:id/models`, () => item({
@@ -37,7 +33,7 @@ export const handlers = [
   })),
   http.put(`${API}/ai/use-cases/:key`, () => item(fx.globalAISettings)),
   http.post(`${API}/ai/use-cases/categorization/sample`, () => item({
-    success: true, category_slug: 'coffee', category_name: 'Coffee', confidence: 0.95, reason: 'Example Coffee is a coffee shop',
+    category_slug: 'coffee', category_name: 'Coffee', confidence: 0.95, reason: 'Example Coffee is a coffee shop',
   })),
   http.get(`${API}/health`, () => item({ status: 'ok', version: 'test-sha' })),
 

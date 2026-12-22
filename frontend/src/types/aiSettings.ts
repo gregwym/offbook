@@ -23,7 +23,6 @@ export type GlobalAIConnection = {
   protocol: AIProtocol
   host: string
   key_set: boolean
-  revision: number
   used_by?: AIUseCaseKey[]
 }
 
@@ -36,20 +35,7 @@ export type GlobalAIUseCase = {
   host?: string
   model: string
   effort: string | null
-  efforts?: string[]
-  revision: number
   active_since?: string
-}
-
-export type LegacyAdoptionPreview = {
-  preview_version: string
-  connection_name: string
-  protocol: AIProtocol
-  host: string
-  model?: string
-  use_cases: GlobalAIUseCase[]
-  bill_payer: boolean
-  auto_categorize: boolean
 }
 
 export type GlobalAISettings = {
@@ -57,11 +43,9 @@ export type GlobalAISettings = {
   version: string
   connections?: GlobalAIConnection[]
   use_cases: GlobalAIUseCase[]
-  adoption?: LegacyAdoptionPreview
 }
 
-export type AIClassificationSamplePreview = {
-  success: boolean
+export type AIClassificationSample = {
   category_slug: string
   category_name: string
   confidence: number

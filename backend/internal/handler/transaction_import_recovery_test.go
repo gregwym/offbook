@@ -68,7 +68,7 @@ func newStatementTestEnv(t *testing.T) *statementTestEnv {
 	}
 	svc := service.NewTransactionService(repository.NewTransactionRepository(g), repository.NewAccountRepository(g), repository.NewCategoryRepository(g)).
 		WithJobRepo(repository.NewIngestionJobRepository(g))
-	gsvc := service.NewGlobalAISettingsService(repository.NewGlobalAISettingsRepository(g), repository.NewUserSettingsRepository(g), repository.NewUserRepository(g), box).WithDB(g)
+	gsvc := service.NewGlobalAISettingsService(g, box)
 	h := NewTransactionHandler(svc).WithGlobalAI(gsvc)
 	r := gin.New()
 	api := r.Group("/api/v1")
@@ -96,18 +96,8 @@ func (e *statementTestEnv) bindExtraction(t *testing.T, endpoint, modelID string
 	if err != nil {
 		t.Fatalf("create connection: %v", err)
 	}
-	view, err := e.gsvc.Get(t.Context(), e.userID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rev int64
-	for _, uc := range view.UseCases {
-		if uc.Key == model.AIUseCaseStatementExtraction {
-			rev = uc.Revision
-		}
-	}
 	if _, err := e.gsvc.SaveUseCase(t.Context(), e.userID, model.AIUseCaseStatementExtraction, service.SaveAIUseCaseInput{
-		ConnectionID: &conn.ID, Model: modelID, ExpectedRevision: rev, ExpectedConfigVersion: view.Version,
+		ConnectionID: &conn.ID, Model: modelID,
 	}); err != nil {
 		t.Fatalf("bind extraction: %v", err)
 	}
@@ -120,18 +110,8 @@ func (e *statementTestEnv) bindExtraction(t *testing.T, endpoint, modelID string
 
 func (e *statementTestEnv) switchExtraction(t *testing.T, connID int64, modelID string) string {
 	t.Helper()
-	settings, err := e.gsvc.Get(t.Context(), e.userID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rev int64
-	for _, uc := range settings.UseCases {
-		if uc.Key == model.AIUseCaseStatementExtraction {
-			rev = uc.Revision
-		}
-	}
 	if _, err := e.gsvc.SaveUseCase(t.Context(), e.userID, model.AIUseCaseStatementExtraction, service.SaveAIUseCaseInput{
-		ConnectionID: &connID, Model: modelID, ExpectedRevision: rev, ExpectedConfigVersion: settings.Version,
+		ConnectionID: &connID, Model: modelID,
 	}); err != nil {
 		t.Fatalf("switch extraction: %v", err)
 	}
@@ -144,19 +124,7 @@ func (e *statementTestEnv) switchExtraction(t *testing.T, connID int64, modelID 
 
 func (e *statementTestEnv) turnExtractionOff(t *testing.T) string {
 	t.Helper()
-	settings, err := e.gsvc.Get(t.Context(), e.userID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var rev int64
-	for _, uc := range settings.UseCases {
-		if uc.Key == model.AIUseCaseStatementExtraction {
-			rev = uc.Revision
-		}
-	}
-	if _, err := e.gsvc.SaveUseCase(t.Context(), e.userID, model.AIUseCaseStatementExtraction, service.SaveAIUseCaseInput{
-		ExpectedRevision: rev, ExpectedConfigVersion: settings.Version,
-	}); err != nil {
+	if _, err := e.gsvc.SaveUseCase(t.Context(), e.userID, model.AIUseCaseStatementExtraction, service.SaveAIUseCaseInput{}); err != nil {
 		t.Fatalf("turn extraction off: %v", err)
 	}
 	next, err := e.gsvc.Get(t.Context(), e.userID)
@@ -415,9 +383,9 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 	// switch to the new connection before the runner starts.
 	doc := ingestion.Document{Filename: "window1.png", MIME: "image/png", Data: syntheticPhoto("window1")}
 	now := time.Now().UTC()
-	resolvedOld, snapshot, err := env.gsvc.ResolveSnapshot(t.Context(), model.AIUseCaseStatementExtraction, vOld)
-	if err != nil || resolvedOld == nil || snapshot != vOld {
-		t.Fatalf("resolve old target: %+v version %q err %v", resolvedOld, snapshot, err)
+	resolvedOld, err := env.gsvc.ResolveVersion(t.Context(), model.AIUseCaseStatementExtraction, vOld)
+	if err != nil || resolvedOld == nil {
+		t.Fatalf("resolve old target: %+v err %v", resolvedOld, err)
 	}
 	job, created, err := env.svc.StartStatementExtraction(t.Context(), env.userID, env.accountID, oldConnID, doc, &now, vOld, true)
 	if err != nil || !created {
@@ -473,7 +441,7 @@ func TestStatementRecovery_SettingsExpiredBeforeSend(t *testing.T) {
 	// use case off also fails without sending.
 	vCurrent := env.switchExtraction(t, oldConnID, "model-old")
 	doc3 := ingestion.Document{Filename: "window3.png", MIME: "image/png", Data: syntheticPhoto("window3")}
-	resolved3, _, err := env.gsvc.ResolveSnapshot(t.Context(), model.AIUseCaseStatementExtraction, vCurrent)
+	resolved3, err := env.gsvc.ResolveVersion(t.Context(), model.AIUseCaseStatementExtraction, vCurrent)
 	if err != nil || resolved3 == nil {
 		t.Fatalf("resolve vCurrent: %+v %v", resolved3, err)
 	}

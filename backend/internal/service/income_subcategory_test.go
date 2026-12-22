@@ -17,7 +17,7 @@ import (
 func createCategoryUnder(t *testing.T, g *gorm.DB, uid int64, name, parentSlug string) *model.Category {
 	t.Helper()
 	parentID := categorySlugID(t, g, parentSlug)
-	c, err := service.NewCategoryService(repository.NewCategoryRepository(g)).Create(t.Context(), uid, service.CreateCategoryInput{Name: name, ParentID: &parentID})
+	c, err := service.NewCategoryService(g).Create(t.Context(), uid, service.CreateCategoryInput{Name: name, ParentID: &parentID})
 	if err != nil {
 		t.Fatalf("create category %q under %s: %v", name, parentSlug, err)
 	}

@@ -8,7 +8,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -37,17 +36,9 @@ func (f *plaidAutoFake) Name() string { return "fake" }
 
 func configurePlaidAutoFor(t *testing.T, db *gorm.DB, uid int64, fake *plaidAutoFake) *service.AutoClassificationWorker {
 	t.Helper()
-	ctx := context.Background()
-	box, err := crypto.NewSecretBox(make([]byte, 32))
-	if err != nil {
-		t.Fatal(err)
-	}
-	settings := service.NewUserSettingsService(repository.NewUserSettingsRepository(db), box)
-	if _, err := settings.Update(ctx, uid, service.UpdateUserSettingsInput{
-		PreferredProvider: new("openai"), APIToken: new("fixture"), PreferredModel: new("fixture-model"),
-		AutoCategorize: new(true), ConfirmCategorization: true,
-	}); err != nil {
-		t.Fatal(err)
+	since := time.Now().UTC()
+	target := func(context.Context) (*service.ResolvedProvider, error) {
+		return &service.ResolvedProvider{Provider: "openai", Token: "fixture", Model: "fixture-model", Since: &since}, nil
 	}
 	t.Cleanup(func() {
 		db.Exec("DELETE FROM classification_budget_days")
@@ -55,11 +46,10 @@ func configurePlaidAutoFor(t *testing.T, db *gorm.DB, uid int64, fake *plaidAuto
 		db.Unscoped().Where("user_id = ?", uid).Delete(&model.ClassificationWorkItem{})
 		db.Unscoped().Where("user_id = ?", uid).Delete(&model.RuleApplyRun{})
 		db.Unscoped().Where("user_id = ?", uid).Delete(&model.AICategorizationVerdict{})
-		db.Unscoped().Where("user_id = ?", uid).Delete(&model.UserSettings{})
 	})
 	return service.NewAutoClassificationWorker(db, func(*service.ResolvedProvider) (categorization.Categorizer, error) {
 		return fake, nil
-	}, 20, 50, .6).WithSettings(settings).WithRetryDelay(0)
+	}, 20, 50, .6).WithTarget(target).WithRetryDelay(0)
 }
 
 func configurePlaidAuto(t *testing.T, env *pendingCategoryEnv, fake *plaidAutoFake) *service.AutoClassificationWorker {

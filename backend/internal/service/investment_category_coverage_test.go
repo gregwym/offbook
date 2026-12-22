@@ -1579,7 +1579,7 @@ func TestInvestmentCategoryCoverage(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		catSvc := service.NewCategoryService(repository.NewCategoryRepository(f.db))
+		catSvc := service.NewCategoryService(f.db)
 		parent, err := catSvc.Create(ctx, f.uid, service.CreateCategoryInput{Name: "Investments"})
 		if err != nil {
 			t.Fatal(err)

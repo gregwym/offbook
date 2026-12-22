@@ -36,12 +36,7 @@ type CategoryRepository interface {
 	// NameTaken reports whether a live sibling (same parent, case-insensitive
 	// name) already uses this name, ignoring exceptID when non-zero.
 	NameTaken(ctx context.Context, parentID *int64, name string, exceptID int64) (bool, error)
-	// SlugTaken reports whether a live category anywhere in the catalog has
-	// this slug.
-	SlugTaken(ctx context.Context, slug string) (bool, error)
 	Create(ctx context.Context, c *model.Category) error
-	// Rename updates the display name of a live shared category.
-	Rename(ctx context.Context, id int64, name string) error
 	// Update sets name, parent and updated_at atomically and invalidates
 	// cached global category suggestions that referenced the changed rows.
 	Update(ctx context.Context, id int64, name string, parentID *int64) error
@@ -122,29 +117,8 @@ func (r *categoryRepo) NameTaken(ctx context.Context, parentID *int64, name stri
 	return n > 0, err
 }
 
-func (r *categoryRepo) SlugTaken(ctx context.Context, slug string) (bool, error) {
-	var n int64
-	err := r.db.WithContext(ctx).Model(&model.Category{}).
-		Where("slug = ?", slug).
-		Count(&n).Error
-	return n > 0, err
-}
-
 func (r *categoryRepo) Create(ctx context.Context, c *model.Category) error {
 	return r.db.WithContext(ctx).Create(c).Error
-}
-
-func (r *categoryRepo) Rename(ctx context.Context, id int64, name string) error {
-	res := r.db.WithContext(ctx).Model(&model.Category{}).
-		Where("id = ?", id).
-		Updates(map[string]any{"name": name, "updated_at": gorm.Expr("now()")})
-	if res.Error != nil {
-		return res.Error
-	}
-	if res.RowsAffected == 0 {
-		return ErrNotFound
-	}
-	return nil
 }
 
 func (r *categoryRepo) Update(ctx context.Context, id int64, name string, parentID *int64) error {

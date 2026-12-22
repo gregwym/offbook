@@ -212,7 +212,7 @@ func TestPatternDiscovery_AgreementAndDaily(t *testing.T) {
 	if err != nil || daily.Updated != 1 || daily.Recategorized != 0 || fake.calls != 1 {
 		t.Fatal(daily, err)
 	}
-	existing, err := service.NewCategoryService(repository.NewCategoryRepository(db)).Create(ctx, uid, service.CreateCategoryInput{Name: "Public transit", ParentID: &transport})
+	existing, err := service.NewCategoryService(db).Create(ctx, uid, service.CreateCategoryInput{Name: "Public transit", ParentID: &transport})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -235,7 +235,7 @@ func TestPatternDiscovery_SameBranch(t *testing.T) {
 	_, uid, account, _, db := newRuleApplySvc(t)
 	ctx := t.Context()
 	travel := categorySlugID(t, db, "travel")
-	child, err := service.NewCategoryService(repository.NewCategoryRepository(db)).Create(ctx, uid, service.CreateCategoryInput{Name: "Ground Transport", ParentID: &travel})
+	child, err := service.NewCategoryService(db).Create(ctx, uid, service.CreateCategoryInput{Name: "Ground Transport", ParentID: &travel})
 	if err != nil {
 		t.Fatal(err)
 	}

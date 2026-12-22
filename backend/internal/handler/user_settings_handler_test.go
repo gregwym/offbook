@@ -5,46 +5,50 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/gregwym/offbook/backend/internal/handler"
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// TestUserSettingsHandlerRejectsLegacyAIWrites covers #960's old-client guard:
-// /me/settings only keeps non-AI preferences, and retired per-user AI fields
-// return a refresh-required conflict without writing anything.
-func TestUserSettingsHandlerRejectsLegacyAIWrites(t *testing.T) {
+func TestUserSettingsPriceRefresh(t *testing.T) {
 	gin.SetMode(gin.TestMode)
+	g := testutil.OpenTestDB(t).Begin()
+	t.Cleanup(func() { g.Rollback() })
+	user := model.User{
+		Email: "preferences-" + time.Now().Format("150405.000000000") + "@example.test", PasswordHash: "x",
+		PrimaryCurrencyAssetID: testutil.LookupUSDAssetID(t, g), LastScope: model.ScopePersonal, DefaultScope: model.ScopePersonal,
+	}
+	if err := g.Create(&user).Error; err != nil {
+		t.Fatal(err)
+	}
 	r := gin.New()
 	api := r.Group("/api/v1")
 	api.Use(func(c *gin.Context) {
-		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), 7))
+		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), user.ID))
 		c.Next()
 	})
-	h := handler.NewUserSettingsHandler(service.NewUserSettingsService(nil, nil))
-	h.Register(api)
-
-	for _, body := range []string{
-		`{"preferred_provider":"openai","api_token":"old"}`,
-		`{"preferred_model":"gpt-6-luna"}`,
-		`{"auto_categorize":true,"confirm_categorization":true}`,
-		`{"reasoning_effort":"high"}`,
-	} {
+	handler.NewUserSettingsHandler(service.NewUserSettingsService(repository.NewUserSettingsRepository(g))).Register(api)
+	expect := func(method, body string, code int, want string) {
+		t.Helper()
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodPatch, "/api/v1/me/settings", strings.NewReader(body))
+		req := httptest.NewRequest(method, "/api/v1/me/settings", strings.NewReader(body))
 		req.Header.Set("Content-Type", "application/json")
 		r.ServeHTTP(w, req)
-		if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), `"code":"SETTINGS_REFRESH_REQUIRED"`) {
-			t.Fatalf("PATCH %s: status=%d body=%s", body, w.Code, w.Body.String())
+		if w.Code != code || !strings.Contains(w.Body.String(), want) {
+			t.Fatalf("%s %s: status=%d body=%s", method, body, w.Code, w.Body.String())
 		}
 	}
-
-	w := httptest.NewRecorder()
-	r.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/api/v1/me/settings/models", nil))
-	if w.Code != http.StatusNotFound {
-		t.Fatalf("old model route status=%d, want 404", w.Code)
-	}
+	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":false`)
+	expect(http.MethodPatch, `{"preferred_model":"old"}`, http.StatusBadRequest, "INVALID_REQUEST")
+	expect(http.MethodPatch, `{"auto_price_refresh":true}`, http.StatusOK, `"auto_price_refresh":true`)
+	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":true`)
+	expect(http.MethodPatch, `{"auto_price_refresh":false}`, http.StatusOK, `"auto_price_refresh":false`)
+	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":false`)
 }

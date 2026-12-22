@@ -11,7 +11,6 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
@@ -107,7 +106,7 @@ func (n *newCategories) category(ctx context.Context, tx *gorm.DB, uid int64, g 
 	ids := map[string]int64{}
 	var order []int64
 	err := tx.Transaction(func(tx *gorm.DB) error {
-		svc := NewCategoryService(repository.NewCategoryRepository(tx)).WithUsers(repository.NewUserRepository(tx))
+		svc := NewCategoryService(tx)
 		ensure := func(name string, parent *int64) (int64, error) {
 			key := digest(strings.ToLower(name), value(parent))
 			if id := n.ids[key]; id != 0 {
