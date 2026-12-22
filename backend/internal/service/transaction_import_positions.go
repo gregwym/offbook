@@ -148,7 +148,7 @@ func (s *TransactionService) readPosition(ctx context.Context, p ingestion.Parse
 }
 
 // previewPositions fills res.Positions / res.ClosingBalance without writing.
-func (s *TransactionService) previewPositions(ctx context.Context, userID int64, account *model.Account, ext *ingestion.Extraction, newRowSum decimal.Decimal, res *ImportResult) error {
+func (s *TransactionService) previewPositions(ctx context.Context, userID int64, account *model.Account, closing int64, ext *ingestion.Extraction, newRowSum decimal.Decimal, res *ImportResult) error {
 	if s.assetRepo == nil {
 		return nil
 	}
@@ -181,7 +181,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		res.Positions = append(res.Positions, pv)
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
-		cash, err := s.assetRepo.GetByID(ctx, account.PrimaryQuoteAssetID)
+		cash, err := s.assetRepo.GetByID(ctx, closing)
 		if err != nil {
 			return fmt.Errorf("cash asset: %w", err)
 		}
@@ -204,7 +204,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 
 // Save dated observations without turning summaries into postings. Holdings
 // left out are listed in res.Positions.
-func (s *TransactionService) commitPositions(ctx context.Context, userID int64, account *model.Account, ext *ingestion.Extraction, res *ImportResult, jobID *int64) error {
+func (s *TransactionService) commitPositions(ctx context.Context, userID int64, account *model.Account, closing int64, ext *ingestion.Extraction, res *ImportResult, jobID *int64) error {
 	if s.assetRepo == nil || s.db == nil {
 		return nil
 	}
@@ -236,7 +236,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	}
 	if ext.ClosingBalance != nil && ext.ClosingBalanceAt != nil {
 		targets = append(targets, target{
-			account.PrimaryQuoteAssetID,
+			closing,
 			*ext.ClosingBalance, // signed account value, as in previewPositions
 			*ext.ClosingBalanceAt,
 		})
@@ -247,7 +247,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	obs := repository.NewBalanceObservationRepository(s.db)
 	for _, t := range targets {
 		kind := "position"
-		if t.assetID == account.PrimaryQuoteAssetID {
+		if t.assetID == closing {
 			kind = "closing"
 		}
 		if err := obs.Insert(ctx, &model.AccountBalanceObservation{UserID: userID, AccountID: account.ID, AssetID: t.assetID, AsOf: t.asOf, Source: "statement", ReportKind: kind, ObservedQuantity: t.quantity, ImportJobID: jobID}); err != nil {
