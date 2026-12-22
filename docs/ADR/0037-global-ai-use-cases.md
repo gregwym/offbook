@@ -1,10 +1,10 @@
 # ADR 0037 · Global AI connections and per-use-case choices
 
-Accepted for [#960](https://github.com/gregwym/offbook/issues/960). Supersedes the per-user provider, key, model and categorization-consent parts of [ADR 0012](0012-ai-provider-resolution-and-household-routing.md), [ADR 0019](0019-ai-assisted-statement-import.md), ADRs 0022 and 0035 (now [ADR 0043](0043-one-classification-flow.md)). Account visibility, household membership, chat history access and per-account data permissions are unchanged.
+Accepted for [#960](https://github.com/gregwym/offbook/issues/960). Supersedes the per-user provider, key, model and categorization-consent parts of [ADR 0012](0012-ai-provider-resolution-and-household-routing.md), [ADR 0019](0019-ai-assisted-statement-import.md), ADRs 0022 and 0035 (now [ADR 0043](0043-one-classification-flow.md)).
 
 ## Context
 
-AI providers were configured per user, which made one instance pay for, explain and audit several unrelated keys and could select different providers for the same household conversation. The administrator needs shared connections, while each use case (categorization, statement extraction, personal Q&A and household Q&A) needs its own model and thinking depth. Existing personal settings have no record proving that their owner consented to shared use.
+AI providers were configured per user, which made one instance pay for, explain and audit several unrelated keys. The administrator needs shared connections, while each use case (categorization and statement extraction) needs its own model and thinking depth. Existing personal settings have no record proving that their owner consented to shared use.
 
 ## Decision
 
@@ -26,8 +26,8 @@ AI providers were configured per user, which made one instance pay for, explain 
 
 ## Upgrade
 
-Migration 80 removes the unused per-user AI columns, the adoption of a personal connection and the revision counters. Connections, use cases and their start times are kept.
+Migration 80 removes the unused per-user AI columns, the adoption of a personal connection and the revision counters. Connections, use cases and their start times are kept. Migration 84 removes the two use cases of the assistant ([ADR 0005](0005-pluggable-ai.md)).
 
 ## Consequences
 
-Household members share one bill, managed by the administrator. Changing a login never changes an AI target, and ledger and chat permissions still apply per session. CSV import and bank sync work with AI off.
+Household members share one bill, managed by the administrator. Changing a login never changes an AI target. CSV import and bank sync work with AI off.

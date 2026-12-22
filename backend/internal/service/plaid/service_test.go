@@ -240,16 +240,11 @@ func TestService_NotConfigured(t *testing.T) {
 	}
 }
 
-// TestService_NotConfigured_StillListsItems: an instance without Plaid
-// credentials keeps the DB-only reads (#641) — the reconnect banner and
-// Settings list linked banks — while every Plaid call still refuses.
-func TestService_NotConfigured_StillListsItems(t *testing.T) {
+// An instance without Plaid credentials refuses every Plaid call.
+func TestService_NotConfiguredWithItems(t *testing.T) {
 	svc := plaidsvc.NewService(nil, nil, &fakeRepo{}, nil, nil, nil, nil, nil, nil, nil, nil)
 	if svc.Configured() {
 		t.Fatal("expected !Configured without a client")
-	}
-	if _, err := svc.ListItems(context.Background(), 1); err != nil {
-		t.Errorf("list items: %v", err)
 	}
 	if _, err := svc.CreateUpdateLinkToken(context.Background(), 1, "item-x"); err != plaidsvc.ErrNotConfigured {
 		t.Errorf("update link token: %v", err)

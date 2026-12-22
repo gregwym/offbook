@@ -19,8 +19,7 @@ import (
 	"time"
 )
 
-// Notifier is alerted when a job run fails. It is the injection seam for the
-// M13 notifier (#360); until that lands, main wires LogNotifier.
+// Notifier is alerted when a job run fails.
 type Notifier interface {
 	// Notify delivers a failure alert. Implementations should return promptly
 	// and must not panic — a notifier failure must never take down the runner
@@ -143,20 +142,4 @@ func (r *Runner) notify(ctx context.Context, name string, err error) {
 		}
 	}()
 	r.notifier.Notify(ctx, "offbook job failed: "+name, err.Error())
-}
-
-// LogNotifier is the default Notifier: it logs the alert with a distinct,
-// greppable prefix. The M13 notifier (#360) replaces it with real delivery
-// (ntfy / webhook / email) — main injects the replacement, nothing else changes.
-type LogNotifier struct {
-	Logf func(format string, args ...any)
-}
-
-// Notify logs the alert at a prominent, greppable prefix.
-func (n LogNotifier) Notify(_ context.Context, subject, detail string) {
-	logf := n.Logf
-	if logf == nil {
-		logf = log.Printf
-	}
-	logf("[job][ALERT] %s: %s", subject, detail)
 }

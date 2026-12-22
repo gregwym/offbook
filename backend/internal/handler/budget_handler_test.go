@@ -1,6 +1,7 @@
 package handler_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -9,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/gregwym/offbook/backend/internal/handler"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -84,4 +86,8 @@ func TestBudgetSummary_MonthValidation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func noHousehold(context.Context, int64) (repository.Book, error) {
+	return repository.Book{}, service.ErrNoHousehold
 }

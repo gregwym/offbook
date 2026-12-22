@@ -110,7 +110,7 @@ func TestAIModelListReportsThinkingDepths(t *testing.T) {
 	if resp := request("GET", fmt.Sprintf("/ai/connections/%d/models", connReply.Data.ID), "", cookie, http.StatusBadGateway); !strings.Contains(resp.Body.String(), `"code":"MODELS_UNAVAILABLE"`) {
 		t.Fatalf("model list outage response = %s", resp.Body)
 	}
-	if saved := request("PUT", "/ai/use-cases/personal_qa", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new","effort":"high"}`, connReply.Data.ID), cookie, http.StatusOK).Body.String(); !strings.Contains(saved, `"model":"proxy-new","effort":"high"`) {
+	if saved := request("PUT", "/ai/use-cases/statement_extraction", fmt.Sprintf(`{"connection_id":%d,"model":"proxy-new","effort":"high"}`, connReply.Data.ID), cookie, http.StatusOK).Body.String(); !strings.Contains(saved, `"model":"proxy-new","effort":"high"`) {
 		t.Fatalf("saved = %s", saved)
 	}
 }

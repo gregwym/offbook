@@ -128,7 +128,7 @@ func TestAISettingsSaveWithoutConfirm(t *testing.T) {
 	}
 	for _, call := range [][2]string{
 		{"POST", "/ai/connections"}, {"PATCH", conn}, {"DELETE", conn}, {"GET", conn + "/models"},
-		{"PUT", "/ai/use-cases/personal_qa"}, {"POST", "/ai/use-cases/categorization/sample"},
+		{"PUT", "/ai/use-cases/statement_extraction"}, {"POST", "/ai/use-cases/categorization/sample"},
 	} {
 		request(member, call[0], call[1], `{}`, http.StatusForbidden)
 	}

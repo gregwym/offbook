@@ -3,7 +3,6 @@ package categorization
 import (
 	"bytes"
 	"encoding/csv"
-	"errors"
 	"strconv"
 	"strings"
 )
@@ -12,8 +11,6 @@ import (
 // on the same serializer split rule. It is a character budget, not a model
 // claim; callers also keep the configured candidate count limit.
 const MaxCompactPromptChars = 32000
-
-var ErrInvalidCompactPrompt = errors.New("invalid compact classification prompt")
 
 // BuildCompactPrompt serializes candidates as compact CSV tables. A batch never
 // mixes accounts; the account background is emitted once for the batch.
@@ -177,107 +174,4 @@ func SplitAccountBatches(candidates []Candidate, options []CategoryOption, maxRo
 		batches = append(batches, batch)
 	}
 	return batches
-}
-
-// ParseCompactPrompt decodes the prompt tables used by tests and diagnostics.
-// It returns candidates and category options without include server-only IDs.
-func ParseCompactPrompt(prompt string) ([]Candidate, []CategoryOption, error) {
-	sections := map[string]string{}
-	current := ""
-	var body strings.Builder
-	flush := func() {
-		if current != "" {
-			sections[current] = body.String()
-			body.Reset()
-		}
-	}
-	for _, line := range strings.Split(prompt, "\n") {
-		switch line {
-		case "ACCOUNT", "CATEGORIES", "STATS", "EXAMPLES", "PRIOR", "TRANSACTIONS":
-			flush()
-			current = line
-		default:
-			if current != "" {
-				body.WriteString(line)
-				body.WriteByte('\n')
-			}
-		}
-	}
-	flush()
-	readRows := func(name string) ([][]string, error) {
-		raw, ok := sections[name]
-		if !ok {
-			return nil, ErrInvalidCompactPrompt
-		}
-		rows, err := csv.NewReader(strings.NewReader(strings.TrimSpace(raw))).ReadAll()
-		if err != nil || len(rows) == 0 {
-			return nil, ErrInvalidCompactPrompt
-		}
-		return rows, nil
-	}
-	catRows, err := readRows("CATEGORIES")
-	if err != nil {
-		return nil, nil, err
-	}
-	var options []CategoryOption
-	for _, row := range catRows[1:] {
-		if len(row) < 4 {
-			return nil, nil, ErrInvalidCompactPrompt
-		}
-		count, _ := strconv.Atoi(row[3])
-		options = append(options, CategoryOption{Slug: row[0], Name: row[1], Parent: row[2], Count: count})
-	}
-	txRows, err := readRows("TRANSACTIONS")
-	if err != nil {
-		return nil, nil, err
-	}
-	if len(txRows[0]) < 18 {
-		return nil, nil, ErrInvalidCompactPrompt
-	}
-	candidates := make([]Candidate, 0, len(txRows)-1)
-	for _, row := range txRows[1:] {
-		if len(row) < 18 {
-			return nil, nil, ErrInvalidCompactPrompt
-		}
-		ref, err := strconv.Atoi(row[0])
-		if err != nil {
-			return nil, nil, ErrInvalidCompactPrompt
-		}
-		count, _ := strconv.Atoi(row[10])
-		pending, _ := strconv.ParseBool(row[12])
-		var merchant *string
-		if row[1] != "" {
-			m := row[1]
-			merchant = &m
-		}
-		var descriptions, amounts, dates []string
-		if row[3] != "" {
-			descriptions = strings.Split(row[3], " | ")
-		}
-		if row[16] != "" {
-			amounts = strings.Split(row[16], " | ")
-		}
-		if row[17] != "" {
-			dates = strings.Split(row[17], " | ")
-		}
-		candidates = append(candidates, Candidate{
-			Ref: ref, MerchantName: merchant, TransactionName: row[2],
-			Descriptions: descriptions, Bank: row[4], BankPrimary: row[5],
-			BankKind: row[6], BankSubtype: row[7], BankConfidence: row[8],
-			AmountSign: row[9], Count: count, Current: row[11], Pending: pending,
-			Kind: row[13], Currency: row[14], Asset: row[15], Amounts: amounts, Dates: dates,
-		})
-	}
-	if len(sections["ACCOUNT"]) > 0 {
-		accRows, err := csv.NewReader(strings.NewReader(strings.TrimSpace(sections["ACCOUNT"]))).ReadAll()
-		if err == nil && len(accRows) > 0 && len(accRows[0]) >= 3 {
-			// Stored on every candidate for stable account grouping in tests.
-			for i := range candidates {
-				candidates[i].AccountType = accRows[0][0]
-				candidates[i].Institution = accRows[0][1]
-				candidates[i].AccountCurrency = accRows[0][2]
-			}
-		}
-	}
-	return candidates, options, nil
 }

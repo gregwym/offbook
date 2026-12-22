@@ -2,6 +2,7 @@ package mcptools
 
 import (
 	"context"
+	"errors"
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"

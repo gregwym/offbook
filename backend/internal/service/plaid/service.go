@@ -340,15 +340,6 @@ func (s *Service) ResetSandboxItemLogin(ctx context.Context, userID int64, plaid
 	return s.client.ResetSandboxItemLogin(ctx, string(tokenBytes))
 }
 
-// ListItems returns the user's linked Plaid items (excluding soft-deleted).
-// The access_token is never serialized — see model.PlaidItem json tags.
-func (s *Service) ListItems(ctx context.Context, userID int64) ([]model.PlaidItem, error) {
-	if s == nil || s.itemRepo == nil {
-		return nil, ErrNotConfigured
-	}
-	return s.itemRepo.ListByUser(ctx, userID)
-}
-
 // DisconnectItem stops syncing an Item in Offbook. Its ledger remains visible.
 func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID string) error {
 	if s == nil || s.itemRepo == nil || s.db == nil {

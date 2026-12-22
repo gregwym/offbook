@@ -210,8 +210,7 @@ func (t *Throttled) Notify(ctx context.Context, subject, detail string) {
 	t.Inner.Notify(ctx, subject, detail)
 }
 
-// logOnlyNotifier mirrors jobs.LogNotifier's behavior locally so this package
-// never needs to import internal/service/jobs (see package doc).
+// logOnlyNotifier is used when no monitoring is configured.
 type logOnlyNotifier struct {
 	Logf func(format string, args ...any)
 }
@@ -223,8 +222,7 @@ func (n logOnlyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 // Build returns the configured Notifier: a Throttled wrapper around whichever
 // of ntfy/webhook have a URL set in cfg. If neither is configured, it returns
-// a notifier that only logs (mirrors jobs.LogNotifier's behavior so a fresh
-// instance with no monitoring configured still surfaces failures somewhere).
+// a notifier that only logs.
 func Build(cfg config.Config, logf func(format string, args ...any)) *Throttled {
 	var targets Multi
 	if cfg.NotifyNtfyURL != "" {
