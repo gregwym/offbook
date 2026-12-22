@@ -162,58 +162,51 @@ func TestAccountService_Get_TenantIsolation(t *testing.T) {
 	}
 }
 
-// TestAccountService_Update_DoesNotTouchPII is the PII isolation contract
-// test for the account service: an Update on an account must leave its
-// pii_store rows untouched, since the service deliberately does not depend
-// on pii_repo. This is the architectural cornerstone of the privacy model.
-func TestAccountService_Update_DoesNotTouchPII(t *testing.T) {
+func TestAccountService_Identity(t *testing.T) {
 	svc, userID, g := newAccountSvc(t)
 	ctx := context.Background()
-
-	acc, err := svc.Create(ctx, userID, validInput("pii-isolation"))
+	acc, err := svc.Create(ctx, userID, validInput("identity"))
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
 	t.Cleanup(func() { _ = svc.SoftDelete(ctx, userID, acc.ID) })
 
-	// Manually insert a PII row outside the service so we know exactly what's
-	// in the table before/after the update. (Going through PIIService would
-	// also work but obscures what we're testing.)
-	pii := model.PIIRecord{
-		EntityType: "account",
-		EntityID:   acc.ID,
-		FieldName:  "holder_name",
-		Value:      "Jane Doe Test",
+	if got, err := svc.Identity(ctx, userID, acc.ID); err != nil || got != (model.AccountIdentity{AccountID: acc.ID}) {
+		t.Fatalf("before saving = %+v, %v", got, err)
 	}
-	if err := g.WithContext(ctx).Create(&pii).Error; err != nil {
-		t.Fatalf("seed pii: %v", err)
+	save := func(changes model.AccountIdentityChanges) {
+		t.Helper()
+		if _, err := svc.SaveIdentity(ctx, userID, acc.ID, changes); err != nil {
+			t.Fatalf("save: %v", err)
+		}
 	}
-	t.Cleanup(func() {
-		g.Unscoped().Where("entity_type = ? AND entity_id = ?", "account", acc.ID).
-			Delete(&model.PIIRecord{})
-	})
-
-	// Update everything we can about the account that is NOT PII.
-	newName := "Renamed via update"
-	newType := "savings"
-	newCurr := "EUR"
-	inactive := false
-	if _, err := svc.Update(ctx, userID, acc.ID, service.UpdateAccountInput{
-		Name:        &newName,
-		AccountType: &newType,
-		Currency:    &newCurr,
-		IsActive:    &inactive,
-	}); err != nil {
+	save(model.AccountIdentityChanges{HolderName: new("Jane Doe Test"), AccountNumber: new(" 000123 ")})
+	save(model.AccountIdentityChanges{RoutingNumber: new("021000"), Address: new("1 Test St")})
+	// A sync refreshes only the holder, and an account edit touches nothing here.
+	if err := repository.SaveAccountIdentity(ctx, g, acc.ID, model.AccountIdentityChanges{HolderName: new("Jane D")}); err != nil {
+		t.Fatalf("sync holder: %v", err)
+	}
+	name := "Renamed"
+	if _, err := svc.Update(ctx, userID, acc.ID, service.UpdateAccountInput{Name: &name}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-
-	// PII row must be byte-identical to what we seeded.
-	var after model.PIIRecord
-	if err := g.WithContext(ctx).First(&after, pii.ID).Error; err != nil {
-		t.Fatalf("re-fetch pii: %v", err)
+	got, err := svc.Identity(ctx, userID, acc.ID)
+	if err != nil || got.HolderName != "Jane D" || got.AccountNumber != "000123" || got.RoutingNumber != "021000" || got.Address != "1 Test St" {
+		t.Fatalf("after a sync and an edit = %+v, %v", got, err)
 	}
-	if after.Value != "Jane Doe Test" || after.FieldName != "holder_name" {
-		t.Errorf("PII mutated by account update: got %+v", after)
+
+	// An empty field clears the saved value.
+	save(model.AccountIdentityChanges{AccountNumber: new(" ")})
+	if got, err := svc.Identity(ctx, userID, acc.ID); err != nil || got.AccountNumber != "" || got.HolderName != "Jane D" {
+		t.Fatalf("after clearing = %+v, %v", got, err)
+	}
+
+	other := seedTestUser(t, g)
+	if _, err := svc.Identity(ctx, other, acc.ID); !errors.Is(err, service.ErrAccountNotFound) {
+		t.Errorf("another user read = %v, want not found", err)
+	}
+	if _, err := svc.SaveIdentity(ctx, other, acc.ID, model.AccountIdentityChanges{Address: new("2 Test St")}); !errors.Is(err, service.ErrAccountNotFound) {
+		t.Errorf("another user write = %v, want not found", err)
 	}
 }
 

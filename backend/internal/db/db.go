@@ -2,14 +2,14 @@ package db
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
-
-	"github.com/gregwym/offbook/backend/internal/logging"
 )
 
 func Open(databaseURL string) (*gorm.DB, error) {
@@ -19,7 +19,7 @@ func Open(databaseURL string) (*gorm.DB, error) {
 
 	gormDB, err := gorm.Open(postgres.Open(databaseURL), &gorm.Config{
 		SkipDefaultTransaction: true,
-		Logger:                 privateTrace{logger.Default},
+		Logger:                 valueFreeLog{logger.Default},
 	})
 	if err != nil {
 		return nil, fmt.Errorf("gorm open: %w", err)
@@ -27,18 +27,40 @@ func Open(databaseURL string) (*gorm.DB, error) {
 	return gormDB, nil
 }
 
-type privateTrace struct {
+// valueFreeLog logs slow and failed statements without the values in them. The
+// values are the owner's records, and a log is easy to share.
+type valueFreeLog struct {
 	logger.Interface
 }
 
-func (l privateTrace) LogMode(level logger.LogLevel) logger.Interface {
-	return privateTrace{l.Interface.LogMode(level)}
+func (l valueFreeLog) LogMode(level logger.LogLevel) logger.Interface {
+	return valueFreeLog{l.Interface.LogMode(level)}
 }
 
-func (l privateTrace) Trace(ctx context.Context, begin time.Time, query func() (string, int64), err error) {
-	if !logging.PrivateLogs(ctx) {
-		l.Interface.Trace(ctx, begin, query, err)
+// ParamsFilter leaves the placeholders in the logged statement.
+func (l valueFreeLog) ParamsFilter(_ context.Context, sql string, _ ...any) (string, []any) {
+	return sql, nil
+}
+
+// Scan logs through gorm's own recorder, which has its own filter.
+func init() { logger.RecorderParamsFilter = valueFreeLog{}.ParamsFilter }
+
+func (l valueFreeLog) Trace(ctx context.Context, begin time.Time, query func() (string, int64), err error) {
+	l.Interface.Trace(ctx, begin, query, withoutValues(err))
+}
+
+// withoutValues names an error. PostgreSQL and its driver quote the value they
+// refuse.
+func withoutValues(err error) error {
+	if pg, ok := errors.AsType[*pgconn.PgError](err); ok {
+		return fmt.Errorf("SQLSTATE %s %s", pg.Code, pg.ConstraintName)
 	}
+	for _, known := range []error{nil, gorm.ErrRecordNotFound, context.Canceled, context.DeadlineExceeded} {
+		if errors.Is(err, known) {
+			return known
+		}
+	}
+	return fmt.Errorf("%T", err)
 }
 
 func Ping(ctx context.Context, g *gorm.DB) error {

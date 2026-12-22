@@ -32,7 +32,6 @@ test.describe('update manual account balance', () => {
     await expectInViewport(page, row.getByRole('button', { name: /^Edit/ }))
     // #657: Delete sits in the edit dialog, never inline beside Edit.
     await expect(row.getByRole('button', { name: /^Delete/ })).toHaveCount(0)
-    await expect(page.getByText('Manage your accounts and PII.')).toHaveCount(0)
     await testInfo.attach('accounts-list', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // First update: no anchor yet, so the difference becomes the opening balance.

@@ -12,7 +12,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -146,7 +145,6 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 	}
 	t.Cleanup(func() { g.Unscoped().Delete(&model.PlaidItem{}, item.ID) })
 
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), nil)
 	svc = plaidsvc.NewService(
 		fake, box,
 		repository.NewPlaidItemRepository(g),
@@ -155,7 +153,6 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 		repository.NewPlaidSyncErrorRepository(g),
 		repository.NewAssetRepository(g),
 		repository.NewPositionRepository(g),
-		piiSvc,
 		nil, // catMapper unused
 		g,
 	)

@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -16,7 +18,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -146,7 +147,7 @@ func fakeAccountsServer(t *testing.T) *httptest.Server {
 	return srv
 }
 
-func TestService_SyncAccounts_PIIIsolationAndIdempotency(t *testing.T) {
+func TestService_SyncAccounts_HolderNamesAndIdempotency(t *testing.T) {
 	g := openPlaidTestDB(t)
 	userID := seedPlaidTestUser(t, g)
 	srv := fakeAccountsServer(t)
@@ -161,9 +162,6 @@ func TestService_SyncAccounts_PIIIsolationAndIdempotency(t *testing.T) {
 	}
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
-	acctSvc := service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g))
-	piiRepo := repository.NewPIIRepository(g)
-	piiSvc := service.NewPIIService(piiRepo, acctSvc)
 
 	// Pre-seed a plaid_items row pointing at our fake institution.
 	enc, err := box.Encrypt([]byte("access-sandbox-fake-secret"))
@@ -180,7 +178,7 @@ func TestService_SyncAccounts_PIIIsolationAndIdempotency(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	// First sync: 2 accounts created.
 	r1, err := svc.SyncAccounts(context.Background(), userID, "item-fake-sync-1")
@@ -191,24 +189,18 @@ func TestService_SyncAccounts_PIIIsolationAndIdempotency(t *testing.T) {
 		t.Errorf("first run: created=%d updated=%d, want 2/0", r1.Created, r1.Updated)
 	}
 
-	// Verify holder names landed in pii_store, NOT on accounts.name.
-	// The PII tokens that are present only in pii_store should not appear
-	// anywhere else (testutil scan covers accounts.name / transactions /
-	// ai_messages / categories).
-	testutil.AssertNoPIILeak(t, g, []string{
-		"Greg PlaidSandbox Owner",
-		"Joint Coowner Sample",
-	})
-
-	// And confirm the pii_store actually has them.
-	var piiCount int64
-	if err := g.Model(&model.PIIRecord{}).
-		Where("entity_type = 'account' AND field_name = 'holder_name'").
-		Count(&piiCount).Error; err != nil {
-		t.Fatalf("count pii: %v", err)
+	holders := func() []string {
+		t.Helper()
+		var names []string
+		if err := g.Model(&model.AccountIdentity{}).Where("account_id IN (SELECT id FROM accounts WHERE user_id = ?)", userID).
+			Order("account_id").Pluck("holder_name", &names).Error; err != nil {
+			t.Fatalf("read holder names: %v", err)
+		}
+		return names
 	}
-	if piiCount < 2 {
-		t.Errorf("expected ≥2 holder_name rows in pii_store, got %d", piiCount)
+	first := holders()
+	if len(first) != 2 || !strings.Contains(strings.Join(first, "|"), "Joint Coowner Sample") {
+		t.Errorf("holder names = %q, want one saved value per account with every owner", first)
 	}
 
 	// Idempotency: second run should produce 0 created.
@@ -236,16 +228,8 @@ func TestService_SyncAccounts_PIIIsolationAndIdempotency(t *testing.T) {
 		}
 	}
 
-	// No duplicate pii_store rows on second pass either — the (entity_type,
-	// entity_id, field_name) unique constraint + Set's upsert keep this clean.
-	var piiCount2 int64
-	if err := g.Model(&model.PIIRecord{}).
-		Where("entity_type = 'account' AND field_name = 'holder_name'").
-		Count(&piiCount2).Error; err != nil {
-		t.Fatalf("count pii #2: %v", err)
-	}
-	if piiCount2 != piiCount {
-		t.Errorf("pii_store grew between runs: %d → %d", piiCount, piiCount2)
+	if again := holders(); !slices.Equal(again, first) {
+		t.Errorf("holder names changed on the second run: %q", again)
 	}
 
 	// Account type mapping landed correctly.
@@ -274,9 +258,7 @@ func TestService_SyncAccounts_ItemNotFound(t *testing.T) {
 	box, _ := crypto.NewSecretBox(newTestKey())
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
-	acctSvc := service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g))
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), acctSvc)
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	_, err := svc.SyncAccounts(context.Background(), userID, "nonexistent-item")
 	if err != plaidsvc.ErrItemNotFound {
@@ -345,8 +327,6 @@ func TestService_SyncAccounts_LiabilitySignConvention(t *testing.T) {
 	box, _ := crypto.NewSecretBox(newTestKey())
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
-	acctSvc := service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g))
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), acctSvc)
 
 	enc, err := box.Encrypt([]byte("access-liability-fake-secret-" + suffix))
 	if err != nil {
@@ -357,7 +337,7 @@ func TestService_SyncAccounts_LiabilitySignConvention(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	if _, err := svc.SyncAccounts(context.Background(), userID, plaidItemID); err != nil {
 		t.Fatalf("SyncAccounts #1: %v", err)
@@ -383,7 +363,7 @@ func TestService_SyncAccounts_LiabilitySignConvention(t *testing.T) {
 	// re-derive the negated quantity, not just carry the old sign forward.
 	srv2 := fakeLiabilityAccountsServer(t, 300.00, plaidAcctID, plaidItemID)
 	client2, _ := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "cid", Secret: "csec", Env: srv2.URL})
-	svc2 := plaidsvc.NewService(client2, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc2 := plaidsvc.NewService(client2, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 	if _, err := svc2.SyncAccounts(context.Background(), userID, plaidItemID); err != nil {
 		t.Fatalf("SyncAccounts #2: %v", err)
 	}

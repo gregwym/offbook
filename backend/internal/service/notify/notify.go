@@ -13,13 +13,15 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
+	"net"
 	"net/http"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/config"
-	"github.com/gregwym/offbook/backend/internal/logging"
 )
 
 // defaultThrottleWindow is used by Build when NotifyThrottleMinutes is unset
@@ -48,12 +50,19 @@ func (f logFunc) orDefault() func(format string, args ...any) {
 	return f
 }
 
-func (f logFunc) forContext(ctx context.Context) logFunc {
-	logf := f.orDefault()
-	if logging.PrivateLogs(ctx) {
-		return func(_ string, _ ...any) { logf("notify: private alert event") }
+// failure names what went wrong. The error itself can quote the address, and
+// anyone who has that can read or send alerts.
+func failure(err error) string {
+	if timeout, ok := errors.AsType[net.Error](err); ok && timeout.Timeout() {
+		return "timed out"
 	}
-	return logf
+	if _, ok := errors.AsType[*net.DNSError](err); ok {
+		return "host not found"
+	}
+	if code, ok := errors.AsType[syscall.Errno](err); ok {
+		return code.Error()
+	}
+	return "check the address"
 }
 
 // NtfyNotifier delivers alerts to an ntfy (ntfy.sh or self-hosted) topic URL
@@ -69,7 +78,7 @@ type NtfyNotifier struct {
 // Notify posts detail as the ntfy message body with subject as the Title
 // header.
 func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
-	logf := logFunc(n.Logf).forContext(ctx)
+	logf := logFunc(n.Logf).orDefault()
 	if n.URL == "" {
 		return
 	}
@@ -80,7 +89,7 @@ func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewBufferString(detail))
 	if err != nil {
-		logf("notify: ntfy: build request: %v", err)
+		logf("notify: ntfy: build request: %s", failure(err))
 		return
 	}
 	req.Header.Set("Title", subject)
@@ -88,7 +97,7 @@ func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logf("notify: ntfy: delivery failed: %v", err)
+		logf("notify: ntfy: delivery failed: %s", failure(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -115,7 +124,7 @@ type WebhookNotifier struct {
 
 // Notify posts {"subject","detail","time"} as JSON.
 func (n WebhookNotifier) Notify(ctx context.Context, subject, detail string) {
-	logf := logFunc(n.Logf).forContext(ctx)
+	logf := logFunc(n.Logf).orDefault()
 	if n.URL == "" {
 		return
 	}
@@ -136,14 +145,14 @@ func (n WebhookNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewReader(body))
 	if err != nil {
-		logf("notify: webhook: build request: %v", err)
+		logf("notify: webhook: build request: %s", failure(err))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logf("notify: webhook: delivery failed: %v", err)
+		logf("notify: webhook: delivery failed: %s", failure(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -216,7 +225,7 @@ type logOnlyNotifier struct {
 }
 
 func (n logOnlyNotifier) Notify(ctx context.Context, subject, detail string) {
-	logf := logFunc(n.Logf).forContext(ctx)
+	logf := logFunc(n.Logf).orDefault()
 	logf("[notify][ALERT] %s: %s", subject, detail)
 }
 

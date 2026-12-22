@@ -13,7 +13,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -98,7 +97,6 @@ func TestPlaidSync_NoDuplicatesOnReSync(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-dedup", AccessTokenEnc: enc, Status: "active"}
@@ -106,7 +104,7 @@ func TestPlaidSync_NoDuplicatesOnReSync(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	// First sync: 2 inserts.
 	r1, err := svc.SyncTransactions(context.Background(), userID, "item-dedup")
@@ -165,7 +163,7 @@ func TestPlaidSync_NoDuplicatesOnReSync(t *testing.T) {
 // soft-deleted a Plaid-imported row and Plaid later replays the same
 // transaction_id in `added`, we clear deleted_at on the existing row
 // rather than insert a duplicate. The choice is restore-over-insert
-// because a Plaid row has no PII and is unambiguously the same financial
+// because a Plaid row is unambiguously the same financial
 // event — silently splitting it into two rows would corrupt history.
 //
 // User-edited fields (notes, category_id) must survive the resurrect.
@@ -227,7 +225,6 @@ func TestPlaidSync_SoftDeletedReSurfaces(t *testing.T) {
 	box, _ := crypto.NewSecretBox(newTestKey())
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-resurface", AccessTokenEnc: enc, Status: "active", Cursor: ptr("earlier")}
@@ -235,7 +232,7 @@ func TestPlaidSync_SoftDeletedReSurfaces(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	r, err := svc.SyncTransactions(context.Background(), userID, "item-resurface")
 	if err != nil {

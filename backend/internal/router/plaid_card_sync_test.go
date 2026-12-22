@@ -24,7 +24,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
@@ -132,7 +131,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			cursor: private + "_cursor", row: "source_pending", wantStatus: "ok", wantCalls: 2, wantRows: 1, wantHTTP: 204,
 		},
 		{
-			name: "scheduled Plaid failure", product: "transactions", status: private + "_upstream_error",
+			name: "scheduled Plaid failure", product: "transactions", status: "INTERNAL_SERVER_ERROR",
 			row: "provider_error", wantStatus: "error", wantCalls: 1, scheduled: true,
 			wantLog: []string{"source=scheduled", "transactions=provider_failed", "transactions_error=provider_error"},
 		},
@@ -284,9 +283,8 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				}
 				items, accounts := repository.NewPlaidItemRepository(g), repository.NewAccountRepository(g)
 				assets, positions := repository.NewAssetRepository(g), repository.NewPositionRepository(g)
-				pii := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, accounts, assets, positions))
 				svc := plaidsvc.NewService(client, box, items, accounts, repository.NewTransactionRepository(g),
-					repository.NewPlaidSyncErrorRepository(g), assets, positions, pii, nil, g).WithNotifier(notify.Build(cfg, log.Printf))
+					repository.NewPlaidSyncErrorRepository(g), assets, positions, nil, g).WithNotifier(notify.Build(cfg, log.Printf))
 				plaidsvc.NewSyncScheduler(svc, items, accounts).WithPause(0).RunOnce(t.Context())
 			} else {
 				request(http.MethodPost, "/plaid/items/"+itemID+"/sync?q="+private+"_query", "", tc.wantHTTP)
@@ -332,8 +330,8 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			if tc.row == "unmapped" {
 				sqlLogs.Reset()
 				cancelRetryWhilePlaidLedgerIsLocked(t, g, engine, session, user.ID)
-				if strings.Contains(sqlLogs.String(), "plaid-ledger:") {
-					t.Error("canceled retry logged the private lock query")
+				if strings.Contains(sqlLogs.String(), private) {
+					t.Error("the canceled retry logged a value")
 				}
 			}
 			if tc.row != "source_retry" && tc.row != "source_pending" {

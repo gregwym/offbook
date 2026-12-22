@@ -16,7 +16,7 @@ A fixed-book report key cannot trace a total to an entry. A debug key has the de
 
 Keep both read-only contracts. A signed-in user can explicitly create one unified key. Store its keyed hash in a separate nullable column. Migration 63 issues no keys. The server resolves the authenticated owner and active household on every request and rechecks access at invocation.
 
-Register separate personal and household tools for overview, budgets, holdings and data health. A missing family membership makes a household report unavailable. Personal reports still work. Reuse the detail queries with read-oriented names. Grant live Plaid reads separately from saved originals. Never delegate session or key management. Account holder name, bank account number, routing number and address stay in the owner's web UI under [ADR-0003](0003-pii-isolation-table.md). Return selected source fields and omit opaque advisor snapshots.
+Register separate personal and household tools for overview, budgets, holdings and data health. A missing family membership makes a household report unavailable. Personal reports still work. Reuse the detail queries with read-oriented names. Grant live Plaid reads separately from saved originals. Never delegate session or key management. Account holder name, bank account number, routing number and address stay in the owner's web UI under [ADR 0046](0046-private-fields-with-their-rows.md). Return selected source fields and omit opaque advisor snapshots.
 
 For `read_advisor`, the household list and individual messages require an active membership and a thread shared with that same household. Creating a thread gives no exception. Personal queries still return the user’s private threads. The legacy debug tool retains its existing author access.
 
@@ -62,7 +62,7 @@ Keep the approved dates and totals alongside the prior and resulting row values 
 
 ## Account actions
 
-Agent Gateway grants tools individually. A generic account editor that could also post a balance, confirm an adjustment or delete the account would combine different permissions. Reuse the owner-scoped account services behind five independent writes. Validate account fields before resolving a new currency in the shared asset catalog. Return only account IDs and any recorded ledger entry. The private fields in [ADR-0003](0003-pii-isolation-table.md) remain web-only.
+Agent Gateway grants tools individually. A generic account editor that could also post a balance, confirm an adjustment or delete the account would combine different permissions. Reuse the owner-scoped account services behind five independent writes. Validate account fields before resolving a new currency in the shared asset catalog. Return only account IDs and any recorded ledger entry. The private fields in [ADR 0046](0046-private-fields-with-their-rows.md) remain web-only.
 
 This extends the [ADR-0023](0023-confirm-reconciliation-differences.md) assistant write exception. Only the first manual observation can establish an opening. After checking related activity, the owner can approve a separate confirmation for the latest checkpoint. Reject a superseded report even when the new amount is identical. These ordinary account writes do not use [correction receipts](0026-correction-receipts.md). An ambiguous result requires reading the current state before requesting another write. See `TestMCPUnified_AccountActions`.
 
@@ -88,4 +88,4 @@ A new revision for a description alone could change which evidence a correction 
 
 Real amount changes follow the normal update path. Replay orders bank corrections and removals by save time. This preserves a return to a previous amount on the same page and a cancellation on a later page (`TestService_SyncTransactions_PostedAdoptsPendingRow`).
 
-Replacing the full payload could discard the booked version. Keep the original bytes and digest and fill only a missing description on the same source in the [private field store](0003-pii-isolation-table.md). For a unique match without an archive, mark the first source as retrieved later. Exclude those sources from replay and correction evidence. The owner can inspect the text in the web app. MCP keeps its existing field selection.
+Replacing the full payload could discard the booked version. Keep the original bytes and digest and fill only a missing description on the same source. For a unique match without an archive, mark the first source as retrieved later. Exclude those sources from replay and correction evidence. The owner can inspect the text in the web app. MCP keeps its existing field selection.

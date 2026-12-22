@@ -67,8 +67,7 @@ type UpdateAccountInput struct {
 	IsActive        *bool
 }
 
-// AccountService owns business rules for accounts. It deliberately does NOT
-// receive pii_repo or pii_service — PII is set via the separate pii endpoints.
+// AccountService owns business rules for accounts.
 // All operations are scoped to a user_id derived from the session.
 type AccountService struct {
 	db             *gorm.DB
@@ -206,6 +205,25 @@ func (s *AccountService) Get(ctx context.Context, userID, id int64) (*model.Acco
 		return nil, err
 	}
 	return a, nil
+}
+
+// Identity returns who an account belongs to and its full numbers.
+func (s *AccountService) Identity(ctx context.Context, userID, id int64) (model.AccountIdentity, error) {
+	if _, err := s.Get(ctx, userID, id); err != nil {
+		return model.AccountIdentity{}, err
+	}
+	return repository.AccountIdentity(ctx, s.db, id)
+}
+
+// SaveIdentity saves the changed identity details and returns all of them.
+func (s *AccountService) SaveIdentity(ctx context.Context, userID, id int64, changes model.AccountIdentityChanges) (model.AccountIdentity, error) {
+	if _, err := s.Get(ctx, userID, id); err != nil {
+		return model.AccountIdentity{}, err
+	}
+	if err := repository.SaveAccountIdentity(ctx, s.db, id, changes); err != nil {
+		return model.AccountIdentity{}, err
+	}
+	return repository.AccountIdentity(ctx, s.db, id)
 }
 
 func (s *AccountService) List(ctx context.Context, userID int64, f repository.AccountFilter) ([]model.Account, int64, error) {

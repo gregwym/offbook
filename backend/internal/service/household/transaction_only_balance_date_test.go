@@ -16,7 +16,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -124,7 +123,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	txs := repository.NewTransactionRepository(db)
 	svc := plaidsvc.NewService(client, box, items, accounts, txs,
 		repository.NewPlaidSyncErrorRepository(db), assets, positions,
-		service.NewPIIService(repository.NewPIIRepository(db), service.NewAccountService(db, accounts, assets, positions)), nil, db)
+		nil, db)
 
 	handler.NewPlaidHandler(svc, "sandbox").Register(a.api)
 

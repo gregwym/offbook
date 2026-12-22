@@ -21,7 +21,7 @@ type AccountFilter struct {
 
 // AccountRepository is the data-access contract for accounts. Every read path
 // is scoped by user_id — there is no "fetch by id" without an owning user.
-// PII fields live in pii_store and are NOT exposed here.
+// Holder and full numbers are separate; see AccountIdentity.
 type AccountRepository interface {
 	Create(ctx context.Context, a *model.Account) error
 	GetByID(ctx context.Context, userID, id int64) (*model.Account, error)

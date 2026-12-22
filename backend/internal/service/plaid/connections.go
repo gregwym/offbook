@@ -8,7 +8,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
@@ -25,7 +24,6 @@ func (s *Service) CreateLinkToken(ctx context.Context, userID int64, product Lin
 // CreateUpdateLinkToken returns a token that lets the owner sign in again on
 // a connection they already have, and grant what its accounts need (#364).
 func (s *Service) CreateUpdateLinkToken(ctx context.Context, userID int64, plaidItemID string) (LinkToken, error) {
-	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() {
 		return LinkToken{}, ErrNotConfigured
 	}
@@ -117,7 +115,7 @@ func (s *Service) DisconnectItem(ctx context.Context, userID int64, plaidItemID 
 	if s == nil || s.itemRepo == nil || s.db == nil {
 		return ErrNotConfigured
 	}
-	return s.db.WithContext(logging.WithPrivateLogs(ctx)).Transaction(func(tx *gorm.DB) error {
+	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
 		}
@@ -152,7 +150,6 @@ func (s *Service) ListItemsWithSyncErrors(ctx context.Context, userID int64) ([]
 	if s == nil || s.itemRepo == nil {
 		return nil, ErrNotConfigured
 	}
-	ctx = logging.WithPrivateLogs(ctx)
 	items, err := s.itemRepo.ListByUser(ctx, userID)
 	if err != nil || len(items) == 0 {
 		return []PlaidItemSummary{}, err
@@ -236,7 +233,7 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 	if s.acctRepo == nil {
 		return nil, nil
 	}
-	accounts, err := s.acctRepo.ListByPlaidItemID(logging.WithPrivateLogs(ctx), item.UserID, item.PlaidItemID)
+	accounts, err := s.acctRepo.ListByPlaidItemID(ctx, item.UserID, item.PlaidItemID)
 	if err != nil {
 		return nil, fmt.Errorf("plaid: check linked accounts: %w", err)
 	}

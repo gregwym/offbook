@@ -5,7 +5,6 @@ import (
 
 	"gorm.io/gorm"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -15,7 +14,7 @@ type MCPKeyRepository struct{ db *gorm.DB }
 func NewMCPKeyRepository(db *gorm.DB) *MCPKeyRepository { return &MCPKeyRepository{db: db} }
 
 func (r *MCPKeyRepository) users(ctx context.Context) *gorm.DB {
-	return r.db.WithContext(logging.WithPrivateLogs(ctx)).Model(&model.User{})
+	return r.db.WithContext(ctx).Model(&model.User{})
 }
 
 // Set replaces the user's key; nil removes it.

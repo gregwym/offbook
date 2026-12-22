@@ -5,8 +5,6 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-
-	"github.com/gregwym/offbook/backend/internal/logging"
 )
 
 func plaidSyncRequest(c *gin.Context) bool {
@@ -21,7 +19,6 @@ func requestRecovery() gin.HandlerFunc {
 	})
 	return func(c *gin.Context) {
 		if plaidSyncRequest(c) {
-			c.Request = c.Request.WithContext(logging.WithPrivateLogs(c.Request.Context()))
 			private(c)
 			return
 		}

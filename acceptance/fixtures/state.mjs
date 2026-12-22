@@ -66,7 +66,7 @@ export async function resetToColdStart() {
     await client.query('BEGIN')
     try {
       await client.query('TRUNCATE TABLE instance_config RESTART IDENTITY')
-      await client.query('TRUNCATE TABLE pii_store, users RESTART IDENTITY CASCADE')
+      await client.query('TRUNCATE TABLE users RESTART IDENTITY CASCADE')
       await client.query('COMMIT')
     } catch (err) {
       await client.query('ROLLBACK')
@@ -155,7 +155,6 @@ export async function deleteThrowawayUsers(suite) {
         if (accountIDs.length > 0) {
           await client.query('DELETE FROM account_shares WHERE account_id = ANY($1::bigint[])', [accountIDs])
           await client.query('DELETE FROM ingestion_jobs WHERE account_id = ANY($1::bigint[])', [accountIDs])
-          await client.query('DELETE FROM pii_store WHERE entity_type = $1 AND entity_id = ANY($2::bigint[])', ['account', accountIDs])
         }
         await client.query('DELETE FROM accounts WHERE user_id = ANY($1::bigint[])', [ids])
         // Shared catalog rows created by this throwaway administrator keep

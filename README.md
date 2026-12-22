@@ -4,7 +4,7 @@ Self-host your personal finances with Go, PostgreSQL and React. Connect institut
 
 Offbook [checks active Plaid connections hourly](docs/ops/scheduled-jobs.md). If your bank has no new transactions ready, Offbook checks again on the next pass. You can still sync manually. The schedule does not force a bank update.
 
-Your database runs on infrastructure you control. Optional bank connections, pricing and cloud AI can send requests outside your instance. Review [PII isolation](docs/ADR/0003-pii-isolation-table.md) and [statement extraction and consent](docs/ADR/0019-ai-assisted-statement-import.md) before enabling integrations.
+Your database runs on infrastructure you control. Optional bank connections, pricing and cloud AI can send requests outside your instance. Review [where private details live](docs/ADR/0046-private-fields-with-their-rows.md) and [statement extraction and consent](docs/ADR/0019-ai-assisted-statement-import.md) before enabling integrations.
 
 [What Offbook is for](docs/ROADMAP.md) · [Issues](https://github.com/gregwym/offbook/issues) · [Milestones](https://github.com/gregwym/offbook/milestones)
 

@@ -16,7 +16,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
@@ -209,7 +208,6 @@ func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	encA, _ := box.Encrypt([]byte("access-token-a"))
 	encB, _ := box.Encrypt([]byte("access-token-b"))
@@ -222,7 +220,7 @@ func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 		t.Fatalf("seed item B: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
@@ -289,7 +287,6 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndReauthItems(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	encOK, _ := box.Encrypt([]byte("access-token-ok"))
 	encSyncing, _ := box.Encrypt([]byte("access-token-syncing"))
@@ -303,7 +300,7 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndReauthItems(t *testing.T) {
 		}
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
@@ -348,7 +345,6 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	encOK, _ := box.Encrypt([]byte("access-token-good"))
 	encFail, _ := box.Encrypt([]byte("access-token-fail"))
@@ -371,7 +367,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(receiver.Close)
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(notify.WebhookNotifier{URL: receiver.URL})
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
@@ -419,11 +415,11 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	if got := len(alerts.snapshot()); got != 1 {
 		t.Fatalf("after recovery: got %d webhook requests, want 1", got)
 	}
-	for _, subject := range []string{"Plaid item sync error: ", "Plaid item needs reconnect: "} {
+	for _, subject := range []string{"Bank sync failed: ", "Bank connection needs a new sign-in: "} {
 		before := len(alerts.snapshot())
 		result := scheduler.RunOnce(context.Background())
 		sent := alerts.snapshot()
-		if result.Failed != 1 || len(sent) != before+1 || sent[before].subject != subject+itemFail.PlaidItemID {
+		if result.Failed != 1 || len(sent) != before+1 || sent[before].subject != subject+fmt.Sprintf("connection %d", itemFail.ID) {
 			t.Fatalf("expected a fresh %q alert: pass = %+v, alerts = %+v", subject, result, sent)
 		}
 	}
@@ -435,7 +431,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 func TestSyncScheduler_RunOnce_RespectsContextCancellation(t *testing.T) {
 	g := openPlaidTestDB(t)
 	itemRepo := repository.NewPlaidItemRepository(g)
-	svc := plaidsvc.NewService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc := plaidsvc.NewService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -570,7 +566,6 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte(accessToken))
 	item := &model.PlaidItem{UserID: userID, PlaidItemID: plaidItemID, AccessTokenEnc: enc, Status: "active"}
@@ -578,7 +573,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())

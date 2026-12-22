@@ -13,8 +13,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
-const piiEntity = "plaid_source_row"
-
 const DuplicateAdded = "duplicate_added"
 
 type Row struct {
@@ -40,6 +38,16 @@ type Row struct {
 
 func (Row) TableName() string { return "plaid_source_rows" }
 
+// record is a whole table row. Lists read only Row, so they never carry the
+// provider's text.
+type record struct {
+	Row                   `gorm:"embedded"`
+	Payload               string
+	Security              string
+	OriginalDescription   *string
+	OriginalDescriptionAt *time.Time
+}
+
 type Detail struct {
 	SupplementalDescription *BankDescription `json:"supplemental_description,omitempty"`
 	Row
@@ -58,12 +66,11 @@ type Entry struct {
 }
 
 type Repository struct {
-	db  *gorm.DB
-	pii repository.PIIRepository
+	db *gorm.DB
 }
 
 func New(db *gorm.DB) *Repository {
-	return &Repository{db: db, pii: repository.NewPIIRepository(db)}
+	return &Repository{db: db}
 }
 
 // Save runs on the same transaction as the ledger and the Plaid cursor.
@@ -83,7 +90,8 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 	} else if row.Reason != DuplicateAdded && row.Reason != "cursor_already_advanced" {
 		row.ReplaySeenAt = &row.LastSeenAt
 	}
-	insert := db.Clauses(clause.OnConflict{Columns: key, DoNothing: true}).Create(&row)
+	insert := db.Clauses(clause.OnConflict{Columns: key, DoNothing: true}).
+		Create(&record{Row: row, Payload: payload, Security: security})
 	if insert.Error != nil {
 		return insert.Error
 	}
@@ -112,12 +120,6 @@ func (r *Repository) Save(ctx context.Context, row Row, payload, security string
 			Where("user_id = ? AND plaid_item_id = ? AND product = ? AND provider_account_id = ? AND provider_id = ? AND payload_digest = ? AND last_seen_at <= ?",
 				row.UserID, row.PlaidItemID, row.Product, row.ProviderAccountID, row.ProviderID, row.PayloadDigest, row.LastSeenAt).
 			Updates(updates).Error
-	}
-	if err := r.pii.Set(ctx, piiEntity, row.ID, "payload", payload); err != nil {
-		return err
-	}
-	if security != "" {
-		return r.pii.Set(ctx, piiEntity, row.ID, "security", security)
 	}
 	return nil
 }
@@ -155,7 +157,7 @@ type Filter struct {
 }
 
 func (r *Repository) List(ctx context.Context, userID, accountID int64, f Filter) ([]Row, int64, error) {
-	q := r.db.WithContext(ctx).Model(&Row{}).Where("user_id = ? AND account_id = ?", userID, accountID)
+	q := r.db.Session(&gorm.Session{Context: ctx, QueryFields: true}).Model(&Row{}).Where("user_id = ? AND account_id = ?", userID, accountID)
 	if f.ProviderID != "" {
 		q = q.Where("provider_id = ?", f.ProviderID)
 	}
@@ -181,7 +183,7 @@ func (r *Repository) List(ctx context.Context, userID, accountID int64, f Filter
 }
 
 func (r *Repository) Find(ctx context.Context, userID, accountID, id int64) (Detail, error) {
-	var row Row
+	var row record
 	err := r.db.WithContext(ctx).Where("user_id = ? AND account_id = ? AND id = ?", userID, accountID, id).Take(&row).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return Detail{}, repository.ErrNotFound
@@ -189,20 +191,9 @@ func (r *Repository) Find(ctx context.Context, userID, accountID, id int64) (Det
 	if err != nil {
 		return Detail{}, err
 	}
-	fields, err := r.pii.Records(ctx, piiEntity, row.ID)
-	if err != nil {
-		return Detail{}, err
-	}
-	detail := Detail{Row: row, Entries: []Entry{}}
-	for _, field := range fields {
-		switch field.FieldName {
-		case "payload":
-			detail.Payload = field.Value
-		case "security":
-			detail.Security = field.Value
-		case "original_description":
-			detail.SupplementalDescription = &BankDescription{Text: field.Value, ReceivedAt: field.CreatedAt}
-		}
+	detail := Detail{Row: row.Row, Payload: row.Payload, Security: row.Security, Entries: []Entry{}}
+	if row.OriginalDescription != nil && row.OriginalDescriptionAt != nil {
+		detail.SupplementalDescription = &BankDescription{Text: *row.OriginalDescription, ReceivedAt: *row.OriginalDescriptionAt}
 	}
 	var ids []int64
 	for _, id := range []*int64{row.TransactionID, row.CashTransactionID} {

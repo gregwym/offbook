@@ -25,7 +25,7 @@ The owner reframed import (June 2026):
 
 This collides with two load-bearing invariants:
 
-- **PII isolation.** A raw statement (CSV/PDF/photo) contains the exact PII that `pii_store` isolates — account numbers, holder names, addresses. The entire `service/ai` package is architected (and test-enforced via `noimport_test.go`) so providers *never* see PII. Routing a statement through a cloud provider is a deliberate, new egress event.
+- **Private details.** A raw statement (CSV/PDF/photo) contains account numbers, holder names and addresses, which no other AI request includes ([ADR 0046](0046-private-fields-with-their-rows.md)). Routing a statement through a cloud provider is a deliberate, new egress event.
 - **"The app never invents transactions."** LLMs hallucinate; money is `NUMERIC(30,18)`. An LLM's extracted amounts/dates cannot be trusted as facts.
 
 ## Decision

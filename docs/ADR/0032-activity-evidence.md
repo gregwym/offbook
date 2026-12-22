@@ -8,7 +8,7 @@ One payment can appear in a manual entry, a Plaid update and several documents. 
 
 ## Decision
 
-Keep the existing ledger. Identify an occurrence within its account by the native provider identity or a document digest and line. Keep source versions, original extracted fields in the PII store, the current link and retired choices. Use a digest scoped to the owner and account to find a shared transaction ID. Conflicting details stay unposted. A known identity can replay. Show likely overlaps to the owner. Independent occurrences within a document need separate matches. Unresolved evidence can stay unposted. Keep the provider archive for ordinary feed entries. Preserve the existing consent and staging step for document extraction.
+Keep the existing ledger. Identify an occurrence within its account by the native provider identity or a document digest and line. Keep source versions, original extracted fields, the current link and retired choices. Use a digest scoped to the owner and account to find a shared transaction ID. Conflicting details stay unposted. A known identity can replay. Show likely overlaps to the owner. Independent occurrences within a document need separate matches. Unresolved evidence can stay unposted. Keep the provider archive for ordinary feed entries. Preserve the existing consent and staging step for document extraction.
 
 The existing preview compares signed units per account and asset. An explicitly dated report supplies evidence. A position, total or valuation alone creates no movement. Earlier entries extracted from an automatic opening reduce that opening by their signed net and move the start back. An entry the owner marks as missing changes later balances. Do not infer complete history from the earliest visible date.
 

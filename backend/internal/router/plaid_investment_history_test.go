@@ -447,7 +447,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	accountRepo := repository.NewAccountRepository(db)
 	svc := plaid.NewService(client, box, itemRepo, accountRepo, repository.NewTransactionRepository(db),
 		repository.NewPlaidSyncErrorRepository(db), repository.NewAssetRepository(db), repository.NewPositionRepository(db),
-		service.NewPIIService(nil, nil), nil, db)
+		nil, db)
 	setPhase("full")
 	run := plaid.NewSyncScheduler(svc, itemRepo, accountRepo).WithPause(0).RunOnce(context.Background())
 	if run.Synced != 1 || run.Failed != 0 {

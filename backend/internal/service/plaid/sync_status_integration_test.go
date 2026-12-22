@@ -3,8 +3,10 @@ package plaid_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -12,7 +14,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -112,7 +113,6 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -123,7 +123,7 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	// Phase 1: forced error.
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-status"); err == nil {
@@ -144,7 +144,7 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 		t.Fatalf("last_sync_error empty after failed sync")
 	}
 	// Redaction: request_id must not leak into the user-facing message.
-	if got := *afterErr.LastSyncError; containsSubstring(got, "req-secret-123") {
+	if got := *afterErr.LastSyncError; strings.Contains(got, "req-secret-123") {
 		t.Errorf("last_sync_error leaked request_id: %q", got)
 	}
 	if afterErr.LastSyncedAt != nil {
@@ -236,19 +236,18 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
 		UserID: userID, PlaidItemID: plaidItemID, AccessTokenEnc: enc,
-		Status: "active", LastSyncStatus: "never",
+		Status: "active", LastSyncStatus: "never", InstitutionName: ptr("Fixture Bank"),
 	}
 	if err := itemRepo.Create(context.Background(), item); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(fake)
 
 	// First sync call hits the forced 500 → error path → notifier fires.
@@ -260,8 +259,8 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("notifier calls = %d, want 1 (calls: %+v)", len(calls), calls)
 	}
-	if !containsSubstring(calls[0].subject, plaidItemID) {
-		t.Errorf("notify subject = %q, want it to contain plaid item id %q", calls[0].subject, plaidItemID)
+	if calls[0].subject != fmt.Sprintf("Bank sync failed: Fixture Bank (connection %d)", item.ID) {
+		t.Errorf("notify subject = %q", calls[0].subject)
 	}
 	if calls[0].detail == "" {
 		t.Error("notify detail is empty")
@@ -347,7 +346,6 @@ func TestPlaidSync_NotifiesOnceAcrossRepeatedErrorRetries(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -359,7 +357,7 @@ func TestPlaidSync_NotifiesOnceAcrossRepeatedErrorRetries(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(fake)
 
 	// Attempts 1-3 all fail (never -> error, then error -> error twice more).
@@ -423,7 +421,6 @@ func TestPlaidSync_ReauthRequiredOnItemLoginRequired(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -434,7 +431,7 @@ func TestPlaidSync_ReauthRequiredOnItemLoginRequired(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
 
 	if _, err := svc.SyncTransactions(context.Background(), userID, plaidItemID); err == nil {
 		t.Fatal("expected error from forced ITEM_LOGIN_REQUIRED response")
@@ -489,7 +486,6 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	piiSvc := service.NewPIIService(repository.NewPIIRepository(g), service.NewAccountService(g, acctRepo, repository.NewAssetRepository(g), repository.NewPositionRepository(g)))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
@@ -501,7 +497,7 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), piiSvc, nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
 		WithNotifier(fake)
 
 	if _, err := svc.SyncTransactions(context.Background(), userID, plaidItemID); err == nil {
@@ -512,22 +508,7 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("notifier calls = %d, want 1 (calls: %+v)", len(calls), calls)
 	}
-	if !containsSubstring(calls[0].subject, "reconnect") {
-		t.Errorf("notify subject = %q, want it to signal reconnect (distinct from generic error)", calls[0].subject)
+	if !strings.HasPrefix(calls[0].subject, "Bank connection needs a new sign-in: ") {
+		t.Errorf("notify subject = %q", calls[0].subject)
 	}
-	if !containsSubstring(calls[0].subject, plaidItemID) {
-		t.Errorf("notify subject = %q, want it to contain plaid item id %q", calls[0].subject, plaidItemID)
-	}
-}
-
-func containsSubstring(haystack, needle string) bool {
-	if needle == "" {
-		return true
-	}
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }

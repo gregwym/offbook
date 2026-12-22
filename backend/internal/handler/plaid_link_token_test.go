@@ -139,7 +139,7 @@ func TestCreateLinkToken_PlaidProductFallback(t *testing.T) {
 				t.Fatal(err)
 			}
 			// New Link sessions need no stored items or database reads.
-			svc := plaidsvc.NewService(client, box, repository.NewPlaidItemRepository(nil), nil, nil, nil, nil, nil, nil, nil, nil)
+			svc := plaidsvc.NewService(client, box, repository.NewPlaidItemRepository(nil), nil, nil, nil, nil, nil, nil, nil)
 			router := gin.New()
 			handler.NewPlaidHandler(svc, "sandbox").Register(router.Group("/api/v1"))
 			req := httptest.NewRequest(http.MethodPost, "/api/v1/plaid/link/token", strings.NewReader(`{"product":"`+tc.product+`"}`))

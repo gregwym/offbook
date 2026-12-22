@@ -11,7 +11,6 @@ import (
 
 	"github.com/plaid/plaid-go/v40/plaid"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
@@ -31,7 +30,6 @@ func (s *Service) SyncItem(ctx context.Context, userID int64, plaidItemID string
 // saves original records that are missing, books entries that are missing and
 // applies corrections. Entries the owner changed or deleted stay so.
 func (s *Service) RereadHistory(ctx context.Context, userID, accountID int64) error {
-	ctx = logging.WithPrivateLogs(ctx)
 	if !s.Configured() || s.acctRepo == nil {
 		return ErrSourceUnavailable
 	}
@@ -107,13 +105,28 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 		status = "reauth_required"
 	}
 	_ = s.itemRepo.UpdateSyncStatus(ctx, item.UserID, item.ID, status, &message)
+	// An alert leaves Offbook, so it carries only what Plaid reported. Other
+	// errors can quote the owner's records.
+	detail, ok := plaidErrorMessage(err)
+	if !ok {
+		detail = "Open the connection in Offbook to see what went wrong."
+	}
 	switch {
 	case item.LastSyncStatus == status:
 	case status == "reauth_required":
-		s.notify(ctx, "Plaid item needs reconnect: "+item.PlaidItemID, message)
+		s.notify(ctx, "Bank connection needs a new sign-in: "+connectionName(item), detail)
 	case !s.continuingSyncError:
-		s.notify(ctx, "Plaid item sync error: "+item.PlaidItemID, message)
+		s.notify(ctx, "Bank sync failed: "+connectionName(item), detail)
 	}
+}
+
+// connectionName is different for two connections to one bank, because alerts
+// with the same subject are sent only once in a while.
+func connectionName(item *model.PlaidItem) string {
+	if item.InstitutionName == nil {
+		return fmt.Sprintf("connection %d", item.ID)
+	}
+	return fmt.Sprintf("%s (connection %d)", *item.InstitutionName, item.ID)
 }
 
 // notify never lets a broken alert affect the sync itself.
@@ -147,15 +160,26 @@ var requestIDPattern = regexp.MustCompile(`(?i)(?:[, ]?\brequest_id\b\s*[:=]\s*"
 // safeSyncErrorMessage turns an error into what the owner sees: Plaid's code
 // and message when it sent them, our own text otherwise.
 func safeSyncErrorMessage(err error) string {
-	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
-		if pe, convErr := plaid.ToPlaidError(cur); convErr == nil {
-			if text := pe.DisplayMessage.Get(); text != nil && strings.TrimSpace(*text) != "" {
-				return capErrorMessage(pe.ErrorCode + ": " + strings.TrimSpace(*text))
-			}
-			return capErrorMessage(pe.ErrorCode)
-		}
+	if message, ok := plaidErrorMessage(err); ok {
+		return message
 	}
 	return capErrorMessage(requestIDPattern.ReplaceAllString(fmt.Sprint(err), ""))
+}
+
+// plaidErrorMessage reports the code Plaid returned, with its explanation when
+// there is one.
+func plaidErrorMessage(err error) (string, bool) {
+	for cur := err; cur != nil; cur = errors.Unwrap(cur) {
+		pe, convErr := plaid.ToPlaidError(cur)
+		if convErr != nil {
+			continue
+		}
+		if text := pe.DisplayMessage.Get(); text != nil && strings.TrimSpace(*text) != "" {
+			return capErrorMessage(pe.ErrorCode + ": " + strings.TrimSpace(*text)), true
+		}
+		return capErrorMessage(pe.ErrorCode), true
+	}
+	return "", false
 }
 
 func capErrorMessage(s string) string {

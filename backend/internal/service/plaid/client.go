@@ -256,7 +256,7 @@ func toLinkProducts(products []plaid.Products) []LinkProduct {
 
 // DiscoveredAccount is the slim view of one Plaid account that the
 // discovery flow needs. Holder names land here (from /identity/get) and
-// are routed into pii_store — never persisted on the accounts row.
+// are saved with the account's identity details, not on the accounts row.
 type DiscoveredAccount struct {
 	PersistentID   string
 	PlaidAccountID string

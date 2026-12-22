@@ -8,7 +8,7 @@ Plaid's `access_token` is a long-lived bearer credential. Whoever holds it can c
 
 `SESSION_SECRET` is already in the environment for HMACing session tokens. The cheapest path would be to reuse it as the key for AES-GCM. The dearer path is a dedicated `PLAID_TOKEN_KEY` that can be rotated, revoked, or stored differently (e.g. in a sealed secret) without disrupting sessions.
 
-The privacy-first stance of the project ([ADR-0003](0003-pii-isolation-table.md)) and the planned move to self-hosted instances mean we should assume operators may run on shared boxes, may snapshot the DB into less-controlled places, and may not encrypt at the filesystem layer. The `access_token` MUST NOT survive in plaintext in any of those paths.
+The privacy-first stance of the project ([ADR 0046](0046-private-fields-with-their-rows.md)) and the planned move to self-hosted instances mean we should assume operators may run on shared boxes, may snapshot the DB into less-controlled places, and may not encrypt at the filesystem layer. The `access_token` MUST NOT survive in plaintext in any of those paths.
 
 ## Decision
 1. **Dedicated key.** `PLAID_TOKEN_KEY` is a separate, required env var holding a 32-byte (hex-encoded, 64 char) AES-256 key.

@@ -9,6 +9,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
@@ -29,6 +30,8 @@ func (h *AccountHandler) Register(g *gin.RouterGroup) {
 	g.GET("/accounts/:id", h.Get)
 	g.PATCH("/accounts/:id", h.Update)
 	g.DELETE("/accounts/:id", h.Delete)
+	g.GET("/accounts/:id/identity", h.Identity)
+	g.PATCH("/accounts/:id/identity", h.SaveIdentity)
 	g.POST("/accounts/:id/balance", h.UpdateBalance)
 	g.PUT("/accounts/:id/holding-choice", h.ChooseHolding)
 	g.POST("/accounts/:id/reconciliation/adjustment", h.ConfirmDifference)
@@ -213,6 +216,39 @@ func (h *AccountHandler) UpdateBalance(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": res})
+}
+
+// Identity is the only read of an account's holder and full numbers. Account
+// lists, reports, MCP and AI requests never include them.
+func (h *AccountHandler) Identity(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	out, err := h.svc.Identity(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
+}
+
+func (h *AccountHandler) SaveIdentity(c *gin.Context) {
+	id, ok := parseID(c)
+	if !ok {
+		return
+	}
+	var req model.AccountIdentityChanges
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
+		return
+	}
+	out, err := h.svc.SaveIdentity(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req)
+	if err != nil {
+		h.writeServiceError(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": out})
 }
 
 func (h *AccountHandler) writeServiceError(c *gin.Context, err error) {

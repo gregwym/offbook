@@ -4,11 +4,11 @@ Privacy-first personal finance app. All data stays local. Self-hostable via Dock
 
 ## Guiding Principles
 
-1. **Privacy by architecture** — PII lives in a dedicated `pii_store` table, isolated from all other queries. The AI service layer has no access to PII.
+1. **Private details stay put** — Holder names and full account numbers have their own table and one screen that reads them. AI requests and MCP views are built from named fields and never include them ([ADR-0046](ADR/0046-private-fields-with-their-rows.md)).
 2. **Precision over convenience** — All monetary values use PostgreSQL `NUMERIC(30,18)` and Go `shopspring/decimal`. No floats, no integer cents. Required for crypto (18 decimal places).
 3. **Local-first** — Runs on localhost. No external services except Plaid (opt-in) and AI providers (opt-in, data-minimized).
 4. **Soft deletes everywhere** — Financial data is never hard-deleted. `deleted_at TIMESTAMPTZ` on all domain tables.
-5. **Multi-tenant by structure** — Every domain row is owned by a `user_id`. Reports read across users only through a household's book (see [ADR-0044](ADR/0044-one-book.md)), which enforces opt-in account sharing and excludes PII by construction.
+5. **Multi-tenant by structure** — Every domain row is owned by a `user_id`. Reports read across users only through a household's book (see [ADR-0044](ADR/0044-one-book.md)), which covers only the accounts each member shares.
 
 ## Tech Stack
 
@@ -34,10 +34,8 @@ backend/
 │   ├── service/                  # Business logic — receives repo interfaces
 │   │   ├── ai/                   # AI provider protocol, context builder, service
 │   │   ├── auth/                 # Session middleware, signup, first-boot wizard
-│   │   ├── household/            # Membership and the shared book (ADR-0044)
-│   │   └── pii_service.go        # ONLY service with pii_repo access
+│   │   └── household/            # Membership and the shared book (ADR-0044)
 │   ├── repository/               # DB access — interfaces + GORM implementations
-│   │   └── pii_repo.go           # Only injected into pii_service
 │   └── router/router.go          # Route registration, middleware
 ├── cmd/
 │   ├── server/                   # Entry point
@@ -62,9 +60,9 @@ frontend/
 
 ### Transaction Ingestion (Plaid)
 ```
-Plaid API → plaid_service.go → transaction_service.go → transaction_repo.go → DB
-                                     ↓
-                              PII fields → pii_service.go → pii_repo.go → pii_store table
+Plaid API → service/plaid → transactions (the book)
+                          → plaid_source_rows (what the bank sent, and what became of it)
+                          → account_identities (holder name)
 ```
 
 ### Statement import and reconciliation
@@ -113,39 +111,9 @@ One instance hosts many users; each user belongs to at most one household. Two s
 
 An assistant reads views, changes records and undoes changes through four tools with one key per user. Changes go through the same services as the web app. See [ADR 0042](ADR/0042-one-change-path.md).
 
-## PII Isolation
+## Private details
 
-### Table: `pii_store`
-```sql
-id            BIGSERIAL PRIMARY KEY
-entity_type   TEXT NOT NULL      -- 'account' | 'transaction' | 'institution'
-entity_id     BIGINT NOT NULL
-field_name    TEXT NOT NULL      -- 'holder_name' | 'account_number' | 'routing_number' | 'address'
-value         TEXT NOT NULL
-created_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-updated_at    TIMESTAMPTZ NOT NULL DEFAULT NOW()
-UNIQUE (entity_type, entity_id, field_name)
-```
-
-### Access rules
-- `pii_repo.go` — the ONLY repository that reads/writes `pii_store`
-- `pii_service.go` — the ONLY service that receives `pii_repo`
-- All other services and the AI layer CANNOT access PII
-- Frontend accesses PII via explicit `/accounts/:id/pii` endpoint — deliberate, auditable
-- Ownership of a `pii_store` row is transitive through `entity_id`: PII belongs to whichever user owns the referenced account/transaction. `pii_service.go` must check the entity's `user_id` matches the session before returning the row.
-- **Orphan-cleanup policy:** soft-delete on an account/transaction **preserves** its PII rows ([ADR-0009](ADR/0009-pii-orphan-cleanup-policy.md)). Soft-deleted entities are unreachable through the API (the transitive ownership check rejects them), but their PII survives until a hard purge. Hard purge MUST delete `pii_store` rows in the same transaction as the entity hard-delete.
-
-### What goes in pii_store vs main tables
-
-| Data | Where | Why |
-|---|---|---|
-| Account holder name | `pii_store` | PII |
-| Full account number | `pii_store` | PII |
-| Routing number | `pii_store` | PII |
-| Physical address | `pii_store` | PII |
-| Account label ("Chase Checking") | `accounts.name` | User-chosen, not PII |
-| Last 4 digits | `accounts.last_four` | Display convenience, not identifying |
-| Institution slug ("chase") | `accounts.institution_slug` | Not PII |
+Holder name, full account number, routing number and address are in `account_identities`, one row per account. `GET` and `PATCH /accounts/:id/identity` serve the owner's account form, and nothing else reads them. Accounts carry a label and the last four digits. See [ADR-0046](ADR/0046-private-fields-with-their-rows.md).
 
 ## Database Schema
 
@@ -153,7 +121,7 @@ UNIQUE (entity_type, entity_id, field_name)
 All monetary values: `NUMERIC(30, 18)`. In Go: `github.com/shopspring/decimal`.
 
 ### IDs
-All primary keys: `BIGSERIAL` / `BIGINT`. Future-proof for high-volume tables (transactions, ai_messages). `pii_store.entity_id` is `BIGINT` — no FK by design, since PII isolation precludes a join target.
+All primary keys: `BIGSERIAL` / `BIGINT`. Future-proof for high-volume tables (transactions, ai_messages).
 
 ### Soft-delete-safe uniqueness
 Any `UNIQUE` constraint on a soft-deletable table must be a partial index excluding deleted rows. Example:
@@ -182,7 +150,7 @@ Otherwise re-importing a previously-deleted transaction fails.
 - **investments** — append-only snapshots: `account_id, ticker, name, asset_class, quantity, cost_basis, market_value, snapshot_date, source`
 - **ai_threads** — `id, user_id, household_id NULL, shared_with_household BOOL DEFAULT false, title, created_at, updated_at, deleted_at` (renamed from `ai_conversations` in M2.5)
 - **ai_messages** — `thread_id, role, content, context_snapshot (JSONB), provider, model_name, created_at`
-- **pii_store** — see PII Isolation section
+- **account_identities** — `account_id, holder_name, account_number, routing_number, address`. See Private details.
 - **users / sessions / instance_config / households / household_members / household_invites / account_shares / shared_budgets / shared_goals** — see Multi-Tenant Model section
 
 ## API Conventions
@@ -221,7 +189,7 @@ Tables that do **not** carry `deleted_at` (by design):
 - `ingestion_jobs` — append-only audit trail.
 - `rule_apply_runs` / `rule_apply_changes` — append-only audit of committed "Apply rules" runs and each changed row's prior state, so the latest run can be undone (#565). `undone_at` marks a reverted run.
 - `savings_goal_contributions` — append-only history of each goal contribution/withdrawal with the goal's total after it (#682); written in the same transaction as the `savings_goals.current_amount` update.
-- `pii_store` — hard-delete only (right-to-forget semantics; see PII Isolation above).
+- `account_identities` — removed with its account row.
 - `sessions` — short-lived auth state; hard-delete on signout/expiry.
 - `household_members`, `account_shares` — deleted when a person leaves. See [ADR-0044](ADR/0044-one-book.md).
 
@@ -230,12 +198,12 @@ See also `.claude/rules/database.md`.
 ## Go Patterns
 
 ### Transactions
-The GORM connection is opened with `SkipDefaultTransaction: true` (`backend/internal/db/db.go`) — single-row writes skip the implicit per-statement transaction for throughput. **Any service method that writes more than one row, or across more than one table, MUST wrap the work in `db.Transaction(func(tx *gorm.DB) error { ... })`** or torn updates become possible (e.g. account row created but its `pii_store` row fails to insert).
+The GORM connection is opened with `SkipDefaultTransaction: true` (`backend/internal/db/db.go`) — single-row writes skip the implicit per-statement transaction for throughput. **Any service method that writes more than one row, or across more than one table, MUST wrap the work in `db.Transaction(func(tx *gorm.DB) error { ... })`** or torn updates become possible (e.g. an import that books half a statement).
 
 ### Dependency injection
 ```go
 // Constructor receives interfaces
-func NewAccountService(repo repository.AccountRepository, piiSvc *PIIService) *AccountService
+func NewReconciliationService(txRepo repository.TransactionRepository, …) *ReconciliationService
 ```
 
 ### Error handling
@@ -273,7 +241,6 @@ func (h *AccountHandler) Create(c *gin.Context) {
 - **Unit tests**: table-driven, test service logic with real test DB
 - **Integration tests**: test HTTP handlers via `httptest`, real PostgreSQL
 - **No DB mocks**: use a test PostgreSQL instance (Docker or testcontainers)
-- **PII contract tests**: verify `pii_store` is the only location of PII after any operation
 - **Test naming**: `Test{Function}_{scenario}` e.g. `TestCreateAccount_DuplicateName`
 
 ## Environment Variables

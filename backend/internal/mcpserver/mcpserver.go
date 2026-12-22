@@ -13,7 +13,6 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
-	"github.com/gregwym/offbook/backend/internal/logging"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -130,7 +129,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // failures are logged by type.
 func (h *Handler) run(tool Tool, userID int64) mcp.ToolHandler {
 	return func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		out, err := tool.call(logging.WithPrivateLogs(ctx), userID, req.Params.Arguments)
+		out, err := tool.call(ctx, userID, req.Params.Arguments)
 		if err != nil {
 			var input *service.InputError
 			if errors.As(err, &input) {

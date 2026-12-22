@@ -35,7 +35,7 @@ func (e *DuplicateStatementError) Error() string {
 }
 
 // ImportHistoryEntry is one committed import in an account's history — an
-// append-only read of ingestion_jobs (no staged rows, no PII).
+// append-only read of ingestion_jobs (no staged rows).
 type ImportHistoryEntry struct {
 	PreviewAvailable bool            `json:"preview_available,omitempty"`
 	Version          string          `json:"version,omitempty"`

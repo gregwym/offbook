@@ -29,12 +29,11 @@ func bankCategoriesLegacy(ctx context.Context, db *gorm.DB, uid int64, ids []int
 	}
 	var rows []source
 	err := db.WithContext(ctx).Raw(`
- SELECT DISTINCT ON (t.id) t.id AS transaction_id,s.product,p.value,
+ SELECT DISTINCT ON (t.id) t.id AS transaction_id,s.product,s.payload AS value,
         s.product='investment' AND t.asset_id <> a.primary_quote_asset_id AS security_movement
  FROM transactions t
  JOIN accounts a ON a.id=t.account_id AND a.user_id=t.user_id
  JOIN plaid_source_rows s ON s.user_id=t.user_id AND s.outcome='booked' AND s.event<>'removed'
- JOIN pii_store p ON p.entity_type='plaid_source_row' AND p.entity_id=s.id AND p.field_name='payload'
  WHERE t.user_id=? AND t.id IN ? AND t.deleted_at IS NULL
    AND (s.transaction_id = t.id
      OR (s.product='investment' AND t.transfer_pair_id IS NOT NULL AND EXISTS (
@@ -101,7 +100,6 @@ func TestOrganizePreparationBankCategoriesMatchesLegacyQuery(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, itemID := range items {
-			g.Exec("DELETE FROM pii_store WHERE entity_type='plaid_source_row' AND entity_id IN (SELECT id FROM plaid_source_rows WHERE plaid_item_id = ?)", itemID)
 			g.Exec("DELETE FROM plaid_source_rows WHERE plaid_item_id = ?", itemID)
 			g.Exec("DELETE FROM plaid_items WHERE id = ?", itemID)
 		}
@@ -138,12 +136,11 @@ func TestOrganizePreparationBankCategoriesMatchesLegacyQuery(t *testing.T) {
 			PayloadDigest: digest, FirstRequestID: "req", FirstSeenAt: firstSeen, LastSeenAt: lastSeen,
 			ReplaySeenAt: replaySeen, Outcome: outcome, TransactionID: txID,
 		}
-		if err := g.Create(&row).Error; err != nil {
+		if err := plaidsource.New(g).Save(ctx, row, raw, ""); err != nil {
 			t.Fatalf("seed source: %v", err)
 		}
-		pii := model.PIIRecord{EntityType: "plaid_source_row", EntityID: row.ID, FieldName: "payload", Value: raw}
-		if err := g.Create(&pii).Error; err != nil {
-			t.Fatalf("seed source payload: %v", err)
+		if err := g.Where("payload_digest = ?", digest).Take(&row).Error; err != nil {
+			t.Fatalf("read source: %v", err)
 		}
 		sourceIDs = append(sourceIDs, row.ID)
 	}

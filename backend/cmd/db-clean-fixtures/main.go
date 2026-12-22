@@ -106,23 +106,6 @@ func main() {
 				(SELECT id FROM users WHERE email LIKE '%@example.test')`,
 		},
 		{
-			label: "pii_store for fixture-owned accounts/transactions",
-			countSQL: `SELECT COUNT(*) FROM pii_store WHERE
-				(entity_type = 'account' AND entity_id IN
-					(SELECT id FROM accounts WHERE user_id IN
-						(SELECT id FROM users WHERE email LIKE '%@example.test')))
-				OR (entity_type = 'transaction' AND entity_id IN
-					(SELECT id FROM transactions WHERE user_id IN
-						(SELECT id FROM users WHERE email LIKE '%@example.test')))`,
-			deleteSQL: `DELETE FROM pii_store WHERE
-				(entity_type = 'account' AND entity_id IN
-					(SELECT id FROM accounts WHERE user_id IN
-						(SELECT id FROM users WHERE email LIKE '%@example.test')))
-				OR (entity_type = 'transaction' AND entity_id IN
-					(SELECT id FROM transactions WHERE user_id IN
-						(SELECT id FROM users WHERE email LIKE '%@example.test')))`,
-		},
-		{
 			label: "transactions for fixture users",
 			countSQL: `SELECT COUNT(*) FROM transactions WHERE user_id IN
 				(SELECT id FROM users WHERE email LIKE '%@example.test')`,

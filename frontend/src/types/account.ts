@@ -144,11 +144,14 @@ export type CreateAccountInput = {
 // afterwards balance is derived and changed via transactions/trades.
 export type UpdateAccountInput = Partial<Omit<CreateAccountInput, 'balance'>>
 
-// AccountPII mirrors the map[string]string returned by GET /accounts/:id/pii.
-// The allowlist matches backend service.allowedAccountPIIFields.
-export const PII_FIELDS = ['holder_name', 'account_number', 'routing_number', 'address'] as const
-export type AccountPIIField = (typeof PII_FIELDS)[number]
-export type AccountPII = Partial<Record<AccountPIIField, string>>
+// AccountIdentity is GET and PATCH /accounts/:id/identity. An empty string means
+// nothing is saved.
+export type AccountIdentity = {
+  holder_name: string
+  account_number: string
+  routing_number: string
+  address: string
+}
 
 // POST /accounts/:id/balance (#504): a user-reported balance for a manual
 // account. balance is signed like Account.balance; as_of is YYYY-MM-DD.
