@@ -415,11 +415,11 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 	if got := len(alerts.snapshot()); got != 1 {
 		t.Fatalf("after recovery: got %d webhook requests, want 1", got)
 	}
-	for _, subject := range []string{"Plaid item sync error: ", "Plaid item needs reconnect: "} {
+	for _, subject := range []string{"Bank sync failed: ", "Bank connection needs a new sign-in: "} {
 		before := len(alerts.snapshot())
 		result := scheduler.RunOnce(context.Background())
 		sent := alerts.snapshot()
-		if result.Failed != 1 || len(sent) != before+1 || sent[before].subject != subject+itemFail.PlaidItemID {
+		if result.Failed != 1 || len(sent) != before+1 || sent[before].subject != subject+fmt.Sprintf("connection %d", itemFail.ID) {
 			t.Fatalf("expected a fresh %q alert: pass = %+v, alerts = %+v", subject, result, sent)
 		}
 	}

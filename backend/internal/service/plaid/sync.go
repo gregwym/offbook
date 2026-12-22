@@ -108,10 +108,17 @@ func (s *Service) recordSyncFailure(ctx context.Context, item *model.PlaidItem, 
 	switch {
 	case item.LastSyncStatus == status:
 	case status == "reauth_required":
-		s.notify(ctx, "Plaid item needs reconnect: "+item.PlaidItemID, message)
+		s.notify(ctx, "Bank connection needs a new sign-in: "+bankName(item), message)
 	case !s.continuingSyncError:
-		s.notify(ctx, "Plaid item sync error: "+item.PlaidItemID, message)
+		s.notify(ctx, "Bank sync failed: "+bankName(item), message)
 	}
+}
+
+func bankName(item *model.PlaidItem) string {
+	if item.InstitutionName != nil {
+		return *item.InstitutionName
+	}
+	return fmt.Sprintf("connection %d", item.ID)
 }
 
 // notify never lets a broken alert affect the sync itself.

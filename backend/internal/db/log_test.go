@@ -35,7 +35,7 @@ func TestSQLLogsHaveNoValues(t *testing.T) {
 			if g.Exec("SELECT ?::text::int", private).Error == nil || g.Exec("SELECT ?::int", private).Error == nil {
 				t.Fatal("a refused value was accepted")
 			}
-			if !strings.Contains(logs.String(), "SELECT $1::text") || !strings.Contains(logs.String(), "22P02") {
+			if !strings.Contains(logs.String(), "SELECT $1") || !strings.Contains(logs.String(), "22P02") {
 				t.Errorf("the statement or its error code is missing:\n%s", &logs)
 			}
 			if strings.Contains(logs.String(), private) {

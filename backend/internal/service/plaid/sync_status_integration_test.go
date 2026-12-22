@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -142,7 +143,7 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 		t.Fatalf("last_sync_error empty after failed sync")
 	}
 	// Redaction: request_id must not leak into the user-facing message.
-	if got := *afterErr.LastSyncError; containsSubstring(got, "req-secret-123") {
+	if got := *afterErr.LastSyncError; strings.Contains(got, "req-secret-123") {
 		t.Errorf("last_sync_error leaked request_id: %q", got)
 	}
 	if afterErr.LastSyncedAt != nil {
@@ -257,8 +258,8 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("notifier calls = %d, want 1 (calls: %+v)", len(calls), calls)
 	}
-	if !containsSubstring(calls[0].subject, plaidItemID) {
-		t.Errorf("notify subject = %q, want it to contain plaid item id %q", calls[0].subject, plaidItemID)
+	if !strings.HasPrefix(calls[0].subject, "Bank sync failed: ") {
+		t.Errorf("notify subject = %q", calls[0].subject)
 	}
 	if calls[0].detail == "" {
 		t.Error("notify detail is empty")
@@ -506,22 +507,7 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("notifier calls = %d, want 1 (calls: %+v)", len(calls), calls)
 	}
-	if !containsSubstring(calls[0].subject, "reconnect") {
-		t.Errorf("notify subject = %q, want it to signal reconnect (distinct from generic error)", calls[0].subject)
+	if !strings.HasPrefix(calls[0].subject, "Bank connection needs a new sign-in: ") {
+		t.Errorf("notify subject = %q", calls[0].subject)
 	}
-	if !containsSubstring(calls[0].subject, plaidItemID) {
-		t.Errorf("notify subject = %q, want it to contain plaid item id %q", calls[0].subject, plaidItemID)
-	}
-}
-
-func containsSubstring(haystack, needle string) bool {
-	if needle == "" {
-		return true
-	}
-	for i := 0; i+len(needle) <= len(haystack); i++ {
-		if haystack[i:i+len(needle)] == needle {
-			return true
-		}
-	}
-	return false
 }

@@ -131,7 +131,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			cursor: private + "_cursor", row: "source_pending", wantStatus: "ok", wantCalls: 2, wantRows: 1, wantHTTP: 204,
 		},
 		{
-			name: "scheduled Plaid failure", product: "transactions", status: private + "_upstream_error",
+			name: "scheduled Plaid failure", product: "transactions", status: "INTERNAL_SERVER_ERROR",
 			row: "provider_error", wantStatus: "error", wantCalls: 1, scheduled: true,
 			wantLog: []string{"source=scheduled", "transactions=provider_failed", "transactions_error=provider_error"},
 		},

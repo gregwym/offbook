@@ -42,6 +42,9 @@ func (l valueFreeLog) ParamsFilter(_ context.Context, sql string, _ ...any) (str
 	return sql, nil
 }
 
+// Scan logs through gorm's own recorder, which has its own filter.
+func init() { logger.RecorderParamsFilter = valueFreeLog{}.ParamsFilter }
+
 func (l valueFreeLog) Trace(ctx context.Context, begin time.Time, query func() (string, int64), err error) {
 	l.Interface.Trace(ctx, begin, query, withoutValues(err))
 }
