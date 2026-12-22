@@ -12,7 +12,7 @@ export type UnpricedAsset = {
   asset_id: number
   symbol: string
   kind: string
-  // Household headline only (#601): the household reporting currency. Personal scope uses DashboardSummary.net_worth_currency instead.
+  // The currency the missing price is in (#601).
   quote?: string
   quote_asset_id?: number
 }

@@ -141,7 +141,7 @@ describe('Budgets page nested category picker (#959)', () => {
     setHouseholdScope(10)
     server.use(
       http.get(`${API}/categories`, () => HttpResponse.json({ data: [...nested, CUSTOM], total: nested.length + 1 })),
-      http.get(`${API}/households/:id/shared-budgets`, () => HttpResponse.json({ data: [], total: 0 })),
+      http.get(`${API}/budgets`, () => HttpResponse.json({ data: [], total: 0 })),
     )
     renderPage(<BudgetsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'New shared budget' }))
@@ -165,7 +165,7 @@ describe('Budgets page nested category picker (#959)', () => {
     useAuthStore.setState({ user: { id: 2, is_admin: false } })
     server.use(
       http.get(`${API}/categories`, () => HttpResponse.json({ data: [...nested, CUSTOM], total: nested.length + 1 })),
-      http.get(`${API}/households/:id/shared-budgets`, () => HttpResponse.json({ data: [], total: 0 })),
+      http.get(`${API}/budgets`, () => HttpResponse.json({ data: [], total: 0 })),
     )
     renderPage(<BudgetsPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'New shared budget' }))

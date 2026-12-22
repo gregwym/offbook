@@ -20,7 +20,7 @@ func TestJSONLineWriter_ValidJSONLines(t *testing.T) {
 	}{
 		{name: "simple message with trailing newline", input: "hello world\n", wantMsg: "hello world"},
 		{name: "message without trailing newline", input: "no newline here", wantMsg: "no newline here"},
-		{name: "job alert style message", input: "[job][ALERT] offbook job failed: household-purge: boom\n", wantMsg: "[job][ALERT] offbook job failed: household-purge: boom"},
+		{name: "job alert style message", input: "[job][ALERT] offbook job failed: price-refresh: boom\n", wantMsg: "[job][ALERT] offbook job failed: price-refresh: boom"},
 		{name: "message containing quotes and backslashes", input: `weird "quoted" \ value` + "\n", wantMsg: `weird "quoted" \ value`},
 		{name: "empty message", input: "\n", wantMsg: ""},
 	}

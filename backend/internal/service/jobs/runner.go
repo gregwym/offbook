@@ -1,6 +1,6 @@
 // Package jobs is a small in-app scheduler for periodic background maintenance
-// tasks — grace-period household purge (#359), ingestion-jobs purge (#337), the
-// price refresh (#338), and future periodic needs.
+// tasks, such as the ingestion-jobs purge (#337), the price refresh (#338) and
+// the database backup (ADR-0041).
 //
 // It generalizes the pattern the price scheduler established (ADR-0020): the
 // server is one long-lived process per instance that already holds a DB handle

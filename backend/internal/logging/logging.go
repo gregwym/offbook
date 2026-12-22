@@ -29,7 +29,7 @@ func PrivateLogs(ctx context.Context) bool {
 
 // Init installs a JSON-line writer as the destination for the standard
 // library's global logger. Call once, as the first line of main(), in every
-// long-running or scheduled-job entry point (cmd/server, cmd/household-purge,
+// long-running or scheduled-job entry point (cmd/server,
 // cmd/ingestion-jobs-purge).
 func Init() {
 	log.SetFlags(0)

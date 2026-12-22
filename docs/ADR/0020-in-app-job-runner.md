@@ -1,6 +1,6 @@
 # ADR-0020: In-app job runner for periodic maintenance
 
-Status: Accepted (M13 / #359). [ADR 0041](0041-one-instance.md) moves backups into this runner too and removes the systemd timers mentioned below.
+Status: Accepted (M13 / #359). [ADR 0041](0041-one-instance.md) moves backups into this runner too and removes the systemd timers mentioned below. [ADR 0044](0044-one-book.md) removes the household purge.
 
 ## Context
 

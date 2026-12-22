@@ -98,7 +98,7 @@ func TestBrokerageRoundedSales(t *testing.T) {
 			positions := repository.NewCurrentPositionRepository(g)
 			prices := valuation.NewService(positions, repository.NewPriceRepository(g), assets, accounts)
 			detail := service.NewAccountService(g, accounts, assets, positions).WithValuation(prices)
-			dashboard := service.NewDashboardService(repository.NewDashboardRepository(g), repository.NewTransactionRepository(g), repository.NewUserRepository(g), prices).WithAssetRepo(assets)
+			dashboard := service.NewDashboardService(repository.NewDashboardRepository(g), prices)
 			syncAndCheck := func(step, one, two, value string, unconfirmed bool, missing string) {
 				t.Helper()
 				stage.Store(step)
@@ -145,7 +145,7 @@ func TestBrokerageRoundedSales(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				summary, err := dashboard.Summarize(ctx, uid, service.PeriodCurrentMonth)
+				summary, err := dashboard.Summarize(ctx, repository.PersonalBook(uid), service.PeriodCurrentMonth)
 				if err != nil {
 					t.Fatal(err)
 				}

@@ -4,7 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -40,10 +42,9 @@ type DashboardSummary struct {
 	NetWorth         string       `json:"net_worth"`
 	NetWorthComplete bool         `json:"net_worth_complete"`
 	// NetWorthUnpriced suggests prices and exchange rates for confirmed quantities.
-	// NetWorthCurrency is the quote currency the headline is in (the user's
-	// primary currency), for "EUR → USD" wording. Both need the asset repo.
+	// NetWorthCurrency is the currency the headline is in.
 	NetWorthUnpriced []UnpricedAsset `json:"net_worth_unpriced"`
-	NetWorthCurrency string          `json:"net_worth_currency,omitempty"`
+	NetWorthCurrency string          `json:"net_worth_currency"`
 	// NetWorthPricesFrom is the date of the oldest price in the headline.
 	NetWorthPricesFrom *time.Time                      `json:"net_worth_prices_from,omitempty"`
 	Income             string                          `json:"income"`
@@ -91,47 +92,32 @@ type CashFlowMonth struct {
 }
 
 // NetWorthPoint is a month-end valuation. Only the current month also
-// reflects a pending first snapshot.
+// reflects a pending first snapshot. ByKind splits the same value by asset
+// kind; its values sum to Total.
 type NetWorthPoint struct {
-	Date     string `json:"date"`
-	Total    string `json:"total"`
-	Complete bool   `json:"complete"`
-	// ByKind is the same month-end value split by asset kind (#374 drill-in).
-	// Present only when an asset repo is wired; the kind values sum to Total.
-	ByKind []NetWorthKindValue `json:"by_kind,omitempty"`
+	Date     string      `json:"date"`
+	Total    string      `json:"total"`
+	Complete bool        `json:"complete"`
+	ByKind   []KindValue `json:"by_kind"`
 }
 
-// NetWorthKindValue is one asset-kind slice of a NetWorthPoint. Complete is
-// false when a position of this kind had no usable price at that date.
-type NetWorthKindValue struct {
+// KindValue is what a book holds of one asset kind. Complete is false when a
+// quantity is unconfirmed or has no price, so Value is a partial sum (#282).
+type KindValue struct {
 	Kind     string `json:"kind"`
 	Value    string `json:"value"`
 	Complete bool   `json:"complete"`
 }
 
-// DashboardService composes the summary from the dashboard repo.
+// DashboardService builds the reports of a Book, personal or household.
 type DashboardService struct {
-	repo   repository.DashboardRepository
-	txns   repository.TransactionRepository
-	users  repository.UserRepository
-	val    *valuation.Service
-	assets repository.AssetRepository // optional; enables NetWorth by_kind
-	now    func() time.Time           // injected so tests can fix the clock
+	repo *repository.DashboardRepository
+	val  *valuation.Service
+	now  func() time.Time // injected so tests can fix the clock
 }
 
-// WithAssetRepo enables the per-asset-kind split on NetWorth points.
-func (s *DashboardService) WithAssetRepo(a repository.AssetRepository) *DashboardService {
-	s.assets = a
-	return s
-}
-
-func NewDashboardService(
-	repo repository.DashboardRepository,
-	txns repository.TransactionRepository,
-	users repository.UserRepository,
-	val *valuation.Service,
-) *DashboardService {
-	return &DashboardService{repo: repo, txns: txns, users: users, val: val, now: time.Now}
+func NewDashboardService(repo *repository.DashboardRepository, val *valuation.Service) *DashboardService {
+	return &DashboardService{repo: repo, val: val, now: time.Now}
 }
 
 // SetClock overrides the time source. Tests use this; production callers
@@ -140,44 +126,28 @@ func (s *DashboardService) SetClock(fn func() time.Time) {
 	s.now = fn
 }
 
-func (s *DashboardService) Summarize(ctx context.Context, userID int64, period string) (*DashboardSummary, error) {
+func (s *DashboardService) Summarize(ctx context.Context, book repository.Book, period string) (*DashboardSummary, error) {
 	from, to, err := resolvePeriod(period, s.now())
 	if err != nil {
 		return nil, err
 	}
-	agg, err := s.repo.Summarize(ctx, userID, from, to)
+	agg, err := s.repo.Summarize(ctx, book, from, to)
 	if err != nil {
 		return nil, err
 	}
-
-	// Headline net worth goes through the single valuation derivation
-	// (#282/#344) shared with the per-account balances, so the headline and
-	// the accounts list never disagree silently. An unpriced position drops
-	// out of the sum and flips the flag.
-	user, err := s.users.GetByID(ctx, userID)
+	currency, err := s.repo.Currency(ctx, book)
 	if err != nil {
 		return nil, err
 	}
-	pending, err := s.repo.HasPendingHoldings(ctx, userID)
+	pending, err := s.repo.HasPendingHoldings(ctx, book.Balances)
 	if err != nil {
 		return nil, err
 	}
-	allocPositions, err := s.repo.ListPositionsForAllocation(ctx, userID)
+	holdings, err := s.repo.Holdings(ctx, book.Balances)
 	if err != nil {
 		return nil, err
 	}
-	positions := make([]model.Position, 0, len(allocPositions))
-	for _, p := range allocPositions {
-		positions = append(positions, model.Position{
-			AssetID: p.AssetID, Quantity: p.Quantity, BalanceUnconfirmed: p.BalanceUnconfirmed,
-		})
-	}
-	netWorth, err := s.val.ValuePositions(ctx, positions, s.now().UTC(), user.PrimaryCurrencyAssetID)
-	if err != nil {
-		return nil, err
-	}
-
-	unpriced, currency, err := s.describeUnpriced(ctx, netWorth.Unpriced, user.PrimaryCurrencyAssetID)
+	worth, err := s.value(ctx, book, holdings, s.now(), currency)
 	if err != nil {
 		return nil, err
 	}
@@ -195,11 +165,11 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	return &DashboardSummary{
 		FlowComplete:       agg.FlowComplete,
 		Period:             PeriodWindow{Key: period, From: from, To: to},
-		NetWorth:           netWorth.Value.String(),
-		NetWorthComplete:   netWorth.Complete() && !pending,
-		NetWorthUnpriced:   unpriced,
-		NetWorthCurrency:   currency,
-		NetWorthPricesFrom: netWorth.OldestPrice,
+		NetWorth:           worth.total.String(),
+		NetWorthComplete:   worth.complete && !pending,
+		NetWorthUnpriced:   worth.unpriced,
+		NetWorthCurrency:   currency.Symbol,
+		NetWorthPricesFrom: worth.oldestPrice,
 		Income:             agg.Income.String(),
 		Spending:           agg.Spending.String(),
 		AccountCount:       agg.AccountCount,
@@ -208,41 +178,72 @@ func (s *DashboardService) Summarize(ctx context.Context, userID int64, period s
 	}, nil
 }
 
-// describeUnpriced resolves the headline's unpriced asset ids to symbol and
-// kind, once each in first-seen order, plus the quote currency's symbol
-// (#599). Without an asset repo it returns an empty list and no currency.
-func (s *DashboardService) describeUnpriced(ctx context.Context, ids []int64, quoteAssetID int64) ([]UnpricedAsset, string, error) {
-	out := []UnpricedAsset{}
-	if s.assets == nil {
-		return out, "", nil
-	}
-	seen := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		if seen[id] {
-			continue
+// worth is a set of holdings valued in one currency.
+type worth struct {
+	total       decimal.Decimal
+	complete    bool
+	oldestPrice *time.Time
+	byKind      []KindValue
+	unpriced    []UnpricedAsset
+}
+
+// value is the one place reports turn holdings into money (#282): the
+// headline, its split by kind and every point of the trend. A holding without
+// a price is left out of the total, and an unconfirmed quantity counts at its
+// ledger value; both mark their kind, and so the total, incomplete.
+func (s *DashboardService) value(ctx context.Context, book repository.Book, holdings []repository.Holding, at time.Time, currency model.Asset) (worth, error) {
+	out := worth{complete: true, byKind: []KindValue{}, unpriced: []UnpricedAsset{}}
+	kinds := map[string]decimal.Decimal{}
+	partial := map[string]bool{}
+	named := map[int64]bool{}
+	for _, h := range holdings {
+		kind := model.AllocationKind(h.Kind, h.Symbol)
+		v, err := s.val.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.Quantity}, at.UTC(), currency.ID)
+		if err != nil && !errors.Is(err, valuation.ErrNoPrice) {
+			return worth{}, fmt.Errorf("value asset %d: %w", h.AssetID, err)
 		}
-		seen[id] = true
-		a, err := s.assets.GetByID(ctx, id)
-		if err != nil {
-			return nil, "", fmt.Errorf("dashboard: load unpriced asset %d: %w", id, err)
+		if err != nil || h.BalanceUnconfirmed {
+			out.complete, partial[kind] = false, true
 		}
-		out = append(out, UnpricedAsset{AssetID: a.ID, Symbol: a.Symbol, Kind: a.Kind})
+		if err != nil && !h.BalanceUnconfirmed {
+			missing, visible := missingPrice(book, h, err)
+			if visible && !named[missing.AssetID] {
+				named[missing.AssetID] = true
+				missing.Quote, missing.QuoteAssetID = currency.Symbol, currency.ID
+				out.unpriced = append(out.unpriced, missing)
+			}
+		}
+		kinds[kind] = kinds[kind].Add(v.Value)
+		out.total = out.total.Add(v.Value)
+		out.oldestPrice = valuation.Older(out.oldestPrice, v.AsOf)
 	}
-	quote, err := s.assets.GetByID(ctx, quoteAssetID)
-	if err != nil {
-		return nil, "", fmt.Errorf("dashboard: load quote currency %d: %w", quoteAssetID, err)
+	for _, kind := range slices.Sorted(maps.Keys(kinds)) {
+		out.byKind = append(out.byKind, KindValue{Kind: kind, Value: kinds[kind].String(), Complete: !partial[kind]})
 	}
-	return out, quote.Symbol, nil
+	slices.SortStableFunc(out.unpriced, func(a, b UnpricedAsset) int { return strings.Compare(a.Symbol, b.Symbol) })
+	return out, nil
+}
+
+// missingPrice names what the user can enter to complete a total. When only
+// the exchange rate of the account's own currency is missing, that currency is
+// named: the holding itself has a price. A holding of an account that shares
+// only its balance is not named at all.
+func missingPrice(book repository.Book, h repository.Holding, err error) (UnpricedAsset, bool) {
+	rate, missingRate := errors.AsType[*valuation.MissingExchangeRate](err)
+	if h.AccountCurrency != "" && (h.AssetID == h.AccountCurrencyID || (missingRate && rate.From == h.AccountCurrencyID)) {
+		return UnpricedAsset{AssetID: h.AccountCurrencyID, Symbol: h.AccountCurrency, Kind: model.AssetKindFiat}, true
+	}
+	return UnpricedAsset{AssetID: h.AssetID, Symbol: h.Symbol, Kind: h.Kind}, book.NamesHoldings(h.AccountID)
 }
 
 // SpendByCategory returns the pie-chart payload for [from, to). Defaults
 // to the current month if either bound is zero.
-func (s *DashboardService) SpendByCategory(ctx context.Context, userID int64, from, to time.Time) ([]SpendByCategoryItem, error) {
+func (s *DashboardService) SpendByCategory(ctx context.Context, book repository.Book, from, to time.Time) ([]SpendByCategoryItem, error) {
 	if from.IsZero() || to.IsZero() {
 		f, t, _ := resolvePeriod(PeriodCurrentMonth, s.now())
 		from, to = f, t
 	}
-	rows, err := s.repo.SpendByCategory(ctx, userID, from, to)
+	rows, err := s.repo.SpendByCategory(ctx, book, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -259,20 +260,17 @@ func (s *DashboardService) SpendByCategory(ctx context.Context, userID int64, fr
 	return out, nil
 }
 
-// CashFlow returns the trailing `months` months of in/out/net. Defaults
-// to 12.
-func (s *DashboardService) CashFlow(ctx context.Context, userID int64, months int) ([]CashFlowMonth, error) {
-	return s.CashFlowThrough(ctx, userID, s.now(), months)
-}
-
-// CashFlowThrough is CashFlow with the window ending at the month containing
-// `through` instead of the current one — the month-end review steps back to
-// an arbitrary earlier month (#609).
-func (s *DashboardService) CashFlowThrough(ctx context.Context, userID int64, through time.Time, months int) ([]CashFlowMonth, error) {
+// CashFlow returns in, out and net for the `months` months (12 by default)
+// ending with the one containing `through`. A zero `through` means now; the
+// month-end review steps back to an earlier month (#609).
+func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, through time.Time, months int) ([]CashFlowMonth, error) {
+	if through.IsZero() {
+		through = s.now()
+	}
 	if months <= 0 {
 		months = 12
 	}
-	rows, err := s.repo.CashFlowByMonth(ctx, userID, through, months)
+	rows, err := s.repo.CashFlowByMonth(ctx, book, through, months)
 	if err != nil {
 		return nil, err
 	}
@@ -289,150 +287,102 @@ func (s *DashboardService) CashFlowThrough(ctx context.Context, userID int64, th
 	return out, nil
 }
 
-// NetWorth returns the trailing `months` months of month-end net worth,
-// computed by the unified valuation derivation (#282): at each month-end the
-// quantity held per asset is the transaction fold up to that date, priced at
-// that date's rate in the user's primary currency. This replaces the old
-// back-derivation, which subtracted raw transaction amounts across differing
-// assets (shares vs dollars) from a constant present-day total. Defaults to 12.
-func (s *DashboardService) NetWorth(ctx context.Context, userID int64, months int) ([]NetWorthPoint, error) {
-	if months <= 0 {
-		months = 12
-	}
-	user, err := s.users.GetByID(ctx, userID)
+// NetWorth returns the trailing `months` months of month-end net worth, 12 by
+// default. Each point values what the ledger held on that day at that day's
+// prices (#282), so the last one agrees with the headline.
+func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, months int) ([]NetWorthPoint, error) {
+	currency, err := s.repo.Currency(ctx, book)
 	if err != nil {
 		return nil, err
 	}
-
-	asOfs := valuation.MonthEndGrid(s.now(), months)
-	kindOf := map[int64]string{}
-	// byKind[asOf] collects the per-kind valuations for the drill-in.
-	byKind := map[time.Time][]NetWorthKindValue{}
-	// held[asOf] records whether the fold had any position at that month-end;
-	// month-ends before the first one are unknown history, not a $0 (#618).
-	held := map[time.Time]bool{}
-	series, err := s.val.Series(ctx, asOfs, user.PrimaryCurrencyAssetID,
-		func(ctx context.Context, asOf time.Time) ([]model.Position, error) {
-			positions, err := s.txns.FoldByUserAsOf(ctx, userID, asOf)
-			held[asOf] = len(positions) > 0
-			if err != nil || s.assets == nil {
-				return positions, err
-			}
-			groups := map[string][]model.Position{}
-			var kinds []string
-			for _, p := range positions {
-				k, ok := kindOf[p.AssetID]
-				if !ok {
-					a, err := s.assets.GetByID(ctx, p.AssetID)
-					if err != nil {
-						return nil, err
-					}
-					k = model.AllocationKind(a.Kind, a.Symbol)
-					kindOf[p.AssetID] = k
-				}
-				if _, seen := groups[k]; !seen {
-					kinds = append(kinds, k)
-				}
-				groups[k] = append(groups[k], p)
-			}
-			sort.Strings(kinds)
-			for _, k := range kinds {
-				v, err := s.val.ValuePositions(ctx, groups[k], asOf, user.PrimaryCurrencyAssetID)
-				if err != nil {
-					return nil, err
-				}
-				byKind[asOf] = append(byKind[asOf], NetWorthKindValue{Kind: k, Value: v.Value.String(), Complete: v.Complete()})
-			}
-			return positions, nil
-		})
+	pending, err := s.repo.HasPendingHoldings(ctx, book.Balances)
 	if err != nil {
 		return nil, err
 	}
-
-	pending, err := s.repo.HasPendingHoldings(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	if pending && len(series) > 0 {
-		series[len(series)-1].HasUnconfirmedBalance = true
-	}
-	out := make([]NetWorthPoint, 0, len(series))
-	for _, p := range valuation.TrimUnknownStart(series, held) {
+	monthEnds := valuation.MonthEndGrid(s.now(), months)
+	out := make([]NetWorthPoint, 0, len(monthEnds))
+	for i, at := range monthEnds {
+		holdings, err := s.repo.HoldingsAt(ctx, book.Balances, at)
+		if err != nil {
+			return nil, err
+		}
+		// Before the first holding the history is unknown, not zero (#618).
+		// A later empty month is a known zero.
+		if len(holdings) == 0 && len(out) == 0 {
+			continue
+		}
+		worth, err := s.value(ctx, book, holdings, at, currency)
+		if err != nil {
+			return nil, err
+		}
 		out = append(out, NetWorthPoint{
-			Date:     p.AsOf.Format("2006-01-02"),
-			Total:    p.Value.String(),
-			Complete: p.Complete(),
-			ByKind:   byKind[p.AsOf],
+			Date:     at.Format("2006-01-02"),
+			Total:    worth.total.String(),
+			Complete: worth.complete && (!pending || i < len(monthEnds)-1),
+			ByKind:   worth.byKind,
 		})
 	}
 	return out, nil
 }
 
-// AssetClassAllocation is one row of the personal allocation rollup — the
-// total value of the user's positions whose asset kind matches, in the
-// user's primary currency. Wire-identical to the household aggregator's
-// allocation row so the Insights band renders both scopes from one shape.
-// Complete is false when at least one position of this kind had no
-// price, so Value is a partial sum (#282).
-type AssetClassAllocation struct {
-	Kind     string `json:"kind"`
-	Value    string `json:"value"`
-	Complete bool   `json:"complete"`
+// Allocation returns today's holdings by asset kind (fiat, equity, fund,
+// crypto, …), valued like the net-worth headline.
+func (s *DashboardService) Allocation(ctx context.Context, book repository.Book) ([]KindValue, error) {
+	currency, err := s.repo.Currency(ctx, book)
+	if err != nil {
+		return nil, err
+	}
+	holdings, err := s.repo.Holdings(ctx, book.Balances)
+	if err != nil {
+		return nil, err
+	}
+	worth, err := s.value(ctx, book, holdings, s.now(), currency)
+	return worth.byKind, err
 }
 
-// Allocation returns the user's positions rolled up by asset kind
-// (fiat / equity / fund / crypto / …), valued at now in the user's primary
-// currency via the single valuation derivation (#282, #341) — the personal
-// analogue of the household aggregator's Allocation. An unpriced position
-// marks its kind incomplete instead of contributing a silent $0.
-func (s *DashboardService) Allocation(ctx context.Context, userID int64) ([]AssetClassAllocation, error) {
-	user, err := s.users.GetByID(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	positions, err := s.repo.ListPositionsForAllocation(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
+// AccountBalance is one account of a book, valued in its own currency.
+type AccountBalance struct {
+	AccountID        int64      `json:"account_id"`
+	Name             string     `json:"name"`
+	AccountType      string     `json:"account_type"`
+	Currency         string     `json:"currency"`
+	Balance          string     `json:"balance"`
+	Complete         bool       `json:"complete"`
+	PricesFrom       *time.Time `json:"prices_from,omitempty"`
+	BalanceCheckedOn *string    `json:"balance_checked_on,omitempty"`
+	OwnerUserID      int64      `json:"owner_user_id"`
+	Visibility       string     `json:"visibility"`
+}
 
-	now := s.now().UTC()
-	type bucket struct {
-		value    decimal.Decimal
-		complete bool
-		order    int
+// Accounts lists the book's accounts with what they are worth now.
+func (s *DashboardService) Accounts(ctx context.Context, book repository.Book) ([]AccountBalance, error) {
+	accounts, err := s.repo.Accounts(ctx, book.Balances)
+	if err != nil {
+		return nil, err
 	}
-	buckets := map[string]*bucket{}
-	order := 0
-	ensure := func(kind string) *bucket {
-		b, ok := buckets[kind]
-		if !ok {
-			b = &bucket{value: decimal.Zero, complete: true, order: order}
-			order++
-			buckets[kind] = b
-		}
-		return b
+	holdings, err := s.repo.Holdings(ctx, book.Balances)
+	if err != nil {
+		return nil, err
 	}
-	for _, p := range positions {
-		b := ensure(model.AllocationKind(p.Kind, p.Symbol))
-		if p.BalanceUnconfirmed {
-			b.complete = false
-		}
-		v, err := s.val.Value(ctx, model.Position{
-			AssetID: p.AssetID, Quantity: p.Quantity,
-		}, now, user.PrimaryCurrencyAssetID)
-		if errors.Is(err, valuation.ErrNoPrice) || errors.Is(err, valuation.ErrUnconfirmedBalance) {
-			b.complete = false
-			continue
-		}
+	held := map[int64][]repository.Holding{}
+	for _, h := range holdings {
+		held[h.AccountID] = append(held[h.AccountID], h)
+	}
+	out := make([]AccountBalance, 0, len(accounts))
+	for _, a := range accounts {
+		worth, err := s.value(ctx, book, held[a.ID], s.now(), model.Asset{ID: a.CurrencyID, Symbol: a.Currency})
 		if err != nil {
-			return nil, fmt.Errorf("value position (asset=%d): %w", p.AssetID, err)
+			return nil, err
 		}
-		b.value = b.value.Add(v.Value)
-	}
-
-	out := make([]AssetClassAllocation, len(buckets))
-	for kind, b := range buckets {
-		out[b.order] = AssetClassAllocation{Kind: kind, Value: b.value.String(), Complete: b.complete}
+		visibility := model.VisibilityBalanceOnly
+		if book.NamesHoldings(a.ID) {
+			visibility = model.VisibilityBalanceAndTxns
+		}
+		out = append(out, AccountBalance{
+			AccountID: a.ID, Name: a.Name, AccountType: a.AccountType, Currency: a.Currency,
+			Balance: worth.total.String(), Complete: worth.complete && !a.HoldingsPending, PricesFrom: worth.oldestPrice,
+			BalanceCheckedOn: a.BalanceCheckedOn, OwnerUserID: a.OwnerUserID, Visibility: visibility,
+		})
 	}
 	return out, nil
 }
@@ -459,14 +409,14 @@ type TradeKindSnapshot struct {
 // Trades returns the trade-activity rollup over [from, to). Used by
 // the AI context builder; produces aggregates only — no raw rows, no
 // tickers, no per-trade quantities.
-func (s *DashboardService) Trades(ctx context.Context, userID int64, from, to time.Time) (*TradeSummary, error) {
+func (s *DashboardService) Trades(ctx context.Context, book repository.Book, from, to time.Time) (*TradeSummary, error) {
 	if from.IsZero() {
 		from = s.now().AddDate(0, -3, 0)
 	}
 	if to.IsZero() {
 		to = s.now().AddDate(0, 0, 1)
 	}
-	rows, err := s.repo.TradeSummaryByKind(ctx, userID, from, to)
+	rows, err := s.repo.TradeSummaryByKind(ctx, book, from, to)
 	if err != nil {
 		return nil, err
 	}
@@ -517,41 +467,30 @@ type CategoryTrendItem struct {
 	DaysInMonth   int    `json:"days_in_month,omitempty"`
 }
 
-// CategoryTrend returns the month-over-month spending trend per category
-// for the trailing `months` calendar months (default 6). Categories with
-// zero spend across the whole window are omitted; categories that appear
-// are zero-filled for any month without activity so the series never has
-// gaps. Ordered by this-month spend DESC.
-func (s *DashboardService) CategoryTrend(ctx context.Context, userID int64, months int) ([]CategoryTrendItem, error) {
-	return s.CategoryTrendThrough(ctx, userID, s.now(), months)
-}
-
-// CategoryTrendThrough is CategoryTrend with the window ending at the month
-// containing `through` instead of the current one, so ThisMonth is that
-// month and TrailingAverage the months before it — the month-end review
-// steps back to an earlier month (#611).
-func (s *DashboardService) CategoryTrendThrough(ctx context.Context, userID int64, through time.Time, months int) ([]CategoryTrendItem, error) {
+// CategoryTrend compares each category's spending in the month containing
+// `through` with the `months`-1 months before it (6 months by default). A zero
+// `through` means now; the month-end review steps back to an earlier month
+// (#611). Categories that never had spending in the window are omitted; the
+// others are zero-filled. Largest spending first.
+func (s *DashboardService) CategoryTrend(ctx context.Context, book repository.Book, through time.Time, months int) ([]CategoryTrendItem, error) {
+	if through.IsZero() {
+		through = s.now()
+	}
 	if months <= 0 {
 		months = 6
 	}
-	rows, err := s.repo.CategoryTrend(ctx, userID, through, months)
+	rows, err := s.repo.CategoryTrend(ctx, book, through, months)
 	if err != nil {
 		return nil, err
 	}
-
 	// The trailing average spans only months on or after the book's first
 	// flow row (#692): a month before the user had any data is unknown,
 	// not zero spending, and counting it would inflate every delta.
-	earliest, err := s.repo.EarliestFlowDate(ctx, userID)
+	earliest, err := s.repo.EarliestFlowDate(ctx, book)
 	if err != nil {
 		return nil, fmt.Errorf("earliest flow date: %w", err)
 	}
-	return BuildCategoryTrend(rows, earliest, through, s.now(), months), nil
-}
 
-// BuildCategoryTrend compares the selected month's priced spending with the
-// same category's earlier months. Both personal and household Insights use it.
-func BuildCategoryTrend(rows []repository.CategoryMonthAmount, earliest *time.Time, through, today time.Time, months int) []CategoryTrendItem {
 	now := through.UTC()
 	end := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1, 0)
 	start := end.AddDate(0, -months, 0)
@@ -590,7 +529,7 @@ func BuildCategoryTrend(rows []repository.CategoryMonthAmount, earliest *time.Ti
 
 	// The month in progress is month-to-date; its comparison is pro-rated
 	// to the days elapsed so early in a month nothing reads as a drop (#695).
-	partial, elapsed, daysInMonth := MonthProgress(through, today)
+	partial, elapsed, daysInMonth := MonthProgress(through, s.now())
 	items := make([]CategoryTrendItem, 0, len(order))
 	for _, k := range order {
 		monthAmts := byCat[k]
@@ -640,7 +579,7 @@ func BuildCategoryTrend(rows []repository.CategoryMonthAmount, earliest *time.Ti
 		b, _ := decimal.NewFromString(items[j].ThisMonth)
 		return a.GreaterThan(b)
 	})
-	return items
+	return items, nil
 }
 
 // MerchantSpendItem is one row of the top-merchants view (#367). Amount is
@@ -655,7 +594,7 @@ type MerchantSpendItem struct {
 // TopMerchants returns the top-spending merchants for [from, to), capped
 // at `limit` (default 10). Defaults to the current calendar month if
 // either bound is zero, same convention as SpendByCategory.
-func (s *DashboardService) TopMerchants(ctx context.Context, userID int64, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
+func (s *DashboardService) TopMerchants(ctx context.Context, book repository.Book, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
 	if from.IsZero() || to.IsZero() {
 		f, t, _ := resolvePeriod(PeriodCurrentMonth, s.now())
 		from, to = f, t
@@ -663,7 +602,7 @@ func (s *DashboardService) TopMerchants(ctx context.Context, userID int64, from,
 	if limit <= 0 {
 		limit = 10
 	}
-	rows, err := s.repo.TopMerchants(ctx, userID, from, to, limit)
+	rows, err := s.repo.TopMerchants(ctx, book, from, to, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -732,14 +671,13 @@ type RecurringItem struct {
 
 // Recurring returns the deterministic recurring-charge detection (#368):
 // active charges first by monthly-equivalent cost DESC, then lapsed ones by
-// most recent charge. Personal scope only — household needs its own
-// aggregator design (out of scope for #368, see issue notes).
-func (s *DashboardService) Recurring(ctx context.Context, userID int64) ([]RecurringItem, error) {
-	rows, err := s.repo.RecurringCandidates(ctx, userID)
+// most recent charge.
+func (s *DashboardService) Recurring(ctx context.Context, book repository.Book) ([]RecurringItem, error) {
+	rows, err := s.repo.RecurringCandidates(ctx, book)
 	if err != nil {
 		return nil, err
 	}
-	horizon, err := s.repo.LatestTransactionDate(ctx, userID)
+	horizon, err := s.repo.LatestTransactionDate(ctx, book)
 	if err != nil {
 		return nil, err
 	}

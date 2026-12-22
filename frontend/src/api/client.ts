@@ -46,3 +46,6 @@ apiClient.interceptors.response.use(
 export type ApiList<T> = { data: T[]; total: number }
 export type ApiItem<T> = { data: T }
 export type ApiError = { error: string; code?: string }
+
+// unwrap returns the payload of a response in the API's { data } envelope.
+export const unwrap = <T>(request: Promise<{ data: ApiItem<T> }>): Promise<T> => request.then((res) => res.data.data)

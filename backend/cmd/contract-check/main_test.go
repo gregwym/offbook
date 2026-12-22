@@ -13,7 +13,7 @@ func TestNormalizePath(t *testing.T) {
 		{"/accounts/${id}", "/accounts/{}"},
 		{"/accounts/${accountId}/shares/${householdID}", "/accounts/{}/shares/{}"},
 		{"/accounts/:id/shares/:householdID", "/accounts/{}/shares/{}"},
-		{"/h/insights/net-worth", "/h/insights/net-worth"},
+		{"/dashboard/net-worth", "/dashboard/net-worth"},
 		// trailing-slash variants should normalize identically
 		{"/accounts/", "/accounts"},
 		{"/", ""},

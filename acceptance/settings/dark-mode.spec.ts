@@ -63,7 +63,7 @@ test.describe('dark mode appearance', () => {
 
     const householdID = await withQAClient(async (client) => {
       const res = await client.query(
-        "INSERT INTO households (name, grace_period_days, created_at, updated_at) VALUES ('Dark Mode Household', 30, NOW(), NOW()) RETURNING id",
+        "INSERT INTO households (name, created_at, updated_at) VALUES ('Dark Mode Household', NOW(), NOW()) RETURNING id",
       )
       return Number(res.rows[0].id)
     })

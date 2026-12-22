@@ -27,12 +27,12 @@ func TestNtfyNotifier_Notify_RequestShape(t *testing.T) {
 	defer srv.Close()
 
 	n := NtfyNotifier{URL: srv.URL}
-	n.Notify(context.Background(), "offbook job failed: household-purge", "purge: boom")
+	n.Notify(context.Background(), "offbook job failed: price-refresh", "purge: boom")
 
 	if gotMethod != http.MethodPost {
 		t.Errorf("method = %q, want POST", gotMethod)
 	}
-	if gotTitle != "offbook job failed: household-purge" {
+	if gotTitle != "offbook job failed: price-refresh" {
 		t.Errorf("Title header = %q, want subject", gotTitle)
 	}
 	if gotPriority != "high" {

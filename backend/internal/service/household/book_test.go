@@ -1,0 +1,192 @@
+package household_test
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/ai"
+	"github.com/gregwym/offbook/backend/internal/testutil"
+)
+
+// reportPaths is every report of a book. A report added to DashboardHandler
+// belongs here too.
+var reportPaths = []string{
+	"/dashboard/summary", "/dashboard/accounts", "/dashboard/allocation", "/dashboard/net-worth",
+	"/dashboard/cash-flow", "/dashboard/spend-by-category", "/dashboard/category-trend",
+	"/dashboard/top-merchants", "/dashboard/recurring", "/budgets/spend", "/budgets/summary",
+}
+
+// Every report of a household covers the accounts its members share and no
+// other: an account that shares only its balance keeps its transactions and
+// holdings to its owner, and private accounts do not appear at all.
+func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
+	a, db := newApp(t), testutil.OpenTestDB(t)
+	owner, partner, stranger := seedUser(t, db, "owner"), seedUser(t, db, "partner"), seedUser(t, db, "stranger")
+	home := a.family(t, owner, partner)
+	elsewhere := a.family(t, stranger)
+	usd := testutil.LookupUSDAssetID(t, db)
+	food, secret := seedCategory(t, db, "Shared food"), seedCategory(t, db, "SECRET category")
+
+	account := func(userID int64, name, visibility, balance string) *model.Account {
+		acct := seedAccount(t, db, userID, name)
+		hold(t, db, acct, usd, balance)
+		if visibility != "" {
+			a.share(t, acct, home.ID, visibility)
+		}
+		return acct
+	}
+	full := account(owner, "Joint", model.VisibilityBalanceAndTxns, "1000")
+	partnerFull := account(partner, "Partner card", model.VisibilityBalanceAndTxns, "200")
+	balanceOnly := account(partner, "Partner savings", model.VisibilityBalanceOnly, "30")
+	private := account(partner, "SECRET private", "", "7777")
+	outside := seedAccount(t, db, stranger, "SECRET outside")
+	hold(t, db, outside, usd, "8888")
+	a.share(t, outside, elsewhere.ID, model.VisibilityBalanceAndTxns)
+
+	// The balance-only account holds a stock without a price.
+	hold(t, db, balanceOnly, seedAsset(t, db, "SECRETSTOCK", model.AssetKindEquity, usd), "3")
+
+	now := time.Now().UTC()
+	month := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, time.UTC)
+	spend := func(acct *model.Account, merchant string, category *model.Category, amount int64) {
+		for back := range 4 { // four months, so the charge counts as recurring
+			create(t, db, &model.Transaction{UserID: acct.UserID, AccountID: acct.ID, AssetID: usd, CategoryID: &category.ID,
+				MerchantName: &merchant, Kind: model.KindFlow, Source: "manual",
+				Amount: decimal.NewFromInt(-amount), TransactionDate: month.AddDate(0, -back, 0)})
+		}
+	}
+	spend(full, "Joint market", food, 10)
+	spend(partnerFull, "Partner market", food, 5)
+	spend(balanceOnly, "SECRET savings shop", secret, 111)
+	spend(private, "SECRET private shop", secret, 222)
+	spend(outside, "SECRET outside shop", secret, 333)
+
+	limit := func(plans repository.PlanOwner, category *model.Category) {
+		if _, err := a.budgets.Create(t.Context(), plans, service.CreateBudgetInput{CategoryID: category.ID, Period: "monthly", Amount: decimal.NewFromInt(50)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	limit(repository.HouseholdOwner(home.ID), food)
+	limit(repository.UserOwner(partner), secret)
+
+	for _, reader := range []int64{owner, partner} {
+		for _, path := range reportPaths {
+			var ignored any
+			body := a.get(t, reader, path+"?scope=household", &ignored)
+			if strings.Contains(body, "SECRET") {
+				t.Errorf("%s names something that is not shared: %s", path, body)
+			}
+			for _, amount := range []int64{111, 222, 333, 7777, 8888} {
+				if strings.Contains(body, fmt.Sprintf("%q", fmt.Sprint(amount))) {
+					t.Errorf("%s includes the amount %d, which is not shared: %s", path, amount, body)
+				}
+			}
+		}
+		var summary service.DashboardSummary
+		a.get(t, reader, "/dashboard/summary?scope=household", &summary)
+		if summary.NetWorth != "1230" || summary.NetWorthComplete || len(summary.NetWorthUnpriced) != 0 ||
+			summary.Spending != "15" || summary.AccountCount != 3 || summary.TransactionCount != 2 {
+			t.Errorf("summary for %d: %+v", reader, summary)
+		}
+		var accounts []service.AccountBalance
+		a.get(t, reader, "/dashboard/accounts?scope=household", &accounts)
+		if len(accounts) != 3 || accounts[0].OwnerUserID != owner || accounts[0].Visibility != model.VisibilityBalanceAndTxns ||
+			accounts[2].AccountID != balanceOnly.ID || accounts[2].Visibility != model.VisibilityBalanceOnly || accounts[2].Balance != "30" || accounts[2].Complete {
+			t.Errorf("accounts for %d: %+v", reader, accounts)
+		}
+		var budgets []service.BudgetSpend
+		a.get(t, reader, "/budgets/spend?scope=household", &budgets)
+		if len(budgets) != 1 || !budgets[0].Spent.Equal(decimal.NewFromInt(15)) {
+			t.Errorf("budgets for %d: %+v", reader, budgets)
+		}
+	}
+
+	// The advisor sees the same book.
+	book, err := a.households.Book(t.Context(), owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got, err := ai.NewContextBuilder(a.reports, a.budgets, a.goals, service.NewCategoryService(db)).Build(t.Context(), book)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.NetWorth != "1230" || len(got.Budgets) != 1 || got.Budgets[0].Category != food.Name ||
+		slices.ContainsFunc(got.SpendByCategory, func(c ai.SpendCategory) bool { return c.Category == secret.Name }) {
+		t.Errorf("advisor context: %+v", got)
+	}
+
+	// Each member's own reports still cover all of their accounts.
+	var own service.DashboardSummary
+	a.get(t, partner, "/dashboard/summary", &own)
+	if own.AccountCount != 3 || own.Spending != "338" {
+		t.Errorf("own summary: %+v", own)
+	}
+
+	loner := seedUser(t, db, "loner")
+	for _, path := range reportPaths {
+		if res := a.send(t, loner, http.MethodGet, path+"?scope=household", ""); res.Code != http.StatusForbidden || !strings.Contains(res.Body.String(), "NO_HOUSEHOLD") {
+			t.Errorf("%s without a household: HTTP %d %s", path, res.Code, res.Body)
+		}
+	}
+	if res := a.send(t, owner, http.MethodGet, "/dashboard/summary?scope=everyone", ""); res.Code != http.StatusBadRequest {
+		t.Errorf("unknown scope: HTTP %d", res.Code)
+	}
+}
+
+// Contributors edit the household's budgets and goals, viewers only read them,
+// and neither mix with personal plans or another household's.
+func TestHouseholdPlans(t *testing.T) {
+	a := newApp(t)
+	owner, viewer, stranger := seedUser(t, a.db, "owner"), seedUser(t, a.db, "viewer"), seedUser(t, a.db, "stranger")
+	home := a.family(t, owner)
+	a.join(t, home.ID, owner, viewer, model.RoleViewOnly)
+	a.family(t, stranger)
+	food := seedCategory(t, a.db, "Food")
+
+	for _, plan := range []struct{ path, create, update string }{
+		{"/budgets", fmt.Sprintf(`{"category_id":%d,"period":"weekly","amount":"80"}`, food.ID), `{"amount":"90"}`},
+		{"/savings-goals", `{"name":"Trip","target_amount":"900"}`, `{"name":"Long trip"}`},
+	} {
+		do := func(userID int64, method, path, scope, body string, want int) string {
+			t.Helper()
+			res := a.send(t, userID, method, path+scope, body)
+			if res.Code != want {
+				t.Errorf("%s %s%s by %d: HTTP %d, want %d: %s", method, path, scope, userID, res.Code, want, res.Body)
+			}
+			return res.Body.String()
+		}
+		const shared = "?scope=household"
+		do(viewer, http.MethodPost, plan.path, shared, plan.create, http.StatusForbidden)
+		do(owner, http.MethodPost, plan.path, shared, plan.create, http.StatusCreated)
+		var rows []struct{ ID int64 }
+		a.get(t, viewer, plan.path+shared, &rows)
+		if len(rows) != 1 {
+			t.Fatalf("%s: a viewer should read it, got %+v", plan.path, rows)
+		}
+		one := fmt.Sprintf("%s/%d", plan.path, rows[0].ID)
+		do(viewer, http.MethodPatch, one, shared, plan.update, http.StatusForbidden)
+		do(viewer, http.MethodDelete, one, shared, "", http.StatusForbidden)
+		do(stranger, http.MethodGet, one, shared, "", http.StatusNotFound)
+		do(stranger, http.MethodPatch, one, shared, plan.update, http.StatusNotFound)
+		do(owner, http.MethodGet, one, "", "", http.StatusNotFound)
+		do(owner, http.MethodPatch, one, shared, plan.update, http.StatusOK)
+		if plan.path == "/savings-goals" {
+			do(viewer, http.MethodPost, one+"/contributions", shared, `{"amount":"5"}`, http.StatusForbidden)
+			do(owner, http.MethodPost, one+"/contributions", shared, `{"amount":"5"}`, http.StatusOK)
+			if body := do(viewer, http.MethodGet, one+"/contributions", shared, "", http.StatusOK); !strings.Contains(body, `"5"`) {
+				t.Errorf("contributions: %s", body)
+			}
+		}
+		do(owner, http.MethodDelete, one, shared, "", http.StatusNoContent)
+		do(owner, http.MethodGet, one, shared, "", http.StatusNotFound)
+	}
+}

@@ -193,7 +193,7 @@ type household struct {
 func (w *world) household() household {
 	w.Helper()
 	h := household{owner: w.user("owner"), member: w.user("member")}
-	h.id = add(w, model.Household{Name: "Home", GracePeriodDays: 30}).ID
+	h.id = add(w, model.Household{Name: "Home"}).ID
 	add(w, model.HouseholdMember{HouseholdID: h.id, UserID: h.owner, Role: model.RoleOwner, JoinedAt: today()})
 	h.membership = add(w, model.HouseholdMember{HouseholdID: h.id, UserID: h.member, Role: model.RoleContributor, JoinedAt: today()})
 	h.private = w.account(h.owner, "owner-private-account", "checking")
@@ -211,7 +211,7 @@ func (w *world) household() household {
 		add(w, model.AIMessage{ThreadID: row.ID, Role: "assistant", Content: text + " answer", ContextSnapshot: json.RawMessage(`{"note":"saved-prompt-context"}`)})
 		return row.ID
 	}
-	old := add(w, model.Household{Name: "Before", GracePeriodDays: 30}).ID
+	old := add(w, model.Household{Name: "Before"}).ID
 	h.ownThread, h.sharedThread, h.oldThread = thread(h.member, nil, "member-own"), thread(h.owner, &h.id, "owner-shared-thread"), thread(h.member, &old, "former-home")
 	return h
 }
@@ -240,9 +240,9 @@ func TestEveryView(t *testing.T) {
 	inputs := map[string]obj{
 		"account": account, "balance_at": {"account_id": h.theirs.ID, "on": today().AddDate(0, 0, -1).Format(time.DateOnly)},
 		"prices": {"asset_id": w.usd}, "transaction": {"transaction_id": entry.ID}, "reconciliation": account,
-		"category_usage": {"category_id": 1}, "budgets.limits": {"budget_id": ids[0]}, "budgets.spend": {"budget_id": ids[0]},
-		"savings_goals.contributions": {"goal_id": ids[1]}, "household.savings_goals.contributions": {"goal_id": goal.ID},
-		"account_shares": account, "advisor.messages": {"thread_id": h.ownThread},
+		"category_usage": {"category_id": 1}, "budgets.limits": {"budget_id": ids[0]},
+		"savings_goals.contributions": {"goal_id": ids[1]},
+		"account_shares":              account, "advisor.messages": {"thread_id": h.ownThread},
 		"sync.errors": bank, "sync.account_links": bank, "sync.transaction_links": bank,
 		"bank.originals": account, "imports": account, "imports.jobs": account, "imports.rows": {"account_id": h.theirs.ID, "job_id": job.ID},
 		"bank.replay": {"account_id": h.theirs.ID, "from": "2026-01-01", "to": "2026-01-02"},
@@ -263,9 +263,7 @@ func TestEveryView(t *testing.T) {
 		found[name] = c.read(name, inputs[name])
 		contains(t, found[name], `"source":"`, `"read_at":"`)
 		lacks(t, found[name], "owner-private", "owner-balance-merchant", "saved-bank-token", "saved-prompt-context", "password_hash", "mcp_key_hash")
-		if !strings.HasPrefix(name, "household") {
-			lacks(t, found[name], "owner-shared-account", "owner-shared-merchant")
-		}
+		lacks(t, found[name], "owner-shared-account", "owner-shared-merchant")
 	}
 	for name := range inputs {
 		if found[name] == "" {
@@ -276,11 +274,26 @@ func TestEveryView(t *testing.T) {
 		"accounts": "member-private-account", "positions": `"value":"4"`, "transactions": "ferry", "tags": `"count":2`,
 		"budgets": `"amount":"50"`, "savings_goals": "Boat", "rules": "ferry", "assets": `"symbol":"USD"`, "settings": `"default_scope":"personal"`,
 		"reports.merchants": "ferry", "reports.summary": "-", "advisor.threads": "member-own", "advisor.messages": "member-own answer",
-		"household": `"members":`, "household.accounts": "owner-balance-account", "household.merchants": "owner-shared-merchant", "household.savings_goals": "Shared boat",
+		"household":        `"members":`,
 		"sync.connections": item.PlaidItemID, "sync.errors": "one-sync-problem", "imports.rows": "statement-line",
 		"receipts": `"total":1`, "receipt": "budget_amounts", "record": `"name":"member-private-account"`, "records": "balance_reports", "reconciliation": `"observed_quantity":"4"`,
 	} {
 		contains(t, found[name], want)
+	}
+	for name, want := range map[string]string{
+		"reports.summary": `"spending":"21.5"`, "reports.accounts": "owner-balance-account", "reports.merchants": "owner-shared-merchant",
+		"reports.net_worth": `"total":"-43"`, "reports.recurring": `"data":[]`, "reports.trades": `"source":"`, "reports.allocation": `"source":"`,
+		"reports.cash_flow": `"outflow":"21.5"`, "reports.spending": `"21.5"`, "reports.category_trend": `"source":"`,
+		"budgets": `"data":[]`, "budgets.spend": `"data":[]`, "savings_goals": "Shared boat", "savings_goals.contributions": `"data":[]`,
+		"advisor.threads": "owner-shared-thread",
+	} {
+		input := obj{"shared": true}
+		if name == "savings_goals.contributions" {
+			input["goal_id"] = goal.ID
+		}
+		got := c.read(name, input)
+		contains(t, got, want)
+		lacks(t, got, "owner-private", "member-private", "owner-balance-merchant", "member-own", "former-home")
 	}
 }
 
@@ -297,11 +310,10 @@ func TestReadRefusals(t *testing.T) {
 		"account": theirs, "reconciliation": theirs, "account_shares": theirs, "imports": theirs, "bank.originals": theirs,
 		"balance_at":  {"account_id": h.private.ID, "on": "2026-01-01"},
 		"transaction": {"transaction_id": entry.ID}, "record": {"table": "transactions", "id": entry.ID},
-		"budgets.limits": {"budget_id": budget.ID}, "budgets.spend": {"budget_id": budget.ID}, "savings_goals.contributions": {"goal_id": goal.ID},
-		"household.savings_goals.contributions": {"goal_id": goal.ID},
-		"bank.current":                          {"account_id": h.private.ID, "records": "holdings"}, "bank.original": {"account_id": h.private.ID, "source_id": 1},
+		"budgets.limits": {"budget_id": budget.ID}, "savings_goals.contributions": {"goal_id": goal.ID},
+		"bank.current": {"account_id": h.private.ID, "records": "holdings"}, "bank.original": {"account_id": h.private.ID, "source_id": 1},
 		"bank.replay":  {"account_id": h.private.ID, "from": "2026-01-01", "to": "2026-01-02"},
-		"imports.rows": {"account_id": h.private.ID, "job_id": job.ID}, "advisor.messages": {"thread_id": h.sharedThread},
+		"imports.rows": {"account_id": h.private.ID, "job_id": job.ID}, "advisor.messages": {"thread_id": h.oldThread},
 	} {
 		c.refuses(view, input, "")
 	}
@@ -322,7 +334,7 @@ func TestReadRefusals(t *testing.T) {
 		{"transactions", obj{"categorization_method": "magic"}, "must be"},
 		{"balance_at", obj{"account_id": h.theirs.ID, "on": "2999-01-01"}, "past day"},
 		{"reports.summary", obj{"period": "decade"}, "period must be"},
-		{"household.summary", obj{"period": "decade"}, "period must be"},
+		{"reports.summary", obj{"shared": true, "period": "decade"}, "period must be"},
 		{"receipt", nil, "receipt_id or operation_id"},
 		{"record", obj{"table": "users", "id": h.member}, "unknown table"},
 	} {
@@ -353,19 +365,18 @@ func TestHouseholdFollowsMembership(t *testing.T) {
 	w := newWorld(t, config.Config{})
 	h := w.household()
 	c := w.connect(h.member)
-	contains(t, c.read("household.accounts", nil), "owner-shared-account", "owner-balance-account")
-	contains(t, c.read("advisor.threads", obj{"shared": true}), "owner-shared-thread")
-	lacks(t, c.read("advisor.threads", obj{"shared": true}), "member-own", "former-home")
-	contains(t, c.read("advisor.messages", obj{"shared": true, "thread_id": h.sharedThread}), "owner-shared-thread answer")
-	for _, id := range []int64{h.ownThread, h.oldThread} {
-		c.refuses("advisor.messages", obj{"shared": true, "thread_id": id}, "conversation not found")
-	}
+	shared := obj{"shared": true}
+	contains(t, c.read("reports.accounts", shared), "owner-shared-account", "owner-balance-account")
+	contains(t, c.read("advisor.messages", obj{"thread_id": h.sharedThread}), "owner-shared-thread answer")
+	contains(t, c.read("advisor.messages", obj{"thread_id": h.ownThread}), "member-own answer")
+	c.refuses("advisor.messages", obj{"thread_id": h.oldThread}, "conversation not found")
 
-	w.ok(w.db.Model(h.membership).Update("left_at", time.Now().UTC()).Error)
-	for _, view := range []string{"household", "household.accounts", "household.merchants"} {
-		c.refuses(view, nil, "no matching record")
+	w.ok(w.db.Delete(h.membership).Error)
+	c.refuses("household", nil, "not in a household")
+	for _, view := range []string{"reports.accounts", "reports.merchants", "budgets", "savings_goals", "advisor.threads"} {
+		c.refuses(view, shared, "not in a household")
 	}
-	c.refuses("advisor.messages", obj{"shared": true, "thread_id": h.sharedThread}, "no matching record")
+	c.refuses("advisor.messages", obj{"thread_id": h.sharedThread}, "conversation not found")
 }
 
 func TestChangeAndUndo(t *testing.T) {

@@ -1,22 +1,13 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Check, Copy, Mail, Trash2, Users } from 'lucide-react'
 import { DateDisplay } from '../components/DateDisplay'
 import { TimeAgo } from '../components/TimeAgo'
-import {
-  createInvite,
-  listMembers,
-  removeMember,
-  updateMemberRole,
-} from '../api/households'
+import { createInvite, removeMember, updateMemberRole } from '../api/households'
 import { useAuthStore } from '../store/authStore'
 import { useHouseholdStore } from '../store/householdStore'
 import { useScopeStore } from '../store/scopeStore'
-import type {
-  CreateInviteResult,
-  HouseholdMember,
-  HouseholdRole,
-  MembersListing,
-} from '../types/household'
+import type { CreateInviteResult, HouseholdMember, HouseholdRole } from '../types/household'
+import { errMsg } from '../lib/errors'
 
 const ROLE_LABELS: Record<HouseholdRole, string> = {
   owner: 'Owner',
@@ -33,29 +24,15 @@ const ROLE_STYLES: Record<HouseholdRole, string> = {
 export function HouseholdMembersPage() {
   const { householdId } = useScopeStore()
   const meID = useAuthStore((s) => s.user?.id ?? null)
-  const { detail, loading, error, load, clearError } = useHouseholdStore()
-  const [listing, setListing] = useState<MembersListing | null>(null)
-  const [listError, setListError] = useState<string | null>(null)
+  const { detail, loading, error, load, refresh, clearError } = useHouseholdStore()
+  const [changeError, setChangeError] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
   const [lastInvite, setLastInvite] = useState<CreateInviteResult | null>(null)
   const [busyUserID, setBusyUserID] = useState<number | null>(null)
 
-  const reloadListing = useCallback(() => {
-    if (householdId == null) return Promise.resolve()
-    return listMembers(householdId, true)
-      .then((res) => {
-        setListing(res)
-        setListError(null)
-      })
-      .catch((e: unknown) => setListError(errMsg(e)))
-  }, [householdId])
-
   useEffect(() => {
-    if (householdId != null) {
-      void load(householdId)
-      void reloadListing()
-    }
-  }, [householdId, load, reloadListing])
+    if (householdId != null) void load(householdId)
+  }, [householdId, load])
 
   if (householdId == null) {
     return (
@@ -84,42 +61,32 @@ export function HouseholdMembersPage() {
   }
 
   const isOwner = detail.role === 'owner'
-  const active = listing?.active ?? []
-  const inGrace = listing?.in_grace ?? []
+  const { members } = detail
 
   const handleMintInvite = async (role: HouseholdRole) => {
-    const res = await createInvite(householdId, role)
-    setLastInvite(res)
-    // Also surfaces in /h/dashboard via reload.
-    return res
+    setLastInvite(await createInvite(householdId, role))
+  }
+
+  const change = async (member: HouseholdMember, write: () => Promise<unknown>) => {
+    setBusyUserID(member.user_id)
+    setChangeError(null)
+    try {
+      await write()
+      await refresh(householdId)
+    } catch (e) {
+      setChangeError(errMsg(e))
+    } finally {
+      setBusyUserID(null)
+    }
   }
 
   const handleRoleChange = async (member: HouseholdMember, role: HouseholdRole) => {
-    if (role === member.role) return
-    setBusyUserID(member.user_id)
-    setListError(null)
-    try {
-      await updateMemberRole(householdId, member.user_id, role)
-      await reloadListing()
-    } catch (e) {
-      setListError(errMsg(e))
-    } finally {
-      setBusyUserID(null)
-    }
+    if (role !== member.role) await change(member, () => updateMemberRole(householdId, member.user_id, role))
   }
 
   const handleRemove = async (member: HouseholdMember) => {
-    if (!window.confirm(`Remove member #${member.user_id}? They enter the grace window and can rejoin via a fresh invite.`)) return
-    setBusyUserID(member.user_id)
-    setListError(null)
-    try {
-      await removeMember(householdId, member.user_id)
-      await reloadListing()
-    } catch (e) {
-      setListError(errMsg(e))
-    } finally {
-      setBusyUserID(null)
-    }
+    if (!window.confirm(`Remove member #${member.user_id}? Their accounts stop counting here.`)) return
+    await change(member, () => removeMember(householdId, member.user_id))
   }
 
   return (
@@ -128,9 +95,7 @@ export function HouseholdMembersPage() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">{detail.household.name}</h1>
           <p className="mt-1 text-sm text-gray-500">
-            {active.length} active member{active.length === 1 ? '' : 's'}
-            {inGrace.length > 0 ? ` · ${inGrace.length} in grace` : ''} · grace period{' '}
-            {detail.household.grace_period_days} days
+            {members.length} member{members.length === 1 ? '' : 's'}
           </p>
         </div>
         {isOwner && (
@@ -147,13 +112,13 @@ export function HouseholdMembersPage() {
         )}
       </div>
 
-      {(error || listError) && (
+      {(error || changeError) && (
         <div className="flex items-start justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
-          <span>{listError || error}</span>
+          <span>{changeError || error}</span>
           <button
             type="button"
             onClick={() => {
-              setListError(null)
+              setChangeError(null)
               clearError()
             }}
             className="ml-3 text-red-600 hover:text-red-800"
@@ -163,9 +128,9 @@ export function HouseholdMembersPage() {
         </div>
       )}
 
-      <Section title="Active members">
+      <Section title="Members">
         <div className="divide-y divide-gray-100">
-          {active.map((m) => (
+          {members.map((m) => (
             <MemberRow
               key={m.id}
               member={m}
@@ -178,25 +143,6 @@ export function HouseholdMembersPage() {
           ))}
         </div>
       </Section>
-
-      {inGrace.length > 0 && (
-        <Section title={`In grace · ${inGrace.length}`}>
-          <div className="divide-y divide-gray-100">
-            {inGrace.map((m) => (
-              <div key={m.id} className="px-5 py-3 flex items-center justify-between">
-                <div className="min-w-0">
-                  <div className="font-medium text-gray-900">User #{m.user_id}</div>
-                  <div className="text-xs text-gray-500">
-                    Left {m.left_at ? <DateDisplay value={m.left_at.slice(0, 10)} /> : 'recently'} ·
-                    can rejoin via a fresh invite within {detail.household.grace_period_days} days
-                  </div>
-                </div>
-                <RoleChip role={m.role} />
-              </div>
-            ))}
-          </div>
-        </Section>
-      )}
 
       {inviting && (
         <InviteModal
@@ -252,7 +198,6 @@ function MemberRow({
             onChange={(e) => void onRoleChange(member, e.target.value as HouseholdRole)}
             className="rounded-md border border-gray-300 px-2 py-1 text-xs focus:border-indigo-500 focus:outline-none disabled:opacity-50"
           >
-            <option value="owner">Owner</option>
             <option value="contributor">Contributor</option>
             <option value="view_only">View-only</option>
           </select>
@@ -300,7 +245,7 @@ function InviteModal({
   lastInvite,
 }: {
   onClose: () => void
-  onMint: (role: HouseholdRole) => Promise<CreateInviteResult>
+  onMint: (role: HouseholdRole) => Promise<void>
   lastInvite: CreateInviteResult | null
 }) {
   const [role, setRole] = useState<HouseholdRole>('contributor')
@@ -417,13 +362,4 @@ function InviteModal({
       </div>
     </div>
   )
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

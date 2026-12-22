@@ -94,7 +94,7 @@ func (r route) normalized() route {
 //
 //	/accounts/:id            → /accounts/{}
 //	/accounts/${id}/shares   → /accounts/{}/shares
-//	/h/insights/net-worth    → /h/insights/net-worth   (unchanged)
+//	/dashboard/net-worth     → /dashboard/net-worth    (unchanged)
 func normalizePath(p string) string {
 	p = templateParamRE.ReplaceAllString(p, "{}")
 	p = colonParamRE.ReplaceAllString(p, "{}")
@@ -145,17 +145,16 @@ type backendRoute struct {
 }
 
 func scanBackendFile(file, body string) []backendRoute {
-	// Track group prefixes by receiver name. The two known cases are
-	//   r := g.Group("/h")
-	// in ai_handler.go and household_aggregator_handler.go — `r` then
-	// hosts routes that should be prefixed with `/h`. The Register `g`
+	// Track group prefixes by receiver name, such as
+	//   key := g.Group("/me")
+	// where routes on `key` start with `/me`. The Register `g`
 	// parameter itself never gets a prefix from inside the handler file
 	// (the prefix `/api/v1` lives in router.go and applies uniformly to
 	// every Register call, so we drop it from both sides).
 	prefixes := map[string]string{}
 	for _, m := range groupAssignRE.FindAllStringSubmatch(body, -1) {
 		recv, parent, path := m[1], m[2], m[3]
-		// Compose with the parent's prefix if any (handles g.Group("/h")
+		// Compose with the parent's prefix if any (handles g.Group("/me")
 		// where g itself was assigned from another Group earlier).
 		prefixes[recv] = strings.TrimRight(prefixes[parent]+path, "/")
 	}

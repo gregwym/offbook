@@ -14,7 +14,7 @@ import (
 )
 
 // TestBudgetSpend_OnValidation covers the ?on= branches of
-// GET /budgets/:id/spend (#577) that return before the repository runs.
+// GET /budgets/spend (#577) that return before the repository runs.
 // Window selection and ownership are covered by the service DB tests.
 func TestBudgetSpend_OnValidation(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -24,7 +24,7 @@ func TestBudgetSpend_OnValidation(t *testing.T) {
 		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), 7))
 		c.Next()
 	})
-	handler.NewBudgetHandler(service.NewBudgetService(nil, nil)).Register(api)
+	handler.NewBudgetHandler(service.NewBudgetService(nil, nil), handler.NewBooks(noHousehold)).Register(api)
 
 	tomorrow := time.Now().UTC().AddDate(0, 0, 1).Format("2006-01-02")
 	tests := []struct {
@@ -37,7 +37,7 @@ func TestBudgetSpend_OnValidation(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1/budgets/3/spend?on="+tc.on, nil)
+			req := httptest.NewRequest(http.MethodGet, "/api/v1/budgets/spend?on="+tc.on, nil)
 			w := httptest.NewRecorder()
 			r.ServeHTTP(w, req)
 			if w.Code != http.StatusBadRequest {
@@ -60,7 +60,7 @@ func TestBudgetSummary_MonthValidation(t *testing.T) {
 		c.Request = c.Request.WithContext(auth.WithUser(c.Request.Context(), 7))
 		c.Next()
 	})
-	handler.NewBudgetHandler(service.NewBudgetService(nil, nil)).Register(api)
+	handler.NewBudgetHandler(service.NewBudgetService(nil, nil), handler.NewBooks(noHousehold)).Register(api)
 
 	nextMonth := time.Now().UTC().AddDate(0, 1, 0).Format("2006-01")
 	tests := []struct {

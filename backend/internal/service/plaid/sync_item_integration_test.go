@@ -104,10 +104,10 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 	}
 
 	val := valuation.NewService(repository.NewPositionRepository(g), repository.NewPriceRepository(g), repository.NewAssetRepository(g), accounts)
-	dashboard := service.NewDashboardService(repository.NewDashboardRepository(g), repository.NewTransactionRepository(g), repository.NewUserRepository(g), val)
+	dashboard := service.NewDashboardService(repository.NewDashboardRepository(g), val)
 	checkOverview := func(complete bool) {
 		t.Helper()
-		summary, err := dashboard.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		summary, err := dashboard.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 		if err != nil || summary.NetWorth != "0" || summary.NetWorthComplete != complete || len(summary.NetWorthUnpriced) != 0 {
 			t.Fatalf("expected zero subtotal with complete=%t, got %+v, %v", complete, summary, err)
 		}
@@ -160,7 +160,7 @@ func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
 			t.Fatalf("empty portfolio produced %d %s rows: %v", count, table, err)
 		}
 	}
-	positions, err := repository.NewDashboardRepository(g).ListPositionsForAllocation(ctx, userID)
+	positions, err := repository.NewDashboardRepository(g).Holdings(ctx, repository.AccountsOf(userID))
 	if err != nil || len(positions) != 0 {
 		t.Fatalf("empty portfolio added an allocation: %v, %v", positions, err)
 	}

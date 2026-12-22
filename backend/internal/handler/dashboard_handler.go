@@ -9,15 +9,16 @@ import (
 	"github.com/gin-gonic/gin"
 
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
+// DashboardHandler serves the reports of one book, personal or household.
 type DashboardHandler struct {
-	svc *service.DashboardService
+	svc   *service.DashboardService
+	books Books
 }
 
-func NewDashboardHandler(s *service.DashboardService) *DashboardHandler {
-	return &DashboardHandler{svc: s}
+func NewDashboardHandler(s *service.DashboardService, books Books) *DashboardHandler {
+	return &DashboardHandler{svc: s, books: books}
 }
 
 func (h *DashboardHandler) Register(g *gin.RouterGroup) {
@@ -29,13 +30,32 @@ func (h *DashboardHandler) Register(g *gin.RouterGroup) {
 	g.GET("/dashboard/category-trend", h.CategoryTrend)
 	g.GET("/dashboard/top-merchants", h.TopMerchants)
 	g.GET("/dashboard/recurring", h.Recurring)
+	g.GET("/dashboard/accounts", h.Accounts)
 }
 
-// Allocation returns the user's positions rolled up by asset kind, valued
-// in their primary currency (#341) — the personal counterpart of
-// /h/insights/allocation.
+// Accounts lists the book's accounts with their balances. For a household
+// these are the accounts its members share.
+func (h *DashboardHandler) Accounts(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	items, err := h.svc.Accounts(c.Request.Context(), book)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
+}
+
+// Allocation returns the book's positions rolled up by asset kind, valued in
+// its currency (#341).
 func (h *DashboardHandler) Allocation(c *gin.Context) {
-	items, err := h.svc.Allocation(c.Request.Context(), auth.MustUserID(c.Request.Context()))
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	items, err := h.svc.Allocation(c.Request.Context(), book)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -46,11 +66,15 @@ func (h *DashboardHandler) Allocation(c *gin.Context) {
 // SpendByCategory handles ?from=YYYY-MM-DD&to=YYYY-MM-DD. Either bound
 // can be omitted to default to the current calendar month.
 func (h *DashboardHandler) SpendByCategory(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	from, to, ok := readFromToParams(c)
 	if !ok {
 		return // handler already responded
 	}
-	items, err := h.svc.SpendByCategory(c.Request.Context(), auth.MustUserID(c.Request.Context()), from, to)
+	items, err := h.svc.SpendByCategory(c.Request.Context(), book, from, to)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -86,25 +110,19 @@ func readFromToParams(c *gin.Context) (from, to time.Time, ok bool) {
 // at 36) — the month-over-month category spending trend (#367). month
 // anchors the window's last month (#611); omitted = the current month.
 func (h *DashboardHandler) CategoryTrend(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	months := readMonthsParam(c, 6, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return
 	}
-	ctx := c.Request.Context()
-	userID := auth.MustUserID(ctx)
-	var (
-		items []service.CategoryTrendItem
-		err   error
-	)
-	if v := c.Query("month"); v != "" {
-		through, ok := readMonthParam(c, v)
-		if !ok {
-			return
-		}
-		items, err = h.svc.CategoryTrendThrough(ctx, userID, through, months)
-	} else {
-		items, err = h.svc.CategoryTrend(ctx, userID, months)
+	through, ok := readMonthParam(c)
+	if !ok {
+		return
 	}
+	items, err := h.svc.CategoryTrend(c.Request.Context(), book, through, months)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -115,6 +133,10 @@ func (h *DashboardHandler) CategoryTrend(c *gin.Context) {
 // TopMerchants handles ?from=YYYY-MM-DD&to=YYYY-MM-DD&limit=10. Bounds
 // default to the current calendar month; limit defaults to 10, capped at 50.
 func (h *DashboardHandler) TopMerchants(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	from, to, ok := readFromToParams(c)
 	if !ok {
 		return
@@ -131,7 +153,7 @@ func (h *DashboardHandler) TopMerchants(c *gin.Context) {
 		}
 		limit = n
 	}
-	items, err := h.svc.TopMerchants(c.Request.Context(), auth.MustUserID(c.Request.Context()), from, to, limit)
+	items, err := h.svc.TopMerchants(c.Request.Context(), book, from, to, limit)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -139,10 +161,13 @@ func (h *DashboardHandler) TopMerchants(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
 }
 
-// Recurring returns the deterministic recurring-charge detection (#368) —
-// personal scope only.
+// Recurring returns the deterministic recurring-charge detection (#368).
 func (h *DashboardHandler) Recurring(c *gin.Context) {
-	items, err := h.svc.Recurring(c.Request.Context(), auth.MustUserID(c.Request.Context()))
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	items, err := h.svc.Recurring(c.Request.Context(), book)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -154,25 +179,19 @@ func (h *DashboardHandler) Recurring(c *gin.Context) {
 // keep the query bounded. month anchors the window's last month (#609);
 // omitted = the current month.
 func (h *DashboardHandler) CashFlow(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	months := readMonthsParam(c, 12, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return // handler already responded
 	}
-	ctx := c.Request.Context()
-	userID := auth.MustUserID(ctx)
-	var (
-		items []service.CashFlowMonth
-		err   error
-	)
-	if v := c.Query("month"); v != "" {
-		through, ok := readMonthParam(c, v)
-		if !ok {
-			return
-		}
-		items, err = h.svc.CashFlowThrough(ctx, userID, through, months)
-	} else {
-		items, err = h.svc.CashFlow(ctx, userID, months)
+	through, ok := readMonthParam(c)
+	if !ok {
+		return
 	}
+	items, err := h.svc.CashFlow(c.Request.Context(), book, through, months)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -182,11 +201,15 @@ func (h *DashboardHandler) CashFlow(c *gin.Context) {
 
 // NetWorth handles ?months=12 (same cap as CashFlow).
 func (h *DashboardHandler) NetWorth(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	months := readMonthsParam(c, 12, service.MaxDashboardTrendMonths)
 	if months < 0 {
 		return
 	}
-	items, err := h.svc.NetWorth(c.Request.Context(), auth.MustUserID(c.Request.Context()), months)
+	items, err := h.svc.NetWorth(c.Request.Context(), book, months)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -196,7 +219,12 @@ func (h *DashboardHandler) NetWorth(c *gin.Context) {
 
 // readMonthParam parses a ?month=YYYY-MM anchor (#609, #611). Writes a 400
 // response and returns ok=false on a malformed or future month.
-func readMonthParam(c *gin.Context, v string) (time.Time, bool) {
+// Without one it returns the zero time, which means the current month.
+func readMonthParam(c *gin.Context) (time.Time, bool) {
+	v := c.Query("month")
+	if v == "" {
+		return time.Time{}, true
+	}
 	through, err := time.Parse("2006-01", v)
 	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "month must be YYYY-MM", "code": "INVALID_REQUEST"})
@@ -235,8 +263,12 @@ func readMonthsParam(c *gin.Context, def, max int) int {
 // All monetary fields are decimal strings; the frontend's shared
 // AmountDisplay component is the only place these get formatted.
 func (h *DashboardHandler) Summary(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	period := c.DefaultQuery("period", service.PeriodCurrentMonth)
-	summary, err := h.svc.Summarize(c.Request.Context(), auth.MustUserID(c.Request.Context()), period)
+	summary, err := h.svc.Summarize(c.Request.Context(), book, period)
 	if err != nil {
 		if errors.Is(err, service.ErrInvalidPeriod) {
 			c.JSON(http.StatusBadRequest, gin.H{

@@ -32,8 +32,6 @@ func newDashboardSvc(t *testing.T) (svc *service.DashboardService, userID, accou
 	})
 	svc = service.NewDashboardService(
 		repository.NewDashboardRepository(g),
-		repository.NewTransactionRepository(g),
-		repository.NewUserRepository(g),
 		valuation.NewService(
 			repository.NewPositionRepository(g),
 			repository.NewPriceRepository(g),
@@ -117,7 +115,7 @@ func TestDashboard_SpendByCategory_OutflowsOnlyAndTransfersExcluded(t *testing.T
 	seedChartTxn(t, g, userID, accountID, &dining.ID, d1, decimal.NewFromInt(-30), false)    // outflow → counts
 	seedChartTxn(t, g, userID, accountID, &dining.ID, d1, decimal.NewFromInt(-999), true)    // transfer → excluded
 
-	items, err := svc.SpendByCategory(ctx, userID, time.Time{}, time.Time{})
+	items, err := svc.SpendByCategory(ctx, repository.PersonalBook(userID), time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("SpendByCategory: %v", err)
 	}
@@ -173,14 +171,14 @@ func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *t
 		t.Fatalf("seed inflow: %v", err)
 	}
 
-	before, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	before, err := svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize (before confirm): %v", err)
 	}
 	if before.Income != "400" || before.Spending != "400" {
 		t.Fatalf("before confirm: income=%s spending=%s, want 400/400 (unconfirmed pair counts)", before.Income, before.Spending)
 	}
-	spendBefore, err := svc.SpendByCategory(ctx, userID, time.Time{}, time.Time{})
+	spendBefore, err := svc.SpendByCategory(ctx, repository.PersonalBook(userID), time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("SpendByCategory (before confirm): %v", err)
 	}
@@ -190,7 +188,7 @@ func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *t
 
 	fileAsTransfer(t, g, out.ID, in.ID)
 
-	after, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	after, err := svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize (after confirm): %v", err)
 	}
@@ -200,7 +198,7 @@ func TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending(t *t
 	if len(after.ByCategory) != 0 {
 		t.Errorf("after confirm: by_category = %+v, want empty", after.ByCategory)
 	}
-	spendAfter, err := svc.SpendByCategory(ctx, userID, time.Time{}, time.Time{})
+	spendAfter, err := svc.SpendByCategory(ctx, repository.PersonalBook(userID), time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("SpendByCategory (after confirm): %v", err)
 	}
@@ -257,7 +255,7 @@ func TestDashboard_SpendByCategory_TenantIsolation(t *testing.T) {
 
 	seedChartTxn(t, g, userB, accB.ID, &cat.ID, time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-9999), false)
 
-	items, err := svc.SpendByCategory(ctx, userA, time.Time{}, time.Time{})
+	items, err := svc.SpendByCategory(ctx, repository.PersonalBook(userA), time.Time{}, time.Time{})
 	if err != nil {
 		t.Fatalf("SpendByCategory: %v", err)
 	}
@@ -281,7 +279,7 @@ func TestDashboard_CashFlow_EmptyMonthsPaddedZeros(t *testing.T) {
 	// Transfer in May must NOT count.
 	seedChartTxn(t, g, userID, accountID, nil, time.Date(2026, 5, 7, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-9999), true)
 
-	rows, err := svc.CashFlow(ctx, userID, 12)
+	rows, err := svc.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 12)
 	if err != nil {
 		t.Fatalf("CashFlow: %v", err)
 	}
@@ -346,7 +344,7 @@ func TestDashboard_CashFlowThrough_AnchorsWindow(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			rows, err := svc.CashFlowThrough(ctx, userID, tc.through, 1)
+			rows, err := svc.CashFlow(ctx, repository.PersonalBook(userID), tc.through, 1)
 			if err != nil {
 				t.Fatalf("CashFlowThrough: %v", err)
 			}
@@ -378,7 +376,7 @@ func TestDashboard_NetWorth_TradeStepsWithFlatPrices(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindOpeningBalance, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), "1000")
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindFlow, time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), "500")
 
-	rows, err := svc.NetWorth(ctx, userID, 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -429,7 +427,7 @@ func TestDashboard_NetWorth_OpeningBalanceAnchorsDayZero(t *testing.T) {
 	})
 	seedNetWorthTxn(t, g, userID, other.ID, usdID, model.KindOpeningBalance, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), "250.50")
 
-	rows, err := svc.NetWorth(ctx, userID, 4) // Feb, Mar, Apr, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 4) // Feb, Mar, Apr, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -463,7 +461,7 @@ func TestDashboard_NetWorth_PriceMovesWithNoTrades(t *testing.T) {
 	insertNetWorthPrice(t, g, eurID, usdID, "1.20", time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
 	insertNetWorthPrice(t, g, eurID, usdID, "1.50", time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC))
 
-	rows, err := svc.NetWorth(ctx, userID, 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -504,7 +502,7 @@ func TestDashboard_NetWorth_TenantIsolation(t *testing.T) {
 	usdID := testutil.LookupUSDAssetID(t, g)
 	seedNetWorthTxn(t, g, userB, accB.ID, usdID, model.KindOpeningBalance, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "9999")
 
-	rows, err := svc.NetWorth(ctx, userA, 3)
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 3)
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -551,7 +549,7 @@ func TestDashboard_NetWorth_StartsAtFirstKnownMonth(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.seed()
-			rows, err := svc.NetWorth(ctx, userA, 5) // Jan … May
+			rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 5) // Jan … May
 			if err != nil {
 				t.Fatalf("NetWorth: %v", err)
 			}
@@ -613,11 +611,11 @@ func TestDashboard_Allocation_BucketsByKindAndFlagsUnpriced(t *testing.T) {
 	// crypto: 0.5 BTC with NO price → bucket present but incomplete, value 0.
 	seedAllocationPosition(t, g, userID, accountID, btcID, "0.5")
 
-	rows, err := svc.Allocation(ctx, userID)
+	rows, err := svc.Allocation(ctx, repository.PersonalBook(userID))
 	if err != nil {
 		t.Fatalf("Allocation: %v", err)
 	}
-	byKind := map[string]service.AssetClassAllocation{}
+	byKind := map[string]service.KindValue{}
 	for _, r := range rows {
 		byKind[r.Kind] = r
 	}
@@ -660,7 +658,7 @@ func TestDashboard_Allocation_TenantIsolation(t *testing.T) {
 	usdID := testutil.LookupUSDAssetID(t, g)
 	seedAllocationPosition(t, g, userB, accB.ID, usdID, "9999")
 
-	rows, err := svc.Allocation(ctx, userA)
+	rows, err := svc.Allocation(ctx, repository.PersonalBook(userA))
 	if err != nil {
 		t.Fatalf("Allocation: %v", err)
 	}
@@ -680,7 +678,7 @@ func TestDashboard_Summarize_NetWorthCompleteness(t *testing.T) {
 
 	seedAllocationPosition(t, g, userID, accountID, usdID, "1000")
 
-	summary, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err := svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -693,7 +691,7 @@ func TestDashboard_Summarize_NetWorthCompleteness(t *testing.T) {
 	btcID := testutil.LookupAssetID(t, g, "BTC", "crypto")
 	seedAllocationPosition(t, g, userID, accountID, btcID, "0.5")
 
-	summary, err = svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err = svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize (with unpriced): %v", err)
 	}
@@ -711,14 +709,13 @@ func TestDashboard_Summarize_NetWorthCompleteness(t *testing.T) {
 // price. Once the rate exists the list empties and the EUR balance counts.
 func TestDashboard_Summarize_NamesUnpricedAssets(t *testing.T) {
 	svc, userID, accountID, g := newDashboardSvc(t)
-	svc.WithAssetRepo(repository.NewAssetRepository(g))
 	ctx := context.Background()
 	usdID := testutil.LookupUSDAssetID(t, g)
 	eurID := testutil.LookupAssetID(t, g, "EUR", "fiat")
 	btcID := testutil.LookupAssetID(t, g, "BTC", "crypto")
 
 	seedAllocationPosition(t, g, userID, accountID, usdID, "1000")
-	summary, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err := svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -739,7 +736,7 @@ func TestDashboard_Summarize_NamesUnpricedAssets(t *testing.T) {
 	seedAllocationPosition(t, g, userID, acc2.ID, eurID, "50")
 	seedAllocationPosition(t, g, userID, accountID, btcID, "0.5")
 
-	summary, err = svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err = svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize (partial): %v", err)
 	}
@@ -759,7 +756,7 @@ func TestDashboard_Summarize_NamesUnpricedAssets(t *testing.T) {
 
 	// The user enters the EUR rate: EUR counts (150 × 1.08 = 162), BTC remains.
 	insertNetWorthPrice(t, g, eurID, usdID, "1.08", time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
-	summary, err = svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err = svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize (rate set): %v", err)
 	}
@@ -791,7 +788,7 @@ func TestDashboard_Summarize_ByCategoryExcludesNonFlowKinds(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindTradeLeg, may, "-309.77")
 	seedNetWorthTxn(t, g, userID, accountID, btcID, model.KindTradeLeg, may, "0.01")
 
-	summary, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err := svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -860,7 +857,7 @@ func TestDashboard_CategoryTrend_ThisMonthVsTrailingAverage(t *testing.T) {
 	seedChartTxn(t, g, userID, accountID, nil, time.Date(2026, 5, 11, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(200), false)
 	seedChartTxn(t, g, userID, accountID, &groceries.ID, time.Date(2026, 5, 12, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-9999), true)
 
-	items, err := svc.CategoryTrend(ctx, userID, 3)
+	items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), time.Time{}, 3)
 	if err != nil {
 		t.Fatalf("CategoryTrend: %v", err)
 	}
@@ -942,7 +939,7 @@ func TestDashboard_CategoryTrendThrough_AnchorsWindow(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			items, err := svc.CategoryTrendThrough(ctx, userID, tc.through, 3)
+			items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), tc.through, 3)
 			if err != nil {
 				t.Fatalf("CategoryTrendThrough: %v", err)
 			}
@@ -992,7 +989,7 @@ func TestDashboard_CategoryTrend_TenantIsolation(t *testing.T) {
 	})
 	seedChartTxn(t, g, userB, accB.ID, nil, time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-9999), false)
 
-	items, err := svc.CategoryTrend(ctx, userA, 3)
+	items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userA), time.Time{}, 3)
 	if err != nil {
 		t.Fatalf("CategoryTrend: %v", err)
 	}
@@ -1026,7 +1023,7 @@ func TestDashboard_TopMerchants_GroupsAndExcludesTransfersAndNonFlow(t *testing.
 	// merchant-shaped description and a negative amount.
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindTradeLeg, d, "-777")
 
-	items, err := svc.TopMerchants(ctx, userID, time.Time{}, time.Time{}, 10)
+	items, err := svc.TopMerchants(ctx, repository.PersonalBook(userID), time.Time{}, time.Time{}, 10)
 	if err != nil {
 		t.Fatalf("TopMerchants: %v", err)
 	}
@@ -1090,7 +1087,7 @@ func TestDashboard_TopMerchants_NetsRefundsLikeCategories(t *testing.T) {
 		t.Fatalf("split: %v", err)
 	}
 
-	items, err := svc.TopMerchants(ctx, userID, time.Time{}, time.Time{}, 10)
+	items, err := svc.TopMerchants(ctx, repository.PersonalBook(userID), time.Time{}, time.Time{}, 10)
 	if err != nil {
 		t.Fatalf("TopMerchants: %v", err)
 	}
@@ -1128,7 +1125,7 @@ func TestDashboard_TopMerchants_TenantIsolation(t *testing.T) {
 	merchant := "SNEAKY-CORP"
 	seedMerchantTxn(t, g, userB, accB.ID, "", &merchant, nil, nil, nil, time.Date(2026, 5, 10, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-9999), false)
 
-	items, err := svc.TopMerchants(ctx, userA, time.Time{}, time.Time{}, 10)
+	items, err := svc.TopMerchants(ctx, repository.PersonalBook(userA), time.Time{}, time.Time{}, 10)
 	if err != nil {
 		t.Fatalf("TopMerchants: %v", err)
 	}
@@ -1142,7 +1139,6 @@ func TestDashboard_TopMerchants_TenantIsolation(t *testing.T) {
 // an unpriced kind is flagged incomplete without hiding the priced kind.
 func TestDashboard_NetWorth_ByKindSumsToTotal(t *testing.T) {
 	svc, userID, accountID, g := newDashboardSvc(t)
-	svc.WithAssetRepo(repository.NewAssetRepository(g))
 	ctx := context.Background()
 	usdID := testutil.LookupUSDAssetID(t, g)
 	eurID := testutil.LookupAssetID(t, g, "EUR", "fiat")
@@ -1151,7 +1147,7 @@ func TestDashboard_NetWorth_ByKindSumsToTotal(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, eurID, model.KindOpeningBalance, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "100")
 	insertNetWorthPrice(t, g, eurID, usdID, "1.50", time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
 
-	rows, err := svc.NetWorth(ctx, userID, 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -1212,7 +1208,7 @@ func TestDashboard_CardPayment_NotSpendingAndNetWorthUnchanged(t *testing.T) {
 	}
 	fileAsTransfer(t, g, out.ID, in.ID)
 
-	sum, err := svc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	sum, err := svc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -1220,7 +1216,7 @@ func TestDashboard_CardPayment_NotSpendingAndNetWorthUnchanged(t *testing.T) {
 		t.Errorf("spending=%s income=%s, want 50/0 (card payment is not spending or income)", sum.Spending, sum.Income)
 	}
 
-	rows, err := svc.NetWorth(ctx, userID, 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -1285,7 +1281,7 @@ func TestDashboard_CategoryTrend_AveragesOnlyBookHistory(t *testing.T) {
 		})
 		seedChartTxn(t, g, userB, accB.ID, &groceries.ID, day(1, 5), decimal.NewFromInt(-500), false)
 
-		items, err := svc.CategoryTrend(ctx, userID, 6)
+		items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), time.Time{}, 6)
 		if err != nil {
 			t.Fatalf("CategoryTrend: %v", err)
 		}
@@ -1318,7 +1314,7 @@ func TestDashboard_CategoryTrend_AveragesOnlyBookHistory(t *testing.T) {
 		groceries := newCat(t, g, "BHNew")
 		seedChartTxn(t, g, userID, accountID, &groceries.ID, day(5, 2), decimal.RequireFromString("-45.10"), false)
 
-		items, err := svc.CategoryTrend(ctx, userID, 6)
+		items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), time.Time{}, 6)
 		if err != nil {
 			t.Fatalf("CategoryTrend: %v", err)
 		}
@@ -1337,7 +1333,7 @@ func TestDashboard_CategoryTrend_AveragesOnlyBookHistory(t *testing.T) {
 		seedChartTxn(t, g, userID, accountID, &groceries.ID, day(2, 3), decimal.RequireFromString("-30.00"), false)
 		seedChartTxn(t, g, userID, accountID, &groceries.ID, day(3, 3), decimal.RequireFromString("-60.00"), false)
 
-		items, err := svc.CategoryTrendThrough(ctx, userID, day(3, 20), 6)
+		items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), day(3, 20), 6)
 		if err != nil {
 			t.Fatalf("CategoryTrendThrough: %v", err)
 		}
@@ -1365,7 +1361,7 @@ func TestDashboard_CategoryTrend_PartialMonthProrated(t *testing.T) {
 	seedChartTxn(t, g, userID, accountID, &cat.ID, time.Date(2026, 10, 10, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-300), false)
 	seedChartTxn(t, g, userID, accountID, &cat.ID, time.Date(2026, 11, 2, 0, 0, 0, 0, time.UTC), decimal.NewFromInt(-30), false)
 
-	items, err := svc.CategoryTrend(ctx, userID, 3)
+	items, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), time.Time{}, 3)
 	if err != nil {
 		t.Fatalf("CategoryTrend: %v", err)
 	}
@@ -1384,7 +1380,7 @@ func TestDashboard_CategoryTrend_PartialMonthProrated(t *testing.T) {
 	}
 
 	// Stepping back to October (complete) keeps the full-month comparison.
-	oct, err := svc.CategoryTrendThrough(ctx, userID, time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), 3)
+	oct, err := svc.CategoryTrend(ctx, repository.PersonalBook(userID), time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC), 3)
 	if err != nil {
 		t.Fatalf("CategoryTrendThrough: %v", err)
 	}

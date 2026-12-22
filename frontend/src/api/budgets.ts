@@ -1,4 +1,5 @@
 import { apiClient, type ApiItem, type ApiList } from './client'
+import { inScope } from './scope'
 import type {
   Budget,
   BudgetMonthSummary,
@@ -6,35 +7,36 @@ import type {
   CreateBudgetInput,
   UpdateBudgetInput,
 } from '../types/budget'
+import type { Scope } from '../types/scope'
 
-export async function listBudgets(): Promise<Budget[]> {
-  const res = await apiClient.get<ApiList<Budget>>('/budgets')
+export async function listBudgets(scope: Scope): Promise<Budget[]> {
+  const res = await apiClient.get<ApiList<Budget>>('/budgets', inScope(scope))
   return res.data.data
 }
 
-export async function createBudget(input: CreateBudgetInput): Promise<Budget> {
-  const res = await apiClient.post<ApiItem<Budget>>('/budgets', input)
+export async function createBudget(scope: Scope, input: CreateBudgetInput): Promise<Budget> {
+  const res = await apiClient.post<ApiItem<Budget>>('/budgets', input, inScope(scope))
   return res.data.data
 }
 
-export async function updateBudget(id: number, input: UpdateBudgetInput): Promise<Budget> {
-  const res = await apiClient.patch<ApiItem<Budget>>(`/budgets/${id}`, input)
+export async function updateBudget(scope: Scope, id: number, input: UpdateBudgetInput): Promise<Budget> {
+  const res = await apiClient.patch<ApiItem<Budget>>(`/budgets/${id}`, input, inScope(scope))
   return res.data.data
 }
 
-export async function deleteBudget(id: number): Promise<void> {
-  await apiClient.delete(`/budgets/${id}`)
+export async function deleteBudget(scope: Scope, id: number): Promise<void> {
+  await apiClient.delete(`/budgets/${id}`, inScope(scope))
 }
 
-// on (YYYY-MM-DD) picks the period containing that date (#577); omit it for
-// the current period.
-export async function getBudgetSpend(id: number, on?: string): Promise<BudgetSpend> {
-  const res = await apiClient.get<ApiItem<BudgetSpend>>(`/budgets/${id}/spend`, on ? { params: { on } } : undefined)
+// Every budget against its period containing on (YYYY-MM-DD, #577); omit it
+// for the current periods.
+export async function listBudgetSpend(scope: Scope, on?: string): Promise<BudgetSpend[]> {
+  const res = await apiClient.get<ApiList<BudgetSpend>>('/budgets/spend', inScope(scope, on ? { on } : undefined))
   return res.data.data
 }
 
 // month (YYYY-MM) picks a past month (#589); omit it for the current month.
-export async function getBudgetSummary(month?: string): Promise<BudgetMonthSummary> {
-  const res = await apiClient.get<ApiItem<BudgetMonthSummary>>('/budgets/summary', month ? { params: { month } } : undefined)
+export async function getBudgetSummary(scope: Scope, month?: string): Promise<BudgetMonthSummary> {
+  const res = await apiClient.get<ApiItem<BudgetMonthSummary>>('/budgets/summary', inScope(scope, month ? { month } : undefined))
   return res.data.data
 }

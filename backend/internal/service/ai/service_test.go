@@ -11,6 +11,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 )
 
@@ -41,7 +42,7 @@ func (p *stubProvider) Stream(_ context.Context, req ai.Request) (<-chan ai.Delt
 	return ch, nil
 }
 
-// stubThreadRepo is an in-memory ai_threads store keyed by (userID, id).
+// stubThreadRepo is an in-memory ai_threads store keyed by id.
 type stubThreadRepo struct {
 	mu      sync.Mutex
 	threads map[int64]*model.AIThread
@@ -63,61 +64,29 @@ func (r *stubThreadRepo) Create(_ context.Context, t *model.AIThread) error {
 	return nil
 }
 
-func (r *stubThreadRepo) GetByID(_ context.Context, userID, id int64) (*model.AIThread, error) {
+func (r *stubThreadRepo) GetByID(_ context.Context, id int64) (*model.AIThread, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t, ok := r.threads[id]
-	if !ok || t.UserID != userID {
-		return nil, repository.ErrNotFound
-	}
-	return t, nil
-}
-
-func (r *stubThreadRepo) ListByUser(_ context.Context, userID int64) ([]model.AIThread, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []model.AIThread
-	for _, t := range r.threads {
-		if t.UserID == userID {
-			out = append(out, *t)
-		}
-	}
-	return out, nil
-}
-
-func (r *stubThreadRepo) UpdateTitle(_ context.Context, userID, id int64, title string) error {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	t, ok := r.threads[id]
-	if !ok || t.UserID != userID {
-		return repository.ErrNotFound
-	}
-	t.Title = &title
-	return nil
-}
-
-func (r *stubThreadRepo) GetByIDForMember(_ context.Context, userID, householdID, id int64) (*model.AIThread, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	t, ok := r.threads[id]
-	if !ok {
-		return nil, repository.ErrNotFound
-	}
-	if t.UserID == userID {
-		return t, nil
-	}
-	if t.SharedWithHousehold && t.HouseholdID != nil && *t.HouseholdID == householdID {
+	if t, ok := r.threads[id]; ok {
 		return t, nil
 	}
 	return nil, repository.ErrNotFound
 }
 
-func (r *stubThreadRepo) ListSharedByHousehold(_ context.Context, householdID int64) ([]model.AIThread, error) {
+func (r *stubThreadRepo) ListPersonal(_ context.Context, userID int64) ([]model.AIThread, error) {
+	return r.list(func(t *model.AIThread) bool { return !t.SharedWithHousehold && t.UserID == userID })
+}
+
+func (r *stubThreadRepo) ListShared(_ context.Context, householdID int64) ([]model.AIThread, error) {
+	return r.list(func(t *model.AIThread) bool { return t.SharedWithHousehold && *t.HouseholdID == householdID })
+}
+
+func (r *stubThreadRepo) list(keep func(*model.AIThread) bool) ([]model.AIThread, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []model.AIThread
 	for _, t := range r.threads {
-		if t.SharedWithHousehold && t.HouseholdID != nil && *t.HouseholdID == householdID {
+		if keep(t) {
 			out = append(out, *t)
 		}
 	}
@@ -157,6 +126,10 @@ func (r *stubMessageRepo) ListByThread(_ context.Context, threadID int64) ([]mod
 	return out, nil
 }
 
+func noHousehold(context.Context, int64) (repository.Book, error) {
+	return repository.Book{}, service.ErrNoHousehold
+}
+
 // TestService_SendMessage_StubProvider exercises the happy path: provider
 // streams three deltas + a done; the service forwards them, then persists
 // the assembled assistant message with a non-empty context snapshot.
@@ -177,10 +150,10 @@ func TestService_SendMessage_StubProvider(t *testing.T) {
 	// AC requires "non-empty context_snapshot" so we plumb a builder via
 	// a separate path below. For the first assertion we just want the
 	// delta-relay shape.
-	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov))
+	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov), noHousehold)
 
 	const userID int64 = 42
-	thr, err := svc.CreateThread(context.Background(), userID, nil)
+	thr, err := svc.CreateThread(context.Background(), userID, repository.PersonalBook(userID), nil)
 	if err != nil {
 		t.Fatalf("CreateThread: %v", err)
 	}
@@ -266,10 +239,10 @@ func TestService_SendMessage_PersistsContextSnapshot(t *testing.T) {
 	// Context (no error), which JSON-marshals to a non-empty object — the
 	// AC's "context_snapshot is non-empty" check passes.
 	builder := ai.NewContextBuilder(nil, nil, nil, nil)
-	svc := ai.NewService(threads, msgs, builder, ai.StaticResolver(prov))
+	svc := ai.NewService(threads, msgs, builder, ai.StaticResolver(prov), noHousehold)
 
 	const userID int64 = 7
-	thr, _ := svc.CreateThread(context.Background(), userID, nil)
+	thr, _ := svc.CreateThread(context.Background(), userID, repository.PersonalBook(userID), nil)
 	events, err := svc.SendMessage(context.Background(), userID, thr.ID, "hi")
 	if err != nil {
 		t.Fatalf("SendMessage: %v", err)
@@ -296,27 +269,14 @@ func TestService_SendMessage_PersistsContextSnapshot(t *testing.T) {
 	}
 }
 
-// TestService_SendMessage_NoProvider returns ErrNoProvider before opening
-// a stream — so the handler can map to a 503 rather than holding an SSE
-// connection open just to immediately close it. nil resolver and a
-// resolver that returns nil both map to ErrNoProvider.
+// TestService_SendMessage_NoProvider: without a configured model the answer
+// is ErrNoProvider before a stream opens, so the handler can reply 503.
 func TestService_SendMessage_NoProvider(t *testing.T) {
-	t.Run("nil resolver", func(t *testing.T) {
-		svc := ai.NewService(newStubThreadRepo(), newStubMessageRepo(), nil, nil)
-		thr, _ := svc.CreateThread(context.Background(), 1, nil)
-		_, err := svc.SendMessage(context.Background(), 1, thr.ID, "hi")
-		if !errors.Is(err, ai.ErrNoProvider) {
-			t.Fatalf("err = %v, want ErrNoProvider", err)
-		}
-	})
-	t.Run("resolver returns nil", func(t *testing.T) {
-		svc := ai.NewService(newStubThreadRepo(), newStubMessageRepo(), nil, ai.StaticResolver(nil))
-		thr, _ := svc.CreateThread(context.Background(), 1, nil)
-		_, err := svc.SendMessage(context.Background(), 1, thr.ID, "hi")
-		if !errors.Is(err, ai.ErrNoProvider) {
-			t.Fatalf("err = %v, want ErrNoProvider", err)
-		}
-	})
+	svc := ai.NewService(newStubThreadRepo(), newStubMessageRepo(), nil, ai.StaticResolver(nil), noHousehold)
+	thr, _ := svc.CreateThread(context.Background(), 1, repository.PersonalBook(1), nil)
+	if _, err := svc.SendMessage(context.Background(), 1, thr.ID, "hi"); !errors.Is(err, ai.ErrNoProvider) {
+		t.Fatalf("err = %v, want ErrNoProvider", err)
+	}
 }
 
 // TestService_SendMessage_EmptyContent rejects whitespace-only messages
@@ -325,9 +285,9 @@ func TestService_SendMessage_EmptyContent(t *testing.T) {
 	threads := newStubThreadRepo()
 	msgs := newStubMessageRepo()
 	prov := &stubProvider{deltas: []ai.Delta{{Done: true}}}
-	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov))
+	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov), noHousehold)
 
-	thr, _ := svc.CreateThread(context.Background(), 1, nil)
+	thr, _ := svc.CreateThread(context.Background(), 1, repository.PersonalBook(1), nil)
 	_, err := svc.SendMessage(context.Background(), 1, thr.ID, "   \t  ")
 	if !errors.Is(err, ai.ErrEmptyMessage) {
 		t.Fatalf("err = %v, want ErrEmptyMessage", err)
@@ -339,24 +299,20 @@ func TestService_SendMessage_EmptyContent(t *testing.T) {
 
 // TestService_CrossUserAccess — user B asking for user A's thread by ID
 // gets ErrThreadNotFound (not a 403 — same status as a missing thread,
-// to defeat enumeration). Applies to ListMessages, GetThread, SendMessage.
+// to defeat enumeration). Applies to ListMessages and SendMessage.
 func TestService_CrossUserAccess(t *testing.T) {
 	threads := newStubThreadRepo()
 	msgs := newStubMessageRepo()
 	prov := &stubProvider{deltas: []ai.Delta{{Done: true}}}
-	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov))
+	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov), noHousehold)
 
 	const userA, userB int64 = 1, 2
-	aThr, _ := svc.CreateThread(context.Background(), userA, nil)
+	aThr, _ := svc.CreateThread(context.Background(), userA, repository.PersonalBook(userA), nil)
 
 	cases := []struct {
 		name string
 		run  func() error
 	}{
-		{"GetThread", func() error {
-			_, err := svc.GetThread(context.Background(), userB, aThr.ID)
-			return err
-		}},
 		{"ListMessages", func() error {
 			_, err := svc.ListMessages(context.Background(), userB, aThr.ID)
 			return err
@@ -377,7 +333,7 @@ func TestService_CrossUserAccess(t *testing.T) {
 	}
 
 	// User B's ListThreads MUST NOT include user A's thread.
-	bThreads, err := svc.ListThreads(context.Background(), userB)
+	bThreads, err := svc.ListThreads(context.Background(), repository.PersonalBook(userB))
 	if err != nil {
 		t.Fatalf("ListThreads: %v", err)
 	}
@@ -399,9 +355,9 @@ func TestService_SendMessage_ProviderError(t *testing.T) {
 			{Err: errors.New("upstream blew up")},
 		},
 	}
-	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov))
+	svc := ai.NewService(threads, msgs, nil, ai.StaticResolver(prov), noHousehold)
 
-	thr, _ := svc.CreateThread(context.Background(), 1, nil)
+	thr, _ := svc.CreateThread(context.Background(), 1, repository.PersonalBook(1), nil)
 	events, err := svc.SendMessage(context.Background(), 1, thr.ID, "hi")
 	if err != nil {
 		t.Fatalf("SendMessage: %v", err)

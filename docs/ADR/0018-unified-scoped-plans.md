@@ -1,6 +1,6 @@
 # ADR-0018: Unified Scoped Plans — One Budget / Goal Table Per Concept, Owner = User XOR Household
 
-**Status:** Accepted
+**Status:** Accepted. The table design still holds. Evaluation no longer has separate personal and household paths; see [ADR 0044](0044-one-book.md).
 
 **Context date:** 2026-05-31
 

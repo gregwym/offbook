@@ -31,6 +31,7 @@ import {
   type UpdateAccountInput,
 } from '../types/account'
 import { ModalShell } from '../components/ModalShell'
+import { errMsg } from '../lib/errors'
 
 export function AccountsPage() {
   const { accounts, loading, error, fetch, update, remove } = useAccountsStore()
@@ -609,14 +610,6 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
-}
 
 // ReportedProvenance is the line under an account's balance naming its
 // latest balance report (#673). A past-dated report, or one the balance has

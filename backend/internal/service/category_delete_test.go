@@ -28,8 +28,6 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 	budgets := service.NewBudgetService(repository.NewBudgetRepository(g), catRepo).WithNow(func() time.Time { return now })
 	dash := service.NewDashboardService(
 		repository.NewDashboardRepository(g),
-		repository.NewTransactionRepository(g),
-		repository.NewUserRepository(g),
 		valuation.NewService(
 			repository.NewPositionRepository(g),
 			repository.NewPriceRepository(g),
@@ -111,7 +109,7 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 	}
 	byCategory := func() (map[int64]decimal.Decimal, decimal.Decimal) {
 		t.Helper()
-		items, err := dash.SpendByCategory(ctx, alice, time.Time{}, time.Time{})
+		items, err := dash.SpendByCategory(ctx, repository.PersonalBook(alice), time.Time{}, time.Time{})
 		if err != nil {
 			t.Fatalf("SpendByCategory: %v", err)
 		}
@@ -210,7 +208,7 @@ func TestCategoryService_DeleteMerge(t *testing.T) {
 		if _, err := budgets.Get(ctx, repository.UserOwner(alice), coffeeBudget.ID); err == nil {
 			t.Error("Coffee budget still live")
 		}
-		spend, err := budgets.Spend(ctx, alice, cafesBudget.ID)
+		spend, err := spendOf(ctx, budgets, alice, cafesBudget.ID, midMay)
 		if err != nil {
 			t.Fatalf("Spend: %v", err)
 		}

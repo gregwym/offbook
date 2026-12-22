@@ -4,30 +4,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"net/http/httptest"
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
-	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
-	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
-	agg, db := newAggregator(t)
+	a := newApp(t)
+	db := a.db
 	owner := seedUser(t, db, "spend-owner")
 	member := seedUser(t, db, "spend-member")
 	outsider := seedUser(t, db, "spend-outsider")
-	family := seedHouseholdRow(t, db, owner, "Travel", 30)
-	addMember(t, db, family.ID, owner, model.RoleOwner, nil)
-	addMember(t, db, family.ID, member, model.RoleContributor, nil)
+	family := a.family(t, owner, member)
 
 	usd := testutil.LookupUSDAssetID(t, db)
 	jpy := testutil.LookupAssetID(t, db, "JPY", "fiat")
@@ -38,9 +30,9 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	}
 	balanceOnly := seedAccount(t, db, owner, "Show balance")
 	private := seedAccount(t, db, owner, "Private")
-	setShare(t, db, dollars.ID, family.ID, model.VisibilityBalanceAndTxns)
-	setShare(t, db, yen.ID, family.ID, model.VisibilityBalanceAndTxns)
-	setShare(t, db, balanceOnly.ID, family.ID, model.VisibilityBalanceOnly)
+	a.share(t, dollars, family.ID, model.VisibilityBalanceAndTxns)
+	a.share(t, yen, family.ID, model.VisibilityBalanceAndTxns)
+	a.share(t, balanceOnly, family.ID, model.VisibilityBalanceOnly)
 
 	day := time.Date(2001, 1, 15, 0, 0, 0, 0, time.UTC)
 	insertPrice(t, db, jpy, usd, "0.07", day.Add(time.Hour))
@@ -83,36 +75,21 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	book(day, private, usd, -900)
 
 	clock := func() time.Time { return day.Add(12 * time.Hour) }
-	agg.SetClock(clock)
-	value := valuation.NewService(repository.NewPositionRepository(db), repository.NewPriceRepository(db),
-		repository.NewAssetRepository(db), repository.NewAccountRepository(db))
-	personal := service.NewDashboardService(repository.NewDashboardRepository(db),
-		repository.NewTransactionRepository(db), repository.NewUserRepository(db), value).WithAssetRepo(repository.NewAssetRepository(db))
-	personal.SetClock(clock)
-	router := gin.New()
-	api := router.Group("/api/v1")
-	handler.NewDashboardHandler(personal).Register(api)
-	handler.NewBudgetHandler(service.NewBudgetService(repository.NewBudgetRepository(db), repository.NewCategoryRepository(db))).Register(api)
-	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(api)
+	a.reports.SetClock(clock)
 
 	reader := member
 	read := func(t *testing.T, path string, list bool) map[string]json.RawMessage {
 		t.Helper()
-		req := httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil)
-		w := httptest.NewRecorder()
-		router.ServeHTTP(w, req.WithContext(auth.WithUser(req.Context(), reader)))
-		var response struct{ Data json.RawMessage }
-		if err := json.Unmarshal(w.Body.Bytes(), &response); err != nil || w.Code != http.StatusOK {
-			t.Fatalf("HTTP %d: %s", w.Code, w.Body.String())
-		}
+		var data json.RawMessage
+		a.get(t, reader, path, &data)
 		var row map[string]json.RawMessage
 		if list {
 			var rows []map[string]json.RawMessage
-			if err := json.Unmarshal(response.Data, &rows); err != nil || len(rows) != 1 {
-				t.Fatalf("expected one row, got %s", response.Data)
+			if err := json.Unmarshal(data, &rows); err != nil || len(rows) != 1 {
+				t.Fatalf("expected one row, got %s", data)
 			}
 			row = rows[0]
-		} else if err := json.Unmarshal(response.Data, &row); err != nil {
+		} else if err := json.Unmarshal(data, &row); err != nil {
 			t.Fatal(err)
 		}
 		return row
@@ -125,23 +102,23 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 		}{
 			{"/dashboard/category-trend?months=1", "this_month", "8", "0", "complete", true},
 			{"/dashboard/top-merchants", "amount", "8", "0", "complete", true},
-			{"/h/insights/category-trend?months=1", "this_month", "28", "20", "complete", true},
-			{"/h/insights/top-merchants", "amount", "28", "20", "complete", true},
+			{"/dashboard/category-trend?scope=household&months=1", "this_month", "28", "20", "complete", true},
+			{"/dashboard/top-merchants?scope=household", "amount", "28", "20", "complete", true},
 			{"/dashboard/spend-by-category", "amount", "8", "0", "complete", true},
 			{"/dashboard/cash-flow?months=1", "outflow", "8", "0", "complete", true},
 			{"/dashboard/summary", "spending", "8", "0", "flow_complete", false},
-			{"/h/dashboard", "spending", "28", "20", "flow_complete", false},
-			{"/h/insights/spend-by-category", "amount", "28", "20", "complete", true},
-			{"/h/insights/cash-flow?months=1", "outflow", "28", "20", "complete", true},
-			{"/h/budgets/summary", "spent_in_budgets", "28", "20", "spending_complete", false},
-			{"/h/budgets/pace", "spent", "28", "20", "spending_complete", true},
+			{"/dashboard/summary?scope=household", "spending", "28", "20", "flow_complete", false},
+			{"/dashboard/spend-by-category?scope=household", "amount", "28", "20", "complete", true},
+			{"/dashboard/cash-flow?scope=household&months=1", "outflow", "28", "20", "complete", true},
+			{"/budgets/summary?scope=household&month=2001-01", "spent_in_budgets", "28", "20", "spending_complete", false},
+			{"/budgets/spend?scope=household&on=2001-01-15", "spent", "28", "20", "spending_complete", true},
 			{"/budgets/summary?month=2001-01", "spent_in_budgets", "8", "0", "spending_complete", false},
-			{fmt.Sprintf("/budgets/%d/spend?on=2001-01-15", personalBudget.ID), "spent", "8", "0", "spending_complete", false},
+			{"/budgets/spend?on=2001-01-15", "spent", "8", "0", "spending_complete", true},
 		} {
 			t.Run(tc.path, func(t *testing.T) {
 				row := read(t, tc.path, tc.list)
 				if tc.path == "/dashboard/top-merchants" && string(row["count"]) != "2" ||
-					tc.path == "/h/insights/top-merchants" && string(row["count"]) != "3" {
+					tc.path == "/dashboard/top-merchants?scope=household" && string(row["count"]) != "3" {
 					t.Errorf("split transaction counted incorrectly: %s", row["count"])
 				}
 				var got decimal.Decimal
@@ -180,7 +157,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 					t.Error(err)
 				}
 			})
-			top := read(t, "/h/insights/top-merchants?limit=1", true)
+			top := read(t, "/dashboard/top-merchants?scope=household&limit=1", true)
 			if string(top["merchant"]) != `"Dollar market"` || string(top["amount"]) != `"20"` || string(top["complete"]) != fmt.Sprint(priced) {
 				t.Fatalf("rank 1: %v; want Dollar market at 20 USD, complete=%t", top, priced)
 			}
@@ -192,10 +169,10 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	t.Run("visibility by reader", func(t *testing.T) {
 		for _, id := range []int64{owner, member} {
 			reader = id
-			for _, path := range []string{"/h/dashboard", "/h/budgets/summary"} {
+			for _, path := range []string{"/dashboard/summary?scope=household", "/budgets/summary?scope=household&month=2001-01"} {
 				data := read(t, path, false)
 				field := "spending"
-				if path == "/h/budgets/summary" {
+				if path == "/budgets/summary?scope=household&month=2001-01" {
 					field = "total_spending"
 				}
 				if string(data[field]) != `"28"` {
@@ -205,33 +182,25 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			}
 		}
 		reader = member
-		for _, path := range []string{"/h/dashboard", "/h/budgets/summary", "/h/budgets/pace", "/h/insights/cash-flow"} {
-			req := httptest.NewRequest(http.MethodGet, "/api/v1"+path, nil)
-			res := httptest.NewRecorder()
-			router.ServeHTTP(res, req.WithContext(auth.WithUser(req.Context(), outsider)))
+		for _, path := range []string{"/dashboard/summary?scope=household", "/budgets/summary?scope=household&month=2001-01", "/budgets/spend?scope=household&on=2001-01-15", "/dashboard/cash-flow?scope=household"} {
+			res := a.send(t, outsider, http.MethodGet, path, "")
 			if res.Code != http.StatusForbidden {
 				t.Errorf("outsider %s: HTTP %d %s", path, res.Code, res.Body.String())
 			}
 		}
 	})
-	setCurrency := func(user, assetID int64) {
-		t.Helper()
-		if err := db.Model(&model.User{}).Where("id = ?", user).Update("primary_currency_asset_id", assetID).Error; err != nil {
-			t.Fatal(err)
-		}
-	}
 	checkLimit := func(t *testing.T, currency, budgeted, spent, remaining string) {
 		t.Helper()
 		for _, id := range []int64{owner, member} {
 			reader = id
-			summary := read(t, "/h/budgets/summary", false)
-			card := read(t, "/h/budgets/pace", true)
+			summary := read(t, "/budgets/summary?scope=household&month=2001-01", false)
+			card := read(t, "/budgets/spend?scope=household&on=2001-01-15", true)
 			for field, want := range map[string]string{"currency": currency, "budgeted": budgeted, "available": budgeted, "spent_in_budgets": spent, "remaining": remaining} {
 				if string(summary[field]) != fmt.Sprintf("%q", want) {
 					t.Errorf("reader %d summary %s: got %s, want %s", id, field, summary[field], want)
 				}
 			}
-			for field, want := range map[string]string{"currency": currency, "budget": budgeted, "available": budgeted, "spent": spent, "remaining": remaining, "pace": "0.28"} {
+			for field, want := range map[string]string{"currency": currency, "limit": budgeted, "available": budgeted, "spent": spent, "remaining": remaining} {
 				if string(card[field]) != fmt.Sprintf("%q", want) {
 					t.Errorf("reader %d card %s: got %s, want %s", id, field, card[field], want)
 				}
@@ -239,11 +208,11 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			if string(summary["spending_complete"]) != "true" || string(card["spending_complete"]) != "true" {
 				t.Errorf("reader %d: expected complete budget", id)
 			}
-			t.Logf("reader %d: limit %s, spent %s, remaining %s %s, pace %s", id, card["budget"], card["spent"], card["remaining"], card["currency"], card["pace"])
+			t.Logf("reader %d: limit %s, spent %s, remaining %s %s, pace %s", id, card["limit"], card["spent"], card["remaining"], card["currency"], card["pct"])
 		}
 	}
 	checkLimit(t, "USD", "100", "28", "72")
-	setCurrency(owner, jpy)
+	setCurrency(t, db, owner, jpy)
 	insertPrice(t, db, usd, jpy, "200", day.AddDate(0, 1, 0))
 	t.Run("only future limit quote keeps the whole budget in USD", func(t *testing.T) {
 		checkLimit(t, "USD", "100", "28", "72")
@@ -255,7 +224,7 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	t.Run("household insight details use the household currency", func(t *testing.T) {
 		for _, id := range []int64{owner, member} {
 			reader = id
-			for path, field := range map[string]string{"/h/insights/category-trend?months=1": "this_month", "/h/insights/top-merchants": "amount"} {
+			for path, field := range map[string]string{"/dashboard/category-trend?scope=household&months=1": "this_month", "/dashboard/top-merchants?scope=household": "amount"} {
 				row := read(t, path, true)
 				if string(row[field]) != `"2800"` || string(row["complete"]) != "true" {
 					t.Errorf("%s: %s=%s, complete=%s; want 2800 JPY and complete", path, field, row[field], row["complete"])
@@ -263,13 +232,13 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			}
 		}
 	})
-	setCurrency(owner, usd)
+	setCurrency(t, db, owner, usd)
 	t.Run("personal limits use the same reporting unit as spending", func(t *testing.T) {
-		setCurrency(member, jpy)
-		t.Cleanup(func() { setCurrency(member, usd) })
+		setCurrency(t, db, member, jpy)
+		t.Cleanup(func() { setCurrency(t, db, member, usd) })
 		reader = member
 		summary := read(t, "/budgets/summary?month=2001-01", false)
-		card := read(t, fmt.Sprintf("/budgets/%d/spend?on=2001-01-15", personalBudget.ID), false)
+		card := read(t, "/budgets/spend?on=2001-01-15", true)
 		if string(summary["currency"]) != `"JPY"` || string(summary["budgeted"]) != `"10000"` || string(summary["remaining"]) != `"9200"` ||
 			string(card["limit"]) != `"10000"` || string(card["spent"]) != `"800"` || string(card["pct"]) != "0.08" {
 			t.Fatalf("personal JPY budget: summary %+v card %+v", summary, card)
@@ -288,8 +257,8 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 				path string
 				list bool
 			}{
-				{"/h/budgets/pace", true}, {"/h/budgets/summary", false},
-				{fmt.Sprintf("/budgets/%d/spend?on=2001-01-15", personalBudget.ID), false},
+				{"/budgets/spend?scope=household&on=2001-01-15", true}, {"/budgets/summary?scope=household&month=2001-01", false},
+				{"/budgets/spend?on=2001-01-15", true},
 				{"/budgets/summary?month=2001-01", false},
 			} {
 				row := read(t, tc.path, tc.list)
@@ -300,31 +269,29 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 			}
 		}
 		checkCarry("100", false)
-		trend := read(t, "/h/insights/category-trend?months=2", true)
+		trend := read(t, "/dashboard/category-trend?scope=household&months=2", true)
 		if string(trend["this_month"]) != `"28"` || string(trend["complete"]) != "false" {
 			t.Fatalf("historical gap must mark the comparison partial: %v", trend)
 		}
 		insertPrice(t, db, jpy, usd, "0.02", prior.Add(-time.Hour))
 		checkCarry("94", true)
-		trend = read(t, "/h/insights/category-trend?months=2", true)
+		trend = read(t, "/dashboard/category-trend?scope=household&months=2", true)
 		if string(trend["trailing_average"]) != `"6"` || string(trend["complete"]) != "true" {
 			t.Fatalf("prior month should now contribute 6 USD: %v", trend)
 		}
-		setCurrency(owner, jpy)
-		setCurrency(member, jpy)
-		t.Cleanup(func() { setCurrency(owner, usd); setCurrency(member, usd) })
+		setCurrency(t, db, owner, jpy)
+		setCurrency(t, db, member, jpy)
+		t.Cleanup(func() { setCurrency(t, db, owner, usd); setCurrency(t, db, member, usd) })
 		checkCarry("9400", true)
 	})
 	t.Run("household and personal budgets use their own currency", func(t *testing.T) {
-		if err := db.Model(&model.User{}).Where("id = ?", owner).Update("primary_currency_asset_id", jpy).Error; err != nil {
-			t.Fatal(err)
-		}
+		setCurrency(t, db, owner, jpy)
 		for _, tc := range []struct {
 			path, field, amount, currency string
 			list                          bool
 		}{
-			{"/h/budgets/pace", "spent", "2800", "JPY", true},
-			{"/h/budgets/summary", "spent_in_budgets", "2800", "JPY", false},
+			{"/budgets/spend?scope=household&on=2001-01-15", "spent", "2800", "JPY", true},
+			{"/budgets/summary?scope=household&month=2001-01", "spent_in_budgets", "2800", "JPY", false},
 			{"/budgets/summary?month=2001-01", "spent_in_budgets", "8", "USD", false},
 		} {
 			row := read(t, tc.path, tc.list)

@@ -23,17 +23,18 @@ func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer")
 }
 
-func personalReportCurrency(db *gorm.DB, userID int64) *gorm.DB {
+func reportCurrency(db *gorm.DB, book Book) *gorm.DB {
 	return db.Table("users u").Joins("JOIN assets c ON c.id = u.primary_currency_asset_id").
-		Select("c.id, c.symbol").Where("u.id = ?", userID)
+		Select("c.id, c.symbol").Where("u.id = ?", book.CurrencyOf)
 }
 
-func personalSpendLines(db *gorm.DB, userID int64) *gorm.DB {
-	return pricedSpendLines(db, personalReportCurrency(db, userID)).Where("l.user_id = ?", userID)
+func (s AccountSet) lines(query *gorm.DB) *gorm.DB {
+	condition, value := s.where("l.user_id", "l.account_id")
+	return query.Where(condition, value)
 }
 
-func householdSpendLines(db *gorm.DB, householdID int64, accountIDs []int64) *gorm.DB {
-	return pricedSpendLines(db, householdReportCurrency(db, householdID)).Where("l.account_id IN ?", accountIDs)
+func spendLines(db *gorm.DB, book Book) *gorm.DB {
+	return book.Flows.lines(pricedSpendLines(db, reportCurrency(db, book)))
 }
 
 // Budget limits and opening carry are entered in USD. Reports translate them
@@ -67,8 +68,8 @@ func budgetQuote(db, reportingCurrency *gorm.DB, on time.Time) (BudgetQuote, err
 	return q, err
 }
 
-func budgetSpendLines(db *gorm.DB, quoteID int64) *gorm.DB {
-	return pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quoteID))
+func budgetSpendLines(db *gorm.DB, book Book, quoteID int64) *gorm.DB {
+	return book.Flows.lines(pricedSpendLines(db, db.Raw("SELECT ?::bigint AS id", quoteID)))
 }
 
 const cashFlowTotals = `COALESCE(SUM(t.reported_amount) FILTER (WHERE t.amount > 0 AND NOT t.is_refund), 0) AS inflow,

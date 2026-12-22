@@ -7,6 +7,7 @@ import {
   type AccountListFilter,
 } from '../api/accounts'
 import type { Account, CreateAccountInput, UpdateAccountInput } from '../types/account'
+import { errMsg } from '../lib/errors'
 
 type State = {
   accounts: Account[]
@@ -77,12 +78,3 @@ export const useAccountsStore = create<State>((set, get) => ({
     }
   },
 }))
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
-}

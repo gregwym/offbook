@@ -107,7 +107,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 	ruleHandler := handler.NewCategorizationRuleHandler(ruleSvc)
 
 	dashboardRepo := repository.NewDashboardRepository(gormDB)
-	dashboardSvc := service.NewDashboardService(dashboardRepo, transactionRepo, userRepo, valuationSvc).WithAssetRepo(assetRepo)
+	dashboardSvc := service.NewDashboardService(dashboardRepo, valuationSvc)
 
 	// Price refresh (ADR-0014): user-initiated, providers write into the
 	// prices time series the valuation layer already reads. CoinGecko
@@ -124,53 +124,21 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 
 	budgetRepo := repository.NewBudgetRepository(gormDB)
 	budgetSvc := service.NewBudgetService(budgetRepo, categoryRepo)
-	budgetHandler := handler.NewBudgetHandler(budgetSvc)
-
-	dashboardHandler := handler.NewDashboardHandler(dashboardSvc)
-
 	savingsGoalRepo := repository.NewSavingsGoalRepository(gormDB)
 	savingsGoalSvc := service.NewSavingsGoalService(savingsGoalRepo, accountRepo)
-	savingsGoalHandler := handler.NewSavingsGoalHandler(savingsGoalSvc)
 
-	// Investments wiring removed per ADR-0013 — the snapshot table is gone.
-	// Position-based allocation is served by /dashboard/allocation (personal,
-	// #341) and /h/insights/allocation (household, #237).
-
-	householdRepo := repository.NewHouseholdRepository(gormDB)
-	memberRepo := repository.NewHouseholdMemberRepository(gormDB)
-	householdSvc := household.NewService(
-		householdRepo,
-		memberRepo,
-		repository.NewHouseholdInviteRepository(gormDB),
-		repository.NewAccountShareRepository(gormDB),
-		accountRepo,
-		repository.NewInstanceConfigRepository(gormDB),
-		userRepo,
-		cfg.SessionSecret,
-	).
-		WithDB(gormDB).
-		WithSharedBudgets(budgetSvc).
-		WithSharedGoals(savingsGoalSvc)
+	householdSvc := household.NewService(gormDB, cfg.SessionSecret)
 	householdHandler := handler.NewHouseholdHandler(householdSvc)
-
-	// Now that the household service exists, wire it into auth so the
-	// /auth/signup-with-invite flow can consume tokens during signup
-	// (see #145). authSvc is already constructed at the top of the func —
-	// this just upgrades it with the invite acceptor.
 	authSvc.WithInviteAcceptor(householdSvc)
+	scopeHandler := handler.NewScopeHandler(service.NewScopeService(userRepo, repository.NewHouseholdRepository(gormDB)))
+
+	// Reports and plans serve a person or a household. Books picks which.
+	books := handler.NewBooks(householdSvc.Book)
+	budgetHandler := handler.NewBudgetHandler(budgetSvc, books)
+	savingsGoalHandler := handler.NewSavingsGoalHandler(savingsGoalSvc, books)
+	dashboardHandler := handler.NewDashboardHandler(dashboardSvc, books)
 
 	plaidSourceSvc := plaidsvc.NewSourceService(gormDB)
-
-	householdInsightsRepo := repository.NewHouseholdAggregatorRepository(gormDB)
-	aggregator := household.NewAggregator(
-		householdInsightsRepo,
-		householdRepo,
-		valuationSvc,
-	)
-	aggregatorHandler := handler.NewHouseholdAggregatorHandler(aggregator, memberRepo)
-
-	scopeSvc := service.NewScopeService(userRepo, memberRepo)
-	scopeHandler := handler.NewScopeHandler(scopeSvc)
 
 	// Plaid is optional — instances without PLAID_CLIENT_ID get an unconfigured
 	// service that returns ErrNotConfigured for every call. Handler still
@@ -213,9 +181,16 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		repository.NewAIThreadRepository(gormDB),
 		repository.NewAIMessageRepository(gormDB),
 		aiBuilder,
-		&aiProviderResolver{settings: globalAISvc},
-	).WithHouseholdAccess(newAIHouseholdAccess(memberRepo, aggregator))
-	aiHandler := handler.NewAIHandler(aiSvc, memberRepo)
+		func(ctx context.Context, useCase string) (ai.Provider, error) {
+			resolved, err := globalAISvc.Resolve(ctx, useCase)
+			if err != nil {
+				return nil, err
+			}
+			return ai.NewChatProvider(resolved)
+		},
+		householdSvc.Book,
+	)
+	aiHandler := handler.NewAIHandler(aiSvc, books)
 
 	mcpKeys := auth.NewMCPKeyService(repository.NewMCPKeyRepository(gormDB), cfg.SessionSecret)
 	mcp := mcpserver.NewHandler(mcpserver.Options{
@@ -223,9 +198,9 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		Tools: mcptools.New(mcptools.Sources{
 			DB: gormDB, Accounts: accountSvc, Transactions: transactionSvc, Reconcile: reconciliationSvc,
 			Categories: categorySvc, Rules: ruleSvc, Organize: organizeSvc, Budgets: budgetSvc, Goals: savingsGoalSvc,
-			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Shared: aggregator, Advisor: aiSvc,
+			Dashboard: dashboardSvc, Settings: userSettingsSvc, Household: householdSvc, Advisor: aiSvc,
 			Plaid: plaidSvc, Originals: plaidSourceSvc, Prices: pricesSvc, Valuation: valuationSvc,
-			Users: userRepo, Members: memberRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Ledger: householdInsightsRepo,
+			Users: userRepo, Assets: assetRepo, Positions: positionRepo, PriceHistory: priceRepo, Reports: dashboardRepo,
 		}),
 	})
 	v1 := r.Group("/api/v1")
@@ -255,7 +230,6 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		budgetHandler.Register(secured)
 		savingsGoalHandler.Register(secured)
 		householdHandler.Register(secured)
-		aggregatorHandler.Register(secured)
 		scopeHandler.Register(secured)
 		plaidHandler.Register(secured)
 		handler.NewPlaidSourceHandler(plaidSourceSvc).Register(secured)
@@ -323,25 +297,6 @@ func newPlaidService(
 		mapper,
 		gormDB,
 	)
-}
-
-// aiProviderResolver resolves personal Q&A and household Q&A independently
-// from the instance-wide use-case table. It never reads old user_settings or
-// environment credentials.
-type aiProviderResolver struct {
-	settings *service.GlobalAISettingsService
-}
-
-func (r *aiProviderResolver) For(ctx context.Context, userID int64) (ai.Provider, error) {
-	return r.ForUseCase(ctx, userID, "personal_qa")
-}
-
-func (r *aiProviderResolver) ForUseCase(ctx context.Context, _ int64, useCase string) (ai.Provider, error) {
-	resolved, err := r.settings.Resolve(ctx, useCase)
-	if err != nil {
-		return nil, err
-	}
-	return ai.NewChatProvider(resolved)
 }
 
 func corsMiddleware(origin string) gin.HandlerFunc {

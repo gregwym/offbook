@@ -21,8 +21,8 @@ describe('BudgetsPage smoke', () => {
       http.get('*/budgets/summary', () => HttpResponse.json({
         data: { ...fx.budgetSummary1, currency: 'JPY', budgeted: '10000', available: '10000', spent_in_budgets: '2800', remaining: '7200', spending_complete: false },
       })),
-      http.get('*/budgets/:id/spend', () => HttpResponse.json({
-        data: { ...fx.budgetSpend1, currency: 'JPY', limit: '10000', available: '10000', spent: '2800', remaining: '7200', pct: 0.28, spending_complete: false },
+      http.get('*/budgets/spend', () => HttpResponse.json({
+        data: [{ ...fx.budgetSpend1, currency: 'JPY', limit: '10000', available: '10000', spent: '2800', remaining: '7200', pct: 0.28, spending_complete: false }],
       })),
     )
     renderPage(<BudgetsPage />)
@@ -45,9 +45,9 @@ describe('BudgetsPage smoke', () => {
       http.get('*/budgets', () =>
         HttpResponse.json({ data: [{ ...fx.budget1, rollover: true }], total: 1 }),
       ),
-      http.get('*/budgets/:id/spend', () =>
+      http.get('*/budgets/spend', () =>
         HttpResponse.json({
-          data: { ...fx.budgetSpend1, carryover: '140', available: '640', remaining: '520' },
+          data: [{ ...fx.budgetSpend1, carryover: '140', available: '640', remaining: '520' }],
         }),
       ),
     )
@@ -59,8 +59,8 @@ describe('BudgetsPage smoke', () => {
     const produce = { ...fx.categoryGroceries, id: 7, parent_id: 1, name: 'Produce', slug: 'produce', is_system: false }
     server.use(
       http.get('*/categories', () => HttpResponse.json({ data: [...fx.categories, produce], total: 3 })),
-      http.get('*/budgets/:id/spend', () =>
-        HttpResponse.json({ data: { ...fx.budgetSpend1, category_ids: [1, 7] } }),
+      http.get('*/budgets/spend', () =>
+        HttpResponse.json({ data: [{ ...fx.budgetSpend1, category_ids: [1, 7] }] }),
       ),
     )
     renderPage(<BudgetsPage />)
@@ -72,8 +72,8 @@ describe('BudgetsPage smoke', () => {
 
   it('words an overspent budget as "over budget" instead of a negative remainder', async () => {
     server.use(
-      http.get('*/budgets/:id/spend', () =>
-        HttpResponse.json({ data: { ...fx.budgetSpend1, remaining: '-10.00', pct: 1.2 } }),
+      http.get('*/budgets/spend', () =>
+        HttpResponse.json({ data: [{ ...fx.budgetSpend1, remaining: '-10.00', pct: 1.2 }] }),
       ),
     )
     renderPage(<BudgetsPage />)
@@ -83,8 +83,8 @@ describe('BudgetsPage smoke', () => {
 
   it('reads the percentage as the share used, so it agrees with the overspend (#706)', async () => {
     server.use(
-      http.get('*/budgets/:id/spend', () =>
-        HttpResponse.json({ data: { ...fx.budgetSpend1, spent: '60.00', available: '50.00', remaining: '-10.00', pct: 1.2 } }),
+      http.get('*/budgets/spend', () =>
+        HttpResponse.json({ data: [{ ...fx.budgetSpend1, spent: '60.00', available: '50.00', remaining: '-10.00', pct: 1.2 }] }),
       ),
     )
     renderPage(<BudgetsPage />)
@@ -95,8 +95,8 @@ describe('BudgetsPage smoke', () => {
 
   it('says "100% used", not "100% over", at exactly the limit (#706)', async () => {
     server.use(
-      http.get('*/budgets/:id/spend', () =>
-        HttpResponse.json({ data: { ...fx.budgetSpend1, spent: '500.00', remaining: '0.00', pct: 1 } }),
+      http.get('*/budgets/spend', () =>
+        HttpResponse.json({ data: [{ ...fx.budgetSpend1, spent: '500.00', remaining: '0.00', pct: 1 }] }),
       ),
     )
     renderPage(<BudgetsPage />)
@@ -107,26 +107,11 @@ describe('BudgetsPage smoke', () => {
   it('shows the rolled-over balance on a shared (household) budget', async () => {
     setHouseholdScope(10)
     server.use(
-      http.get('*/households/:id/shared-budgets', () =>
-        HttpResponse.json({ data: [{ ...fx.budget1, household_id: 10, rollover: true }], total: 1 }),
+      http.get('*/budgets', () =>
+        HttpResponse.json({ data: [{ ...fx.budget1, user_id: null, household_id: 10, rollover: true }], total: 1 }),
       ),
-      http.get('*/h/budgets/pace', () =>
-        HttpResponse.json({
-          data: [
-            {
-              budget_id: fx.budget1.id,
-              category_id: fx.budget1.category_id,
-              period: 'monthly',
-              budget: '500',
-              spent: '100',
-              carryover: '140',
-              available: '640',
-              remaining: '540',
-              pace: '0.15625',
-            },
-          ],
-          total: 1,
-        }),
+      http.get('*/budgets/spend', () =>
+        HttpResponse.json({ data: [{ ...fx.budgetSpend1, spent: '100', carryover: '140', available: '640', remaining: '540', pct: 0.15625 }], total: 1 }),
       ),
     )
     renderPage(<BudgetsPage />)
@@ -174,8 +159,8 @@ describe('BudgetsPage smoke', () => {
       http.get('*/budgets', () =>
         HttpResponse.json({ data: [{ ...fx.budget1, rollover: true, rollover_start: '40.000000000000000000' }], total: 1 }),
       ),
-      http.get('*/budgets/:id/spend', () =>
-        HttpResponse.json({ data: { ...fx.budgetSpend1, carryover: '40', available: '540', remaining: '440' } }),
+      http.get('*/budgets/spend', () =>
+        HttpResponse.json({ data: [{ ...fx.budgetSpend1, carryover: '40', available: '540', remaining: '440' }] }),
       ),
     )
     renderPage(<BudgetsPage />)
@@ -188,13 +173,13 @@ describe('BudgetsPage smoke', () => {
       http.get('*/budgets', () =>
         HttpResponse.json({ data: [fx.budget1, { ...fx.budget1, id: 2, category_id: 2, period: 'weekly' }], total: 2 }),
       ),
-      http.get('*/budgets/:id/spend', ({ request }) => {
+      http.get('*/budgets/spend', ({ request }) => {
         const on = new URL(request.url).searchParams.get('on')
         ons.push(on)
         return HttpResponse.json({
-          data: on
-            ? { ...fx.budgetSpend1, period_start: `${on.slice(0, 7)}-01`, spent: '77.000000000000000000' }
-            : fx.budgetSpend1,
+          data: [
+            on ? { ...fx.budgetSpend1, period_start: `${on.slice(0, 7)}-01`, spent: '77.000000000000000000' } : fx.budgetSpend1,
+          ],
         })
       }),
     )
@@ -302,9 +287,9 @@ describe('BudgetsPage budget card', () => {
       http.get('*/budgets', () =>
         HttpResponse.json({ data: [{ ...fx.budget1, period: 'weekly' }], total: 1 }),
       ),
-      http.get('*/budgets/:id/spend', () =>
+      http.get('*/budgets/spend', () =>
         HttpResponse.json({
-          data: { ...fx.budgetSpend1, period: 'weekly', period_start: '2026-10-26T00:00:00Z', period_end: '2026-11-02T00:00:00Z' },
+          data: [{ ...fx.budgetSpend1, period: 'weekly', period_start: '2026-10-26T00:00:00Z', period_end: '2026-11-02T00:00:00Z' }],
         }),
       ),
     )

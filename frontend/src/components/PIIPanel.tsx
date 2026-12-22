@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Eye, EyeOff } from 'lucide-react'
 import { getAccountPII, updateAccountPII } from '../api/accounts'
 import { PII_FIELDS, type AccountPII, type AccountPIIField } from '../types/account'
+import { errMsg } from '../lib/errors'
 
 type Props = {
   accountID: number
@@ -124,13 +125,4 @@ export function PIIPanel({ accountID }: Props) {
       )}
     </div>
   )
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

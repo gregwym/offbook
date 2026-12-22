@@ -51,15 +51,30 @@ export type NetWorthPoint = {
   by_kind?: { kind: string; value: string; complete: boolean }[]
 }
 
-// AssetClassAllocation mirrors backend service.AssetClassAllocation (#341).
-// Wire-identical to the household aggregator's allocation row, so the
-// Insights band renders both scopes from one shape.
+// AssetClassAllocation mirrors backend service.KindValue (#341).
 export type AssetClassAllocation = {
   kind: string
   value: string
   // false when a position of this kind had no price — `value` is a
   // partial sum (#282).
   complete: boolean
+}
+
+// AccountBalance mirrors backend service.AccountBalance: one account of the
+// book and whose it is. In the household book, visibility says whether its
+// entries are shared or only its balance.
+export type AccountBalance = {
+  account_id: number
+  name: string
+  account_type: string
+  currency: string
+  balance: string
+  // false when the balance leaves out unpriced or unconfirmed holdings.
+  complete: boolean
+  prices_from?: string
+  balance_checked_on?: string
+  owner_user_id: number
+  visibility: 'balance_only' | 'balance_and_txns'
 }
 
 // CategoryTrendMonth is one month of a category's spend series. Amount is

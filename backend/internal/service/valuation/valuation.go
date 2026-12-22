@@ -214,54 +214,6 @@ func MonthEndGrid(now time.Time, months int) []time.Time {
 	return out
 }
 
-// TrimUnknownStart drops the leading points whose instant held no position
-// (held[asOf] false): before the first ledger row or balance observation the
-// set's history is unknown, and plotting it as a confident $0 reads as a jump
-// from zero (#618). A later empty month (an account drawn to nothing) is a
-// known zero and stays.
-func TrimUnknownStart(series []SeriesPoint, held map[time.Time]bool) []SeriesPoint {
-	for i, p := range series {
-		if held[p.AsOf] {
-			return series[i:]
-		}
-	}
-	return nil
-}
-
-// SeriesPoint is one timestamped entry of a valuation series.
-type SeriesPoint struct {
-	AsOf time.Time
-	SetValuation
-}
-
-// Series values a position set at each asOf and returns the aligned series.
-// positionsAt supplies the set for a given instant — current rows for "now",
-// or synthetic rows carrying the historical fold quantity for a past instant.
-// This is the single trend derivation behind both personal and household net
-// worth (#282): callers differ only in the positionsAt closure (which encodes
-// scope + tenancy) and the quote currency, so the same account set yields the
-// same series, and the point for today equals today's headline.
-func (s *Service) Series(
-	ctx context.Context,
-	asOfs []time.Time,
-	quoteAssetID int64,
-	positionsAt func(context.Context, time.Time) ([]model.Position, error),
-) ([]SeriesPoint, error) {
-	out := make([]SeriesPoint, 0, len(asOfs))
-	for _, asOf := range asOfs {
-		positions, err := positionsAt(ctx, asOf)
-		if err != nil {
-			return nil, err
-		}
-		val, err := s.ValuePositions(ctx, positions, asOf, quoteAssetID)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, SeriesPoint{AsOf: asOf, SetValuation: val})
-	}
-	return out, nil
-}
-
 // AccountBalance returns the sum of the account's positions valued at
 // asOf in the account's primary_quote_asset_id. A position that never had a
 // price contributes 0.

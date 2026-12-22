@@ -63,7 +63,7 @@ func TestBudgetService_GroupBudget_CoversSubcategories(t *testing.T) {
 	on := time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC)
 
 	t.Run("group card counts subcategories without their own budget", func(t *testing.T) {
-		card, err := svc.SpendOn(ctx, userID, group.ID, on)
+		card, err := spendOf(ctx, svc, userID, group.ID, on)
 		if err != nil {
 			t.Fatalf("SpendOn: %v", err)
 		}
@@ -78,7 +78,7 @@ func TestBudgetService_GroupBudget_CoversSubcategories(t *testing.T) {
 		if len(card.CategoryIDs) != 3 || card.CategoryIDs[0] != food || !got[groceries] || !got[dining] || got[coffee] {
 			t.Errorf("group covers %v, want [food groceries dining] (food %d, coffee %d excluded)", card.CategoryIDs, food, coffee)
 		}
-		child, err := svc.SpendOn(ctx, userID, coffeeBudget.ID, on)
+		child, err := spendOf(ctx, svc, userID, coffeeBudget.ID, on)
 		if err != nil {
 			t.Fatalf("SpendOn coffee: %v", err)
 		}
@@ -88,7 +88,7 @@ func TestBudgetService_GroupBudget_CoversSubcategories(t *testing.T) {
 	})
 
 	t.Run("month summary counts each dollar once", func(t *testing.T) {
-		sum, err := svc.MonthSummary(ctx, userID, on)
+		sum, err := svc.MonthSummary(ctx, repository.PersonalBook(userID), on)
 		if err != nil {
 			t.Fatalf("MonthSummary: %v", err)
 		}
@@ -108,7 +108,7 @@ func TestBudgetService_GroupBudget_CoversSubcategories(t *testing.T) {
 		if _, err := svc.Update(ctx, owner, coffeeBudget.ID, service.UpdateBudgetInput{IsActive: &off}); err != nil {
 			t.Fatalf("pause coffee: %v", err)
 		}
-		card, err := svc.SpendOn(ctx, userID, group.ID, on)
+		card, err := spendOf(ctx, svc, userID, group.ID, on)
 		if err != nil {
 			t.Fatalf("SpendOn: %v", err)
 		}
@@ -123,7 +123,7 @@ func TestBudgetService_GroupBudget_CoversSubcategories(t *testing.T) {
 		if _, err := svc.Update(ctx, owner, group.ID, service.UpdateBudgetInput{Rollover: &yes}); err != nil {
 			t.Fatalf("rollover on: %v", err)
 		}
-		card, err := svc.SpendOn(ctx, userID, group.ID, on)
+		card, err := spendOf(ctx, svc, userID, group.ID, on)
 		if err != nil {
 			t.Fatalf("SpendOn: %v", err)
 		}

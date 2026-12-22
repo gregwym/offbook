@@ -21,7 +21,7 @@ test.describe('household insights asset-class drill-in', () => {
     const suite = `hhdrill-${testInfo.project.name}`
     const householdID = await withQAClient(async (client) => {
       const r = await client.query(
-        "INSERT INTO households (name, grace_period_days, created_at, updated_at) VALUES ('Drill-in Household', 30, NOW(), NOW()) RETURNING id",
+        "INSERT INTO households (name, created_at, updated_at) VALUES ('Drill-in Household', NOW(), NOW()) RETURNING id",
       )
       return Number(r.rows[0].id)
     })

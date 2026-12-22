@@ -106,7 +106,7 @@ func TestBudgetService_LimitHistory(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			v, err := svc.SpendOn(ctx, userID, b.ID, tc.on)
+			v, err := spendOf(ctx, svc, userID, b.ID, tc.on)
 			if err != nil {
 				t.Fatalf("SpendOn: %v", err)
 			}
@@ -120,7 +120,7 @@ func TestBudgetService_LimitHistory(t *testing.T) {
 	}
 
 	t.Run("current spend matches SpendOn today", func(t *testing.T) {
-		v, err := svc.Spend(ctx, userID, b.ID)
+		v, err := spendOf(ctx, svc, userID, b.ID, midMay)
 		if err != nil {
 			t.Fatalf("Spend: %v", err)
 		}
@@ -131,7 +131,7 @@ func TestBudgetService_LimitHistory(t *testing.T) {
 
 	t.Run("another user's budget stays hidden", func(t *testing.T) {
 		other := seedTestUser(t, g)
-		if _, err := svc.SpendOn(ctx, other, b.ID, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)); !errors.Is(err, service.ErrBudgetNotFound) {
+		if _, err := spendOf(ctx, svc, other, b.ID, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC)); !errors.Is(err, service.ErrBudgetNotFound) {
 			t.Errorf("other user err = %v, want ErrBudgetNotFound", err)
 		}
 	})
@@ -176,7 +176,7 @@ func TestBudgetService_LimitHistory_EditInCreationMonth(t *testing.T) {
 		{time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), "200.10"},
 		{time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC), "310.5"},
 	} {
-		v, err := svc.SpendOn(ctx, userID, b.ID, tc.on)
+		v, err := spendOf(ctx, svc, userID, b.ID, tc.on)
 		if err != nil {
 			t.Fatalf("SpendOn %s: %v", tc.on.Format("2006-01-02"), err)
 		}

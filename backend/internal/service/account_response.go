@@ -74,12 +74,15 @@ type CardBalance struct {
 	Pending      decimal.Decimal  `json:"pending"`
 }
 
-// UnpricedAsset identifies a holding that never had a price
-// (#530). Symbol and kind are instance-wide reference data, not PII.
+// UnpricedAsset is a holding or currency with no price in Quote (#530).
 type UnpricedAsset struct {
 	AssetID int64  `json:"asset_id"`
 	Symbol  string `json:"symbol"`
 	Kind    string `json:"kind"`
+	Quote   string `json:"quote"`
+	// QuoteAssetID lets Set price write the pair the total reads, whatever
+	// the user's own primary currency is.
+	QuoteAssetID int64 `json:"quote_asset_id"`
 }
 
 type AccountPosition struct {

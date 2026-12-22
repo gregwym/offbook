@@ -120,14 +120,14 @@ func TestCategoryRenameReporting(t *testing.T) {
 
 	now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
 	dash := service.NewDashboardService(
-		repository.NewDashboardRepository(g), repository.NewTransactionRepository(g), repository.NewUserRepository(g),
+		repository.NewDashboardRepository(g),
 		valuation.NewService(repository.NewPositionRepository(g), repository.NewPriceRepository(g), repository.NewAssetRepository(g), repository.NewAccountRepository(g)),
 	)
 	dash.SetClock(func() time.Time { return now })
 	budgetSvc := service.NewBudgetService(repository.NewBudgetRepository(g), catRepo).WithNow(func() time.Time { return now })
 	reports := func() map[int64]string {
 		t.Helper()
-		items, err := dash.SpendByCategory(ctx, member, time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
+		items, err := dash.SpendByCategory(ctx, repository.PersonalBook(member), time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatalf("SpendByCategory: %v", err)
 		}
@@ -140,7 +140,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 		return out
 	}
 	beforeReports := reports()
-	beforeGymSpend, err := budgetSvc.SpendOn(ctx, member, gymBudget.ID, now)
+	beforeGymSpend, err := spendOf(ctx, budgetSvc, member, gymBudget.ID, now)
 	check(err)
 
 	// 1. Rename + move: slug and IDs stay, reports/budgets/rules/transactions follow.
@@ -179,7 +179,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if len(hist) != 2 || !hist[0].Amount.Equal(decimal.NewFromInt(40)) || !hist[1].Amount.Equal(decimal.NewFromInt(50)) {
 		t.Fatalf("limit history changed by rename/move: %+v", hist)
 	}
-	afterMoveSpend, err := budgetSvc.SpendOn(ctx, member, gymBudget.ID, now)
+	afterMoveSpend, err := spendOf(ctx, budgetSvc, member, gymBudget.ID, now)
 	check(err)
 	if !afterMoveSpend.Spent.Equal(beforeGymSpend.Spent) || !afterMoveSpend.Limit.Equal(beforeGymSpend.Limit) {
 		t.Fatalf("budget spend changed by rename/move: %+v -> %+v", beforeGymSpend, afterMoveSpend)
@@ -206,7 +206,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	run2 := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize, CreatedCategories: pq.Int64Array{gym.ID}}
 	check(g.Create(&run2).Error)
 	check(g.Create(&model.RuleApplyChange{RunID: run2.ID, TransactionID: txMergeUndo.ID, PrevCategoryID: &gym.ID, AppliedUpdatedAt: txMergeUndo.UpdatedAt}).Error)
-	targetSpendBefore, err := budgetSvc.SpendOn(ctx, member, targetBudget.ID, now)
+	targetSpendBefore, err := spendOf(ctx, budgetSvc, member, targetBudget.ID, now)
 	check(err)
 	preMergeReports := reports()
 	movedUsage, err := catSvc.Delete(ctx, admin, gym.ID, &target.ID)
@@ -241,7 +241,7 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if len(targetHist) != 2 || !targetHist[0].Amount.Equal(decimal.NewFromInt(70)) || !targetHist[1].Amount.Equal(decimal.NewFromInt(80)) {
 		t.Fatalf("merged target limit history=%+v", targetHist)
 	}
-	targetSpendAfter, err := budgetSvc.SpendOn(ctx, member, targetBudget.ID, now)
+	targetSpendAfter, err := spendOf(ctx, budgetSvc, member, targetBudget.ID, now)
 	check(err)
 	if !targetSpendAfter.Spent.Equal(beforeGymSpend.Spent.Add(targetSpendBefore.Spent)) {
 		t.Fatalf("merged budget spent=%s want %s+%s", targetSpendAfter.Spent, beforeGymSpend.Spent, targetSpendBefore.Spent)

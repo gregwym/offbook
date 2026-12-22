@@ -98,7 +98,7 @@ func TestSpending_SurfacesAgreeOnSyntheticMonth(t *testing.T) {
 	}
 
 	t.Run("headline totals", func(t *testing.T) {
-		sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -115,7 +115,7 @@ func TestSpending_SurfacesAgreeOnSyntheticMonth(t *testing.T) {
 	})
 
 	t.Run("category breakdown", func(t *testing.T) {
-		items, err := dash.SpendByCategory(ctx, userID, from, to)
+		items, err := dash.SpendByCategory(ctx, repository.PersonalBook(userID), from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -135,7 +135,7 @@ func TestSpending_SurfacesAgreeOnSyntheticMonth(t *testing.T) {
 	})
 
 	t.Run("cash flow", func(t *testing.T) {
-		months, err := dash.CashFlow(ctx, userID, 1)
+		months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 1)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -160,7 +160,7 @@ func TestSpending_SurfacesAgreeOnSyntheticMonth(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create budget: %v", err)
 			}
-			sp, err := budgets.Spend(ctx, userID, b.ID)
+			sp, err := spendOf(ctx, budgets, userID, b.ID, midMay)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -227,7 +227,7 @@ func TestSpending_SurfacesAgreeOnRefundsAndHiddenRows(t *testing.T) {
 	}
 
 	t.Run("headline totals", func(t *testing.T) {
-		sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -235,7 +235,7 @@ func TestSpending_SurfacesAgreeOnRefundsAndHiddenRows(t *testing.T) {
 		eq(t, "income", sum.Income, salary)
 	})
 	t.Run("category breakdown", func(t *testing.T) {
-		items, err := dash.SpendByCategory(ctx, userID, day(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
+		items, err := dash.SpendByCategory(ctx, repository.PersonalBook(userID), day(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -252,7 +252,7 @@ func TestSpending_SurfacesAgreeOnRefundsAndHiddenRows(t *testing.T) {
 		}
 	})
 	t.Run("cash flow", func(t *testing.T) {
-		months, err := dash.CashFlow(ctx, userID, 1)
+		months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 1)
 		if err != nil || len(months) != 1 {
 			t.Fatalf("months=%v err=%v", months, err)
 		}
@@ -263,7 +263,7 @@ func TestSpending_SurfacesAgreeOnRefundsAndHiddenRows(t *testing.T) {
 		// Every seeded row has no merchant label, so they all group under
 		// "Unknown": the refund nets in and the hidden row and card payment
 		// stay out, exactly as on the other surfaces (#532).
-		items, err := dash.TopMerchants(ctx, userID, day(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
+		items, err := dash.TopMerchants(ctx, repository.PersonalBook(userID), day(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
 		if err != nil || len(items) != 1 {
 			t.Fatalf("items=%+v err=%v", items, err)
 		}
@@ -282,7 +282,7 @@ func TestSpending_SurfacesAgreeOnRefundsAndHiddenRows(t *testing.T) {
 			if err != nil {
 				t.Fatalf("create budget: %v", err)
 			}
-			sp, err := budgets.Spend(ctx, userID, b.ID)
+			sp, err := spendOf(ctx, budgets, userID, b.ID, midMay)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -26,27 +26,25 @@ type ScopeView struct {
 // available scopes by checking active household membership. Touches users +
 // household_members repos only.
 type ScopeService struct {
-	users   repository.UserRepository
-	members repository.HouseholdMemberRepository
+	users      repository.UserRepository
+	households *repository.HouseholdRepository
 }
 
-func NewScopeService(users repository.UserRepository, members repository.HouseholdMemberRepository) *ScopeService {
-	return &ScopeService{users: users, members: members}
+func NewScopeService(users repository.UserRepository, households *repository.HouseholdRepository) *ScopeService {
+	return &ScopeService{users: users, households: households}
 }
 
-// Get reports the user's active + available scopes. If users.last_scope is
-// household but the user is no longer in a household (e.g. left during grace
-// without rejoining), we degrade to personal in the response without
-// persisting — the next PATCH will pin it.
+// Get reports the user's active + available scopes. A user who opened the
+// household and is no longer in one gets their own book.
 func (s *ScopeService) Get(ctx context.Context, userID int64) (*ScopeView, error) {
 	u, err := s.users.GetByID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("get user: %w", err)
 	}
-	mem, err := s.members.GetMembershipForUser(ctx, userID)
+	mem, err := s.households.MemberByUser(ctx, userID)
 	var hasHousehold bool
 	var hhID *int64
-	if err == nil && mem != nil && mem.LeftAt == nil {
+	if err == nil && mem != nil {
 		hasHousehold = true
 		id := mem.HouseholdID
 		hhID = &id
@@ -79,8 +77,8 @@ func (s *ScopeService) Set(ctx context.Context, userID int64, scope string) (*Sc
 		return nil, ErrInvalidScope
 	}
 	if scope == model.ScopeHousehold {
-		mem, err := s.members.GetMembershipForUser(ctx, userID)
-		if err != nil || mem == nil || mem.LeftAt != nil {
+		_, err := s.households.MemberByUser(ctx, userID)
+		if err != nil {
 			return nil, ErrInvalidScope
 		}
 	}

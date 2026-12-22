@@ -1,98 +1,69 @@
 import { create } from 'zustand'
-import {
-  createInvite as apiCreateInvite,
-  getHousehold,
-  leaveHousehold as apiLeave,
-  updateHousehold as apiUpdate,
-} from '../api/households'
-import type { CreateInviteResult, HouseholdDetail, HouseholdRole } from '../types/household'
+import { deleteHousehold, getHousehold, leaveHousehold, renameHousehold } from '../api/households'
+import { errMsg } from '../lib/errors'
+import type { HouseholdDetail } from '../types/household'
 
 type State = {
   detail: HouseholdDetail | null
   loading: boolean
   error: string | null
-  lastInvite: CreateInviteResult | null
 
   load: (id: number) => Promise<void>
+  // refresh keeps the shown detail while it loads, for use after a change.
   refresh: (id: number) => Promise<void>
-  invite: (id: number, role: HouseholdRole) => Promise<CreateInviteResult>
-  clearInvite: () => void
-  updateHousehold: (id: number, patch: { name?: string; grace_period_days?: number }) => Promise<void>
+  rename: (id: number, name: string) => Promise<void>
   leave: (id: number) => Promise<void>
+  remove: (id: number) => Promise<void>
   clearError: () => void
 }
 
-export const useHouseholdStore = create<State>((set, get) => ({
-  detail: null,
-  loading: false,
-  error: null,
-  lastInvite: null,
-
-  load: async (id) => {
-    set({ loading: true, error: null, detail: null })
-    try {
-      const d = await getHousehold(id)
-      set({ detail: d, loading: false })
-    } catch (err) {
-      set({ loading: false, ...errInfo(err) })
-    }
-  },
-
-  refresh: async (id) => {
-    // Same as load but doesn't clear the cached detail — used after a
-    // mutation so the page doesn't blank out mid-render.
-    try {
-      const d = await getHousehold(id)
-      set({ detail: d })
-    } catch (err) {
-      set(errInfo(err))
-    }
-  },
-
-  invite: async (id, role) => {
+export const useHouseholdStore = create<State>((set, get) => {
+  // write runs one change and shows why it failed; the caller still sees the
+  // failure, so it can stay on the page.
+  const write = async (change: Promise<unknown>) => {
     set({ error: null })
     try {
-      const res = await apiCreateInvite(id, role)
-      set({ lastInvite: res })
-      return res
+      await change
     } catch (err) {
-      set(errInfo(err))
+      set({ error: errMsg(err) })
       throw err
     }
-  },
-
-  clearInvite: () => set({ lastInvite: null }),
-
-  updateHousehold: async (id, patch) => {
-    set({ error: null })
-    try {
-      await apiUpdate(id, patch)
-      await get().refresh(id)
-    } catch (err) {
-      set(errInfo(err))
-      throw err
-    }
-  },
-
-  leave: async (id) => {
-    set({ error: null })
-    try {
-      await apiLeave(id)
-      set({ detail: null })
-    } catch (err) {
-      set(errInfo(err))
-      throw err
-    }
-  },
-
-  clearError: () => set({ error: null }),
-}))
-
-function errInfo(err: unknown): { error: string } {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return { error: r.data.error }
   }
-  if (err instanceof Error) return { error: err.message }
-  return { error: 'request failed' }
-}
+
+  return {
+    detail: null,
+    loading: false,
+    error: null,
+
+    load: async (id) => {
+      set({ loading: true, error: null, detail: null })
+      await get().refresh(id)
+      set({ loading: false })
+    },
+
+    refresh: async (id) => {
+      try {
+        set({ detail: await getHousehold(id) })
+      } catch (err) {
+        set({ error: errMsg(err) })
+      }
+    },
+
+    rename: async (id, name) => {
+      await write(renameHousehold(id, name))
+      await get().refresh(id)
+    },
+
+    leave: async (id) => {
+      await write(leaveHousehold(id))
+      set({ detail: null })
+    },
+
+    remove: async (id) => {
+      await write(deleteHousehold(id))
+      set({ detail: null })
+    },
+
+    clearError: () => set({ error: null }),
+  }
+})

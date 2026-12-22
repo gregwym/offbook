@@ -95,7 +95,7 @@ func TestBudgetService_MonthSummary_AddsUpToInsightsSpending(t *testing.T) {
 		t.Fatalf("pause: %v", err)
 	}
 
-	sum, err := svc.MonthSummary(ctx, userID, time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
+	sum, err := svc.MonthSummary(ctx, repository.PersonalBook(userID), time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("MonthSummary: %v", err)
 	}
@@ -140,11 +140,11 @@ func TestBudgetService_MonthSummary_AddsUpToInsightsSpending(t *testing.T) {
 
 	// The same month on Insights.
 	dash := service.NewDashboardService(
-		repository.NewDashboardRepository(g), repository.NewTransactionRepository(g), repository.NewUserRepository(g),
+		repository.NewDashboardRepository(g),
 		valuation.NewService(repository.NewPositionRepository(g), repository.NewPriceRepository(g), repository.NewAssetRepository(g), repository.NewAccountRepository(g)),
 	)
 	dash.SetClock(func() time.Time { return time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC) })
-	insights, err := dash.Summarize(ctx, userID, "current_month")
+	insights, err := dash.Summarize(ctx, repository.PersonalBook(userID), "current_month")
 	if err != nil {
 		t.Fatalf("Summarize: %v", err)
 	}
@@ -153,7 +153,7 @@ func TestBudgetService_MonthSummary_AddsUpToInsightsSpending(t *testing.T) {
 	}
 
 	// The summary matches the groceries card.
-	card, err := svc.SpendOn(ctx, userID, groceriesBudget.ID, time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
+	card, err := spendOf(ctx, svc, userID, groceriesBudget.ID, time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("SpendOn: %v", err)
 	}
@@ -174,7 +174,7 @@ func TestBudgetService_MonthSummary_PastMonthKeepsItsLimits(t *testing.T) {
 		t.Fatalf("create: %v", err)
 	}
 	april := time.Date(2026, 4, 30, 0, 0, 0, 0, time.UTC)
-	before, err := svc.MonthSummary(ctx, userID, april)
+	before, err := svc.MonthSummary(ctx, repository.PersonalBook(userID), april)
 	if err != nil {
 		t.Fatalf("April before edit: %v", err)
 	}
@@ -182,21 +182,21 @@ func TestBudgetService_MonthSummary_PastMonthKeepsItsLimits(t *testing.T) {
 	if _, err := svc.Update(ctx, owner, b.ID, service.UpdateBudgetInput{Amount: &amt}); err != nil {
 		t.Fatalf("edit limit: %v", err)
 	}
-	after, err := svc.MonthSummary(ctx, userID, april)
+	after, err := svc.MonthSummary(ctx, repository.PersonalBook(userID), april)
 	if err != nil {
 		t.Fatalf("April after edit: %v", err)
 	}
 	if !after.Budgeted.Equal(before.Budgeted) || !after.Budgeted.Equal(decimal.NewFromInt(300)) {
 		t.Errorf("April budgeted = %s after edit (before %s), want 300", after.Budgeted, before.Budgeted)
 	}
-	may, err := svc.MonthSummary(ctx, userID, time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
+	may, err := svc.MonthSummary(ctx, repository.PersonalBook(userID), time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("May: %v", err)
 	}
 	if !may.Budgeted.Equal(amt) {
 		t.Errorf("May budgeted = %s, want 350", may.Budgeted)
 	}
-	if _, err := svc.MonthSummary(ctx, userID, time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, service.ErrBudgetDateInFuture) {
+	if _, err := svc.MonthSummary(ctx, repository.PersonalBook(userID), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)); !errors.Is(err, service.ErrBudgetDateInFuture) {
 		t.Errorf("future month err = %v, want ErrBudgetDateInFuture", err)
 	}
 }
@@ -224,7 +224,7 @@ func TestBudgetService_MonthSummary_TenantIsolation(t *testing.T) {
 	if _, err := svc.Create(ctx, repository.UserOwner(userB), service.CreateBudgetInput{CategoryID: groceries, Period: "monthly", Amount: decimal.NewFromInt(500)}); err != nil {
 		t.Fatalf("B budget: %v", err)
 	}
-	sum, err := svc.MonthSummary(ctx, userA, time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
+	sum, err := svc.MonthSummary(ctx, repository.PersonalBook(userA), time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
 	if err != nil {
 		t.Fatalf("MonthSummary: %v", err)
 	}

@@ -12,5 +12,5 @@ paths:
 - Transactions: the GORM connection sets `SkipDefaultTransaction: true` (perf — skips the implicit per-write transaction). Single-row writes are fine; any service method that writes more than one row, or across more than one table, MUST wrap the work in `db.Transaction(func(tx *gorm.DB) error { ... })` so a mid-flight failure rolls back.
 - Timestamps: always TIMESTAMPTZ, never TIMESTAMP.
 - Indexes: add for any column used in WHERE, JOIN, or ORDER BY.
-- Tenancy: every user-owned domain table (accounts, transactions, budgets, savings_goals, investments, ai_threads, etc.) has `user_id BIGINT NOT NULL REFERENCES users(id)`. Cross-user reads go through the household aggregator (see ADR-0008), never directly across `user_id`.
-- Soft-delete-safe uniqueness: partial unique indexes WHERE deleted_at IS NULL. Same pattern for purge-soft tables like household_members (WHERE purged_at IS NULL).
+- Tenancy: every user-owned domain table (accounts, transactions, budgets, savings_goals, investments, ai_threads, etc.) has `user_id BIGINT NOT NULL REFERENCES users(id)`. Reports read the accounts of a `repository.Book` (ADR-0044), never directly across `user_id`.
+- Soft-delete-safe uniqueness: partial unique indexes WHERE deleted_at IS NULL.

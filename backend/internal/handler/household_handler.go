@@ -4,10 +4,8 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
-	"time"
 
 	"github.com/gin-gonic/gin"
-	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/household"
@@ -25,36 +23,28 @@ func NewHouseholdHandler(s *household.Service) *HouseholdHandler {
 //
 //	POST   /households                        create
 //	GET    /households/:id                    detail (member-only)
-//	PATCH  /households/:id                    update name / grace (owner)
+//	PATCH  /households/:id                    rename (owner)
 //	DELETE /households/:id                    dissolve (owner)
 //	POST   /households/:id/invites            mint invite token (owner)
 //	POST   /invites/:token/accept             consume token
-//	DELETE /households/:id/members/me         self-leave
+//	DELETE /households/:id/members/me         leave
+//	PATCH  /households/:id/members/:userID    change role (owner)
+//	DELETE /households/:id/members/:userID    remove (owner)
+//	POST   /households/:id/transfer-owner     hand over ownership (owner)
 //
 //	GET    /accounts/:id/shares                       list visibility per household
 //	PUT    /accounts/:id/shares/:householdID          set/clear visibility
 func (h *HouseholdHandler) Register(g *gin.RouterGroup) {
 	g.POST("/households", h.Create)
 	g.GET("/households/:id", h.Get)
-	g.PATCH("/households/:id", h.Update)
+	g.PATCH("/households/:id", h.Rename)
 	g.DELETE("/households/:id", h.Dissolve)
 	g.POST("/households/:id/invites", h.CreateInvite)
 	g.POST("/invites/:token/accept", h.AcceptInvite)
 	g.DELETE("/households/:id/members/me", h.LeaveSelf)
-	g.GET("/households/:id/members", h.ListMembers)
 	g.PATCH("/households/:id/members/:userID", h.UpdateMemberRole)
 	g.DELETE("/households/:id/members/:userID", h.RemoveMember)
 	g.POST("/households/:id/transfer-owner", h.TransferOwner)
-	g.POST("/households/:id/shared-budgets", h.CreateSharedBudget)
-	g.GET("/households/:id/shared-budgets", h.ListSharedBudgets)
-	g.PATCH("/households/:id/shared-budgets/:budgetID", h.UpdateSharedBudget)
-	g.DELETE("/households/:id/shared-budgets/:budgetID", h.DeleteSharedBudget)
-	g.POST("/households/:id/shared-goals", h.CreateSharedGoal)
-	g.GET("/households/:id/shared-goals", h.ListSharedGoals)
-	g.PATCH("/households/:id/shared-goals/:goalID", h.UpdateSharedGoal)
-	g.DELETE("/households/:id/shared-goals/:goalID", h.DeleteSharedGoal)
-	g.POST("/households/:id/shared-goals/:goalID/contributions", h.ContributeToSharedGoal)
-	g.GET("/households/:id/shared-goals/:goalID/contributions", h.ListSharedGoalContributions)
 
 	g.GET("/accounts/:id/shares", h.ListShares)
 	g.PUT("/accounts/:id/shares/:householdID", h.SetShare)
@@ -62,14 +52,8 @@ func (h *HouseholdHandler) Register(g *gin.RouterGroup) {
 
 // --- request shapes ---
 
-type createHouseholdRequest struct {
-	Name            string `json:"name"`
-	GracePeriodDays *int   `json:"grace_period_days"`
-}
-
-type updateHouseholdRequest struct {
-	Name            *string `json:"name"`
-	GracePeriodDays *int    `json:"grace_period_days"`
+type householdNameRequest struct {
+	Name string `json:"name"`
 }
 
 type createInviteRequest struct {
@@ -88,53 +72,15 @@ type transferOwnerRequest struct {
 	UserID int64 `json:"user_id"`
 }
 
-type createSharedBudgetRequest struct {
-	CategoryID    int64            `json:"category_id"`
-	Period        string           `json:"period"`
-	Amount        decimal.Decimal  `json:"amount"`
-	Rollover      *bool            `json:"rollover"`
-	RolloverStart *decimal.Decimal `json:"rollover_start"`
-	IsActive      *bool            `json:"is_active"`
-}
-
-type updateSharedBudgetRequest struct {
-	CategoryID    *int64           `json:"category_id"`
-	Period        *string          `json:"period"`
-	Amount        *decimal.Decimal `json:"amount"`
-	Rollover      *bool            `json:"rollover"`
-	RolloverStart *decimal.Decimal `json:"rollover_start"`
-	IsActive      *bool            `json:"is_active"`
-}
-
-type createSharedGoalRequest struct {
-	Name         string          `json:"name"`
-	TargetAmount decimal.Decimal `json:"target_amount"`
-	TargetDate   *string         `json:"target_date"` // YYYY-MM-DD
-}
-
-type updateSharedGoalRequest struct {
-	Name            *string          `json:"name"`
-	TargetAmount    *decimal.Decimal `json:"target_amount"`
-	TargetDate      *string          `json:"target_date"`
-	ClearTargetDate bool             `json:"clear_target_date"`
-}
-
-type sharedGoalContributionRequest struct {
-	Amount decimal.Decimal `json:"amount"`
-}
-
 // --- handlers ---
 
 func (h *HouseholdHandler) Create(c *gin.Context) {
-	var req createHouseholdRequest
+	var req householdNameRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	hh, err := h.svc.Create(c.Request.Context(), auth.MustUserID(c.Request.Context()), household.CreateInput{
-		Name:            req.Name,
-		GracePeriodDays: req.GracePeriodDays,
-	})
+	hh, err := h.svc.Create(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Name)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -155,20 +101,17 @@ func (h *HouseholdHandler) Get(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": detail})
 }
 
-func (h *HouseholdHandler) Update(c *gin.Context) {
+func (h *HouseholdHandler) Rename(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	var req updateHouseholdRequest
+	var req householdNameRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	hh, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, household.UpdateInput{
-		Name:            req.Name,
-		GracePeriodDays: req.GracePeriodDays,
-	})
+	hh, err := h.svc.Rename(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req.Name)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -198,9 +141,7 @@ func (h *HouseholdHandler) CreateInvite(c *gin.Context) {
 		// Empty body is allowed — role defaults to contributor.
 		req = createInviteRequest{}
 	}
-	res, err := h.svc.CreateInvite(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, household.CreateInviteInput{
-		Role: req.Role,
-	})
+	res, err := h.svc.CreateInvite(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req.Role)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -228,20 +169,6 @@ func (h *HouseholdHandler) LeaveSelf(c *gin.Context) {
 		return
 	}
 	c.Status(http.StatusNoContent)
-}
-
-func (h *HouseholdHandler) ListMembers(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	include := c.Query("include") == "in_grace"
-	listing, err := h.svc.ListMembers(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, include)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": listing})
 }
 
 func (h *HouseholdHandler) UpdateMemberRole(c *gin.Context) {
@@ -305,230 +232,6 @@ func (h *HouseholdHandler) TransferOwner(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
-func (h *HouseholdHandler) CreateSharedBudget(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	var req createSharedBudgetRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	b, err := h.svc.CreateSharedBudget(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, household.SharedBudgetInput{
-		CategoryID:    req.CategoryID,
-		Period:        req.Period,
-		Amount:        req.Amount,
-		Rollover:      req.Rollover,
-		RolloverStart: req.RolloverStart,
-		IsActive:      req.IsActive,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusCreated, gin.H{"data": b})
-}
-
-func (h *HouseholdHandler) ListSharedBudgets(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	out, err := h.svc.ListSharedBudgets(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": out, "total": int64(len(out))})
-}
-
-func (h *HouseholdHandler) UpdateSharedBudget(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	budgetID, err := strconv.ParseInt(c.Param("budgetID"), 10, 64)
-	if err != nil || budgetID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "budgetID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
-	var req updateSharedBudgetRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	b, err := h.svc.UpdateSharedBudget(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, budgetID, household.UpdateSharedBudgetInput{
-		CategoryID:    req.CategoryID,
-		Period:        req.Period,
-		Amount:        req.Amount,
-		Rollover:      req.Rollover,
-		RolloverStart: req.RolloverStart,
-		IsActive:      req.IsActive,
-	})
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": b})
-}
-
-func (h *HouseholdHandler) DeleteSharedBudget(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	budgetID, err := strconv.ParseInt(c.Param("budgetID"), 10, 64)
-	if err != nil || budgetID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "budgetID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
-	if err := h.svc.SoftDeleteSharedBudget(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, budgetID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
-}
-
-func (h *HouseholdHandler) CreateSharedGoal(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	var req createSharedGoalRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	in := household.SharedGoalInput{
-		Name:         req.Name,
-		TargetAmount: req.TargetAmount,
-	}
-	if req.TargetDate != nil && *req.TargetDate != "" {
-		d, err := time.Parse("2006-01-02", *req.TargetDate)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "target_date must be YYYY-MM-DD", "code": "INVALID_REQUEST"})
-			return
-		}
-		in.TargetDate = &d
-	}
-	g, err := h.svc.CreateSharedGoal(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, in)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusCreated, gin.H{"data": g})
-}
-
-func (h *HouseholdHandler) ListSharedGoals(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	out, err := h.svc.ListSharedGoals(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": out, "total": int64(len(out))})
-}
-
-func (h *HouseholdHandler) UpdateSharedGoal(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	goalID, err := strconv.ParseInt(c.Param("goalID"), 10, 64)
-	if err != nil || goalID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "goalID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
-	var req updateSharedGoalRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	in := household.UpdateSharedGoalInput{
-		Name:            req.Name,
-		TargetAmount:    req.TargetAmount,
-		ClearTargetDate: req.ClearTargetDate,
-	}
-	if req.TargetDate != nil && *req.TargetDate != "" {
-		d, err := time.Parse("2006-01-02", *req.TargetDate)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "target_date must be YYYY-MM-DD", "code": "INVALID_REQUEST"})
-			return
-		}
-		in.TargetDate = &d
-	}
-	g, err := h.svc.UpdateSharedGoal(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, goalID, in)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": g})
-}
-
-func (h *HouseholdHandler) DeleteSharedGoal(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	goalID, err := strconv.ParseInt(c.Param("goalID"), 10, 64)
-	if err != nil || goalID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "goalID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
-	if err := h.svc.SoftDeleteSharedGoal(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, goalID); err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.Status(http.StatusNoContent)
-}
-
-func (h *HouseholdHandler) ContributeToSharedGoal(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	goalID, err := strconv.ParseInt(c.Param("goalID"), 10, 64)
-	if err != nil || goalID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "goalID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
-	var req sharedGoalContributionRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	g, err := h.svc.ContributeToSharedGoal(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, goalID, req.Amount)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": g})
-}
-
-// ListSharedGoalContributions returns a shared goal's contribution history,
-// newest first (#682).
-func (h *HouseholdHandler) ListSharedGoalContributions(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	goalID, err := strconv.ParseInt(c.Param("goalID"), 10, 64)
-	if err != nil || goalID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "goalID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
-	out, err := h.svc.SharedGoalContributions(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, goalID)
-	if err != nil {
-		h.writeError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": out, "total": int64(len(out))})
-}
-
 func (h *HouseholdHandler) ListShares(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
@@ -573,8 +276,7 @@ func (h *HouseholdHandler) SetShare(c *gin.Context) {
 // writeError maps household domain errors to HTTP status codes.
 func (h *HouseholdHandler) writeError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, household.ErrHouseholdNotFound),
-		errors.Is(err, household.ErrInviteNotFound):
+	case errors.Is(err, household.ErrInviteNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "NOT_FOUND"})
 	case errors.Is(err, household.ErrNotMember),
 		errors.Is(err, household.ErrAccountNotOwned):
@@ -594,29 +296,11 @@ func (h *HouseholdHandler) writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "INVITE_ACCEPTED"})
 	case errors.Is(err, household.ErrInviteExpired):
 		c.JSON(http.StatusGone, gin.H{"error": err.Error(), "code": "INVITE_EXPIRED"})
-	case errors.Is(err, household.ErrBudgetNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "BUDGET_NOT_FOUND"})
-	case errors.Is(err, household.ErrSharedGoalNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "GOAL_NOT_FOUND"})
-	case errors.Is(err, household.ErrUnknownCategory):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "UNKNOWN_CATEGORY"})
-	case errors.Is(err, household.ErrInvalidRolloverStart):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_ROLLOVER_START"})
-	case errors.Is(err, household.ErrInvalidBudgetPeriod),
-		errors.Is(err, household.ErrInvalidBudgetAmount):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_BUDGET"})
-	case errors.Is(err, household.ErrSharedGoalEmptyName),
-		errors.Is(err, household.ErrSharedGoalInvalidTarget),
-		errors.Is(err, household.ErrSharedGoalZeroContribution):
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_GOAL"})
 	case errors.Is(err, household.ErrEmptyName),
 		errors.Is(err, household.ErrInvalidRole),
 		errors.Is(err, household.ErrCannotPromoteToOwner),
-		errors.Is(err, household.ErrInvalidGrace),
 		errors.Is(err, household.ErrInvalidVisibility):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-	case errors.Is(err, household.ErrInstanceNotReady):
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error(), "code": "NOT_BOOTSTRAPPED"})
 	default:
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 	}

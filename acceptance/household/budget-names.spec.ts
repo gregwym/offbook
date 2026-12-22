@@ -12,7 +12,7 @@ test.describe('household budget names', () => {
     const suite = `hhbudname-${testInfo.project.name}`
     const householdID = await withQAClient(async (client) => {
       const r = await client.query(
-        "INSERT INTO households (name, grace_period_days, created_at, updated_at) VALUES ('Budget Names Household', 30, NOW(), NOW()) RETURNING id",
+        "INSERT INTO households (name, created_at, updated_at) VALUES ('Budget Names Household', NOW(), NOW()) RETURNING id",
       )
       return Number(r.rows[0].id)
     })
@@ -20,11 +20,10 @@ test.describe('household budget names', () => {
     const member = await createThrowawayUser({ suite: `${suite}-m`, householdID, role: 'contributor' })
     const memberCookie = await apiSignin(member.email, member.password)
 
-    // Shared budgets track system categories only.
     const cats: { id: number; name: string; user_id?: number }[] = await apiGet(memberCookie, '/categories')
     const cat = cats.find((c) => c.user_id == null && c.name === 'Groceries') ?? cats.find((c) => c.user_id == null)!
     const catName = cat.name
-    await apiPost(memberCookie, `/households/${householdID}/shared-budgets`, {
+    await apiPost(memberCookie, '/budgets?scope=household', {
       category_id: cat.id,
       period: 'monthly',
       amount: '120',

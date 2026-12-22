@@ -7,6 +7,7 @@ import type { Budget, BudgetMonthSummary, BudgetSpend } from '../types/budget'
 import type { Category } from '../types/category'
 import type { CategorizationRule } from '../types/categorizationRule'
 import type {
+  AccountBalance,
   AssetClassAllocation,
   CashFlowMonth,
   CategoryTrendItem,
@@ -14,18 +15,9 @@ import type {
   MerchantSpendItem,
   NetWorthPoint,
   RecurringItem,
+  SpendByCategoryItem,
 } from '../types/dashboard'
-import type {
-  CategorySpendingItem,
-  HouseholdAccountSummary,
-  HouseholdAssetClassAllocation,
-  HouseholdCashFlowMonth,
-  HouseholdCategoryTrendItem,
-  HouseholdDashboard,
-  HouseholdMerchantSpendItem,
-  HouseholdNetWorthPoint,
-} from '../types/householdAggregator'
-import type { HouseholdDetail, MembersListing } from '../types/household'
+import type { HouseholdDetail } from '../types/household'
 import type { PlaidItem } from '../types/plaid'
 import type { ReconciliationReport } from '../types/reconciliation'
 import type { SavingsGoal } from '../types/savingsGoal'
@@ -128,6 +120,7 @@ export const budgetSpend1: BudgetSpend = {
   currency: 'USD',
   spending_complete: true,
   budget_id: 1,
+  is_active: true,
   category_id: 1,
   category_ids: [1],
   period: 'monthly',
@@ -225,8 +218,8 @@ export const dashboardSummary: DashboardSummary = {
 }
 
 // /dashboard/spend-by-category: positive spend, negative = net refund.
-export const spendByCategory = [
-  { category_id: 1, name: 'Groceries', amount: '120.000000000000000000' },
+export const spendByCategory: SpendByCategoryItem[] = [
+  { complete: true, category_id: 1, name: 'Groceries', amount: '120.000000000000000000' },
 ]
 
 export const netWorthTrend: NetWorthPoint[] = [
@@ -301,42 +294,28 @@ export const globalAISettings = {
 
 export const plaidItems: PlaidItem[] = []
 
-// ── Household fixtures (household-scope tests only) ──
+// ── Household scope ──
 
 export const householdDetail: HouseholdDetail = {
-  household: { id: 10, name: 'The Test House', grace_period_days: 30, created_at: now, updated_at: now },
-  members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: now, left_at: null, purged_at: null }],
+  household: { id: 10, name: 'The Test House', created_at: now, updated_at: now },
+  members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: now }],
   role: 'owner',
 }
 
-export const membersListing: MembersListing = {
-  active: householdDetail.members,
-  in_grace: [],
-}
-
-export const householdDashboard: HouseholdDashboard = {
-  flow_complete: true,
-  period: { key: 'current_month', from: '2026-07-01', to: '2026-07-31' },
-  net_worth: '20000.000000000000000000',
-  net_worth_currency: 'USD',
-  net_worth_complete: true,
-  income: '8000.000000000000000000',
-  spending: '4000.000000000000000000',
-  account_count: 2,
-  transaction_count: 5,
-  by_category: [],
-  live_member_count: 1,
-  in_grace_count: 0,
-  members: [],
-}
-
-export const householdAllocation: HouseholdAssetClassAllocation[] = []
-export const householdNetWorthTrend: HouseholdNetWorthPoint[] = []
-export const householdAccountSummaries: HouseholdAccountSummary[] = []
-export const householdCategoryTrend: HouseholdCategoryTrendItem[] = []
-export const householdTopMerchants: HouseholdMerchantSpendItem[] = []
-export const householdCashFlow: HouseholdCashFlowMonth[] = []
-export const householdSpendByCategory: CategorySpendingItem[] = []
+// /dashboard/accounts: whose accounts feed the household's totals.
+export const accountBalances: AccountBalance[] = [
+  {
+    account_id: 1,
+    name: 'Checking',
+    account_type: 'checking',
+    currency: 'USD',
+    balance: '1234.560000000000000000',
+    complete: true,
+    balance_checked_on: '2026-07-01',
+    owner_user_id: 1,
+    visibility: 'balance_and_txns',
+  },
+]
 
 export const reconciliationReport: ReconciliationReport = {
   account_id: 1,

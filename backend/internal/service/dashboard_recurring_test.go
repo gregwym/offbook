@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -47,7 +48,7 @@ func TestDashboard_Recurring_MonthlyExact(t *testing.T) {
 		seedRecurringTxn(t, g, userID, accountID, "NETFLIX", d, decimal.NewFromFloat(-15.99))
 	}
 
-	items, err := svc.Recurring(ctx, userID)
+	items, err := svc.Recurring(ctx, repository.PersonalBook(userID))
 	if err != nil {
 		t.Fatalf("Recurring: %v", err)
 	}
@@ -103,7 +104,7 @@ func TestDashboard_Recurring_MonthlyDriftingAmountWithinTolerance(t *testing.T) 
 		seedRecurringTxn(t, g, userID, accountID, "COMCAST", d, decimal.NewFromFloat(amounts[i]))
 	}
 
-	items, err := svc.Recurring(ctx, userID)
+	items, err := svc.Recurring(ctx, repository.PersonalBook(userID))
 	if err != nil {
 		t.Fatalf("Recurring: %v", err)
 	}
@@ -135,7 +136,7 @@ func TestDashboard_Recurring_Annual(t *testing.T) {
 		seedRecurringTxn(t, g, userID, accountID, "GEICO", d, decimal.NewFromFloat(amounts[i]))
 	}
 
-	items, err := svc.Recurring(ctx, userID)
+	items, err := svc.Recurring(ctx, repository.PersonalBook(userID))
 	if err != nil {
 		t.Fatalf("Recurring: %v", err)
 	}
@@ -221,7 +222,7 @@ func TestDashboard_Recurring_NearMissesExcluded(t *testing.T) {
 		seedRecurringTxn(t, g, userID, accountID, "PAYCHECK", d, decimal.NewFromFloat(2000))
 	}
 
-	items, err := svc.Recurring(ctx, userID)
+	items, err := svc.Recurring(ctx, repository.PersonalBook(userID))
 	if err != nil {
 		t.Fatalf("Recurring: %v", err)
 	}
@@ -261,7 +262,7 @@ func TestDashboard_Recurring_TenantIsolation(t *testing.T) {
 		seedRecurringTxn(t, g, userB, accB.ID, "SNEAKY-SUB", d, decimal.NewFromFloat(-9999))
 	}
 
-	items, err := svc.Recurring(ctx, userA)
+	items, err := svc.Recurring(ctx, repository.PersonalBook(userA))
 	if err != nil {
 		t.Fatalf("Recurring: %v", err)
 	}
@@ -314,7 +315,7 @@ func TestDashboard_Recurring_CurrentRun(t *testing.T) {
 			for i, d := range tc.seed {
 				seedRecurringTxn(t, g, userID, accountID, "STREAMCO", d, decimal.NewFromFloat(tc.amounts[i]))
 			}
-			items, err := svc.Recurring(context.Background(), userID)
+			items, err := svc.Recurring(context.Background(), repository.PersonalBook(userID))
 			if err != nil {
 				t.Fatalf("Recurring: %v", err)
 			}
@@ -355,7 +356,7 @@ func TestDashboard_Recurring_LapsedAgainstDataHorizon(t *testing.T) {
 		for _, d := range monthlyDates(2026, time.August, time.October, 3) {
 			seedRecurringTxn(t, g, userID, accountID, "MUSICCO", d, decimal.NewFromFloat(-10.99))
 		}
-		items, err := svc.Recurring(context.Background(), userID)
+		items, err := svc.Recurring(context.Background(), repository.PersonalBook(userID))
 		if err != nil {
 			t.Fatalf("Recurring: %v", err)
 		}
@@ -381,7 +382,7 @@ func TestDashboard_Recurring_LapsedAgainstDataHorizon(t *testing.T) {
 		// 40 days after the last charge: under 1.5 monthly cycles.
 		seedMerchantTxn(t, g, userID, accountID, "", ptrStr("GROCER"), nil, nil, nil,
 			time.Date(2026, 4, 14, 0, 0, 0, 0, time.UTC), decimal.NewFromFloat(-55.20), false)
-		items, err := svc.Recurring(context.Background(), userID)
+		items, err := svc.Recurring(context.Background(), repository.PersonalBook(userID))
 		if err != nil {
 			t.Fatalf("Recurring: %v", err)
 		}
@@ -410,7 +411,7 @@ func TestDashboard_Recurring_LapsedAgainstDataHorizon(t *testing.T) {
 		})
 		seedRecurringTxn(t, g, userB, accB.ID, "LATER", time.Date(2026, 10, 20, 0, 0, 0, 0, time.UTC), decimal.NewFromFloat(-5))
 
-		items, err := svc.Recurring(context.Background(), userA)
+		items, err := svc.Recurring(context.Background(), repository.PersonalBook(userA))
 		if err != nil {
 			t.Fatalf("Recurring: %v", err)
 		}

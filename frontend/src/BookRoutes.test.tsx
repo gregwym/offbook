@@ -16,8 +16,9 @@ const item = <T,>(data: T) => HttpResponse.json({ data })
 let requests: string[] = []
 
 server.events.on('request:start', ({ request }) => {
-  const url = new URL(request.url)
-  requests.push(`${request.method} ${url.pathname}`)
+  const { pathname, searchParams } = new URL(request.url)
+  const scope = searchParams.get('scope')
+  requests.push(`${request.method} ${pathname}${scope ? `?scope=${scope}` : ''}`)
 })
 
 function requested(method: string, path: string): boolean {
@@ -38,22 +39,15 @@ const householdBudget = {
   household_id: 10,
   amount: '900.000000000000000000',
 }
-const householdPace = [
-  {
-    currency: 'USD',
-    spending_complete: true,
-    budget_id: 2,
-    category_id: 1,
-    category_name: 'Groceries',
-    period: 'monthly',
-    budget: '900',
-    spent: '300',
-    carryover: '0',
-    available: '900',
-    remaining: '600',
-    pace: '0.3333',
-  },
-]
+const householdSpend = {
+  ...fx.budgetSpend1,
+  budget_id: 2,
+  limit: '900',
+  available: '900',
+  spent: '300',
+  remaining: '600',
+  pct: 0.3333,
+}
 const householdSummary = {
   ...fx.budgetSummary1,
   budget_count: 1,
@@ -65,27 +59,10 @@ const householdSummary = {
   not_in_budget: '0',
   unbudgeted: [],
 }
-const householdGoal = {
-  id: 2,
-  user_id: null,
-  household_id: 10,
-  name: 'Kitchen renovation',
-  target_amount: '5000.000000000000000000',
-  current_amount: '1000.000000000000000000',
-  target_date: null,
-  created_at: '2026-07-01T00:00:00Z',
-  updated_at: '2026-07-01T00:00:00Z',
-}
-const householdProgress = [
-  {
-    goal_id: 2,
-    name: 'Kitchen renovation',
-    target_amount: '5000',
-    current_amount: '1000',
-    progress: '0.2',
-    target_date: null,
-  },
-]
+const householdGoal = { ...fx.goal1, id: 2, user_id: null, household_id: 10, name: 'Kitchen renovation' }
+
+// A report, budget or goal request answers for the book it asks about.
+const inBook = (request: Request) => (new URL(request.url).searchParams.get('scope') === 'household' ? 'household' : 'personal')
 
 function installBookHandlers({
   active = 'personal' as Scope,
@@ -102,20 +79,11 @@ function installBookHandlers({
         : available
       return item({ active: next, available: nextAvailable, household_id: householdId })
     }),
-    http.get(`${API}/budgets`, () => list([personalBudget])),
-    http.get(`${API}/budgets/summary`, () => item(fx.budgetSummary1)),
-    http.get(`${API}/budgets/:id/spend`, () => item(fx.budgetSpend1)),
-    http.get(`${API}/savings-goals`, () => list([fx.goal1])),
-    http.get(`${API}/savings-goals/:id/contributions`, () => list([])),
-    http.get(`${API}/households/:id`, () => item(fx.householdDetail)),
-    http.get(`${API}/households/:id/members`, () => item(fx.membersListing)),
-    http.get(`${API}/households/:id/shared-budgets`, () => list([householdBudget])),
-    http.get(`${API}/households/:id/shared-goals`, () => list([householdGoal])),
-    http.get(`${API}/households/:id/shared-goals/:goalID/contributions`, () => list([])),
-    http.get(`${API}/h/dashboard`, () => item(fx.householdDashboard)),
-    http.get(`${API}/h/budgets/pace`, () => list(householdPace)),
-    http.get(`${API}/h/budgets/summary`, () => item(householdSummary)),
-    http.get(`${API}/h/goals/progress`, () => list(householdProgress)),
+    http.get(`${API}/dashboard/summary`, ({ request }) => item({ ...fx.dashboardSummary, net_worth: { personal: '10000', household: '20000' }[inBook(request)] })),
+    http.get(`${API}/budgets`, ({ request }) => list([{ personal: personalBudget, household: householdBudget }[inBook(request)]])),
+    http.get(`${API}/budgets/summary`, ({ request }) => item({ personal: fx.budgetSummary1, household: householdSummary }[inBook(request)])),
+    http.get(`${API}/budgets/spend`, ({ request }) => list([{ personal: fx.budgetSpend1, household: householdSpend }[inBook(request)]])),
+    http.get(`${API}/savings-goals`, ({ request }) => list([{ personal: fx.goal1, household: householdGoal }[inBook(request)]])),
   )
 }
 
@@ -216,11 +184,11 @@ describe('book routes', () => {
     expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
     expectHouseholdNav('/h/budgets', 'Budgets')
     expect(path()).toBe('/h/budgets')
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(true)
-    expect(requested('GET', '/h/budgets/pace')).toBe(true)
+    expect(requested('GET', '/budgets?scope=household')).toBe(true)
+    expect(requested('GET', '/budgets/spend?scope=household')).toBe(true)
     expect(requested('GET', '/budgets')).toBe(false)
     expect(requested('GET', '/budgets/summary')).toBe(false)
-    expect(requested('GET', '/budgets/1/spend')).toBe(false)
+    expect(requested('GET', '/budgets/spend')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
 
     // Refresh: a fresh mount hits /me/scope again (still preferring personal)
@@ -249,8 +217,7 @@ describe('book routes', () => {
     expect(screen.queryByRole('button', { name: /^New goal$/ })).toBeNull()
     expectHouseholdNav('/h/goals', 'Goals')
     expect(path()).toBe('/h/goals')
-    expect(requested('GET', '/households/10/shared-goals')).toBe(true)
-    expect(requested('GET', '/h/goals/progress')).toBe(true)
+    expect(requested('GET', '/savings-goals?scope=household')).toBe(true)
     expect(requested('GET', '/savings-goals')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
   })
@@ -274,8 +241,8 @@ describe('book routes', () => {
     expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
     expect(screen.queryByRole('button', { name: /New budget|New shared budget/ })).toBeNull()
     expect(requested('GET', '/budgets')).toBe(false)
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
-    expect(requested('GET', '/h/budgets/pace')).toBe(false)
+    expect(requested('GET', '/budgets?scope=household')).toBe(false)
+    expect(requested('GET', '/budgets/spend?scope=household')).toBe(false)
 
     release()
     expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
@@ -293,8 +260,8 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Accounts', level: 1 })).toBeInTheDocument()
     expectPersonalNav('/accounts', 'Accounts')
     expect(path()).toBe('/accounts')
-    expect(requested('GET', '/h/dashboard')).toBe(false)
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(false)
+    expect(requested('GET', '/budgets?scope=household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
     first.unmount()
 
@@ -307,8 +274,8 @@ describe('book routes', () => {
     expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
     expectPersonalNav('/budgets', 'Budgets')
     expect(path()).toBe('/budgets')
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
-    expect(requested('GET', '/h/budgets/pace')).toBe(false)
+    expect(requested('GET', '/budgets?scope=household')).toBe(false)
+    expect(requested('GET', '/budgets/spend?scope=household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
     second.unmount()
 
@@ -321,8 +288,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('button', { name: 'New goal' })).toBeInTheDocument()
     expectPersonalNav('/savings-goals', 'Goals')
     expect(path()).toBe('/savings-goals')
-    expect(requested('GET', '/households/10/shared-goals')).toBe(false)
-    expect(requested('GET', '/h/goals/progress')).toBe(false)
+    expect(requested('GET', '/savings-goals?scope=household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
   })
 
@@ -335,7 +301,7 @@ describe('book routes', () => {
     expect(await screen.findAllByText('10,000.00 USD')).not.toHaveLength(0)
     expectPersonalNav('/insights', 'Insights')
     expect(requested('GET', '/dashboard/summary')).toBe(true)
-    expect(requested('GET', '/h/dashboard')).toBe(false)
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
     first.unmount()
 
@@ -346,7 +312,7 @@ describe('book routes', () => {
     await waitFor(() => expect(path()).toBe('/h/insights'))
     expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
     expectHouseholdNav('/h/insights', 'Insights')
-    expect(requested('GET', '/h/dashboard')).toBe(true)
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
     expect(requested('GET', '/dashboard/summary')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
     second.unmount()
@@ -465,7 +431,7 @@ describe('book routes', () => {
     expectPersonalNav('/budgets', 'Budgets')
     expect(useScopeStore.getState().active).toBe('personal')
     expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/budgets?scope=household')).toBe(false)
     expect(requested('GET', '/budgets')).toBe(true)
   })
 
@@ -474,7 +440,8 @@ describe('book routes', () => {
     const budgetGate = new Promise<void>((resolve) => { releaseBudgets = resolve })
     installBookHandlers({ active: 'personal' })
     server.use(
-      http.get(`${API}/budgets`, async () => {
+      http.get(`${API}/budgets`, async ({ request }) => {
+        if (inBook(request) === 'household') return list([householdBudget])
         await budgetGate
         return list([personalBudget])
       }),
@@ -506,9 +473,9 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'New budget' })).toBeInTheDocument()
     expectPersonalNav('/budgets', 'Budgets')
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(false)
+    expect(requested('GET', '/budgets?scope=household')).toBe(false)
     expect(requested('GET', '/households/10')).toBe(false)
-    expect(requested('GET', '/h/budgets/pace')).toBe(false)
+    expect(requested('GET', '/budgets/spend?scope=household')).toBe(false)
     expect(requestedAnyHouseholdData()).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
     first.unmount()
@@ -603,7 +570,7 @@ describe('book routes', () => {
     expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
     expectHouseholdNav('/h/budgets', 'Budgets')
     expect(path()).toBe('/h/budgets')
-    expect(requested('GET', '/households/10/shared-budgets')).toBe(true)
+    expect(requested('GET', '/budgets?scope=household')).toBe(true)
     expect(requested('GET', '/budgets')).toBe(false)
     expect(patchedPaths()).toEqual([])
   })
@@ -640,7 +607,7 @@ describe('book routes', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(countRequested('POST', '/households')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(2)
-    expect(requested('GET', '/h/dashboard')).toBe(true)
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
     expect(patchedPaths()).toEqual([])
     created.unmount()
 
@@ -661,7 +628,7 @@ describe('book routes', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(2)
-    expect(requested('GET', '/h/dashboard')).toBe(true)
+    expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
     expect(patchedPaths()).toEqual([])
     accepted.unmount()
   })
