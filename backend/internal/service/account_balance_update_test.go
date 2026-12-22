@@ -221,6 +221,26 @@ func TestAccountService_UpdateBalance(t *testing.T) {
 		}
 	})
 
+	t.Run("investment account is refused, linked or not", func(t *testing.T) {
+		for i, linked := range []bool{false, true} {
+			a := newAcct(t, 26+i, "0")
+			set := map[string]any{"account_type": "investment"}
+			if linked {
+				set["plaid_account_id"] = "plaid-acct-" + tcSuffix(26+i)
+			}
+			if err := g.Model(&model.Account{}).Where("id = ?", a.ID).Updates(set).Error; err != nil {
+				t.Fatalf("set up: %v", err)
+			}
+			_, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("1700")})
+			if !errors.Is(err, service.ErrBalanceNeedsHoldings) {
+				t.Errorf("linked=%v: err = %v, want ErrBalanceNeedsHoldings", linked, err)
+			}
+			if n := len(observations(t, a)); n != 0 {
+				t.Errorf("linked=%v: %d observations written, want none", linked, n)
+			}
+		}
+	})
+
 	// The owner's reading counts on a bank-linked account too, while connected
 	// and after disconnecting (#1044).
 	t.Run("linked account takes the owner's balance", func(t *testing.T) {
