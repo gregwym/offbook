@@ -35,6 +35,14 @@ describe('carryReview', () => {
     expect(kept.drafts['new:y'].existing).toBe(9)
   })
 
+  it('keeps the pick when two rows chose the categories that were just merged', () => {
+    const kept = carryReview(state({ choices: { a: '5', b: '9' } }), [
+      { group: group('a', [1]), picked: true }, { group: group('b', [2]), picked: true },
+    ], [group('joined', [1, 2])], { from: 5, to: 9 })
+    expect(kept.picks).toEqual({ joined: true })
+    expect(kept.choices).toEqual({ joined: '9' })
+  })
+
   it('leaves a merchant that was not in the last preview at its default', () => {
     expect(carryReview(state(), [{ group: group('a', [1]), picked: true }], [group('n', [2])]).picks).toEqual({})
   })

@@ -249,6 +249,7 @@ export function carryReview(
   merged?: { from: number, to: number },
 ): ReviewState {
   const live = <T extends number | undefined>(id: T) => merged && id === merged.from ? merged.to : id
+  const liveChoice = (c: string | undefined) => merged && c === String(merged.from) ? String(merged.to) : c
   const liveDraft = (d: CategoryDraft): CategoryDraft => ({
     ...d,
     ...(d.parent !== undefined ? { parent: live(d.parent) } : {}),
@@ -266,7 +267,7 @@ export function carryReview(
     const sources = same ? [same] : [...new Set(rows.flatMap(t => byTransaction.get(t.id) ?? []))]
     if (!sources.length) continue
     const on = sources.filter(s => s.picked)
-    const targets = new Set((on.length ? on : sources).map(s => state.choices[s.group.key]))
+    const targets = new Set((on.length ? on : sources).map(s => liveChoice(state.choices[s.group.key])))
     const [target] = targets
     // One row cannot hold two different picks, so the owner chooses again.
     if (targets.size > 1) {
@@ -274,7 +275,7 @@ export function carryReview(
       continue
     }
     picks[group.key] = on.length > 0
-    if (target) choices[group.key] = merged && target === String(merged.from) ? String(merged.to) : target
+    if (target) choices[group.key] = target
     if (!on.length) continue
     // Joining a checked and an unchecked row must not select more than before.
     for (const t of rows) if (byTransaction.get(t.id)?.picked === false) excluded[t.id] = true
