@@ -5,11 +5,11 @@ Offbook is one family's own books: accounts, transactions, holdings, balances an
 ## What everything else rests on
 
 1. **The books are the transactions.** The quantity of an asset in an account is the sum of its transactions. `positions` is a stored copy of that sum and can be rebuilt at any time ([ADR 0017](ADR/0017-event-sourced-quantity.md)). A reported balance or a statement is evidence to compare with the books. It is never added to them by itself.
-2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The frontend turns a string into a number only to draw a chart.
-3. **What came in is kept as it came in.** Bank records stay in `plaid_source_rows` and imported lines in `activity_evidence`, next to the entry they became. Reading the same thing twice changes nothing.
+2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The backend does the arithmetic. The frontend turns a string into a number only to show or compare it, in a chart or a budget bar.
+3. **What came in is kept as it came in.** The content of bank records stays in `plaid_source_rows` and that of imported lines in `activity_evidence`, with the entry each became. What Offbook made of them can change, for example when an import is withdrawn. Reading the same thing twice changes nothing.
 4. **The owner's decision is final.** Offbook may use what it worked out as a default, a hint, or something it fills in by itself. It never uses it to refuse, change or undo what the owner entered. Only what cannot be written is refused.
-5. **Every change can be undone.** Bulk edits, rule runs, imports and corrections record what each row was before.
-6. **Deleting hides.** Rows a person owns carry `deleted_at`. Audit rows and history are never changed.
+5. **Large changes can be undone.** Bulk edits, the latest rule or Organize run, imports and everything an assistant changes record what each row was before. A single edit in the web app is simply edited again.
+6. **Deleting hides.** Rows a person owns carry `deleted_at`. Audit rows and history stay.
 
 ## The parts
 
