@@ -8,32 +8,25 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
+// BudgetHandler serves the budgets of one book, personal or household.
 type BudgetHandler struct {
-	svc *service.BudgetService
+	svc   *service.BudgetService
+	books Books
 }
 
-// personalOwner is the session user's personal scope. Budgets created through
-// this handler are always personal; household budgets go through the household
-// handler (ADR-0018).
-func personalOwner(c *gin.Context) repository.PlanOwner {
-	return repository.UserOwner(auth.MustUserID(c.Request.Context()))
-}
-
-func NewBudgetHandler(s *service.BudgetService) *BudgetHandler {
-	return &BudgetHandler{svc: s}
+func NewBudgetHandler(s *service.BudgetService, books Books) *BudgetHandler {
+	return &BudgetHandler{svc: s, books: books}
 }
 
 func (h *BudgetHandler) Register(g *gin.RouterGroup) {
 	g.POST("/budgets", h.Create)
 	g.GET("/budgets", h.List)
 	g.GET("/budgets/summary", h.Summary)
+	g.GET("/budgets/spend", h.Spend)
 	g.GET("/budgets/:id", h.Get)
-	g.GET("/budgets/:id/spend", h.Spend)
 	g.PATCH("/budgets/:id", h.Update)
 	g.DELETE("/budgets/:id", h.Delete)
 }
@@ -48,12 +41,16 @@ type createBudgetRequest struct {
 }
 
 func (h *BudgetHandler) Create(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	var req createBudgetRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	b, err := h.svc.Create(c.Request.Context(), personalOwner(c), service.CreateBudgetInput{
+	b, err := h.svc.Create(c.Request.Context(), book.Plans, service.CreateBudgetInput{
 		CategoryID:    req.CategoryID,
 		Period:        req.Period,
 		Amount:        req.Amount,
@@ -69,11 +66,15 @@ func (h *BudgetHandler) Create(c *gin.Context) {
 }
 
 func (h *BudgetHandler) Get(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	b, err := h.svc.Get(c.Request.Context(), personalOwner(c), id)
+	b, err := h.svc.Get(c.Request.Context(), book.Plans, id)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -82,7 +83,11 @@ func (h *BudgetHandler) Get(c *gin.Context) {
 }
 
 func (h *BudgetHandler) List(c *gin.Context) {
-	items, err := h.svc.List(c.Request.Context(), personalOwner(c))
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	items, err := h.svc.List(c.Request.Context(), book.Plans)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -100,6 +105,10 @@ type updateBudgetRequest struct {
 }
 
 func (h *BudgetHandler) Update(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
@@ -109,7 +118,7 @@ func (h *BudgetHandler) Update(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	b, err := h.svc.Update(c.Request.Context(), personalOwner(c), id, service.UpdateBudgetInput(req))
+	b, err := h.svc.Update(c.Request.Context(), book.Plans, id, service.UpdateBudgetInput(req))
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -118,49 +127,51 @@ func (h *BudgetHandler) Update(c *gin.Context) {
 }
 
 func (h *BudgetHandler) Delete(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	if err := h.svc.SoftDelete(c.Request.Context(), personalOwner(c), id); err != nil {
+	if err := h.svc.SoftDelete(c.Request.Context(), book.Plans, id); err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
 	c.Status(http.StatusNoContent)
 }
 
+// Spend returns what every budget spent and has left. ?on=YYYY-MM-DD picks the
+// period containing that date (#577); absent means the current period.
 func (h *BudgetHandler) Spend(c *gin.Context) {
-	id, ok := parseID(c)
+	book, ok := h.books.read(c)
 	if !ok {
 		return
 	}
-	userID := auth.MustUserID(c.Request.Context())
-	var (
-		view *service.BudgetSpend
-		err  error
-	)
-	// ?on=YYYY-MM-DD picks the period containing that date (#577); absent
-	// means the current period.
+	on := time.Now().UTC()
 	if raw := c.Query("on"); raw != "" {
-		on, perr := time.Parse("2006-01-02", raw)
-		if perr != nil {
+		var err error
+		if on, err = time.Parse("2006-01-02", raw); err != nil {
 			c.JSON(http.StatusBadRequest, gin.H{"error": "on must be a YYYY-MM-DD date", "code": "INVALID_DATE"})
 			return
 		}
-		view, err = h.svc.SpendOn(c.Request.Context(), userID, id, on)
-	} else {
-		view, err = h.svc.Spend(c.Request.Context(), userID, id)
 	}
+	items, err := h.svc.Spend(c.Request.Context(), book, on)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": view})
+	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
 }
 
 // Summary is the month's budget totals and unbudgeted spending (#589).
 // ?month=YYYY-MM picks a past month; absent means the current month.
 func (h *BudgetHandler) Summary(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	on := time.Now().UTC()
 	if raw := c.Query("month"); raw != "" {
 		m, err := time.Parse("2006-01", raw)
@@ -176,7 +187,7 @@ func (h *BudgetHandler) Summary(c *gin.Context) {
 			on = last
 		}
 	}
-	view, err := h.svc.MonthSummary(c.Request.Context(), auth.MustUserID(c.Request.Context()), on)
+	view, err := h.svc.MonthSummary(c.Request.Context(), book, on)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return

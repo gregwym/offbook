@@ -14,11 +14,18 @@ type categoryID struct {
 }
 
 type budgetID struct {
+	scope
 	BudgetID mcpserver.ID `json:"budget_id"`
 }
 
 type goalID struct {
+	scope
 	GoalID mcpserver.ID `json:"goal_id"`
+}
+
+type onDay struct {
+	scope
+	On mcpserver.Day `json:"on,omitzero" jsonschema:"Any day in the period. Today when left out."`
 }
 
 type assetFilter struct {
@@ -47,33 +54,28 @@ func (src Sources) planViews() []View {
 			}
 			return page(v.Groups, in, nil)
 		}),
-		view("budgets", "Your personal budgets.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			return one(src.Budgets.List(ctx, repository.UserOwner(userID)))
+		report(src, "budgets", "Budgets.", func(ctx context.Context, book repository.Book, _ scope) ([]model.Budget, error) {
+			return src.Budgets.List(ctx, book.Plans)
 		}),
-		view("budgets.limits", "How a budget's amount changed over time.", func(ctx context.Context, userID int64, in budgetID) (Result, error) {
-			return one(src.Budgets.LimitHistory(ctx, repository.UserOwner(userID), int64(in.BudgetID)))
+		report(src, "budgets.limits", "How a budget's amount changed over time.", func(ctx context.Context, book repository.Book, in budgetID) ([]model.BudgetAmount, error) {
+			return src.Budgets.LimitHistory(ctx, book.Plans, int64(in.BudgetID))
 		}),
-		view("budgets.spend", "What a budget spent and has left in one period.", func(ctx context.Context, userID int64, in struct {
-			budgetID
-			On mcpserver.Day `json:"on,omitzero" jsonschema:"Any day in the period. Today when left out."`
-		}) (Result, error) {
-			return one(src.Budgets.SpendOn(ctx, userID, int64(in.BudgetID), day(in.On)))
+		report(src, "budgets.spend", "What each budget spent and has left in its week, month or year.", func(ctx context.Context, book repository.Book, in onDay) ([]service.BudgetSpend, error) {
+			return src.Budgets.Spend(ctx, book, day(in.On))
 		}),
-		view("budgets.month", "All monthly budgets and total spending for one month.", func(ctx context.Context, userID int64, in struct {
-			On mcpserver.Day `json:"on,omitzero" jsonschema:"Any day in the month. Today when left out."`
-		}) (Result, error) {
-			return one(src.Budgets.MonthSummary(ctx, userID, day(in.On)))
+		report(src, "budgets.month", "All monthly budgets and total spending for one month.", func(ctx context.Context, book repository.Book, in onDay) (*service.BudgetMonthSummary, error) {
+			return src.Budgets.MonthSummary(ctx, book, day(in.On))
 		}),
-		view("savings_goals", "Your personal savings goals and progress.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			rows, err := src.Goals.List(ctx, repository.UserOwner(userID))
+		report(src, "savings_goals", "Savings goals and progress.", func(ctx context.Context, book repository.Book, _ scope) ([]service.GoalView, error) {
+			rows, err := src.Goals.List(ctx, book.Plans)
 			views := make([]service.GoalView, 0, len(rows))
 			for i := range rows {
 				views = append(views, service.View(&rows[i]))
 			}
-			return one(views, err)
+			return views, err
 		}),
-		view("savings_goals.contributions", "What was put into or taken out of a goal.", func(ctx context.Context, userID int64, in goalID) (Result, error) {
-			return one(src.Goals.Contributions(ctx, repository.UserOwner(userID), int64(in.GoalID)))
+		report(src, "savings_goals.contributions", "What was put into or taken out of a goal.", func(ctx context.Context, book repository.Book, in goalID) ([]model.SavingsGoalContribution, error) {
+			return src.Goals.Contributions(ctx, book.Plans, int64(in.GoalID))
 		}),
 		view("assets", "Currencies, stocks, funds and coins Offbook knows, with their IDs.", func(ctx context.Context, _ int64, in assetFilter) (Result, error) {
 			var rows []model.Asset
@@ -96,44 +98,27 @@ func (src Sources) planViews() []View {
 				"default_scope": user.DefaultScope, "preferences": settings,
 			}, err)
 		}),
-		view("advisor.threads", "Your saved advisor conversations.", func(ctx context.Context, userID int64, in struct {
+		view("advisor.threads", "Saved advisor conversations.", func(ctx context.Context, userID int64, in struct {
 			mcpserver.Page
-			Shared bool `json:"shared,omitempty" jsonschema:"The ones shared in your household."`
+			scope
 		}) (Result, error) {
-			if !in.Shared {
-				rows, err := src.Advisor.ListThreads(ctx, userID)
-				return page(rows, in.Page, err)
-			}
-			householdID, err := src.householdOf(ctx, userID)
+			book, err := src.book(ctx, userID, in.scope)
 			if err != nil {
 				return Result{}, err
 			}
-			rows, err := src.Advisor.ListSharedThreads(ctx, userID, householdID)
+			rows, err := src.Advisor.ListThreads(ctx, book)
 			return page(rows, in.Page, err)
 		}),
-		view("advisor.messages", "The messages of one advisor conversation.", src.advisorMessages),
+		view("advisor.messages", "The messages of one advisor conversation.", func(ctx context.Context, userID int64, in struct {
+			mcpserver.Page
+			ThreadID mcpserver.ID `json:"thread_id"`
+		}) (Result, error) {
+			rows, err := src.Advisor.ListMessages(ctx, userID, int64(in.ThreadID))
+			// The saved prompt context can hold figures of accounts no longer shared.
+			for i := range rows {
+				rows[i].ContextSnapshot = nil
+			}
+			return page(rows, in.Page, err)
+		}),
 	}
-}
-
-func (src Sources) advisorMessages(ctx context.Context, userID int64, in struct {
-	mcpserver.Page
-	ThreadID mcpserver.ID `json:"thread_id"`
-	Shared   bool         `json:"shared,omitempty" jsonschema:"The conversation is shared in your household."`
-}) (Result, error) {
-	var rows []model.AIMessage
-	var err error
-	if in.Shared {
-		var householdID int64
-		if householdID, err = src.householdOf(ctx, userID); err != nil {
-			return Result{}, err
-		}
-		rows, err = src.Advisor.ListSharedMessages(ctx, userID, householdID, int64(in.ThreadID))
-	} else {
-		rows, err = src.Advisor.ListMessages(ctx, userID, int64(in.ThreadID))
-	}
-	// The saved prompt context can hold figures of accounts no longer shared.
-	for i := range rows {
-		rows[i].ContextSnapshot = nil
-	}
-	return page(rows, in.Page, err)
 }

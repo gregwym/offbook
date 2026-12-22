@@ -1,8 +1,6 @@
 // BudgetsPage — scope-agnostic per v6 IA. Served at both `/budgets`
-// (personal) and `/h/budgets` (household); the active scope swaps the data
-// source via useScopedBudgets, not the component. Personal scope always
-// allows mutation; household scope gates create/edit/delete on the member's
-// role (owner/contributor). See hooks/useScopedBudgets.ts for the branch.
+// (personal) and `/h/budgets` (household); useScopedBudgets reads the active
+// book and says whether this member may change it.
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronRight, Pencil, Plus, Target, Trash2 } from 'lucide-react'
 import { MonthStepper } from '../components/MonthStepper'
@@ -10,11 +8,7 @@ import { monthLabel, rangeLabel } from '../lib/month'
 import { Link } from 'react-router-dom'
 import { PartialSpendingNote } from '../components/PartialSpendingNote'
 import { AmountDisplay } from '../components/AmountDisplay'
-import {
-  useScopedBudgets,
-  type ScopedBudgetInput,
-  type ScopedBudgetRow,
-} from '../hooks/useScopedBudgets'
+import { useScopedBudgets, type BudgetInput, type BudgetRow } from '../hooks/useScopedBudgets'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
@@ -23,6 +17,7 @@ import { CategoryPicker } from '../components/CategoryPicker'
 import { ModalShell } from '../components/ModalShell'
 import { NewCategoryDialog } from '../components/NewCategoryDialog'
 import { spendingHref } from '../lib/spendingLink'
+import { describeError, errMsg } from '../lib/errors'
 
 export function BudgetsPage() {
   const {
@@ -44,7 +39,7 @@ export function BudgetsPage() {
   } = useScopedBudgets()
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const [adding, setAdding] = useState(false)
-  const [editing, setEditing] = useState<ScopedBudgetRow | null>(null)
+  const [editing, setEditing] = useState<BudgetRow | null>(null)
   const [rowError, setRowError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -76,37 +71,38 @@ export function BudgetsPage() {
   const shown = month ? rows.filter((r) => r.period === 'monthly' && r.is_active) : rows
   const notShown = rows.length - shown.length
   // This month (#589): weekly and annual budgets run on their own dates, so
-  // they sit apart from the month's cards and totals. Shared budgets are all
-  // tracked per calendar month and stay together.
-  const groupOther = !isHousehold && !month
-  const monthCards = groupOther ? shown.filter((r) => r.period === 'monthly') : shown
-  const otherCards = groupOther ? shown.filter((r) => r.period !== 'monthly') : []
-  const renderCard = (b: ScopedBudgetRow) => (
-    <BudgetCard
-      key={b.id}
-      row={b}
-      currency={b.currency ?? summary?.currency ?? ''}
-      category={categoriesById.get(b.category_id)}
-      includes={b.subcategory_ids.map((id) => categoriesById.get(id)?.name ?? `#${id}`)}
-      canMutate={canMutate}
-      drillHref={
-        // Personal only (#571): a household budget sums members'
-        // books, which have no shared transaction list.
-        !isHousehold && b.period_start && b.period_end
-          ? spendingHref({ start: b.period_start, end: b.period_end, categoryID: b.category_id, subcategoryIDs: b.subcategory_ids })
-          : undefined
-      }
-      onEdit={() => setEditing(b)}
-      onDelete={async () => {
-        if (!window.confirm('Delete this budget?')) return
-        try {
-          await remove(b.id)
-        } catch (e) {
-          setRowError(errMsg(e))
+  // they sit apart from the month's cards and totals.
+  const monthCards = shown.filter((r) => r.period === 'monthly')
+  const otherCards = shown.filter((r) => r.period !== 'monthly')
+  const renderCard = (b: BudgetRow) => {
+    const subcategoryIDs = b.spend?.category_ids.filter((id) => id !== b.category_id) ?? []
+    return (
+      <BudgetCard
+        key={b.id}
+        row={b}
+        currency={b.spend?.currency ?? summary?.currency ?? ''}
+        category={categoriesById.get(b.category_id)}
+        includes={subcategoryIDs.map((id) => categoriesById.get(id)?.name ?? `#${id}`)}
+        canMutate={canMutate}
+        drillHref={
+          // Personal only (#571): a household budget sums members'
+          // books, which have no shared transaction list.
+          !isHousehold && b.spend
+            ? spendingHref({ start: b.spend.period_start, end: b.spend.period_end, categoryID: b.category_id, subcategoryIDs })
+            : undefined
         }
-      }}
-    />
-  )
+        onEdit={() => setEditing(b)}
+        onDelete={async () => {
+          if (!window.confirm('Delete this budget?')) return
+          try {
+            await remove(b.id)
+          } catch (e) {
+            setRowError(errMsg(e))
+          }
+        }}
+      />
+    )
+  }
 
   return (
     <div>
@@ -127,7 +123,7 @@ export function BudgetsPage() {
         )}
       </div>
 
-      {!isHousehold && (rows.length > 0 || month) && (
+      {(rows.length > 0 || month) && (
         <MonthStepper month={month} onChange={setMonth} label="Budget month" />
       )}
       {/* Each past month shows the limit that applied then (#580). */}
@@ -358,7 +354,7 @@ function Stat({ label, testID, tone, children }: { label: string; testID: string
 
 type CardProps = {
   currency?: string
-  row: ScopedBudgetRow
+  row: BudgetRow
   category?: Category
   // Names of the subcategories a group budget also counts (#596).
   includes: string[]
@@ -370,9 +366,10 @@ type CardProps = {
 }
 
 function BudgetCard({ row, currency, category, includes, canMutate, drillHref, onEdit, onDelete }: CardProps) {
-  const pct = row.pct != null ? Math.min(100, Math.round(row.pct * 100)) : 0
-  const over = row.pct != null && row.pct >= 1
-  const warning = row.pct != null && row.pct >= 0.8 && !over
+  const spend = row.spend
+  const used = spend?.pct ?? 0
+  const over = used >= 1
+  const warning = used >= 0.8 && !over
   const barClass = over ? 'bg-red-500' : warning ? 'bg-amber-500' : 'bg-indigo-500'
   const name = category?.name ?? `#${row.category_id}`
   return (
@@ -396,39 +393,39 @@ function BudgetCard({ row, currency, category, includes, canMutate, drillHref, o
         )}
       </div>
       <div className="mt-3 flex items-baseline justify-between text-sm">
-        {row.spent != null ? <AmountDisplay amount={row.spent} currency={currency} /> : <span className="text-gray-400">—</span>}
-        <span className="text-xs text-gray-500">of <AmountDisplay amount={row.available ?? row.amount} currency={row.available == null ? 'USD' : currency} /></span>
+        {spend ? <AmountDisplay amount={spend.spent} currency={currency} /> : <span className="text-gray-400">—</span>}
+        <span className="text-xs text-gray-500">of <AmountDisplay amount={spend?.available ?? row.amount} currency={spend ? currency : 'USD'} /></span>
       </div>
-      {row.spending_complete === false && <PartialSpendingNote />}
-      {row.rollover && row.carryover != null && Number(row.carryover) > 0 && (
+      {spend?.spending_complete === false && <PartialSpendingNote />}
+      {row.rollover && spend && Number(spend.carryover) > 0 && (
         <p className="mt-1 text-xs text-emerald-700">
-          Includes <AmountDisplay amount={row.carryover} currency={currency} /> rolled over
+          Includes <AmountDisplay amount={spend.carryover} currency={currency} /> rolled over
           {Number(row.rollover_start) > 0 ? ' (starting balance plus unspent from earlier periods)' : ' from earlier periods'}
         </p>
       )}
       <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-gray-100">
-        <div className={['h-full', barClass].join(' ')} style={{ width: `${pct}%` }} />
+        <div className={['h-full', barClass].join(' ')} style={{ width: `${Math.min(100, Math.round(used * 100))}%` }} />
       </div>
       <div className="mt-1 flex justify-between text-xs">
         <span className={over ? 'text-red-700' : warning ? 'text-amber-700' : 'text-gray-500'}>
           {/* The share of the budget used, never "N% over": 60 of 50 is 120%
               used and 20% over, and the right-hand caption already names the
               overspend (#706). */}
-          {row.pct != null ? `${Math.round(row.pct * 100)}% used` : '—'}
+          {spend ? `${Math.round(used * 100)}% used` : '—'}
         </span>
         <span className="text-gray-500">
-          {row.remaining == null
+          {!spend
             ? ''
-            : Number(row.remaining) < 0
-              ? <><AmountDisplay amount={row.remaining.replace(/^-/, '')} currency={currency} /> over budget</>
-              : <><AmountDisplay amount={row.remaining} currency={currency} /> remaining</>}
+            : Number(spend.remaining) < 0
+              ? <><AmountDisplay amount={spend.remaining.replace(/^-/, '')} currency={currency} /> over budget</>
+              : <><AmountDisplay amount={spend.remaining} currency={currency} /> remaining</>}
         </span>
       </div>
-      {row.period_start && row.period_end && (
+      {spend && (
         <div className="mt-2 flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs">
           <span className="text-gray-400">
             {/* period_end is exclusive; rangeLabel shows the last day covered. */}
-            {rangeLabel(row.period_start, row.period_end)}
+            {rangeLabel(spend.period_start, spend.period_end)}
           </span>
           {drillHref && (
             <Link to={drillHref} className="font-medium text-indigo-600 hover:text-indigo-800">
@@ -445,9 +442,9 @@ type FormProps = {
   mode: 'create' | 'edit'
   isHousehold: boolean
   categories: Category[]
-  budget?: ScopedBudgetRow
+  budget?: BudgetRow
   onClose: () => void
-  onSubmit: (input: ScopedBudgetInput) => Promise<void>
+  onSubmit: (input: BudgetInput) => Promise<void>
 }
 
 function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSubmit }: FormProps) {
@@ -497,7 +494,7 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
         is_active: isActive,
       })
     } catch (err) {
-      const { code, message } = extractErr(err)
+      const { code, message } = describeError(err)
       if (code === 'DUPLICATE_ACTIVE_BUDGET' || code === 'UNKNOWN_CATEGORY') {
         setCategoryError(message)
       } else if (code === 'INVALID_BUDGET_AMOUNT') {
@@ -557,9 +554,7 @@ function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSub
           <span>
             Roll unspent balance into the next {period === 'monthly' ? 'month' : period === 'weekly' ? 'week' : 'year'}
             <span className="block text-xs text-gray-500">
-              {isHousehold
-                ? 'Shared budgets are tracked per calendar month; unspent balance carries month to month, and an overspent month resets it to zero.'
-                : 'You can set a starting balance. An overspent period resets the balance to zero.'}
+              You can set a starting balance. An overspent period resets the balance to zero.
             </span>
           </span>
         </label>
@@ -613,18 +608,7 @@ function Field({ label, error, children, plain }: { label: string; error?: strin
     : <label className="block text-sm">{content}</label>
 }
 
-function extractErr(err: unknown): { code: string | null; message: string } {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string; code?: string } } }).response
-    if (r?.data?.error) return { code: r.data.code ?? null, message: r.data.error }
-  }
-  if (err instanceof Error) return { code: null, message: err.message }
-  return { code: null, message: 'request failed' }
-}
 
-function errMsg(err: unknown): string {
-  return extractErr(err).message
-}
 
 // trimZeros renders a NUMERIC(30,18) string ("40.000000000000000000") as a
 // short editable value ("40"), without float conversion.

@@ -32,7 +32,7 @@ var (
 	ErrBudgetNotFound        = inputError("budget not found")
 	ErrInvalidBudgetPeriod   = inputError("period must be one of: monthly, weekly, annual")
 	ErrInvalidBudgetAmount   = inputError("amount must be > 0")
-	ErrDuplicateActiveBudget = inputError("an active budget already exists for this user, category, and period")
+	ErrDuplicateActiveBudget = inputError("an active budget already exists for this category and period")
 	ErrInvalidRolloverStart  = inputError("rollover starting balance must be >= 0")
 	ErrBudgetDateInFuture    = inputError("budget period date must not be after today")
 )
@@ -65,6 +65,7 @@ type BudgetSpend struct {
 	Currency         string `json:"currency"`
 	SpendingComplete bool   `json:"spending_complete"`
 	BudgetID         int64  `json:"budget_id"`
+	IsActive         bool   `json:"is_active"`
 	CategoryID       int64  `json:"category_id"`
 	// CategoryIDs is every category whose spending this budget counts: its
 	// own, then its subcategories without a budget of their own (#596).
@@ -241,39 +242,43 @@ func (s *BudgetService) SoftDelete(ctx context.Context, owner repository.PlanOwn
 	return nil
 }
 
-// Spend returns the current-period spend view for a budget. The period
-// window depends on the budget's `period` field; see budgetPeriodWindow.
-func (s *BudgetService) Spend(ctx context.Context, userID, id int64) (*BudgetSpend, error) {
-	return s.SpendOn(ctx, userID, id, s.now())
+// Spend returns every budget in the book against its period containing `on`,
+// so the Budgets page can step back to an earlier month (#577). Each period is
+// measured against the limit in effect then (#580). A date after today is
+// rejected.
+func (s *BudgetService) Spend(ctx context.Context, book repository.Book, on time.Time) ([]BudgetSpend, error) {
+	budgets, covers, quote, err := s.measured(ctx, book, on)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]BudgetSpend, 0, len(budgets))
+	for i := range budgets {
+		v, err := s.spendView(ctx, book, &budgets[i], covers[budgets[i].ID], on, quote)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *v)
+	}
+	return out, nil
 }
 
-// SpendOn returns the spend view for the budget period containing `on`, so
-// the Budgets page can step back to an earlier month (#577). A date after
-// today is rejected. Each period is measured against the limit in effect
-// then (#580).
-func (s *BudgetService) SpendOn(ctx context.Context, userID, id int64, on time.Time) (*BudgetSpend, error) {
-	now := s.now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	if !on.UTC().Before(today.AddDate(0, 0, 1)) {
-		return nil, ErrBudgetDateInFuture
+// measured loads what every spending view needs: the book's budgets, the
+// categories each one counts and the currency they are compared in.
+func (s *BudgetService) measured(ctx context.Context, book repository.Book, on time.Time) ([]model.Budget, map[int64][]int64, repository.BudgetQuote, error) {
+	var quote repository.BudgetQuote
+	if !on.UTC().Before(s.now().UTC().Truncate(24*time.Hour).AddDate(0, 0, 1)) {
+		return nil, nil, quote, ErrBudgetDateInFuture
 	}
-	b, err := s.Get(ctx, repository.UserOwner(userID), id)
+	budgets, err := s.repo.List(ctx, book.Plans)
 	if err != nil {
-		return nil, err
+		return nil, nil, quote, fmt.Errorf("list budgets: %w", err)
 	}
-	budgets, err := s.repo.List(ctx, repository.UserOwner(userID))
+	covers, err := s.coverage(ctx, book, budgets)
 	if err != nil {
-		return nil, fmt.Errorf("list budgets: %w", err)
+		return nil, nil, quote, err
 	}
-	covers, err := s.coverage(ctx, userID, budgets)
-	if err != nil {
-		return nil, err
-	}
-	quote, err := s.repo.BudgetQuote(ctx, userID, on)
-	if err != nil {
-		return nil, err
-	}
-	return s.spendView(ctx, userID, b, covers[b.ID], on, quote)
+	quote, err = s.repo.BudgetQuote(ctx, book, on)
+	return budgets, covers, quote, err
 }
 
 // coverage maps each budget's id to the categories whose spending it counts
@@ -281,8 +286,8 @@ func (s *BudgetService) SpendOn(ctx context.Context, userID, id int64, on time.T
 // active budget of its own. A subcategory's spending therefore belongs to at
 // most one budget — its own if it has one, else its group's — so budgets
 // never count the same dollar twice. Categories nest one level at most.
-func (s *BudgetService) coverage(ctx context.Context, userID int64, budgets []model.Budget) (map[int64][]int64, error) {
-	cats, err := s.catRepo.List(ctx, userID)
+func (s *BudgetService) coverage(ctx context.Context, book repository.Book, budgets []model.Budget) (map[int64][]int64, error) {
+	cats, err := s.catRepo.List(ctx, book.CurrencyOf)
 	if err != nil {
 		return nil, fmt.Errorf("list categories: %w", err)
 	}
@@ -305,20 +310,20 @@ func (s *BudgetService) coverage(ctx context.Context, userID int64, budgets []mo
 	return out, nil
 }
 
-// spendView is SpendOn for a budget already resolved through an owner-scoped
-// read; cats is its coverage.
-func (s *BudgetService) spendView(ctx context.Context, userID int64, b *model.Budget, cats []int64, on time.Time, quote repository.BudgetQuote) (*BudgetSpend, error) {
+// spendView is one of the book's budgets on a day; cats is its coverage.
+func (s *BudgetService) spendView(ctx context.Context, book repository.Book, b *model.Budget, cats []int64, on time.Time, quote repository.BudgetQuote) (*BudgetSpend, error) {
 	from, to := budgetPeriodWindow(b.Period, on)
-	spent, err := s.repo.CurrentPeriodSpend(ctx, userID, quote.AssetID, cats, from, to)
+	spend, err := s.repo.SpendByPeriod(ctx, book, quote.AssetID, cats, periodUnit(b.Period), from, to)
 	if err != nil {
 		return nil, fmt.Errorf("compute spend: %w", err)
 	}
+	spent := spend[from]
 	limits, err := s.limits(ctx, b)
 	if err != nil {
 		return nil, err
 	}
 	limit := limits.at(from).Mul(quote.USDRate)
-	carry, err := s.carryoverWith(ctx, userID, quote.USDAssetID, b, cats, limits, from)
+	carry, err := s.carryover(ctx, book, quote.USDAssetID, b, cats, limits, from)
 	if err != nil {
 		return nil, err
 	}
@@ -332,6 +337,7 @@ func (s *BudgetService) spendView(ctx context.Context, userID int64, b *model.Bu
 	}
 	return &BudgetSpend{
 		BudgetID:         b.ID,
+		IsActive:         b.IsActive,
 		CategoryID:       b.CategoryID,
 		CategoryIDs:      cats,
 		Period:           b.Period,
@@ -385,29 +391,16 @@ type UnbudgetedSpend struct {
 // MonthSummary returns the budget summary for the month containing on
 // (#589). Each budget's figures come from the same per-budget view as its
 // card, so the summary always matches the cards on screen.
-func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.Time) (*BudgetMonthSummary, error) {
-	now := s.now().UTC()
-	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
-	if !on.UTC().Before(today.AddDate(0, 0, 1)) {
-		return nil, ErrBudgetDateInFuture
-	}
-	from, to := budgetPeriodWindow(BudgetPeriodMonthly, on)
-	budgets, err := s.repo.List(ctx, repository.UserOwner(userID))
-	if err != nil {
-		return nil, fmt.Errorf("list budgets: %w", err)
-	}
-	quote, err := s.repo.BudgetQuote(ctx, userID, on)
+func (s *BudgetService) MonthSummary(ctx context.Context, book repository.Book, on time.Time) (*BudgetMonthSummary, error) {
+	budgets, covers, quote, err := s.measured(ctx, book, on)
 	if err != nil {
 		return nil, err
 	}
+	from, to := budgetPeriodWindow(BudgetPeriodMonthly, on)
 	out := &BudgetMonthSummary{
 		Currency: quote.Symbol, SpendingComplete: true,
 		Month: from.Format("2006-01"), PeriodStart: from, PeriodEnd: to,
 		Unbudgeted: []UnbudgetedSpend{},
-	}
-	covers, err := s.coverage(ctx, userID, budgets)
-	if err != nil {
-		return nil, err
 	}
 	budgeted := map[int64]bool{}
 	for i := range budgets {
@@ -415,7 +408,7 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 		if b.Period != BudgetPeriodMonthly || !b.IsActive {
 			continue
 		}
-		v, err := s.spendView(ctx, userID, b, covers[b.ID], on, quote)
+		v, err := s.spendView(ctx, book, b, covers[b.ID], on, quote)
 		if err != nil {
 			return nil, err
 		}
@@ -431,7 +424,7 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 	out.Available = out.Budgeted.Add(out.Carryover)
 	out.Remaining = out.Available.Sub(out.SpentInBudgets)
 
-	spend, err := s.repo.SpendAllCategoriesInRange(ctx, userID, quote.AssetID, from, to)
+	spend, err := s.repo.SpendByCategory(ctx, book, quote.AssetID, from, to)
 	if err != nil {
 		return nil, fmt.Errorf("month spending: %w", err)
 	}
@@ -450,10 +443,10 @@ func (s *BudgetService) MonthSummary(ctx context.Context, userID int64, on time.
 	return out, nil
 }
 
-// carryoverWith returns the balance rolled into the period starting at
+// carryover returns the balance rolled into the period starting at
 // currentFrom, counted from the period the budget was created in. Zero unless
 // b.Rollover; see RolloverBalance.
-func (s *BudgetService) carryoverWith(ctx context.Context, userID, usdID int64, b *model.Budget, cats []int64, limits budgetLimits, currentFrom time.Time) (repository.BudgetActual, error) {
+func (s *BudgetService) carryover(ctx context.Context, book repository.Book, usdID int64, b *model.Budget, cats []int64, limits budgetLimits, currentFrom time.Time) (repository.BudgetActual, error) {
 	if !b.Rollover {
 		return repository.BudgetActual{}, nil
 	}
@@ -462,19 +455,14 @@ func (s *BudgetService) carryoverWith(ctx context.Context, userID, usdID int64, 
 	if currentFrom.Before(start) {
 		return repository.BudgetActual{}, nil
 	}
-	unit := map[string]string{BudgetPeriodWeekly: "week", BudgetPeriodAnnual: "year"}[b.Period]
-	if unit == "" {
-		unit = "month"
-	}
-	spend, err := s.repo.SpendByPeriod(ctx, userID, usdID, cats, unit, start, currentFrom)
+	spend, err := s.repo.SpendByPeriod(ctx, book, usdID, cats, periodUnit(b.Period), start, currentFrom)
 	if err != nil {
 		return repository.BudgetActual{}, fmt.Errorf("compute rollover: %w", err)
 	}
 	return RolloverBalance(b.Period, b.RolloverStart, start, currentFrom, limits.at, spend), nil
 }
 
-// RolloverBalance is the balance carried into the period starting at current,
-// for personal and household budgets alike. It starts at opening in the
+// RolloverBalance is the balance carried into the period starting at current. It starts at opening in the
 // budget's first period; each completed period adds the limit in effect for it
 // (#580) less its spending, and the balance never goes below zero, so an
 // overspent period does not penalize later ones.
@@ -502,34 +490,31 @@ func (s *BudgetService) limits(ctx context.Context, b *model.Budget) (budgetLimi
 	return budgetLimits{history: h, current: b.Amount}, nil
 }
 
-// at returns the limit for the period starting at periodStart; see LimitAt.
-func (l budgetLimits) at(periodStart time.Time) decimal.Decimal {
-	return LimitAt(l.history, l.current, periodStart)
-}
-
-// LimitAt returns a budget's limit for the period starting at periodStart,
-// given its limit history (#580, oldest first) and current amount: the latest
+// at returns the limit for the period starting at periodStart: the latest
 // entry effective on or before it. The latest entry is always the budget's
-// current amount (budgets.amount is canonical during the expand stage); a
-// period before the first entry uses the first entry, the oldest limit known.
-// Personal and household rollover share it (#663).
-func LimitAt(history []model.BudgetAmount, current decimal.Decimal, periodStart time.Time) decimal.Decimal {
-	n := len(history)
-	if n == 0 {
-		return current
-	}
-	day := time.Date(periodStart.Year(), periodStart.Month(), periodStart.Day(), 0, 0, 0, 0, time.UTC)
-	i := n - 1
-	for i >= 0 && history[i].EffectiveFrom.UTC().After(day) {
+// current amount. A period before the first entry uses that first entry, the
+// oldest limit known.
+func (l budgetLimits) at(periodStart time.Time) decimal.Decimal {
+	i := len(l.history) - 1
+	for i > 0 && l.history[i].EffectiveFrom.UTC().After(periodStart) {
 		i--
 	}
-	if i == n-1 {
-		return current
+	if i == len(l.history)-1 {
+		return l.current
 	}
-	if i < 0 {
-		i = 0
+	return l.history[i].Amount
+}
+
+// periodUnit is the calendar unit Postgres groups a budget's period by.
+func periodUnit(period string) string {
+	switch period {
+	case BudgetPeriodWeekly:
+		return "week"
+	case BudgetPeriodAnnual:
+		return "year"
+	default:
+		return "month"
 	}
-	return history[i].Amount
 }
 
 func prevPeriodStart(period string, from time.Time) time.Time {

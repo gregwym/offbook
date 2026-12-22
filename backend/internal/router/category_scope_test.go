@@ -19,7 +19,7 @@ import (
 )
 
 // TestCategoryScopeLifecycle covers the instance-wide shared catalog:
-// two households and an unhoused account see one catalog, leaving/rejoining a
+// two households and an unhoused account see one catalog, leaving a
 // household changes nothing, an admin edit is immediately global, ordinary
 // members cannot forge maintenance requests, family budgets can use a shared
 // custom category, and category visibility never widens ledger reads.
@@ -147,19 +147,6 @@ func TestCategoryScopeLifecycle(t *testing.T) {
 		}
 	}
 
-	// Leaving and rejoining a household (or moving between households) does
-	// not change category visibility or require migration.
-	check(db.Model(&model.HouseholdMember{}).Where("household_id = ? AND user_id = ?", houseA.ID, alice.ID).
-		Update("left_at", time.Now().Add(-time.Hour)).Error)
-	if got := listNames(aliceCookie); got[parent.ID] != "Shared Host" {
-		t.Fatalf("catalog changed after leaving household: %v", got)
-	}
-	check(db.Model(&model.HouseholdMember{}).Where("household_id = ? AND user_id = ?", houseA.ID, alice.ID).
-		Update("left_at", nil).Error)
-	if got := listNames(aliceCookie); got[child.ID] != "Shared Child" {
-		t.Fatalf("catalog changed after rejoining household: %v", got)
-	}
-
 	// An admin rename/move is immediately visible to all accounts with the same ID.
 	decode(request("PATCH", fmt.Sprintf("/categories/%d", parent.ID), `{"name":"Shared Host Renamed"}`, adminCookie, http.StatusOK), &parent)
 	var moved struct {
@@ -197,7 +184,7 @@ func TestCategoryScopeLifecycle(t *testing.T) {
 	}
 
 	// A household budget can select the shared custom category.
-	sharedBudget := request("POST", fmt.Sprintf("/households/%d/shared-budgets", houseA.ID),
+	sharedBudget := request("POST", "/budgets?scope=household",
 		fmt.Sprintf(`{"category_id":%d,"period":"monthly","amount":"250"}`, child.ID), aliceCookie, http.StatusCreated)
 	if !strings.Contains(sharedBudget.Body.String(), fmt.Sprintf(`"category_id":%d`, child.ID)) {
 		t.Fatalf("shared budget did not keep shared category: %s", sharedBudget.Body)

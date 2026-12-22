@@ -306,8 +306,6 @@ func TestAccountService_Create_OpeningBalanceIsLedgerFact(t *testing.T) {
 	// derivation; the repo no longer computes it).
 	dashSvc := service.NewDashboardService(
 		repository.NewDashboardRepository(g),
-		repository.NewTransactionRepository(g),
-		repository.NewUserRepository(g),
 		valuation.NewService(
 			repository.NewPositionRepository(g),
 			repository.NewPriceRepository(g),
@@ -315,7 +313,7 @@ func TestAccountService_Create_OpeningBalanceIsLedgerFact(t *testing.T) {
 			repository.NewAccountRepository(g),
 		),
 	)
-	summary, err := dashSvc.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	summary, err := dashSvc.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}

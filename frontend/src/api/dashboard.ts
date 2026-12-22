@@ -1,5 +1,7 @@
-import { apiClient, type ApiItem, type ApiList } from './client'
+import { apiClient, unwrap, type ApiItem } from './client'
+import { inScope } from './scope'
 import type {
+  AccountBalance,
   AssetClassAllocation,
   CashFlowMonth,
   CategoryTrendItem,
@@ -10,56 +12,33 @@ import type {
   RecurringItem,
   SpendByCategoryItem,
 } from '../types/dashboard'
-
-export async function getDashboardSummary(period: DashboardPeriod): Promise<DashboardSummary> {
-  const res = await apiClient.get<ApiItem<DashboardSummary>>('/dashboard/summary', {
-    params: { period },
-  })
-  return res.data.data
-}
+import type { Scope } from '../types/scope'
 
 // window is a [from, to) pair of YYYY-MM-DD dates; omitted = current month.
 export type DateWindow = { from: string; to: string }
 
-export async function getSpendByCategory(window?: DateWindow): Promise<SpendByCategoryItem[]> {
-  const res = await apiClient.get<ApiList<SpendByCategoryItem>>('/dashboard/spend-by-category', {
-    params: window,
-  })
-  return res.data.data
-}
+// month (YYYY-MM) is the last month of a series (#609, #611); omitted = now.
 
-// month (YYYY-MM) anchors the window's last month (#609); omitted = now.
-export async function getCashFlow(months = 12, month?: string): Promise<CashFlowMonth[]> {
-  const res = await apiClient.get<ApiList<CashFlowMonth>>('/dashboard/cash-flow', { params: { months, month } })
-  return res.data.data
-}
+export const getDashboardSummary = (scope: Scope, period: DashboardPeriod) =>
+  unwrap(apiClient.get<ApiItem<DashboardSummary>>('/dashboard/summary', inScope(scope, { period })))
 
-export async function getNetWorth(months = 12): Promise<NetWorthPoint[]> {
-  const res = await apiClient.get<ApiList<NetWorthPoint>>('/dashboard/net-worth', { params: { months } })
-  return res.data.data
-}
+export const getAccountBalances = (scope: Scope) => unwrap(apiClient.get<ApiItem<AccountBalance[]>>('/dashboard/accounts', inScope(scope)))
 
-export async function getAllocation(): Promise<AssetClassAllocation[]> {
-  const res = await apiClient.get<ApiList<AssetClassAllocation>>('/dashboard/allocation')
-  return res.data.data
-}
+export const getSpendByCategory = (scope: Scope, window?: DateWindow) =>
+  unwrap(apiClient.get<ApiItem<SpendByCategoryItem[]>>('/dashboard/spend-by-category', inScope(scope, window)))
 
-// month (YYYY-MM) anchors the window's last month (#611); omitted = current.
-export async function getCategoryTrend(months = 6, month?: string): Promise<CategoryTrendItem[]> {
-  const res = await apiClient.get<ApiList<CategoryTrendItem>>('/dashboard/category-trend', {
-    params: { months, month },
-  })
-  return res.data.data
-}
+export const getCashFlow = (scope: Scope, months: number, month?: string) =>
+  unwrap(apiClient.get<ApiItem<CashFlowMonth[]>>('/dashboard/cash-flow', inScope(scope, { months, month })))
 
-export async function getTopMerchants(limit = 10, window?: DateWindow): Promise<MerchantSpendItem[]> {
-  const res = await apiClient.get<ApiList<MerchantSpendItem>>('/dashboard/top-merchants', {
-    params: { limit, ...window },
-  })
-  return res.data.data
-}
+export const getNetWorth = (scope: Scope, months: number) =>
+  unwrap(apiClient.get<ApiItem<NetWorthPoint[]>>('/dashboard/net-worth', inScope(scope, { months })))
 
-export async function getRecurring(): Promise<RecurringItem[]> {
-  const res = await apiClient.get<ApiList<RecurringItem>>('/dashboard/recurring')
-  return res.data.data
-}
+export const getAllocation = (scope: Scope) => unwrap(apiClient.get<ApiItem<AssetClassAllocation[]>>('/dashboard/allocation', inScope(scope)))
+
+export const getCategoryTrend = (scope: Scope, months: number, month?: string) =>
+  unwrap(apiClient.get<ApiItem<CategoryTrendItem[]>>('/dashboard/category-trend', inScope(scope, { months, month })))
+
+export const getTopMerchants = (scope: Scope, limit: number, window?: DateWindow) =>
+  unwrap(apiClient.get<ApiItem<MerchantSpendItem[]>>('/dashboard/top-merchants', inScope(scope, { limit, ...window })))
+
+export const getRecurring = (scope: Scope) => unwrap(apiClient.get<ApiItem<RecurringItem[]>>('/dashboard/recurring', inScope(scope)))

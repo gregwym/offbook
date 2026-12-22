@@ -7,6 +7,8 @@ import (
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // DashboardSummaryAggregates is the raw aggregate output from a single
@@ -54,64 +56,6 @@ type CashFlowMonth struct {
 	Net      decimal.Decimal
 }
 
-// DashboardRepository runs the read-only aggregation queries that power the
-// dashboard. All queries are scoped to the requesting user_id.
-type DashboardRepository interface {
-	Summarize(ctx context.Context, userID int64, from, to time.Time) (*DashboardSummaryAggregates, error)
-	// SpendByCategory returns SUM(-amount) FILTER (amount < 0) grouped by
-	// category over [from, to). Outflows only — inflows excluded. Transfers
-	// excluded (internal moves are not spending). Ordered by amount DESC.
-	SpendByCategory(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error)
-	// CashFlowByMonth returns one row per month for the last `months`
-	// calendar months ending at the month containing `now`. Income/outflow
-	// are positive; transfers excluded.
-	CashFlowByMonth(ctx context.Context, userID int64, now time.Time, months int) ([]CashFlowMonth, error)
-	// TradeSummaryByKind aggregates security-leg counts and gross
-	// notional (|security qty × latest_price_to_primary|) over [from, to),
-	// grouped by the asset's kind ('equity', 'crypto', …). Fiat legs are
-	// excluded by construction (a trade's security leg is never fiat).
-	// Returns rows ordered by gross DESC.
-	TradeSummaryByKind(ctx context.Context, userID int64, from, to time.Time) ([]TradeKindAggregate, error)
-	HasPendingHoldings(ctx context.Context, userID int64) (bool, error)
-	// ListPositionsForAllocation returns every nonzero live position owned by the
-	// user with its asset kind, for the personal allocation rollup (#341) —
-	// the user-scoped analogue of the household aggregator repo method of
-	// the same name. Pricing is NOT done in SQL: the caller values each
-	// position through the shared valuation derivation so an unpriced asset
-	// surfaces as incomplete rather than silently $0 (#282).
-	ListPositionsForAllocation(ctx context.Context, userID int64) ([]AllocationPosition, error)
-	// CategoryTrend returns SUM(-amount) FILTER (amount < 0) grouped by
-	// (category, month) for the trailing `months` calendar months ending at
-	// the month containing `now` (#367). Same flow + transfer-excluded
-	// filter as SpendByCategory. Only (category, month) pairs with nonzero
-	// spend are returned — the caller zero-fills the grid.
-	CategoryTrend(ctx context.Context, userID int64, now time.Time, months int) ([]CategoryMonthAmount, error)
-	// TopMerchants returns outflow spend + transaction count grouped by
-	// merchant (COALESCE(merchant_name, description_clean, description))
-	// over [from, to) (#367). Same flow + transfer-excluded filter as
-	// SpendByCategory. Ordered by amount DESC, capped at limit.
-	TopMerchants(ctx context.Context, userID int64, from, to time.Time, limit int) ([]MerchantSpendItem, error)
-	// RecurringCandidates returns every flow, non-transfer, outflow
-	// transaction across the user's full history (#368) — merchant, amount,
-	// date — ordered by merchant then date ascending. No cadence or
-	// tolerance logic runs in SQL; the caller clusters these into recurring-
-	// charge candidates in Go so the detection rules stay in one reviewable,
-	// unit-testable place.
-	RecurringCandidates(ctx context.Context, userID int64) ([]RecurringTxnRow, error)
-	// LatestTransactionDate returns the newest transaction_date across the
-	// user's live transactions — the book's data horizon (#653). Recurring
-	// detection measures "has this charge stopped?" against it rather than
-	// the wall clock, so a book that is simply behind on imports doesn't
-	// read as every subscription cancelled. Nil when the book is empty.
-	LatestTransactionDate(ctx context.Context, userID int64) (*time.Time, error)
-	// EarliestFlowDate returns the oldest transaction_date across the
-	// user's live flow rows — where the book's income/spending history
-	// starts (#692). The month-over-month trend averages only months on or
-	// after it, so months before the user had any data don't read as zero
-	// spending. Nil when the book has no flow rows.
-	EarliestFlowDate(ctx context.Context, userID int64) (*time.Time, error)
-}
-
 // CategoryMonthAmount is one (category, month) bucket of the month-over-month
 // spending trend. Amount is positive (outflow sign flipped), same convention
 // as CategorySpendItem.
@@ -151,243 +95,283 @@ type RecurringTxnRow struct {
 	Date     time.Time
 }
 
-type dashboardRepo struct {
+// Holding is what an account holds of one asset, before it is priced.
+type Holding struct {
+	AccountID          int64
+	AssetID            int64
+	Quantity           decimal.Decimal
+	Kind               string
+	Symbol             string
+	BalanceUnconfirmed bool
+	// AccountCurrencyID is the currency the account reports its balance in.
+	// AccountCurrency is its symbol, empty when it is not a real currency.
+	AccountCurrencyID int64
+	AccountCurrency   string
+}
+
+// DashboardRepository runs the read-only queries behind reports. Every query
+// takes the Book it may read. Holdings are not priced here: the caller values
+// them through the one valuation derivation, so a missing price surfaces as
+// incomplete instead of a silent $0 (#282).
+type DashboardRepository struct {
 	db *gorm.DB
 }
 
-func NewDashboardRepository(db *gorm.DB) DashboardRepository {
-	return &dashboardRepo{db: db}
+func NewDashboardRepository(db *gorm.DB) *DashboardRepository {
+	return &DashboardRepository{db: db}
 }
 
-// Summarize aggregates over [from, to) for the given user. Net worth +
-// account count are NOT period-scoped (current state of the books);
-// income/spending/transaction count + by-category ARE period-scoped.
-// Income/spending and by-category both exclude spend_lines' is_transfer
-// lines (the Transfer category or hidden, #814) — money moving between the
-// user's own accounts is not income or spending — same convention as
-// SpendByCategory/CashFlowByMonth below.
-func (r *dashboardRepo) Summarize(ctx context.Context, userID int64, from, to time.Time) (*DashboardSummaryAggregates, error) {
-	out := &DashboardSummaryAggregates{}
+// Currency is the currency the book reports in.
+func (r *DashboardRepository) Currency(ctx context.Context, book Book) (model.Asset, error) {
+	var currency model.Asset
+	err := reportCurrency(r.db.WithContext(ctx), book).Scan(&currency).Error
+	if err == nil && currency.ID == 0 {
+		err = ErrNotFound
+	}
+	return currency, err
+}
 
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT COUNT(*)
-		FROM accounts
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-	`, userID).Scan(&out.AccountCount).Error; err != nil {
+// Summarize aggregates over [from, to). The account count is current; income,
+// spending, transaction count and categories belong to the period. Transfers
+// and hidden lines are excluded, as in every other report.
+func (r *DashboardRepository) Summarize(ctx context.Context, book Book, from, to time.Time) (*DashboardSummaryAggregates, error) {
+	out := &DashboardSummaryAggregates{}
+	db := r.db.WithContext(ctx)
+
+	condition, value := book.Balances.where("user_id", "id")
+	if err := db.Table("accounts").Where("deleted_at IS NULL").Where(condition, value).
+		Count(&out.AccountCount).Error; err != nil {
+		return nil, err
+	}
+	condition, value = book.Flows.where("user_id", "account_id")
+	if err := db.Table("transactions").
+		Where("deleted_at IS NULL AND transaction_date >= ? AND transaction_date < ?", from, to).
+		Where(condition, value).
+		Count(&out.TransactionCount).Error; err != nil {
 		return nil, err
 	}
 
-	db := r.db.WithContext(ctx)
-	totals, err := reportPeriod(db, personalSpendLines(db, userID), from, to)
+	totals, err := reportPeriod(db, spendLines(db, book), from, to)
 	if err != nil {
 		return nil, err
 	}
 	out.Income, out.Spending, out.FlowComplete = totals.Inflow, totals.Outflow, totals.Complete
-
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT COUNT(*)
-		FROM transactions
-		WHERE deleted_at IS NULL
-		  AND user_id = ?
-		  AND transaction_date >= ?
-		  AND transaction_date <  ?
-	`, userID, from, to).Scan(&out.TransactionCount).Error; err != nil {
-		return nil, err
-	}
-
-	out.ByCategory, err = signedCategories(db, personalSpendLines(db, userID), from, to)
-	if err != nil {
-		return nil, err
-	}
-
-	return out, nil
+	out.ByCategory, err = signedCategories(db, spendLines(db, book), from, to)
+	return out, err
 }
 
-// SpendByCategory: outflows only, transfers excluded, grouped + sorted.
-func (r *dashboardRepo) SpendByCategory(ctx context.Context, userID int64, from, to time.Time) ([]CategorySpendItem, error) {
+// SpendByCategory is spending net of refunds by category over [from, to),
+// largest first.
+func (r *DashboardRepository) SpendByCategory(ctx context.Context, book Book, from, to time.Time) ([]CategorySpendItem, error) {
 	db := r.db.WithContext(ctx)
-	lines := personalSpendLines(db, userID)
-	return reportCategories(db, lines, from, to)
+	return reportCategories(db, spendLines(db, book), from, to)
 }
 
-// CashFlowByMonth: bucket transactions by month for the trailing `months`
-// calendar months. Inflow = SUM(amount) WHERE amount > 0; Outflow =
-// SUM(-amount) WHERE amount < 0; both positive. Transfers excluded.
-//
-// We pre-build the month skeleton in Go so empty months still appear with
-// zeros — a chart that drops a flat month is a UX regression.
-func (r *dashboardRepo) CashFlowByMonth(ctx context.Context, userID int64, now time.Time, months int) ([]CashFlowMonth, error) {
-	if months <= 0 {
-		months = 12
-	}
+// CashFlowByMonth returns one row for each of the last `months` calendar
+// months ending with the one containing `through`. Quiet months are zero.
+func (r *DashboardRepository) CashFlowByMonth(ctx context.Context, book Book, through time.Time, months int) ([]CashFlowMonth, error) {
 	db := r.db.WithContext(ctx)
-	lines := personalSpendLines(db, userID)
-	return reportCashFlow(db, lines, now, months)
+	return reportCashFlow(db, spendLines(db, book), through, months)
 }
 
-// TradeSummaryByKind walks paired trade rows (security legs only, fiat
-// excluded) in [from, to) and rolls them up by asset kind. Gross value
-// is |security qty × latest_price_to_primary| — i.e. the security
-// leg's notional expressed in the user's primary currency. Trades
-// without a fresh price land in the row but contribute 0 to gross
-// (same soft-fallback as net worth).
-func (r *dashboardRepo) TradeSummaryByKind(ctx context.Context, userID int64, from, to time.Time) ([]TradeKindAggregate, error) {
-	type row struct {
-		Kind     string
-		LegCount int64
-		Gross    string
-	}
-	var rows []row
-	if err := r.db.WithContext(ctx).Raw(`
-		SELECT
-			a.kind AS kind,
-			COUNT(*) AS leg_count,
-			COALESCE(SUM(
-				ABS(t.amount) * COALESCE((
-					SELECT pr.price FROM prices pr
-					WHERE pr.asset_id = t.asset_id
-					  AND pr.quote_asset_id = u.primary_currency_asset_id
-					  AND pr.as_of <= NOW()
-					ORDER BY pr.as_of DESC
-					LIMIT 1
-				), 0)
-			), 0)::text AS gross
+// CategoryTrend is spending by (category, month) over the last `months`
+// calendar months. Months without spending are absent.
+func (r *DashboardRepository) CategoryTrend(ctx context.Context, book Book, through time.Time, months int) ([]CategoryMonthAmount, error) {
+	db := r.db.WithContext(ctx)
+	return reportCategoryTrend(db, spendLines(db, book), through, months)
+}
+
+// TopMerchants is spending net of refunds by merchant over [from, to), largest
+// first. A row without a merchant name uses its description.
+func (r *DashboardRepository) TopMerchants(ctx context.Context, book Book, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
+	db := r.db.WithContext(ctx)
+	return reportTopMerchants(db, spendLines(db, book), from, to, limit)
+}
+
+// TradeSummaryByKind counts trades over [from, to) by the kind of asset, with
+// their value at today's price. Fiat legs are excluded.
+func (r *DashboardRepository) TradeSummaryByKind(ctx context.Context, book Book, from, to time.Time) ([]TradeKindAggregate, error) {
+	db := r.db.WithContext(ctx)
+	condition, value := book.Flows.where("t.user_id", "t.account_id")
+	var rows []TradeKindAggregate
+	err := db.Raw(`
+		SELECT a.kind, COUNT(*) AS leg_count,
+		       COALESCE(SUM(ABS(t.amount) * price.price), 0) AS gross_value
 		FROM transactions t
 		JOIN assets a ON a.id = t.asset_id
-		JOIN users  u ON u.id = t.user_id
+		CROSS JOIN (?) quote
+		LEFT JOIN LATERAL (
+			SELECT p.price FROM prices p
+			WHERE p.asset_id = t.asset_id AND p.quote_asset_id = quote.id AND p.as_of <= NOW()
+			ORDER BY p.as_of DESC LIMIT 1
+		) price ON TRUE
 		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
 		  AND t.transfer_pair_id IS NOT NULL
 		  AND a.kind <> 'fiat'
-		  AND t.transaction_date >= ?
-		  AND t.transaction_date <  ?
+		  AND t.transaction_date >= ? AND t.transaction_date < ?
+		  AND `+condition+`
 		GROUP BY a.kind
-		ORDER BY gross DESC
-	`, userID, from, to).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]TradeKindAggregate, 0, len(rows))
-	for _, r := range rows {
-		gross, _ := decimal.NewFromString(r.Gross)
-		out = append(out, TradeKindAggregate{Kind: r.Kind, LegCount: r.LegCount, GrossValue: gross})
-	}
-	return out, nil
+		ORDER BY gross_value DESC
+	`, reportCurrency(db, book), from, to, value).Scan(&rows).Error
+	return rows, err
 }
 
-func (r *dashboardRepo) HasPendingHoldings(ctx context.Context, userID int64) (bool, error) {
+// HasPendingHoldings reports whether an account still waits for its first
+// holdings from the bank.
+func (r *DashboardRepository) HasPendingHoldings(ctx context.Context, accounts AccountSet) (bool, error) {
+	condition, value := accounts.where("a.user_id", "a.id")
 	var pending bool
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT EXISTS (
 			SELECT 1 FROM accounts a
-			WHERE a.deleted_at IS NULL AND a.user_id = ? AND `+holdingsPendingSQL+`
-		)
-	`, userID).Scan(&pending).Error
+			WHERE a.deleted_at IS NULL AND `+condition+` AND `+holdingsPendingSQL+`
+		)`, value).Scan(&pending).Error
 	return pending, err
 }
 
-func (r *dashboardRepo) ListPositionsForAllocation(ctx context.Context, userID int64) ([]AllocationPosition, error) {
-	var rows []AllocationPosition
+// Holdings returns what the accounts hold now, without zero quantities.
+func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet) ([]Holding, error) {
+	condition, value := accounts.where("p.user_id", "p.account_id")
+	var rows []Holding
 	err := r.db.WithContext(ctx).Raw(`
-		SELECT p.asset_id  AS asset_id,
-		       p.quantity, ass.kind, ass.symbol,
-		       `+currentUnconfirmedSQL+` AS balance_unconfirmed
+		SELECT p.account_id, p.asset_id, p.quantity, held.kind, held.symbol,
+		       `+currentUnconfirmedSQL+` AS balance_unconfirmed,
+		       a.primary_quote_asset_id AS account_currency_id, currency.symbol AS account_currency
 		FROM `+currentPositionsSQL+`
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id AND a.deleted_at IS NULL
-		JOIN assets   ass ON ass.id = p.asset_id
-		WHERE p.deleted_at IS NULL AND p.user_id = ? AND p.quantity <> 0
-		ORDER BY ass.kind, p.asset_id
-	`, userID).Scan(&rows).Error
+		JOIN assets held ON held.id = p.asset_id
+		LEFT JOIN assets currency ON currency.id = a.primary_quote_asset_id AND currency.kind = 'fiat'
+		WHERE p.quantity <> 0 AND `+condition+`
+		ORDER BY held.kind, held.symbol, p.asset_id, p.account_id
+	`, value).Scan(&rows).Error
 	return rows, err
 }
 
-// CategoryTrend: outflows only, transfers excluded, grouped by (category,
-// month) over the trailing `months` calendar months ending at the month
-// containing `now`. Mirrors SpendByCategory's filter, bucketed by month.
-func (r *dashboardRepo) CategoryTrend(ctx context.Context, userID int64, now time.Time, months int) ([]CategoryMonthAmount, error) {
-	db := r.db.WithContext(ctx)
-	return reportCategoryTrend(db, personalSpendLines(db, userID), now, months)
+// HoldingsAt returns what the accounts held at a past instant, one row per
+// asset: the sum of the ledger up to then. The caller values it in a single
+// currency, so no account is named.
+//
+// An opening_balance row is the balance before an asset's first known row
+// (ADR-0017), whatever date it was written on. Months before a statement or a
+// connection therefore include the starting balance (#528). Before the first
+// row the history is unknown and nothing is returned (#680).
+func (r *DashboardRepository) HoldingsAt(ctx context.Context, accounts AccountSet, at time.Time) ([]Holding, error) {
+	condition, value := accounts.where("user_id", "account_id")
+	args := []any{model.KindOpeningBalance, at, value, at}
+	positions := trendPositions(at, accounts, &args)
+	var rows []Holding
+	err := r.db.WithContext(ctx).Raw(`
+		WITH balances AS (
+			SELECT user_id, account_id, asset_id,
+			       SUM(amount) FILTER (WHERE kind = ? OR transaction_date <= ?) AS quantity
+			FROM transactions
+			WHERE deleted_at IS NULL AND `+condition+`
+			GROUP BY user_id, account_id, asset_id
+			HAVING MIN(transaction_date) <= ?
+		)
+		SELECT p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
+		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed
+		FROM (`+positions+`) p
+		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
+		JOIN assets held ON held.id = p.asset_id
+		GROUP BY p.asset_id, held.kind, held.symbol
+		HAVING SUM(p.quantity) <> 0
+		ORDER BY held.kind, held.symbol, p.asset_id
+	`, args...).Scan(&rows).Error
+	return rows, err
 }
 
-// TopMerchants: net spend grouped by merchant over [from, to). It reads
-// spend_lines with SpendByCategory's predicate, so refunds net against
-// their merchant and hidden/transfer rows drop out exactly as they do for
-// categories and budgets (#532); merchants with no net spend are omitted.
-// Merchant resolves from merchant_name, falling back to description_clean
-// then the raw description — the same precedence Plaid sync + manual entry
-// populate, so every spending row lands under some label even when
-// merchant_name is unset (manual/CSV rows).
-func (r *dashboardRepo) TopMerchants(ctx context.Context, userID int64, from, to time.Time, limit int) ([]MerchantSpendItem, error) {
-	db := r.db.WithContext(ctx)
-	return reportTopMerchants(db, personalSpendLines(db, userID), from, to, limit)
-}
-
-// RecurringCandidates: flow outflow rows outside the Transfers category
-// across all history (the same transfer rule as spend_lines),
-// same merchant resolution as TopMerchants, ordered by merchant then date
-// so the service can walk each merchant's chronological history in one pass.
-func (r *dashboardRepo) RecurringCandidates(ctx context.Context, userID int64) ([]RecurringTxnRow, error) {
-	type rawRow struct {
-		Merchant string
-		Amount   string
-		Date     time.Time
-	}
-	var rows []rawRow
+// RecurringCandidates returns every spending row in the book's history, by
+// merchant then date. The service finds the repeating charges, so its rules
+// stay in one testable place.
+func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book) ([]RecurringTxnRow, error) {
+	condition, value := book.Flows.where("t.user_id", "t.account_id")
+	var rows []RecurringTxnRow
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT
 			COALESCE(NULLIF(t.merchant_name, ''), NULLIF(t.description_clean, ''), t.description, 'Unknown') AS merchant,
-			t.amount::text          AS amount,
-			t.transaction_date      AS date
+			t.amount, t.transaction_date AS date
 		FROM transactions t
 		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
 		  AND NOT txn_in_transfer_category(t.category_id)
 		  AND t.hidden_at IS NULL
 		  AND t.kind = 'flow'
 		  AND t.amount < 0
+		  AND `+condition+`
 		ORDER BY merchant, t.transaction_date
-	`, userID).Scan(&rows).Error
-	if err != nil {
-		return nil, err
+	`, value).Scan(&rows).Error
+	for i := range rows {
+		rows[i].Date = rows[i].Date.UTC()
 	}
-	out := make([]RecurringTxnRow, 0, len(rows))
-	for _, row := range rows {
-		amt, err := decimal.NewFromString(row.Amount)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, RecurringTxnRow{Merchant: row.Merchant, Amount: amt, Date: row.Date.UTC()})
-	}
-	return out, nil
+	return rows, err
 }
 
-func (r *dashboardRepo) EarliestFlowDate(ctx context.Context, userID int64) (*time.Time, error) {
-	var earliest sql.NullTime
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT MIN(t.transaction_date)
-		FROM transactions t
-		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
-		  AND t.kind = 'flow'
-	`, userID).Row().Scan(&earliest)
-	if err != nil || !earliest.Valid {
-		return nil, err
-	}
-	utc := earliest.Time.UTC()
-	return &utc, nil
+// EarliestFlowDate is where the book's income and spending history starts, or
+// nil when it has none. Averages skip the months before it (#692).
+func (r *DashboardRepository) EarliestFlowDate(ctx context.Context, book Book) (*time.Time, error) {
+	return r.transactionDate(ctx, book, "MIN(transaction_date) FILTER (WHERE kind = 'flow')")
 }
 
-func (r *dashboardRepo) LatestTransactionDate(ctx context.Context, userID int64) (*time.Time, error) {
-	var latest sql.NullTime
-	err := r.db.WithContext(ctx).Raw(`
-		SELECT MAX(t.transaction_date)
-		FROM transactions t
-		WHERE t.deleted_at IS NULL
-		  AND t.user_id = ?
-	`, userID).Row().Scan(&latest)
-	if err != nil || !latest.Valid {
+// LatestTransactionDate is how far the book's data reaches, or nil when it is
+// empty. A charge has stopped only when the book has moved past it (#653).
+func (r *DashboardRepository) LatestTransactionDate(ctx context.Context, book Book) (*time.Time, error) {
+	return r.transactionDate(ctx, book, "MAX(transaction_date)")
+}
+
+func (r *DashboardRepository) transactionDate(ctx context.Context, book Book, aggregate string) (*time.Time, error) {
+	condition, value := book.Flows.where("user_id", "account_id")
+	var date sql.NullTime
+	err := r.db.WithContext(ctx).Raw(
+		`SELECT `+aggregate+` FROM transactions WHERE deleted_at IS NULL AND `+condition, value).Row().Scan(&date)
+	if err != nil || !date.Valid {
 		return nil, err
 	}
-	utc := latest.Time.UTC()
-	return &utc, nil
+	return new(date.Time.UTC()), nil
+}
+
+// AccountInfo describes one account of a report.
+type AccountInfo struct {
+	ID              int64
+	Name            string
+	AccountType     string
+	OwnerUserID     int64
+	CurrencyID      int64
+	Currency        string
+	HoldingsPending bool
+	// BalanceCheckedOn is the day every balance of the account was last read
+	// from its institution or entered, when they share one day.
+	BalanceCheckedOn *string
+}
+
+// Accounts lists the open accounts in the set.
+func (r *DashboardRepository) Accounts(ctx context.Context, accounts AccountSet) ([]AccountInfo, error) {
+	condition, value := accounts.where("a.user_id", "a.id")
+	var rows []AccountInfo
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT a.id, a.name, a.account_type, a.user_id AS owner_user_id,
+		       currency.id AS currency_id, currency.symbol AS currency,
+		       `+holdingsPendingSQL+` AS holdings_pending,
+		       CASE WHEN COUNT(p.id) = COUNT(seen.checked_on)
+		                  AND MIN(seen.checked_on) = MAX(seen.checked_on)
+		            THEN TO_CHAR(MIN(seen.checked_on), 'YYYY-MM-DD')
+		       END AS balance_checked_on
+		FROM accounts a
+		JOIN assets currency ON currency.id = a.primary_quote_asset_id
+		LEFT JOIN `+currentPositionsSQL+` ON p.deleted_at IS NULL AND p.account_id = a.id
+		LEFT JOIN LATERAL (
+		       SELECT (o.as_of AT TIME ZONE 'UTC')::date AS checked_on
+		       FROM account_balance_observations o
+		       JOIN assets held ON held.id = o.asset_id
+		       WHERE o.account_id = a.id AND o.asset_id = p.asset_id AND o.user_id = a.user_id
+		         -- A Plaid transaction drain also records cached cash as 'plaid'.
+		         -- Only its non-fiat quantities identify a holdings snapshot unambiguously.
+		         AND (o.source IN ('manual', 'statement', 'csv', 'pdf', 'photo')
+		              OR (o.source = 'plaid' AND held.kind <> 'fiat'))
+		       ORDER BY o.as_of DESC LIMIT 1
+		   ) seen ON TRUE
+		WHERE a.deleted_at IS NULL AND `+condition+`
+		GROUP BY a.id, currency.id
+		ORDER BY a.id
+	`, value).Scan(&rows).Error
+	return rows, err
 }

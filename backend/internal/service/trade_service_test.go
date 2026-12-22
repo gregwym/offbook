@@ -308,7 +308,7 @@ func TestTradeService_TradeLegsExcludedFromSpending(t *testing.T) {
 	}
 
 	dash := repository.NewDashboardRepository(g)
-	agg, err := dash.Summarize(ctx, userID, time.Now().AddDate(0, -1, 0), time.Now().AddDate(0, 0, 1))
+	agg, err := dash.Summarize(ctx, repository.PersonalBook(userID), time.Now().AddDate(0, -1, 0), time.Now().AddDate(0, 0, 1))
 	if err != nil {
 		t.Fatalf("summarize: %v", err)
 	}

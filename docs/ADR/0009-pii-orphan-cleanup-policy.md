@@ -19,7 +19,6 @@ The choice has downstream consequences for `pii_service` API surface, soft-delet
 - **UX coherence**: restore-from-trash that resurrects only half the record is worse than not restoring at all.
 - **Right-to-forget remains achievable**: it requires hard purge, which was always the only acceptable answer for actual GDPR erasure (soft-delete does not satisfy "erased").
 - **Minimal blast radius from a soft-delete bug**: an accidental soft-delete is recoverable. Under Policy B, an accidental soft-delete would silently destroy PII with no recovery path.
-- **Aligns with the household grace period model** ([ADR-0007](0007-member-lifecycle.md)): membership uses `left_at` + `purged_at` for exactly this reason — soft state vs. terminal state are different.
 
 ## Consequences
 - `pii_service` does **not** wire into account/transaction soft-delete paths. No `DeleteByEntity(entityType, entityID)` on the service.

@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -37,7 +38,7 @@ func TestSpending_HiddenTransactionExcludedAndReversible(t *testing.T) {
 
 	check := func(label, wantIncome, wantSpend string, wantMerchant bool) {
 		t.Helper()
-		sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -47,7 +48,7 @@ func TestSpending_HiddenTransactionExcludedAndReversible(t *testing.T) {
 		if !decimal.RequireFromString(sum.Spending).Equal(decimal.RequireFromString(wantSpend)) {
 			t.Errorf("%s: spending = %s, want %s", label, sum.Spending, wantSpend)
 		}
-		ms, err := dash.TopMerchants(ctx, userID, d(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
+		ms, err := dash.TopMerchants(ctx, repository.PersonalBook(userID), d(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
 		if err != nil {
 			t.Fatal(err)
 		}

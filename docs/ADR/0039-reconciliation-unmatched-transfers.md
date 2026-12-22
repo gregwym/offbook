@@ -22,4 +22,4 @@ ADR 0036 made the Transfer category the only report signal and left a separate *
 
 ## Evidence
 
-See `TestReconciliationService_UnmatchedTransfers`, `TestReconciliationService_Report`, `TestSpending_TransferByCategoryOnly`, `TestAggregator_TransferPairCountsUntilConfirmed`, `ReconciliationPage.test.tsx`, `TransactionsPage.test.tsx` and `acceptance/transactions/unmatched-transfers.spec.ts`.
+See `TestReconciliationService_UnmatchedTransfers`, `TestReconciliationService_Report`, `TestSpending_TransferByCategoryOnly`, `ReconciliationPage.test.tsx`, `TransactionsPage.test.tsx` and `acceptance/transactions/unmatched-transfers.spec.ts`.

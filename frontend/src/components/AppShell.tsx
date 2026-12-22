@@ -27,8 +27,7 @@ type NavItem = { to: string; label: string; icon: typeof LayoutDashboard }
 // .claude/rules/frontend.md (sidebar renders only the active scope's list).
 // v6 §07 names exactly six surfaces here. "Connect Bank" + "Import"
 // folded into /accounts/add; "Rules" lives within the Transactions flow
-// (create-from-row) rather than a top-level entry; "AI Advisor" deferred
-// — provider config lives in Settings. "Investments" dissolved per
+// (create-from-row) rather than a top-level entry. "Investments" dissolved per
 // ADR-0013 — allocation lives on Insights, holdings on Accounts, trades
 // in Transactions (#268).
 const PERSONAL_NAV: NavItem[] = [
@@ -42,8 +41,6 @@ const PERSONAL_NAV: NavItem[] = [
 
 // Household-scope routes — all under /h/* (frontend rule). Only rendered when
 // the user has an active membership AND has picked household scope.
-// AI Advisor is deferred in v6 (mirrors personal scope — provider config
-// lives in Settings), so there's no household AI nav entry.
 const HOUSEHOLD_NAV: NavItem[] = [
   { to: '/h/insights',  label: 'Insights',     icon: LayoutDashboard },
   { to: '/h/budgets',   label: 'Budgets',      icon: Target },

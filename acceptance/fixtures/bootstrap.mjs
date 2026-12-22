@@ -46,12 +46,12 @@ async function upsertUser(client, persona) {
 
 async function ensureMembership(client, householdID, userID, role) {
   const existing = await client.query(
-    'SELECT id FROM household_members WHERE household_id = $1 AND user_id = $2 AND purged_at IS NULL LIMIT 1',
+    'SELECT id FROM household_members WHERE household_id = $1 AND user_id = $2',
     [householdID, userID],
   )
   if (existing.rowCount > 0) {
     await client.query(
-      'UPDATE household_members SET role = $1, left_at = NULL WHERE id = $2',
+      'UPDATE household_members SET role = $1 WHERE id = $2',
       [role, existing.rows[0].id],
     )
     return
@@ -85,7 +85,7 @@ async function provisionPersonas() {
       `
         SELECT h.id FROM households h
         JOIN household_members m ON m.household_id = h.id
-          AND m.user_id = $1 AND m.role = 'owner' AND m.purged_at IS NULL
+          AND m.user_id = $1 AND m.role = 'owner'
         WHERE h.name = 'QA Household' AND h.deleted_at IS NULL
         ORDER BY h.id LIMIT 1
       `,
@@ -95,8 +95,8 @@ async function provisionPersonas() {
     if (!householdID) {
       const household = await client.query(
         `
-          INSERT INTO households (name, grace_period_days, created_at, updated_at)
-          VALUES ('QA Household', 30, NOW(), NOW())
+          INSERT INTO households (name, created_at, updated_at)
+          VALUES ('QA Household', NOW(), NOW())
           RETURNING id
         `,
       )
@@ -107,10 +107,7 @@ async function provisionPersonas() {
     await ensureMembership(client, householdID, adminID, 'owner')
     await ensureMembership(client, householdID, ids.get('contributor'), 'contributor')
     await ensureMembership(client, householdID, ids.get('viewer'), 'view_only')
-    await client.query(
-      'UPDATE household_members SET left_at = COALESCE(left_at, NOW()) WHERE user_id = $1 AND left_at IS NULL AND purged_at IS NULL',
-      [ids.get('solo')],
-    )
+    await client.query('DELETE FROM household_members WHERE user_id = $1', [ids.get('solo')])
     await client.query('UPDATE users SET last_scope = $1, default_scope = $1 WHERE id = $2', ['personal', ids.get('solo')])
     await client.query('COMMIT')
   } catch (err) {

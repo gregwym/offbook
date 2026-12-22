@@ -9,6 +9,7 @@ import {
   signupWithInvite as apiSignupWithInvite,
 } from '../api/auth'
 import type { AuthUser, SetupStatus, SignupMode } from '../types/auth'
+import { errMsg } from '../lib/errors'
 
 // AuthState is the canonical "who am I, can I sign in here" client store.
 // AppShell consults it before rendering protected routes; the auth pages
@@ -131,12 +132,3 @@ export const useAuthStore = create<AuthState>((set) => ({
 
   clearError: () => set({ error: null }),
 }))
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
-}

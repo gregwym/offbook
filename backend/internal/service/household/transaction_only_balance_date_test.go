@@ -10,26 +10,23 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gin-gonic/gin"
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/auth"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	ctx := context.Background()
-	agg, db := newAggregator(t)
+	a := newApp(t)
+	db := a.db
 	owner := seedUser(t, db, "review739-owner")
 	reader := seedUser(t, db, "review739-reader")
-	family := seedHouseholdRow(t, db, owner, "Review shared balances", 30)
-	addMember(t, db, family.ID, owner, model.RoleOwner, nil)
-	addMember(t, db, family.ID, reader, model.RoleContributor, nil)
+	family := a.family(t, owner, reader)
 
 	usd := testutil.LookupUSDAssetID(t, db)
 	const itemID = "review-only-transactions"
@@ -53,8 +50,8 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 		if err := db.Create(&seed).Error; err != nil {
 			t.Fatal(err)
 		}
-		upsertPosition(t, db, owner, account.ID, usd, "200")
-		setShare(t, db, account.ID, family.ID, model.VisibilityBalanceOnly)
+		hold(t, db, account, usd, "200")
+		a.share(t, account, family.ID, model.VisibilityBalanceOnly)
 	}
 	t.Cleanup(func() {
 		for _, record := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}, &model.PlaidItem{}} {
@@ -118,21 +115,8 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	svc := plaidsvc.NewService(client, box, items, accounts, txs,
 		repository.NewPlaidSyncErrorRepository(db), assets, positions, nil, nil, db)
 
-	router := gin.New()
-	api := router.Group("/api/v1")
-	handler.NewPlaidHandler(svc, "sandbox").Register(api)
-	handler.NewHouseholdAggregatorHandler(agg, repository.NewHouseholdMemberRepository(db)).Register(api)
+	handler.NewPlaidHandler(svc, "sandbox").Register(a.api)
 
-	request := func(user int64, method, path string) *httptest.ResponseRecorder {
-		t.Helper()
-		res := httptest.NewRecorder()
-		req := httptest.NewRequest(method, path, nil)
-		router.ServeHTTP(res, req.WithContext(auth.WithUser(ctx, user)))
-		if res.Code != http.StatusOK {
-			t.Fatalf("%s %s: HTTP %d %s", method, path, res.Code, res.Body.String())
-		}
-		return res
-	}
 	type summary struct {
 		ID        int64  `json:"account_id"`
 		Balance   string `json:"balance"`
@@ -140,13 +124,10 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	}
 	read := func() map[int64]summary {
 		t.Helper()
-		res := request(reader, http.MethodGet, "/api/v1/h/insights/accounts")
-		var result struct{ Data []summary }
-		if err := json.Unmarshal(res.Body.Bytes(), &result); err != nil {
-			t.Fatal(err)
-		}
+		var data []summary
+		a.get(t, reader, "/dashboard/accounts?scope=household", &data)
 		rows := make(map[int64]summary)
-		for _, row := range result.Data {
+		for _, row := range data {
 			rows[row.ID] = row
 		}
 		return rows
@@ -158,7 +139,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	if before := read(); !reflect.DeepEqual(before, want) {
 		t.Fatalf("before sync: got %+v, want %+v", before, want)
 	}
-	synced := request(owner, http.MethodPost, "/api/v1/plaid/items/"+itemID+"/sync-transactions")
+	synced := a.send(t, owner, http.MethodPost, "/plaid/items/"+itemID+"/sync-transactions", "")
 	var result struct{ Data struct{ Inserted int } }
 	if err := json.Unmarshal(synced.Body.Bytes(), &result); err != nil {
 		t.Fatal(err)
@@ -177,9 +158,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 			t.Fatalf("reconciled account %d: %s, err %v", acct.ID, fold, err)
 		}
 	}
-	if err := db.Where("account_id = ? AND household_id = ?", checked.ID, family.ID).Delete(&model.AccountShare{}).Error; err != nil {
-		t.Fatal(err)
-	}
+	a.share(t, checked, family.ID, model.VisibilityPrivate)
 	delete(want, checked.ID)
 	if after := read(); !reflect.DeepEqual(after, want) {
 		t.Fatalf("after removing share: got %+v, want %+v", after, want)

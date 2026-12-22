@@ -46,7 +46,6 @@ type Sources struct {
 	Dashboard    *service.DashboardService
 	Settings     *service.UserSettingsService
 	Household    *household.Service
-	Shared       *household.Aggregator
 	Advisor      *ai.Service
 	Plaid        *plaid.Service
 	Originals    *plaid.SourceService
@@ -54,11 +53,10 @@ type Sources struct {
 	Valuation    *valuation.Service
 
 	Users        repository.UserRepository
-	Members      repository.HouseholdMemberRepository
 	Assets       repository.AssetRepository
 	Positions    repository.PositionRepository
 	PriceHistory repository.PriceRepository
-	Ledger       repository.HouseholdAggregatorRepository
+	Reports      *repository.DashboardRepository
 }
 
 type readInput struct {

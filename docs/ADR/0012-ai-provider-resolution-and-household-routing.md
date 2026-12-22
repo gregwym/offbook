@@ -1,6 +1,6 @@
 # ADR 0012: AI Provider Resolution + Household Context Routing
 
-Per-user provider/key storage is superseded by [ADR 0037](0037-global-ai-use-cases.md); use-case provider routing still applies.
+Per-user provider/key storage is superseded by [ADR 0037](0037-global-ai-use-cases.md); use-case provider routing still applies. The household routes and access adapter described here are superseded by [ADR 0044](0044-one-book.md).
 
 
 ## Status

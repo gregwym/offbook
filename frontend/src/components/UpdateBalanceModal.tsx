@@ -9,6 +9,7 @@ import { absDecimal } from '../lib/decimal'
 import { entryFromLedger, ledgerFromEntry } from '../lib/liabilityEntry'
 import { LiabilityReading } from './LiabilityReading'
 import { ModalShell } from './ModalShell'
+import { errMsg } from '../lib/errors'
 
 type Props = {
   account: Account
@@ -237,13 +238,4 @@ function todayISO(): string {
 function formatDay(iso: string): string {
   const [y, m, d] = iso.split('-').map(Number)
   return new Date(y, m - 1, d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

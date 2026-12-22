@@ -59,8 +59,6 @@ import { PartialBadge } from '../components/PartialBadge'
 import { PriceDate } from '../components/PriceDate'
 import { SetPriceModal } from '../components/SetPriceModal'
 import { DEFAULT_TREND_MONTHS, TREND_RANGES, useScopedInsights, type DepthKey, type InsightsData } from '../hooks/useScopedInsights'
-import { useScopeStore } from '../store/scopeStore'
-import { SCOPE_HOUSEHOLD } from '../types/scope'
 
 const num = (s: string): number => Number.parseFloat(s) || 0
 
@@ -71,12 +69,11 @@ type SetPriceHandler = (target?: PriceTarget) => void
 
 export function InsightsPage() {
   const result = useScopedInsights()
-  const { active, householdId } = useScopeStore()
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
   // true opens a blank Set price; an asset pre-fills it (#599).
   const [settingPrice, setSettingPrice] = useState<false | true | PriceTarget>(false)
 
-  if (active === SCOPE_HOUSEHOLD && householdId == null) {
+  if (result.householdMissing) {
     return (
       <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
         <Wallet size={28} className="mx-auto text-gray-300 mb-2" />
@@ -368,7 +365,7 @@ function NetWorthBand({
                 <LineChart
                   data={trend.map((p) => ({
                     date: p.date.slice(0, 7),
-                    total: num(p.value),
+                    total: num(p.total),
                     complete: p.complete,
                   }))}
                 >
@@ -429,7 +426,7 @@ function NetWorthBand({
 
 // Asset-class drill-in (#374): first vs latest month-end value per kind, so
 // "what drove the change" is answerable without leaving Insights. Personal
-// both scopes (household by_kind comes from the aggregator, shared accounts only).
+// both scopes (household counts shared accounts only).
 function KindBreakdown({ trend, currency }: { trend: InsightsData['net_worth_trend']; currency?: string }) {
   const first = trend[0]
   const last = trend[trend.length - 1]
@@ -730,7 +727,7 @@ function SpendingBand({ data }: { data: InsightsData }) {
         />
       </div>
 
-      {data.scope === 'personal' && <RecurringList items={data.recurring} loading={data.pending.has('recurring')} />}
+      <RecurringList items={data.recurring} loading={data.pending.has('recurring')} />
     </section>
   )
 }
@@ -794,8 +791,7 @@ function MonthTotals({
   )
 }
 
-// Deterministic recurring-charge detection (#368) — personal scope only.
-// A read-only lens over real transactions, nothing invented. Active charges
+// Deterministic recurring-charge detection (#368). A read-only lens over real transactions, nothing invented. Active charges
 // carry the monthly total; ones that stopped arriving (#653) are listed
 // apart, without a cost, so a cancelled subscription neither inflates the
 // total nor vanishes without a trace.
@@ -1200,12 +1196,12 @@ function BudgetsGoalsBand({ data }: { data: InsightsData }) {
               // (limit + rollover), the measure pct and the bar use.
               const carried = Number(b.carryover) > 0
               return (
-                <li key={b.id}>
+                <li key={b.budget_id}>
                   <div className="flex items-start justify-between gap-3">
                     <span className="min-w-0">
-                      {b.period_start && b.period_end ? (
+                      {data.scope === 'personal' ? (
                         <Link
-                          to={spendingHref({ start: b.period_start, end: b.period_end, categoryID: b.category_id })}
+                          to={spendingHref({ start: b.period_start, end: b.period_end, categoryID: b.category_id, subcategoryIDs: b.category_ids.filter((id) => id !== b.category_id) })}
                           title={`See the transactions behind the ${b.category_name} budget`}
                           className="text-indigo-700 hover:text-indigo-900 hover:underline"
                         >
@@ -1263,7 +1259,7 @@ function BudgetsGoalsBand({ data }: { data: InsightsData }) {
                   <div className="flex items-center justify-between">
                     <span className="text-gray-700">{g.name}</span>
                     <span className="text-gray-500">
-                      <AmountDisplay amount={g.current} /> / <AmountDisplay amount={g.target} />
+                      <AmountDisplay amount={g.current_amount} /> / <AmountDisplay amount={g.target_amount} />
                     </span>
                   </div>
                   <div className="mt-1 h-2 rounded bg-gray-100">

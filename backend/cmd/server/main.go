@@ -22,7 +22,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/diskspace"
-	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/jobs"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
 	"github.com/gregwym/offbook/backend/internal/service/organize"
@@ -119,25 +118,6 @@ func main() {
 			// user's provider failure; the pass itself has no fatal error.
 			priceScheduler.RunOnce(ctx)
 			return "refresh pass complete", nil
-		},
-	})
-
-	// household-purge (#359): grace-period purge is a privacy promise
-	// (ADR-0007) — it must run without the owner remembering the CLI.
-	runner.Register(jobs.Job{
-		Name:         "household-purge",
-		Interval:     24 * time.Hour,
-		InitialDelay: time.Minute,
-		Run: func(ctx context.Context) (string, error) {
-			res, err := household.RunPurge(ctx, gormDB, time.Now())
-			if err != nil {
-				return "", err
-			}
-			if res.MembersPurged == 0 && res.SharesDeleted == 0 {
-				return "nothing to purge", nil
-			}
-			return fmt.Sprintf("purged %d members, removed %d account_shares",
-				res.MembersPurged, res.SharesDeleted), nil
 		},
 	})
 

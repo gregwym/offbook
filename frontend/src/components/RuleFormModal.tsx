@@ -19,6 +19,7 @@ import {
   type MatchType,
   type UpdateRuleInput,
 } from '../types/categorizationRule'
+import { describeError } from '../lib/errors'
 
 // Defaults used in 'create' mode. Edit mode ignores defaults and reads
 // initial values from the rule itself. Every field is optional so callers
@@ -215,7 +216,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
         ...(amountMax ? { amount_max: amountMax } : rule?.amount_max ? { clear_amount_max: true } : {}),
       })
     } catch (err) {
-      const { code, message } = extractErr(err)
+      const { code, message } = describeError(err)
       if (code === 'INVALID_REGEX') {
         setPatternError(message)
       } else if (code === 'UNKNOWN_CATEGORY') {
@@ -509,13 +510,4 @@ function Field({ label, error, children, plain }: { label: string; error?: strin
   return plain
     ? <div className="block text-sm">{content}</div>
     : <label className="block text-sm">{content}</label>
-}
-
-function extractErr(err: unknown): { code: string | null; message: string } {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string; code?: string } } }).response
-    if (r?.data?.error) return { code: r.data.code ?? null, message: r.data.error }
-  }
-  if (err instanceof Error) return { code: null, message: err.message }
-  return { code: null, message: 'request failed' }
 }

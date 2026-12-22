@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -42,7 +43,7 @@ func TestSpending_TransferCategoryExcludedWithoutPair(t *testing.T) {
 	seed(10, "-700.00", "Card payment", &transferCat.ID)
 	seed(12, "300.00", "Transfer in", &transferCat.ID)
 
-	sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,7 +53,7 @@ func TestSpending_TransferCategoryExcludedWithoutPair(t *testing.T) {
 	if !decimal.RequireFromString(sum.Spending).Equal(decimal.RequireFromString("82.15")) {
 		t.Errorf("spending = %s, want 82.15", sum.Spending)
 	}
-	merchants, err := dash.TopMerchants(ctx, userID, d(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
+	merchants, err := dash.TopMerchants(ctx, repository.PersonalBook(userID), d(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
 	if err != nil {
 		t.Fatal(err)
 	}

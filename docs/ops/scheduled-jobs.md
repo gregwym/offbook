@@ -7,7 +7,6 @@ Offbook runs periodic maintenance in-app via a single job runner
 
 | Job | Interval | What it does |
 |---|---|---|
-| `household-purge` | daily | Seals in-grace member rows whose grace window elapsed and removes their `account_shares` (privacy promise, ADR-0007). Idempotent. |
 | `price-refresh` | daily | Refreshes prices/FX for users who opted in via Settings (ADR-0014 §3). |
 | `ingestion-jobs-purge` | daily | Reclaims abandoned AI-import staging payloads: an `ingestion_jobs` row left at `status='extracted'` past the retention window (7 days) has its staged `extraction` JSONB nulled and moves to a terminal `failed` state. The audit row survives (append-only). |
 | `plaid-transaction-sync` | hourly, starting 3 minutes after boot | Checks active connections for accounts, bank transactions, holdings and investment transactions under the [existing product rules](plaid-production.md#connecting-an-institution). Skips busy connections and those awaiting reauthorization. Retries temporary failures on the next pass. See [ADR 0033](../ADR/0033-hourly-plaid-sync.md). |
@@ -24,10 +23,8 @@ Every run logs one line with a `[job]` prefix — outcome and duration on succes
 `FAILED` with the error on failure:
 
 ```
-[job] household-purge: ok in 12ms — purged 2 members, removed 3 account_shares
-[job] household-purge: ok in 8ms — nothing to purge
 [job] price-refresh: ok in 1.4s — refresh pass complete
-[job] household-purge: FAILED after 40ms: purge: <error>
+[job] price-refresh: FAILED after 40ms: <error>
 ```
 
 A failure also emits a distinct alert line and, when a notifier is configured
@@ -35,7 +32,7 @@ A failure also emits a distinct alert line and, when a notifier is configured
 a generic webhook:
 
 ```
-[job][ALERT] offbook job failed: household-purge: purge: <error>
+[job][ALERT] offbook job failed: price-refresh: <error>
 ```
 
 Set `NOTIFY_NTFY_URL` and/or `NOTIFY_WEBHOOK_URL` to enable real delivery;
@@ -53,13 +50,9 @@ With `make dev` the same lines go to `/tmp/offbook-server.log` (`command make lo
 
 ## Running a job manually
 
-Two jobs also have standalone CLIs for an out-of-band run (the in-app jobs don't
-replace them):
+The AI-staging purge also has a CLI. It is a dry run unless you pass `--apply`:
 
 ```sh
-cd backend && go run ./cmd/household-purge
-
-# AI-staging purge — dry-run by default; --apply to execute:
 cd backend && go run ./cmd/ingestion-jobs-purge                     # dry run
 cd backend && go run ./cmd/ingestion-jobs-purge --apply             # purge
 cd backend && go run ./cmd/ingestion-jobs-purge --retention-days 14 # custom window

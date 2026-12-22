@@ -86,7 +86,7 @@ func TestBudgetService_SpendOn(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			view, err := svc.SpendOn(ctx, userID, b.ID, tc.on)
+			view, err := spendOf(ctx, svc, userID, b.ID, tc.on)
 			if err != nil {
 				t.Fatalf("spend on: %v", err)
 			}
@@ -102,22 +102,8 @@ func TestBudgetService_SpendOn(t *testing.T) {
 		})
 	}
 
-	t.Run("matches Spend for the current period", func(t *testing.T) {
-		cur, err := svc.Spend(ctx, userID, b.ID)
-		if err != nil {
-			t.Fatalf("spend: %v", err)
-		}
-		on, err := svc.SpendOn(ctx, userID, b.ID, time.Date(2026, 5, 15, 0, 0, 0, 0, time.UTC))
-		if err != nil {
-			t.Fatalf("spend on: %v", err)
-		}
-		if !cur.Spent.Equal(on.Spent) || !cur.Available.Equal(on.Available) || !cur.PeriodStart.Equal(on.PeriodStart) {
-			t.Errorf("Spend %+v != SpendOn %+v", cur, on)
-		}
-	})
-
 	t.Run("future date rejected", func(t *testing.T) {
-		_, err := svc.SpendOn(ctx, userID, b.ID, time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC))
+		_, err := spendOf(ctx, svc, userID, b.ID, time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC))
 		if !errors.Is(err, service.ErrBudgetDateInFuture) {
 			t.Errorf("err = %v, want ErrBudgetDateInFuture", err)
 		}
@@ -125,7 +111,7 @@ func TestBudgetService_SpendOn(t *testing.T) {
 
 	t.Run("other user's budget hidden", func(t *testing.T) {
 		other := seedTestUser(t, g)
-		_, err := svc.SpendOn(ctx, other, b.ID, time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
+		_, err := spendOf(ctx, svc, other, b.ID, time.Date(2026, 4, 15, 0, 0, 0, 0, time.UTC))
 		if !errors.Is(err, service.ErrBudgetNotFound) {
 			t.Errorf("err = %v, want ErrBudgetNotFound", err)
 		}

@@ -4,9 +4,8 @@ export type BudgetPeriod = (typeof BUDGET_PERIODS)[number]
 
 export type Budget = {
   id: number
-  // Owned by exactly one of user_id (personal) / household_id (ADR-0018).
-  // Personal-scope responses from this client always carry a user_id.
-  user_id: number
+  // Owned by exactly one of the two (ADR-0018).
+  user_id: number | null
   household_id: number | null
   category_id: number
   period: BudgetPeriod
@@ -23,6 +22,7 @@ export type BudgetSpend = {
   currency: string
   spending_complete: boolean
   budget_id: number
+  is_active: boolean
   category_id: number
   // Every category this budget counts (#596): its own, then its
   // subcategories that have no budget of their own.
@@ -39,7 +39,7 @@ export type BudgetSpend = {
   pct: number
 }
 
-// Month totals for the Budgets page (#589), personal and household alike.
+// Month totals for the Budgets page (#589).
 // spent_in_budgets + not_in_budget == total_spending, the Insights spending
 // figure for the month; unbudgeted breaks not_in_budget down by category
 // (null = uncategorized) and sums to it.

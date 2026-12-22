@@ -25,7 +25,7 @@ func TestDescriptionClean_TopMerchantsGroupsStoreNumbers(t *testing.T) {
 	seedMerchantTxn(t, g, userID, accountID, "", nil, nil, new("SQ *BLUE BTL 0415"), nil, d, decimal.RequireFromString("-7.25"), false)
 	seedMerchantTxn(t, g, userID, accountID, "", new("Corner Grocer"), nil, new("CORNER GROCER 0099"), nil, d, decimal.RequireFromString("-3.10"), false)
 
-	items, err := svc.TopMerchants(ctx, userID, time.Time{}, time.Time{}, 10)
+	items, err := svc.TopMerchants(ctx, repository.PersonalBook(userID), time.Time{}, time.Time{}, 10)
 	if err != nil {
 		t.Fatalf("TopMerchants: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestDescriptionClean_RecurringClustersDatedDescriptors(t *testing.T) {
 		seedMerchantTxn(t, g, userID, accountID, "", nil, nil, new(desc), nil, d, decimal.RequireFromString("-15.49"), false)
 	}
 
-	items, err := svc.Recurring(ctx, userID)
+	items, err := svc.Recurring(ctx, repository.PersonalBook(userID))
 	if err != nil {
 		t.Fatalf("Recurring: %v", err)
 	}

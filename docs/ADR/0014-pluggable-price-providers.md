@@ -191,5 +191,4 @@ asset: a private fund is priced once a quarter. The latest price on or before
 the valuation date now counts whatever its age, in account balances, net worth,
 allocation and the trend alike. The API returns the date of the oldest price
 used and the pages show it. Only a holding that never had a price makes a total
-partial. See `TestValue_OldPriceStillCounts` and
-`TestAggregator_OldPriceStillCounts`.
+partial. See `TestValue_OldPriceStillCounts`.

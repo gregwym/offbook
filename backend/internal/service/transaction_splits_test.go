@@ -7,11 +7,11 @@ import (
 	"time"
 
 	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func d(s string) decimal.Decimal { return decimal.RequireFromString(s) }
@@ -73,14 +73,14 @@ func TestTransactionService_ReplaceSplits(t *testing.T) {
 			t.Fatalf("splits=%d amount=%s", len(got.Splits), got.Amount)
 		}
 		from, to := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
-		spent, err := repository.NewBudgetRepository(g).SpendByCategoryInRange(ctx, userID, testutil.LookupUSDAssetID(t, g), []int64{a, b}, from, to)
+		spent, err := categorySpend(ctx, g, userID, from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !spent[a].Amount.Equal(d("60.05")) || !spent[b].Amount.Equal(d("40.05")) {
-			t.Fatalf("budget spend a=%s b=%s", spent[a].Amount, spent[b].Amount)
+		if !spent[a].Equal(d("60.05")) || !spent[b].Equal(d("40.05")) {
+			t.Fatalf("budget spend a=%s b=%s", spent[a], spent[b])
 		}
-		items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, userID, from, to)
+		items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, repository.PersonalBook(userID), from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -155,11 +155,11 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 	txRepo := repository.NewTransactionRepository(g)
 	from, to := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 7, 1, 0, 0, 0, 0, time.UTC)
 	spend := func() (sa, sb decimal.Decimal) {
-		spent, err := repository.NewBudgetRepository(g).SpendByCategoryInRange(ctx, userID, testutil.LookupUSDAssetID(t, g), []int64{a, b}, from, to)
+		spent, err := categorySpend(ctx, g, userID, from, to)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return spent[a].Amount, spent[b].Amount
+		return spent[a], spent[b]
 	}
 	revise := func(amount string) {
 		cur, err := svc.Get(ctx, userID, tx.ID)
@@ -201,7 +201,7 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 	if sa, sb := spend(); !sa.IsZero() || !sb.IsZero() {
 		t.Fatalf("stale split still driving spend a=%s b=%s", sa, sb)
 	}
-	items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, userID, from, to)
+	items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, repository.PersonalBook(userID), from, to)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -227,4 +227,16 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 	if sa, sb := spend(); !sa.Equal(d("32.50")) || !sb.Equal(d("17.50")) {
 		t.Fatalf("after re-split a=%s b=%s", sa, sb)
 	}
+}
+
+// categorySpend is what each category's budget would count between two days.
+func categorySpend(ctx context.Context, g *gorm.DB, userID int64, from, to time.Time) (map[int64]decimal.Decimal, error) {
+	items, err := repository.NewDashboardRepository(g).SpendByCategory(ctx, repository.PersonalBook(userID), from, to)
+	spent := map[int64]decimal.Decimal{}
+	for _, it := range items {
+		if it.CategoryID != nil {
+			spent[*it.CategoryID] = it.Amount
+		}
+	}
+	return spent, err
 }

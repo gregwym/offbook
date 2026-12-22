@@ -17,6 +17,7 @@ import type {
   Transaction,
   UpdateTransactionInput,
 } from '../types/transaction'
+import { errMsg } from '../lib/errors'
 
 type State = {
   transactions: Transaction[]
@@ -254,13 +255,4 @@ export const useTransactionsStore = createTransactionsStore()
 // Highest valid 0-based page for `total` rows (0 when the list is empty).
 function lastPage(total: number, pageSize: number): number {
   return Math.max(0, Math.ceil(total / pageSize) - 1)
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

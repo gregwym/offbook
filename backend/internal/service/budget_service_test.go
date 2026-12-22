@@ -199,7 +199,7 @@ func TestBudgetService_Spend_PeriodBoundary(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.SoftDelete(ctx, repository.UserOwner(userID), b.ID) })
 
-	view, err := svc.Spend(ctx, userID, b.ID)
+	view, err := spendOf(ctx, svc, userID, b.ID, midMay)
 	if err != nil {
 		t.Fatalf("spend: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestBudgetService_Spend_TransfersExcluded(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.SoftDelete(ctx, repository.UserOwner(userID), b.ID) })
 
-	view, err := svc.Spend(ctx, userID, b.ID)
+	view, err := spendOf(ctx, svc, userID, b.ID, midMay)
 	if err != nil {
 		t.Fatalf("spend: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestBudgetService_Spend_OnlyOwnUserCounted(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.SoftDelete(ctx, repository.UserOwner(userA), b.ID) })
 
-	view, err := svc.Spend(ctx, userA, b.ID)
+	view, err := spendOf(ctx, svc, userA, b.ID, midMay)
 	if err != nil {
 		t.Fatalf("spend: %v", err)
 	}
@@ -367,7 +367,7 @@ func TestBudgetService_Spend_WeeklyMondayStart(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.SoftDelete(ctx, repository.UserOwner(userID), b.ID) })
 
-	view, err := svc.Spend(ctx, userID, b.ID)
+	view, err := spendOf(ctx, svc, userID, b.ID, midMay)
 	if err != nil {
 		t.Fatalf("spend: %v", err)
 	}
@@ -424,7 +424,7 @@ func TestBudgetService_Spend_Rollover(t *testing.T) {
 		t.Fatalf("backdate budget: %v", err)
 	}
 
-	view, err := svc.Spend(ctx, userID, b.ID)
+	view, err := spendOf(ctx, svc, userID, b.ID, midMay)
 	if err != nil {
 		t.Fatalf("spend: %v", err)
 	}
@@ -439,7 +439,7 @@ func TestBudgetService_Spend_Rollover(t *testing.T) {
 	// Lighter April: Mar 60, Apr 60+100-20=140 → May carry 140.
 	g.Unscoped().Where("account_id = ? AND transaction_date = ?", acc.ID, time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC)).Delete(&model.Transaction{})
 	mkSpend(time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), 20)
-	view, err = svc.Spend(ctx, userID, b.ID)
+	view, err = spendOf(ctx, svc, userID, b.ID, midMay)
 	if err != nil {
 		t.Fatalf("spend: %v", err)
 	}
@@ -458,7 +458,7 @@ func TestBudgetService_Spend_Rollover(t *testing.T) {
 	if _, err := svc.Update(ctx, owner, b.ID, service.UpdateBudgetInput{Rollover: &off}); err != nil {
 		t.Fatalf("update: %v", err)
 	}
-	view, _ = svc.Spend(ctx, userID, b.ID)
+	view, _ = spendOf(ctx, svc, userID, b.ID, midMay)
 	if !view.Carryover.IsZero() || !view.Remaining.Equal(decimal.NewFromInt(70)) {
 		t.Errorf("rollover off: carry=%s remaining=%s, want 0/70", view.Carryover, view.Remaining)
 	}
@@ -548,7 +548,7 @@ func TestBudgetService_Spend_RolloverStart(t *testing.T) {
 			if _, err := svc.Update(ctx, owner, b.ID, service.UpdateBudgetInput{Rollover: &r}); err != nil {
 				t.Fatalf("update: %v", err)
 			}
-			view, err := svc.Spend(ctx, userID, b.ID)
+			view, err := spendOf(ctx, svc, userID, b.ID, midMay)
 			if err != nil {
 				t.Fatalf("spend: %v", err)
 			}
@@ -586,4 +586,21 @@ func seedAccount(t *testing.T, g *gorm.DB, userID int64) int64 {
 		g.Unscoped().Delete(&model.Account{}, acc.ID)
 	})
 	return acc.ID
+}
+
+// midMay is the day the fixed clocks in these tests read.
+var midMay = time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
+
+// spendOf measures one of the user's budgets on a date.
+func spendOf(ctx context.Context, svc *service.BudgetService, userID, budgetID int64, on time.Time) (*service.BudgetSpend, error) {
+	budgets, err := svc.Spend(ctx, repository.PersonalBook(userID), on)
+	if err != nil {
+		return nil, err
+	}
+	for i := range budgets {
+		if budgets[i].BudgetID == budgetID {
+			return &budgets[i], nil
+		}
+	}
+	return nil, service.ErrBudgetNotFound
 }

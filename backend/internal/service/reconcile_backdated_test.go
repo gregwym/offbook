@@ -264,14 +264,14 @@ func TestImportStatement_OlderStatementKeepsCurrentBalance(t *testing.T) {
 	}
 }
 
-// historyAt is the balance the net-worth history reader (FoldByUserAsOf, the
+// historyAt is the balance the net-worth history reader (HoldingsAt, the
 // dashboard's) shows for the user's assetID on day. Callers give each case
 // its own user, so the user-wide fold is this one account's.
-func historyAt(t *testing.T, txRepo repository.TransactionRepository, userID, assetID int64, day time.Time) decimal.Decimal {
+func historyAt(t *testing.T, g *gorm.DB, userID, assetID int64, day time.Time) decimal.Decimal {
 	t.Helper()
-	positions, err := txRepo.FoldByUserAsOf(context.Background(), userID, day)
+	positions, err := repository.NewDashboardRepository(g).HoldingsAt(context.Background(), repository.AccountsOf(userID), day)
 	if err != nil {
-		t.Fatalf("fold by user as of %s: %v", day.Format("2006-01-02"), err)
+		t.Fatalf("holdings at %s: %v", day.Format("2006-01-02"), err)
 	}
 	sum := decimal.Zero
 	for _, p := range positions {
@@ -372,7 +372,7 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 				if res.Recorded != nil {
 					t.Fatalf("automatic entry: %+v", res.Recorded)
 				}
-				if got := historyAt(t, txRepo, userID, a.PrimaryQuoteAssetID, asOf); !got.Equal(d(tc.want[asOf])) {
+				if got := historyAt(t, g, userID, a.PrimaryQuoteAssetID, asOf); !got.Equal(d(tc.want[asOf])) {
 					t.Fatalf("report changed history: %s", got)
 				}
 				expected := tc.want[asOf]
@@ -387,7 +387,7 @@ func TestUpdateBalance_BackdatedMatchesNetWorthHistory(t *testing.T) {
 				}
 			}
 			for day, want := range tc.want {
-				if got := historyAt(t, txRepo, userID, a.PrimaryQuoteAssetID, day); !got.Equal(d(want)) {
+				if got := historyAt(t, g, userID, a.PrimaryQuoteAssetID, day); !got.Equal(d(want)) {
 					t.Errorf("history on %s = %s, want %s", day.Format("2006-01-02"), got, want)
 				}
 			}
@@ -451,7 +451,7 @@ func TestImportStatement_OlderStatementRowsKeepLaterBalance(t *testing.T) {
 					t.Errorf("position = %s, want -30 including imported flow", pos.Quantity)
 				}
 				for day, want := range map[time.Time]string{older: "-30", newer: "-30"} {
-					if got := historyAt(t, txRepo, userID, cash, day); !got.Equal(d(want)) {
+					if got := historyAt(t, g, userID, cash, day); !got.Equal(d(want)) {
 						t.Errorf("history on %s = %s, want %s", day.Format("2006-01-02"), got, want)
 					}
 				}

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -18,6 +17,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/handler"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ai"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -57,17 +57,16 @@ func (r *stubThreadRepo) Create(_ context.Context, t *model.AIThread) error {
 	return nil
 }
 
-func (r *stubThreadRepo) GetByID(_ context.Context, userID, id int64) (*model.AIThread, error) {
+func (r *stubThreadRepo) GetByID(_ context.Context, id int64) (*model.AIThread, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	t, ok := r.threads[id]
-	if !ok || t.UserID != userID {
-		return nil, repository.ErrNotFound
+	if t, ok := r.threads[id]; ok {
+		return t, nil
 	}
-	return t, nil
+	return nil, repository.ErrNotFound
 }
 
-func (r *stubThreadRepo) ListByUser(_ context.Context, userID int64) ([]model.AIThread, error) {
+func (r *stubThreadRepo) ListPersonal(_ context.Context, userID int64) ([]model.AIThread, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	var out []model.AIThread
@@ -79,36 +78,8 @@ func (r *stubThreadRepo) ListByUser(_ context.Context, userID int64) ([]model.AI
 	return out, nil
 }
 
-func (r *stubThreadRepo) UpdateTitle(_ context.Context, userID, id int64, title string) error {
-	return nil
-}
-
-func (r *stubThreadRepo) GetByIDForMember(_ context.Context, userID, householdID, id int64) (*model.AIThread, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	t, ok := r.threads[id]
-	if !ok {
-		return nil, repository.ErrNotFound
-	}
-	if t.UserID == userID {
-		return t, nil
-	}
-	if t.SharedWithHousehold && t.HouseholdID != nil && *t.HouseholdID == householdID {
-		return t, nil
-	}
-	return nil, repository.ErrNotFound
-}
-
-func (r *stubThreadRepo) ListSharedByHousehold(_ context.Context, householdID int64) ([]model.AIThread, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	var out []model.AIThread
-	for _, t := range r.threads {
-		if t.SharedWithHousehold && t.HouseholdID != nil && *t.HouseholdID == householdID {
-			out = append(out, *t)
-		}
-	}
-	return out, nil
+func (r *stubThreadRepo) ListShared(context.Context, int64) ([]model.AIThread, error) {
+	return nil, nil
 }
 
 type stubMessageRepo struct {
@@ -141,37 +112,6 @@ func (r *stubMessageRepo) ListByThread(_ context.Context, threadID int64) ([]mod
 	return out, nil
 }
 
-type stubMemberRepo struct {
-	// member: userID → row (nil = not a member)
-	rows map[int64]*model.HouseholdMember
-}
-
-func (r *stubMemberRepo) Create(context.Context, *model.HouseholdMember) error {
-	return errors.New("not used in handler tests")
-}
-func (r *stubMemberRepo) GetActive(context.Context, int64, int64) (*model.HouseholdMember, error) {
-	return nil, repository.ErrNotFound
-}
-func (r *stubMemberRepo) GetByID(context.Context, int64) (*model.HouseholdMember, error) {
-	return nil, repository.ErrNotFound
-}
-func (r *stubMemberRepo) GetMembershipForUser(_ context.Context, userID int64) (*model.HouseholdMember, error) {
-	if m, ok := r.rows[userID]; ok && m != nil {
-		return m, nil
-	}
-	return nil, repository.ErrNotFound
-}
-func (r *stubMemberRepo) ListActive(context.Context, int64) ([]model.HouseholdMember, error) {
-	return nil, nil
-}
-func (r *stubMemberRepo) ListIncludingLeft(context.Context, int64) ([]model.HouseholdMember, error) {
-	return nil, nil
-}
-func (r *stubMemberRepo) CountActiveOwners(context.Context, int64) (int64, error) { return 0, nil }
-func (r *stubMemberRepo) MarkLeft(context.Context, int64, time.Time) error        { return nil }
-func (r *stubMemberRepo) ClearLeft(context.Context, int64) error                  { return nil }
-func (r *stubMemberRepo) UpdateRole(context.Context, int64, string) error         { return nil }
-
 type stubProvider struct {
 	deltas []ai.Delta
 }
@@ -196,17 +136,12 @@ func setupRouter(t *testing.T, userID int64, opts ...func(*setup)) *gin.Engine {
 	s := &setup{
 		threads:  newStubThreadRepo(),
 		messages: newStubMessageRepo(),
-		members:  &stubMemberRepo{rows: map[int64]*model.HouseholdMember{}},
 		resolver: ai.StaticResolver(&stubProvider{deltas: []ai.Delta{{Done: true}}}),
 	}
 	for _, opt := range opts {
 		opt(s)
 	}
-	svc := ai.NewService(s.threads, s.messages, nil, s.resolver)
-	if s.household != nil {
-		svc = svc.WithHouseholdAccess(s.household)
-	}
-	h := handler.NewAIHandler(svc, s.members)
+	h := handler.NewAIHandler(ai.NewService(s.threads, s.messages, nil, s.resolver, noHousehold), handler.NewBooks(noHousehold))
 
 	r := gin.New()
 	api := r.Group("/api/v1")
@@ -219,11 +154,13 @@ func setupRouter(t *testing.T, userID int64, opts ...func(*setup)) *gin.Engine {
 }
 
 type setup struct {
-	threads   *stubThreadRepo
-	messages  *stubMessageRepo
-	members   *stubMemberRepo
-	resolver  ai.ProviderResolver
-	household ai.HouseholdAccess
+	threads  *stubThreadRepo
+	messages *stubMessageRepo
+	resolver ai.ProviderResolver
+}
+
+func noHousehold(context.Context, int64) (repository.Book, error) {
+	return repository.Book{}, service.ErrNoHousehold
 }
 
 // --- personal-scope tests ---------------------------------------------
@@ -400,12 +337,12 @@ func TestPersonal_SendMessage_NoProvider(t *testing.T) {
 
 // --- household-scope tests --------------------------------------------
 
-// TestHousehold_CreateSharedThread_NoMembership: user without an active
-// household row gets 403 NO_HOUSEHOLD.
+// TestHousehold_CreateSharedThread_NoMembership: a user without a
+// household gets 403 NO_HOUSEHOLD.
 func TestHousehold_CreateSharedThread_NoMembership(t *testing.T) {
-	r := setupRouter(t, 42) // members map is empty by default
+	r := setupRouter(t, 42)
 	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/h/ai/threads", bytes.NewBufferString(`{}`))
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/ai/threads?scope=household", bytes.NewBufferString(`{}`))
 	r.ServeHTTP(w, req)
 
 	if w.Code != http.StatusForbidden {
@@ -419,31 +356,6 @@ func TestHousehold_CreateSharedThread_NoMembership(t *testing.T) {
 	}
 	if got.Code != "NO_HOUSEHOLD" {
 		t.Errorf("code = %q, want NO_HOUSEHOLD", got.Code)
-	}
-}
-
-// TestHousehold_CreateSharedThread_InactiveMembership: user has a row
-// but left_at is set (in-grace) — must respond 403 MEMBERSHIP_INACTIVE.
-func TestHousehold_CreateSharedThread_InactiveMembership(t *testing.T) {
-	left := time.Now().Add(-time.Hour)
-	r := setupRouter(t, 42, func(s *setup) {
-		s.members.rows[42] = &model.HouseholdMember{
-			HouseholdID: 7, UserID: 42, Role: model.RoleContributor, LeftAt: &left,
-		}
-	})
-	w := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/h/ai/threads", bytes.NewBufferString(`{}`))
-	r.ServeHTTP(w, req)
-
-	if w.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", w.Code)
-	}
-	var got struct {
-		Code string `json:"code"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &got)
-	if got.Code != "MEMBERSHIP_INACTIVE" {
-		t.Errorf("code = %q, want MEMBERSHIP_INACTIVE", got.Code)
 	}
 }
 

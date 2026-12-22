@@ -21,7 +21,7 @@ test.describe('household missing exchange rate', () => {
       : { ccy: 'HUF', balance: '100000.00', rate: '0.0028', total: '1,280.00', priv: 'BGN' }
     const householdID = await withQAClient(async (client) => {
       const r = await client.query(
-        "INSERT INTO households (name, grace_period_days, created_at, updated_at) VALUES ('FX Household', 30, NOW(), NOW()) RETURNING id",
+        "INSERT INTO households (name, created_at, updated_at) VALUES ('FX Household', NOW(), NOW()) RETURNING id",
       )
       return Number(r.rows[0].id)
     })
@@ -38,7 +38,7 @@ test.describe('household missing exchange rate', () => {
     })
     await put(cookie, `/accounts/${usd.data.id}/shares/${householdID}`, { visibility: 'balance_only' })
     await put(cookie, `/accounts/${foreign.data.id}/shares/${householdID}`, { visibility: 'balance_only' })
-    const before = (await get(cookie, '/h/dashboard')).data
+    const before = (await get(cookie, '/dashboard/summary?scope=household')).data
     test.skip(before.net_worth_complete, `${fx.ccy} already has a fresh rate on this instance`)
     expect(before.net_worth_unpriced.map((u: { symbol: string }) => u.symbol)).toEqual([fx.ccy])
 
@@ -71,7 +71,7 @@ test.describe('household missing exchange rate', () => {
     await expect(page.locator('section', { hasText: 'Net worth' }).first()).toContainText(fx.total)
     await testInfo.attach('h-insights-complete', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
-    const after = (await get(cookie, '/h/dashboard')).data
+    const after = (await get(cookie, '/dashboard/summary?scope=household')).data
     expect(after.net_worth_complete).toBe(true)
     expect(after.net_worth_unpriced).toEqual([])
     expect(Number(after.net_worth)).toBeCloseTo(Number(fx.total.replace(',', '')), 6)

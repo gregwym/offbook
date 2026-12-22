@@ -46,11 +46,10 @@ export const handlers = [
 
   // Budgets / goals
   http.get(`${API}/budgets`, () => list(fx.budgets)),
-  http.get(`${API}/budgets/:id/spend`, () => item(fx.budgetSpend1)),
+  http.get(`${API}/budgets/spend`, () => list([fx.budgetSpend1])),
   http.get(`${API}/budgets/summary`, () => item(fx.budgetSummary1)),
   http.get(`${API}/savings-goals`, () => list(fx.goals)),
   http.get(`${API}/savings-goals/:id/contributions`, () => list([])),
-  http.get(`${API}/households/:id/shared-goals/:goalID/contributions`, () => list([])),
 
   // Transactions / rules
   http.get(`${API}/transactions`, () => list(fx.transactions)),
@@ -62,7 +61,8 @@ export const handlers = [
   // No rules were ever re-applied, so nothing to undo (#565).
   http.get(`${API}/categorization-rules/apply-runs/latest`, () => HttpResponse.json({ data: null })),
 
-  // Dashboard (personal Insights band)
+  // Reports; the household's are the same routes with ?scope=household
+  http.get(`${API}/dashboard/accounts`, () => list(fx.accountBalances)),
   http.get(`${API}/dashboard/summary`, () => item(fx.dashboardSummary)),
   http.get(`${API}/dashboard/spend-by-category`, () => list(fx.spendByCategory)),
   http.get(`${API}/dashboard/net-worth`, () => list(fx.netWorthTrend)),
@@ -75,20 +75,5 @@ export const handlers = [
   // Plaid (Settings — Linked Institutions)
   http.get(`${API}/plaid/items`, () => list(fx.plaidItems)),
 
-  // Household aggregator + shared CRUD (household-scope smoke tests)
   http.get(`${API}/households/:id`, () => item(fx.householdDetail)),
-  http.get(`${API}/households/:id/members`, () => item(fx.membersListing)),
-  http.get(`${API}/households/:id/shared-budgets`, () => list([])),
-  http.get(`${API}/households/:id/shared-goals`, () => list([])),
-  http.get(`${API}/h/dashboard`, () => item(fx.householdDashboard)),
-  http.get(`${API}/h/budgets/pace`, () => list([])),
-  http.get(`${API}/h/budgets/summary`, () => item({ ...fx.budgetSummary1, budget_count: 0, budgeted: '0', available: '0', spent_in_budgets: '0', remaining: '0' })),
-  http.get(`${API}/h/goals/progress`, () => list([])),
-  http.get(`${API}/h/insights/allocation`, () => list(fx.householdAllocation)),
-  http.get(`${API}/h/insights/net-worth`, () => list(fx.householdNetWorthTrend)),
-  http.get(`${API}/h/insights/accounts`, () => list(fx.householdAccountSummaries)),
-  http.get(`${API}/h/insights/category-trend`, () => list(fx.householdCategoryTrend)),
-  http.get(`${API}/h/insights/top-merchants`, () => list(fx.householdTopMerchants)),
-  http.get(`${API}/h/insights/cash-flow`, () => list(fx.householdCashFlow)),
-  http.get(`${API}/h/insights/spend-by-category`, () => list(fx.householdSpendByCategory)),
 ]

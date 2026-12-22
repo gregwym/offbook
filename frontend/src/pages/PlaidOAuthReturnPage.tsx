@@ -19,6 +19,7 @@ import {
   savePendingLink,
   type PendingPlaidLink,
 } from '../lib/plaidOAuth'
+import { errMsg } from '../lib/errors'
 
 type Step =
   | 'opening_link'
@@ -254,13 +255,4 @@ function problemHint(s: Step): string {
     default:
       return 'Something went wrong.'
   }
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

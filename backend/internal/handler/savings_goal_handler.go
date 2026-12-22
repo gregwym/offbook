@@ -13,12 +13,15 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
+// SavingsGoalHandler serves the savings goals of one book, personal or
+// household.
 type SavingsGoalHandler struct {
-	svc *service.SavingsGoalService
+	svc   *service.SavingsGoalService
+	books Books
 }
 
-func NewSavingsGoalHandler(s *service.SavingsGoalService) *SavingsGoalHandler {
-	return &SavingsGoalHandler{svc: s}
+func NewSavingsGoalHandler(s *service.SavingsGoalService, books Books) *SavingsGoalHandler {
+	return &SavingsGoalHandler{svc: s, books: books}
 }
 
 func (h *SavingsGoalHandler) Register(g *gin.RouterGroup) {
@@ -39,6 +42,10 @@ type createGoalRequest struct {
 }
 
 func (h *SavingsGoalHandler) Create(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	var req createGoalRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
@@ -57,7 +64,7 @@ func (h *SavingsGoalHandler) Create(c *gin.Context) {
 		}
 		in.TargetDate = &d
 	}
-	g, err := h.svc.Create(c.Request.Context(), personalOwner(c), in)
+	g, err := h.svc.Create(c.Request.Context(), book.Plans, in)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -66,11 +73,15 @@ func (h *SavingsGoalHandler) Create(c *gin.Context) {
 }
 
 func (h *SavingsGoalHandler) Get(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	g, err := h.svc.Get(c.Request.Context(), personalOwner(c), id)
+	g, err := h.svc.Get(c.Request.Context(), book.Plans, id)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -79,7 +90,11 @@ func (h *SavingsGoalHandler) Get(c *gin.Context) {
 }
 
 func (h *SavingsGoalHandler) List(c *gin.Context) {
-	goals, err := h.svc.List(c.Request.Context(), personalOwner(c))
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
+	goals, err := h.svc.List(c.Request.Context(), book.Plans)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return
@@ -107,6 +122,10 @@ type updateGoalRequest struct {
 }
 
 func (h *SavingsGoalHandler) Update(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
@@ -131,7 +150,7 @@ func (h *SavingsGoalHandler) Update(c *gin.Context) {
 		}
 		in.TargetDate = &d
 	}
-	g, err := h.svc.Update(c.Request.Context(), personalOwner(c), id, in)
+	g, err := h.svc.Update(c.Request.Context(), book.Plans, id, in)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -140,11 +159,15 @@ func (h *SavingsGoalHandler) Update(c *gin.Context) {
 }
 
 func (h *SavingsGoalHandler) Delete(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	if err := h.svc.SoftDelete(c.Request.Context(), personalOwner(c), id); err != nil {
+	if err := h.svc.SoftDelete(c.Request.Context(), book.Plans, id); err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
@@ -156,6 +179,10 @@ type contributeRequest struct {
 }
 
 func (h *SavingsGoalHandler) Contribute(c *gin.Context) {
+	book, ok := h.books.edit(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
@@ -165,7 +192,7 @@ func (h *SavingsGoalHandler) Contribute(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	g, err := h.svc.Contribute(c.Request.Context(), personalOwner(c), id, req.Amount, auth.MustUserID(c.Request.Context()))
+	g, err := h.svc.Contribute(c.Request.Context(), book.Plans, id, req.Amount, auth.MustUserID(c.Request.Context()))
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
@@ -176,11 +203,15 @@ func (h *SavingsGoalHandler) Contribute(c *gin.Context) {
 // ListContributions returns the goal's contribution history, newest first
 // (#682).
 func (h *SavingsGoalHandler) ListContributions(c *gin.Context) {
+	book, ok := h.books.read(c)
+	if !ok {
+		return
+	}
 	id, ok := parseID(c)
 	if !ok {
 		return
 	}
-	out, err := h.svc.Contributions(c.Request.Context(), personalOwner(c), id)
+	out, err := h.svc.Contributions(c.Request.Context(), book.Plans, id)
 	if err != nil {
 		h.writeServiceError(c, err)
 		return

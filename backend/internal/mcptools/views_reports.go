@@ -9,18 +9,25 @@ import (
 )
 
 type periodInput struct {
+	scope
 	Period string `json:"period,omitempty" jsonschema:"current_month (the default), last_30d or ytd."`
 }
 
 type monthsInput struct {
+	scope
 	Months int           `json:"months,omitempty" jsonschema:"How many calendar months, up to 36."`
 	To     mcpserver.Day `json:"to,omitzero" jsonschema:"A day in the last month. Today when left out."`
 }
 
 func (in monthsInput) count() int { return min(max(in.Months, 0), service.MaxDashboardTrendMonths) }
 
-type merchantsInput struct {
+type scopedDays struct {
+	scope
 	days
+}
+
+type merchantsInput struct {
+	scopedDays
 	Limit int `json:"limit,omitempty" jsonschema:"How many merchants, up to 50. The default is 10."`
 }
 
@@ -31,142 +38,94 @@ func (in merchantsInput) count() int {
 	return min(in.Limit, 50)
 }
 
-func (src Sources) reportViews() []View {
-	return []View{
-		view("reports.summary", "Net worth, income and spending of your own accounts.", func(ctx context.Context, userID int64, in periodInput) (Result, error) {
-			return one(src.Dashboard.Summarize(ctx, userID, in.Period))
-		}),
-		view("reports.allocation", "Value by asset class.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			return one(src.Dashboard.Allocation(ctx, userID))
-		}),
-		view("reports.net_worth", "Net worth at each month end.", func(ctx context.Context, userID int64, in struct {
-			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
-		}) (Result, error) {
-			return one(src.Dashboard.NetWorth(ctx, userID, monthsInput{Months: in.Months}.count()))
-		}),
-		view("reports.cash_flow", "Income and spending by month.", func(ctx context.Context, userID int64, in monthsInput) (Result, error) {
-			return one(src.Dashboard.CashFlowThrough(ctx, userID, day(in.To), in.count()))
-		}),
-		view("reports.spending", "Spending by category. This month when no days are given.", func(ctx context.Context, userID int64, in days) (Result, error) {
-			from, until, err := in.period()
-			if err != nil {
-				return Result{}, err
-			}
-			return one(src.Dashboard.SpendByCategory(ctx, userID, from, until))
-		}),
-		view("reports.category_trend", "Spending by category and month.", func(ctx context.Context, userID int64, in monthsInput) (Result, error) {
-			return one(src.Dashboard.CategoryTrendThrough(ctx, userID, day(in.To), in.count()))
-		}),
-		view("reports.merchants", "The merchants you spent most at. This month when no days are given.", func(ctx context.Context, userID int64, in merchantsInput) (Result, error) {
-			from, until, err := in.period()
-			if err != nil {
-				return Result{}, err
-			}
-			return one(src.Dashboard.TopMerchants(ctx, userID, from, until, in.count()))
-		}),
-		view("reports.recurring", "Charges that repeat.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			return one(src.Dashboard.Recurring(ctx, userID))
-		}),
-		view("reports.trades", "What you bought and sold. This month when no days are given.", func(ctx context.Context, userID int64, in days) (Result, error) {
-			from, until, err := in.period()
-			if err != nil {
-				return Result{}, err
-			}
-			return one(src.Dashboard.Trades(ctx, userID, from, until))
-		}),
-	}
+// scope picks the book a report or plan is about.
+type scope struct {
+	Shared bool `json:"shared,omitempty" jsonschema:"What your household shares instead of your own."`
 }
 
-// householdOf finds the household the user belongs to now.
-func (src Sources) householdOf(ctx context.Context, userID int64) (int64, error) {
-	membership, err := src.Members.GetMembershipForUser(ctx, userID)
-	if err == nil && membership.LeftAt != nil {
-		err = repository.ErrNotFound
+func (src Sources) book(ctx context.Context, userID int64, in scope) (repository.Book, error) {
+	if in.Shared {
+		return src.Household.Book(ctx, userID)
 	}
-	if err != nil {
-		return 0, err
-	}
-	return membership.HouseholdID, nil
+	return repository.PersonalBook(userID), nil
 }
 
-// shared defines a view of the user's household.
-func shared[I, T any](src Sources, name, about string, read func(ctx context.Context, userID, householdID int64, in I) (T, error)) View {
-	return view("household."+name, about, func(ctx context.Context, userID int64, in I) (Result, error) {
-		householdID, err := src.householdOf(ctx, userID)
+type scoped interface{ pick() scope }
+
+func (s scope) pick() scope { return s }
+
+// report defines a view of one book.
+func report[I scoped, T any](src Sources, name, about string, read func(ctx context.Context, book repository.Book, in I) (T, error)) View {
+	return view(name, about, func(ctx context.Context, userID int64, in I) (Result, error) {
+		book, err := src.book(ctx, userID, in.pick())
 		if err != nil {
 			return Result{}, err
 		}
-		return one(read(ctx, userID, householdID, in))
+		return one(read(ctx, book, in))
 	})
+}
+
+func (src Sources) reportViews() []View {
+	return []View{
+		report(src, "reports.summary", "Net worth, income and spending.", func(ctx context.Context, book repository.Book, in periodInput) (*service.DashboardSummary, error) {
+			return src.Dashboard.Summarize(ctx, book, in.Period)
+		}),
+		report(src, "reports.accounts", "Accounts with their balances and who owns them.", func(ctx context.Context, book repository.Book, _ scope) ([]service.AccountBalance, error) {
+			return src.Dashboard.Accounts(ctx, book)
+		}),
+		report(src, "reports.allocation", "Value by asset class.", func(ctx context.Context, book repository.Book, _ scope) ([]service.KindValue, error) {
+			return src.Dashboard.Allocation(ctx, book)
+		}),
+		report(src, "reports.net_worth", "Net worth at each month end.", func(ctx context.Context, book repository.Book, in struct {
+			scope
+			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
+		}) ([]service.NetWorthPoint, error) {
+			return src.Dashboard.NetWorth(ctx, book, monthsInput{Months: in.Months}.count())
+		}),
+		report(src, "reports.cash_flow", "Income and spending by month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CashFlowMonth, error) {
+			return src.Dashboard.CashFlow(ctx, book, day(in.To), in.count())
+		}),
+		report(src, "reports.spending", "Spending by category. This month when no days are given.", func(ctx context.Context, book repository.Book, in scopedDays) ([]service.SpendByCategoryItem, error) {
+			from, until, err := in.period()
+			if err != nil {
+				return nil, err
+			}
+			return src.Dashboard.SpendByCategory(ctx, book, from, until)
+		}),
+		report(src, "reports.category_trend", "Spending by category and month.", func(ctx context.Context, book repository.Book, in monthsInput) ([]service.CategoryTrendItem, error) {
+			return src.Dashboard.CategoryTrend(ctx, book, day(in.To), in.count())
+		}),
+		report(src, "reports.merchants", "The merchants with the most spending. This month when no days are given.", func(ctx context.Context, book repository.Book, in merchantsInput) ([]service.MerchantSpendItem, error) {
+			from, until, err := in.period()
+			if err != nil {
+				return nil, err
+			}
+			return src.Dashboard.TopMerchants(ctx, book, from, until, in.count())
+		}),
+		report(src, "reports.recurring", "Charges that repeat.", func(ctx context.Context, book repository.Book, _ scope) ([]service.RecurringItem, error) {
+			return src.Dashboard.Recurring(ctx, book)
+		}),
+		report(src, "reports.trades", "What was bought and sold. This month when no days are given.", func(ctx context.Context, book repository.Book, in scopedDays) (*service.TradeSummary, error) {
+			from, until, err := in.period()
+			if err != nil {
+				return nil, err
+			}
+			return src.Dashboard.Trades(ctx, book, from, until)
+		}),
+	}
 }
 
 func (src Sources) householdViews() []View {
 	return []View{
 		view("household", "Your household, its members and what each may do.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			householdID, err := src.householdOf(ctx, userID)
+			book, err := src.Household.Book(ctx, userID)
 			if err != nil {
 				return Result{}, err
 			}
-			detail, err := src.Household.Get(ctx, userID, householdID)
-			if err != nil {
-				return Result{}, err
-			}
-			members, err := src.Household.ListMembers(ctx, userID, householdID, false)
-			return one(map[string]any{"household": detail, "members": members}, err)
+			return one(src.Household.Get(ctx, userID, *book.Plans.HouseholdID))
 		}),
 		view("account_shares", "Who can see one of your accounts.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
 			return one(src.Household.ListShares(ctx, userID, int64(in.AccountID)))
-		}),
-		shared(src, "accounts", "Accounts shared in the household, with balances.", func(ctx context.Context, _, id int64, _ none) (any, error) {
-			return src.Shared.AccountSummaries(ctx, id)
-		}),
-		shared(src, "summary", "Shared net worth, income and spending.", func(ctx context.Context, _, id int64, in periodInput) (any, error) {
-			return src.Shared.Dashboard(ctx, id, in.Period)
-		}),
-		shared(src, "allocation", "Shared value by asset class.", func(ctx context.Context, _, id int64, _ none) (any, error) {
-			return src.Shared.Allocation(ctx, id)
-		}),
-		shared(src, "net_worth", "Shared net worth at each month end.", func(ctx context.Context, _, id int64, in struct {
-			Months int `json:"months,omitempty" jsonschema:"How many months, up to 36."`
-		}) (any, error) {
-			return src.Shared.NetWorthTrend(ctx, id, monthsInput{Months: in.Months}.count())
-		}),
-		shared(src, "cash_flow", "Shared income and spending by month.", func(ctx context.Context, _, id int64, in monthsInput) (any, error) {
-			return src.Shared.CashFlowThrough(ctx, id, day(in.To), in.count())
-		}),
-		shared(src, "spending", "Shared spending by category. This month when no days are given.", func(ctx context.Context, _, id int64, in days) (any, error) {
-			from, until, err := in.period()
-			if err != nil {
-				return nil, err
-			}
-			return src.Shared.SpendByCategory(ctx, id, from, until)
-		}),
-		shared(src, "category_trend", "Shared spending by category and month.", func(ctx context.Context, _, id int64, in monthsInput) (any, error) {
-			return src.Shared.CategoryTrendThrough(ctx, id, day(in.To), in.count())
-		}),
-		shared(src, "merchants", "The merchants the household spent most at. This month when no days are given.", func(ctx context.Context, _, id int64, in merchantsInput) (any, error) {
-			from, until, err := in.period()
-			if err != nil {
-				return nil, err
-			}
-			return src.Shared.TopMerchants(ctx, id, from, until, in.count())
-		}),
-		shared(src, "budgets", "Shared budgets.", func(ctx context.Context, userID, id int64, _ none) (any, error) {
-			return src.Household.ListSharedBudgets(ctx, userID, id)
-		}),
-		shared(src, "budgets.pace", "What shared budgets spent and have left.", func(ctx context.Context, _, id int64, in periodInput) (any, error) {
-			return src.Shared.BudgetPace(ctx, id, in.Period)
-		}),
-		shared(src, "budgets.month", "All shared monthly budgets and total spending for one month.", func(ctx context.Context, _, id int64, in struct {
-			On mcpserver.Day `json:"on,omitzero" jsonschema:"Any day in the month. Today when left out."`
-		}) (any, error) {
-			return src.Shared.BudgetSummaryOn(ctx, id, day(in.On))
-		}),
-		shared(src, "savings_goals", "Shared savings goals and progress.", func(ctx context.Context, _, id int64, _ none) (any, error) {
-			return src.Shared.GoalProgress(ctx, id)
-		}),
-		shared(src, "savings_goals.contributions", "What members put into or took out of a shared goal.", func(ctx context.Context, userID, id int64, in goalID) (any, error) {
-			return src.Household.SharedGoalContributions(ctx, userID, id, int64(in.GoalID))
 		}),
 	}
 }

@@ -16,13 +16,13 @@ describe('InsightsPage smoke', () => {
   it('keeps a month visible when all shared spending lacks a historical rate', async () => {
     setHouseholdScope(1)
     server.use(
-      http.get('*/h/dashboard', () => HttpResponse.json({
-        data: { ...fx.householdDashboard, net_worth_currency: 'JPY' },
+      http.get('*/dashboard/summary', () => HttpResponse.json({
+        data: { ...fx.dashboardSummary, net_worth_currency: 'JPY' },
       })),
-      http.get('*/h/insights/cash-flow', () => HttpResponse.json({
+      http.get('*/dashboard/cash-flow', () => HttpResponse.json({
         data: [{ month: currentMonth() + '-01', inflow: '0', outflow: '0', net: '0', complete: false }],
       })),
-      http.get('*/h/insights/spend-by-category', () => HttpResponse.json({
+      http.get('*/dashboard/spend-by-category', () => HttpResponse.json({
         data: [{ category_id: 1, name: 'Travel food', amount: '0', complete: false }],
       })),
     )
@@ -38,14 +38,14 @@ describe('InsightsPage smoke', () => {
   it('labels household trend and merchant amounts in yen and marks unpriced reports', async () => {
     setHouseholdScope(1)
     server.use(
-      http.get('*/h/dashboard', () => HttpResponse.json({
-        data: { ...fx.householdDashboard, net_worth_currency: 'JPY' },
+      http.get('*/dashboard/summary', () => HttpResponse.json({
+        data: { ...fx.dashboardSummary, net_worth_currency: 'JPY' },
       })),
-      http.get('*/h/insights/category-trend', () => HttpResponse.json({
+      http.get('*/dashboard/category-trend', () => HttpResponse.json({
         data: [{ category_id: 1, name: 'Travel food', months: [], this_month: '2800',
           trailing_average: '1000', trailing_months: 1, complete: false }],
       })),
-      http.get('*/h/insights/top-merchants', () => HttpResponse.json({
+      http.get('*/dashboard/top-merchants', () => HttpResponse.json({
         data: [{ merchant: 'Travel market', amount: '2800', count: 3, complete: false }],
       })),
     )
@@ -302,7 +302,7 @@ describe('InsightsPage accounts band labels', () => {
     setHouseholdScope(1)
     const shared = { name: 'Shared savings', account_id: 10, account_type: 'savings', currency: 'USD',
       balance: '200', complete: true, owner_user_id: 2, visibility: 'balance_only' }
-    server.use(http.get('*/h/insights/accounts', () => HttpResponse.json({
+    server.use(http.get('*/dashboard/accounts', () => HttpResponse.json({
       data: [{ ...shared, balance_checked_on: '2026-11-03' }, { ...shared, account_id: 11, name: 'Undated' }],
       total: 2,
     })))
@@ -362,10 +362,10 @@ describe('InsightsPage household asset-class drill-in', () => {
   it('shows household net worth and allocation in the household reporting currency', async () => {
     setHouseholdScope(1)
     server.use(
-      http.get('*/h/dashboard', () => HttpResponse.json({
-        data: { ...fx.householdDashboard, net_worth: '11000', net_worth_currency: 'JPY' },
+      http.get('*/dashboard/summary', () => HttpResponse.json({
+        data: { ...fx.dashboardSummary, net_worth: '11000', net_worth_currency: 'JPY' },
       })),
-      http.get('*/h/insights/allocation', () => HttpResponse.json({
+      http.get('*/dashboard/allocation', () => HttpResponse.json({
         data: [{ kind: 'fiat', value: '11000', complete: true }],
       })),
     )
@@ -373,16 +373,16 @@ describe('InsightsPage household asset-class drill-in', () => {
     expect(await screen.findAllByText('11,000 JPY')).toHaveLength(2)
   })
 
-  it('shows the by-asset-class breakdown in household scope from the aggregator', async () => {
+  it('shows the by-asset-class breakdown in household scope', async () => {
     setHouseholdScope(1)
     server.use(
-      http.get('*/h/insights/net-worth', () =>
+      http.get('*/dashboard/net-worth', () =>
         HttpResponse.json({
           data: [
-            { date: '2026-03-31T00:00:00Z', value: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
+            { date: '2026-03-31T00:00:00Z', total: '1000', complete: true, by_kind: [{ kind: 'fiat', value: '1000', complete: true }] },
             {
               date: '2026-05-31T00:00:00Z',
-              value: '1650',
+              total: '1650',
               complete: true,
               by_kind: [
                 { kind: 'equity', value: '150', complete: true },
@@ -548,9 +548,9 @@ describe('InsightsPage net-worth missing exchange rate', () => {
   it.each([false, true])('respects household completeness without naming hidden holdings (complete=%s)', async (complete) => {
     setHouseholdScope(1)
     server.use(
-      http.get('/api/v1/h/dashboard', () => HttpResponse.json({
+      http.get('/api/v1/dashboard/summary', () => HttpResponse.json({
         data: {
-          ...fx.householdDashboard,
+          ...fx.dashboardSummary,
           net_worth: complete ? '144' : '100',
           net_worth_currency: 'USD',
           net_worth_complete: complete,
@@ -568,12 +568,9 @@ describe('InsightsPage net-worth missing exchange rate', () => {
 
   // An old price still counts, so its date is plain information.
   it.each(['personal', 'household'] as const)('shows the price date for an older price (%s)', async (scope) => {
-    const [url, body] = scope === 'personal'
-      ? ['/api/v1/dashboard/summary', fx.dashboardSummary]
-      : ['/api/v1/h/dashboard', fx.householdDashboard]
     if (scope === 'household') setHouseholdScope(1)
-    server.use(http.get(url, () => HttpResponse.json({
-      data: { ...body, net_worth: '550', net_worth_currency: 'USD', net_worth_complete: true, net_worth_prices_from: '2026-01-05T21:00:00Z' },
+    server.use(http.get('/api/v1/dashboard/summary', () => HttpResponse.json({
+      data: { ...fx.dashboardSummary, net_worth: '550', net_worth_currency: 'USD', net_worth_complete: true, net_worth_prices_from: '2026-01-05T21:00:00Z' },
     })))
     renderPage(<InsightsPage />)
     const band = (await screen.findByText('Net worth')).closest('section')!
@@ -588,10 +585,10 @@ describe('InsightsPage net-worth missing exchange rate', () => {
     const eur = { ...fx.assetUSD, id: 7, symbol: 'EUR', display_name: 'Euro' }
     let posted: { assetID: string; body: unknown } | null = null
     server.use(
-      http.get('/api/v1/h/dashboard', () =>
+      http.get('/api/v1/dashboard/summary', () =>
         HttpResponse.json({
           data: {
-            ...fx.householdDashboard,
+            ...fx.dashboardSummary,
             net_worth_complete: false,
             net_worth_unpriced: [{ asset_id: 7, symbol: 'EUR', kind: 'fiat', quote: 'CAD', quote_asset_id: 4 }],
           },
@@ -745,14 +742,14 @@ describe('InsightsPage spending month stepper', () => {
     expect(link.getAttribute('href')).toBe(`/transactions?spending=1&from=${prevWindow.from}&to=${dayBefore(prevWindow.to)}`)
   })
 
-  // #619: household Insights steps months like personal, from the
-  // aggregator's month-anchored endpoints, with no drill-through links.
+  // #619: household Insights steps months like personal, with no
+  // drill-through links.
   it('steps the household spending band back a month with the same tiles and titles', async () => {
     setHouseholdScope(1)
     const asked: Record<string, (string | null)[]> = { spend: [], cash: [], trend: [], merchants: [] }
     const cur = currentMonth()
     server.use(
-      http.get('*/h/insights/spend-by-category', ({ request }) => {
+      http.get('*/dashboard/spend-by-category', ({ request }) => {
         const from = new URL(request.url).searchParams.get('from')
         asked.spend.push(from)
         return HttpResponse.json({
@@ -760,7 +757,7 @@ describe('InsightsPage spending month stepper', () => {
           total: 1,
         })
       }),
-      http.get('*/h/insights/cash-flow', ({ request }) => {
+      http.get('*/dashboard/cash-flow', ({ request }) => {
         const month = new URL(request.url).searchParams.get('month')
         asked.cash.push(month)
         const row = month
@@ -768,11 +765,11 @@ describe('InsightsPage spending month stepper', () => {
           : { month: `${cur}-01`, inflow: '0', outflow: '55.000000000000000000', net: '-55.000000000000000000' }
         return HttpResponse.json({ data: [row], total: 1 })
       }),
-      http.get('*/h/insights/category-trend', ({ request }) => {
+      http.get('*/dashboard/category-trend', ({ request }) => {
         asked.trend.push(new URL(request.url).searchParams.get('month'))
         return HttpResponse.json({ data: [], total: 0 })
       }),
-      http.get('*/h/insights/top-merchants', ({ request }) => {
+      http.get('*/dashboard/top-merchants', ({ request }) => {
         asked.merchants.push(new URL(request.url).searchParams.get('from'))
         return HttpResponse.json({ data: [], total: 0 })
       }),
@@ -810,18 +807,13 @@ describe('InsightsPage budget rows', () => {
 
   it('shows spent of available with the rollover, and labels a weekly budget', async () => {
     server.use(
-      http.get('*/budgets', () =>
+      http.get('*/budgets/spend', () =>
         HttpResponse.json({
-          data: [fx.budget1, { ...fx.budget1, id: 2, category_id: 2, period: 'weekly' }],
-          total: 2,
-        }),
-      ),
-      http.get('*/budgets/:id/spend', ({ params }) =>
-        HttpResponse.json({
-          data:
-            params.id === '1'
-              ? { ...fx.budgetSpend1, limit: '200', carryover: '40', available: '240', spent: '230', remaining: '10', pct: 230 / 240 }
-              : { ...fx.budgetSpend1, budget_id: 2, category_id: 2, period: 'weekly', limit: '50', available: '50', spent: '60', remaining: '-10', pct: 1.2 },
+          data: [
+            { ...fx.budgetSpend1, limit: '200', carryover: '40', available: '240', spent: '230', remaining: '10', pct: 230 / 240 },
+            { ...fx.budgetSpend1, budget_id: 2, category_id: 2, period: 'weekly', limit: '50', available: '50', spent: '60', remaining: '-10', pct: 1.2 },
+            { ...fx.budgetSpend1, budget_id: 3, is_active: false },
+          ],
         }),
       ),
     )
@@ -837,28 +829,6 @@ describe('InsightsPage budget rows', () => {
     expect(rows[1].textContent).toMatch(/weekly/)
     expect(rows[1].textContent).not.toMatch(/rolled over/)
     expect(rows[1].querySelector('.text-red-700')?.textContent).toMatch(/60\.00.*\/.*50\.00/)
-  })
-
-  it('names household budget rows from the aggregator, never "Category #N" (#615)', async () => {
-    setHouseholdScope(1)
-    const pace = { period: 'monthly', budget: '100', carryover: '0', available: '100', remaining: '60', pace: '0.4', spent: '40' }
-    server.use(
-      http.get('*/h/budgets/pace', () =>
-        HttpResponse.json({
-          data: [
-            { ...pace, budget_id: 7, category_id: 42, category_name: 'Pet food' },
-            { ...pace, budget_id: 8, category_id: 43, category_name: '' },
-          ],
-          total: 2,
-        }),
-      ),
-    )
-    renderPage(<InsightsPage />)
-    const band = (await screen.findByText(/budgets · this period/i)).closest('div.rounded-lg') as HTMLElement
-    const rows = await within(band).findAllByRole('listitem')
-    expect(rows[0]).toHaveTextContent('Pet food')
-    expect(rows[0]).not.toHaveTextContent('Category #42')
-    expect(rows[1]).toHaveTextContent('Category #43')
   })
 })
 
@@ -975,7 +945,7 @@ describe('InsightsPage cash-only hierarchy', () => {
   it('hides the price tools for a cash-only household', async () => {
     setHouseholdScope(1)
     server.use(
-      http.get('*/h/insights/allocation', () =>
+      http.get('*/dashboard/allocation', () =>
         HttpResponse.json({ data: [{ kind: 'fiat', value: '765.60', complete: true }], total: 1 }),
       ),
     )

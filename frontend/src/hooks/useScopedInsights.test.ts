@@ -1,11 +1,5 @@
-// Regression coverage for the #266 bug class: one failing data source inside
-// the Insights fan-out must not blank the whole page. The original #266/#267
-// fix protected a since-removed `getPortfolioSummary()` call with its own
-// `Promise.allSettled`; that call site is gone post-M10 (the allocation band
-// now reads `getAllocation()` directly), but the same resilience pattern
-// lives on for per-budget spend (`loadPersonal`'s `Promise.allSettled` over
-// `getBudgetSpend`). The "partial success" case below exercises that path:
-// one budget's spend call fails, the rest of the page must still render.
+// One failing source inside the Insights fan-out must not blank the whole page
+// (#266): budget spending and the depth bands only empty their own part.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { renderHook, waitFor } from '@testing-library/react'
@@ -55,8 +49,8 @@ describe('useScopedInsights (personal scope)', () => {
     }
   })
 
-  it('drops a single failing budget row instead of failing the whole page (partial success)', async () => {
-    server.use(http.get(`${API}/budgets/:id/spend`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
+  it('leaves the budgets band empty when spending fails (partial success)', async () => {
+    server.use(http.get(`${API}/budgets/spend`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
     const { result } = renderHook(() => useScopedInsights())
     await waitFor(() => expect(result.current.state).toBe('ready'))
     if (result.current.state !== 'ready') throw new Error('unreachable')
@@ -102,37 +96,10 @@ describe('useScopedInsights (personal scope)', () => {
     expect(data.income).toBe(fx.dashboardSummary.income)
     expect(data.spending).toBe(fx.dashboardSummary.spending)
     expect(data.by_category).toEqual(fx.spendByCategory)
-    expect(data.net_worth_trend).toEqual([
-      { date: fx.netWorthTrend[0].date, value: fx.netWorthTrend[0].total, complete: true },
-    ])
-    expect(data.allocation).toEqual([{ kind: 'fiat', value: fx.allocation[0].value, complete: true }])
-    expect(data.budgets).toEqual([
-      {
-        id: fx.budget1.id,
-        category_id: fx.budget1.category_id,
-        category_name: fx.categoryGroceries.name,
-        period: fx.budget1.period,
-        currency: fx.budgetSpend1.currency,
-        spending_complete: fx.budgetSpend1.spending_complete,
-        limit: fx.budgetSpend1.limit,
-        carryover: fx.budgetSpend1.carryover,
-        available: fx.budgetSpend1.available,
-        spent: fx.budgetSpend1.spent,
-        pct: fx.budgetSpend1.pct,
-        period_start: fx.budgetSpend1.period_start,
-        period_end: fx.budgetSpend1.period_end,
-      },
-    ])
-    expect(data.goals).toEqual([
-      {
-        id: fx.goal1.id,
-        name: fx.goal1.name,
-        target: fx.goal1.target_amount,
-        current: fx.goal1.current_amount,
-        progress_pct: fx.goal1.progress_pct,
-        target_date: null,
-      },
-    ])
+    expect(data.net_worth_trend).toEqual(fx.netWorthTrend)
+    expect(data.allocation).toEqual(fx.allocation)
+    expect(data.budgets).toEqual([{ ...fx.budgetSpend1, category_name: fx.categoryGroceries.name }])
+    expect(data.goals).toEqual(fx.goals)
     expect(data.accounts).toEqual([
       {
         id: fx.account1.id,
@@ -142,7 +109,6 @@ describe('useScopedInsights (personal scope)', () => {
         balance: fx.account1.balance,
         balance_complete: true,
         institution: 'Manual',
-        last_synced_at: null,
         needs_attention: false,
       },
     ])
@@ -178,5 +144,40 @@ describe('useScopedInsights (personal scope)', () => {
 
   afterEach(() => {
     server.resetHandlers()
+  })
+})
+
+describe('useScopedInsights (household scope)', () => {
+  beforeEach(() => {
+    resetStores()
+    useScopeStore.setState({ active: 'household', available: ['personal', 'household'], householdId: 10 })
+  })
+
+  it('asks every report for the shared book and lists the shared accounts', async () => {
+    const asked: string[] = []
+    const record = ({ request }: { request: Request }) => {
+      const url = new URL(request.url)
+      asked.push(`${url.pathname.replace('/api/v1', '')} ${url.searchParams.get('scope')}`)
+    }
+    server.events.on('request:start', record)
+    const { result } = renderHook(() => useScopedInsights())
+    await settled(result)
+    server.events.removeListener('request:start', record)
+    if (result.current.state !== 'ready') throw new Error('unreachable')
+    expect(result.current.data.accounts).toEqual([
+      expect.objectContaining({ id: 1, name: 'Checking', balance_checked_on: '2026-07-01', institution: null }),
+    ])
+    const books = asked.filter((r) => /^\/(dashboard|budgets|savings-goals)/.test(r))
+    expect(books).toHaveLength(11)
+    expect(books.filter((r) => !r.endsWith(' household'))).toEqual([])
+    // A member's own account list never feeds the shared page.
+    expect(asked.some((r) => r.startsWith('/accounts '))).toBe(false)
+  })
+
+  it('has nothing to load without a household', () => {
+    useScopeStore.setState({ householdId: null })
+    const { result } = renderHook(() => useScopedInsights())
+    expect(result.current.householdMissing).toBe(true)
+    expect(result.current.state).toBe('loading')
   })
 })

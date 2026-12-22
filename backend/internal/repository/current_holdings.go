@@ -63,16 +63,17 @@ const currentPositionsSQL = `(WITH ` + mappedHoldingsSQL + `
 
 const currentUnconfirmedSQL = "(NOT p.mapped AND " + positionBalanceUnconfirmedSQL + ")"
 
-// Closed months always use the original fold. The open month overlays
-// just the mapped positions, inside the same personal or shared scope.
-func trendPositions(asOf time.Time, scope string, value any, args *[]any) string {
+// Closed months always use the original fold. The open month overlays just the
+// mapped positions of the same accounts.
+func trendPositions(asOf time.Time, accounts AccountSet, args *[]any) string {
 	if asOf.Before(time.Now()) {
 		return "SELECT *,false AS mapped FROM balances"
 	}
+	condition, value := accounts.where("user_id", "account_id")
 	*args = append(*args, value)
 	return `WITH ` + mappedHoldingsSQL + `
  SELECT b.user_id,b.account_id,b.asset_id,b.quantity,false AS mapped FROM balances b
  WHERE NOT EXISTS (SELECT FROM replaced r WHERE r.account_id=b.account_id AND r.asset_id=b.asset_id)
  UNION ALL
- SELECT user_id,account_id,asset_id,quantity,true FROM mapped WHERE ` + scope
+ SELECT user_id,account_id,asset_id,quantity,true FROM mapped WHERE ` + condition
 }

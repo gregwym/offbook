@@ -174,9 +174,9 @@ type TransactionRepository interface {
 	// current fold, so later activity is not absorbed into it (#669).
 	//
 	// An opening_balance row always counts, whatever its date: it is the
-	// balance before the first known row, the policy FoldByUserAsOf and the
-	// household history reader use (#528). The two agree on every day from
-	// the pair's first row on; before it, history shows no data (#680).
+	// balance before the first known row, the policy HoldingsAt uses
+	// (#528). The two agree on every day from the pair's first row on; before
+	// it, history shows no data (#680).
 	// Takes the position lock first (see lockPosition).
 	FoldQuantityThrough(ctx context.Context, userID, accountID, assetID int64, through time.Time) (decimal.Decimal, error)
 	// EarliestReconcilingAfter returns the date of the earliest ledger
@@ -227,18 +227,6 @@ type TransactionRepository interface {
 	// positions rebuild to materialize positions.quantity = Σ amount per pair
 	// (ADR-0017) — proving positions is a pure fold of the ledger.
 	DistinctAccountAssetPairs(ctx context.Context, userID int64) ([]AccountAssetPair, error)
-	// FoldByUserAsOf returns one synthetic position per asset for the user:
-	// quantity = Σ non-deleted transactions.amount with transaction_date <=
-	// asOf, across all the user's accounts. Assets folding to zero are
-	// omitted. Used by the unified net-worth trend (#282) to reconstruct the
-	// quantity held at a past instant from the ledger. AccountID is left zero
-	// — the caller values per asset in a single quote currency.
-	//
-	// An opening_balance row is the day-0 anchor (ADR-0017): it counts from the
-	// earliest dated row of its own (account, asset), not from the day it was
-	// written, so months before a link/statement date include the starting
-	// balance instead of just the flows (#528).
-	FoldByUserAsOf(ctx context.Context, userID int64, asOf time.Time) ([]model.Position, error)
 	// ListForCategorizationScope returns a chunk of non-deleted transactions
 	// for the user, ordered by id ASC for cursor-style pagination. Callers
 	// drive a loop by passing the last returned row's id as afterID on the
@@ -885,45 +873,6 @@ func (r *transactionRepo) DistinctAccountAssetPairs(ctx context.Context, userID 
 		Order("account_id, asset_id").
 		Find(&out).Error; err != nil {
 		return nil, err
-	}
-	return out, nil
-}
-
-func (r *transactionRepo) FoldByUserAsOf(ctx context.Context, userID int64, asOf time.Time) ([]model.Position, error) {
-	type row struct {
-		AssetID     int64
-		Qty         string
-		Unconfirmed bool
-	}
-	var rows []row
-	args := []any{model.KindOpeningBalance, asOf, userID, asOf}
-	sqlPositions := trendPositions(asOf, "user_id = ?", userID, &args)
-	if err := r.db.WithContext(ctx).Raw(`
-		WITH balances AS (
-			SELECT user_id, account_id, asset_id,
-			       SUM(amount) FILTER (WHERE kind = ? OR transaction_date <= ?) AS quantity
-			FROM transactions
-			WHERE user_id = ? AND deleted_at IS NULL
-			GROUP BY user_id, account_id, asset_id
-			HAVING MIN(transaction_date) <= ?
-		)
-		SELECT p.asset_id, SUM(p.quantity)::text AS qty,
-		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS unconfirmed
-		FROM (`+sqlPositions+`) p
-		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
-		GROUP BY p.asset_id
-		HAVING SUM(p.quantity) <> 0
-		ORDER BY p.asset_id
-	`, args...).Scan(&rows).Error; err != nil {
-		return nil, err
-	}
-	out := make([]model.Position, 0, len(rows))
-	for _, r := range rows {
-		q, err := decimal.NewFromString(r.Qty)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, model.Position{UserID: userID, AssetID: r.AssetID, Quantity: q, BalanceUnconfirmed: r.Unconfirmed})
 	}
 	return out, nil
 }

@@ -8,7 +8,7 @@ Privacy-first personal finance app. All data stays local. Self-hostable via Dock
 2. **Precision over convenience** — All monetary values use PostgreSQL `NUMERIC(30,18)` and Go `shopspring/decimal`. No floats, no integer cents. Required for crypto (18 decimal places).
 3. **Local-first** — Runs on localhost. No external services except Plaid (opt-in) and AI providers (opt-in, data-minimized).
 4. **Soft deletes everywhere** — Financial data is never hard-deleted. `deleted_at TIMESTAMPTZ` on all domain tables.
-5. **Multi-tenant by structure** — Every domain row is owned by a `user_id`. Cross-user reads happen only through the household aggregator (see [ADR-0008](ADR/0008-household-aggregation-layer.md)), which enforces opt-in account sharing and excludes PII by construction.
+5. **Multi-tenant by structure** — Every domain row is owned by a `user_id`. Reports read across users only through a household's book (see [ADR-0044](ADR/0044-one-book.md)), which enforces opt-in account sharing and excludes PII by construction.
 
 ## Tech Stack
 
@@ -34,15 +34,14 @@ backend/
 │   ├── service/                  # Business logic — receives repo interfaces
 │   │   ├── ai/                   # AI provider protocol, context builder, service
 │   │   ├── auth/                 # Session middleware, signup, first-boot wizard
-│   │   ├── household/            # Aggregator — ONLY cross-user reader (ADR-0008)
+│   │   ├── household/            # Membership and the shared book (ADR-0044)
 │   │   └── pii_service.go        # ONLY service with pii_repo access
 │   ├── repository/               # DB access — interfaces + GORM implementations
 │   │   └── pii_repo.go           # Only injected into pii_service
 │   └── router/router.go          # Route registration, middleware
 ├── cmd/
 │   ├── server/                   # Entry point
-│   ├── migrate/                  # golang-migrate wrapper
-│   └── household-purge/          # Grace-period purge runner (deferred — see ADR-0007)
+│   └── migrate/                  # golang-migrate wrapper
 ├── migrations/                   # golang-migrate SQL files (000001_init.up.sql, etc.)
 ├── go.mod
 └── Dockerfile
@@ -83,33 +82,27 @@ User message → ai_service.go → context_builder.go (queries DB, EXCLUDES pii_
 
 **Critical constraint:** `context_builder.go` and `ai_service.go` must NEVER receive `pii_repo` as a dependency. This is the architectural enforcement of PII isolation.
 
-### Household Aggregation
+### Personal and household reports
 ```
-Household surface → aggregator.go (service/household)
-                         ↓
-                    Reads: tx_repo, acct_repo, share_repo, member_repo,
-                           sb_repo, sg_repo, ai_thread_repo
-                         ↓
-                    Filters: visibility ≥ balance_only,
-                             member.left_at IS NULL (live aggregates)
-                         ↓
-                    Returns: sums, counts, percentages — never raw txns
+request + ?scope → handler/books.go → Book (accounts, currency, plan owner)
+                                         ↓
+                              dashboard, budgets, goals, assistant, MCP
 ```
 
-**Critical constraint:** `service/household/` must NEVER import `pii_repo`. Aggregator outputs contain no PII and no raw transaction rows. See [ADR-0008](ADR/0008-household-aggregation-layer.md).
+A book names the accounts a report may read. A person's book covers their own; a household's covers what its members share. Reports never ask whose book it is. See [ADR 0044](ADR/0044-one-book.md).
 
 ## Multi-Tenant Model
 
-One instance hosts many users; each user belongs to at most one household. Two scopes — personal and household — drive mutually exclusive route lists in the sidebar. Account-level visibility (3 levels) gates what household members see. Member lifecycle is voluntary-leave + grace-period rejoin. Full rationale in [ADR-0006](ADR/0006-multi-tenant-model.md) and [ADR-0007](ADR/0007-member-lifecycle.md).
+One instance hosts many users; each user belongs to at most one household. Two scopes — personal and household — drive mutually exclusive route lists in the sidebar. Account-level visibility (3 levels) gates what household members see. Leaving a household ends sharing at once. Full rationale in [ADR-0006](ADR/0006-multi-tenant-model.md) and [ADR-0044](ADR/0044-one-book.md).
 
 **Tables added in M2.5:**
 - `users` — auth principal. `email`, `password_hash`, `is_admin`, `last_scope`, `default_scope`
 - `sessions` — cookie-backed; rotated on signin
 - `instance_config` — singleton row; `signup_mode` ∈ {`local_multi_tenant`, `invite_only`}
-- `households` — `name`, `owner_id`, `grace_period_days` (default 30)
-- `household_members` — `household_id`, `user_id`, `role` ∈ {`owner`, `contributor`, `view_only`}, `joined_at`, `left_at`, `purged_at`. Soft-delete-safe unique on `(household_id, user_id) WHERE purged_at IS NULL`.
+- `households` — `name`; the owner is the member with role `owner`
+- `household_members` — `household_id`, `user_id`, `role` ∈ {`owner`, `contributor`, `view_only`}, `joined_at`. Unique on `user_id`: one household per person.
 - `household_invites` — token-based invites for `invite_only` mode
-- `account_shares` — `account_id`, `household_id`, `visibility` ∈ {`private`, `balance_only`, `balance_and_txns`}. Absence of row = `private`. Unique on `(account_id, household_id) WHERE deleted_at IS NULL`.
+- `account_shares` — `account_id`, `household_id`, `visibility` ∈ {`private`, `balance_only`, `balance_and_txns`}. Absence of row = `private`. Unique on `(account_id, household_id)`.
 - `shared_budgets`, `shared_goals` — household-scoped versions of personal counterparts (tables only in M2.5; CRUD/UI later)
 
 **Tables augmented in M2.5:**
@@ -140,7 +133,6 @@ UNIQUE (entity_type, entity_id, field_name)
 - `pii_repo.go` — the ONLY repository that reads/writes `pii_store`
 - `pii_service.go` — the ONLY service that receives `pii_repo`
 - All other services and the AI layer CANNOT access PII
-- The household aggregator (`service/household/`) CANNOT access PII
 - Frontend accesses PII via explicit `/accounts/:id/pii` endpoint — deliberate, auditable
 - Ownership of a `pii_store` row is transitive through `entity_id`: PII belongs to whichever user owns the referenced account/transaction. `pii_service.go` must check the entity's `user_id` matches the session before returning the row.
 - **Orphan-cleanup policy:** soft-delete on an account/transaction **preserves** its PII rows ([ADR-0009](ADR/0009-pii-orphan-cleanup-policy.md)). Soft-deleted entities are unreachable through the API (the transitive ownership check rejects them), but their PII survives until a hard purge. Hard purge MUST delete `pii_store` rows in the same transaction as the entity hard-delete.
@@ -233,7 +225,7 @@ Tables that do **not** carry `deleted_at` (by design):
 - `savings_goal_contributions` — append-only history of each goal contribution/withdrawal with the goal's total after it (#682); written in the same transaction as the `savings_goals.current_amount` update.
 - `pii_store` — hard-delete only (right-to-forget semantics; see PII Isolation above).
 - `sessions` — short-lived auth state; hard-delete on signout/expiry.
-- `household_members` — uses `left_at` + `purged_at` for the grace-period lifecycle, not `deleted_at`. See [ADR-0007](ADR/0007-member-lifecycle.md).
+- `household_members`, `account_shares` — deleted when a person leaves. See [ADR-0044](ADR/0044-one-book.md).
 
 See also `.claude/rules/database.md`.
 
@@ -318,9 +310,5 @@ func (h *AccountHandler) Create(c *gin.Context) {
 3. Register in `ai_service.go` provider map
 4. **Never inject pii_repo into the provider**
 
-### Adding a new household surface
-1. Add a method to `service/household/aggregator.go` (e.g. `CashflowByMonth`)
-2. Define a return struct with only aggregated fields (no `model.Transaction`, no `model.Account` rows)
-3. Add a privacy test in `aggregator_test.go` asserting: private accounts excluded, in-grace members excluded from live aggregates, no raw transactions in return type
-4. Add the handler under `/h/...` and have it call only the aggregator — never repositories directly
-5. **Never import `pii_repo` into `service/household/`**
+### Adding a report
+Take a `repository.Book` and read only its `Balances` or `Flows` accounts. It then works for a person and a household, in the web app and through MCP.

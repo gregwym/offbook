@@ -25,6 +25,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	plaid "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
 func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
@@ -1062,26 +1063,30 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		choose(exchangeDetail, from, to, 409)
 		checkExchangeBalance("130", "-290", "0", 7, false)
 		saved := read()["SIMCOIN0"]
-		shared := repository.NewHouseholdAggregatorRepository(db)
-		scope := []int64{exchange.ID}
+		reports := repository.NewDashboardRepository(db)
 		ctx := context.Background()
-		balances, err := shared.AccountBalances(ctx, scope, time.Now())
+		book := repository.PersonalBook(exchange.UserID)
+		book.Balances = repository.Accounts(exchange.ID)
+		balances, err := service.NewDashboardService(reports, valuation.NewService(
+			repository.NewPositionRepository(db), repository.NewPriceRepository(db),
+			repository.NewAssetRepository(db), repository.NewAccountRepository(db),
+		)).Accounts(ctx, book)
 		check(err)
-		// This existing household account table excludes unconfirmed cash.
-		// The 420 security subtotal must include the combined 10 exactly once.
-		if len(balances) != 1 || balances[0].Balance.String() != "420" || balances[0].Complete {
-			t.Fatalf("shared account balance: %+v", balances)
+		// 420 in securities, with the combined 10 counted once, and -290 cash.
+		if len(balances) != 1 || balances[0].Balance != "130" || balances[0].Complete {
+			t.Fatalf("account balance: %+v", balances)
 		}
-		holdings, err := shared.SharedPositions(ctx, scope)
-		check(err)
-		targetIndex := slices.IndexFunc(holdings, func(p repository.SharedPosition) bool { return p.AssetID == to })
-		if len(holdings) != 7 || targetIndex < 0 || holdings[targetIndex].Quantity.String() != "10" {
-			t.Fatalf("shared holdings: %+v", holdings)
-		}
-		trend, err := shared.FoldByAccountSetAsOf(ctx, scope, time.Now().Add(time.Hour))
-		check(err)
-		if len(trend) != 7 || !slices.ContainsFunc(trend, func(p model.Position) bool { return p.AssetID == to && p.Quantity.String() == "10" }) {
-			t.Fatalf("shared trend: %+v", trend)
+		for name, read := range map[string]func() ([]repository.Holding, error){
+			"now": func() ([]repository.Holding, error) { return reports.Holdings(ctx, book.Balances) },
+			"trend": func() ([]repository.Holding, error) {
+				return reports.HoldingsAt(ctx, book.Balances, time.Now().Add(time.Hour))
+			},
+		} {
+			holdings, err := read()
+			check(err)
+			if len(holdings) != 7 || !slices.ContainsFunc(holdings, func(h repository.Holding) bool { return h.AssetID == to && h.Quantity.String() == "10" }) {
+				t.Fatalf("%s holdings: %+v", name, holdings)
+			}
 		}
 		setPhase("exchange reversed")
 		post(path+"/sync", "", 204)

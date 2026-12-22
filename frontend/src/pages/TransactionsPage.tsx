@@ -39,6 +39,7 @@ import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { RowActionsMenu, type RowAction } from '../components/RowActionsMenu'
 import { txDisplayName, txSecondaryDescription } from '../lib/txName'
 import { NewCategoryDialog } from '../components/NewCategoryDialog'
+import { errMsg } from '../lib/errors'
 
 type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
 
@@ -1938,13 +1939,4 @@ function mapByID<T extends { id: number }>(items: T[]): Map<number, T> {
   const m = new Map<number, T>()
   for (const item of items) m.set(item.id, item)
   return m
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

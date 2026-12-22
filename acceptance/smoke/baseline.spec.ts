@@ -22,7 +22,7 @@ test.describe('baseline route smoke', () => {
     expect(isAPIFailure(401, 'http://localhost:18000/api/v1/setup/status')).toBe(false)
     // Routes that should not return auth failures once we've signed in.
     expect(isAPIFailure(401, 'http://localhost:18000/api/v1/dashboard/summary')).toBe(true)
-    expect(isAPIFailure(403, 'http://localhost:18000/api/v1/h/dashboard')).toBe(true)
+    expect(isAPIFailure(403, 'http://localhost:18000/api/v1/dashboard/summary?scope=household')).toBe(true)
   })
 
   test('response classifier flags 4xx on API routes', () => {

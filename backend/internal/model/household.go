@@ -6,7 +6,7 @@ import (
 	"gorm.io/gorm"
 )
 
-// Household roles. Only owners can invite, change grace period, or dissolve.
+// Household roles. Only the owner can invite, remove, rename or dissolve.
 const (
 	RoleOwner       = "owner"
 	RoleContributor = "contributor"
@@ -25,27 +25,23 @@ const (
 type Household struct {
 	ID   int64  `gorm:"primaryKey" json:"id"`
 	Name string `gorm:"not null" json:"name"`
-	// Ownership is not stored here. The single source of truth is the
-	// household_members row with role='owner' (one active owner per
-	// household, enforced by uq_household_single_owner). See #283.
-	GracePeriodDays int            `gorm:"not null;default:30" json:"grace_period_days"`
-	CreatedAt       time.Time      `json:"created_at"`
-	UpdatedAt       time.Time      `json:"updated_at"`
-	DeletedAt       gorm.DeletedAt `gorm:"index" json:"-"`
+	// The household_members row with role='owner' is the ownership record.
+	// uq_household_single_owner keeps it to one per household.
+	CreatedAt time.Time      `json:"created_at"`
+	UpdatedAt time.Time      `json:"updated_at"`
+	DeletedAt gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
 func (Household) TableName() string { return "households" }
 
-// HouseholdMember tracks a user's membership lifecycle. left_at marks the start
-// of grace; purged_at marks final removal. See ADR-0007.
+// HouseholdMember is one person in the household. Leaving deletes the row, and
+// a person is in one household at most (ADR 0044).
 type HouseholdMember struct {
-	ID          int64      `gorm:"primaryKey" json:"id"`
-	HouseholdID int64      `gorm:"not null" json:"household_id"`
-	UserID      int64      `gorm:"not null" json:"user_id"`
-	Role        string     `gorm:"not null" json:"role"`
-	JoinedAt    time.Time  `json:"joined_at"`
-	LeftAt      *time.Time `json:"left_at,omitempty"`
-	PurgedAt    *time.Time `json:"purged_at,omitempty"`
+	ID          int64     `gorm:"primaryKey" json:"id"`
+	HouseholdID int64     `gorm:"not null" json:"household_id"`
+	UserID      int64     `gorm:"not null" json:"user_id"`
+	Role        string    `gorm:"not null" json:"role"`
+	JoinedAt    time.Time `json:"joined_at"`
 }
 
 func (HouseholdMember) TableName() string { return "household_members" }
@@ -65,13 +61,12 @@ type HouseholdInvite struct {
 func (HouseholdInvite) TableName() string { return "household_invites" }
 
 type AccountShare struct {
-	ID          int64          `gorm:"primaryKey" json:"id"`
-	AccountID   int64          `gorm:"not null" json:"account_id"`
-	HouseholdID int64          `gorm:"not null" json:"household_id"`
-	Visibility  string         `gorm:"not null" json:"visibility"`
-	CreatedAt   time.Time      `json:"created_at"`
-	UpdatedAt   time.Time      `json:"updated_at"`
-	DeletedAt   gorm.DeletedAt `gorm:"index" json:"-"`
+	ID          int64     `gorm:"primaryKey" json:"id"`
+	AccountID   int64     `gorm:"not null" json:"account_id"`
+	HouseholdID int64     `gorm:"not null" json:"household_id"`
+	Visibility  string    `gorm:"not null" json:"visibility"`
+	CreatedAt   time.Time `json:"created_at"`
+	UpdatedAt   time.Time `json:"updated_at"`
 }
 
 func (AccountShare) TableName() string { return "account_shares" }

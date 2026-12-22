@@ -1,58 +1,14 @@
-// useScopedGoals — single data hook backing the scope-agnostic
-// SavingsGoalsPage. Same convention as useScopedBudgets (see hooks/README.md):
-// the hook owns the scope branch, the page stays pure.
-//
-// Personal scope reads the per-user savings-goal endpoints (which already
-// return server-computed `progress_pct`/`remaining` and an optional linked
-// account). Household scope reads `shared_goals` CRUD + the aggregator's
-// goal-progress endpoint. Linked accounts and `remaining` are personal-only
-// concepts — they normalize to `null` in household scope and the page hides
-// the corresponding affordances. Cross-user reads stay inside the aggregator;
-// this hook only calls the existing `/h/...` APIs.
+// useScopedGoals loads and edits the goals of the active book (see README.md).
 import { useCallback, useEffect, useState } from 'react'
-import {
-  contributeToGoal,
-  createGoal,
-  deleteGoal,
-  listGoalContributions,
-  listGoals,
-  updateGoal,
-} from '../api/savingsGoals'
-import {
-  contributeToSharedGoal,
-  createSharedGoal,
-  deleteSharedGoal,
-  listSharedGoalContributions,
-  listSharedGoals,
-  updateSharedGoal,
-} from '../api/households'
-import { getGoalProgress } from '../api/householdAggregator'
-import { useHouseholdStore } from '../store/householdStore'
-import { useScopeStore } from '../store/scopeStore'
-import type {
-  CreateSharedGoalInput,
-  UpdateSharedGoalInput,
-} from '../types/household'
-import type { GoalContribution, UpdateGoalInput } from '../types/savingsGoal'
-import { SCOPE_HOUSEHOLD } from '../types/scope'
+import { contributeToGoal, createGoal, deleteGoal, listGoalContributions, listGoals, updateGoal } from '../api/savingsGoals'
+import { errMsg } from '../lib/errors'
+import type { GoalContribution, SavingsGoal } from '../types/savingsGoal'
+import type { Scope } from '../types/scope'
+import { useBook } from './useBook'
 
-// ScopedGoalRow normalizes personal `SavingsGoal` and household `SharedGoal`
-// (+ `GoalProgressItem`). `remaining` and `account_id` are personal-only.
-export type ScopedGoalRow = {
-  id: number
-  name: string
-  target_amount: string
-  current_amount: string
-  target_date: string | null
-  progress_pct: number // 0..1
-  remaining: string | null
-  account_id: number | null
-}
-
-// ScopedGoalInput is the single create/update payload the page produces. The
-// hook translates it (incl. clear-flags for edits) to the personal or shared
-// API shape.
-export type ScopedGoalInput = {
+// GoalInput is what the goal form produces. A null date or account means the
+// goal has none. Household goals never link an account.
+export type GoalInput = {
   name: string
   target_amount: string
   target_date: string | null
@@ -60,15 +16,14 @@ export type ScopedGoalInput = {
 }
 
 export type UseScopedGoals = {
-  scope: 'personal' | 'household'
-  rows: ScopedGoalRow[]
+  scope: Scope
+  rows: SavingsGoal[]
   loading: boolean
   error: string | null
   canMutate: boolean
   householdMissing: boolean
-  reload: () => Promise<void>
-  create: (input: ScopedGoalInput) => Promise<void>
-  update: (id: number, input: ScopedGoalInput) => Promise<void>
+  create: (input: GoalInput) => Promise<void>
+  update: (id: number, input: GoalInput) => Promise<void>
   remove: (id: number) => Promise<void>
   contribute: (id: number, amount: string) => Promise<void>
   // history lists a goal's recorded contributions, newest first (#682).
@@ -77,214 +32,69 @@ export type UseScopedGoals = {
 }
 
 export function useScopedGoals(): UseScopedGoals {
-  const { active, hydrated, householdId } = useScopeStore()
-  const { detail, load: loadDetail } = useHouseholdStore()
-  const isHousehold = active === SCOPE_HOUSEHOLD
-
-  const [rows, setRows] = useState<ScopedGoalRow[]>([])
+  const { scope, ready, householdMissing, canMutate } = useBook()
+  const [rows, setRows] = useState<SavingsGoal[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  // fetchRows is the pure loader (no setState) so both the effect and the
-  // imperative reload share one data path.
-  const fetchRows = useCallback(async (): Promise<ScopedGoalRow[]> => {
-    if (isHousehold) {
-      if (householdId == null) return []
-      return loadHousehold(householdId)
-    }
-    return loadPersonal()
-  }, [isHousehold, householdId])
-
   useEffect(() => {
-    if (!hydrated) return
-    if (isHousehold && householdId != null) void loadDetail(householdId)
-  }, [hydrated, isHousehold, householdId, loadDetail])
-
-  // Initial + scope-switch load. State is only set after the await so we don't
-  // trip react-hooks/set-state-in-effect; the imperative reload below handles
-  // post-mutation refreshes.
-  useEffect(() => {
-    if (!hydrated) return
+    if (!ready) return
     let cancelled = false
-    void (async () => {
-      try {
-        const next = await fetchRows()
-        if (!cancelled) {
-          setRows(next)
-          setError(null)
-        }
-      } catch (e) {
+    listGoals(scope)
+      .then((goals) => {
+        if (cancelled) return
+        setRows(goals)
+        setError(null)
+      })
+      .catch((e: unknown) => {
         if (!cancelled) setError(errMsg(e))
-      } finally {
+      })
+      .finally(() => {
         if (!cancelled) setLoading(false)
-      }
-    })()
+      })
     return () => {
       cancelled = true
     }
-  }, [hydrated, fetchRows])
+  }, [ready, scope])
 
-  const reload = useCallback(async () => {
-    setLoading(true)
-    try {
-      setRows(await fetchRows())
-      setError(null)
-    } catch (e) {
-      setError(errMsg(e))
-    } finally {
-      setLoading(false)
-    }
-  }, [fetchRows])
-
-  const create = useCallback(
-    async (input: ScopedGoalInput) => {
-      if (isHousehold) {
-        if (householdId == null) return
-        const payload: CreateSharedGoalInput = {
-          name: input.name,
-          target_amount: input.target_amount,
-        }
-        if (input.target_date) payload.target_date = input.target_date
-        await createSharedGoal(householdId, payload)
-      } else {
-        await createGoal({
-          name: input.name,
-          target_amount: input.target_amount,
-          target_date: input.target_date,
-          account_id: input.account_id,
-        })
+  const saved = useCallback(
+    async (write: Promise<unknown>) => {
+      await write
+      setLoading(true)
+      try {
+        setRows(await listGoals(scope))
+        setError(null)
+      } catch (e) {
+        setError(errMsg(e))
+      } finally {
+        setLoading(false)
       }
-      await reload()
     },
-    [isHousehold, householdId, reload],
+    [scope],
   )
-
-  const update = useCallback(
-    async (id: number, input: ScopedGoalInput) => {
-      if (isHousehold) {
-        if (householdId == null) return
-        const patch: UpdateSharedGoalInput = {
-          name: input.name,
-          target_amount: input.target_amount,
-        }
-        if (input.target_date) patch.target_date = input.target_date
-        else patch.clear_target_date = true
-        await updateSharedGoal(householdId, id, patch)
-      } else {
-        const patch: UpdateGoalInput = {
-          name: input.name,
-          target_amount: input.target_amount,
-        }
-        if (input.target_date) patch.target_date = input.target_date
-        else patch.clear_target_date = true
-        if (input.account_id != null) patch.account_id = input.account_id
-        else patch.clear_account_id = true
-        await updateGoal(id, patch)
-      }
-      await reload()
-    },
-    [isHousehold, householdId, reload],
-  )
-
-  const remove = useCallback(
-    async (id: number) => {
-      if (isHousehold) {
-        if (householdId == null) return
-        await deleteSharedGoal(householdId, id)
-      } else {
-        await deleteGoal(id)
-      }
-      await reload()
-    },
-    [isHousehold, householdId, reload],
-  )
-
-  const contribute = useCallback(
-    async (id: number, amount: string) => {
-      if (isHousehold) {
-        if (householdId == null) return
-        await contributeToSharedGoal(householdId, id, amount)
-      } else {
-        await contributeToGoal(id, { amount })
-      }
-      await reload()
-    },
-    [isHousehold, householdId, reload],
-  )
-
-  const history = useCallback(
-    async (id: number): Promise<GoalContribution[]> => {
-      if (isHousehold) {
-        if (householdId == null) return []
-        return listSharedGoalContributions(householdId, id)
-      }
-      return listGoalContributions(id)
-    },
-    [isHousehold, householdId],
-  )
-
-  const householdMissing = isHousehold && householdId == null
-  const canMutate = isHousehold
-    ? detail?.role === 'owner' || detail?.role === 'contributor'
-    : true
 
   return {
-    scope: isHousehold ? 'household' : 'personal',
+    scope,
     rows,
     loading,
     error,
     canMutate,
     householdMissing,
-    reload,
-    create,
-    update,
-    remove,
-    contribute,
-    history,
+    create: useCallback((input) => saved(createGoal(scope, input)), [saved, scope]),
+    update: useCallback(
+      (id, { target_date, account_id, ...rest }) =>
+        saved(
+          updateGoal(scope, id, {
+            ...rest,
+            ...(target_date ? { target_date } : { clear_target_date: true }),
+            ...(account_id != null ? { account_id } : { clear_account_id: true }),
+          }),
+        ),
+      [saved, scope],
+    ),
+    remove: useCallback((id) => saved(deleteGoal(scope, id)), [saved, scope]),
+    contribute: useCallback((id, amount) => saved(contributeToGoal(scope, id, { amount })), [saved, scope]),
+    history: useCallback((id) => listGoalContributions(scope, id), [scope]),
     clearError: () => setError(null),
   }
-}
-
-async function loadPersonal(): Promise<ScopedGoalRow[]> {
-  const goals = await listGoals()
-  return goals.map((g) => ({
-    id: g.id,
-    name: g.name,
-    target_amount: g.target_amount,
-    current_amount: g.current_amount,
-    target_date: g.target_date ?? null,
-    progress_pct: g.progress_pct,
-    remaining: g.remaining,
-    account_id: g.account_id ?? null,
-  }))
-}
-
-async function loadHousehold(householdId: number): Promise<ScopedGoalRow[]> {
-  const [goals, progress] = await Promise.all([
-    listSharedGoals(householdId),
-    getGoalProgress(),
-  ])
-  const progressById = new Map(progress.map((p) => [p.goal_id, p]))
-  return goals.map((g) => {
-    const p = progressById.get(g.id)
-    return {
-      id: g.id,
-      name: g.name,
-      target_amount: g.target_amount,
-      current_amount: g.current_amount,
-      target_date: g.target_date ?? null,
-      progress_pct: p ? Number.parseFloat(p.progress) || 0 : 0,
-      remaining: null,
-      account_id: null,
-    }
-  })
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

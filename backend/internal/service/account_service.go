@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -561,7 +562,7 @@ func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, pos
 	// establish that its first portfolio was received, including a confirmed zero.
 	r.HoldingsPending = positionCount == 0 && model.IsPortfolioAccountType(r.AccountType) && r.LastSyncStatus != nil
 	r.BalanceComplete = val.Complete() && !r.HoldingsPending
-	unpriced, err := s.unpricedAssets(ctx, val.Unpriced, assets)
+	unpriced, err := s.unpricedAssets(ctx, r, val.Unpriced, assets)
 	if err != nil {
 		return fmt.Errorf("name unpriced assets for account %d: %w", r.ID, err)
 	}
@@ -569,26 +570,32 @@ func (s *AccountService) setBalance(ctx context.Context, r *AccountResponse, pos
 	return nil
 }
 
-// unpricedAssets resolves valuation's unpriced asset ids to their symbol and
-// kind (#530), once per asset, in first-seen order. cache is shared across
-// the accounts of one response so each asset row loads at most once.
-func (s *AccountService) unpricedAssets(ctx context.Context, ids []int64, cache map[int64]*model.Asset) ([]UnpricedAsset, error) {
+// unpricedAssets names the assets that lack a price in the account's currency
+// (#530), once each, in first-seen order. cache is shared across the accounts
+// of one response so each asset row loads at most once.
+func (s *AccountService) unpricedAssets(ctx context.Context, r *AccountResponse, ids []int64, cache map[int64]*model.Asset) ([]UnpricedAsset, error) {
+	load := func(id int64) (*model.Asset, error) {
+		if a, ok := cache[id]; ok {
+			return a, nil
+		}
+		a, err := s.assetRepo.GetByID(ctx, id)
+		cache[id] = a
+		return a, err
+	}
 	out := []UnpricedAsset{}
-	seen := make(map[int64]bool, len(ids))
 	for _, id := range ids {
-		if seen[id] {
+		if slices.ContainsFunc(out, func(u UnpricedAsset) bool { return u.AssetID == id }) {
 			continue
 		}
-		seen[id] = true
-		a, ok := cache[id]
-		if !ok {
-			var err error
-			if a, err = s.assetRepo.GetByID(ctx, id); err != nil {
-				return nil, err
-			}
-			cache[id] = a
+		a, err := load(id)
+		if err != nil {
+			return nil, err
 		}
-		out = append(out, UnpricedAsset{AssetID: a.ID, Symbol: a.Symbol, Kind: a.Kind})
+		quote, err := load(r.PrimaryQuoteAssetID)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, UnpricedAsset{AssetID: a.ID, Symbol: a.Symbol, Kind: a.Kind, Quote: quote.Symbol, QuoteAssetID: quote.ID})
 	}
 	return out, nil
 }

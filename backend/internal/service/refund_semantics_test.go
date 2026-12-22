@@ -9,6 +9,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -41,14 +42,14 @@ func TestRefund_NetsAgainstCategoryNotIncome(t *testing.T) {
 		}
 	}
 
-	sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+	sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 	if err != nil {
 		t.Fatal(err)
 	}
 	eq("spending", sum.Spending, "70.00")
 	eq("income", sum.Income, "3200.00")
 
-	items, err := dash.SpendByCategory(ctx, userID, day, day.AddDate(0, 1, 0))
+	items, err := dash.SpendByCategory(ctx, repository.PersonalBook(userID), day, day.AddDate(0, 1, 0))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -63,7 +64,7 @@ func TestRefund_NetsAgainstCategoryNotIncome(t *testing.T) {
 		t.Fatal("category missing from breakdown")
 	}
 
-	months, err := dash.CashFlow(ctx, userID, 1)
+	months, err := dash.CashFlow(ctx, repository.PersonalBook(userID), time.Time{}, 1)
 	if err != nil {
 		t.Fatal(err)
 	}

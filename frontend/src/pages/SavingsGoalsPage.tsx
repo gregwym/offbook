@@ -1,21 +1,17 @@
 // SavingsGoalsPage — scope-agnostic per v6 IA. Served at both `/savings-goals`
-// (personal) and `/h/goals` (household); the active scope swaps the data
-// source via useScopedGoals, not the component. Linked accounts and the
-// "remaining" figure are personal-only and are hidden in household scope.
-// Household mutation is gated on the member's role. See hooks/useScopedGoals.ts.
+// (personal) and `/h/goals` (household); useScopedGoals reads the active book
+// and says whether this member may change it. Only personal goals link an
+// account.
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { ChevronDown, Coins, History, Pencil, PiggyBank, Plus, Trash2 } from 'lucide-react'
 import { AmountDisplay } from '../components/AmountDisplay'
-import {
-  useScopedGoals,
-  type ScopedGoalInput,
-  type ScopedGoalRow,
-} from '../hooks/useScopedGoals'
+import { useScopedGoals, type GoalInput } from '../hooks/useScopedGoals'
 import { useAccountsStore } from '../store/accountsStore'
 import type { Account } from '../types/account'
 import { ModalShell } from '../components/ModalShell'
 import { GoalHistory } from '../components/GoalHistory'
-import type { GoalContribution } from '../types/savingsGoal'
+import type { GoalContribution, SavingsGoal } from '../types/savingsGoal'
+import { errMsg } from '../lib/errors'
 
 export function SavingsGoalsPage() {
   const {
@@ -34,8 +30,8 @@ export function SavingsGoalsPage() {
   } = useScopedGoals()
   const { accounts, fetch: fetchAccounts } = useAccountsStore()
   const [adding, setAdding] = useState(false)
-  const [editing, setEditing] = useState<ScopedGoalRow | null>(null)
-  const [contributing, setContributing] = useState<ScopedGoalRow | null>(null)
+  const [editing, setEditing] = useState<SavingsGoal | null>(null)
+  const [contributing, setContributing] = useState<SavingsGoal | null>(null)
   const [rowError, setRowError] = useState<string | null>(null)
 
   const isHousehold = scope === 'household'
@@ -189,7 +185,7 @@ export function SavingsGoalsPage() {
 }
 
 type CardProps = {
-  goal: ScopedGoalRow
+  goal: SavingsGoal
   linkedAccount?: Account
   canMutate: boolean
   onEdit: () => void
@@ -229,9 +225,7 @@ function GoalCard({ goal, linkedAccount, canMutate, onEdit, onDelete, onContribu
       </div>
       <div className="mt-1 flex justify-between text-xs text-gray-500">
         <span>{pct}%</span>
-        {goal.remaining != null && (
-          <span><AmountDisplay amount={goal.remaining} currency="USD" /> remaining</span>
-        )}
+        <span><AmountDisplay amount={goal.remaining} currency="USD" /> remaining</span>
       </div>
       {goal.target_date && (
         <p className="mt-2 text-xs text-gray-500">Target: {goal.target_date}</p>
@@ -268,10 +262,10 @@ function GoalCard({ goal, linkedAccount, canMutate, onEdit, onDelete, onContribu
 type FormProps = {
   mode: 'create' | 'edit'
   isHousehold: boolean
-  goal?: ScopedGoalRow
+  goal?: SavingsGoal
   accounts: Account[]
   onClose: () => void
-  onSubmit: (input: ScopedGoalInput) => Promise<void>
+  onSubmit: (input: GoalInput) => Promise<void>
 }
 
 function GoalFormModal({ mode, isHousehold, goal, accounts, onClose, onSubmit }: FormProps) {
@@ -342,7 +336,7 @@ function GoalFormModal({ mode, isHousehold, goal, accounts, onClose, onSubmit }:
 }
 
 type ContribProps = {
-  goal: ScopedGoalRow
+  goal: SavingsGoal
   onClose: () => void
   onSubmit: (amount: string) => Promise<void>
 }
@@ -419,13 +413,4 @@ function Field({ label, children }: { label: string; children: ReactNode }) {
       {children}
     </label>
   )
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

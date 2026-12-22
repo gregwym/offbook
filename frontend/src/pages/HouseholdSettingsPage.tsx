@@ -1,30 +1,22 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Building2, DoorOpen, UserCog } from 'lucide-react'
-import { listMembers, transferOwner } from '../api/households'
+import { Building2, DoorOpen, Trash2, UserCog } from 'lucide-react'
+import { transferOwner } from '../api/households'
 import { useAuthStore } from '../store/authStore'
 import { useHouseholdStore } from '../store/householdStore'
 import { useScopeStore } from '../store/scopeStore'
-import type { HouseholdMember } from '../types/household'
+import { errMsg } from '../lib/errors'
 
 export function HouseholdSettingsPage() {
   const { householdId } = useScopeStore()
   const hydrateScope = useScopeStore((s) => s.hydrate)
   const meID = useAuthStore((s) => s.user?.id ?? null)
-  const { detail, loading, error, load, updateHousehold, leave, clearError } =
-    useHouseholdStore()
+  const { detail, loading, error, load, refresh, rename, leave, remove, clearError } = useHouseholdStore()
   const navigate = useNavigate()
-  // Form fields default to "use the persisted detail" via null. As soon as
-  // the user types, the override is non-null and we render that. Save
-  // resets to null. Avoids a setState-in-effect lint violation while
-  // keeping the form in sync with whichever household is loaded.
+  // null shows the saved name; typing overrides it until it is saved.
   const [nameEdit, setNameEdit] = useState<string | null>(null)
-  const [graceEdit, setGraceEdit] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [leaving, setLeaving] = useState(false)
-  // Member list for the transfer-owner dropdown. Only loaded when the
-  // page renders the Ownership section (i.e. caller is owner).
-  const [otherActive, setOtherActive] = useState<HouseholdMember[]>([])
   const [transferTarget, setTransferTarget] = useState<number | ''>('')
   const [transferring, setTransferring] = useState(false)
   const [transferError, setTransferError] = useState<string | null>(null)
@@ -32,22 +24,6 @@ export function HouseholdSettingsPage() {
   useEffect(() => {
     if (householdId != null) void load(householdId)
   }, [householdId, load])
-
-  const reloadMembers = useCallback(() => {
-    if (householdId == null || meID == null) return Promise.resolve()
-    return listMembers(householdId, false)
-      .then((res) => setOtherActive(res.active.filter((m) => m.user_id !== meID)))
-      .catch(() => setOtherActive([]))
-  }, [householdId, meID])
-
-  useEffect(() => {
-    if (detail?.role === 'owner') {
-      void reloadMembers()
-    }
-  }, [detail, reloadMembers])
-
-  const name = nameEdit ?? detail?.household.name ?? ''
-  const grace = graceEdit ?? (detail ? String(detail.household.grace_period_days) : '30')
 
   if (householdId == null) {
     return (
@@ -70,45 +46,39 @@ export function HouseholdSettingsPage() {
   }
 
   const isOwner = detail.role === 'owner'
-  const dirty =
-    detail.household.name !== name.trim() ||
-    String(detail.household.grace_period_days) !== grace.trim()
+  const ExitIcon = isOwner ? Trash2 : DoorOpen
+  const exitLabel = isOwner ? 'Delete household' : 'Leave household'
+  const others = detail.members.filter((m) => m.user_id !== meID)
+  const name = nameEdit ?? detail.household.name
+  const dirty = name.trim() !== '' && name.trim() !== detail.household.name
 
+  // The store shows why a change was refused; the page stays as it is.
   const save = async () => {
-    if (!householdId) return
     setSaving(true)
     try {
-      const graceNum = Number.parseInt(grace, 10)
-      await updateHousehold(householdId, {
-        name: name.trim() !== detail.household.name ? name.trim() : undefined,
-        grace_period_days: Number.isFinite(graceNum) ? graceNum : undefined,
-      })
-      // Reset edits so the next render shows the freshly-loaded values.
+      await rename(householdId, name.trim())
       setNameEdit(null)
-      setGraceEdit(null)
+    } catch {
+      // shown above
     } finally {
       setSaving(false)
     }
   }
 
-  const handleLeave = async () => {
-    if (!householdId) return
-    if (
-      !window.confirm(
-        `Leave "${detail.household.name}"? Your shared aggregates pause now. ` +
-          `You can rejoin within ${detail.household.grace_period_days} days via a fresh invite and ` +
-          `your prior shares auto-resume.`,
-      )
-    ) {
-      return
-    }
+  // Leaving and deleting both end this household for the user, so the page
+  // goes back to their own books.
+  const handleExit = async () => {
+    const question = isOwner
+      ? `Delete "${detail.household.name}"? Its shared budgets and goals are deleted for everyone. Nobody's accounts or transactions change.`
+      : `Leave "${detail.household.name}"? Your accounts stop counting here, and coming back takes a new invite.`
+    if (!window.confirm(question)) return
     setLeaving(true)
     try {
-      await leave(householdId)
-      // After leaving, scope must reset to personal — re-hydrate the
-      // scope store so the sidebar swaps + the page redirects.
+      await (isOwner ? remove : leave)(householdId)
       await hydrateScope()
       navigate('/insights', { replace: true })
+    } catch {
+      // shown above
     } finally {
       setLeaving(false)
     }
@@ -146,22 +116,6 @@ export function HouseholdSettingsPage() {
               className="w-full max-w-md rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-gray-50 disabled:text-gray-500"
             />
           </label>
-          <label className="block text-sm">
-            <div className="font-medium text-gray-700 mb-1">Grace period (days)</div>
-            <input
-              type="number"
-              min={0}
-              max={365}
-              disabled={!isOwner}
-              value={grace}
-              onChange={(e) => setGraceEdit(e.target.value)}
-              className="w-32 rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-gray-50 disabled:text-gray-500"
-            />
-            <div className="mt-1 text-xs text-gray-500">
-              How long a member's shares are preserved after they leave, so they can rejoin without
-              losing history.
-            </div>
-          </label>
           {isOwner && (
             <div className="flex justify-end">
               <button
@@ -184,9 +138,9 @@ export function HouseholdSettingsPage() {
             <h2 className="text-base font-medium text-gray-900">Ownership</h2>
           </header>
           <div className="px-5 py-4 space-y-2">
-            {otherActive.length === 0 ? (
+            {others.length === 0 ? (
               <p className="text-xs text-gray-500">
-                Transfer ownership requires at least one other active member. Invite someone first
+                Transfer ownership requires at least one other member. Invite someone first
                 from the Members page.
               </p>
             ) : (
@@ -201,7 +155,7 @@ export function HouseholdSettingsPage() {
                     className="w-full min-w-0 max-w-xs rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:opacity-50 sm:flex-1"
                   >
                     <option value="">Transfer ownership to…</option>
-                    {otherActive.map((m) => (
+                    {others.map((m) => (
                       <option key={m.user_id} value={m.user_id}>
                         User #{m.user_id} · {m.role}
                       </option>
@@ -223,10 +177,8 @@ export function HouseholdSettingsPage() {
                       setTransferError(null)
                       try {
                         await transferOwner(householdId, transferTarget)
-                        // Refresh detail + members so the page reflects the new
-                        // role (no more owner-only controls).
-                        await load(householdId)
-                        await reloadMembers()
+                        // The page follows the new role: no owner controls.
+                        await refresh(householdId)
                         setTransferTarget('')
                       } catch (e) {
                         setTransferError(errMsg(e))
@@ -245,8 +197,8 @@ export function HouseholdSettingsPage() {
                   </div>
                 )}
                 <p className="text-xs text-gray-500">
-                  After transfer, the new owner can mint invites, kick members, and change the grace
-                  period; you keep contributor access until you leave or are removed.
+                  The new owner can invite and remove members and rename the household; you keep
+                  contributor access until you leave or are removed.
                 </p>
               </>
             )}
@@ -256,35 +208,26 @@ export function HouseholdSettingsPage() {
 
       <section className="rounded-lg border border-red-200 bg-surface">
         <header className="flex items-center gap-2 border-b border-red-200 px-5 py-3">
-          <DoorOpen size={16} className="text-red-600" />
-          <h2 className="text-base font-medium text-red-700">Leave household</h2>
+          <ExitIcon size={16} className="text-red-600" />
+          <h2 className="text-base font-medium text-red-700">{exitLabel}</h2>
         </header>
         <div className="px-5 py-4">
           <p className="text-sm text-gray-600">
-            Your shared aggregates pause immediately. Historical data stays in the household for{' '}
-            {detail.household.grace_period_days} days — you can rejoin with a fresh invite to
-            auto-resume your shares.
+            {isOwner
+              ? 'Shared budgets and goals are deleted for everyone; accounts and transactions stay with the person who owns them. To leave without deleting it, transfer ownership first.'
+              : 'Your accounts stop counting in household totals right away. Everything in your own books stays.'}
           </p>
           <button
             type="button"
-            onClick={() => void handleLeave()}
+            onClick={() => void handleExit()}
             disabled={leaving}
             className="mt-3 inline-flex items-center gap-2 rounded-md border border-red-300 bg-surface px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
           >
-            <DoorOpen size={14} />
-            {leaving ? 'Leaving…' : 'Leave household'}
+            <ExitIcon size={14} />
+            {leaving ? 'Working…' : exitLabel}
           </button>
         </div>
       </section>
     </div>
   )
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

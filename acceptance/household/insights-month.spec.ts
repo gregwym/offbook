@@ -15,7 +15,7 @@ test.describe('household insights spending month', () => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const householdID = await withQAClient(async (client) => {
       const r = await client.query(
-        "INSERT INTO households (name, grace_period_days, created_at, updated_at) VALUES ('Month Household', 30, NOW(), NOW()) RETURNING id",
+        "INSERT INTO households (name, created_at, updated_at) VALUES ('Month Household', NOW(), NOW()) RETURNING id",
       )
       return Number(r.rows[0].id)
     })

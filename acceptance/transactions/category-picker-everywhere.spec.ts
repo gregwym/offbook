@@ -74,20 +74,15 @@ async function mockApp(page: Page, writes: string[], scope: 'personal' | 'househ
     if (pathname === '/transactions/tags') return json(route, { data: [], total: 0 })
     if (pathname === '/categorization-rules' && method === 'GET') return json(route, { data: [], total: 0 })
     if (pathname === '/categorization-rules/apply-runs/latest') return json(route, { data: null })
-    if (pathname === '/categorization-verdicts') return json(route, { data: [], total: 0 })
     if (pathname === '/budgets' && method === 'GET') return json(route, { data: [], total: 0 })
     if (pathname === '/budgets/summary') return json(route, { data: summary })
     if (pathname === '/households/10') {
       return json(route, { data: {
-        household: { id: 10, name: 'Synthetic House', grace_period_days: 30, created_at: now, updated_at: now },
-        members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: now, left_at: null, purged_at: null }],
+        household: { id: 10, name: 'Synthetic House', created_at: now, updated_at: now },
+        members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: now }],
         role: 'owner',
       } })
     }
-    if (pathname === '/households/10/shared-budgets') return json(route, { data: [], total: 0 })
-    if (pathname === '/h/budgets/pace') return json(route, { data: [], total: 0 })
-    if (pathname === '/h/budgets/summary') return json(route, { data: { ...summary, budget_count: 0 } })
-    if (pathname.startsWith('/budgets/') && pathname.endsWith('/spend')) return json(route, { data: { ...summary, period: 'monthly', limit: '0', spent: '0', pct: 0 } })
     if (method === 'GET') return json(route, { data: [], total: 0 })
     return json(route, { data: {} })
   })

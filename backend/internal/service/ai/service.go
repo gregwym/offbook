@@ -67,24 +67,15 @@ type ErrorPayload struct {
 	Code    string `json:"code,omitempty"`
 }
 
-// ProviderResolver maps a user to the Provider that should handle their
-// SendMessage calls. The router-side implementation looks up per-user
-// settings (Claude key, Ollama URL, preferred provider) and falls back
-// to env-configured defaults when settings are unset.
-//
-// Returning (nil, nil) is the explicit "no provider configured for this
-// user" signal — Service.SendMessage maps it to ErrNoProvider so the
-// frontend can prompt the user to add a Claude key.
-type ProviderResolver interface {
-	For(ctx context.Context, userID int64) (Provider, error)
-}
+// ProviderResolver finds the provider the owner chose for a use case:
+// UseCasePersonal or UseCaseHousehold. A nil provider means none is set up,
+// which SendMessage reports as ErrNoProvider.
+type ProviderResolver func(ctx context.Context, useCase string) (Provider, error)
 
-// UseCaseProviderResolver is the #960 production shape: each Q&A surface has
-// its own instance-wide use case while the caller still determines which data
-// is readable. Legacy/test resolvers that only implement For keep working.
-type UseCaseProviderResolver interface {
-	ForUseCase(ctx context.Context, userID int64, useCase string) (Provider, error)
-}
+const (
+	UseCasePersonal  = "personal_qa"
+	UseCaseHousehold = "household_qa"
+)
 
 // modelProvider is optionally implemented by a constructed provider wrapper to
 // carry the selected model and nullable effort without changing Provider's
@@ -119,77 +110,40 @@ func applySelectedTarget(req *Request, p Provider) {
 	}
 }
 
-// staticResolver wraps a single Provider so tests don't need to define a
-// fresh resolver type for each suite. Production wiring uses a real
-// resolver that reads the global use-case settings.
-type staticResolver struct{ p Provider }
-
-func (r staticResolver) For(_ context.Context, _ int64) (Provider, error) {
-	return r.p, nil
+// StaticResolver always returns p. Tests use it.
+func StaticResolver(p Provider) ProviderResolver {
+	return func(context.Context, string) (Provider, error) { return p, nil }
 }
 
-func (r staticResolver) ForUseCase(_ context.Context, _ int64, _ string) (Provider, error) {
-	return r.p, nil
-}
-
-// StaticResolver builds a ProviderResolver that always returns p. Useful
-// in tests and for single-user instances where everyone shares one key.
-func StaticResolver(p Provider) ProviderResolver { return staticResolver{p: p} }
-
-// Service is the orchestration layer: persistence + context build +
-// provider stream. Constructor signature is deliberately fixed — adding
-// `pii_repo` here would be the regression the noimport_test guards
-// against.
+// Service runs advisor conversations about a book: it stores the turns, builds
+// the context the model sees and streams the answer. A conversation is either
+// private to its user or shared in their household. Everything else is the
+// same.
 type Service struct {
 	threads   repository.AIThreadRepository
 	messages  repository.AIMessageRepository
 	builder   *ContextBuilder
-	resolver  ProviderResolver
-	household HouseholdAccess
+	provider  ProviderResolver
+	household service.BookOf
 }
 
-// NewService wires the AI orchestration layer. Resolver may be nil at
-// boot — when nil, every SendMessage returns ErrNoProvider, so the
-// settings UI can surface a useful error rather than the request hanging
-// on an SSE stream that immediately closes.
 func NewService(
 	threads repository.AIThreadRepository,
 	messages repository.AIMessageRepository,
 	builder *ContextBuilder,
-	resolver ProviderResolver,
+	provider ProviderResolver,
+	household service.BookOf,
 ) *Service {
-	return &Service{
-		threads:  threads,
-		messages: messages,
-		builder:  builder,
-		resolver: resolver,
-	}
+	return &Service{threads: threads, messages: messages, builder: builder, provider: provider, household: household}
 }
 
-// providerFor delegates to the resolver. Returns nil when the user has
-// no provider configured (the resolver is allowed to return nil), or an
-// error when the resolver itself fails (DB read, decryption).
-func (s *Service) providerFor(ctx context.Context, userID int64) (Provider, error) {
-	return s.providerForUseCase(ctx, userID, "personal_qa")
-}
-
-func (s *Service) providerForUseCase(ctx context.Context, userID int64, useCase string) (Provider, error) {
-	if s.resolver == nil {
-		return nil, nil
-	}
-	if r, ok := s.resolver.(UseCaseProviderResolver); ok {
-		return r.ForUseCase(ctx, userID, useCase)
-	}
-	return s.resolver.For(ctx, userID)
-}
-
-// CreateThread starts a new conversation for the user. Title is optional
-// and may be filled in later — we deliberately don't auto-summarize from
-// the first message because that's a UI-affordance decision.
-func (s *Service) CreateThread(ctx context.Context, userID int64, title *string) (*model.AIThread, error) {
+// CreateThread starts a conversation about the book. The title is optional.
+func (s *Service) CreateThread(ctx context.Context, userID int64, book repository.Book, title *string) (*model.AIThread, error) {
 	t := &model.AIThread{
-		UserID: userID,
-		Title:  title,
+		UserID:              userID,
+		HouseholdID:         book.Plans.HouseholdID,
+		SharedWithHousehold: book.Plans.HouseholdID != nil,
+		Title:               title,
 	}
 	if err := s.threads.Create(ctx, t); err != nil {
 		return nil, fmt.Errorf("ai: create thread: %w", err)
@@ -197,30 +151,47 @@ func (s *Service) CreateThread(ctx context.Context, userID int64, title *string)
 	return t, nil
 }
 
-// ListThreads returns the user's threads, newest activity first.
-func (s *Service) ListThreads(ctx context.Context, userID int64) ([]model.AIThread, error) {
-	return s.threads.ListByUser(ctx, userID)
-}
-
-// GetThread fetches a single thread, scoped to user. Returns
-// ErrThreadNotFound when the thread is missing or owned by a different
-// user — they look the same on the wire to prevent ID-enumeration.
-func (s *Service) GetThread(ctx context.Context, userID, id int64) (*model.AIThread, error) {
-	t, err := s.threads.GetByID(ctx, userID, id)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrThreadNotFound
-		}
-		return nil, err
+// ListThreads returns the conversations about the book, newest activity first.
+func (s *Service) ListThreads(ctx context.Context, book repository.Book) ([]model.AIThread, error) {
+	if book.Plans.HouseholdID != nil {
+		return s.threads.ListShared(ctx, *book.Plans.HouseholdID)
 	}
-	return t, nil
+	return s.threads.ListPersonal(ctx, book.CurrencyOf)
 }
 
-// ListMessages returns the turn history for a thread, oldest first. The
-// caller MUST have already authorization-checked the thread (use GetThread
-// first); ListByThread takes only thread_id.
+// thread returns a conversation the user may read, with the book it is about:
+// their own, or one shared in the household they are in now. Any other thread
+// looks missing.
+func (s *Service) thread(ctx context.Context, userID, id int64) (*model.AIThread, repository.Book, error) {
+	t, err := s.threads.GetByID(ctx, id)
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, repository.Book{}, ErrThreadNotFound
+	}
+	if err != nil {
+		return nil, repository.Book{}, err
+	}
+	if !t.SharedWithHousehold {
+		if t.UserID != userID {
+			return nil, repository.Book{}, ErrThreadNotFound
+		}
+		return t, repository.PersonalBook(userID), nil
+	}
+	book, err := s.household(ctx, userID)
+	if errors.Is(err, service.ErrNoHousehold) {
+		return nil, book, ErrThreadNotFound
+	}
+	if err != nil {
+		return nil, book, err
+	}
+	if t.HouseholdID == nil || *t.HouseholdID != *book.Plans.HouseholdID {
+		return nil, book, ErrThreadNotFound
+	}
+	return t, book, nil
+}
+
+// ListMessages returns the turns of a conversation, oldest first.
 func (s *Service) ListMessages(ctx context.Context, userID, threadID int64) ([]model.AIMessage, error) {
-	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
+	if _, _, err := s.thread(ctx, userID, threadID); err != nil {
 		return nil, err
 	}
 	return s.messages.ListByThread(ctx, threadID)
@@ -238,19 +209,24 @@ func (s *Service) ListMessages(ctx context.Context, userID, threadID int64) ([]m
 // leaks. The handler's gin.Context cancellation handles this naturally
 // when the HTTP client disconnects.
 func (s *Service) SendMessage(ctx context.Context, userID, threadID int64, content string) (<-chan SSEEvent, error) {
-	provider, err := s.providerFor(ctx, userID)
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return nil, ErrEmptyMessage
+	}
+	thread, book, err := s.thread(ctx, userID, threadID)
+	if err != nil {
+		return nil, err
+	}
+	useCase, label := UseCasePersonal, "Financial context"
+	if thread.SharedWithHousehold {
+		useCase, label = UseCaseHousehold, "Household context (only what the members share)"
+	}
+	provider, err := s.provider(ctx, useCase)
 	if err != nil {
 		return nil, fmt.Errorf("ai: resolve provider: %w", err)
 	}
 	if provider == nil {
 		return nil, ErrNoProvider
-	}
-	content = strings.TrimSpace(content)
-	if content == "" {
-		return nil, ErrEmptyMessage
-	}
-	if _, err := s.GetThread(ctx, userID, threadID); err != nil {
-		return nil, err
 	}
 
 	// 1. Pull existing turns so the provider sees the conversation, then
@@ -263,6 +239,7 @@ func (s *Service) SendMessage(ctx context.Context, userID, threadID int64, conte
 	}
 	userMsg := &model.AIMessage{
 		ThreadID: threadID,
+		UserID:   &userID,
 		Role:     string(RoleUser),
 		Content:  content,
 	}
@@ -278,11 +255,11 @@ func (s *Service) SendMessage(ctx context.Context, userID, threadID int64, conte
 	var ctxSnapshotJSON json.RawMessage
 	var systemPrompt = SystemPromptPrefix
 	if s.builder != nil {
-		bctx, err := s.builder.Build(ctx, userID)
+		bctx, err := s.builder.Build(ctx, book)
 		if err == nil && bctx != nil {
 			if raw, mErr := json.Marshal(bctx); mErr == nil {
 				ctxSnapshotJSON = raw
-				systemPrompt = SystemPromptPrefix + "\n\nFinancial context:\n" + string(raw)
+				systemPrompt = SystemPromptPrefix + "\n\n" + label + ":\n" + string(raw)
 			}
 		}
 	}

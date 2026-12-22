@@ -23,4 +23,4 @@ Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the
 
 ## Evidence
 
-See `TestSpending_TransferByCategoryOnly`, `TestTransactionRepository_List_SpendingLens`, `TestTransactionRepository_CategorizationScope_TransferRule`, `TestAggregator_TransferPairCountsUntilConfirmed` and `TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending`. The candidate and dismissal tests named here before #937 were removed with that queue; see ADR 0039.
+See `TestSpending_TransferByCategoryOnly`, `TestTransactionRepository_List_SpendingLens`, `TestTransactionRepository_CategorizationScope_TransferRule`, and `TestDashboard_Summarize_ConfirmedTransferExcludedFromIncomeAndSpending`. The candidate and dismissal tests named here before #937 were removed with that queue; see ADR 0039.

@@ -10,6 +10,7 @@ import { setManualPrice } from '../api/prices'
 import { useAssetsStore } from '../store/assetsStore'
 import { assetKindLabel, type Asset, type AssetKind } from '../types/asset'
 import { ModalShell } from './ModalShell'
+import { errMsg } from '../lib/errors'
 
 type Props = {
   // initial pre-fills the asset when the caller already knows which holding
@@ -93,7 +94,7 @@ export function SetPriceModal({ initial, onClose, onSet }: Props) {
       onSet?.()
       onClose()
     } catch (err) {
-      setError(extractErr(err))
+      setError(errMsg(err))
     } finally {
       setSubmitting(false)
     }
@@ -204,13 +205,4 @@ function todayISO(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const dd = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${dd}`
-}
-
-function extractErr(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

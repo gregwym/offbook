@@ -174,7 +174,7 @@ func (h *cardCreditHarness) summary() service.DashboardSummary {
 
 func (h *cardCreditHarness) household() (string, string) {
 	h.t.Helper()
-	rec := h.do("GET", "/h/dashboard?period=current_month", "", 200, nil)
+	rec := h.do("GET", "/dashboard/summary?scope=household&period=current_month", "", 200, nil)
 	var out struct {
 		Data struct {
 			Income   string `json:"income"`

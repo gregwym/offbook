@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -50,7 +51,7 @@ func TestSpending_TransferByCategoryOnly(t *testing.T) {
 
 	check := func(t *testing.T, wantIncome, wantSpend string) {
 		t.Helper()
-		sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -60,7 +61,7 @@ func TestSpending_TransferByCategoryOnly(t *testing.T) {
 		if !decimal.RequireFromString(sum.Spending).Equal(decimal.RequireFromString(wantSpend)) {
 			t.Errorf("spending = %s, want %s", sum.Spending, wantSpend)
 		}
-		merchants, err := dash.TopMerchants(ctx, userID, d(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
+		merchants, err := dash.TopMerchants(ctx, repository.PersonalBook(userID), d(1), time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC), 10)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -97,7 +98,7 @@ func TestSpending_TransferByCategoryOnly(t *testing.T) {
 
 	t.Run("lone unmatched row still counts", func(t *testing.T) {
 		seed(checkingID, 20, "-40.00", "Solo")
-		sum, err := dash.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		sum, err := dash.Summarize(ctx, repository.PersonalBook(userID), service.PeriodCurrentMonth)
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -2,9 +2,8 @@
 // plus computed progress + remaining (both server-side via service.View).
 export type SavingsGoal = {
   id: number
-  // Owned by exactly one of user_id (personal) / household_id (ADR-0018).
-  // Personal-scope responses from this client always carry a user_id.
-  user_id: number
+  // Owned by exactly one of the two (ADR-0018).
+  user_id: number | null
   household_id: number | null
   name: string
   target_amount: string

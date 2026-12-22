@@ -1,7 +1,7 @@
 # ADR 0006: Multi-Tenant Model — Instance, Users, Households, Scopes
 
 ## Status
-Accepted
+Accepted. How a household is read and how membership ends are now in [ADR 0044](0044-one-book.md).
 
 ## Context
 M0–M2 modeled Offbook as a single-user app. A self-hosted family instance needs to host multiple users and let some of them share a financial view. Designs settled the model: one instance, many users, optional household membership, and a binary scope picker. This ADR ratifies it.
@@ -18,7 +18,7 @@ The two route lists are **mutually exclusive** in the sidebar — switching scop
 
 **Visibility is per-account, not per-transaction.** Sharing an account shares all of its transactions. Three visibility levels per account: `private` (default), `balance_only`, `balance_and_txns`. No row in `account_shares` = `private`.
 
-**Roles within a household:** `owner`, `contributor`, `view_only`. Only owners can invite, set grace period, and dissolve.
+**Roles within a household:** `owner`, `contributor`, `view_only`. Only owners can invite and dissolve.
 
 **Auth & signup modes:** the first user to sign up on a fresh instance becomes the admin and picks the signup mode in the same step:
 - `local_multi_tenant` — anyone hitting the box can self-create an account.
@@ -35,7 +35,7 @@ The two route lists are **mutually exclusive** in the sidebar — switching scop
 ## Consequences
 
 - Every domain table (accounts, transactions, budgets, savings_goals, investments) gains a `user_id NOT NULL FK`. All M2-era endpoints become user-scoped, deriving `user_id` from the session. The category catalog is the deliberate exception: it is one instance-wide shared taxonomy (ADR 0038), never a window into another owner's ledger.
-- The aggregator (see ADR-0008) is the only place that crosses user boundaries; it does so only within a household and only via opt-in shares.
+- A household's book (ADR-0044) is the only thing that crosses user boundaries; it does so only within a household and only via opt-in shares.
 - The scope picker lives in app-shell state, persisted per user (`users.last_scope`) and synced via `GET/PATCH /me/scope`.
 - First-boot UX adds a `/setup/admin` step. After that, the box behaves per the chosen signup mode.
 - "Default user" / "single tenant" code paths are not added — the service has no production data to inherit, so the cutover is clean.

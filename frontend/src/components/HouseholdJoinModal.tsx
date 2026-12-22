@@ -4,6 +4,7 @@ import { Home, Mail, X } from 'lucide-react'
 import { acceptInvite, createHousehold } from '../api/households'
 import { useScopeStore } from '../store/scopeStore'
 import { SCOPE_HOUSEHOLD } from '../types/scope'
+import { errMsg } from '../lib/errors'
 
 type Mode = 'create' | 'join'
 
@@ -224,13 +225,4 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
       </div>
     </div>
   )
-}
-
-function errMsg(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

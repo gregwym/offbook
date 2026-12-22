@@ -14,6 +14,7 @@ import type { Account } from '../types/account'
 import { assetKindLabel, type Asset, type AssetKind } from '../types/asset'
 import type { TradeKind } from '../types/trade'
 import { ModalShell } from './ModalShell'
+import { errMsg } from '../lib/errors'
 
 type Props = {
   account: Account
@@ -99,7 +100,7 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
       onRecorded?.()
       onClose()
     } catch (err) {
-      setError(extractErr(err))
+      setError(errMsg(err))
     } finally {
       setSubmitting(false)
     }
@@ -216,13 +217,4 @@ function todayISO(): string {
   const m = String(d.getMonth() + 1).padStart(2, '0')
   const dd = String(d.getDate()).padStart(2, '0')
   return `${y}-${m}-${dd}`
-}
-
-function extractErr(err: unknown): string {
-  if (err && typeof err === 'object' && 'response' in err) {
-    const r = (err as { response?: { data?: { error?: string } } }).response
-    if (r?.data?.error) return r.data.error
-  }
-  if (err instanceof Error) return err.message
-  return 'request failed'
 }

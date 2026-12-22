@@ -2,6 +2,7 @@ package mcptools
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
 type accountFilter struct {
@@ -231,7 +233,7 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 		return Result{}, err
 	}
 	asOf := end.Add(-time.Microsecond)
-	held, err := src.Ledger.FoldByAccountSetAsOf(ctx, []int64{account.ID}, asOf)
+	held, err := src.Reports.HoldingsAt(ctx, repository.Accounts(account.ID), asOf)
 	if err != nil {
 		return Result{}, err
 	}
@@ -244,17 +246,22 @@ func (src Sources) balanceAt(ctx context.Context, userID int64, in struct {
 		}
 		return one(out, err)
 	}
-	total, values, err := src.Valuation.ValuePositionsWithDetails(ctx, held, asOf, account.PrimaryQuoteAssetID)
-	if err != nil {
-		return Result{}, err
-	}
-	for i, p := range held {
-		row := heldThen{AssetID: p.AssetID, Quantity: p.Quantity}
-		if values[i] != nil {
-			row.Value = &values[i].Value
+	total := decimal.Zero
+	out.PricesComplete = true
+	for _, h := range held {
+		row := heldThen{AssetID: h.AssetID, Quantity: h.Quantity}
+		v, err := src.Valuation.Value(ctx, model.Position{AssetID: h.AssetID, Quantity: h.Quantity}, asOf, account.PrimaryQuoteAssetID)
+		switch {
+		case err == nil:
+			row.Value = &v.Value
+			total = total.Add(v.Value)
+		case errors.Is(err, valuation.ErrNoPrice):
+			out.PricesComplete = false
+		default:
+			return Result{}, err
 		}
 		out.Positions = append(out.Positions, row)
 	}
-	out.Balance, out.PricesComplete = &total.Value, total.Complete()
+	out.Balance = &total
 	return one(out, nil)
 }

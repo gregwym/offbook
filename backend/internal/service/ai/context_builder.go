@@ -149,10 +149,10 @@ func (b *ContextBuilder) WithNow(fn func() time.Time) *ContextBuilder {
 	return b
 }
 
-// Build returns the anonymized context for the given user. Partial
+// Build returns the anonymized context for a book. Partial
 // failures are tolerated — a missing investment account, for example,
 // returns an empty HoldingsSummary rather than aborting the build.
-func (b *ContextBuilder) Build(ctx context.Context, userID int64) (*Context, error) {
+func (b *ContextBuilder) Build(ctx context.Context, book repository.Book) (*Context, error) {
 	now := b.now()
 	from, to := trailingMonthsWindow(now, b.SpendMonths)
 
@@ -174,13 +174,13 @@ func (b *ContextBuilder) Build(ctx context.Context, userID int64) (*Context, err
 	if b.dashboard != nil {
 		// Net worth is point-in-time, so the dashboard's MTD period works
 		// fine — the NetWorth field on the summary ignores the period.
-		summary, err := b.dashboard.Summarize(ctx, userID, service.PeriodCurrentMonth)
+		summary, err := b.dashboard.Summarize(ctx, book, service.PeriodCurrentMonth)
 		if err != nil {
 			return nil, fmt.Errorf("ai: dashboard summarize: %w", err)
 		}
 		out.NetWorth = summary.NetWorth
 
-		rows, err := b.dashboard.SpendByCategory(ctx, userID, from, to)
+		rows, err := b.dashboard.SpendByCategory(ctx, book, from, to)
 		if err != nil {
 			return nil, fmt.Errorf("ai: spend by category: %w", err)
 		}
@@ -193,34 +193,27 @@ func (b *ContextBuilder) Build(ctx context.Context, userID int64) (*Context, err
 	}
 
 	if b.budgets != nil {
-		list, err := b.budgets.List(ctx, repository.UserOwner(userID))
+		spending, err := b.budgets.Spend(ctx, book, now)
 		if err != nil {
-			return nil, fmt.Errorf("ai: list budgets: %w", err)
+			return nil, fmt.Errorf("ai: budgets: %w", err)
 		}
-		labels := b.categoryLabels(ctx, userID)
-		for _, bud := range list {
-			if !bud.IsActive {
+		labels := b.categoryLabels(ctx, book.CurrencyOf)
+		for _, v := range spending {
+			if !v.IsActive {
 				continue
 			}
-			// One round trip per active budget. Acceptable: budgets are
-			// few (single-digit) and the context builder runs per-thread,
-			// not per-token.
-			spend, err := b.budgets.Spend(ctx, userID, bud.ID)
-			if err != nil {
-				return nil, fmt.Errorf("ai: budget spend %d: %w", bud.ID, err)
-			}
 			out.Budgets = append(out.Budgets, BudgetSnapshot{
-				Category: labels[bud.CategoryID],
-				Period:   bud.Period,
-				Limit:    spend.Limit.String(),
-				Spent:    spend.Spent.String(),
-				Pct:      spend.Pct,
+				Category: labels[v.CategoryID],
+				Period:   v.Period,
+				Limit:    v.Limit.String(),
+				Spent:    v.Spent.String(),
+				Pct:      v.Pct,
 			})
 		}
 	}
 
 	if b.goals != nil {
-		gs, err := b.goals.List(ctx, repository.UserOwner(userID))
+		gs, err := b.goals.List(ctx, book.Plans)
 		if err != nil {
 			return nil, fmt.Errorf("ai: list goals: %w", err)
 		}
@@ -242,7 +235,7 @@ func (b *ContextBuilder) Build(ctx context.Context, userID int64) (*Context, err
 	// Trade activity rollup — count + gross-in-primary by asset kind
 	// over the same window as SpendByCategory.
 	if b.dashboard != nil {
-		ts, err := b.dashboard.Trades(ctx, userID, from, to)
+		ts, err := b.dashboard.Trades(ctx, book, from, to)
 		if err != nil {
 			return nil, fmt.Errorf("ai: trade summary: %w", err)
 		}
