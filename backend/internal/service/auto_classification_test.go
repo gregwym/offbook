@@ -279,13 +279,7 @@ func TestAutoClassificationAfterCommit(t *testing.T) {
 	// Staged AI statement commit follows the shared commit path and enqueues
 	// without a second extractor call.
 	stagedExt := mustExtract(t, "Date,Description,Amount\n2026-12-18,Amber Market,-8.25\n")
-	staged, err := f.txSvc.ExtractAndStage(ctx, f.uid, f.acct, ingestion.Document{Filename: "synthetic.csv", MIME: "text/csv"}, &fakeExtractor{ext: stagedExt}, nil)
-	if err != nil || staged.JobID == nil {
-		t.Fatalf("stage: %+v %v", staged, err)
-	}
-	if _, err := f.txSvc.Reviewing(service.ImportReview{Version: staged.Version, Reviewed: true}).CommitJobWithChoices(ctx, f.uid, *staged.JobID, nil); err != nil {
-		t.Fatal(err)
-	}
+	commitStatement(t, f.txSvc, f.uid, stagedStatement(t, f.txSvc, f.uid, f.acct, stagedExt))
 	if f.queueCount(t) != 1 {
 		t.Fatalf("staged commit work=%d", f.queueCount(t))
 	}

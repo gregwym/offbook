@@ -73,6 +73,10 @@ var positionAssetKinds = []string{
 	model.AssetKindBond, model.AssetKindOther, model.AssetKindCommodity,
 }
 
+// errAmbiguousAsset means a symbol names several assets and the statement does
+// not say which kind. Only that row or holding is left out of the import.
+var errAmbiguousAsset = errors.New("more than one asset uses this symbol; add its asset kind")
+
 // resolveAsset finds an existing non-fiat asset by symbol, preferring the
 // extractor's proposed kind.
 func (s *TransactionService) resolveAsset(ctx context.Context, symbol, proposedKind string) (*model.Asset, error) {
@@ -85,7 +89,7 @@ func (s *TransactionService) resolveAsset(ctx context.Context, symbol, proposedK
 		a, err := s.assetRepo.GetBySymbolKind(ctx, symbol, k)
 		if err == nil {
 			if found != nil {
-				return nil, fmt.Errorf("ambiguous asset %s: specify asset kind", symbol)
+				return nil, errAmbiguousAsset
 			}
 			found = a
 			continue
@@ -123,22 +127,37 @@ func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, 
 	return held, nil
 }
 
+// readPosition finds the asset a reported holding names. A holding that could
+// not be read or matched carries the reason in Error.
+func (s *TransactionService) readPosition(ctx context.Context, p ingestion.ParsedPosition) (*model.Asset, PositionPreview, error) {
+	pv := PositionPreview{
+		Line: p.Line, Symbol: p.Symbol, Name: p.Name, AssetKind: p.AssetKind,
+		Quantity: p.Quantity, Price: p.Price, Value: p.Value, AsOf: p.AsOf,
+		Confidence: p.Confidence, Error: p.Err,
+	}
+	if !p.Valid() {
+		return nil, pv, nil
+	}
+	asset, err := s.resolveAsset(ctx, p.Symbol, p.AssetKind)
+	if errors.Is(err, errAmbiguousAsset) {
+		pv.Error = err.Error()
+	} else if err != nil {
+		return nil, pv, fmt.Errorf("resolve asset %s: %w", p.Symbol, err)
+	}
+	return asset, pv, nil
+}
+
 // previewPositions fills res.Positions / res.ClosingBalance without writing.
 func (s *TransactionService) previewPositions(ctx context.Context, userID int64, account *model.Account, ext *ingestion.Extraction, newRowSum decimal.Decimal, res *ImportResult) error {
 	if s.assetRepo == nil {
 		return nil
 	}
 	for _, p := range ext.Positions {
-		pv := PositionPreview{
-			Line: p.Line, Symbol: p.Symbol, Name: p.Name, AssetKind: p.AssetKind,
-			Quantity: p.Quantity, Price: p.Price, Value: p.Value, AsOf: p.AsOf,
-			Confidence: p.Confidence, Error: p.Err,
+		asset, pv, err := s.readPosition(ctx, p)
+		if err != nil {
+			return err
 		}
-		if p.Valid() {
-			asset, err := s.resolveAsset(ctx, p.Symbol, p.AssetKind)
-			if err != nil {
-				return fmt.Errorf("resolve asset %s: %w", p.Symbol, err)
-			}
+		if pv.Error == "" {
 			fold, assetID := decimal.Zero, int64(0)
 			pv.AssetStatus = AssetNew
 			if asset != nil {
@@ -183,7 +202,8 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 	return nil
 }
 
-// Save dated observations without turning summaries into postings.
+// Save dated observations without turning summaries into postings. Holdings
+// left out are listed in res.Positions.
 func (s *TransactionService) commitPositions(ctx context.Context, userID int64, account *model.Account, ext *ingestion.Extraction, res *ImportResult, jobID *int64) error {
 	if s.assetRepo == nil || s.db == nil {
 		return nil
@@ -195,12 +215,13 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	}
 	var targets []target
 	for _, p := range ext.Positions {
-		if !p.Valid() {
-			continue
-		}
-		asset, err := s.resolveAsset(ctx, p.Symbol, p.AssetKind)
+		asset, pv, err := s.readPosition(ctx, p)
 		if err != nil {
-			return fmt.Errorf("resolve asset %s: %w", p.Symbol, err)
+			return err
+		}
+		if pv.Error != "" {
+			res.Positions = append(res.Positions, pv)
+			continue
 		}
 		if asset == nil {
 			display := p.Name

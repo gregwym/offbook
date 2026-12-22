@@ -17,12 +17,11 @@ import (
 )
 
 type CardStatementInput struct {
-	Day       string  `json:"day" binding:"required"`
-	Balance   string  `json:"balance" binding:"required"`
-	Excluded  []int64 `json:"excluded"`
-	Action    string  `json:"action"`
-	Version   string  `json:"version"`
-	Confirmed bool    `json:"confirmed"`
+	Day      string  `json:"day" binding:"required"`
+	Balance  string  `json:"balance" binding:"required"`
+	Excluded []int64 `json:"excluded"`
+	Action   string  `json:"action"`
+	Version  string  `json:"version"`
 }
 
 type CardStatementPreview struct {
@@ -117,7 +116,7 @@ func (s *AccountService) CardStatement(ctx context.Context, userID, accountID in
 		if in.Action == "" {
 			return nil
 		}
-		if !in.Confirmed || in.Version != p.Version || (in.Action == "match") != p.Difference.IsZero() ||
+		if in.Version != p.Version || (in.Action == "match") != p.Difference.IsZero() ||
 			(in.Action != "opening" && in.Action != "adjustment" && in.Action != "match") {
 			return ErrDifferenceChanged
 		}

@@ -96,14 +96,6 @@ func TestCardCredit_OriginalSamplePreviewCommitUndo(t *testing.T) {
 		t.Fatalf("payment preview = %+v / %+v", payment.CategoryID, payment.CardCredit)
 	}
 
-	// A clear refund without a reliable category cannot silently become income.
-	if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocumentWithChoices(ctx, uid, acct, doc, mustExtract(t, csv), true, nil); !errors.Is(err, service.ErrImportCategoryRequired) {
-		t.Fatalf("commit without refund category err = %v, want ErrImportCategoryRequired", err)
-	}
-	if n := liveTxnCount(t, g, acct); n != 0 {
-		t.Fatalf("refused commit wrote %d rows", n)
-	}
-
 	// Preview and commit use the same request-only selection.
 	sel := map[string]int64{refund.CardCredit.RowKey: shopping}
 	selectedPreview, err := svc.ImportDocumentWithChoices(ctx, uid, acct, doc, mustExtract(t, csv), false, sel)
@@ -200,17 +192,9 @@ func TestCardCredit_ChoiceIdentityAndRefundMissingCategory(t *testing.T) {
 	if len(keys) != 3 {
 		t.Fatalf("row keys are not distinct: %v", keys)
 	}
-	// Select categories on only two rows: the third blocks commit and nothing
-	// from the request is written.
 	partial := map[string]int64{
 		preview.Rows[0].CardCredit.RowKey: shopping,
 		preview.Rows[1].CardCredit.RowKey: groceries,
-	}
-	if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocumentWithChoices(ctx, uid, acct, doc, ext, true, partial); !errors.Is(err, service.ErrImportCategoryRequired) {
-		t.Fatalf("partial commit err = %v, want ErrImportCategoryRequired", err)
-	}
-	if n := liveTxnCount(t, g, acct); n != 0 {
-		t.Fatalf("partial commit wrote %d rows", n)
 	}
 	// Same page and same line-number lookups do not collapse rows; each key
 	// maps to its own row's chosen category.
@@ -453,22 +437,15 @@ func TestCardCreditJob_TwoPathsSamePageLineResumeReceiptAndConstraints(t *testin
 		ctx := context.Background()
 		shopping := categoryIDBySlug(t, g, "shopping")
 		transfer := categoryIDBySlug(t, g, "transfer")
-		now := time.Now()
 		// Row identity includes both page and line: the same line number on
 		// another page gets a different key even with identical text.
 		sameLineA := ingestion.NewRow(1, "2026-05-15", "20", "Shop refund", 1)
 		sameLineA.Page = 1
 		sameLineB := ingestion.NewRow(1, "2026-05-15", "20", "Shop refund", 1)
 		sameLineB.Page = 2
-		idFx := &fakeExtractor{ext: &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{sameLineA, sameLineB}}}
-		idPreview, err := svc.ExtractAndStage(ctx, uid, acct, ingestion.Document{Filename: "ids.pdf", MIME: "application/pdf", Data: []byte("%PDF-ids")}, idFx, &now)
-		if err != nil {
-			t.Fatalf("stage identity preview: %v", err)
-		}
-		if idPreview.JobID != nil {
-			if _, err := svc.DiscardImportJob(ctx, uid, *idPreview.JobID); err != nil {
-				t.Fatalf("discard identity preview: %v", err)
-			}
+		idPreview := stagedStatement(t, svc, uid, acct, &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{sameLineA, sameLineB}}).Preview
+		if _, err := svc.DiscardImportJob(ctx, uid, *idPreview.JobID); err != nil {
+			t.Fatalf("discard identity preview: %v", err)
 		}
 		if len(idPreview.Rows) != 2 || idPreview.Rows[0].CardCredit == nil || idPreview.Rows[1].CardCredit == nil || idPreview.Rows[0].CardCredit.RowKey == idPreview.Rows[1].CardCredit.RowKey {
 			t.Fatalf("page/line identity collision: %+v / %+v", idPreview.Rows[0].CardCredit, idPreview.Rows[1].CardCredit)
@@ -479,12 +456,8 @@ func TestCardCreditJob_TwoPathsSamePageLineResumeReceiptAndConstraints(t *testin
 		r2.Page = 1
 		r3 := ingestion.NewRow(3, "2026-05-17", "500", "Payment received", 1)
 		r3.Page = 2
-		fx := &fakeExtractor{ext: &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{r1, r2, r3}}}
-		preview, err := svc.ExtractAndStage(ctx, uid, acct, pdfDoc(), fx, &now)
-		if err != nil {
-			t.Fatalf("stage: %v", err)
-		}
-		if preview.JobID == nil || preview.NewCount != 3 {
+		preview := stagedStatement(t, svc, uid, acct, &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{r1, r2, r3}}).Preview
+		if preview.NewCount != 3 {
 			t.Fatalf("staged preview = %+v", preview)
 		}
 		page1, page2 := preview.Rows[0], preview.Rows[1]
@@ -510,13 +483,10 @@ func TestCardCreditJob_TwoPathsSamePageLineResumeReceiptAndConstraints(t *testin
 				t.Fatalf("resume preview carried a request-only selection: %+v", r.CardCredit)
 			}
 		}
-		if fx.calls != 1 {
-			t.Fatalf("extractor calls = %d, want 1", fx.calls)
-		}
 
 		// Preview-with-choices through the same CommitJob endpoint returns the
 		// selected treatment without writing or changing the stored extraction.
-		selected, err := svc.Reviewing(service.ImportReview{Preview: true, Version: preview.Version}).CommitJobWithChoices(ctx, uid, *preview.JobID, choices)
+		selected, err := svc.Reviewing(service.ImportReview{Preview: true, Version: preview.Version}).CommitJob(ctx, uid, *preview.JobID, choices)
 		if err != nil {
 			t.Fatalf("selected preview: %v", err)
 		}
@@ -529,27 +499,23 @@ func TestCardCreditJob_TwoPathsSamePageLineResumeReceiptAndConstraints(t *testin
 			}
 		}
 
-		// Version and low-confidence acknowledgement constraints still apply
-		// with choices present.
-		if _, err := svc.Reviewing(service.ImportReview{Version: "stale"}).CommitJobWithChoices(ctx, uid, *preview.JobID, choices); !errors.Is(err, service.ErrDifferenceChanged) {
+		// Only the reviewed preview is applied, with choices present too.
+		if _, err := svc.Reviewing(service.ImportReview{Version: "stale"}).CommitJob(ctx, uid, *preview.JobID, choices); !errors.Is(err, service.ErrDifferenceChanged) {
 			t.Fatalf("stale version err = %v, want ErrDifferenceChanged", err)
 		}
-		if _, err := svc.Reviewing(service.ImportReview{}).CommitJobWithChoices(ctx, uid, *preview.JobID, choices); !errors.Is(err, service.ErrDifferenceChanged) {
+		if _, err := svc.Reviewing(service.ImportReview{}).CommitJob(ctx, uid, *preview.JobID, choices); !errors.Is(err, service.ErrDifferenceChanged) {
 			t.Fatalf("missing version err = %v, want ErrDifferenceChanged", err)
 		}
 		if n := liveTxnCount(t, g, acct); n != 0 {
 			t.Fatalf("failed commit wrote %d rows", n)
 		}
 
-		committed, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJobWithChoices(ctx, uid, *preview.JobID, choices)
+		committed, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, uid, *preview.JobID, choices)
 		if err != nil {
 			t.Fatalf("commit: %v", err)
 		}
 		if committed.InsertedCount != 3 {
 			t.Fatalf("inserted = %d", committed.InsertedCount)
-		}
-		if fx.calls != 1 {
-			t.Fatalf("extractor called again on commit: %d", fx.calls)
 		}
 		var job model.IngestionJob
 		if err := g.First(&job, *preview.JobID).Error; err != nil {
@@ -584,30 +550,19 @@ func TestCardCreditJob_TwoPathsSamePageLineResumeReceiptAndConstraints(t *testin
 		}
 	})
 
-	t.Run("ack_required_and_csv_path", func(t *testing.T) {
+	t.Run("low_confidence_and_csv_path", func(t *testing.T) {
 		svc, uid, acct, g := newCardImportSvc(t, "credit_card")
 		ctx := context.Background()
 		shopping := categoryIDBySlug(t, g, "shopping")
 		row := ingestion.NewRow(1, "2026-05-15", "20", "Shop refund", 0.5)
-		now := time.Now()
-		fx := &fakeExtractor{ext: &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{row}}}
-		preview, err := svc.ExtractAndStage(ctx, uid, acct, pdfDoc(), fx, &now)
-		if err != nil {
-			t.Fatalf("stage: %v", err)
-		}
+		preview := stagedStatement(t, svc, uid, acct, &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{row}}).Preview
 		if preview.ReviewCount != 1 {
 			t.Fatalf("review_count = %d, want 1", preview.ReviewCount)
 		}
 		key := rowCredit(t, preview, 1).CardCredit.RowKey
 		choices := map[string]int64{key: shopping}
-		if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJobWithChoices(ctx, uid, *preview.JobID, choices); !errors.Is(err, service.ErrImportAckRequired) {
-			t.Fatalf("unacknowledged commit err = %v, want ErrImportAckRequired", err)
-		}
-		if n := liveTxnCount(t, g, acct); n != 0 {
-			t.Fatalf("unacknowledged commit wrote %d rows", n)
-		}
-		if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version, Reviewed: true}).CommitJobWithChoices(ctx, uid, *preview.JobID, choices); err != nil {
-			t.Fatalf("acknowledged commit: %v", err)
+		if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, uid, *preview.JobID, choices); err != nil {
+			t.Fatalf("low-confidence commit: %v", err)
 		}
 
 		// The CSV ImportDocument path uses the same choices and treatment.
@@ -627,4 +582,29 @@ func TestCardCreditJob_TwoPathsSamePageLineResumeReceiptAndConstraints(t *testin
 			t.Fatalf("csv refund stored = %+v err=%v", stored, err)
 		}
 	})
+}
+
+// A refund whose category is unknown still imports. It stays uncategorized,
+// ready to be categorized like any other row, before or after the import.
+func TestCardCreditImportWithoutCategory(t *testing.T) {
+	svc, uid, acct, g := newCardImportSvc(t, "credit_card")
+	ctx := context.Background()
+	csv := "Date,Description,Amount\n2026-05-16,Shop refund,30\n2026-05-17,Shop refund,12\n"
+	doc := csvDoc("refunds.csv", csv)
+	preview, err := svc.ImportDocument(ctx, uid, acct, doc, mustExtract(t, csv), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	shopping := categoryIDBySlug(t, g, "shopping")
+	res, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).ImportDocumentWithChoices(ctx, uid, acct, doc, mustExtract(t, csv), true, map[string]int64{rowCredit(t, preview, 2).CardCredit.RowKey: shopping})
+	if err != nil || res.InsertedCount != 2 {
+		t.Fatalf("commit = %+v, %v", res, err)
+	}
+	var rows []model.Transaction
+	if err := g.Where("account_id = ?", acct).Order("transaction_date").Find(&rows).Error; err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %d, %v", len(rows), err)
+	}
+	if rows[0].CategoryID == nil || *rows[0].CategoryID != shopping || rows[1].CategoryID != nil || rows[1].ReviewedAt != nil {
+		t.Fatalf("chosen=%v other=%v reviewed=%v", rows[0].CategoryID, rows[1].CategoryID, rows[1].ReviewedAt)
+	}
 }

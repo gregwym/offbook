@@ -85,48 +85,26 @@ func TestListImportHistory_RejectsForeignAccount(t *testing.T) {
 	}
 }
 
-func TestExtractAndStage_DuplicateBlockedBeforeEgress(t *testing.T) {
+func TestStage_DuplicateStopsBeforeEgress(t *testing.T) {
 	svc, userID, accountID, _ := newImportSvc(t)
 	ctx := context.Background()
 	now := time.Now()
-	mk := func() *fakeExtractor {
-		return &fakeExtractor{ext: &ingestion.Extraction{
-			Source:    "pdf",
-			DocTotals: []string{"100.00"},
-			Rows:      []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.96)},
-		}}
+	ext := &ingestion.Extraction{
+		Source:    "pdf",
+		DocTotals: []string{"100.00"},
+		Rows:      []ingestion.ParsedRow{ingestion.NewRow(1, "2026-05-15", "-4.50", "Coffee", 0.96)},
 	}
+	view := stagedDocument(t, svc, userID, accountID, pdfDoc(), ext, false)
+	commitStatement(t, svc, userID, view)
 
-	fx := mk()
-	preview, err := svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), fx, &now)
-	if err != nil {
-		t.Fatalf("stage: %v", err)
-	}
-	// Staged-but-uncommitted jobs are not "already imported".
-	if _, err := svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), mk(), &now); err != nil {
-		t.Fatalf("restage before commit should be allowed: %v", err)
-	}
-	if _, err := svc.Reviewing(service.ImportReview{Version: preview.Version}).CommitJob(ctx, userID, *preview.JobID); err != nil {
-		t.Fatalf("commit: %v", err)
-	}
-
-	fx2 := mk()
-	_, err = svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), fx2, &now)
+	// The same file is recognized before anything is sent.
+	_, _, err := svc.StartStatementExtraction(ctx, userID, accountID, 0, pdfDoc(), &now, "cfg-v1", false)
 	var dup *service.DuplicateStatementError
-	if !errors.As(err, &dup) || dup.Prior.JobID != *preview.JobID {
-		t.Fatalf("err = %v, want DuplicateStatementError for job %d", err, *preview.JobID)
+	if !errors.As(err, &dup) || dup.Prior.JobID != view.ID {
+		t.Fatalf("err = %v, want DuplicateStatementError for job %d", err, view.ID)
 	}
-	if fx2.calls != 0 {
-		t.Errorf("extractor called %d times for a duplicate; want 0 (no egress)", fx2.calls)
-	}
-
-	fx3 := mk()
-	again, err := svc.ExtractAndStageWith(ctx, userID, accountID, pdfDoc(), fx3, &now, true)
-	if err != nil {
-		t.Fatalf("override: %v", err)
-	}
-	if fx3.calls != 1 || again.DuplicateOf == nil {
-		t.Errorf("override calls=%d duplicate_of=%v", fx3.calls, again.DuplicateOf)
+	if again := stagedDocument(t, svc, userID, accountID, pdfDoc(), ext, true); again.Preview.DuplicateCount != 1 {
+		t.Errorf("explicit second reading = %+v, want its row marked duplicate", again.Preview)
 	}
 
 	// Committed history records the doc-total mismatch (|-4.50| != 100.00).

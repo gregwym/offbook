@@ -319,7 +319,7 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 	if ext.Statement != nil {
 		if account.LastFour != nil && *account.LastFour != "" && ext.Statement.AccountLastFour != "" && *account.LastFour != ext.Statement.AccountLastFour {
 			ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{
-				Code: "account_mismatch", Severity: "blocking",
+				Code:    "account_mismatch",
 				Message: fmt.Sprintf("The statement ends in %s, but the selected account ends in %s.", ext.Statement.AccountLastFour, *account.LastFour),
 			})
 		}
@@ -331,8 +331,8 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 		}
 		if accountCurrency != "" && ext.Statement.Currency != "" && !strings.EqualFold(accountCurrency, ext.Statement.Currency) {
 			ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{
-				Code: "currency_mismatch", Severity: "blocking",
-				Message: fmt.Sprintf("The statement currency %s does not match the selected account currency %s.", ext.Statement.Currency, accountCurrency),
+				Code:    "currency_mismatch",
+				Message: fmt.Sprintf("The statement is in %s, but the selected account uses %s.", ext.Statement.Currency, accountCurrency),
 			})
 		}
 	}
@@ -345,21 +345,6 @@ func (s *TransactionService) CompleteExtraction(ctx context.Context, userID, job
 		return nil, err
 	}
 	reconcile(preview, ext)
-	// Any failed reconciliation check is a known unresolved difference,
-	// regardless of whether a closing balance was printed. Unreadable rows
-	// also block the preview so a partial import can never be written.
-	if ext.Statement != nil && preview.Reconciled != nil && !*preview.Reconciled {
-		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{
-			Code: "unbalanced", Severity: "blocking",
-			Message: "The extracted rows do not reconcile to the statement's listed totals.",
-		})
-	}
-	if ext.Statement != nil && preview.ErrorCount > 0 {
-		ext.Statement.Issues = append(ext.Statement.Issues, ingestion.StatementIssue{
-			Code: "invalid_rows", Severity: "blocking",
-			Message: fmt.Sprintf("%d row(s) could not be read and cannot be skipped into a partial import.", preview.ErrorCount),
-		})
-	}
 	staged, err := json.Marshal(ext)
 	if err != nil {
 		return nil, err

@@ -48,8 +48,8 @@ func TestCommitJob_ConcurrentUsersIsolated(t *testing.T) {
 		return &ingestion.Extraction{Source: "pdf", Rows: parsed}
 	}
 
-	viewA, _ := stagedStatement(t, svcA, userA, accountA, makeExtraction(rowsA))
-	viewB, _ := stagedStatement(t, svcB, userB, accountB, makeExtraction(rowsB))
+	viewA := stagedStatement(t, svcA, userA, accountA, makeExtraction(rowsA))
+	viewB := stagedStatement(t, svcB, userB, accountB, makeExtraction(rowsB))
 	if viewA.ID == viewB.ID {
 		t.Fatalf("two staged users received the same job id %d", viewA.ID)
 	}
@@ -69,13 +69,13 @@ func TestCommitJob_ConcurrentUsersIsolated(t *testing.T) {
 	go func() {
 		defer wg.Done()
 		<-start
-		res, err := svcA.Reviewing(service.ImportReview{Version: viewA.Preview.Version, Reviewed: true}).CommitJob(ctx, userA, viewA.ID)
+		res, err := svcA.Reviewing(service.ImportReview{Version: viewA.Preview.Version}).CommitJob(ctx, userA, viewA.ID, nil)
 		outA <- commitOutcome{res, err}
 	}()
 	go func() {
 		defer wg.Done()
 		<-start
-		res, err := svcB.Reviewing(service.ImportReview{Version: viewB.Preview.Version, Reviewed: true}).CommitJob(ctx, userB, viewB.ID)
+		res, err := svcB.Reviewing(service.ImportReview{Version: viewB.Preview.Version}).CommitJob(ctx, userB, viewB.ID, nil)
 		outB <- commitOutcome{res, err}
 	}()
 	close(start)

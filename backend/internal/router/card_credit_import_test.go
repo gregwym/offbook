@@ -298,16 +298,6 @@ func TestCardCreditImport(t *testing.T) {
 			t.Fatalf("unclear preview explanations: %q / %q", refund.CardCredit.Detail, payment.CardCredit.Detail)
 		}
 
-		// Commit without selecting the clear refund's category is refused and writes nothing.
-		review, _ := json.Marshal(map[string]any{"version": preview.Version})
-		refused := h.uploadReq(card, "card.csv", cardCSV, true, string(review), nil, "")
-		if refused.Code != http.StatusUnprocessableEntity || !strings.Contains(refused.Body.String(), "IMPORT_CATEGORY_REQUIRED") {
-			t.Fatalf("refused commit status=%d body=%s", refused.Code, refused.Body)
-		}
-		if len(h.flows(card)) != 0 || !h.balance(card).Equal(beforeBalance) {
-			t.Fatalf("refused commit wrote rows")
-		}
-
 		// The original row's selection is previewed and then committed.
 		choices := map[string]int64{refund.CardCredit.RowKey: shopping}
 		selected := h.upload(card, "card.csv", cardCSV, false, "", choices)
@@ -321,7 +311,7 @@ func TestCardCreditImport(t *testing.T) {
 		if len(h.flows(card)) != 0 || !h.balance(card).Equal(beforeBalance) {
 			t.Fatalf("selected preview wrote rows")
 		}
-		review, _ = json.Marshal(map[string]any{"version": selected.Version})
+		review, _ := json.Marshal(map[string]any{"version": selected.Version})
 		committedRec := h.uploadReq(card, "card.csv", cardCSV, true, string(review), choices, "")
 		if committedRec.Code != http.StatusOK {
 			t.Fatalf("commit status=%d body=%s", committedRec.Code, committedRec.Body)
@@ -467,7 +457,7 @@ func TestCardCreditImport(t *testing.T) {
 			t.Fatalf("overridden row = %+v tags=%v", overridden, overridden.Tags)
 		}
 
-		// Two same-merchant refund lines need the right row's selection.
+		// Each same-merchant refund line keeps its own selection.
 		multi := "Date,Description,Amount\n" +
 			dayC + ",Merchant refund,12\n" +
 			dayC + ",Merchant refund,13\n"
@@ -476,15 +466,7 @@ func TestCardCreditImport(t *testing.T) {
 		if first.CardCredit == nil || second.CardCredit == nil || first.CardCredit.RowKey == second.CardCredit.RowKey {
 			t.Fatalf("multi refund keys collide: %+v / %+v", first.CardCredit, second.CardCredit)
 		}
-		partialChoices := map[string]int64{second.CardCredit.RowKey: groceries}
 		multiReview, _ := json.Marshal(map[string]any{"version": multiPreview.Version})
-		if rec := h.uploadReq(card, "multi.csv", multi, true, string(multiReview), partialChoices, ""); rec.Code != http.StatusUnprocessableEntity {
-			t.Fatalf("partial same-merchant commit status=%d body=%s", rec.Code, rec.Body)
-		}
-		var partialCount int64
-		if err := h.db.Model(&model.Transaction{}).Where("account_id = ? AND description = ? AND amount IN (12,13)", card.ID, "Merchant refund").Count(&partialCount).Error; err != nil || partialCount != 0 {
-			t.Fatalf("partial commit wrote refunds: %d err=%v", partialCount, err)
-		}
 		bothChoices := map[string]int64{first.CardCredit.RowKey: shopping, second.CardCredit.RowKey: groceries}
 		if rec := h.uploadReq(card, "multi.csv", multi, true, string(multiReview), bothChoices, ""); rec.Code != http.StatusOK {
 			t.Fatalf("both refunds commit status=%d body=%s", rec.Code, rec.Body)
@@ -667,12 +649,7 @@ func TestCardCreditImport(t *testing.T) {
 		if staleVersion.Code != http.StatusConflict || !strings.Contains(staleVersion.Body.String(), "REVIEW_CHANGED") {
 			t.Fatalf("stale version status=%d body=%s", staleVersion.Code, staleVersion.Body)
 		}
-		// Missing category on a valid preview is refused; nothing was written.
 		validReview, _ := json.Marshal(map[string]any{"version": changedPreview.Version})
-		missing := h.uploadReq(card, "a.csv", changed, true, string(validReview), nil, "")
-		if missing.Code != http.StatusUnprocessableEntity || !strings.Contains(missing.Body.String(), "IMPORT_CATEGORY_REQUIRED") {
-			t.Fatalf("missing category status=%d body=%s", missing.Code, missing.Body)
-		}
 		if len(h.flows(card)) != 0 {
 			t.Fatalf("stale/mismatched requests wrote %d rows", len(h.flows(card)))
 		}
@@ -712,10 +689,6 @@ func TestCardCreditImport(t *testing.T) {
 			t.Fatalf("staged refund preview = %+v", refund.CardCredit)
 		}
 		// Handler JSON path: choices travel beside review fields, not inside ImportReview.
-		noChoice := h.do("POST", commitPath, fmt.Sprintf(`{"version":%q}`, preview.Version), 422, nil)
-		if !strings.Contains(noChoice.Body.String(), "IMPORT_CATEGORY_REQUIRED") || len(h.flows(card)) != 0 {
-			t.Fatalf("staged missing category status=%d body=%s flows=%d", noChoice.Code, noChoice.Body, len(h.flows(card)))
-		}
 		body := fmt.Sprintf(`{"version":%q,"row_categories":{%q:%d}}`, preview.Version, refund.CardCredit.RowKey, shopping)
 		var committed service.ImportResult
 		h.do("POST", commitPath, body, 200, &committed)

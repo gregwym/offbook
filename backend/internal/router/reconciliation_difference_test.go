@@ -152,8 +152,6 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 				t.Fatalf("preview %+v", p)
 			}
 			req.Action, req.Version = action, p.Version
-			submit(req, 409)
-			req.Confirmed = true
 			stale := req
 			stale.Balance = "99"
 			submit(stale, 409)

@@ -91,7 +91,7 @@ type TransactionService struct {
 	// land uncategorized (the M2-era behavior).
 	ruleRepo repository.CategorizationRuleRepository
 	// jobRepo backs the AI import staging store (ADR-0019 §7). Optional — when
-	// nil, ExtractAndStage/CommitJob return ErrImportStagingUnavailable.
+	// nil, statement jobs return ErrImportStagingUnavailable.
 	jobRepo repository.IngestionJobRepository
 	// db + assetRepo enable statement position/closing-balance reconciliation
 	// (#375); see WithStatementPositions. Optional.

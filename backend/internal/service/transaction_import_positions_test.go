@@ -13,6 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func brokerageExtraction(symbol, qty, closing string) *ingestion.Extraction {
@@ -148,20 +149,82 @@ func TestImportStatement_BrokerageTotalOnly(t *testing.T) {
 			total, at, _ := ingestion.ParseClosingBalance("1000", "2026-05-31")
 			ext := &ingestion.Extraction{Source: "pdf", ClosingBalance: &total, ClosingBalanceAt: &at}
 			ctx := context.Background()
-			draft, err := svc.ExtractAndStage(ctx, userID, accountID, pdfDoc(), &fakeExtractor{ext: ext}, &at)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if draft.JobID == nil || draft.Rows == nil || draft.ClosingBalance != nil {
+			draft := stagedStatement(t, svc, userID, accountID, ext).Preview
+			if draft.Rows == nil || draft.ClosingBalance != nil {
 				t.Fatalf("ambiguous summary preview = %+v", draft)
 			}
-			if _, err := svc.Reviewing(service.ImportReview{Version: draft.Version}).CommitJob(ctx, userID, *draft.JobID); err != nil {
+			if _, err := svc.Reviewing(service.ImportReview{Version: draft.Version}).CommitJob(ctx, userID, *draft.JobID, nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := liveTxnCount(t, db, accountID); got != 0 {
 				t.Fatalf("total-only summary wrote %d ledger rows", got)
 			}
 		})
+	}
+}
+
+// A holding whose symbol fits two assets is listed with the reason and left
+// out; the transactions and the other holdings still import.
+func TestImportUnresolvedHoldingKeepsRest(t *testing.T) {
+	svc, userID, accountID, g := newAtomicImportSvc(t)
+	if err := g.Model(&model.Account{}).Where("id = ?", accountID).Update("account_type", "investment").Error; err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	assets := repository.NewAssetRepository(g)
+	suffix := time.Now().Format("150405.000000")
+	twice := "TW" + suffix
+	symbols := []string{twice, "ONE" + suffix, "NEW" + suffix}
+	t.Cleanup(func() {
+		g.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{})
+		g.Where("account_id = ?", accountID).Delete(&model.Position{})
+		g.Where("symbol IN ?", symbols).Delete(&model.Asset{})
+	})
+	for _, a := range [][2]string{{twice, model.AssetKindEquity}, {twice, model.AssetKindCrypto}, {symbols[1], model.AssetKindEquity}} {
+		if _, err := assets.EnsureBySymbolKind(ctx, a[0], a[1], a[0]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	at := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
+	holding := func(line int, symbol, kind string) ingestion.ParsedPosition {
+		return ingestion.ParsedPosition{Line: line, Symbol: symbol, AssetKind: kind, Quantity: decimal.NewFromInt(2), AsOf: at, Confidence: 1}
+	}
+	view := stagedStatement(t, svc, userID, accountID, &ingestion.Extraction{Source: "pdf", Rows: importRows(), Positions: []ingestion.ParsedPosition{
+		holding(1, twice, ""), holding(2, symbols[1], ""), holding(3, symbols[2], model.AssetKindFund),
+	}})
+	left := func(positions []service.PositionPreview) (out []string) {
+		for _, p := range positions {
+			if p.Error != "" {
+				out = append(out, p.Symbol)
+			}
+		}
+		return out
+	}
+	if got := left(view.Preview.Positions); len(got) != 1 || got[0] != twice || len(view.Preview.Positions) != 3 {
+		t.Fatalf("preview = %+v", view.Preview.Positions)
+	}
+	res := commitStatement(t, svc, userID, view)
+	if got := left(res.Positions); len(got) != 1 || got[0] != twice || res.InsertedCount != 3 || res.PositionsReconciled != 2 {
+		t.Fatalf("result = %+v", res)
+	}
+}
+
+// Money stated in another currency is kept in that currency.
+func TestImportRowInAnotherCurrency(t *testing.T) {
+	svc, userID, accountID, g := newAtomicImportSvc(t)
+	cny := testutil.LookupAssetID(t, g, "CNY", model.AssetKindFiat)
+	row := ingestion.NewRow(1, "2026-05-15", "-30", "Tea", 1)
+	row.Currency = "CNY"
+	unknown := ingestion.NewRow(2, "2026-05-16", "-9", "Stall", 1)
+	unknown.Currency = "ZZZ"
+	view := stagedStatement(t, svc, userID, accountID, &ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{row, unknown}})
+	if rows := view.Preview.Rows; rows[0].Currency != "CNY" || rows[1].Status != service.ImportError || rows[1].Error != "ZZZ differs from the account's USD" {
+		t.Fatalf("preview = %+v", rows)
+	}
+	commitStatement(t, svc, userID, view)
+	var stored []model.Transaction
+	if err := g.Where("account_id = ?", accountID).Find(&stored).Error; err != nil || len(stored) != 1 || stored[0].AssetID != cny {
+		t.Fatalf("stored = %+v, %v", stored, err)
 	}
 }
 
