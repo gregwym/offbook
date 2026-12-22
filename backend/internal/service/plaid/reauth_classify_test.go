@@ -42,3 +42,9 @@ func TestIsReauthRequired(t *testing.T) {
 		})
 	}
 }
+
+func TestAlertsQuoteOnlyPlaid(t *testing.T) {
+	if message, ok := plaidErrorMessage(fmt.Errorf("save: %w", errors.New(`invalid input "PRIVATE"`))); ok {
+		t.Errorf("an internal error is quoted: %q", message)
+	}
+}

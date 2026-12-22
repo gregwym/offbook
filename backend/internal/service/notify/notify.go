@@ -13,8 +13,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"log"
 	"net/http"
+	"net/url"
 	"sync"
 	"time"
 
@@ -47,6 +49,15 @@ func (f logFunc) orDefault() func(format string, args ...any) {
 	return f
 }
 
+// withoutURL drops the address from a request error. Anyone who has it can read
+// or send alerts.
+func withoutURL(err error) error {
+	if request, ok := errors.AsType[*url.Error](err); ok {
+		return request.Err
+	}
+	return err
+}
+
 // NtfyNotifier delivers alerts to an ntfy (ntfy.sh or self-hosted) topic URL
 // via a plain POST. Never panics; delivery failures are logged, not returned
 // (Notify has no error return by design — the caller can't act on a failure
@@ -71,7 +82,7 @@ func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewBufferString(detail))
 	if err != nil {
-		logf("notify: ntfy: build request: %v", err)
+		logf("notify: ntfy: build request: %v", withoutURL(err))
 		return
 	}
 	req.Header.Set("Title", subject)
@@ -79,7 +90,7 @@ func (n NtfyNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logf("notify: ntfy: delivery failed: %v", err)
+		logf("notify: ntfy: delivery failed: %v", withoutURL(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()
@@ -127,14 +138,14 @@ func (n WebhookNotifier) Notify(ctx context.Context, subject, detail string) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, n.URL, bytes.NewReader(body))
 	if err != nil {
-		logf("notify: webhook: build request: %v", err)
+		logf("notify: webhook: build request: %v", withoutURL(err))
 		return
 	}
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := client.Do(req)
 	if err != nil {
-		logf("notify: webhook: delivery failed: %v", err)
+		logf("notify: webhook: delivery failed: %v", withoutURL(err))
 		return
 	}
 	defer func() { _ = resp.Body.Close() }()

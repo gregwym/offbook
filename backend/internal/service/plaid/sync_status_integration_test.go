@@ -3,6 +3,7 @@ package plaid_test
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -239,7 +240,7 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{
 		UserID: userID, PlaidItemID: plaidItemID, AccessTokenEnc: enc,
-		Status: "active", LastSyncStatus: "never",
+		Status: "active", LastSyncStatus: "never", InstitutionName: ptr("Fixture Bank"),
 	}
 	if err := itemRepo.Create(context.Background(), item); err != nil {
 		t.Fatalf("seed item: %v", err)
@@ -258,7 +259,7 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	if len(calls) != 1 {
 		t.Fatalf("notifier calls = %d, want 1 (calls: %+v)", len(calls), calls)
 	}
-	if !strings.HasPrefix(calls[0].subject, "Bank sync failed: ") {
+	if calls[0].subject != fmt.Sprintf("Bank sync failed: Fixture Bank (connection %d)", item.ID) {
 		t.Errorf("notify subject = %q", calls[0].subject)
 	}
 	if calls[0].detail == "" {

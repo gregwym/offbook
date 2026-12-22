@@ -3,9 +3,11 @@ package notify
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -274,4 +276,17 @@ func (r recordingNotifier) Notify(_ context.Context, subject, detail string) {
 // it explicitly.
 func testConfig() config.Config {
 	return config.Config{}
+}
+
+func TestDeliveryLogsLeaveOutTheURL(t *testing.T) {
+	const token = "PRIVATE-TOKEN"
+	for _, address := range []string{"http://127.0.0.1:1/" + token, "http://bad host/" + token} {
+		var lines []string
+		logf := func(format string, args ...any) { lines = append(lines, fmt.Sprintf(format, args...)) }
+		NtfyNotifier{URL: address, Logf: logf}.Notify(t.Context(), "subject", "detail")
+		WebhookNotifier{URL: address, Logf: logf}.Notify(t.Context(), "subject", "detail")
+		if len(lines) != 2 || strings.Contains(strings.Join(lines, " "), token) {
+			t.Errorf("%s logged %q", address, lines)
+		}
+	}
 }
