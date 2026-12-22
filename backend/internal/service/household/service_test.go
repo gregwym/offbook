@@ -2,6 +2,7 @@ package household_test
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -199,5 +200,48 @@ func TestSharingEndsWithMembership(t *testing.T) {
 				t.Errorf("joining again must start private: %+v", rows)
 			}
 		})
+	}
+}
+
+// A share belongs to a membership. One that is saved while its owner leaves is
+// refused, and one that outlived a membership shows nothing.
+func TestShareNeedsAMember(t *testing.T) {
+	a, ctx := newApp(t), t.Context()
+	owner, partner := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner")
+	home := a.family(t, owner, partner)
+	acct := seedAccount(t, a.db, partner, "Theirs")
+
+	leaving := a.db.Begin()
+	defer leaving.Rollback()
+	repo := repository.NewHouseholdRepository(leaving)
+	member, err := repo.MemberByUser(ctx, partner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := repo.RemoveMember(ctx, member); err != nil {
+		t.Fatal(err)
+	}
+	saved := make(chan error, 1)
+	go func() {
+		_, err := a.households.SetShare(ctx, partner, acct.ID, home.ID, model.VisibilityBalanceAndTxns)
+		saved <- err
+	}()
+	select {
+	case err := <-saved:
+		t.Fatalf("saved before the member had left: %v", err)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if err := leaving.Commit().Error; err != nil {
+		t.Fatal(err)
+	}
+	wantErr(t, "share while leaving", <-saved, household.ErrNotMember)
+
+	create(t, a.db, &model.AccountShare{AccountID: acct.ID, HouseholdID: home.ID, Visibility: model.VisibilityBalanceAndTxns})
+	book, err := a.households.Book(ctx, owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if none := repository.Accounts(); !reflect.DeepEqual(book.Balances, none) || !reflect.DeepEqual(book.Flows, none) {
+		t.Errorf("the household still sees %+v", book)
 	}
 }
