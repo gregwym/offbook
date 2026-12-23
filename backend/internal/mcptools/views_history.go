@@ -74,7 +74,7 @@ func (src Sources) historyViews() []View {
 			DeletedAt time.Time `json:"deleted_at"`
 			DeletedBy *string   `json:"deleted_by"`
 		}](src, "transactions", "Entries that were deleted, and whether you, a sync or an undo removed them.", &model.Transaction{}, "account_id"),
-		view("rules.runs", "Past rules runs and how many entries each changed.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
+		view("rules.runs", "Past rules, Organize and automatic runs, how many entries each changed, and whether it was undone.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
 			return stored[model.RuleApplyRun](src.DB.WithContext(ctx).Model(&model.RuleApplyRun{}).Where("user_id = ?", userID), "id DESC", in)
 		}),
 		view("rules.changes", "What one rules run changed.", func(ctx context.Context, userID int64, in struct {
