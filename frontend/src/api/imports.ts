@@ -48,7 +48,7 @@ function asImportError(err: unknown): never {
 // listImportActivity returns committed history and resumable work separately.
 // Resumable jobs are never mixed into the undoable rows.
 export async function listImportActivity(accountID: number): Promise<ImportActivity> {
-  const res = await apiClient.get<ApiList<ImportHistoryEntry> & { active?: ImportJob[] }>(`/imports?account_id=${accountID}`)
+  const res = await apiClient.get<ApiList<ImportHistoryEntry> & { active?: ImportJob[] }>('/imports', { params: { account_id: accountID } })
   return { entries: res.data.data, active: res.data.active ?? [] }
 }
 
@@ -74,9 +74,9 @@ export async function extractStatement(
   if (opts.allowDuplicate) form.append('allow_duplicate', 'true')
   try {
     const res = await apiClient.post<ApiItem<ImportJob>>(
-      `/imports/extract?account_id=${accountID}`,
+      '/imports/extract',
       form,
-      { headers: { 'Content-Type': 'multipart/form-data' } },
+      { params: { account_id: accountID }, headers: { 'Content-Type': 'multipart/form-data' } },
     )
     return res.data.data
   } catch (err) {
@@ -153,11 +153,11 @@ export async function importTransactions(
 
   try {
     const res = await apiClient.post<ApiItem<ImportResult>>(
-      `/imports?account_id=${accountID}`,
+      '/imports',
       form,
       // Let the browser set the multipart boundary; override the client's
       // default application/json.
-      { headers: { 'Content-Type': 'multipart/form-data' } },
+      { params: { account_id: accountID }, headers: { 'Content-Type': 'multipart/form-data' } },
     )
     return res.data.data
   } catch (err) {
