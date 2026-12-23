@@ -84,11 +84,13 @@ WHERE t.kind = 'flow' AND t.deleted_at IS NULL AND t.amount >= 0 AND t.transfer_
         WHEN t.description ~* '\m(rewards?|rebates?|cash ?back)\M' THEN 'rewards' END;
 
 -- The reward a card paid, by the words of cardRewardWords. Banks report it as
--- a transfer or as general income.
+-- a transfer or as general income. A repayment is never one.
 UPDATE transactions t SET category_id = c.id, categorization_method = 'plaid_default'
 FROM categories c
 WHERE t.kind = 'flow' AND t.deleted_at IS NULL AND t.amount > 0 AND t.transfer_pair_id IS NULL
   AND (t.category_id IS NULL AND t.categorization_method IS NULL OR t.categorization_method = 'plaid_default')
   AND concat_ws(' ', t.merchant_name, t.description) ~* '\mcash ?back (rewards?|bonus|credit|redemption)\M|\m(cash|rewards?) redemption\M|\mrewards? credit\M'
-  AND NOT EXISTS (SELECT 1 FROM plaid_source_rows s WHERE s.transaction_id = t.id AND s.product = 'investment')
+  AND NOT EXISTS (SELECT 1 FROM plaid_source_rows s WHERE s.transaction_id = t.id
+                  AND (s.product = 'investment'
+                       OR s.payload <> '' AND s.payload::jsonb -> 'personal_finance_category' ->> 'primary' = 'LOAN_PAYMENTS'))
   AND c.slug = 'rewards' AND c.deleted_at IS NULL;
