@@ -71,10 +71,10 @@ export function PreviewSummary({
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
               <th className="hidden px-3 py-1.5 font-medium sm:table-cell">Date</th>
-              <th className="px-2 py-1.5 font-medium sm:px-3">Description and source</th>
+              <th className="w-1/2 px-2 py-1.5 font-medium sm:px-3">Description and source</th>
               <th className="px-2 py-1.5 text-right font-medium sm:px-3">Amount</th>
-              <th className="hidden px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
-              <th className="px-2 py-1.5 font-medium sm:px-3">Status / reason</th>
+              <th className="hidden whitespace-nowrap px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
+              <th className="whitespace-nowrap px-2 py-1.5 font-medium sm:px-3">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
