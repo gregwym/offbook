@@ -276,12 +276,17 @@ func withdrawTradePrice(ctx context.Context, tx *gorm.DB, security, cash *model.
 		price.AssetID, price.QuoteAssetID, price.AsOf).Scan(&left).Error; err != nil {
 		return fmt.Errorf("trade: find another price: %w", err)
 	}
+	// Trades recorded through the API used to keep a time of day.
+	stale := tx.Where("asset_id = ? AND quote_asset_id = ? AND source = ? AND as_of >= ? AND as_of < ?",
+		price.AssetID, price.QuoteAssetID, price.Source, price.AsOf, price.AsOf.AddDate(0, 0, 1))
 	if len(left) > 0 {
 		price.Price = left[0]
-		return repository.NewPriceRepository(tx).Insert(ctx, &price)
+		if err := repository.NewPriceRepository(tx).Insert(ctx, &price); err != nil {
+			return fmt.Errorf("trade: put back the other price: %w", err)
+		}
+		stale = stale.Where("as_of <> ?", price.AsOf)
 	}
-	return tx.Where("asset_id = ? AND quote_asset_id = ? AND as_of = ? AND source = ?", price.AssetID, price.QuoteAssetID, price.AsOf, price.Source).
-		Delete(&model.Price{}).Error
+	return stale.Delete(&model.Price{}).Error
 }
 
 // refreshTraded works the quantity and cost out from the whole history rather
