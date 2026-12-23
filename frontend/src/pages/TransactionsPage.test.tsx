@@ -776,7 +776,7 @@ describe('TransactionsPage bank-synced delete (#696)', () => {
   })
 
   it('confirms a synced delete in the dialog and sends the DELETE', async () => {
-    const row = { ...fx.transaction1, id: 61, description: 'SYNCED CAFE', merchant_name: null, description_clean: null, source: 'plaid' as const, plaid_transaction_id: 'ptx-61', tags: [] }
+    const row = { ...fx.transaction1, id: 61, description: 'SYNCED CAFE', merchant_name: null, description_clean: null, source: 'plaid' as const, tags: [] }
     let deleted: string | undefined
     server.use(
       http.get(`${API}/transactions`, () => HttpResponse.json({ data: deleted ? [] : [row], total: deleted ? 0 : 1 })),
@@ -797,7 +797,7 @@ describe('TransactionsPage bank-synced delete (#696)', () => {
   })
 
   it('explains a row the bank sent again after the user deleted it, until it has a category', async () => {
-    const row = { ...fx.transaction1, id: 62, description: 'BACK CAFE', source: 'plaid' as const, plaid_transaction_id: 'ptx-62', categorization_method: 'guess', restored_after_user_delete_at: '2026-10-11T00:00:00Z', tags: [] }
+    const row = { ...fx.transaction1, id: 62, description: 'BACK CAFE', source: 'plaid' as const, categorization_method: 'guess', restored_after_user_delete_at: '2026-10-11T00:00:00Z', tags: [] }
     server.use(
       http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
       http.patch(`${API}/transactions/62`, () => HttpResponse.json({ data: { ...row, categorization_method: 'manual' } })),

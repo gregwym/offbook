@@ -164,8 +164,6 @@ export const transaction1: Transaction = {
   transaction_date: '2026-07-01',
   posted_date: '2026-07-01',
   source: 'manual',
-  external_id: null,
-  plaid_transaction_id: null,
   categorization_method: 'manual',
   transfer_pair_id: null,
   notes: null,

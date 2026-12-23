@@ -62,6 +62,14 @@ export async function listTransactions(cookie) {
   return res.json()
 }
 
+export async function listSourceRecords(cookie, accountID) {
+  const res = await fetch(`${acceptanceAPIURL()}/accounts/${accountID}/source-records?limit=500`, {
+    headers: { cookie },
+  })
+  if (!res.ok) throw new Error(`Offbook source records list failed: HTTP ${res.status} ${await res.text()}`)
+  return res.json()
+}
+
 export async function listPlaidItems(cookie) {
   const res = await fetch(`${acceptanceAPIURL()}/plaid/items`, {
     headers: { cookie },

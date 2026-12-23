@@ -16,7 +16,7 @@ import { AddTransactionModal } from '../components/transactions/AddTransactionMo
 import { BulkActionsBar } from '../components/transactions/BulkActionsBar'
 import { EmptyTransactions } from '../components/transactions/EmptyTransactions'
 import { PairedTradeRow } from '../components/transactions/PairedTradeRow'
-import { PlaidSourcesModal } from '../components/transactions/PlaidSourcesModal'
+import { SourceRecordsModal } from '../components/transactions/SourceRecordsModal'
 import { RuleCreatedToast } from '../components/transactions/RuleCreatedToast'
 import { SpendingBanner } from '../components/transactions/SpendingBanner'
 import { Toast } from '../components/transactions/Toast'
@@ -202,7 +202,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
             )}
             {scopedAccount?.plaid_item_id && (
               <button type="button" onClick={() => setDialog({ kind: 'sources' })} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline">
-                Plaid sources
+                Sources
               </button>
             )}
             <button
@@ -360,7 +360,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {dialog?.kind === 'category' && (
         <NewCategoryDialog initialName={dialog.name} onCreated={(c) => { close(); dialog.apply(c) }} onCancel={close} />
       )}
-      {dialog?.kind === 'sources' && scopedAccount && <PlaidSourcesModal accountID={scopedAccount.id} onClose={close} />}
+      {dialog?.kind === 'sources' && scopedAccount && <SourceRecordsModal accountID={scopedAccount.id} onClose={close} />}
 
       {actions.outcome && (
         <Toast

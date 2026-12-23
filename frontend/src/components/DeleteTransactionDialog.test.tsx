@@ -4,7 +4,7 @@ import * as fx from '../test/fixtures'
 import type { Transaction } from '../types/transaction'
 import { DeleteTransactionDialog } from './DeleteTransactionDialog'
 
-const synced: Transaction = { ...fx.transaction1, source: 'plaid', plaid_transaction_id: 'ptx-1', pending: true }
+const synced: Transaction = { ...fx.transaction1, source: 'plaid', pending: true }
 
 function setup(tx: Transaction = synced, canHide = true) {
   const onClose = vi.fn()

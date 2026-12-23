@@ -288,6 +288,30 @@ func TestReplacingAConnection(t *testing.T) {
 		t.Error("a note was lost")
 	}
 
+	t.Run("an entry lists what both connections said, wherever it is kept", func(t *testing.T) {
+		listed := func(account, entry int64) []string {
+			var out struct{ Data []model.SourceRecord }
+			b.call("GET", fmt.Sprintf("/accounts/%d/source-records?transaction_id=%d", account, entry), nil, 200, &out)
+			var lines []string
+			for _, row := range out.Data {
+				var detail struct{ Data struct{ Entries []fields } }
+				b.call("GET", fmt.Sprintf("/accounts/%d/source-records/%d", account, row.ID), nil, 200, &detail)
+				lines = append(lines, fmt.Sprintf("%s %s current=%v entries=%d", strings.TrimRight(row.SourceKey, "-0123456789"), row.Outcome, row.Current, len(detail.Data.Entries)))
+			}
+			slices.Sort(lines)
+			return lines
+		}
+		want := []string{"new-coffee booked current=true entries=1", "old-coffee booked current=false entries=1"}
+		same(t, "sources", listed(b.account(checking).ID, coffees[0]), want)
+		move := func(account int64) {
+			b.ok(b.db.Model(&model.Transaction{}).Where("id = ?", coffees[0]).Update("account_id", account).Error)
+		}
+		move(b.account(card).ID)
+		same(t, "sources after a move", listed(b.account(card).ID, coffees[0]), want)
+		b.sync(second)
+		same(t, "card", b.ledger(card), []string{"2026-11-02 Cafe -5", "2026-11-05 Dinner -60"})
+		move(b.account(checking).ID)
+	})
 	t.Run("later changes find the carried entries", func(t *testing.T) {
 		second.modified = []fields{purchase("new-checking", testutil.BankIDOf(t, b.db, noted.ID), "2026-11-02", "CAFE 001", 6)}
 		second.removed = []string{"new-dinner"}

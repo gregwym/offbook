@@ -3,6 +3,7 @@ import { createThrowawayUser, deleteThrowawayUsers, signin } from '../fixtures/s
 import {
   exchangePublicToken,
   listAccounts,
+  listSourceRecords,
   listTransactions,
   plaidSandboxPublicToken,
   syncPlaidItem,
@@ -39,9 +40,15 @@ test.describe('Plaid sandbox acceptance', () => {
       expect(accounts.data.some((account: { plaid_item_id?: string }) => account.plaid_item_id === plaidItemID)).toBe(true)
 
       expect((await syncPlaidItem(cookie, plaidItemID)).status).toBe(204)
-      const transactions = (await listTransactions(cookie)).data as { plaid_transaction_id?: string }[]
-      const ids = transactions.flatMap((row) => row.plaid_transaction_id ?? [])
-      expect(new Set(ids).size).toBe(ids.length)
+      // An entry booked twice would leave one without a record of the bank.
+      const booked = new Set<number>()
+      for (const account of accounts.data as { id: number }[]) {
+        for (const row of (await listSourceRecords(cookie, account.id)).data) {
+          for (const id of [row.transaction_id, row.cash_transaction_id]) if (id) booked.add(id)
+        }
+      }
+      const entries = (await listTransactions(cookie)).data as { id: number; source: string }[]
+      expect(entries.filter((row) => row.source === 'plaid' && !booked.has(row.id))).toEqual([])
     } finally {
       await deleteThrowawayUsers('plaid')
     }

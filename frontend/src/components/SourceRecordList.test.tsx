@@ -2,22 +2,22 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { server } from '../test/server'
-import { PlaidSourceList } from './PlaidSourceList'
+import { SourceRecordList } from './SourceRecordList'
 
-describe('PlaidSourceList', () => {
+describe('SourceRecordList', () => {
   it('keeps the date range, recovers a vanished last page and resets on filter changes', async () => {
     const calls: URLSearchParams[] = []
     let total = 101
-    server.use(http.get('/api/v1/accounts/19/plaid-sources', ({ request }) => {
+    server.use(http.get('/api/v1/accounts/19/source-records', ({ request }) => {
       const q = new URL(request.url).searchParams
       calls.push(q)
       const start = Number(q.get('offset'))
       const data = Array.from({ length: Math.min(25, total - start) }, (_, i) => ({
-        id: start + i, outcome: 'booked', event: 'investment',
+        id: start + i, source: 'plaid', current: true, outcome: 'booked', event: 'investment',
       }))
       return HttpResponse.json({ data, total })
     }))
-    render(<form><PlaidSourceList accountID={19} /></form>)
+    render(<form><SourceRecordList accountID={19} /></form>)
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-05-01' } })
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-05-31' } })
     await screen.findByText('1–25 of 101')
@@ -42,7 +42,7 @@ describe('PlaidSourceList', () => {
     await screen.findByText('26–32 of 32')
     total = 0
     fireEvent.click(screen.getByLabelText('Only unbooked'))
-    await screen.findByText('No saved Plaid records match these filters.')
+    await screen.findByText('No sources match these filters.')
     expect(calls.at(-1)?.get('offset')).toBe('0')
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
   })

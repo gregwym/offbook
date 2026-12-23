@@ -268,12 +268,14 @@ type Filter struct {
 }
 
 // listed adds the origin and the description to each record. The payload stays
-// in the database.
+// in the database. An entry that the owner moved to another account brings its
+// records along.
 func (r *Repository) listed(ctx context.Context, userID, accountID int64) *gorm.DB {
 	return r.db.WithContext(ctx).Table("source_records AS s").
 		Joins("LEFT JOIN ingestion_jobs j ON j.id = s.job_id").
 		Joins("LEFT JOIN plaid_items i ON i.id = s.plaid_item_id").
-		Where("s.user_id = ? AND s.account_id = ?", userID, accountID)
+		Where(`s.user_id = ? AND (s.account_id = ? OR EXISTS (SELECT 1 FROM transactions t
+			WHERE t.id IN (s.transaction_id, s.cash_transaction_id) AND t.account_id = ?))`, userID, accountID, accountID)
 }
 
 const listedColumns = `s.*, COALESCE(j.file_name, i.institution_name, '') AS origin,
@@ -337,6 +339,6 @@ func (r *Repository) Find(ctx context.Context, userID, accountID, id int64) (Det
 	return detail, r.db.WithContext(ctx).Table("transactions AS t").
 		Select("t.id, a.symbol, t.amount, t.transaction_date::text AS date, t.kind, t.deleted_at IS NOT NULL AS deleted").
 		Joins("JOIN assets a ON a.id = t.asset_id").
-		Where("t.user_id = ? AND t.account_id = ? AND t.id IN ?", userID, accountID, ids).
+		Where("t.user_id = ? AND t.id IN ?", userID, ids).
 		Order("t.id").Scan(&detail.Entries).Error
 }
