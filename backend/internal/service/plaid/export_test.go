@@ -6,6 +6,7 @@ import (
 
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
 
@@ -27,7 +28,7 @@ func (s *Service) SyncAccounts(ctx context.Context, userID int64, plaidItemID st
 		}
 		if err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 			return reconcileCash(ctx, repository.NewTransactionRepository(tx), repository.NewBalanceObservationRepository(tx),
-				repository.NewPositionRepository(tx), account, &quantity, supportsBankTransactions(account.AccountType) && out.productAccess.granted(LinkTransactions))
+				repository.NewPositionRepository(tx), account, &quantity, model.IsBankAccountType(account.AccountType) && out.productAccess.granted(LinkTransactions))
 		}); err != nil {
 			return out, err
 		}

@@ -41,7 +41,7 @@ func deleted[T any](src Sources, name, about string, table any, account string) 
 }
 
 func (src Sources) historyViews() []View {
-	changes := records.New(src.DB)
+	changes := records.New(src.DB, src.Household.Book)
 	return []View{
 		view("records", "The tables the change tool can edit, with their fields.", func(context.Context, int64, none) (Result, error) {
 			return one(records.Tables(), nil)

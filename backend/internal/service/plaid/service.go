@@ -19,7 +19,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 // Domain errors. Handlers map these to HTTP status codes.
@@ -49,13 +48,8 @@ type Service struct {
 	syncErrRepo  repository.PlaidSyncErrorRepository
 	assetRepo    repository.AssetRepository
 	positionRepo repository.PositionRepository
-	// catMapper turns Plaid's categories into local ones. Nil leaves new
-	// entries uncategorized.
-	catMapper *CategoryMapper
-	// ruleRepo loads the owner's rules, which win over Plaid's categories.
-	ruleRepo repository.CategorizationRuleRepository
-	notifier Notifier
-	now      func() time.Time // tests only; nil reads the wall clock
+	notifier     Notifier
+	now          func() time.Time // tests only; nil reads the wall clock
 	// continuingSyncError is set on a scheduled attempt after a failed one,
 	// so that one outage sends one alert.
 	continuingSyncError bool
@@ -75,7 +69,6 @@ func NewService(
 	syncErrRepo repository.PlaidSyncErrorRepository,
 	assetRepo repository.AssetRepository,
 	positionRepo repository.PositionRepository,
-	catMapper *CategoryMapper,
 	db *gorm.DB,
 ) *Service {
 	return &Service{
@@ -87,15 +80,8 @@ func NewService(
 		syncErrRepo:  syncErrRepo,
 		assetRepo:    assetRepo,
 		positionRepo: positionRepo,
-		catMapper:    catMapper,
 		db:           db,
 	}
-}
-
-// WithRuleRepo applies the owner's rules to imported entries.
-func (s *Service) WithRuleRepo(r repository.CategorizationRuleRepository) *Service {
-	s.ruleRepo = r
-	return s
 }
 
 // WithNotifier alerts the owner about failing connections.
@@ -140,17 +126,6 @@ func (s *Service) accessToken(item *model.PlaidItem) (string, error) {
 		return "", fmt.Errorf("plaid: decrypt access_token: %w", err)
 	}
 	return string(token), nil
-}
-
-func (s *Service) loadUserRules(ctx context.Context, userID int64) ([]categorization.CompiledRule, error) {
-	if s.ruleRepo == nil {
-		return nil, nil
-	}
-	rules, err := s.ruleRepo.List(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("plaid: load rules: %w", err)
-	}
-	return categorization.Compile(rules), nil
 }
 
 func strPtr(s string) *string {

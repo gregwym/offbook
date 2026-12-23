@@ -252,7 +252,7 @@ func decimalEqual(t *testing.T, got, want string) {
 
 func TestCardCreditImport(t *testing.T) {
 	month := time.Now().UTC().Format("2006-01")
-	dayA, dayB, dayC := month+"-05", month+"-06", month+"-07"
+	dayA, dayB := month+"-05", month+"-06"
 
 	t.Run("original", func(t *testing.T) {
 		h := newCardCreditHarness(t)
@@ -285,28 +285,24 @@ func TestCardCreditImport(t *testing.T) {
 			t.Fatalf("preview changed card: balance %s flows %d", h.balance(card), len(h.flows(card)))
 		}
 		coffee, refund, payment := h.rowByLine(preview, 2), h.rowByLine(preview, 3), h.rowByLine(preview, 4)
-		if coffee.CardCredit != nil || coffee.CategoryID != nil {
-			t.Fatalf("coffee preview = %+v / %+v", coffee.CardCredit, coffee.CategoryID)
+		if coffee.CardCredit != nil {
+			t.Fatalf("coffee preview = %+v", coffee.CardCredit)
 		}
-		if refund.CardCredit == nil || refund.CardCredit.Nature != "refund" || refund.CardCredit.Treatment != "needs_category" || !refund.CardCredit.NeedsCategory || refund.CardCredit.CategoryID != nil || refund.CategoryID != nil {
-			t.Fatalf("refund preview = %+v / %+v", refund.CardCredit, refund.CategoryID)
-		}
-		if payment.CardCredit == nil || payment.CardCredit.Nature != "repayment" || payment.CardCredit.Treatment != "transfer" || payment.CardCredit.NeedsCategory || payment.CategoryID == nil || *payment.CategoryID != transfer || payment.CategorySlug != "transfer" {
-			t.Fatalf("payment preview = %+v / %+v", payment.CardCredit, payment.CategoryID)
-		}
-		if !strings.Contains(refund.CardCredit.Detail, "choose") || !strings.Contains(payment.CardCredit.Detail, "not counted as income or spending") {
-			t.Fatalf("unclear preview explanations: %q / %q", refund.CardCredit.Detail, payment.CardCredit.Detail)
+		for _, row := range []service.ImportRowResult{refund, payment} {
+			if row.CardCredit == nil || !row.CardCredit.NeedsCategory || row.CardCredit.CategoryID != nil || !strings.Contains(row.CardCredit.Detail, "Not counted until") {
+				t.Fatalf("%s preview = %+v", row.Description, row.CardCredit)
+			}
 		}
 
-		// The original row's selection is previewed and then committed.
-		choices := map[string]int64{refund.CardCredit.RowKey: shopping}
+		// The choices are previewed and then committed.
+		choices := map[string]int64{refund.CardCredit.RowKey: shopping, payment.CardCredit.RowKey: transfer}
 		selected := h.upload(card, "card.csv", cardCSV, false, "", choices)
 		if selected.Version != preview.Version {
 			t.Fatalf("selection changed preview version: %q -> %q", preview.Version, selected.Version)
 		}
 		selectedRefund := h.rowByLine(selected, 3)
-		if selectedRefund.CardCredit == nil || selectedRefund.CardCredit.Treatment != "refund" || selectedRefund.CardCredit.NeedsCategory || selectedRefund.CategoryID == nil || *selectedRefund.CategoryID != shopping || selectedRefund.CategorySlug != "shopping" || !strings.Contains(selectedRefund.CardCredit.Detail, "reduces spending in Shopping") {
-			t.Fatalf("selected refund preview = %+v / %+v", selectedRefund.CardCredit, selectedRefund.CategoryID)
+		if c := selectedRefund.CardCredit; c == nil || c.NeedsCategory || c.CategoryID == nil || *c.CategoryID != shopping || !strings.Contains(c.Detail, "reduces spending in Shopping") {
+			t.Fatalf("selected refund preview = %+v", c)
 		}
 		if len(h.flows(card)) != 0 || !h.balance(card).Equal(beforeBalance) {
 			t.Fatalf("selected preview wrote rows")
@@ -345,7 +341,7 @@ func TestCardCreditImport(t *testing.T) {
 		if r := byDesc["Shop refund"]; !r.Amount.Equal(decimal.RequireFromString("20")) || r.CategoryID == nil || *r.CategoryID != shopping || r.CategorizationMethod == nil || *r.CategorizationMethod != "manual" {
 			t.Fatalf("refund stored = %+v", r)
 		}
-		if r := byDesc["Payment received"]; !r.Amount.Equal(decimal.RequireFromString("500")) || r.CategoryID == nil || *r.CategoryID != transfer || r.CategorizationMethod == nil || *r.CategorizationMethod != "plaid_default" || r.TransferPairID != nil {
+		if r := byDesc["Payment received"]; !r.Amount.Equal(decimal.RequireFromString("500")) || r.CategoryID == nil || *r.CategoryID != transfer || r.CategorizationMethod == nil || *r.CategorizationMethod != "manual" || r.TransferPairID != nil {
 			t.Fatalf("payment stored = %+v", r)
 		}
 		if got := h.balance(card); !got.Equal(decimal.RequireFromString("515.5")) {
@@ -389,180 +385,31 @@ func TestCardCreditImport(t *testing.T) {
 		decimalEqual(t, afterUndo.Spending, "0")
 	})
 
-	t.Run("choices", func(t *testing.T) {
-		h := newCardCreditHarness(t)
-		card := h.newAccount("Visa", "credit_card", "0")
-		shopping := h.category("shopping")
-		groceries := h.category("groceries")
-		transfer := h.category("transfer")
-		income := h.category("income")
-
-		// Real income, clear repayment, clear refund and a reversed purchase
-		// direction would all be conflated by a sign-only rule.
-		csv := "Date,Description,Amount\n" +
-			dayB + ",Interest,5\n" +
-			dayB + ",Payment received,50\n" +
-			dayB + ",Shop refund,20\n" +
-			dayB + ",Coffee,-4.50\n"
-		preview := h.upload(card, "choices.csv", csv, false, "", nil)
-		interest, payment, refund := h.rowByLine(preview, 2), h.rowByLine(preview, 3), h.rowByLine(preview, 4)
-		if interest.CardCredit == nil || interest.CardCredit.Nature != "ambiguous" || interest.CardCredit.Treatment != "income" || interest.CategoryID != nil {
-			t.Fatalf("interest treatment = %+v / %+v", interest.CardCredit, interest.CategoryID)
-		}
-		if payment.CardCredit == nil || payment.CategoryID == nil || *payment.CategoryID != transfer {
-			t.Fatalf("payment treatment = %+v / %+v", payment.CardCredit, payment.CategoryID)
-		}
-		if refund.CardCredit == nil || !refund.CardCredit.NeedsCategory || refund.CategoryID != nil {
-			t.Fatalf("refund treatment = %+v / %+v", refund.CardCredit, refund.CategoryID)
-		}
-		choices := map[string]int64{refund.CardCredit.RowKey: shopping}
-		review, _ := json.Marshal(map[string]any{"version": preview.Version})
-		if rec := h.uploadReq(card, "choices.csv", csv, true, string(review), choices, ""); rec.Code != http.StatusOK {
-			t.Fatalf("choices commit status=%d body=%s", rec.Code, rec.Body)
-		}
-		if s := h.summary(); func() bool {
-			i, _ := decimal.NewFromString(s.Income)
-			sp, _ := decimal.NewFromString(s.Spending)
-			return !i.Equal(decimal.RequireFromString("5")) || !sp.Equal(decimal.RequireFromString("-15.5"))
-		}() {
-			t.Fatalf("choices summary = %+v, want income 5 spending -15.5", s)
-		} else {
-			decimalEqual(t, s.Income, "5")
-			decimalEqual(t, s.Spending, "-15.5")
-		}
-
-		// Rules keep priority (a rule that files repayments as Income), while
-		// an explicit row choice can still override the rule category and only
-		// the rule's other actions remain.
-		rule := model.CategorizationRule{UserID: h.user.ID, Pattern: "Payment received", MatchType: "contains", CategoryID: &income, AddTags: model.Tags{"rule-pay"}, IsActive: true}
-		if err := h.db.Create(&rule).Error; err != nil {
-			t.Fatal(err)
-		}
-		ruleCSV := "Date,Description,Amount\n" + dayC + ",Payment received,70\n"
-		rulePreview := h.upload(card, "rule.csv", ruleCSV, false, "", nil)
-		rulePayment := h.rowByLine(rulePreview, 2)
-		if rulePayment.CardCredit == nil || rulePayment.CardCredit.Source != "rule" || rulePayment.CardCredit.Treatment != "income" || rulePayment.CategoryID == nil || *rulePayment.CategoryID != income {
-			t.Fatalf("rule payment preview = %+v / %+v", rulePayment.CardCredit, rulePayment.CategoryID)
-		}
-		overrideChoices := map[string]int64{rulePayment.CardCredit.RowKey: shopping}
-		ruleReview, _ := json.Marshal(map[string]any{"version": rulePreview.Version})
-		if rec := h.uploadReq(card, "rule.csv", ruleCSV, true, string(ruleReview), overrideChoices, ""); rec.Code != http.StatusOK {
-			t.Fatalf("override commit status=%d body=%s", rec.Code, rec.Body)
-		}
-		var overridden model.Transaction
-		if err := h.db.Where("account_id = ? AND description = ? AND amount = 70", card.ID, "Payment received").First(&overridden).Error; err != nil {
-			t.Fatal(err)
-		}
-		if overridden.CategoryID == nil || *overridden.CategoryID != shopping || overridden.CategorizationMethod == nil || *overridden.CategorizationMethod != "manual" || overridden.CategorizationRuleID != nil || len(overridden.Tags) == 0 || overridden.Tags[0] != "rule-pay" {
-			t.Fatalf("overridden row = %+v tags=%v", overridden, overridden.Tags)
-		}
-
-		// Each same-merchant refund line keeps its own selection.
-		multi := "Date,Description,Amount\n" +
-			dayC + ",Merchant refund,12\n" +
-			dayC + ",Merchant refund,13\n"
-		multiPreview := h.upload(card, "multi.csv", multi, false, "", nil)
-		first, second := h.rowByLine(multiPreview, 2), h.rowByLine(multiPreview, 3)
-		if first.CardCredit == nil || second.CardCredit == nil || first.CardCredit.RowKey == second.CardCredit.RowKey {
-			t.Fatalf("multi refund keys collide: %+v / %+v", first.CardCredit, second.CardCredit)
-		}
-		multiReview, _ := json.Marshal(map[string]any{"version": multiPreview.Version})
-		bothChoices := map[string]int64{first.CardCredit.RowKey: shopping, second.CardCredit.RowKey: groceries}
-		if rec := h.uploadReq(card, "multi.csv", multi, true, string(multiReview), bothChoices, ""); rec.Code != http.StatusOK {
-			t.Fatalf("both refunds commit status=%d body=%s", rec.Code, rec.Body)
-		}
-		var rows12, rows13 model.Transaction
-		if err := h.db.Where("account_id = ? AND description = ? AND amount = 12", card.ID, "Merchant refund").First(&rows12).Error; err != nil {
-			t.Fatal(err)
-		}
-		if err := h.db.Where("account_id = ? AND description = ? AND amount = 13", card.ID, "Merchant refund").First(&rows13).Error; err != nil {
-			t.Fatal(err)
-		}
-		if rows12.CategoryID == nil || *rows12.CategoryID != shopping || rows13.CategoryID == nil || *rows13.CategoryID != groceries {
-			t.Fatalf("same-merchant categories = %v / %v", rows12.CategoryID, rows13.CategoryID)
-		}
-	})
-
-	t.Run("ambiguous", func(t *testing.T) {
-		h := newCardCreditHarness(t)
-		card := h.newAccount("Visa", "credit_card", "0")
-		shopping := h.category("shopping")
-		csv := "Date,Description,Amount\n" +
-			dayB + ",Tax refund,10\n" +
-			dayB + ",Cashback,5\n" +
-			dayB + ",Rewards,6\n" +
-			dayB + ",Statement credit,7\n" +
-			dayB + ",Adjustment,8\n" +
-			dayB + ",Payment,9\n" +
-			dayB + ",Thank you,10\n"
-		preview := h.upload(card, "ambiguous.csv", csv, false, "", nil)
-		if preview.NewCount != 7 {
-			t.Fatalf("new = %d", preview.NewCount)
-		}
-		wantNature := map[int]string{2: "tax_refund", 3: "cashback", 4: "rewards", 5: "statement_credit", 6: "ambiguous", 7: "ambiguous", 8: "ambiguous"}
-		for line, nature := range wantNature {
-			row := h.rowByLine(preview, line)
-			if row.CardCredit == nil || row.CardCredit.Nature != nature || row.CardCredit.Treatment != "income" || row.CardCredit.NeedsCategory || row.CategoryID != nil || !strings.Contains(row.CardCredit.Detail, "counted as income") {
-				t.Fatalf("ambiguous row %d (%s) = %+v / %+v", line, row.Description, row.CardCredit, row.CategoryID)
+	// Nobody knows yet whether these are repayments, refunds or rewards, so
+	// they reach the balance and nothing else.
+	for _, kind := range []string{"credit_card", "loan"} {
+		t.Run("uncategorized "+kind, func(t *testing.T) {
+			h := newCardCreditHarness(t)
+			card := h.newAccount("Owed", kind, "0")
+			h.file(card, "Date,Description,Amount\n"+dayB+",Cashback,5\n"+dayB+",Payment,9\n"+dayB+",Coffee,-4\n")
+			personal := h.summary()
+			decimalEqual(t, personal.Income, "0")
+			decimalEqual(t, personal.Spending, "4")
+			if got := h.balance(card); !got.Equal(decimal.NewFromInt(10)) {
+				t.Fatalf("balance = %s, want 10", got)
 			}
-		}
-		review, _ := json.Marshal(map[string]any{"version": preview.Version})
-		if rec := h.uploadReq(card, "ambiguous.csv", csv, true, string(review), nil, ""); rec.Code != http.StatusOK {
-			t.Fatalf("ambiguous commit status=%d body=%s", rec.Code, rec.Body)
-		}
-		stored := h.flows(card)
-		if len(stored) != 7 {
-			t.Fatalf("stored = %d", len(stored))
-		}
-		for _, r := range stored {
-			if r.CategoryID != nil || r.CategorizationMethod != nil {
-				t.Fatalf("ambiguous credit was silently reclassified: %+v", r)
+			for _, r := range h.flows(card) {
+				if *r.Description == "Cashback" {
+					h.do("PATCH", fmt.Sprintf("/transactions/%d", r.ID), fmt.Sprintf(`{"category_id":%d}`, h.category("income")), 200, nil)
+				}
 			}
-		}
-		personal := h.summary()
-		decimalEqual(t, personal.Income, "55")
-		decimalEqual(t, personal.Spending, "0")
-		balanceBefore := h.balance(card)
-
-		// Correcting a credit later uses the existing edit path and does not
-		// change the money in the account.
-		var cashback model.Transaction
-		if err := h.db.Where("account_id = ? AND description = ?", card.ID, "Cashback").First(&cashback).Error; err != nil {
-			t.Fatal(err)
-		}
-		h.do("PATCH", fmt.Sprintf("/transactions/%d", cashback.ID), fmt.Sprintf(`{"category_id":%d}`, shopping), 200, nil)
-		if !h.balance(card).Equal(balanceBefore) {
-			t.Fatalf("category edit changed balance: %s -> %s", balanceBefore, h.balance(card))
-		}
-		afterEdit := h.summary()
-		decimalEqual(t, afterEdit.Income, "50")
-		decimalEqual(t, afterEdit.Spending, "-5")
-	})
+			decimalEqual(t, h.summary().Income, "5")
+		})
+	}
 
 	t.Run("scope", func(t *testing.T) {
 		h := newCardCreditHarness(t)
 		shopping := h.category("shopping")
-		sample := "Date,Description,Amount\n" + dayB + ",Payment received,500\n" + dayB + ",Shop refund,20\n"
-
-		// Checking and loan accounts keep their existing behavior.
-		for _, kind := range []string{"checking", "loan"} {
-			acct := h.newAccount("Plain "+kind, kind, "0")
-			preview := h.upload(acct, "plain.csv", sample, false, "", nil)
-			for _, row := range preview.Rows {
-				if row.CardCredit != nil || row.CategoryID != nil || row.CategorySlug != "" {
-					t.Fatalf("%s row got card treatment: %+v / %+v", kind, row, row.CardCredit)
-				}
-			}
-			review, _ := json.Marshal(map[string]any{"version": preview.Version})
-			if rec := h.uploadReq(acct, "plain.csv", sample, true, string(review), nil, ""); rec.Code != http.StatusOK {
-				t.Fatalf("%s commit status=%d body=%s", kind, rec.Code, rec.Body)
-			}
-			for _, r := range h.flows(acct) {
-				if r.CategoryID != nil {
-					t.Fatalf("%s row was categorized: %+v", kind, r)
-				}
-			}
-		}
 
 		card := h.newAccount("Visa", "credit_card", "0")
 		one := "Date,Description,Amount\n" + dayB + ",Shop refund,20\n"
@@ -663,7 +510,6 @@ func TestCardCreditImport(t *testing.T) {
 		h := newCardCreditHarness(t)
 		card := h.newAccount("Visa", "credit_card", "0")
 		shopping := h.category("shopping")
-		transfer := h.category("transfer")
 		ext := ingestion.Extraction{Source: "pdf", Rows: []ingestion.ParsedRow{
 			ingestion.NewRow(1, dayB, "20", "Shop refund", 1),
 			ingestion.NewRow(2, dayB, "500", "Payment received", 1),
@@ -696,7 +542,7 @@ func TestCardCreditImport(t *testing.T) {
 			t.Fatalf("staged commit = %+v", committed)
 		}
 		stored := h.flows(card)
-		if len(stored) != 2 || stored[0].CategoryID == nil || *stored[0].CategoryID != shopping || stored[1].CategoryID == nil || *stored[1].CategoryID != transfer {
+		if len(stored) != 2 || stored[0].CategoryID == nil || *stored[0].CategoryID != shopping || stored[1].CategoryID != nil {
 			t.Fatalf("staged stored = %+v", stored)
 		}
 		var storedJob model.IngestionJob

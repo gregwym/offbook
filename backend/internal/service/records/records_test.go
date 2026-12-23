@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/household"
 	"github.com/gregwym/offbook/backend/internal/service/records"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -34,7 +35,7 @@ type book struct {
 
 func newBook(t *testing.T) *book {
 	db := testutil.OpenTestDB(t)
-	return (&book{T: t, db: db, svc: records.New(db)}).withUser(false)
+	return (&book{T: t, db: db, svc: records.New(db, household.NewService(db, "").Book)}).withUser(false)
 }
 
 func (b *book) withUser(admin bool) *book {
@@ -390,17 +391,105 @@ func TestChange_Trades(t *testing.T) {
 	b.holds(account, stock.ID, "2.5")
 	b.holds(account, usd, "750")
 
-	// Deleting one side takes the other with it.
-	sold := b.change(edit("trades", "delete", bought.IDs[0], nil))
-	b.holds(account, stock.ID, "0")
-	b.holds(account, usd, "1000")
-	b.undo(sold)
-	b.holds(account, stock.ID, "2.5")
-	b.holds(account, usd, "750")
+	// Deleting one side takes the other with it, as a trade or as an entry.
+	for _, kind := range []string{"trades", "transactions"} {
+		sold := b.change(edit(kind, "delete", bought.IDs[0], nil))
+		b.holds(account, stock.ID, "0")
+		b.holds(account, usd, "1000")
+		b.undo(sold)
+		b.holds(account, stock.ID, "2.5")
+		b.holds(account, usd, "750")
+	}
 
 	b.undo(bought)
 	b.holds(account, stock.ID, "0")
 	b.holds(account, usd, "1000")
+}
+
+func TestChange_SharedPlans(t *testing.T) {
+	b := newBook(t)
+	partner, viewer, stranger := b.withUser(false), b.withUser(false), b.withUser(false)
+	b.rejects("you are not in a household", edit("savings_goals", "create", 0, fields{"name": "Trip", "target_amount": "100", "shared": true}))
+	home, other := model.Household{Name: "Home"}, model.Household{Name: "Other"}
+	b.ok(b.db.Create(&home).Error)
+	b.ok(b.db.Create(&other).Error)
+	for _, m := range []model.HouseholdMember{
+		{HouseholdID: home.ID, UserID: b.user, Role: model.RoleOwner}, {HouseholdID: home.ID, UserID: partner.user, Role: model.RoleContributor},
+		{HouseholdID: home.ID, UserID: viewer.user, Role: model.RoleViewOnly}, {HouseholdID: other.ID, UserID: stranger.user, Role: model.RoleOwner},
+	} {
+		m.JoinedAt = time.Now()
+		b.ok(b.db.Create(&m).Error)
+	}
+	var category int64
+	b.ok(b.db.Raw("SELECT id FROM categories WHERE slug = 'groceries'").Scan(&category).Error)
+
+	created := b.change(
+		edit("budgets", "create", 0, fields{"category_id": category, "amount": "400", "shared": true}),
+		edit("savings_goals", "create", 0, fields{"name": "Trip", "target_amount": "100", "shared": true, "contribute": "10"}),
+	)
+	budget, goal := created.IDs[0], created.IDs[1]
+	b.has("budgets", budget, fields{"household_id": json.Number(fmt.Sprint(home.ID)), "user_id": nil, "amount": "400"})
+
+	// Any member who may edit can, and the receipt shows it.
+	changed := partner.change(
+		edit("budgets", "update", budget, fields{"amount": "450"}),
+		edit("savings_goals", "update", goal, fields{"contribute": "5"}),
+	)
+	if changed.OtherMembers != 0 {
+		t.Fatalf("%d changes are hidden from the member", changed.OtherMembers)
+	}
+	b.has("budgets", budget, fields{"amount": "450"})
+	b.has("savings_goals", goal, fields{"current_amount": "15"})
+
+	remove := edit("budgets", "delete", budget, nil)
+	viewer.has("budgets", budget, fields{"amount": "450"})
+	viewer.rejects("not change it", remove)
+	stranger.rejects("no record with that ID", remove)
+	if _, err := stranger.svc.Row(t.Context(), stranger.user, "budgets", budget); !errors.Is(err, records.ErrRecordNotFound) {
+		t.Fatalf("another household reads the budget: %v", err)
+	}
+
+	b.ok(b.db.Model(&model.HouseholdMember{}).Where("user_id = ?", partner.user).Update("role", model.RoleViewOnly).Error)
+	_, err := partner.svc.Undo(t.Context(), partner.user, changed.ID, false)
+	partner.refused(err, "not change it")
+	b.ok(b.db.Model(&model.HouseholdMember{}).Where("user_id = ?", partner.user).Update("role", model.RoleContributor).Error)
+	partner.undo(changed)
+	b.has("budgets", budget, fields{"amount": "400"})
+	b.has("savings_goals", goal, fields{"current_amount": "10"})
+
+	// Managing the category list does not stand in for the household role.
+	b.ok(b.db.Exec("UPDATE users SET is_admin = TRUE WHERE id = ?", partner.user).Error)
+	role := func(set map[string]any) {
+		b.ok(b.db.Model(&model.HouseholdMember{}).Where("user_id = ?", partner.user).Updates(set).Error)
+	}
+	for table, e := range map[string]records.Edit{
+		"budgets":       edit("budgets", "update", budget, fields{"amount": "500"}),
+		"savings_goals": edit("savings_goals", "update", goal, fields{"contribute": "7"}),
+	} {
+		mixed := partner.change(edit("categories", "create", 0, fields{"name": "Mixed " + table}), e)
+		role(map[string]any{"role": model.RoleViewOnly})
+		_, err := partner.svc.Undo(t.Context(), partner.user, mixed.ID, false)
+		partner.refused(err, "not change it")
+		role(map[string]any{"role": model.RoleContributor, "household_id": other.ID})
+		_, err = partner.svc.Undo(t.Context(), partner.user, mixed.ID, false)
+		partner.refused(err, "no record with that ID")
+		role(map[string]any{"household_id": home.ID})
+		partner.undo(mixed)
+	}
+	b.has("budgets", budget, fields{"amount": "400"})
+	b.has("savings_goals", goal, fields{"current_amount": "10"})
+
+	// A merge moves the shared budget, and a member who may edit it can undo that.
+	from, to := partner.category("From shared"), partner.category("To shared")
+	moved := b.create("budgets", fields{"category_id": from, "amount": "50", "shared": true})
+	merged := partner.change(edit("categories", "delete", from, fields{"replace_with": to}))
+	b.has("budgets", moved, fields{"category_id": to})
+	partner.undo(merged)
+	b.has("budgets", moved, fields{"category_id": from})
+
+	b.undo(b.change(remove, edit("savings_goals", "delete", goal, nil)))
+	b.has("budgets", budget, fields{"deleted_at": nil})
+	b.undo(created)
 }
 
 func TestUndo_StopsAtLaterEdits(t *testing.T) {

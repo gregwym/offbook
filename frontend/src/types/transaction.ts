@@ -144,22 +144,14 @@ export type OpeningChange = Revision & {
   proposed: string
 }
 
-// CardCreditInfo explains how a new positive credit-card cash flow is
-// counted. RowKey identifies that exact source row for a request-only
-// category choice (never stored in ImportReview or the staged extraction).
+// CardCreditInfo explains new money in on a card or loan. It counts as nothing
+// until it has a category. RowKey names the row in a request that chooses one.
 export type CardCreditInfo = {
   row_key: string
-  nature: 'repayment' | 'refund' | 'tax_refund' | 'cashback' | 'rewards' | 'statement_credit' | 'ambiguous' | string
-  treatment: 'transfer' | 'refund' | 'income' | 'needs_category' | string
-  label: string
   detail: string
-  source: 'selected' | 'rule' | 'history' | 'auto' | 'none' | string
   category_id?: number
   category_name?: string
-  category_slug?: string
   needs_category?: boolean
-  overridden?: boolean
-  selected?: boolean
 }
 
 // Request-only per-row category choices keyed by CardCreditInfo.row_key. These
@@ -193,11 +185,7 @@ export type ImportRowResult = {
   source_text?: string
   source_locator?: string
   memo_lines?: string[]
-  // Optional card-credit treatment and effective category for new positive
-  // credit-card rows. Other accounts and rows omit these.
-  category_id?: number
-  category_name?: string
-  category_slug?: string
+  // Only on new money in on a card or loan.
   card_credit?: CardCreditInfo
 }
 

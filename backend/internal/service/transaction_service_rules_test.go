@@ -19,9 +19,7 @@ func TestTransactionService_Create_AppliesRule(t *testing.T) {
 	svc, userID, accountID, categoryID, g := newTxSvc(t)
 	ctx := context.Background()
 
-	// Wire ruleRepo onto the service for this test.
-	ruleRepo := repository.NewCategorizationRuleRepository(g)
-	svc = svc.WithRuleRepo(ruleRepo)
+	svc = svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 
 	// Seed a rule for the user: any description containing WHOLEFDS → the
 	// fixture category.
@@ -69,8 +67,7 @@ func TestTransactionService_Create_RuleDoesNotCrossTenant(t *testing.T) {
 	svc, userA, accountID, categoryID, g := newTxSvc(t)
 	ctx := context.Background()
 
-	ruleRepo := repository.NewCategorizationRuleRepository(g)
-	svc = svc.WithRuleRepo(ruleRepo)
+	svc = svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 
 	// User B has a rule that would otherwise match user A's transaction.
 	userB := seedTestUser(t, g)
@@ -118,8 +115,7 @@ func TestTransactionService_Create_ManualCategoryWinsOverRule(t *testing.T) {
 	svc, userID, accountID, categoryID, g := newTxSvc(t)
 	ctx := context.Background()
 
-	ruleRepo := repository.NewCategorizationRuleRepository(g)
-	svc = svc.WithRuleRepo(ruleRepo)
+	svc = svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 
 	// Need a second category so the rule's target differs from the user-
 	// supplied one — verifies the rule was skipped, not just no-op'd.
@@ -179,8 +175,7 @@ func TestTransactionService_Create_PriorityBreaksTie(t *testing.T) {
 	svc, userID, accountID, categoryID, g := newTxSvc(t)
 	ctx := context.Background()
 
-	ruleRepo := repository.NewCategorizationRuleRepository(g)
-	svc = svc.WithRuleRepo(ruleRepo)
+	svc = svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 
 	other := &model.Category{
 		Name:     "PriorityFixture",

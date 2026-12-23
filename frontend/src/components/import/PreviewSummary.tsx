@@ -71,10 +71,10 @@ export function PreviewSummary({
           <thead className="bg-gray-50 text-xs uppercase text-gray-500">
             <tr>
               <th className="hidden px-3 py-1.5 font-medium sm:table-cell">Date</th>
-              <th className="px-2 py-1.5 font-medium sm:px-3">Description and source</th>
+              <th className="w-1/2 px-2 py-1.5 font-medium sm:px-3">Description and source</th>
               <th className="px-2 py-1.5 text-right font-medium sm:px-3">Amount</th>
-              <th className="hidden px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
-              <th className="px-2 py-1.5 font-medium sm:px-3">Status / reason</th>
+              <th className="hidden whitespace-nowrap px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
+              <th className="whitespace-nowrap px-2 py-1.5 font-medium sm:px-3">Status</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100">
@@ -109,12 +109,14 @@ export function PreviewSummary({
                       </div>
                     )}
                     {row.status === 'new' && row.card_credit && (
-                      <div className="mt-1.5 space-y-1 rounded-md border border-indigo-100 bg-indigo-50/60 px-2 py-1.5 text-xs text-indigo-950">
+                      // The picker takes the width the column has; it must not
+                      // push Amount and Status out of view on a phone.
+                      <div className="mt-1.5 space-y-1 rounded-md border border-indigo-100 contain-inline-size bg-indigo-50/60 px-2 py-1.5 text-xs text-indigo-950">
                         <p>{row.card_credit.detail}</p>
                         <CategoryPicker
                           label={`Category for ${row.description || 'card credit'} (line ${row.line})`}
                           value={String(rowCategories[row.card_credit.row_key] ?? row.card_credit.category_id ?? '')}
-                          placeholder={row.card_credit.needs_category ? 'Choose a category…' : (row.card_credit.category_name ?? 'Income')}
+                          placeholder={row.card_credit.category_name ?? 'Choose a category…'}
                           categories={categories}
                           disabled={disabled}
                           onChange={(value) => onCardCategoryChange(row.card_credit!.row_key, value)}

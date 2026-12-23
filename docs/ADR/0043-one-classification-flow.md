@@ -15,7 +15,9 @@ Classification had grown two engines: a queue for new transactions and a job for
 1. **Group.** Transactions of one account with the same merchant, name, direction and bank category are one question. Numbers in the name, such as order references, do not count. Trades are not asked about: they [file themselves](0047-investment-categories.md).
 2. **Decide.** The first source that has an answer wins: the category it already has, a rule, the bank saying that money only moved between accounts, how the owner filed the same merchant before, a bank category the bank is sure of, the model. Only questions that reach the last step are sent.
 3. **Answer.** Answers are stored per question in `classification_answers`, each belonging to a run in `classification_runs`. An answer is found again by its question, so it serves every later repeat. It belongs to the model that gave it and to the owner's preferences at the time: another model, or other preferences, is asked again. A changed rule, category or choice needs no invalidation, because the earlier steps run again every time.
-4. **Show or save.** Organize merges questions with the same merchant and suggestion into one row. An automatic run saves only suggestions that are ready: a rule, a consistent history, or a model answer at or above `AI_CATEGORIZE_CONFIDENCE_THRESHOLD`, always for an existing category.
+4. **Show or save.** Organize merges questions with the same merchant and suggestion into one row. An automatic run saves only suggestions that are ready: a rule, a consistent history, a bank category the bank is highly confident about, or a model answer at or above `AI_CATEGORIZE_CONFIDENCE_THRESHOLD`, always for an existing category.
+
+**Arriving transactions use the same rules.** `Filer` (`internal/service/filing.go`) holds the steps that need no model and no comparison between transactions: a rule, the owner's history, the bank's transfers and the bank categories it is sure of. Bank sync, statement import and Organize all call it, so the source of a transaction never changes how it is filed.
 
 **The owner's decision is final.** Apply takes `{transactions, category | new category | keep}` and never compares it with the suggestion. It refuses only what cannot be written, such as a category that is gone, names it, and saves the rest as one run that can be undone. The browser keeps unfinished choices per transaction, so they survive reloads, failures and different grouping.
 
@@ -37,7 +39,7 @@ Transfer is among the categories the model may choose, but such a suggestion alw
 
 ## Consequences
 
-A new source of evidence is one more step in `decide.go`. A new provider needs `ai.complete`, not a classifier.
+A new source of evidence is one more step in `filing.go`, or in `organize/decide.go` when it needs a model. A new provider needs `ai.complete`, not a classifier.
 
 Migration 82 removes the previous queue, jobs and cached answers. Categories, rules, reviewed marks and undo history are untouched; merchants without a category can be analyzed again. Migration 88 replaces the prompt of a run with the saved preferences.
 

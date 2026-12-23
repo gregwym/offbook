@@ -83,7 +83,7 @@ type refreshInput struct {
 // New builds the tools.
 func New(src Sources) []mcpserver.Tool {
 	views := src.views()
-	changes := records.New(src.DB)
+	changes := records.New(src.DB, src.Household.Book)
 	return []mcpserver.Tool{
 		mcpserver.NewTool("read", "Read", "Read accounts, entries, reports, settings and bank originals. Call it without a view to list what there is.",
 			mcpserver.Effect{}, func(ctx context.Context, userID int64, in readInput) (any, error) {

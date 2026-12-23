@@ -198,7 +198,7 @@ func newConsentService(t *testing.T, g *gorm.DB, client plaidsvc.Client) *plaids
 	positionRepo := repository.NewPositionRepository(g)
 	return plaidsvc.NewService(client, box, repository.NewPlaidItemRepository(g), acctRepo,
 		repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g),
-		assetRepo, positionRepo, nil, g)
+		assetRepo, positionRepo, g)
 }
 
 func assertNoReauthorizePrompt(t *testing.T, summaries []plaidsvc.PlaidItemSummary) {

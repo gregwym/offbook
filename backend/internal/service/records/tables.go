@@ -171,48 +171,74 @@ var tables = []Table{
 		},
 		delete: func(s *session, id int64, _ ruleFields) error { return s.rules.SoftDelete(s.ctx, s.userID, id) },
 	}),
-	define("budgets", "budgets", "Your personal budgets. A new amount applies from the current period on.", actions[budgetFields]{
+	define("budgets", "budgets", "Your budgets and the ones your household shares. A new amount applies from the current period on.", actions[budgetFields]{
 		create: func(s *session, f budgetFields) error {
-			_, err := s.budgets.Create(s.ctx, s.owner(), service.CreateBudgetInput{
+			owner, err := s.newPlan(f.Shared.Or(false))
+			if err != nil {
+				return err
+			}
+			_, err = s.budgets.Create(s.ctx, owner, service.CreateBudgetInput{
 				CategoryID: f.CategoryID.Or(0), Period: f.Period.Or("monthly"), Amount: f.Amount.Or(Amount{}).Decimal,
 				Rollover: f.Rollover.Value, RolloverStart: exact(f.RolloverStart), IsActive: f.Active.Value,
 			})
 			return err
 		},
 		update: func(s *session, id int64, f budgetFields) error {
-			_, err := s.budgets.Update(s.ctx, s.owner(), id, service.UpdateBudgetInput{
+			owner, err := s.plan("budgets", id)
+			if err != nil {
+				return err
+			}
+			_, err = s.budgets.Update(s.ctx, owner, id, service.UpdateBudgetInput{
 				CategoryID: f.CategoryID.Value, Period: f.Period.Value, Amount: exact(f.Amount),
 				Rollover: f.Rollover.Value, RolloverStart: exact(f.RolloverStart), IsActive: f.Active.Value,
 			})
 			return err
 		},
 		delete: func(s *session, id int64, _ budgetFields) error {
-			return s.budgets.SoftDelete(s.ctx, s.owner(), id)
+			owner, err := s.plan("budgets", id)
+			if err != nil {
+				return err
+			}
+			return s.budgets.SoftDelete(s.ctx, owner, id)
 		},
 	}),
-	define("savings_goals", "savings_goals", "Your personal savings goals.", actions[goalFields]{
+	define("savings_goals", "savings_goals", "Your savings goals and the ones your household shares.", actions[goalFields]{
 		create: func(s *session, f goalFields) error {
-			row, err := s.goals.Create(s.ctx, s.owner(), service.CreateGoalInput{
+			owner, err := s.newPlan(f.Shared.Or(false))
+			if err != nil {
+				return err
+			}
+			row, err := s.goals.Create(s.ctx, owner, service.CreateGoalInput{
 				Name: f.Name.Or(""), TargetAmount: f.Target.Or(Amount{}).Decimal, TargetDate: day(f.Date), AccountID: f.AccountID.Value,
 			})
 			if err != nil || !f.Contribute.Set {
 				return err
 			}
-			_, err = s.goals.Contribute(s.ctx, s.owner(), row.ID, f.Contribute.Value.Decimal, s.userID)
+			_, err = s.goals.Contribute(s.ctx, owner, row.ID, f.Contribute.Value.Decimal, s.userID)
 			return err
 		},
 		update: func(s *session, id int64, f goalFields) error {
-			_, err := s.goals.Update(s.ctx, s.owner(), id, service.UpdateGoalInput{
+			owner, err := s.plan("savings_goals", id)
+			if err != nil {
+				return err
+			}
+			_, err = s.goals.Update(s.ctx, owner, id, service.UpdateGoalInput{
 				Name: f.Name.Value, TargetAmount: exact(f.Target), TargetDate: day(f.Date), ClearTargetDate: f.Date.Cleared(),
 				AccountID: f.AccountID.Value, ClearAccountID: f.AccountID.Cleared(),
 			})
 			if err != nil || !f.Contribute.Set {
 				return err
 			}
-			_, err = s.goals.Contribute(s.ctx, s.owner(), id, f.Contribute.Value.Decimal, s.userID)
+			_, err = s.goals.Contribute(s.ctx, owner, id, f.Contribute.Value.Decimal, s.userID)
 			return err
 		},
-		delete: func(s *session, id int64, _ goalFields) error { return s.goals.SoftDelete(s.ctx, s.owner(), id) },
+		delete: func(s *session, id int64, _ goalFields) error {
+			owner, err := s.plan("savings_goals", id)
+			if err != nil {
+				return err
+			}
+			return s.goals.SoftDelete(s.ctx, owner, id)
+		},
 	}),
 }
 
@@ -290,6 +316,7 @@ type ruleFields struct {
 }
 
 type budgetFields struct {
+	Shared        Field[bool]   `json:"shared" use:"create" about:"For the whole household instead of only you."`
 	CategoryID    Field[int64]  `json:"category_id" use:"create update required"`
 	Amount        Field[Amount] `json:"amount" use:"create update required"`
 	Period        Field[string] `json:"period" about:"monthly (the default), weekly or annual."`
@@ -299,6 +326,7 @@ type budgetFields struct {
 }
 
 type goalFields struct {
+	Shared     Field[bool]   `json:"shared" use:"create" about:"For the whole household instead of only you."`
 	Name       Field[string] `json:"name" use:"create update required"`
 	Target     Field[Amount] `json:"target_amount" use:"create update required"`
 	Date       Field[Date]   `json:"target_date" use:"create update null"`

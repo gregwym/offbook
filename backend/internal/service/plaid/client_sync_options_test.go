@@ -89,7 +89,7 @@ func TestBankAmountPrecision(t *testing.T) {
 				t.Fatalf("sync must return both rows: %v", err)
 			}
 			for _, row := range []plaidsvc.PlaidTransaction{page.Added[0], page.Modified[0]} {
-				mapped, err := plaidsvc.MapPlaidTransaction(row, 1, 2, 3, nil, nil)
+				mapped, err := plaidsvc.MapPlaidTransaction(row, 1, 2, 3)
 				if tc.want == "" {
 					if err == nil {
 						t.Fatal("accepted missing amount or value outside ledger precision")

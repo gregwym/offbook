@@ -787,29 +787,22 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     })
   }
 
+  const notCounted = 'Not counted until it has a category.'
   const refundNeeds = {
     line: 3, date: '2026-05-15', description: 'Shop refund', amount: '20', status: 'new', confidence: 1, needs_review: false,
-    card_credit: {
-      row_key: 'refund-key', nature: 'refund', treatment: 'needs_category', label: 'Merchant refund',
-      detail: 'Merchant refund: choose the original spending category, here or after importing, so it reduces spending there.',
-      source: 'none', needs_category: true,
-    },
+    card_credit: { row_key: 'refund-key', detail: notCounted, needs_category: true },
   }
   const refundSelected = {
     ...refundNeeds,
-    category_id: 10, category_name: 'Shopping', category_slug: 'shopping',
     card_credit: {
-      ...refundNeeds.card_credit, treatment: 'refund', detail: 'Merchant refund · Shopping: reduces spending in Shopping.',
-      source: 'selected', selected: true, needs_category: false, category_id: 10, category_name: 'Shopping', category_slug: 'shopping',
+      row_key: 'refund-key', detail: 'Shopping: a refund that reduces spending in Shopping.',
+      category_id: 10, category_name: 'Shopping',
     },
   }
   const paymentCredit = {
     line: 4, date: '2026-05-15', description: 'Payment received', amount: '500', status: 'new', confidence: 1, needs_review: false,
-    category_id: 11, category_name: 'Transfer', category_slug: 'transfer',
     card_credit: {
-      row_key: 'pay-key', nature: 'repayment', treatment: 'transfer', label: 'Card repayment',
-      detail: 'Card repayment · Transfer: not counted as income or spending.', source: 'auto',
-      category_id: 11, category_name: 'Transfer', category_slug: 'transfer',
+      row_key: 'pay-key', detail: 'Transfer: not counted as income or spending.', category_id: 11, category_name: 'Transfer',
     },
   }
   const coffeePurchase = {
@@ -852,9 +845,9 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
 
-    expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
+    expect(await screen.findByText(notCounted)).toBeVisible()
     expect(screen.queryByText(/Most rows are money in/)).not.toBeInTheDocument()
-    expect(screen.getByText('Card repayment · Transfer: not counted as income or spending.')).toBeVisible()
+    expect(screen.getByText('Transfer: not counted as income or spending.')).toBeVisible()
     expect(await screen.findByRole('button', { name: pickerName })).toBeVisible()
     expect(screen.getByRole('button', { name: importName })).toBeEnabled()
     expect(screen.getByRole('button', { name: /Category for Payment received/ })).toBeVisible()
@@ -864,7 +857,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     await waitFor(() => expect(seen).toHaveLength(2))
     expect(JSON.parse(seen[1].row_categories)).toEqual({ 'refund-key': 10 })
     expect(JSON.parse(seen[1].review)).toEqual({})
-    expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
+    expect(await screen.findByText('Shopping: a refund that reduces spending in Shopping.')).toBeVisible()
     expect(screen.getByRole('button', { name: importName })).toBeEnabled()
 
     fireEvent.click(screen.getByRole('button', { name: importName }))
@@ -877,14 +870,11 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     expect(review.row_categories).toBeUndefined()
   })
 
-  it('keeps real and ambiguous credits counted as income with a correction picker and no forced selection', async () => {
+  it('imports money in without a category when none is chosen', async () => {
     const seen: Seen[] = []
     const cashback = {
       line: 2, date: '2026-05-15', description: 'Cashback', amount: '5', status: 'new', confidence: 1, needs_review: false,
-      card_credit: {
-        row_key: 'cash-key', nature: 'cashback', treatment: 'income', label: 'Cashback',
-        detail: 'Cashback: counted as income under the current classification. Choose a category to correct it.', source: 'none',
-      },
+      card_credit: { row_key: 'cash-key', detail: notCounted, needs_category: true },
     }
     server.use(
       categoriesHandler(),
@@ -902,9 +892,9 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     )
     pickCSV(container)
     fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
-    expect(await screen.findByText(/Cashback: counted as income under the current classification/)).toBeVisible()
+    expect(await screen.findByText(notCounted)).toBeVisible()
     const picker = await screen.findByRole('button', { name: 'Category for Cashback (line 2)' })
-    expect(picker).toHaveTextContent('Income')
+    expect(picker).toHaveTextContent('Choose a category…')
     const submit = screen.getByRole('button', { name: 'Import 1 new' })
     expect(submit).toBeEnabled()
     fireEvent.click(submit)
@@ -917,7 +907,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const rows = [
       { ...coffeePurchase, status: 'duplicate' },
       { ...refundNeeds, status: 'duplicate', card_credit: undefined },
-      { ...paymentCredit, status: 'duplicate', card_credit: undefined, category_id: undefined, category_name: undefined, category_slug: undefined },
+      { ...paymentCredit, status: 'duplicate', card_credit: undefined },
     ]
     server.use(
       categoriesHandler(),
@@ -938,16 +928,9 @@ describe('ImportTransactionsModal card credits (#721)', () => {
   it('still detects reversed purchases when repayment and refund credits are mixed in', async () => {
     const reversedPurchase = {
       line: 2, date: '2026-05-15', description: 'Gourmet Coffee', amount: '4.50', status: 'new', confidence: 1, needs_review: false,
-      card_credit: {
-        row_key: 'reversed-key', nature: 'ambiguous', treatment: 'income', label: 'Card credit',
-        detail: 'Card credit: counted as income under the current classification. Choose a category to correct it.', source: 'none',
-      },
+      card_credit: { row_key: 'reversed-key', detail: notCounted, needs_category: true },
     }
-    const refundDone = {
-      ...refundSelected,
-      card_credit: { ...refundSelected.card_credit, source: 'rule' },
-    }
-    const rows = [reversedPurchase, refundDone, paymentCredit]
+    const rows = [reversedPurchase, refundSelected, paymentCredit]
     server.use(
       categoriesHandler(),
       http.post(`${API}/accounts/:id/transactions/import`, () => previewResponse(rows)),
@@ -993,7 +976,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Category for Shop refund (line 3)' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
     await waitFor(() => expect(seen).toHaveLength(2))
-    expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
+    expect(await screen.findByText('Shopping: a refund that reduces spending in Shopping.')).toBeVisible()
 
     fireEvent.click(screen.getByRole('checkbox', { name: 'Flip signs' }))
     await waitFor(() => expect(seen).toHaveLength(3))
@@ -1038,7 +1021,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
     expect(await screen.findByText(/The entire original PDF will be sent/)).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: /Send & preview/ }))
-    expect(await screen.findByText(/Merchant refund: choose the original spending category/)).toBeVisible()
+    expect(await screen.findByText(notCounted)).toBeVisible()
     expect(screen.getByRole('button', { name: 'Import 3 new' })).toBeEnabled()
     fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 2)' }))
     fireEvent.click(await screen.findByRole('option', { name: 'Shopping' }))
@@ -1046,7 +1029,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     expect(bodies[0].preview).toBe(true)
     expect(bodies[0].row_categories).toEqual({ 'refund-key': 10 })
     expect(bodies[0].review).toBeUndefined()
-    expect(await screen.findByText('Merchant refund · Shopping: reduces spending in Shopping.')).toBeVisible()
+    expect(await screen.findByText('Shopping: a refund that reduces spending in Shopping.')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Import 3 new' }))
     await waitFor(() => expect(onImported).toHaveBeenCalledOnce())
     const commit = bodies[bodies.length - 1]

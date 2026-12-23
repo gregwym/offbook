@@ -1,7 +1,6 @@
 package plaid
 
 import (
-	"context"
 	"fmt"
 	"log"
 
@@ -20,7 +19,7 @@ import (
 func FromConfig(cfg config.Config, db *gorm.DB) (*Service, error) {
 	items, syncErrors := repository.NewPlaidItemRepository(db), repository.NewPlaidSyncErrorRepository(db)
 	if !cfg.PlaidConfigured() {
-		return NewService(nil, nil, items, nil, nil, syncErrors, nil, nil, nil, nil), nil
+		return NewService(nil, nil, items, nil, nil, syncErrors, nil, nil, nil), nil
 	}
 	client, err := NewSDKClient(Config{
 		ClientID:    cfg.PlaidClientID,
@@ -35,17 +34,12 @@ func FromConfig(cfg config.Config, db *gorm.DB) (*Service, error) {
 	if err != nil {
 		return nil, fmt.Errorf("plaid: secretbox: %w", err)
 	}
-	mapper, err := NewCategoryMapper(context.Background(), repository.NewPlaidCategoryMapRepository(db))
-	if err != nil {
-		return nil, fmt.Errorf("plaid: load category map: %w", err)
-	}
 	return NewService(client, box, items,
 		repository.NewAccountRepository(db),
 		repository.NewTransactionRepository(db),
 		syncErrors,
 		repository.NewAssetRepository(db),
 		repository.NewPositionRepository(db),
-		mapper, db,
-	).WithRuleRepo(repository.NewCategorizationRuleRepository(db)).
-		WithNotifier(notify.Build(cfg, log.Printf)), nil
+		db,
+	).WithNotifier(notify.Build(cfg, log.Printf)), nil
 }

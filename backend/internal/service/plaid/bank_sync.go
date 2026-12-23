@@ -101,10 +101,6 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		return result, err
 	}
 	diagnostic.phase = "import_failed"
-	rules, err := s.loadUserRules(ctx, userID)
-	if err != nil {
-		return result, err
-	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
@@ -128,7 +124,10 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err != nil {
 			return err
 		}
-		b := s.newBankImport(ctx, tx, item, accounts, rules, diagnostic)
+		b, err := s.newBankImport(ctx, tx, item, accounts, diagnostic)
+		if err != nil {
+			return err
+		}
 		b.replay = drain.start == ""
 		if err := b.run(drain); err != nil {
 			return err

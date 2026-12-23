@@ -14,7 +14,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 // Domain errors for transactions.
@@ -101,10 +100,6 @@ type TransactionService struct {
 	repo         repository.TransactionRepository
 	accountRepo  repository.AccountRepository
 	categoryRepo repository.CategoryRepository
-	// ruleRepo lets Create apply the user's categorization rules when the
-	// caller didn't supply a CategoryID. Optional — when nil, manual rows
-	// land uncategorized (the M2-era behavior).
-	ruleRepo repository.CategorizationRuleRepository
 	// jobRepo backs the AI import staging store (ADR-0019 §7). Optional — when
 	// nil, statement jobs return ErrImportStagingUnavailable.
 	jobRepo repository.IngestionJobRepository
@@ -120,13 +115,6 @@ func NewTransactionService(
 	categoryRepo repository.CategoryRepository,
 ) *TransactionService {
 	return &TransactionService{repo: repo, accountRepo: accountRepo, categoryRepo: categoryRepo}
-}
-
-// WithRuleRepo wires the user-rule repository so Create applies rules to
-// uncategorized inserts. Returns the receiver for one-liner construction.
-func (s *TransactionService) WithRuleRepo(r repository.CategorizationRuleRepository) *TransactionService {
-	s.ruleRepo = r
-	return s
 }
 
 // WithJobRepo wires the ingestion_jobs repository, enabling AI extract/stage/
@@ -201,14 +189,12 @@ func (s *TransactionService) newTransaction(ctx context.Context, userID int64, i
 	if in.CategoryID != nil {
 		method := "manual"
 		t.CategorizationMethod = &method
-	} else if s.ruleRepo != nil && t.Kind == model.KindFlow {
-		// No user-picked category: try the user's rules. Manual entry is a few
-		// rows a day, so compiling per call is cheap and never stale.
-		rules, err := s.ruleRepo.List(ctx, userID)
+	} else if t.Kind == model.KindFlow {
+		filer, err := s.filer(ctx, userID)
 		if err != nil {
-			return nil, fmt.Errorf("load rules: %w", err)
+			return nil, err
 		}
-		categorization.Apply(t, categorization.Compile(rules))
+		filer.File(t, repository.BankCategory{})
 	}
 	return t, nil
 }
@@ -274,6 +260,14 @@ func (s *TransactionService) place(ctx context.Context, t *model.Transaction, in
 	return nil
 }
 
+// filer files entries that come without a category.
+func (s *TransactionService) filer(ctx context.Context, userID int64) (*Filer, error) {
+	if s.db == nil {
+		return &Filer{}, nil
+	}
+	return LoadFiler(ctx, s.db, userID)
+}
+
 // refreshPosition re-materializes the (account, asset) position from the
 // ledger fold (ADR-0017: positions.quantity == Σ non-deleted transactions) so
 // account balance and net worth follow manual edits instead of staying at
@@ -311,9 +305,6 @@ func (s *TransactionService) inTx(ctx context.Context, fn func(ts *TransactionSe
 		ts.repo = repository.NewTransactionRepository(tx)
 		ts.accountRepo = repository.NewAccountRepository(tx)
 		ts.categoryRepo = repository.NewCategoryRepository(tx)
-		if s.ruleRepo != nil {
-			ts.ruleRepo = repository.NewCategorizationRuleRepository(tx)
-		}
 		if s.jobRepo != nil {
 			ts.jobRepo = repository.NewIngestionJobRepository(tx)
 		}
@@ -674,6 +665,7 @@ func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior [
 
 var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "history": true, "plaid_default": true}
 
+// SoftDelete removes an entry. The two sides of a trade go together.
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {
 	return s.inTx(ctx, func(ts *TransactionService) error {
 		t, err := ts.repo.GetByID(ctx, userID, id)
@@ -683,11 +675,11 @@ func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) e
 		if err != nil {
 			return err
 		}
+		if t.Kind == model.KindTradeLeg && ts.db != nil {
+			return deleteTrade(ctx, ts.db, t)
+		}
 		if err := ts.repo.SoftDelete(ctx, userID, id); err != nil {
-			if errors.Is(err, repository.ErrNotFound) {
-				return ErrTransactionNotFound
-			}
-			return fmt.Errorf("soft delete transaction: %w", err)
+			return fmt.Errorf("delete transaction: %w", err)
 		}
 		return ts.refreshPosition(ctx, userID, t.AccountID, t.AssetID)
 	})

@@ -78,7 +78,7 @@ func TestService_SyncTransactions_ReconcilesCashPosition(t *testing.T) {
 
 	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo,
 		repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g),
-		posRepo, nil, g)
+		posRepo, g)
 
 	// First drain: flows net to -5.43 + 2000 - 12.50 = 1982.07.
 	// opening_balance = 5000 − 1982.07 = 3017.93; fold must equal the
@@ -212,7 +212,7 @@ func newOpeningService(t *testing.T, db *gorm.DB, userID int64, itemID, url stri
 	transactions := repository.NewTransactionRepository(db)
 	positions := repository.NewPositionRepository(db)
 	svc := plaidsvc.NewService(client, box, items, accounts, transactions, repository.NewPlaidSyncErrorRepository(db),
-		repository.NewAssetRepository(db), positions, nil, db)
+		repository.NewAssetRepository(db), positions, db)
 	return svc
 }
 

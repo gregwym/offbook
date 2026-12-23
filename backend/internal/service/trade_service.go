@@ -63,33 +63,13 @@ type TradeRecord struct {
 // point for future ingestion sources that want to write paired-row
 // trades (e.g. Plaid investment-transactions, CSV imports).
 type TradeService struct {
-	db        *gorm.DB
-	accounts  repository.AccountRepository
-	assets    repository.AssetRepository
-	txns      repository.TransactionRepository
-	positions repository.PositionRepository
-	prices    repository.PriceRepository
-	users     repository.UserRepository
+	db       *gorm.DB
+	accounts repository.AccountRepository
+	assets   repository.AssetRepository
 }
 
-func NewTradeService(
-	db *gorm.DB,
-	accounts repository.AccountRepository,
-	assets repository.AssetRepository,
-	txns repository.TransactionRepository,
-	positions repository.PositionRepository,
-	prices repository.PriceRepository,
-	users repository.UserRepository,
-) *TradeService {
-	return &TradeService{
-		db:        db,
-		accounts:  accounts,
-		assets:    assets,
-		txns:      txns,
-		positions: positions,
-		prices:    prices,
-		users:     users,
-	}
+func NewTradeService(db *gorm.DB, accounts repository.AccountRepository, assets repository.AssetRepository) *TradeService {
+	return &TradeService{db: db, accounts: accounts, assets: assets}
 }
 
 // Record validates the input, writes the paired transaction rows in one
@@ -207,11 +187,11 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 			return fmt.Errorf("insert trade price: %w", err)
 		}
 
-		secPos, err := s.refresh(ctx, tx, userID, accountID, in.AssetID)
+		secPos, err := refreshTraded(ctx, tx, userID, accountID, in.AssetID)
 		if err != nil {
 			return err
 		}
-		cashPos, err := s.refresh(ctx, tx, userID, accountID, acct.PrimaryQuoteAssetID)
+		cashPos, err := refreshTraded(ctx, tx, userID, accountID, acct.PrimaryQuoteAssetID)
 		if err != nil {
 			return err
 		}
@@ -233,41 +213,51 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 // Delete removes both sides of the trade that contains the given entry.
 func (s *TradeService) Delete(ctx context.Context, userID, id int64) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		txns := repository.NewTransactionRepository(tx)
-		leg, err := txns.GetByID(ctx, userID, id)
+		leg, err := repository.NewTransactionRepository(tx).GetByID(ctx, userID, id)
 		if errors.Is(err, repository.ErrNotFound) || err == nil && (leg.Kind != model.KindTradeLeg || leg.TransferPairID == nil) {
 			return ErrTradeNotFound
 		}
 		if err != nil {
 			return err
 		}
-		other, err := txns.GetByID(ctx, userID, *leg.TransferPairID)
-		if err != nil {
-			return fmt.Errorf("trade: load the other side: %w", err)
-		}
-		for _, t := range []*model.Transaction{leg, other} {
-			if err := txns.SoftDelete(ctx, userID, t.ID); err != nil {
-				return fmt.Errorf("trade: delete: %w", err)
-			}
-		}
-		for _, t := range []*model.Transaction{leg, other} {
-			if _, err := s.refresh(ctx, tx, userID, t.AccountID, t.AssetID); err != nil {
-				return err
-			}
-		}
-		return nil
+		return deleteTrade(ctx, tx, leg)
 	})
 }
 
-// refresh works from the whole history rather than from deltas. A sale larger
-// than the recorded holding leaves it negative until the missing purchase is
-// added. An account's own cash has no cost basis.
-func (s *TradeService) refresh(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
-	user, err := s.users.GetByID(ctx, userID)
+// deleteTrade removes a side of a trade and the other one if it is there.
+func deleteTrade(ctx context.Context, tx *gorm.DB, leg *model.Transaction) error {
+	txns := repository.NewTransactionRepository(tx)
+	legs := []*model.Transaction{leg}
+	if leg.TransferPairID != nil {
+		other, err := txns.GetByID(ctx, leg.UserID, *leg.TransferPairID)
+		if err == nil {
+			legs = append(legs, other)
+		} else if !errors.Is(err, repository.ErrNotFound) {
+			return fmt.Errorf("trade: load the other side: %w", err)
+		}
+	}
+	for _, t := range legs {
+		if err := txns.SoftDelete(ctx, t.UserID, t.ID); err != nil {
+			return fmt.Errorf("trade: delete: %w", err)
+		}
+	}
+	for _, t := range legs {
+		if _, err := refreshTraded(ctx, tx, t.UserID, t.AccountID, t.AssetID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// refreshTraded works the quantity and cost out from the whole history rather
+// than from deltas. A sale larger than the recorded holding leaves it negative
+// until the missing purchase is added. An account's own cash has no cost basis.
+func refreshTraded(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
+	user, err := repository.NewUserRepository(tx).GetByID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("trade: load user: %w", err)
 	}
-	result, err := valuation.Recompute(ctx, repository.NewTransactionRepository(tx), s.prices, userID, accountID, assetID, user.PrimaryCurrencyAssetID)
+	result, err := valuation.Recompute(ctx, repository.NewTransactionRepository(tx), repository.NewPriceRepository(tx), userID, accountID, assetID, user.PrimaryCurrencyAssetID)
 	if err != nil {
 		return nil, fmt.Errorf("trade: recompute position: %w", err)
 	}

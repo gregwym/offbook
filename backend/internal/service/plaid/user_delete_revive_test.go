@@ -109,7 +109,7 @@ func TestService_SyncTransactions_UserDeletedRowReturnsUnreviewed(t *testing.T) 
 			}); err != nil {
 				t.Fatalf("seed item: %v", err)
 			}
-			svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+			svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 			if _, err := svc.SyncTransactions(context.Background(), userID, itemID); err != nil {
 				t.Fatalf("sync #1: %v", err)

@@ -123,7 +123,7 @@ func TestPlaidSync_StatusFlipsOnErrorThenClearsOnSuccess(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	// Phase 1: forced error.
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-status"); err == nil {
@@ -247,7 +247,7 @@ func TestPlaidSync_NotifiesOnErrorStatus(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g).
 		WithNotifier(fake)
 
 	// First sync call hits the forced 500 → error path → notifier fires.
@@ -357,7 +357,7 @@ func TestPlaidSync_NotifiesOnceAcrossRepeatedErrorRetries(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g).
 		WithNotifier(fake)
 
 	// Attempts 1-3 all fail (never -> error, then error -> error twice more).
@@ -431,7 +431,7 @@ func TestPlaidSync_ReauthRequiredOnItemLoginRequired(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	if _, err := svc.SyncTransactions(context.Background(), userID, plaidItemID); err == nil {
 		t.Fatal("expected error from forced ITEM_LOGIN_REQUIRED response")
@@ -497,7 +497,7 @@ func TestPlaidSync_NotifiesOnReauthRequired(t *testing.T) {
 	}
 
 	fake := &recordingNotifier{}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g).
 		WithNotifier(fake)
 
 	if _, err := svc.SyncTransactions(context.Background(), userID, plaidItemID); err == nil {

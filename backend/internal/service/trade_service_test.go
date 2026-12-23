@@ -51,10 +51,6 @@ func seedTradeFixture(t *testing.T) (svc *service.TradeService, userID, accountI
 		g,
 		repository.NewAccountRepository(g),
 		repository.NewAssetRepository(g),
-		repository.NewTransactionRepository(g),
-		repository.NewPositionRepository(g),
-		repository.NewPriceRepository(g),
-		repository.NewUserRepository(g),
 	)
 	return svc, userID, acct.ID, aapl.ID, g
 }
@@ -192,10 +188,6 @@ func TestTradeService_Record_RejectsNonBrokerageAccount(t *testing.T) {
 	svc := service.NewTradeService(g,
 		repository.NewAccountRepository(g),
 		repository.NewAssetRepository(g),
-		repository.NewTransactionRepository(g),
-		repository.NewPositionRepository(g),
-		repository.NewPriceRepository(g),
-		repository.NewUserRepository(g),
 	)
 	_, err := svc.Record(context.Background(), userID, acct.ID, service.RecordTradeInput{
 		Kind: "buy", AssetID: aapl.ID,
@@ -321,5 +313,38 @@ func TestTradeService_TradeLegsExcludedFromSpending(t *testing.T) {
 	// The -1500 cash leg is a trade_leg, not a flow → excluded from spending.
 	if !agg.Spending.IsZero() {
 		t.Errorf("spending = %s, want 0 (trade legs excluded from flow analytics)", agg.Spending)
+	}
+}
+
+// The transactions list deletes one row at a time. Half a trade is money or
+// shares out of nowhere, so the other side goes with it.
+func TestTransactionDelete_RemovesBothSidesOfTrade(t *testing.T) {
+	for _, side := range []string{"cash", "security"} {
+		t.Run(side, func(t *testing.T) {
+			svc, uid, account, stock, g := seedTradeFixture(t)
+			trade, err := svc.Record(t.Context(), uid, account, service.RecordTradeInput{
+				Kind: "buy", AssetID: stock, Quantity: decimal.NewFromInt(10), Price: decimal.NewFromInt(150), TradeDate: time.Now().UTC(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			leg := trade.CashLeg.ID
+			if side == "security" {
+				leg = trade.SecurityLeg.ID
+			}
+			transactions := service.NewTransactionService(repository.NewTransactionRepository(g), repository.NewAccountRepository(g), repository.NewCategoryRepository(g)).
+				WithStatementPositions(g, repository.NewAssetRepository(g))
+			if err := transactions.SoftDelete(t.Context(), uid, leg); err != nil {
+				t.Fatal(err)
+			}
+			var left int64
+			if err := g.Model(&model.Transaction{}).Where("account_id = ? AND kind = 'trade_leg'", account).Count(&left).Error; err != nil || left != 0 {
+				t.Fatalf("%d sides left, %v", left, err)
+			}
+			var held []model.Position
+			if err := g.Where("account_id = ? AND quantity <> 0", account).Find(&held).Error; err != nil || len(held) != 0 {
+				t.Fatalf("still held: %+v, %v", held, err)
+			}
+		})
 	}
 }

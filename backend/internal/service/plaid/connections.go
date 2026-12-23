@@ -240,7 +240,7 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 	var bank, investment bool
 	for _, account := range accounts {
 		if account.IsActive {
-			bank = bank || supportsBankTransactions(account.AccountType)
+			bank = bank || model.IsBankAccountType(account.AccountType)
 			investment = investment || model.IsPortfolioAccountType(account.AccountType)
 		}
 	}
@@ -252,13 +252,4 @@ func (s *Service) linkedAccountProducts(ctx context.Context, item model.PlaidIte
 		products = append(products, LinkInvestments)
 	}
 	return products, nil
-}
-
-func supportsBankTransactions(accountType string) bool {
-	switch accountType {
-	case "checking", "savings", "credit_card", "loan":
-		return true
-	default:
-		return false
-	}
 }

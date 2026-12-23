@@ -103,7 +103,7 @@ func (s *Service) discoverAccounts(ctx context.Context, userID int64, plaidItemI
 		} else {
 			out.Updated++
 		}
-		out.hasBankAccounts = out.hasBankAccounts || supportsBankTransactions(account.AccountType)
+		out.hasBankAccounts = out.hasBankAccounts || model.IsBankAccountType(account.AccountType)
 		if account.AccountType == "credit_card" {
 			out.creditAccountIDs = append(out.creditAccountIDs, reported.PlaidAccountID)
 		}

@@ -69,6 +69,7 @@ export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide
         ) : (
           <p>It is removed from the account and its balance.</p>
         )}
+        {tx.kind === 'trade_leg' && <p>Both sides of the trade are deleted: the asset and the cash.</p>}
         {error && (
           <p role="alert" className="rounded border border-red-200 bg-red-50 px-2 py-1 text-red-700">{error}</p>
         )}

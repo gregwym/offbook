@@ -116,7 +116,7 @@ func pendingPostingFixture(t *testing.T) (*gorm.DB, int64, *model.Account, *plai
 	}); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	return g, userID, acct, svc
 }
@@ -131,7 +131,6 @@ func TestService_SyncTransactions_PostedAdoptsPendingFirstRule(t *testing.T) {
 	if err := g.Create(&rule).Error; err != nil {
 		t.Fatal(err)
 	}
-	svc.WithRuleRepo(repository.NewCategorizationRuleRepository(g))
 	var id int64
 	for i := range 3 {
 		if _, err := svc.SyncTransactions(t.Context(), uid, "item-adopt-1"); err != nil {
@@ -377,7 +376,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRemovedInEarlierSync(t *tes
 	}); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	sync := func(n int) {
 		t.Helper()
 		if _, err := svc.SyncTransactions(context.Background(), userID, "item-adopt-2"); err != nil {

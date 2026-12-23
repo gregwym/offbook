@@ -130,16 +130,19 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 	return out, err
 }
 
-// settle applies what an automatic run may decide by itself: ready
-// suggestions for existing categories that come from the owner's rules and
-// choices or from the model.
+// settle files what an automatic run is sure of. A new category is the owner's
+// to make.
 func (s *Service) settle(ctx context.Context, b *book) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		w := writer{tx: tx, run: model.RuleApplyRun{UserID: b.uid, Scope: repository.ApplyScopeAuto}, now: s.now()}
 		for _, g := range b.groups {
 			to := g.suggested
-			if !to.ready || to.category == 0 || !slices.Contains([]string{fromRule, fromHistory, fromAI}, to.source) {
+			if !to.sure || to.category == 0 {
 				continue
+			}
+			method := to.source
+			if method == fromBank {
+				method = service.MethodBank
 			}
 			seen := map[int64]time.Time{}
 			var ids []int64
@@ -158,7 +161,7 @@ func (s *Service) settle(ctx context.Context, b *book) error {
 					continue
 				}
 				change := model.ChangeFromTransaction(t)
-				t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = &to.category, &to.source, nil
+				t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = &to.category, &method, nil
 				t.ReviewedAt = &w.now
 				if err := w.save(ctx, t, change); err != nil {
 					return err

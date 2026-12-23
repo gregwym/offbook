@@ -4,24 +4,11 @@ import (
 	"context"
 	"errors"
 	"strings"
-	"sync/atomic"
 
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
-
-// categoryCatalogGeneration advances whenever category maintenance changes
-// rows that affect cached Plaid PFC mappings. Long-lived Plaid services use it
-// to refresh their in-memory map after an admin merge/delete.
-var categoryCatalogGeneration atomic.Uint64
-
-// CategoryCatalogGeneration returns the current shared-catalog generation.
-func CategoryCatalogGeneration() uint64 { return categoryCatalogGeneration.Load() }
-
-// BumpCategoryCatalogGeneration tells long-lived caches (such as the Plaid
-// PFC mapper) to reload category mappings after a committed maintenance edit.
-func BumpCategoryCatalogGeneration() { categoryCatalogGeneration.Add(1) }
 
 // CategoryRepository is the instance-wide shared category catalog. Ownership
 // no longer scopes reads or writes: every caller sees the same live rows and

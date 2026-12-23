@@ -28,6 +28,7 @@ type session struct {
 	userID    int64
 	receiptID int64
 	ids       []int64
+	household service.BookOf
 
 	accounts     *service.AccountService
 	transactions *service.TransactionService
@@ -42,7 +43,6 @@ func newSession(ctx context.Context, tx *gorm.DB, userID, receiptID int64) *sess
 	accounts := repository.NewAccountRepository(tx)
 	assets := repository.NewAssetRepository(tx)
 	categories := repository.NewCategoryRepository(tx)
-	positions := repository.NewPositionRepository(tx)
 	current := repository.NewCurrentPositionRepository(tx)
 	prices := repository.NewPriceRepository(tx)
 	rules := repository.NewCategorizationRuleRepository(tx)
@@ -52,8 +52,8 @@ func newSession(ctx context.Context, tx *gorm.DB, userID, receiptID int64) *sess
 		accounts: service.NewAccountService(tx, accounts, assets, current).
 			WithValuation(valuation.NewService(current, prices, assets, accounts)),
 		transactions: service.NewTransactionService(transactions, accounts, categories).
-			WithRuleRepo(rules).WithStatementPositions(tx, assets),
-		trades:     service.NewTradeService(tx, accounts, assets, transactions, positions, prices, repository.NewUserRepository(tx)),
+			WithStatementPositions(tx, assets),
+		trades:     service.NewTradeService(tx, accounts, assets),
 		categories: service.NewCategoryService(tx),
 		rules:      service.NewCategorizationRuleService(rules, categories).WithBulkApply(transactions, tx).WithAccounts(accounts),
 		budgets:    service.NewBudgetService(repository.NewBudgetRepository(tx), categories),
@@ -61,7 +61,31 @@ func newSession(ctx context.Context, tx *gorm.DB, userID, receiptID int64) *sess
 	}
 }
 
-func (s *session) owner() repository.PlanOwner { return repository.UserOwner(s.userID) }
+// newPlan says whose budget or goal a new one is.
+func (s *session) newPlan(shared bool) (repository.PlanOwner, error) {
+	if !shared {
+		return repository.UserOwner(s.userID), nil
+	}
+	book, err := s.household(s.ctx, s.userID)
+	if err == nil && book.ReadOnly {
+		err = service.NewInputError("you can view this household but not change it")
+	}
+	return book.Plans, err
+}
+
+// plan says whose the stored budget or goal is. One of another household is
+// not found, like one of another person.
+func (s *session) plan(store string, id int64) (repository.PlanOwner, error) {
+	var households []int64
+	if err := s.tx.Table(store).Where("id = ? AND household_id IS NOT NULL", id).Pluck("household_id", &households).Error; err != nil {
+		return repository.PlanOwner{}, err
+	}
+	owner, err := s.newPlan(len(households) > 0)
+	if errors.Is(err, service.ErrNoHousehold) || err == nil && len(households) > 0 && *owner.HouseholdID != households[0] {
+		err = ErrRecordNotFound
+	}
+	return owner, err
+}
 
 // apply runs one edit and returns the ID of the record it created or changed.
 func (s *session) apply(e Edit) (int64, error) {
@@ -115,7 +139,15 @@ func (s *Service) Row(ctx context.Context, userID int64, table string, id int64)
 		return nil, err
 	}
 	query := s.db.WithContext(ctx).Table("? AS t", clause.Table{Name: t.store}).Select("to_jsonb(t)").Where("t.id = ?", id)
-	if t.store != "categories" {
+	switch t.store {
+	case "categories":
+	case "budgets", "savings_goals":
+		book, err := s.household(ctx, userID)
+		if err != nil && !errors.Is(err, service.ErrNoHousehold) {
+			return nil, err
+		}
+		query = query.Where("t.user_id = ? OR t.household_id = ?", userID, book.Plans.HouseholdID)
+	default:
 		query = query.Where("t.user_id = ?", userID)
 	}
 	var raw []byte
