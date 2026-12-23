@@ -35,15 +35,17 @@ type UserSettingsChange struct {
 
 // Update saves the named preferences and leaves the others.
 func (s *UserSettingsService) Update(ctx context.Context, userID int64, change UserSettingsChange) (*model.UserSettings, error) {
-	row, err := s.Get(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
+	set := map[string]any{}
 	if change.AutoPriceRefresh != nil {
-		row.AutoPriceRefresh = *change.AutoPriceRefresh
+		set["auto_price_refresh"] = *change.AutoPriceRefresh
 	}
 	if change.ClassificationPreferences != nil {
-		row.ClassificationPreferences = strings.TrimSpace(*change.ClassificationPreferences)
+		set["classification_preferences"] = strings.TrimSpace(*change.ClassificationPreferences)
 	}
-	return row, s.repo.Upsert(ctx, row)
+	if len(set) > 0 {
+		if err := s.repo.Update(ctx, userID, set); err != nil {
+			return nil, err
+		}
+	}
+	return s.Get(ctx, userID)
 }

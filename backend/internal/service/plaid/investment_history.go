@@ -317,7 +317,10 @@ func applyInvestmentHistory(
 	}
 	resolvedAssets := make(map[investmentSecurityKey]int64, len(securities))
 	maps.Copy(resolvedAssets, holdings.assetBySecurity)
-	var filing *investmentFiling
+	filing, err := loadInvestmentFiling(ctx, tx, userID)
+	if err != nil {
+		return result, err
+	}
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok || strings.EqualFold(row.Type, "cancel") {
@@ -410,6 +413,10 @@ func applyInvestmentHistory(
 		}
 		switch plan.Action {
 		case ActionPair:
+			for _, leg := range []*model.Transaction{plan.Security, plan.Cash} {
+				leg.FillDescriptionClean()
+				categorization.Apply(leg, filing.rules)
+			}
 			if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
 				return result, err
 			}
@@ -425,11 +432,6 @@ func applyInvestmentHistory(
 				result.SecurityInserted++
 			} else {
 				result.CashInserted++
-			}
-			if filing == nil {
-				if filing, err = loadInvestmentFiling(ctx, tx, userID); err != nil {
-					return result, err
-				}
 			}
 			filing.file(entry, row, plan.Action == ActionSingleCash)
 			if err := txRepo.Create(ctx, entry); err != nil {
