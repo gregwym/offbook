@@ -119,26 +119,39 @@ func TestInvestmentActivity(t *testing.T) {
 	broker := w.newAccount("investment")
 	activity := func(kind, subtype string) map[string]any { return map[string]any{"type": kind, "subtype": subtype} }
 	cases := []struct {
-		kind, subtype, amount, slug string
-		ready                       bool
+		kind, subtype, amount, name, slug string
+		ready                             bool
 	}{
-		{"cash", "deposit", "50", "transfer", true},
-		{"cash", "dividend", "5", "dividends", true},
-		{"cash", "interest", "6", "income", true},
-		{"fee", "account fee", "-3", "fees-and-charges", true},
-		{"cash", "dividend", "-5", "", false},
-		// Brokers file rewards and dividends under a bare "transfer" too.
-		{"transfer", "transfer", "9", "", false},
+		{"cash", "withdrawal", "-50", "Activity A", "transfer", true},
+		{"cash", "dividend", "5", "Activity B", "dividends", true},
+		{"cash", "interest", "6", "Activity C", "interest", true},
+		{"fee", "account fee", "-3", "Activity D", "fees-and-charges", true},
+		{"cash", "dividend", "-5", "Activity E", "", false},
+		// Brokers also report what an account earned as a deposit or a bare
+		// "transfer". Then the name tells, or somebody has to.
+		{"transfer", "transfer", "9", "Staking reward", "rewards", true},
+		{"cash", "deposit", "4", "EXAMPLE CORP REC 01/02/26 PAY 01/03/26 RATE 0.1", "dividends", true},
+		{"cash", "deposit", "50", "Activity F", "", false},
+		{"transfer", "transfer", "9", "Activity G", "", false},
+		{"transfer", "transfer", "-9", "Interest", "", false},
 	}
-	for i, c := range cases {
-		txn := w.bank(w.spend("", c.amount, inAccount(broker), described(fmt.Sprintf("Activity %c", 'A'+i)), reviewed), "investment", activity(c.kind, c.subtype))
+	for _, c := range cases {
+		txn := w.bank(w.spend("", c.amount, inAccount(broker), described(c.name), reviewed), "investment", activity(c.kind, c.subtype))
 		g := w.group(txn)
 		want := int64(0)
 		if c.slug != "" {
 			want = w.category(c.slug)
 		}
 		if value(g.Suggestion).CategoryID != want || g.Ready != c.ready {
-			t.Errorf("%s %s %s: got %+v ready=%v", c.kind, c.subtype, c.amount, g.Suggestion, g.Ready)
+			t.Errorf("%s %s %s: got %+v ready=%v", c.kind, c.subtype, c.name, g.Suggestion, g.Ready)
+		}
+	}
+	// What it was at a broker, a confident answer can settle, also a transfer.
+	w.model.verdicts["ACTIVITY F"] = categorization.Verdict{CategorySlug: "transfer", Confidence: 0.9}
+	w.run(false)
+	for _, g := range w.view().Groups {
+		if g.Merchant == "Activity F" && (!g.Ready || value(g.Suggestion).CategoryID != w.category("transfer")) {
+			t.Errorf("deposit: %+v ready=%v", g.Suggestion, g.Ready)
 		}
 	}
 	// A trade files itself, so it is never a question.

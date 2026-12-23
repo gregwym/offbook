@@ -472,9 +472,9 @@ func TestSyncItem_InvestmentConsent(t *testing.T) {
 			check(2)
 			if tc.portfolio && tc.consent {
 				var rows []model.Transaction
-				err := g.Where("user_id=? AND plaid_transaction_id=? AND txn_in_transfer_category(category_id)", userID, "broker-transfer").Find(&rows).Error
-				if err != nil || len(rows) != 1 || rows[0].ReviewedAt == nil || rows[0].Amount.String() != "20" {
-					t.Fatalf("transfer after resync: %+v %v", rows, err)
+				err := g.Where("user_id=? AND plaid_transaction_id=? AND category_id IS NULL", userID, "broker-transfer").Find(&rows).Error
+				if err != nil || len(rows) != 1 || rows[0].Amount.String() != "20" {
+					t.Fatalf("cash movement after resync: %+v %v", rows, err)
 				}
 			}
 		})

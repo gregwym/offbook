@@ -10,9 +10,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// Reports leave out buys and sells, count other money that arrives under
-// Investments as income, and count money that leaves it as spending. The Go
-// and SQL versions of that answer agree.
+// Reports leave out what is under Investments, like Transfer, and count what
+// arrives under Income as income. The Go and SQL versions of that answer agree.
 func TestInvestmentCategoriesInReports(t *testing.T) {
 	g := openTestDB(t).Begin()
 	t.Cleanup(func() { g.Rollback() })
@@ -21,17 +20,19 @@ func TestInvestmentCategoriesInReports(t *testing.T) {
 	if err := g.Create(&account).Error; err != nil {
 		t.Fatal(err)
 	}
-	var investments model.Category
-	if err := g.Where("slug = ?", model.InvestmentsCategorySlug).First(&investments).Error; err != nil {
-		t.Fatal(err)
-	}
-	rewards := model.Category{Name: "Rewards", Slug: "synthetic-rewards", ParentID: &investments.ID}
-	if err := g.Create(&rewards).Error; err != nil {
-		t.Fatal(err)
+	for slug, parent := range map[string]string{"own-earnings": model.IncomeCategorySlug, "own-swaps": model.InvestmentsCategorySlug} {
+		var p model.Category
+		if err := g.Where("slug = ?", parent).First(&p).Error; err != nil {
+			t.Fatal(err)
+		}
+		if err := g.Create(&model.Category{Name: slug, Slug: slug, ParentID: &p.ID}).Error; err != nil {
+			t.Fatal(err)
+		}
 	}
 	for slug, want := range map[string]struct{ leftOut, refund bool }{
 		"investment-buys": {leftOut: true}, "investment-sells": {leftOut: true}, "transfer": {leftOut: true},
-		"investments": {}, "dividends": {}, "synthetic-rewards": {}, "income": {},
+		"investments": {leftOut: true}, "own-swaps": {leftOut: true},
+		"income": {}, "interest": {}, "dividends": {}, "rewards": {}, "own-earnings": {},
 		"groceries": {refund: true},
 	} {
 		var c model.Category

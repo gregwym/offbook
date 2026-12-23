@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -155,24 +156,17 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 	debit, investment := t.Amount.IsNegative(), bank.Product == "investment"
 	mapped := f.mapped[bank.Primary+"|"+bank.Detailed]
 	if investment {
-		mapped = f.slugs[investmentCategory(bank.Subtype, debit)]
+		mapped = f.slugs[investmentCategory(t, bank)]
+	} else if !f.uncounted(mapped) && bankTransfer(bank) {
+		mapped = f.slugs[model.TransferCategorySlug]
 	}
 	if _, ok := f.categories[mapped]; !ok || bank.Primary == "INCOME" && debit {
 		mapped = 0
 	}
 	// What an institution files about its own investment account is a fact.
 	trusted := investment || bank.Confidence == "HIGH" || bank.Confidence == "VERY_HIGH"
-	kind, subtype := strings.EqualFold(bank.Kind, "transfer"), strings.EqualFold(bank.Subtype, "transfer")
-	// Brokers also file rewards and cash dividends under a bare "transfer",
-	// so its name has to say what it was.
-	bare := investment && kind && subtype && t.TransferPairID == nil
-	if f.uncounted(mapped) || kind || subtype || bankTransfer(bank) {
-		if !f.uncounted(mapped) {
-			mapped = f.slugs[model.TransferCategorySlug]
-		}
-		if !bare && mapped != 0 {
-			return Filing{Category: mapped, Method: MethodBank, Sure: trusted}
-		}
+	if f.uncounted(mapped) {
+		return Filing{Category: mapped, Method: MethodBank, Sure: trusted}
 	}
 	chosen := merchantChoice{}
 	if key := choiceKey(t, bank.Detailed); key.name != "" {
@@ -186,7 +180,7 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 		}
 		return filing
 	}
-	filing := Filing{Unsure: bare || chosen.count > 0}
+	filing := Filing{Unsure: chosen.count > 0}
 	if mapped != 0 {
 		filing.Category, filing.Method, filing.Sure = mapped, MethodBank, trusted && !filing.Unsure
 	}
@@ -224,22 +218,55 @@ func bankTransfer(b repository.BankCategory) bool {
 }
 
 // investmentCategory reads the kind an institution gives investment activity
-// other than a trade, in Plaid's words. Money moving in or out of the account
-// is a transfer. Income only counts when it arrives.
-func investmentCategory(subtype string, debit bool) string {
-	switch strings.ToLower(subtype) {
-	case "deposit", "withdrawal", "contribution":
-		return model.TransferCategorySlug
-	case "dividend", "qualified dividend", "non-qualified dividend":
-		if !debit {
+// other than a trade, in Plaid's words. Income only counts when it arrives.
+// Institutions also report dividends, interest and rewards as a deposit or a
+// bare transfer. Then the name decides, and the answer is "" when it does not
+// tell.
+func investmentCategory(t *model.Transaction, bank repository.BankCategory) string {
+	kind, subtype, arrives := strings.ToLower(bank.Kind), strings.ToLower(bank.Subtype), !t.Amount.IsNegative()
+	switch subtype {
+	case "dividend", "qualified dividend", "non-qualified dividend", "long-term capital gain", "short-term capital gain", "unqualified gain":
+		if arrives {
 			return model.DividendsCategorySlug
 		}
-	case "interest", "long-term capital gain", "short-term capital gain", "unqualified gain":
-		if !debit {
-			return model.IncomeCategorySlug
+		return ""
+	case "interest":
+		if arrives {
+			return model.InterestCategorySlug
 		}
+		return ""
 	case "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
 		return "fees-and-charges"
+	}
+	bare := kind == "transfer" && subtype == "transfer"
+	switch {
+	case kind != "transfer" && !slices.Contains([]string{"transfer", "deposit", "withdrawal", "contribution"}, subtype):
+		return ""
+	case t.TransferPairID == nil && arrives && (bare || subtype == "deposit"):
+		return incomeNamed(value(t.MerchantName) + " " + value(t.Description))
+	case t.TransferPairID == nil && bare:
+		return ""
+	}
+	return model.TransferCategorySlug
+}
+
+// What statements call the money an account earned. "REC 12/10/26 PAY
+// 12/12/26" are the record and payment days of a dividend. Migration 90 files
+// older entries by the same words.
+var (
+	dividendWords = regexp.MustCompile(`(?i)\b(dividends?|div)\b|\brec [0-9/]+ pay [0-9/]+`)
+	interestWords = regexp.MustCompile(`(?i)\binterest\b`)
+	rewardWords   = regexp.MustCompile(`(?i)\b(rewards?|rebates?|cash ?back)\b`)
+)
+
+func incomeNamed(name string) string {
+	switch {
+	case dividendWords.MatchString(name):
+		return model.DividendsCategorySlug
+	case interestWords.MatchString(name):
+		return model.InterestCategorySlug
+	case rewardWords.MatchString(name):
+		return model.RewardsCategorySlug
 	}
 	return ""
 }

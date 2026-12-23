@@ -432,7 +432,7 @@ func applyInvestmentHistory(
 			} else {
 				result.CashInserted++
 			}
-			fileInvestment(filer, entry, row, plan.Action == ActionSingleCash)
+			filer.File(entry, repository.BankCategory{Product: "investment", Kind: row.Type, Subtype: row.Subtype})
 			if err := txRepo.Create(ctx, entry); err != nil {
 				return result, err
 			}
@@ -456,20 +456,6 @@ func applyInvestmentHistory(
 		}
 	}
 	return result, nil
-}
-
-// fileInvestment files an entry that is not a trade.
-func fileInvestment(filer *service.Filer, entry *model.Transaction, row PlaidInvestmentTransaction, cash bool) {
-	filing := filer.File(entry, repository.BankCategory{Product: "investment", Kind: row.Type, Subtype: row.Subtype})
-	// A holding that arrives can be a reward, so its owner says what it was.
-	if filing.Unsure && !cash {
-		entry.CategoryID, entry.CategorizationMethod = nil, nil
-	}
-	// Moving money or holdings needs no review, also when the holding still
-	// has no category.
-	if strings.EqualFold(row.Type, "transfer") && entry.ReviewedAt == nil {
-		entry.ReviewedAt = new(time.Now().UTC())
-	}
 }
 
 // Look up the booked originals after capture, even if this poll returned no trades.

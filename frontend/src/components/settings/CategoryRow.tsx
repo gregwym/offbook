@@ -5,7 +5,8 @@ import type { Category } from '../../types/category'
 import { DeleteCategoryPanel } from './DeleteCategoryPanel'
 
 const roleSlugs = new Set([
-  'income', 'transfer', 'reconciliation', 'investments', 'investment-buys', 'investment-sells', 'dividends',
+  'income', 'transfer', 'reconciliation', 'investments', 'investment-buys', 'investment-sells',
+  'interest', 'dividends', 'rewards',
 ])
 
 export function CategoryRow({ category, parentID, parentName, canManage, groups, paths, onUpdate, replacements, onDelete, depth = 0, childCount, expanded, controlsID, onToggle }: {
