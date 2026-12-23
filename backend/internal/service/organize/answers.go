@@ -24,13 +24,13 @@ func (b *book) resolve() map[string]suggestion {
 		if !ok || a.Unusable || !g.ask {
 			continue
 		}
-		weight[g.question] += len(g.items)
+		weight[g.question] += len(g.rows)
 		if _, done := out[g.question]; done {
 			continue
 		}
 		out[g.question] = b.read(a)
 		r := g.first()
-		key := digest(r.trade(), r.Amount.IsNegative(), words(g.merchant), words(transactionName(&r.Transaction)), r.bank.Detailed, r.bank.Kind, r.bank.Subtype)
+		key := digest(r.Amount.IsNegative(), words(g.merchant), words(transactionName(&r.Transaction)), r.bank.Detailed, r.bank.Kind, r.bank.Subtype)
 		same[key] = append(same[key], g.question)
 	}
 	questions := make([]string, 0, len(out))
@@ -172,7 +172,7 @@ func (b *book) settledSummary() []categorization.ProposalSummary {
 			p = categorization.ProposalSummary{Category: b.cats.byID[value(a.CategoryID)].Slug}
 		}
 		if p.Name != "" || p.Category != "" {
-			counts[p] += len(g.items)
+			counts[p] += len(g.rows)
 		}
 	}
 	out := make([]categorization.ProposalSummary, 0, len(counts))

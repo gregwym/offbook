@@ -85,7 +85,7 @@ func (s *Service) reviewInput(ctx context.Context, b *book) (categorization.Cate
 		if outcomes[key] == nil {
 			outcomes[key] = &o
 		}
-		outcomes[key].Count += len(g.items)
+		outcomes[key].Count += len(g.rows)
 		if len(outcomes[key].Examples) < 2 {
 			outcomes[key].Examples = addExample(outcomes[key].Examples, sanitize(g.merchant))
 		}

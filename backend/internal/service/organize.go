@@ -120,6 +120,27 @@ func BankTransfer(primary, detail string) bool {
 	return strings.HasPrefix(primary, "TRANSFER_") || strings.HasPrefix(detail, "TRANSFER_") || detail == "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" || detail == "LOAN_PAYMENTS_OTHER_PAYMENT"
 }
 
+// InvestmentCategory reads the kind an institution gives investment activity
+// other than a trade, in Plaid's words. Money moving in or out of the account
+// is a transfer. Income only counts when it arrives.
+func InvestmentCategory(subtype string, debit bool) string {
+	switch strings.ToLower(subtype) {
+	case "deposit", "withdrawal", "contribution":
+		return model.TransferCategorySlug
+	case "dividend", "qualified dividend", "non-qualified dividend":
+		if !debit {
+			return model.DividendsCategorySlug
+		}
+	case "interest", "long-term capital gain", "short-term capital gain", "unqualified gain":
+		if !debit {
+			return model.IncomeCategorySlug
+		}
+	case "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
+		return "fees-and-charges"
+	}
+	return ""
+}
+
 func (o Organizer) FinishBankImport(t *model.Transaction, primary, detail, confidence string) {
 	ruled := t.CategorizationMethod != nil && *t.CategorizationMethod == categorization.MethodRule
 	if !ruled && BankTransfer(primary, detail) {

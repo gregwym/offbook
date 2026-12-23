@@ -64,7 +64,7 @@ func (b *book) decide(r *row) *group {
 		g.ask = again
 		return g
 	}
-	if b.cats.isTransfer(from) {
+	if b.cats.uncounted(from) {
 		g.local = suggestion{category: from, source: fromCurrent, ready: true}
 		return g
 	}
@@ -76,13 +76,13 @@ func (b *book) decide(r *row) *group {
 	}
 	mapped := b.mapped[r.bank.Primary+"|"+r.bank.Detailed]
 	if r.investment() {
-		mapped = b.cats.bySlug[investmentCategory(r.bank.Subtype, t.Amount.IsNegative())]
+		mapped = b.cats.bySlug[service.InvestmentCategory(r.bank.Subtype, t.Amount.IsNegative())]
 	}
 	kind, subtype := strings.ToLower(r.bank.Kind), strings.ToLower(r.bank.Subtype)
 	// Brokers also file rewards and cash dividends under a bare "transfer",
 	// so its name has to say what it was, and the owner confirms it.
-	vague := r.investment() && !r.trade() && kind == "transfer" && subtype == "transfer" && t.TransferPairID == nil
-	if !vague && (service.BankTransfer(r.bank.Primary, r.bank.Detailed) || kind == "transfer" || subtype == "transfer" || b.cats.isTransfer(mapped)) {
+	vague := r.investment() && kind == "transfer" && subtype == "transfer" && t.TransferPairID == nil
+	if !vague && (service.BankTransfer(r.bank.Primary, r.bank.Detailed) || kind == "transfer" || subtype == "transfer" || b.cats.uncounted(mapped)) {
 		if id := b.cats.bySlug[model.TransferCategorySlug]; id != 0 {
 			g.local = suggestion{category: id, source: fromBank, ready: true, reason: "The bank reports a transfer between accounts"}
 			return g
@@ -108,22 +108,6 @@ func (b *book) decide(r *row) *group {
 	return g
 }
 
-// investmentCategory reads a Plaid investment cash type. Money moving in or
-// out of the account is a transfer. Income only counts when it arrives.
-func investmentCategory(subtype string, debit bool) string {
-	switch strings.ToLower(subtype) {
-	case "deposit", "withdrawal", "contribution":
-		return model.TransferCategorySlug
-	case "dividend", "qualified dividend", "non-qualified dividend", "interest", "long-term capital gain", "short-term capital gain", "unqualified gain":
-		if !debit {
-			return model.IncomeCategorySlug
-		}
-	case "account fee", "legal fee", "management fee", "margin expense", "transfer fee", "trust fee", "fund fee", "miscellaneous fee":
-		return "fees-and-charges"
-	}
-	return ""
-}
-
 // suggest combines the ledger's own decision with the model's answer.
 func (b *book) suggest(threshold float64) {
 	answers := b.resolve()
@@ -147,6 +131,6 @@ func (b *book) suggest(threshold float64) {
 			continue
 		}
 		g.suggested = ai
-		g.suggested.ready = confident && !g.unsure && !g.first().trade() && !b.cats.isTransfer(ai.category) && !b.cats.isTransfer(ai.parent)
+		g.suggested.ready = confident && !g.unsure && !b.cats.uncounted(ai.category) && !b.cats.uncounted(ai.parent)
 	}
 }

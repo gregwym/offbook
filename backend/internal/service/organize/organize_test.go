@@ -6,10 +6,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
@@ -121,7 +123,8 @@ func TestInvestmentActivity(t *testing.T) {
 		ready                       bool
 	}{
 		{"cash", "deposit", "50", "transfer", true},
-		{"cash", "dividend", "5", "income", true},
+		{"cash", "dividend", "5", "dividends", true},
+		{"cash", "interest", "6", "income", true},
 		{"fee", "account fee", "-3", "fees-and-charges", true},
 		{"cash", "dividend", "-5", "", false},
 		// Brokers file rewards and dividends under a bare "transfer" too.
@@ -138,22 +141,22 @@ func TestInvestmentActivity(t *testing.T) {
 			t.Errorf("%s %s %s: got %+v ready=%v", c.kind, c.subtype, c.amount, g.Suggestion, g.Ready)
 		}
 	}
-	// A trade is one decision with both of its legs.
+	// A trade files itself, so it is never a question.
 	stock := model.Asset{Symbol: fmt.Sprintf("ORG%d", w.user), Kind: "equity"}
 	w.ok(w.db.Create(&stock).Error)
-	leg := func(t *model.Transaction) { t.AccountID, t.Kind = broker, model.KindTradeLeg }
-	shares := w.spend("", "2", leg, described("Bought 2 ORG @ 10"), func(t *model.Transaction) { t.AssetID = stock.ID }, reviewed)
-	cash := w.spend("", "-20", leg, described("Bought 2 ORG @ 10"), reviewed)
-	w.ok(w.db.Exec("UPDATE transactions SET transfer_pair_id = CASE id WHEN ? THEN ?::bigint ELSE ? END WHERE id IN (?, ?)", shares.ID, cash.ID, shares.ID, shares.ID, cash.ID).Error)
-	w.bank(shares, "investment", activity("buy", "buy"))
-	w.ok(w.db.Exec("UPDATE transactions SET source = 'plaid' WHERE id = ?", cash.ID).Error)
-	g := w.group(cash)
-	if len(g.Transactions) != 1 || g.Transactions[0].Amount != "-20" {
-		t.Fatalf("trade: %+v", g)
+	leg := func(asset int64, amount string) *model.Transaction {
+		return &model.Transaction{UserID: w.user, AccountID: broker, AssetID: asset, Kind: model.KindTradeLeg, Source: "manual",
+			Amount: decimal.RequireFromString(amount), TransactionDate: time.Now()}
 	}
-	out := w.apply(Decision{Key: g.Key, TransactionIDs: []int64{cash.ID}, CategoryID: w.category("fees-and-charges")})
-	if out.Updated != 2 || value(w.read(shares.ID).CategoryID) != w.category("fees-and-charges") {
-		t.Fatalf("both legs follow the decision: %+v", out)
+	shares, cash := leg(stock.ID, "2"), leg(w.usd, "-20")
+	w.ok(repository.NewTransactionRepository(w.db).CreateTradePair(w.Context(), shares, cash))
+	w.bank(shares, "investment", activity("buy", "buy"))
+	asked := w.model.questions()
+	w.run(true)
+	if v := w.view(); slices.ContainsFunc(v.Groups, func(g Group) bool {
+		return slices.ContainsFunc(g.Transactions, func(t Transaction) bool { return t.ID == shares.ID || t.ID == cash.ID })
+	}) || w.model.questions() != asked+len(cases)-1 {
+		t.Fatalf("a trade became a question: %d asked, %+v", w.model.questions()-asked, v.Groups)
 	}
 }
 

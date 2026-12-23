@@ -220,25 +220,8 @@ func newCreditCategoryBook(cats []model.Category) creditCategoryBook {
 	return book
 }
 
-func (b creditCategoryBook) isTransferCategory(cat *model.Category) bool {
-	if cat == nil {
-		return false
-	}
-	if cat.Slug == "transfer" {
-		return true
-	}
-	if cat.ParentID != nil {
-		if parent := b.byID[*cat.ParentID]; parent != nil && parent.Slug == "transfer" {
-			return true
-		}
-	}
-	return false
-}
-
-// treatment mirrors migration 000079 spend_lines for a positive credit-card
-// row: Transfer (including its subcategories) is excluded; Income and its
-// subcategories count as income; every other category offsets spending as a
-// refund.
+// treatment mirrors the spend_lines view for a positive credit-card row: it is
+// left out, counts as income, or offsets spending as a refund.
 func (b creditCategoryBook) treatment(cat *model.Category, needs bool) string {
 	if needs {
 		return "needs_category"
@@ -246,12 +229,9 @@ func (b creditCategoryBook) treatment(cat *model.Category, needs bool) string {
 	if cat == nil {
 		return "income"
 	}
-	if b.isTransferCategory(cat) {
+	parent := b.byID[value(cat.ParentID)]
+	if model.IsUncountedCategory(cat, parent) {
 		return "transfer"
-	}
-	var parent *model.Category
-	if cat.ParentID != nil {
-		parent = b.byID[*cat.ParentID]
 	}
 	if model.IsIncomeCategory(cat, parent) {
 		return "income"

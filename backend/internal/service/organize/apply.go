@@ -143,9 +143,9 @@ func (s *Service) settle(ctx context.Context, b *book) error {
 			}
 			seen := map[int64]time.Time{}
 			var ids []int64
-			for _, it := range g.items {
-				seen[it[0].ID] = it[0].UpdatedAt
-				ids = append(ids, it[0].ID)
+			for i := range g.rows {
+				seen[g.rows[i].ID] = g.rows[i].UpdatedAt
+				ids = append(ids, g.rows[i].ID)
 			}
 			rows, err := lockRows(ctx, tx, b.uid, ids)
 			if err != nil {
@@ -169,12 +169,11 @@ func (s *Service) settle(ctx context.Context, b *book) error {
 	})
 }
 
-// lockRows takes live flows and trades, with both legs of a trade.
+// lockRows takes the flows that are still there.
 func lockRows(ctx context.Context, tx *gorm.DB, uid int64, ids []int64) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Where("user_id = ? AND kind IN ? AND deleted_at IS NULL", uid, []string{model.KindFlow, model.KindTradeLeg}).
-		Where("id IN ? OR (kind = ? AND transfer_pair_id IN ?)", ids, model.KindTradeLeg, ids).
+		Where("user_id = ? AND kind = ? AND deleted_at IS NULL AND id IN ?", uid, model.KindFlow, ids).
 		Order("id").Find(&rows).Error
 	return rows, err
 }

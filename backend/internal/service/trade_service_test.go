@@ -93,6 +93,12 @@ func TestTradeService_Record_Buy_WritesPairAndPositions(t *testing.T) {
 	if rec.SecurityLeg.Kind != model.KindTradeLeg || rec.CashLeg.Kind != model.KindTradeLeg {
 		t.Errorf("leg kinds = (%q, %q), want both %q", rec.SecurityLeg.Kind, rec.CashLeg.Kind, model.KindTradeLeg)
 	}
+	buys := systemCategoryID(t, model.InvestmentBuysCategorySlug)
+	for _, leg := range []*model.Transaction{rec.SecurityLeg, rec.CashLeg} {
+		if leg.CategoryID == nil || *leg.CategoryID != buys {
+			t.Errorf("leg category = %v, want Investment Buys", leg.CategoryID)
+		}
+	}
 	if rec.SecurityPosition == nil || !rec.SecurityPosition.Quantity.Equal(decimal.NewFromInt(10)) {
 		t.Errorf("security position qty = %v, want 10", rec.SecurityPosition)
 	}

@@ -4,6 +4,8 @@ Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the
 
 > **Superseded in part by [ADR 0039](0039-reconciliation-unmatched-transfers.md) (#937):** the **Possible transfers** queue, confirmation, dismissal and their routes, MCP actions and history view are removed. Category-based reporting remains; reconciliation hints for one-sided Transfer rows now live under a mismatched checkpoint and are computed on read. [ADR 0045](0045-one-connection-per-account.md) removed the remaining links between transfer rows and the `is_transfer` flag.
 
+> **Extended by [ADR 0047](0047-investment-categories.md):** Investment Buys and Investment Sells are left out in the same way.
+
 ## Context
 
 `spend_lines` excluded a row when it was flagged `is_transfer`, when an unconfirmed opposite-amount row existed in another account within three days, or when it was in the Transfer category. The amount check ran a correlated lookup for every row on every report, so Insights, recurring charges and the spending drill-down slowed as history grew. It also excluded unrelated rows that happened to share an amount, such as a paycheck and a purchase. Owners already file their real transfers under Transfer, so the category is the reliable signal.

@@ -153,20 +153,19 @@ func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) 
 }
 
 // Rows lists what the owner can decide: the unreviewed inbox and investment
-// activity without a category. With since, also every other visible flow or
-// trade the owner has not settled from then on.
+// activity without a category. With since, also every other visible flow the
+// owner has not settled from then on. Trades file themselves (ADR 0047).
 func (r ClassificationRepository) Rows(ctx context.Context, uid int64, since *time.Time) ([]model.Transaction, error) {
 	inbox := (&transactionRepo{db: r.db}).filtered(ctx, uid, TransactionFilter{Reviewed: new(false)}).Select("id")
 	open := r.db.Where("t.source = 'plaid' AND t.category_id IS NULL AND t.categorization_method IS NULL")
 	if since != nil {
-		open = r.db.Where("NOT txn_in_transfer_category(t.category_id) AND (t.reviewed_at IS NULL OR t.reviewed_at < ?)", *since)
+		open = r.db.Where("NOT txn_in_uncounted_category(t.category_id) AND (t.reviewed_at IS NULL OR t.reviewed_at < ?)", *since)
 	}
 	var rows []model.Transaction
 	err := r.db.WithContext(ctx).Table("transactions AS t").
 		Where("t.user_id = ? AND t.deleted_at IS NULL", uid).
 		Where(r.db.Where("t.id IN (?)", inbox).Or(r.db.
-			Where("t.kind IN ? AND NOT t.pending AND t.hidden_at IS NULL AND t.restored_after_user_delete_at IS NULL",
-				[]string{model.KindFlow, model.KindTradeLeg}).
+			Where("t.kind = ? AND NOT t.pending AND t.hidden_at IS NULL AND t.restored_after_user_delete_at IS NULL", model.KindFlow).
 			Where("NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)").
 			Where(open))).
 		Order("t.id").Find(&rows).Error
@@ -178,8 +177,8 @@ func (r ClassificationRepository) Rows(ctx context.Context, uid int64, since *ti
 func (r ClassificationRepository) History(ctx context.Context, uid, accountID int64, limit int) ([]model.Transaction, map[int64]bool, error) {
 	db := r.db.WithContext(ctx)
 	var rows []model.Transaction
-	if err := db.Where("user_id = ? AND account_id = ? AND category_id IS NOT NULL AND kind IN ? AND hidden_at IS NULL AND deleted_at IS NULL",
-		uid, accountID, []string{model.KindFlow, model.KindTradeLeg}).
+	if err := db.Where("user_id = ? AND account_id = ? AND category_id IS NOT NULL AND kind = ? AND hidden_at IS NULL AND deleted_at IS NULL",
+		uid, accountID, model.KindFlow).
 		Order("transaction_date DESC, id DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, nil, err
 	}

@@ -53,10 +53,10 @@ func (all CategoryCatalog) CheckUpdate(id int64, name string, parentID *int64) (
 	if !ok {
 		return "", ErrCategoryNotFound
 	}
+	if value(parentID) != value(c.ParentID) && c.IsRoleCategory() {
+		return "", ErrCategoryRoleProtected
+	}
 	if parentID != nil && value(parentID) != value(c.ParentID) {
-		if c.IsRoleCategory() {
-			return "", ErrCategoryRoleProtected
-		}
 		if err := all.checkParent(parentID); err != nil || *parentID == id {
 			return "", ErrInvalidParent
 		}

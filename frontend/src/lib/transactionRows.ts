@@ -47,10 +47,12 @@ export function tradePartners(transactions: Transaction[]): Map<number, Transact
   return partners
 }
 
-// excludedAsTransfer: an unsplit Transfer-category row (#461) is already left
-// out of spending, income and budgets.
-export function excludedAsTransfer(tx: Transaction, category: Category | undefined): boolean {
-  return (tx.splits?.length ?? 0) === 0 && category?.slug === 'transfer'
+const uncountedSlugs = new Set(['transfer', 'investment-buys', 'investment-sells'])
+
+// uncounted: an unsplit row filed as a transfer or a trade (#461) is already
+// left out of spending, income and budgets.
+export function uncounted(tx: Transaction, category: Category | undefined): boolean {
+  return (tx.splits?.length ?? 0) === 0 && uncountedSlugs.has(category?.slug ?? '')
 }
 
 export function mapByID<T extends { id: number }>(items: T[]): Map<number, T> {
