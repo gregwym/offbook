@@ -63,6 +63,14 @@ func TestMigration000090_FilesWhatAccountsEarned(t *testing.T) {
 		{name: "Interest", amount: "8", product: "investment", payload: `{"type":"transfer","subtype":"transfer"}`, method: "manual", wantMethod: "manual"},
 		{name: "Interest", amount: "-8", product: "investment", payload: `{"type":"transfer","subtype":"transfer"}`},
 		{name: "CREDIT", amount: "8", product: "investment", payload: `{"type":"transfer","subtype":"transfer"}`},
+		{name: "CASH BACK REWARD", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, want: "rewards", wantMethod: "plaid_default"},
+		{name: "Cash Redemption", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, category: "transfer", method: "plaid_default", want: "rewards", wantMethod: "plaid_default"},
+		{name: "CASH BACK REWARD", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, category: "transfer", method: "manual", want: "transfer", wantMethod: "manual"},
+		{name: "CASH BACK REWARD", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, category: "transfer", method: "rule", want: "transfer", wantMethod: "rule"},
+		{name: "CASH BACK REWARD", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, category: "transfer", method: "ai", want: "transfer", wantMethod: "ai"},
+		{name: "CASH BACK REWARD", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, method: "manual", wantMethod: "manual"},
+		{name: "CASH BACK REWARD", amount: "-8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, category: "transfer", method: "plaid_default", want: "transfer", wantMethod: "plaid_default"},
+		{name: "FROM REWARDS CHECKING", amount: "8", product: "bank", payload: `{"personal_finance_category":{"primary":"TRANSFER_IN","detailed":"TRANSFER_IN_OTHER_TRANSFER_IN"}}`, category: "transfer", method: "plaid_default", want: "transfer", wantMethod: "plaid_default"},
 		{name: "ACH DEPOSIT", amount: "8", product: "investment", payload: `{"type":"cash","subtype":"deposit"}`, category: "transfer", method: "plaid_default", want: "transfer", wantMethod: "plaid_default"},
 	}
 	for i := range entries {
