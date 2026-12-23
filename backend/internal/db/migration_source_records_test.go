@@ -52,7 +52,7 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 			VALUES ($1, $2, $3, CASE WHEN $2::bigint = $8::bigint THEN 'trade_leg' ELSE 'flow' END, $4, $5, $6, '2026-05-01', NULLIF($7::text, ''), NULLIF($7::text, '')) RETURNING id`,
 			user, account, asset, amount, source, name, bankID, broker)
 	}
-	record := func(item, account int64, product, key, digest, amount, name, outcome, reason, at string, transaction int64) int64 {
+	record := func(item int64, account any, product, key, digest, amount, name, outcome, reason, at string, transaction int64) int64 {
 		return id(`INSERT INTO plaid_source_rows (user_id, plaid_item_id, account_id, provider_account_id, provider_id, product, event, booked_date, payload_digest, first_request_id, first_seen_at, last_seen_at, outcome, reason, transaction_id, payload)
 			VALUES ($1, $2, $3, 'bank', $4, $5, 'added', '2026-05-01', $6, 'request', $7::timestamptz, $7::timestamptz, $8, $9, NULLIF($10::bigint, 0), json_build_object('amount', $11::numeric, 'name', $12::text)) RETURNING id`,
 			user, item, account, key, product, digest, at, outcome, reason, transaction, amount, name)
@@ -84,6 +84,8 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 	// Moved by the owner: the bank still reports it for the checking account.
 	rent := entry(savings, usd, "-8", "plaid", "RENT", "rent")
 	record(first, checking, "bank", "rent", "r", "8", "RENT", "booked", "", "2026-05-01", rent)
+	// Reported again while the connection followed none of the accounts.
+	record(second, nil, "bank", "rent", "r", "8", "RENT", "pending_review", "no_account", "2026-05-02", 0)
 	// A trade a file brought in and the bank reported too.
 	fileShares, fileCash := entry(broker, stock, "4", "csv", "BUY", ""), entry(broker, usd, "-40", "csv", "BUY", "")
 	if _, err := conn.Exec(`UPDATE transactions SET transfer_pair_id = CASE id WHEN $1 THEN $2::bigint ELSE $1 END WHERE id IN ($1, $2)`, fileShares, fileCash); err != nil {
@@ -136,6 +138,7 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 		"plaid trade current booked 2":                                                {shares, cash},
 		"plaid lunch current linked -7":                                               {lunch, 0},
 		"plaid unsure current pending_review possible_overlap -7":                     {},
+		"plaid rent pending_review no_account":                                        {},
 		"plaid rent current booked -8":                                                {rent, 0},
 		"plaid both current linked -7":                                                {fileShares, fileCash},
 		"csv line-4 current booked -7 job=true":                                       {fileShares, fileCash},
