@@ -35,16 +35,16 @@ type Provider interface {
 	// Fetch returns observations for the given (already Supports-filtered)
 	// assets, priced in the quote asset. Assets the upstream can't quote —
 	// unknown symbol, unsupported quote currency — are silently omitted
-	// from the result; the caller reports them as skipped. An error means
-	// the upstream call itself failed.
+	// from the result; the caller reports them as skipped. When the upstream
+	// fails partway, the quotes already fetched come back with the error.
 	Fetch(ctx context.Context, assets []model.Asset, quote model.Asset) ([]Quote, error)
 }
 
 // Providers lists the sources behind both the button and the daily refresh.
-// CoinGecko covers crypto, Frankfurter covers currencies and Stooq covers US
-// securities. Alpha Vantage backs Stooq up when there is a key for it.
+// CoinGecko covers crypto and Frankfurter covers currencies. Alpha Vantage
+// covers US stocks, ETFs and funds, and needs its free key.
 func Providers(alphaVantageKey string) []Provider {
-	list := []Provider{NewCoinGecko(), NewFrankfurter(), NewStooq()}
+	list := []Provider{NewCoinGecko(), NewFrankfurter()}
 	if alphaVantageKey != "" {
 		list = append(list, NewAlphaVantage(alphaVantageKey))
 	}
