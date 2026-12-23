@@ -7,8 +7,8 @@ export async function getOrganize(): Promise<OrganizeView> {
 }
 
 // The size of asking the model again about everything. Never calls the model.
-export async function estimateOrganizeRun(prompt: string): Promise<OrganizeEstimate> {
-  const res = await apiClient.post<ApiItem<OrganizeEstimate>>('/organize/estimate', { prompt })
+export async function estimateOrganizeRun(): Promise<OrganizeEstimate> {
+  const res = await apiClient.post<ApiItem<OrganizeEstimate>>('/organize/estimate')
   return res.data.data
 }
 
@@ -19,8 +19,8 @@ export async function getOrganizeRun(): Promise<OrganizeRun | null> {
 
 // Asks the model about what it has not answered, or about everything again.
 // It runs on the server and continues without this page.
-export async function startOrganizeRun(input: { everything: boolean, prompt?: string }): Promise<OrganizeRun | null> {
-  const res = await apiClient.post<ApiItem<OrganizeRun | null>>('/organize/run', input)
+export async function startOrganizeRun(everything: boolean): Promise<OrganizeRun | null> {
+  const res = await apiClient.post<ApiItem<OrganizeRun | null>>('/organize/run', { everything })
   return res.data.data
 }
 

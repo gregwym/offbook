@@ -20,10 +20,9 @@ const (
 )
 
 // Start begins or continues the owner's run. With everything it asks again
-// about every transaction, optionally with other guidance, and replaces the
-// run before it. Otherwise it continues where the last run stopped, including
+// about every transaction and replaces the run before it. Otherwise it continues where the last run stopped, including
 // answers that could not be read.
-func (s *Service) Start(ctx context.Context, uid int64, everything bool, prompt string) (*model.ClassificationRun, error) {
+func (s *Service) Start(ctx context.Context, uid int64, everything bool) (*model.ClassificationRun, error) {
 	target, err := s.target(ctx)
 	if err != nil {
 		return nil, err
@@ -37,7 +36,7 @@ func (s *Service) Start(ctx context.Context, uid int64, everything bool, prompt 
 	}
 	switch {
 	case everything:
-		run = s.everything(uid, prompt)
+		run = s.everything(uid)
 		if err := s.runs.DeleteOwnerRun(ctx, uid); err != nil {
 			return nil, err
 		}
@@ -72,12 +71,9 @@ func (s *Service) Start(ctx context.Context, uid int64, everything bool, prompt 
 }
 
 // everything is a run that asks about every transaction from now on.
-func (s *Service) everything(uid int64, prompt string) *model.ClassificationRun {
-	if prompt == categorization.DefaultGuidance {
-		prompt = ""
-	}
+func (s *Service) everything(uid int64) *model.ClassificationRun {
 	return &model.ClassificationRun{
-		UserID: uid, Trigger: model.ClassifyOwner, Since: new(s.now().UTC().Truncate(time.Microsecond)), Prompt: prompt,
+		UserID: uid, Trigger: model.ClassifyOwner, Since: new(s.now().UTC().Truncate(time.Microsecond)),
 	}
 }
 
@@ -271,8 +267,7 @@ func (s *Service) autoUser(ctx context.Context, uid int64, since time.Time) erro
 	if last != nil && last.State == model.RunFailed && s.now().Before(last.UpdatedAt.Add(retryAfter(last.ErrorCode))) {
 		return nil
 	}
-	// Automatic runs follow the guidance of the owner's current run, so their
-	// answers show up there too.
+	// Automatic runs share the answers of the owner's current run.
 	owner, err := s.runs.OwnerRun(ctx, uid)
 	if err != nil {
 		return err
@@ -352,9 +347,8 @@ type Estimate struct {
 	Effort       string `json:"effort"`
 }
 
-func (s *Service) Estimate(ctx context.Context, uid int64, prompt string) (*Estimate, error) {
-	run := s.everything(uid, prompt)
-	b, err := s.load(ctx, uid, run, nil)
+func (s *Service) Estimate(ctx context.Context, uid int64) (*Estimate, error) {
+	b, err := s.load(ctx, uid, s.everything(uid), nil)
 	if err != nil {
 		return nil, err
 	}
@@ -371,7 +365,7 @@ func (s *Service) Estimate(ctx context.Context, uid int64, prompt string) (*Esti
 	}
 	out := &Estimate{Questions: len(asks), Effort: b.target.Effort, Calls: 1}
 	chars := len(categorization.CategoryReviewSystemPrompt) + len(categorization.BuildCategoryReviewPrompt(input))
-	system := len(categorization.SystemPrompt(run.Prompt))
+	system := len(categorization.SystemPrompt(b.preferences))
 	for rest := asks; len(rest) > 0; out.Calls++ {
 		next := b.batch(rest, max(s.Batch, 1))
 		candidates := make([]categorization.Candidate, len(next))

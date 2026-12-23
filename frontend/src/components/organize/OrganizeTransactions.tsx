@@ -3,7 +3,7 @@ import { chooseNew, draftProblem, number, proposals, rowsFor, transactions } fro
 import { useAuthStore } from '../../store/authStore'
 import { ModalShell } from '../ModalShell'
 import { NewCategoryDialog } from '../NewCategoryDialog'
-import { AnalysisStatus, ReanalyzePanel } from './Analysis'
+import { AnalysisStatus, PreferencesPanel } from './Analysis'
 import { CategorySuggestions } from './CategorySuggestions'
 import { Impact } from './Impact'
 import { NewCategoryEditor } from './NewCategoryEditor'
@@ -41,7 +41,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
   const first = suggested.length ? 0 : 1
   const current = Math.max(step, first)
   const model = view?.model?.split(' / ').pop() ?? ''
-  const working = !!view && !saved && !active(run) && !o.estimate
+  const working = !!view && !saved && !active(run) && !o.estimate && !o.editing
   const reviewing = working && rows.length > 0
   const addingRow = adding && rows.find(r => r.key === adding.key)
 
@@ -89,16 +89,17 @@ export function OrganizeTransactions({ onChange, accountName }: {
           </div>
         </>}
         {!saved && run && <AnalysisStatus run={run} busy={!!busy} onPause={() => void o.pause()}
-          onContinue={() => void o.analyze({ everything: false })} onDiscard={o.discard} />}
-        {o.estimate && view && <ReanalyzePanel model={model} estimate={o.estimate} original={view.default_prompt} prompt={run?.prompt || view.default_prompt}
-          busy={!!busy} onStart={prompt => void o.analyze({ everything: true, prompt })} onCancel={o.cancelOffer} />}
+          onContinue={() => void o.analyze()} onDiscard={o.discard} />}
+        {(o.estimate || o.editing) && view && <PreferencesPanel model={model} estimate={o.estimate} preferences={view.preferences} rules={view.rules}
+          busy={!!busy} onSave={text => void o.savePreferences(text)} onCancel={o.closePanel} />}
         {working && current < 2 && view.model && <section aria-label="Analysis" className={bar}>
           <span className="text-gray-600">{view.pending
             ? `${number(view.pending)} ${view.pending === 1 ? 'merchant' : 'merchants'} not analyzed yet. Nothing is sent to ${model} until you choose.`
             : 'Changed models or categories?'}</span>
           <div className="flex flex-wrap items-center gap-3">
             {view.pending > 0 && <button type="button" disabled={!!busy} className={primary}
-              onClick={() => void o.analyze({ everything: false })}>Analyze new merchants</button>}
+              onClick={() => void o.analyze()}>Analyze new merchants</button>}
+            <button type="button" disabled={!!busy} className={link} onClick={o.edit}>Preferences</button>
             <button type="button" disabled={!!busy} className={link} onClick={() => void o.offer()}>Re-analyze all merchants</button>
           </div>
         </section>}

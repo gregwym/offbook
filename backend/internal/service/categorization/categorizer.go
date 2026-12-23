@@ -15,24 +15,22 @@ type CategoryOption struct {
 }
 
 type ChoiceHistory struct {
-	Category   string `json:"category"`
-	Count      int    `json:"count,omitempty"`
-	Source     string `json:"source,omitempty"`
-	Direction  string `json:"direction,omitempty"`
-	Correction bool   `json:"correction,omitempty"`
+	Category  string `json:"category"`
+	Count     int    `json:"count,omitempty"`
+	Source    string `json:"source,omitempty"`
+	Direction string `json:"direction,omitempty"`
+	Corrected bool   `json:"corrected,omitempty"`
 }
 
-// HistoryExample is one account-scoped, sanitized prior transaction used as a
-// positive, negative or correction example. Model predictions can appear as
+// HistoryExample is one account-scoped, sanitized prior transaction. Model predictions can appear as
 // examples but are always labelled as predictions, never user confirmation.
 type HistoryExample struct {
-	Relation        string `json:"relation,omitempty"`
 	MerchantName    string `json:"merchant,omitempty"`
 	TransactionName string `json:"transaction_name,omitempty"`
 	Category        string `json:"category,omitempty"`
 	Direction       string `json:"direction,omitempty"`
 	Source          string `json:"source,omitempty"`
-	Correction      bool   `json:"correction,omitempty"`
+	Corrected       bool   `json:"corrected,omitempty"`
 }
 
 type ProposalSummary struct {
@@ -71,9 +69,6 @@ type Candidate struct {
 	Amounts         []string          `json:"amounts,omitempty"`
 	Dates           []string          `json:"dates,omitempty"`
 	Currency        string            `json:"currency,omitempty"`
-	Asset           string            `json:"asset,omitempty"`
-	Pending         bool              `json:"pending,omitempty"`
-	Kind            string            `json:"kind,omitempty"`
 	History         []ChoiceHistory   `json:"history,omitempty"`
 	Examples        []HistoryExample  `json:"examples,omitempty"`
 	PriorProposals  []ProposalSummary `json:"prior_proposals,omitempty"`

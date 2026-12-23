@@ -49,6 +49,7 @@ func TestUserSettingsPriceRefresh(t *testing.T) {
 	expect(http.MethodPatch, `{"preferred_model":"old"}`, http.StatusBadRequest, "INVALID_REQUEST")
 	expect(http.MethodPatch, `{"auto_price_refresh":true}`, http.StatusOK, `"auto_price_refresh":true`)
 	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":true`)
+	expect(http.MethodPatch, `{"classification_preferences":" Costco is Groceries. "}`, http.StatusOK, `"auto_price_refresh":true,"classification_preferences":"Costco is Groceries."`)
 	expect(http.MethodPatch, `{"auto_price_refresh":false}`, http.StatusOK, `"auto_price_refresh":false`)
-	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":false`)
+	expect(http.MethodGet, "", http.StatusOK, `"auto_price_refresh":false,"classification_preferences":"Costco is Groceries."`)
 }

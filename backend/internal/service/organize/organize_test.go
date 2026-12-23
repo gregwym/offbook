@@ -366,7 +366,7 @@ func TestTheModelSeesNoIdentifiers(t *testing.T) {
 			t.Errorf("prompt contains %q", secret)
 		}
 	}
-	if !strings.Contains(prompt, "Corner Shop Two") || !strings.Contains(prompt, "Shopping") {
+	if !strings.Contains(prompt, "Corner Shop Two") || !strings.Contains(prompt, "shopping") {
 		t.Errorf("prompt lacks the name or how similar ones were filed: %s", prompt)
 	}
 }
@@ -375,7 +375,7 @@ func TestNothingWorksWithoutAModel(t *testing.T) {
 	w := newWorld(t)
 	w.target = nil
 	known := w.bank(w.spend("Sure Food", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
-	if _, err := w.svc.Start(context.Background(), w.user, false, ""); err != service.ErrCategorizationSettings {
+	if _, err := w.svc.Start(context.Background(), w.user, false); err != service.ErrCategorizationSettings {
 		t.Fatalf("start: %v", err)
 	}
 	if g := w.group(known); !g.Ready || g.Pending {

@@ -10,7 +10,7 @@ import { OrganizeTransactions } from './OrganizeTransactions'
 
 const API = '/api/v1'
 const run = (more: Partial<OrganizeRun> = {}): OrganizeRun => ({
-  id: 1, state: 'running', prompt: '', total: 2, remaining: 1, failed: 0, created_at: '2026-06-01T12:00:00Z', updated_at: '2026-06-01T12:00:00Z', ...more,
+  id: 1, state: 'running', total: 2, remaining: 1, failed: 0, created_at: '2026-06-01T12:00:00Z', updated_at: '2026-06-01T12:00:00Z', ...more,
 })
 
 // A stand-in server: `state.view` is what it suggests, `sent` what it was asked.
@@ -21,8 +21,14 @@ function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}) {
   server.use(
     http.get(`${API}/organize`, () => ok(state.view)),
     http.get(`${API}/organize/run`, () => ok(state.view.run)),
-    http.post(`${API}/organize/estimate`, async ({ request }) => {
-      sent.push(['estimate', await request.json()])
+    http.patch(`${API}/me/settings`, async ({ request }) => {
+      const change = await request.json() as { classification_preferences: string }
+      sent.push(['preferences', change.classification_preferences])
+      state.view = { ...state.view, preferences: change.classification_preferences }
+      return ok({ user_id: 1, auto_price_refresh: false, ...change })
+    }),
+    http.post(`${API}/organize/estimate`, () => {
+      sent.push(['estimate'])
       return ok({ questions: 12, calls: 1, input_tokens: 2500, output_tokens: 500, effort: 'low' })
     }),
     http.post(`${API}/organize/run`, async ({ request }) => {
@@ -168,7 +174,7 @@ it('asks the model only when told to, follows the analysis and continues after a
   expect(sent.every(([what, body]) => what === 'run' && !(body as { everything: boolean }).everything)).toBe(true)
 })
 
-it('shows the size of a full re-analysis before starting it, with an editable prompt', async () => {
+it('shows the size of a full re-analysis before starting it, and saves preferences first', async () => {
   const { sent } = serve(view([]))
   await open()
   expect(screen.getByText('Nothing to organize.')).toBeVisible()
@@ -176,12 +182,25 @@ it('shows the size of a full re-analysis before starting it, with an editable pr
   expect(await screen.findByText(/12 merchants · 1 AI call · about 3k tokens/)).toBeVisible()
   press('Cancel')
   press('Re-analyze all merchants')
-  const prompt = await screen.findByLabelText('Classification prompt')
-  expect(prompt).toHaveValue('Sort these.')
-  fireEvent.change(prompt, { target: { value: 'Coffee is Dining.' } })
+  const preferences = await screen.findByLabelText('Your preferences (optional)')
+  expect(preferences).toHaveValue('')
+  fireEvent.change(preferences, { target: { value: ' Coffee is Dining. ' } })
   press('Start')
   await screen.findByText('Analyzing transactions')
-  expect(sent.at(-1)).toEqual(['run', { everything: true, prompt: 'Coffee is Dining.' }])
+  expect(sent.slice(-2)).toEqual([['preferences', 'Coffee is Dining.'], ['run', { everything: true }]])
+})
+
+it('keeps preferences for later without starting an analysis', async () => {
+  const { sent } = serve(view([kiosk], { preferences: 'Tea is Dining.' }))
+  await open()
+  press('Preferences')
+  expect(screen.getByText('Sort these.')).toBeInTheDocument()
+  const box = screen.getByLabelText('Your preferences (optional)')
+  expect(box).toHaveValue('Tea is Dining.')
+  fireEvent.change(box, { target: { value: '' } })
+  press('Save')
+  expect(await screen.findByRole('button', { name: 'Category for Kiosk' })).toBeVisible()
+  expect(sent).toEqual([['preferences', '']])
 })
 
 it('asks before discarding an analysis together with choices', async () => {

@@ -22,7 +22,6 @@ type ClassificationRun struct {
 	State   string `gorm:"not null" json:"state"`
 	// Since is set when the owner asked again about every transaction.
 	Since       *time.Time `json:"since,omitempty"`
-	Prompt      string     `gorm:"not null" json:"prompt"`
 	Total       int        `gorm:"not null" json:"total"`
 	Remaining   int        `gorm:"not null" json:"remaining"`
 	Failed      int        `gorm:"not null" json:"failed"`

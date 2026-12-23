@@ -103,6 +103,8 @@ type book struct {
 	target *service.ResolvedProvider
 	run    *model.ClassificationRun
 	auto   bool
+	// preferences are the owner's own classification rules.
+	preferences string
 
 	cats    categories
 	options []categorization.CategoryOption
@@ -134,6 +136,9 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		}
 	}
 	if b.answers, err = s.runs.Answers(ctx, uid, since); err != nil {
+		return nil, err
+	}
+	if b.preferences, err = s.preferences(ctx, uid); err != nil {
 		return nil, err
 	}
 	cats, err := repository.NewCategoryRepository(s.db).List(ctx, uid)
@@ -187,7 +192,8 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		b.groups = append(b.groups, g)
 	}
 	for _, c := range b.cats.order {
-		if !b.cats.uncounted(c.ID) {
+		// Trades file themselves, so the model never needs their categories.
+		if c.Slug != model.InvestmentBuysCategorySlug && c.Slug != model.InvestmentSellsCategorySlug {
 			b.options = append(b.options, categorization.CategoryOption{
 				ID: c.ID, Slug: c.Slug, Name: c.Name, Parent: b.cats.byID[value(c.ParentID)].Slug, Count: counts[c.ID],
 			})
@@ -238,17 +244,13 @@ func boolInt(v bool) int {
 // question identifies what the model would be asked, wherever and whenever
 // it is asked: the same words from the same account in the same direction.
 // Amounts, dates and references that differ per transaction stay out, so one
-// answer serves every repeat.
+// answer serves every repeat. Other preferences make it another question.
 func (b *book) question(r *row, merchant string) string {
 	var destination []any
 	if b.target != nil {
 		destination = []any{b.target.ConnectionID, b.target.Provider, b.target.Endpoint, b.target.Model, b.target.Effort}
 	}
-	prompt := ""
-	if b.run != nil {
-		prompt = b.run.Prompt
-	}
-	return digest(destination, prompt, r.AccountID, r.AssetID, r.Amount.IsNegative(), words(merchant), words(transactionName(&r.Transaction)),
+	return digest(destination, b.preferences, r.AccountID, r.AssetID, r.Amount.IsNegative(), words(merchant), words(transactionName(&r.Transaction)),
 		r.bank.Product, r.bank.Primary, r.bank.Detailed, r.bank.Kind, r.bank.Subtype)
 }
 

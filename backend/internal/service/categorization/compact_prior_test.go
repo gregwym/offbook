@@ -21,10 +21,10 @@ func TestBuildCompactPromptDeduplicatesPriorProposals(t *testing.T) {
 	if got := strings.Count(prompt, "Investments"); got != 1 {
 		t.Fatalf("prior parent repeated %d times:\n%s", got, prompt)
 	}
-	if !strings.Contains(prompt, "0,,Rewards,Investments,3") {
+	if !strings.Contains(prompt, "\n,Rewards,Investments,3") {
 		t.Fatalf("prior row missing from compact prompt:\n%s", prompt)
 	}
-	if got := strings.Count(prompt, "PRIOR\nref,category,name,parent,count"); got != 1 {
+	if got := strings.Count(prompt, "SUGGESTED\ncategory,new_name,parent,count"); got != 1 {
 		t.Fatalf("prior header count %d:\n%s", got, prompt)
 	}
 	// Different counts remain separate facts rather than silently merging.

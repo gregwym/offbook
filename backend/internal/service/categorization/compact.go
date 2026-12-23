@@ -32,15 +32,12 @@ func BuildCompactPrompt(candidates []Candidate, options []CategoryOption) string
 	}
 
 	section("ACCOUNT")
-	account := []string{"account_type", "institution", "currency"}
+	account := [][]string{{"type", "institution", "currency"}}
 	if len(candidates) > 0 {
-		account = []string{
-			sanitizeCSV(candidates[0].AccountType),
-			sanitizeCSV(candidates[0].Institution),
-			sanitizeCSV(candidates[0].AccountCurrency),
-		}
+		c := candidates[0]
+		account = append(account, []string{cleanCSV(c.AccountType), cleanCSV(c.Institution), cleanCSV(c.AccountCurrency)})
 	}
-	write([][]string{account})
+	write(account)
 
 	section("CATEGORIES")
 	catRows := [][]string{{"slug", "name", "parent", "count"}}
@@ -49,33 +46,33 @@ func BuildCompactPrompt(candidates []Candidate, options []CategoryOption) string
 	}
 	write(catRows)
 
-	section("STATS")
-	statRows := [][]string{{"ref", "category", "direction", "source", "count", "correction"}}
+	section("HISTORY")
+	statRows := [][]string{{"ref", "category", "direction", "source", "count", "corrected"}}
 	for _, c := range candidates {
 		for _, h := range c.History {
 			statRows = append(statRows, []string{
 				strconv.Itoa(c.Ref), cleanCSV(h.Category), cleanCSV(h.Direction),
-				cleanCSV(h.Source), strconv.Itoa(h.Count), strconv.FormatBool(h.Correction),
+				cleanCSV(h.Source), strconv.Itoa(h.Count), strconv.FormatBool(h.Corrected),
 			})
 		}
 	}
 	write(statRows)
 
 	section("EXAMPLES")
-	exampleRows := [][]string{{"ref", "relation", "merchant", "transaction_name", "category", "direction", "source", "correction"}}
+	exampleRows := [][]string{{"ref", "merchant", "transaction_name", "category", "direction", "source", "corrected"}}
 	for _, c := range candidates {
 		for _, ex := range c.Examples {
 			exampleRows = append(exampleRows, []string{
-				strconv.Itoa(c.Ref), cleanCSV(ex.Relation), cleanCSV(ex.MerchantName),
+				strconv.Itoa(c.Ref), cleanCSV(ex.MerchantName),
 				cleanCSV(ex.TransactionName), cleanCSV(ex.Category), cleanCSV(ex.Direction),
-				cleanCSV(ex.Source), strconv.FormatBool(ex.Correction),
+				cleanCSV(ex.Source), strconv.FormatBool(ex.Corrected),
 			})
 		}
 	}
 	write(exampleRows)
 
-	section("PRIOR")
-	priorRows := [][]string{{"ref", "category", "name", "parent", "count"}}
+	section("SUGGESTED")
+	priorRows := [][]string{{"category", "new_name", "parent", "count"}}
 	// Every pending candidate in a batch shares the same cross-batch summary;
 	// write each distinct proposal once instead of repeating it per candidate.
 	seenPrior := map[string]bool{}
@@ -87,7 +84,7 @@ func BuildCompactPrompt(candidates []Candidate, options []CategoryOption) string
 			}
 			seenPrior[key] = true
 			priorRows = append(priorRows, []string{
-				strconv.Itoa(c.Ref), cleanCSV(p.Category), cleanCSV(p.Name),
+				cleanCSV(p.Category), cleanCSV(p.Name),
 				cleanCSV(p.Parent), strconv.Itoa(p.Count),
 			})
 		}
@@ -98,7 +95,7 @@ func BuildCompactPrompt(candidates []Candidate, options []CategoryOption) string
 	txRows := [][]string{{
 		"ref", "merchant", "transaction_name", "descriptions", "bank", "bank_primary",
 		"bank_kind", "bank_subtype", "bank_confidence", "direction", "count", "current",
-		"pending", "kind", "currency", "asset", "amounts", "dates",
+		"currency", "amounts", "dates",
 	}}
 	for _, c := range candidates {
 		merchant, txn := "", ""
@@ -111,8 +108,7 @@ func BuildCompactPrompt(candidates []Candidate, options []CategoryOption) string
 			cleanJoin(c.Descriptions), cleanCSV(c.Bank), cleanCSV(c.BankPrimary),
 			cleanCSV(c.BankKind), cleanCSV(c.BankSubtype), cleanCSV(c.BankConfidence),
 			cleanCSV(c.AmountSign), strconv.Itoa(c.Count), cleanCSV(c.Current),
-			strconv.FormatBool(c.Pending), cleanCSV(c.Kind), cleanCSV(c.Currency),
-			cleanCSV(c.Asset), cleanJoin(c.Amounts), cleanJoin(c.Dates),
+			cleanCSV(c.Currency), cleanJoin(c.Amounts), cleanJoin(c.Dates),
 		})
 	}
 	write(txRows)

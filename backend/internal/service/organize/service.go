@@ -129,11 +129,14 @@ type View struct {
 	// Inbox is how many transactions still need review.
 	Inbox int `json:"inbox"`
 	// Pending is how many questions the model has not answered.
-	Pending       int                      `json:"pending"`
-	Model         string                   `json:"model,omitempty"`
-	DefaultPrompt string                   `json:"default_prompt"`
-	Run           *model.ClassificationRun `json:"run"`
-	Suggestions   []CategorySuggestion     `json:"suggestions,omitempty"`
+	Pending int    `json:"pending"`
+	Model   string `json:"model,omitempty"`
+	// Preferences are the owner's own classification rules; Rules are the
+	// fixed ones every request starts with.
+	Preferences string                   `json:"preferences"`
+	Rules       string                   `json:"rules"`
+	Run         *model.ClassificationRun `json:"run"`
+	Suggestions []CategorySuggestion     `json:"suggestions,omitempty"`
 }
 
 // View builds the current decisions. It never writes and never asks the
@@ -149,7 +152,7 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 	}
 	out := &View{
 		Groups: b.display(), Inbox: b.inbox, Pending: len(b.pending()),
-		DefaultPrompt: categorization.DefaultGuidance, Run: run,
+		Preferences: b.preferences, Rules: categorization.SystemPrompt(""), Run: run,
 	}
 	if b.target != nil {
 		out.Model = b.target.Provider + " / " + b.target.Model
@@ -175,6 +178,14 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 		out.Suggestions, err = s.suggestions(ctx, uid, run)
 	}
 	return out, err
+}
+
+func (s *Service) preferences(ctx context.Context, uid int64) (string, error) {
+	saved, err := service.NewUserSettingsService(repository.NewUserSettingsRepository(s.db)).Get(ctx, uid)
+	if err != nil {
+		return "", err
+	}
+	return saved.ClassificationPreferences, nil
 }
 
 func value[T any](v *T) (zero T) {
