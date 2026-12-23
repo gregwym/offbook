@@ -30,10 +30,11 @@ SELECT user_id, CASE WHEN scope IN ('organize', 'auto') THEN scope ELSE 'rules' 
 FROM moved_runs WHERE undone_at IS NOT NULL ORDER BY id;
 
 -- Undo goes backwards, so the categories a run made come before its entries.
+-- One the owner edited since is theirs to keep.
 INSERT INTO record_changes (receipt_id, table_name, row_id, after)
 SELECT r.receipt_id, 'categories', c.id, to_jsonb(c)
 FROM moved_runs r CROSS JOIN LATERAL unnest(r.created_categories) WITH ORDINALITY AS made (id, n)
-JOIN categories c ON c.id = made.id AND c.deleted_at IS NULL
+JOIN categories c ON c.id = made.id AND c.deleted_at IS NULL AND c.updated_at = c.created_at
 ORDER BY r.id, made.n;
 
 -- A run kept only what its entries were before. What it wrote is still there

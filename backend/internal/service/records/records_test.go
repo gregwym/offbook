@@ -596,6 +596,33 @@ func TestUndo_KeepsALaterCategoryOfAConfirmedEntry(t *testing.T) {
 	b.has("transactions", entry, fields{"category_id": later, "categorization_method": "manual"})
 }
 
+// An edit being saved while undo runs is a later edit like any other.
+func TestUndo_WaitsForAnEditBeingSaved(t *testing.T) {
+	b := newBook(t)
+	entry := b.flow(b.account("checking", ""), "-1", fields{"notes": "old"})
+	receipt := b.change(edit("transactions", "update", entry, fields{"notes": "changed"}))
+
+	saving := b.db.Begin()
+	defer saving.Rollback()
+	b.ok(saving.Exec("UPDATE transactions SET notes = 'mine' WHERE id = ?", entry).Error)
+	done := make(chan error, 1)
+	go func() {
+		_, err := b.svc.Undo(b.Context(), b.user, receipt.ID, false)
+		done <- err
+	}()
+	for waiting := false; !waiting; time.Sleep(5 * time.Millisecond) {
+		select {
+		case err := <-done:
+			b.Fatalf("undo did not wait: %v", err)
+		default:
+		}
+		b.ok(b.db.Raw(`SELECT EXISTS (SELECT 1 FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting).Error)
+	}
+	b.ok(saving.Commit().Error)
+	b.refused(<-done, "changed again")
+	b.has("transactions", entry, fields{"notes": "mine"})
+}
+
 // Undo after a category went away puts entries where the category's went.
 // Undone in turn, the category is back and so are its entries.
 func TestUndo_FollowsAReplacedCategory(t *testing.T) {
