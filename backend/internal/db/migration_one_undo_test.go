@@ -66,7 +66,11 @@ func TestMigration000093_RunsCanStillBeUndone(t *testing.T) {
 		t.Fatal(err)
 	}
 	organized := entry(made)
-	change(run("organize", fmt.Sprintf("{%d}", made), ""), organized)
+	renamed := category("m93-renamed")
+	change(run("organize", fmt.Sprintf("{%d,%d}", made, renamed), ""), organized)
+	if _, err := conn.Exec(`UPDATE categories SET name = 'My own name', updated_at = now() + interval '1 minute' WHERE id = $1`, renamed); err != nil {
+		t.Fatal(err)
+	}
 	taken := entry(before)
 	change(run("auto", "{}", "2026-05-03"), taken)
 
@@ -110,6 +114,9 @@ func TestMigration000093_RunsCanStillBeUndone(t *testing.T) {
 	}
 	if restored, kept := undo(last()); restored != 1 || kept != 1 {
 		t.Errorf("Organize: restored %d and kept %d, want 1 and its category", restored, kept)
+	}
+	if left := id(`SELECT count(*) FROM categories WHERE id = $1 AND name = 'My own name' AND deleted_at IS NULL`, renamed); left != 1 {
+		t.Error("undoing Organize removed a category the owner had renamed")
 	}
 	if r := last(); r.Origin != "rules" || r.Changed != 2 {
 		t.Errorf("last run %+v", r)

@@ -125,11 +125,13 @@ func (s *session) reverseRow(r changeRow) error {
 		return s.tx.Exec("INSERT INTO ? SELECT * FROM jsonb_populate_record(NULL::?, ?::jsonb)", table, table, string(r.Before)).Error
 	}
 
-	// Later edits win, whether the receipt added the row or changed it.
+	// Later edits win, whether the receipt added the row or changed it. The
+	// lock keeps one from being saved between the comparison and the undo.
 	var changed []string
-	if err := s.tx.Raw(`SELECT e.key FROM jsonb_each(?::jsonb) e
-		WHERE e.key <> 'updated_at' AND e.value IS DISTINCT FROM (SELECT to_jsonb(t) FROM ? t WHERE t.id = ?) -> e.key ORDER BY e.key`,
-		string(r.After), table, r.RowID).Scan(&changed).Error; err != nil {
+	if err := s.tx.Raw(`WITH stored AS (SELECT to_jsonb(t) AS row FROM ? t WHERE t.id = ? FOR UPDATE)
+		SELECT e.key FROM jsonb_each(?::jsonb) e
+		WHERE e.key <> 'updated_at' AND e.value IS DISTINCT FROM (SELECT row FROM stored) -> e.key ORDER BY e.key`,
+		table, r.RowID, string(r.After)).Scan(&changed).Error; err != nil {
 		return err
 	}
 	if len(changed) > 0 {
