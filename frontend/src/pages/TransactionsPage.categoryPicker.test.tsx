@@ -185,7 +185,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
         const body = await request.json() as { ids: number[]; category_id?: number }
         edits.push(body)
         for (const r of rows) if (body.ids.includes(r.id) && body.category_id) r.category_id = body.category_id
-        return HttpResponse.json({ data: { updated: body.ids.length, skipped_split: 0, undo: [] } })
+        return HttpResponse.json({ data: { updated: body.ids.length, skipped_split: 0, receipt_id: 1 } })
       }),
     )
     renderPage(<TransactionsPage />)
@@ -249,7 +249,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
         // The server keeps a reconciliation row back in its system category.
         rows[0].category_id = null
         rows[1].category_id = RECONCILIATION.id
-        return HttpResponse.json({ data: { updated: 2, skipped_split: 0, undo: [] } })
+        return HttpResponse.json({ data: { updated: 2, skipped_split: 0, receipt_id: 1 } })
       }),
     )
     renderPage(<TransactionsPage />)
@@ -276,7 +276,7 @@ describe('TransactionsPage nested category picker (#959)', () => {
       http.post(`${API}/transactions/bulk-edit`, async () => {
         await gate
         if (fail) return HttpResponse.json({ error: 'boom', code: 'BROKEN' }, { status: 500 })
-        return HttpResponse.json({ data: { updated: 1, skipped_split: 0, undo: [] } })
+        return HttpResponse.json({ data: { updated: 1, skipped_split: 0, receipt_id: 1 } })
       }),
     )
     renderPage(<TransactionsPage />)

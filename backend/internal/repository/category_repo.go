@@ -178,11 +178,6 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		   categorization_rule_id = CASE WHEN CAST(@to AS bigint) IS NULL THEN NULL ELSE categorization_rule_id END
 		 WHERE category_id = @from`,
 		`UPDATE transaction_splits SET category_id = @to WHERE category_id = @from`,
-		// The rules-run Undo log restores prev_category_id; keep it pointing
-		// at a live category (or NULL when the category goes away).
-		`UPDATE rule_apply_changes c SET prev_category_id = @to
-		   FROM rule_apply_runs r
-		  WHERE r.id = c.run_id AND c.prev_category_id = @from`,
 		// A rule whose only action was this category has nothing left to do
 		// once it goes to Uncategorized: turn it off rather than delete it.
 		`UPDATE categorization_rules SET category_id = @to, updated_at = now(),
@@ -190,11 +185,6 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		     OR coalesce(rename_merchant, '') <> '' OR hide_matches
 		     OR cardinality(add_tags) > 0)
 		 WHERE category_id = @from`,
-		// Runs that created this category must not try to delete a replaced
-		// category on Undo; the target may predate the run.
-		`UPDATE rule_apply_runs
-		    SET created_categories = array_remove(created_categories, CAST(@from AS bigint))
-		  WHERE CAST(@from AS bigint) = ANY(created_categories)`,
 	}
 	if to == nil {
 		// Budgets keep their history rows but stop being live budgets.
@@ -245,7 +235,8 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		`UPDATE categories SET updated_at = now(),
 		   parent_id = CASE WHEN @top AND id <> CAST(@to AS bigint) THEN CAST(@to AS bigint) ELSE NULL END
 		 WHERE parent_id = @from AND deleted_at IS NULL`,
-		`UPDATE categories SET deleted_at = now(), updated_at = now()
+		// An undo of an earlier change follows replaced_by.
+		`UPDATE categories SET deleted_at = now(), updated_at = now(), replaced_by = @to
 		  WHERE id = @from AND deleted_at IS NULL`)
 	for _, q := range steps {
 		if err := db.Exec(q, args).Error; err != nil {

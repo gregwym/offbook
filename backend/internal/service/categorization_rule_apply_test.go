@@ -810,10 +810,10 @@ func TestCategorizationRuleService_Apply_ActionCounts(t *testing.T) {
 				t.Fatalf("run: %v", err)
 			}
 			// A committed run that changed rows carries an undo id (#565).
-			if wantRun := !got.DryRun && got.Updated > 0; (got.RunID != nil) != wantRun {
-				t.Errorf("run id = %v, want present=%v", got.RunID, wantRun)
+			if wantRun := !got.DryRun && got.Updated > 0; (got.ReceiptID != 0) != wantRun {
+				t.Errorf("run id = %v, want present=%v", got.ReceiptID, wantRun)
 			}
-			got.RunID = nil
+			got.ReceiptID = 0
 			if !reflect.DeepEqual(got, tc.want) {
 				t.Errorf("got %+v, want %+v", got, tc.want)
 			}

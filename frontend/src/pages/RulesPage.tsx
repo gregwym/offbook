@@ -2,16 +2,16 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Pencil, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { RuleFormModal } from '../components/RuleFormModal'
-import { getApplyRuns, undoApplyRun } from '../api/categorizationRules'
-import { describeApplyRun, formatApplyResult, formatUndoResult } from '../lib/ruleChanges'
+import { getRuns, undoChange } from '../api/changes'
+import { describeRun, formatApplyResult, formatUndone } from '../lib/ruleChanges'
 import { useAccountsStore } from '../store/accountsStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
 import type { Category } from '../types/category'
+import type { Run } from '../types/change'
 import type {
   CategorizationRule,
   CreateRuleInput,
-  RuleApplyRun,
 } from '../types/categorizationRule'
 
 export function RulesPage() {
@@ -25,12 +25,12 @@ export function RulesPage() {
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
   const [previewed, setPreviewed] = useState(false)
   // Runs that can be undone (#565).
-  const [runs, setRuns] = useState<RuleApplyRun[]>([])
+  const [runs, setRuns] = useState<Run[]>([])
   const [undoing, setUndoing] = useState<number>()
   const [undoError, setUndoError] = useState<string | null>(null)
 
   // Best-effort: without it the page just doesn't offer Undo.
-  const loadRuns = useCallback(() => getApplyRuns().then(setRuns).catch(() => setRuns([])), [])
+  const loadRuns = useCallback(() => getRuns().then(setRuns).catch(() => setRuns([])), [])
 
   useEffect(() => {
     void fetch()
@@ -72,7 +72,7 @@ export function RulesPage() {
       const result = await apply(undefined, dryRun)
       setApplyMsg(formatApplyResult(result))
       setPreviewed(dryRun)
-      if (result.run_id) {
+      if (result.receipt_id) {
         setUndoError(null)
         await loadRuns()
       }
@@ -87,17 +87,12 @@ export function RulesPage() {
     setUndoing(id)
     setUndoError(null)
     try {
-      const run = await undoApplyRun(id)
+      const undone = await undoChange(id)
       await loadRuns()
-      setApplyMsg(formatUndoResult(run))
+      setApplyMsg(formatUndone(undone))
       setPreviewed(false)
-    } catch (err) {
-      if (undoErrorCode(err) === 'RULE_APPLY_NOT_UNDOABLE') {
-        setUndoError('That run was already undone.')
-        await loadRuns()
-      } else {
-        setUndoError('Could not undo that run. Nothing was changed; try again.')
-      }
+    } catch {
+      setUndoError('Could not undo that run. Nothing was changed; try again.')
     } finally {
       setUndoing(undefined)
     }
@@ -180,7 +175,7 @@ export function RulesPage() {
       {runs.map(run => (
         <div key={run.id} className="mt-4 flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 sm:flex-row sm:items-center sm:justify-between">
           <span>
-            {describeApplyRun(run)}
+            {describeRun(run)}
           </span>
           <button
             type="button"
@@ -189,7 +184,7 @@ export function RulesPage() {
             className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
           >
             <Undo2 size={16} />
-            {undoing === run.id ? 'Undoing…' : run.scope === 'auto' ? 'Undo automatic changes' : run.scope === 'organize' ? 'Undo Organize' : 'Undo re-apply'}
+            {undoing === run.id ? 'Undoing…' : run.origin === 'auto' ? 'Undo automatic changes' : run.origin === 'organize' ? 'Undo Organize' : 'Undo re-apply'}
           </button>
         </div>
       ))}
@@ -357,11 +352,4 @@ function RuleAmountCondition({ min, max, currency }: { min?: string | null; max?
   }
   if (min) return <>Amount <AmountDisplay amount={min} currency={currency} /> or more</>
   return <>Amount up to <AmountDisplay amount={max} currency={currency} /></>
-}
-
-function undoErrorCode(err: unknown): string | undefined {
-  if (err && typeof err === 'object' && 'response' in err) {
-    return (err as { response?: { data?: { code?: string } } }).response?.data?.code
-  }
-  return undefined
 }

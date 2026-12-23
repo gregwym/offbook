@@ -8,7 +8,7 @@ Offbook is one family's own books: accounts, transactions, holdings, balances an
 2. **Amounts are exact.** PostgreSQL `NUMERIC(30,18)`, `shopspring/decimal` in Go and strings in JSON. No floats and no integer cents. The backend does the arithmetic. The frontend turns a string into a number only to show or compare it, in a chart or a budget bar.
 3. **What came in is kept as it came in.** Every bank record and every line of a file is a row in `source_records`, with the entry it stands behind. One entry can have several ([ADR 0049](ADR/0049-source-records.md)). What Offbook made of them can change, for example when an import is withdrawn. Reading the same thing twice changes nothing.
 4. **The owner's decision is final.** Offbook may use what it worked out as a default, a hint, or something it fills in by itself. It never uses it to refuse, change or undo what the owner entered. Only what cannot be written is refused.
-5. **Large changes can be undone.** Bulk edits, rule and Organize runs, imports and everything an assistant changes record what each row was before. A single edit in the web app is simply edited again.
+5. **Large changes can be undone.** Bulk edits, rule and Organize runs, imports and everything an assistant changes record what each row was before, and one undo serves them all ([ADR 0050](ADR/0050-one-undo.md)). A single edit in the web app is simply edited again.
 6. **Deleting hides.** Rows a person owns carry `deleted_at`. Audit rows and history stay.
 
 ## The parts
@@ -43,7 +43,7 @@ A call goes one way: **handler → service → repository → database**.
 | `service/categorization` | Evaluates the owner's rules, and describes a question to a model. |
 | `service/ai` | Speaks to a model: classify, read a statement, list models. |
 | `service/ingestion` | Reads files into statement lines. |
-| `service/records` | Changes and undoes records for an assistant. |
+| `service/records` | Changes records for an assistant, and undoes any action that left a receipt. |
 | `service/household` | Membership, and what a household may see. |
 | `service/valuation`, `service/prices` | What holdings are worth, and where prices come from. |
 | `service/jobs`, `service/notify`, `backup` | Scheduled work, alerts and database dumps. |

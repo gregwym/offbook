@@ -53,9 +53,9 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 		t.Error("answered questions were asked again")
 	}
 	// What the owner takes back stays with the owner.
-	var last model.RuleApplyRun
+	var last model.ChangeReceipt
 	w.ok(w.db.Where("user_id = ?", w.user).Order("id DESC").First(&last).Error)
-	w.undo(&last.ID)
+	w.undo(last.ID)
 	w.pass()
 	if w.read(sure.ID).CategoryID != nil || len(w.model.calls) != calls {
 		t.Error("an undone decision was made again")

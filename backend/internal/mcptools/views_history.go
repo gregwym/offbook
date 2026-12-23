@@ -52,7 +52,7 @@ func (src Sources) historyViews() []View {
 		}) (Result, error) {
 			return one(changes.Row(ctx, userID, in.Table, int64(in.ID)))
 		}),
-		view("receipts", "What was changed or undone through this interface, newest first.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
+		view("receipts", "What was changed or undone in one step, by you, in bulk, by the rules, by Organize or automatically, newest first.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
 			rows, total, err := changes.Receipts(ctx, userID, in.Size(), in.Skip())
 			return Result{Data: rows, Total: &total}, err
 		}),
@@ -74,16 +74,5 @@ func (src Sources) historyViews() []View {
 			DeletedAt time.Time `json:"deleted_at"`
 			DeletedBy *string   `json:"deleted_by"`
 		}](src, "transactions", "Entries that were deleted, and whether you, a sync or an undo removed them.", &model.Transaction{}, "account_id"),
-		view("rules.runs", "Past rules, Organize and automatic runs, how many entries each changed, and whether it was undone.", func(ctx context.Context, userID int64, in mcpserver.Page) (Result, error) {
-			return stored[model.RuleApplyRun](src.DB.WithContext(ctx).Model(&model.RuleApplyRun{}).Where("user_id = ?", userID), "id DESC", in)
-		}),
-		view("rules.changes", "What one rules run changed.", func(ctx context.Context, userID int64, in struct {
-			mcpserver.Page
-			RunID mcpserver.ID `json:"run_id"`
-		}) (Result, error) {
-			return stored[model.RuleApplyChange](src.DB.WithContext(ctx).Model(&model.RuleApplyChange{}).
-				Joins("JOIN rule_apply_runs r ON r.id = rule_apply_changes.run_id").
-				Where("r.user_id = ? AND r.id = ?", userID, in.RunID), "rule_apply_changes.id", in.Page)
-		}),
 	}
 }

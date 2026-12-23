@@ -6,7 +6,6 @@ import (
 
 	"github.com/gin-gonic/gin"
 
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
@@ -34,24 +33,6 @@ func (h *TransactionHandler) BulkEdit(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": res})
-}
-
-// BulkUndo handles POST /transactions/bulk-edit/undo (#567). Body:
-// {"undo":[...]} — the undo list a bulk edit returned.
-func (h *TransactionHandler) BulkUndo(c *gin.Context) {
-	var req struct {
-		Undo []repository.BulkEditPrior `json:"undo"`
-	}
-	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-		return
-	}
-	n, err := h.svc.BulkUndo(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Undo)
-	if err != nil {
-		writeBulkEditError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"restored": n, "kept": len(req.Undo) - n}})
 }
 
 func writeBulkEditError(c *gin.Context, err error) {

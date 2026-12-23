@@ -28,32 +28,6 @@ func (h *CategorizationRuleHandler) Register(g *gin.RouterGroup) {
 	g.POST("/categorization-rules/apply", h.Apply)
 	g.POST("/categorization-rules/preview", h.PreviewDraft)
 	g.POST("/categorization-rules/reorder", h.Reorder)
-	g.GET("/categorization-rules/apply-runs", h.ApplyRuns)
-	g.POST("/categorization-rules/apply-runs/:id/undo", h.UndoApply)
-}
-
-// ApplyRuns returns the runs the Rules page offers to undo (#565).
-func (h *CategorizationRuleHandler) ApplyRuns(c *gin.Context) {
-	runs, err := h.svc.ApplyRuns(c.Request.Context(), auth.MustUserID(c.Request.Context()))
-	if err != nil {
-		h.writeServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": runs, "total": len(runs)})
-}
-
-// UndoApply reverts one of the caller's apply runs (#565).
-func (h *CategorizationRuleHandler) UndoApply(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	run, err := h.svc.UndoApply(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
-	if err != nil {
-		h.writeServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": run})
 }
 
 type reorderRulesRequest struct {
@@ -317,10 +291,6 @@ func (h *CategorizationRuleHandler) writeServiceError(c *gin.Context, err error)
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_TAGS"})
 	case errors.Is(err, service.ErrRuleHasNoAction):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "RULE_HAS_NO_ACTION"})
-	case errors.Is(err, service.ErrRuleApplyRunNotFound):
-		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "RULE_APPLY_RUN_NOT_FOUND"})
-	case errors.Is(err, service.ErrRuleApplyNotUndoable):
-		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "RULE_APPLY_NOT_UNDOABLE"})
 	case errors.Is(err, service.ErrInvalidApplyScope):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_SCOPE"})
 	case errors.Is(err, service.ErrEmptyPattern),

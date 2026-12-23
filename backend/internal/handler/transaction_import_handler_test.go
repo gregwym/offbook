@@ -124,8 +124,6 @@ func TestTransactionEndpoints_Validation(t *testing.T) {
 		{"bulk edit with two actions", http.MethodPost, "/api/v1/transactions/bulk-edit", `{"ids":[1],"category_id":2,"hidden":true}`},
 		{"bulk edit empty ids", http.MethodPost, "/api/v1/transactions/bulk-edit", `{"ids":[],"hidden":true}`},
 		{"bulk edit malformed", http.MethodPost, "/api/v1/transactions/bulk-edit", `{"ids":"x"}`},
-		{"bulk undo empty", http.MethodPost, "/api/v1/transactions/bulk-edit/undo", `{"undo":[]}`},
-		{"bulk undo bogus method", http.MethodPost, "/api/v1/transactions/bulk-edit/undo", `{"undo":[{"id":1,"categorization_method":"made_up","updated_at":"2026-10-21T00:00:00Z"}]}`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(tc.body))

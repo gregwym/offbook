@@ -135,49 +135,41 @@ func (s *CategorizationRuleService) PreviewDraft(ctx context.Context, userID int
 	rules := categorization.Compile(merged)
 
 	out := DraftPreview{Samples: []string{}}
-	const chunkSize = 1000
-	afterID := int64(0)
-	for {
-		batch, err := s.txRepo.ListForCategorizationScope(ctx, userID, repository.CategorizationScopeAll, afterID, chunkSize)
-		if err != nil {
-			return out, fmt.Errorf("scan transactions: %w", err)
+	rows, err := s.txRepo.ListForCategorizationScope(ctx, userID, repository.CategorizationScopeAll)
+	if err != nil {
+		return out, fmt.Errorf("scan transactions: %w", err)
+	}
+	for i := range rows {
+		row := &rows[i]
+		out.Scanned++
+		if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
+			out.SkippedManual++
+			continue
 		}
-		for i := range batch {
-			row := &batch[i]
-			out.Scanned++
-			afterID = row.ID
-			if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
-				out.SkippedManual++
-				continue
-			}
-			d, ok := categorization.Match(rules, row)
-			if !ok || d.RuleID != draft.ID {
-				continue
-			}
-			out.Matched++
-			if len(out.Samples) < draftSampleLimit {
-				out.Samples = append(out.Samples, draftSampleText(row))
-			}
-			if d.CategoryChanged(row) {
-				out.WouldRecategorize++
-			}
-			if d.MerchantChanged(row) {
-				out.WouldRename++
-			}
-			if d.HideChanged(row) {
-				out.WouldHide++
-			}
-			if d.TagsChanged(row) {
-				out.WouldTag++
-			}
-			if d.SameAs(row) {
-				continue
-			}
-			out.WouldChange++
+		d, ok := categorization.Match(rules, row)
+		if !ok || d.RuleID != draft.ID {
+			continue
 		}
-		if len(batch) < chunkSize {
-			break
+		out.Matched++
+		if len(out.Samples) < draftSampleLimit {
+			out.Samples = append(out.Samples, draftSampleText(row))
 		}
+		if d.CategoryChanged(row) {
+			out.WouldRecategorize++
+		}
+		if d.MerchantChanged(row) {
+			out.WouldRename++
+		}
+		if d.HideChanged(row) {
+			out.WouldHide++
+		}
+		if d.TagsChanged(row) {
+			out.WouldTag++
+		}
+		if d.SameAs(row) {
+			continue
+		}
+		out.WouldChange++
 	}
 	return out, nil
 }

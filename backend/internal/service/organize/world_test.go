@@ -13,10 +13,10 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
+	"github.com/gregwym/offbook/backend/internal/service/records"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -232,10 +232,8 @@ func (w *world) apply(decisions ...Decision) *Applied {
 	return out
 }
 
-func (w *world) undo(run *int64) {
+func (w *world) undo(receipt int64) {
 	w.Helper()
-	svc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(w.db), repository.NewCategoryRepository(w.db)).
-		WithBulkApply(repository.NewTransactionRepository(w.db), w.db)
-	_, err := svc.UndoApply(w.Context(), w.user, *run)
+	_, err := records.New(w.db, nil).Undo(w.Context(), w.user, receipt, false)
 	w.ok(err)
 }

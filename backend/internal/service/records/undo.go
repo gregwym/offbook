@@ -24,10 +24,21 @@ var softDeleted = []string{"accounts", "transactions", "categories", "categoriza
 // appendOnly tables have no updated_at column.
 var appendOnly = []string{"transaction_splits", "account_balance_observations", "savings_goal_contributions", "prices"}
 
+// changedSince is why a row cannot go back to what it was: something newer
+// replaced it or depends on it.
+type changedSince struct{ error }
+
+func (e changedSince) Unwrap() error { return e.error }
+
+func since(format string, args ...any) error {
+	return changedSince{service.NewInputError(format, args...)}
+}
+
 // reverse replays the receipt backwards. Going one row at a time through the
 // states the database already held keeps every constraint satisfied. Deleted
 // rows come back first, because the database clears links to a row only after
-// it notes that the row is gone.
+// it notes that the row is gone. A row that changed since stops an assistant's
+// edit list. In a change to many entries it only stays as it is.
 func (s *session) reverse(receiptID int64) error {
 	rows, err := changesOf(s.tx, receiptID, "after IS NOT NULL, CASE WHEN after IS NULL THEN id ELSE -id END")
 	if err != nil {
@@ -58,6 +69,9 @@ func (s *session) reverse(receiptID int64) error {
 			}
 		}
 		if err := s.reverseRow(r); err != nil {
+			if errors.As(err, new(changedSince)) && s.origin != model.OriginAssistant {
+				continue
+			}
 			var pg *pgconn.PgError
 			if errors.As(err, &pg) && strings.HasPrefix(pg.Code, "23") {
 				return service.NewInputError("%s %d cannot be restored next to records added since", r.TableName, r.RowID)
@@ -104,15 +118,20 @@ func (s *session) splitsAsLeft(rows []changeRow) error {
 
 func (s *session) reverseRow(r changeRow) error {
 	table := clause.Table{Name: r.TableName}
+	if err := s.liveCategory(&r); err != nil {
+		return err
+	}
 	if r.After == nil {
 		return s.tx.Exec("INSERT INTO ? SELECT * FROM jsonb_populate_record(NULL::?, ?::jsonb)", table, table, string(r.Before)).Error
 	}
 
-	// Later edits win, whether the receipt added the row or changed it.
+	// Later edits win, whether the receipt added the row or changed it. The
+	// lock keeps one from being saved between the comparison and the undo.
 	var changed []string
-	if err := s.tx.Raw(`SELECT e.key FROM jsonb_each(?::jsonb) e
-		WHERE e.key <> 'updated_at' AND e.value IS DISTINCT FROM (SELECT to_jsonb(t) FROM ? t WHERE t.id = ?) -> e.key ORDER BY e.key`,
-		string(r.After), table, r.RowID).Scan(&changed).Error; err != nil {
+	if err := s.tx.Raw(`WITH stored AS (SELECT to_jsonb(t) AS row FROM ? t WHERE t.id = ? FOR UPDATE)
+		SELECT e.key FROM jsonb_each(?::jsonb) e
+		WHERE e.key <> 'updated_at' AND e.value IS DISTINCT FROM (SELECT row FROM stored) -> e.key ORDER BY e.key`,
+		table, r.RowID, string(r.After)).Scan(&changed).Error; err != nil {
 		return err
 	}
 	if len(changed) > 0 {
@@ -120,12 +139,26 @@ func (s *session) reverseRow(r changeRow) error {
 		if r.TableName == "prices" {
 			return nil
 		}
-		return service.NewInputError("%s %d changed again after this receipt (%s)", r.TableName, r.RowID, strings.Join(changed, ", "))
+		return since("%s %d changed again after this receipt (%s)", r.TableName, r.RowID, strings.Join(changed, ", "))
 	}
 	if r.Before != nil {
 		return s.restore(table, r)
 	}
 	return s.remove(table, r)
+}
+
+// liveCategory points a row at what replaced its old category, when that was
+// deleted since.
+func (s *session) liveCategory(r *changeRow) error {
+	if r.Before == nil {
+		return nil
+	}
+	return s.tx.Raw(`WITH RECURSIVE went AS (
+			SELECT id, deleted_at, replaced_by FROM categories WHERE id = (?::jsonb ->> 'category_id')::bigint
+			UNION SELECT c.id, c.deleted_at, c.replaced_by FROM categories c JOIN went w ON w.deleted_at IS NOT NULL AND c.id = w.replaced_by)
+		SELECT CASE WHEN EXISTS (SELECT 1 FROM went) THEN
+			jsonb_set(?::jsonb, '{category_id}', coalesce((SELECT to_jsonb(id) FROM went WHERE deleted_at IS NULL), 'null'))
+			ELSE ?::jsonb END`, string(r.Before), string(r.Before), string(r.Before)).Row().Scan(&r.Before)
 }
 
 // remove takes away a row the receipt added, unless later records need it.
@@ -137,7 +170,7 @@ func (s *session) remove(table clause.Table, r changeRow) error {
 			return err
 		}
 		if usage != (repository.CategoryUsage{}) {
-			return service.NewInputError("category %d is in use; delete it with a replacement instead", r.RowID)
+			return since("category %d is in use; delete it with a replacement instead", r.RowID)
 		}
 	case "accounts":
 		var entries int64
@@ -145,7 +178,7 @@ func (s *session) remove(table clause.Table, r changeRow) error {
 			return err
 		}
 		if entries > 0 {
-			return service.NewInputError("account %d has entries added since; delete it instead", r.RowID)
+			return since("account %d has entries added since; delete it instead", r.RowID)
 		}
 	}
 	if !slices.Contains(softDeleted, r.TableName) {

@@ -11,6 +11,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
@@ -27,6 +28,7 @@ type session struct {
 	tx        *gorm.DB
 	userID    int64
 	receiptID int64
+	origin    string
 	ids       []int64
 	household service.BookOf
 
@@ -39,7 +41,7 @@ type session struct {
 	goals        *service.SavingsGoalService
 }
 
-func newSession(ctx context.Context, tx *gorm.DB, userID, receiptID int64) *session {
+func newSession(ctx context.Context, tx *gorm.DB, receipt *model.ChangeReceipt) *session {
 	accounts := repository.NewAccountRepository(tx)
 	assets := repository.NewAssetRepository(tx)
 	categories := repository.NewCategoryRepository(tx)
@@ -48,7 +50,7 @@ func newSession(ctx context.Context, tx *gorm.DB, userID, receiptID int64) *sess
 	rules := repository.NewCategorizationRuleRepository(tx)
 	transactions := repository.NewTransactionRepository(tx)
 	return &session{
-		ctx: ctx, tx: tx, userID: userID, receiptID: receiptID,
+		ctx: ctx, tx: tx, userID: receipt.UserID, receiptID: receipt.ID, origin: receipt.Origin,
 		accounts: service.NewAccountService(tx, accounts, assets, current).
 			WithValuation(valuation.NewService(current, prices, assets, accounts)),
 		transactions: service.NewTransactionService(transactions, accounts, categories).

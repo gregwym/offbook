@@ -273,7 +273,7 @@ func TestApplyIsFinal(t *testing.T) {
 	if v := w.view(); v.Unsettled != 0 || len(v.Groups) != 0 {
 		t.Errorf("nothing is left: %+v", v)
 	}
-	w.undo(out.RunID)
+	w.undo(out.ReceiptID)
 	if row := w.read(chosen.ID); value(row.CategoryID) != groceries || !row.Unsettled() {
 		t.Errorf("undone: %+v", row)
 	}
@@ -295,7 +295,7 @@ func TestUndoKeepsACategoryTheFamilyUses(t *testing.T) {
 	trains := w.category("family-trains")
 	other := newWorld(t)
 	theirs := other.spend("Station", "-6", filed(trains, "manual"))
-	w.undo(out.RunID)
+	w.undo(out.ReceiptID)
 	if w.read(mine.ID).CategoryID != nil {
 		t.Error("the run was not undone")
 	}
@@ -310,7 +310,7 @@ func TestNoCategoryForNothing(t *testing.T) {
 	gone := w.spend("Gone", "-5")
 	w.ok(w.db.Delete(&gone).Error)
 	out := w.apply(Decision{Key: "gone", TransactionIDs: []int64{gone.ID}, New: &NewCategory{Name: "Ghost Trains", ParentName: "Ghosts"}})
-	if out.RunID != nil || !slices.Equal(out.Skipped, []int64{gone.ID}) {
+	if out.ReceiptID != 0 || !slices.Equal(out.Skipped, []int64{gone.ID}) {
 		t.Errorf("got %+v", out)
 	}
 	if slices.ContainsFunc(w.view().Options, func(o Option) bool { return strings.HasPrefix(o.Name, "Ghost") }) {
@@ -329,7 +329,7 @@ func TestTransferSubcategory(t *testing.T) {
 	if out.Updated != 1 || w.category("family-money") == 0 {
 		t.Errorf("got %+v", out)
 	}
-	w.undo(out.RunID)
+	w.undo(out.ReceiptID)
 }
 
 // Categories are shared, so only an administrator adds one. The rest of the
@@ -368,7 +368,7 @@ func TestEntryBackAfterDelete(t *testing.T) {
 	if len(w.view().Groups) != 0 {
 		t.Fatal("still asked after it was kept")
 	}
-	w.undo(out.RunID)
+	w.undo(out.ReceiptID)
 	if g := w.group(back); g.Reason != restoredReason {
 		t.Fatalf("undone: %+v", g)
 	}
@@ -414,7 +414,7 @@ func TestApplyLeavesOtherPeopleAlone(t *testing.T) {
 	w := newWorld(t)
 	theirs := w.spend("Theirs", "-1")
 	w.user = w.newUser(true)
-	if out := w.apply(Decision{TransactionIDs: []int64{theirs.ID}, CategoryID: w.category("shopping")}); out.Updated != 0 || out.RunID != nil {
+	if out := w.apply(Decision{TransactionIDs: []int64{theirs.ID}, CategoryID: w.category("shopping")}); out.Updated != 0 || out.ReceiptID != 0 {
 		t.Fatalf("got %+v", out)
 	}
 }

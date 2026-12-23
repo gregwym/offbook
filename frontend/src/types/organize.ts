@@ -103,7 +103,8 @@ export type OrganizeDecision = {
 }
 
 export type OrganizeApplied = {
-  run_id: number | null
+  // Undoes it. Absent when nothing changed.
+  receipt_id?: number
   updated: number
   refused?: { key: string, reason: string }[]
   // Removed or split meanwhile, so the category does not apply to them.

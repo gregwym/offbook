@@ -233,7 +233,6 @@ func TestEveryView(t *testing.T) {
 	item := add(w, model.PlaidItem{UserID: h.member, PlaidItemID: w.unique("item"), AccessTokenEnc: []byte("saved-bank-token"), Status: "active"})
 	add(w, model.PlaidSyncError{UserID: h.member, PlaidItemID: item.ID, RawPayload: json.RawMessage("{}"), ErrorCode: "x", ErrorMessage: "one-sync-problem"})
 	job := add(w, model.IngestionJob{UserID: h.member, AccountID: &h.theirs.ID, Source: "pdf", Status: "completed", Extraction: json.RawMessage(`{"rows":[{"description":"statement-line"}]}`)})
-	run := add(w, model.RuleApplyRun{UserID: h.member, Scope: "all", UndoneAt: new(today())})
 	entry := w.entry(h.theirs, "ferry", "-3", today())
 
 	account, bank := obj{"account_id": h.theirs.ID}, obj{"item_id": item.PlaidItemID}
@@ -245,7 +244,7 @@ func TestEveryView(t *testing.T) {
 		"account_shares":              account, "advisor.messages": {"thread_id": h.ownThread},
 		"sync.errors": bank, "sync.account_links": bank,
 		"bank.originals": account, "imports": account, "imports.jobs": account, "imports.rows": {"account_id": h.theirs.ID, "job_id": job.ID},
-		"record": {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"}, "rules.changes": {"run_id": run.ID},
+		"record": {"table": "accounts", "id": h.theirs.ID}, "receipt": {"operation_id": "setup"},
 	}
 	// These need a bank that answers or a saved original; see bank_test.go.
 	elsewhere := []string{"bank.current", "bank.original"}
@@ -274,7 +273,7 @@ func TestEveryView(t *testing.T) {
 	}
 	for name, want := range map[string]string{
 		"accounts": "member-private-account", "positions": `"value":"4"`, "transactions": "ferry", "tags": `"count":2`,
-		"budgets": `"amount":"50"`, "savings_goals": "Boat", "rules": "ferry", "rules.runs": `"undone_at":"`, "assets": `"symbol":"USD"`, "settings": `"default_scope":"personal"`,
+		"budgets": `"amount":"50"`, "savings_goals": "Boat", "rules": "ferry", "assets": `"symbol":"USD"`, "settings": `"default_scope":"personal"`,
 		"reports.merchants": "ferry", "reports.summary": "-", "advisor.threads": "member-own", "advisor.messages": "member-own answer",
 		"household":        `"members":`,
 		"sync.connections": item.PlaidItemID, "sync.errors": "one-sync-problem", "imports.rows": "statement-line",

@@ -80,17 +80,10 @@ type TransactionRepository interface {
 	// transaction (#438). An empty slice clears them. Returns ErrNotFound when
 	// the transaction is not the user's / is deleted.
 	ReplaceSplits(ctx context.Context, userID, txnID int64, splits []model.TransactionSplit) error
-	// BulkEdit applies one edit to the user's live flow rows among ids in a
-	// single DB transaction (#567) and returns the prior state of every row it
-	// actually changed, so the edit can be undone. Ids of other users, deleted
-	// or non-flow rows are not matched. A category edit skips split parents
-	// (their category lives on the lines) and reports how many it skipped.
-	BulkEdit(ctx context.Context, userID int64, ids []int64, edit BulkEdit) ([]BulkEditPrior, int, error)
-	// BulkRestore writes each prior state back in one DB transaction (#567),
-	// skipping rows modified since the edit (updated_at no longer equals
-	// prior.UpdatedAt) and deleted rows. A rule id the user doesn't own is
-	// dropped. Returns the rows restored.
-	BulkRestore(ctx context.Context, userID int64, prior []BulkEditPrior) (int, error)
+	// BulkEdit applies one edit to the user's live flow rows among ids and
+	// records it as one receipt (#567). Ids of other users, deleted or non-flow
+	// rows are not matched. A category edit skips split entries and counts them.
+	BulkEdit(ctx context.Context, userID int64, ids []int64, edit BulkEdit) (BulkEdited, error)
 	// AcknowledgeAdjustment marks an adjustment transaction reviewed (#370)
 	// without altering ledger fields (amount/kind/quantity facts are
 	// untouched — same category as the existing Notes field). Only rows with
@@ -108,10 +101,7 @@ type TransactionRepository interface {
 	// positions rebuild to materialize positions.quantity = Σ amount per pair
 	// (ADR-0017) — proving positions is a pure fold of the ledger.
 	DistinctAccountAssetPairs(ctx context.Context, userID int64) ([]AccountAssetPair, error)
-	// ListForCategorizationScope returns a chunk of non-deleted transactions
-	// for the user, ordered by id ASC for cursor-style pagination. Callers
-	// drive a loop by passing the last returned row's id as afterID on the
-	// next call. The empty slice signals end-of-scan.
+	// ListForCategorizationScope returns the user's live transactions.
 	//
 	// scope filters the underlying query:
 	//   - "all"           — every non-deleted transaction
@@ -122,7 +112,7 @@ type TransactionRepository interface {
 	// here — the bulk-apply service inspects each row so it can count
 	// "skipped_manual" for the response. For scope='plaid_default' the
 	// method filter inherently excludes manual rows.
-	ListForCategorizationScope(ctx context.Context, userID int64, scope string, afterID int64, limit int) ([]model.Transaction, error)
+	ListForCategorizationScope(ctx context.Context, userID int64, scope string) ([]model.Transaction, error)
 	// ImportJobAssetIDs locks reported positions for undo and returns the
 	// assets of the import's live rows, including confirmed adjustments.
 	ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error)
@@ -147,10 +137,6 @@ const (
 	CategorizationScopeAll           = "all"
 	CategorizationScopeUncategorized = "uncategorized"
 	CategorizationScopePlaidDefault  = "plaid_default"
-
-	// Scopes of apply runs that Organize records (ADR 0043).
-	ApplyScopeOrganize = "organize"
-	ApplyScopeAuto     = "auto"
 )
 
 type transactionRepo struct {
@@ -223,7 +209,7 @@ func (r *transactionRepo) attachSplits(ctx context.Context, rows []model.Transac
 
 func (r *transactionRepo) ReplaceSplits(ctx context.Context, userID, txnID int64, splits []model.TransactionSplit) error {
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		// Bulk undo compares the parent timestamp, even when only split lines changed.
+		// Undoing an import compares the parent timestamp, even when only split lines changed.
 		parent := tx.Model(&model.Transaction{}).Where("user_id = ? AND id = ?", userID, txnID).
 			UpdateColumn("updated_at", gorm.Expr("clock_timestamp()"))
 		if parent.Error != nil {
@@ -268,16 +254,10 @@ func softDeleteWhere(tx *gorm.DB, by string, cond string, args ...any) *gorm.DB 
 		UpdateColumns(map[string]any{"deleted_at": time.Now().UTC(), "deleted_by": by})
 }
 
-func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID int64, scope string, afterID int64, limit int) ([]model.Transaction, error) {
-	if limit <= 0 {
-		limit = 1000
-	}
+func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID int64, scope string) ([]model.Transaction, error) {
 	q := r.db.WithContext(ctx).
 		Model(&model.Transaction{}).
 		Where("user_id = ?", userID)
-	if afterID > 0 {
-		q = q.Where("id > ?", afterID)
-	}
 	switch scope {
 	case CategorizationScopeUncategorized:
 		q = q.Where("category_id IS NULL")
@@ -289,7 +269,7 @@ func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID
 		return nil, errors.New("unknown categorization scope: " + scope)
 	}
 	var out []model.Transaction
-	if err := q.Order("id ASC").Limit(limit).Find(&out).Error; err != nil {
+	if err := q.Order("id ASC").Find(&out).Error; err != nil {
 		return nil, err
 	}
 	return out, nil

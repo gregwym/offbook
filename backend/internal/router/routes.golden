@@ -32,7 +32,7 @@ GET /api/v1/categories
 GET /api/v1/categories/:id/usage
 GET /api/v1/categorization-rules
 GET /api/v1/categorization-rules/:id
-GET /api/v1/categorization-rules/apply-runs
+GET /api/v1/changes/runs
 GET /api/v1/dashboard/accounts
 GET /api/v1/dashboard/allocation
 GET /api/v1/dashboard/cash-flow
@@ -96,9 +96,9 @@ POST /api/v1/budgets
 POST /api/v1/categories
 POST /api/v1/categorization-rules
 POST /api/v1/categorization-rules/apply
-POST /api/v1/categorization-rules/apply-runs/:id/undo
 POST /api/v1/categorization-rules/preview
 POST /api/v1/categorization-rules/reorder
+POST /api/v1/changes/:id/undo
 POST /api/v1/households
 POST /api/v1/households/:id/invites
 POST /api/v1/households/:id/transfer-owner
@@ -121,7 +121,6 @@ POST /api/v1/savings-goals/:id/contributions
 POST /api/v1/setup/admin
 POST /api/v1/transactions
 POST /api/v1/transactions/bulk-edit
-POST /api/v1/transactions/bulk-edit/undo
 POST /api/v1/transactions/import/jobs/:job_id/commit
 POST /api/v1/transactions/import/jobs/:job_id/discard
 PUT /api/v1/accounts/:id/holding-choice

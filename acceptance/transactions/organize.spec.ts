@@ -43,7 +43,7 @@ async function serve(page: Page) {
       '/me/settings': { user_id: 1, auto_price_refresh: false },
       '/ai/settings': { connections: [], use_cases: [] },
       '/categories': categories, '/accounts': [account],
-      '/categorization-rules/apply-runs': [], '/categorization-rules/apply-runs/21/undo': { rows_restored: 3 },
+      '/changes/runs': [], '/changes/21/undo': { restored: 3, kept: 0, kept_categories: 0 },
     }
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {
@@ -56,7 +56,7 @@ async function serve(page: Page) {
       const { decisions } = JSON.parse(req.postData()!) as { decisions: Decision[] }
       applied.push(decisions)
       groups = groups.filter(g => g.key.startsWith('grand'))
-      return reply(route, { data: { run_id: 21, updated: 3, refused: [{ key: groups[0].key, reason: 'That category no longer exists.' }] } })
+      return reply(route, { data: { receipt_id: 21, updated: 3, refused: [{ key: groups[0].key, reason: 'That category no longer exists.' }] } })
     }
     return reply(route, { data: req.method() === 'GET' ? [] : {}, total: 0 })
   })

@@ -7,7 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/lib/pq"
 	"github.com/shopspring/decimal"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -147,6 +146,18 @@ func TestCategoryRenameReporting(t *testing.T) {
 	beforeGymSpend, err := spendOf(ctx, budgetSvc, member, gymBudget.ID, now)
 	check(err)
 
+	// Bulk edits from before the category changes, to undo after them.
+	entries := service.NewTransactionService(repository.NewTransactionRepository(g), repository.NewAccountRepository(g), catRepo)
+	file := func(row *model.Transaction, category int64) int64 {
+		t.Helper()
+		done, err := entries.BulkEdit(ctx, member, []int64{row.ID}, service.BulkEditInput{CategoryID: &category})
+		check(err)
+		return done.ReceiptID
+	}
+	txUndo := mkTx(-11, "Undo renamed", nil)
+	check(g.Model(txUndo).Update("transaction_date", day.AddDate(0, -3, 0)).Error) // outside the reports below
+	beforeRename := file(txUndo, gym.ID)
+
 	// 1. Rename + move: slug and IDs stay, reports/budgets/rules/transactions follow.
 	renamed, err := catSvc.Rename(ctx, admin, gym.ID, "Fitness")
 	check(err)
@@ -188,28 +199,16 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if !afterMoveSpend.Spent.Equal(beforeGymSpend.Spent) || !afterMoveSpend.Limit.Equal(beforeGymSpend.Limit) {
 		t.Fatalf("budget spend changed by rename/move: %+v -> %+v", beforeGymSpend, afterMoveSpend)
 	}
-	// Rules-page Undo still works after the category was renamed and moved.
-	txUndo := mkTx(-11, "Undo renamed", &gym.ID)
-	run1 := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize}
-	check(g.Create(&run1).Error)
-	check(g.Create(&model.RuleApplyChange{RunID: run1.ID, TransactionID: txUndo.ID, AppliedUpdatedAt: txUndo.UpdatedAt}).Error)
-	rulesSvc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), catRepo).
-		WithBulkApply(repository.NewTransactionRepository(g), g)
-	undone1, err := rulesSvc.UndoApply(ctx, member, run1.ID)
-	check(err)
-	if undone1.UndoneAt == nil {
-		t.Fatal("rename/move undo not marked done")
-	}
+	// Undo still works after the category was renamed and moved.
+	undo(t, g, member, beforeRename)
 	check(g.First(&txUndo, txUndo.ID).Error)
 	if txUndo.CategoryID != nil {
 		t.Fatalf("undo after rename/move did not restore prior category: %+v", txUndo)
 	}
 
 	// 2. Merge Gym/Fitness into Movement: every reference moves; no orphan.
-	txMergeUndo := mkTx(-12, "Merge undo target", &target.ID)
-	run2 := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize, CreatedCategories: pq.Int64Array{gym.ID}}
-	check(g.Create(&run2).Error)
-	check(g.Create(&model.RuleApplyChange{RunID: run2.ID, TransactionID: txMergeUndo.ID, PrevCategoryID: &gym.ID, AppliedUpdatedAt: txMergeUndo.UpdatedAt}).Error)
+	txMergeUndo := mkTx(-12, "Merge undo target", &gym.ID)
+	beforeMerge := file(txMergeUndo, target.ID)
 	targetSpendBefore, err := spendOf(ctx, budgetSvc, member, targetBudget.ID, now)
 	check(err)
 	preMergeReports := reports()
@@ -267,21 +266,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if got := bankCategory(pfcPrimary, pfcDetailed); got != target.ID {
 		t.Fatalf("bank category after merge=%d want %d", got, target.ID)
 	}
-	var changed model.RuleApplyChange
-	check(g.Where("run_id = ? AND transaction_id = ?", run2.ID, txMergeUndo.ID).First(&changed).Error)
-	if changed.PrevCategoryID == nil || *changed.PrevCategoryID != target.ID {
-		t.Fatalf("rule apply prev reference=%v want %d", changed.PrevCategoryID, target.ID)
-	}
-	check(g.First(&run2, run2.ID).Error)
-	if len(run2.CreatedCategories) != 0 {
-		t.Fatalf("created_categories still references merged category: %v", run2.CreatedCategories)
-	}
 	// Undo after merge restores to the replacement, never to a soft-deleted id.
-	undone2, err := rulesSvc.UndoApply(ctx, member, run2.ID)
-	check(err)
-	if undone2.UndoneAt == nil {
-		t.Fatal("merge undo not marked done")
-	}
+	undo(t, g, member, beforeMerge)
 	check(g.First(&txMergeUndo, txMergeUndo.ID).Error)
 	if txMergeUndo.CategoryID == nil || *txMergeUndo.CategoryID != target.ID {
 		t.Fatalf("undo after merge category=%v want %d", txMergeUndo.CategoryID, target.ID)
@@ -331,9 +317,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if got := bankCategory(delPrimary, delDetailed); got != delFrom.ID {
 		t.Fatalf("bank category before delete=%d want %d", got, delFrom.ID)
 	}
-	delRun := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize, CreatedCategories: pq.Int64Array{delFrom.ID}}
-	check(g.Create(&delRun).Error)
-	check(g.Create(&model.RuleApplyChange{RunID: delRun.ID, TransactionID: targetTx.ID, PrevCategoryID: &delFrom.ID, AppliedUpdatedAt: targetTx.UpdatedAt}).Error)
+	txDelUndo := mkTx(-13, "Delete undo", &delFrom.ID)
+	beforeDelete := file(txDelUndo, target.ID)
 	if _, err := catSvc.Delete(ctx, admin, delFrom.ID, nil); err != nil {
 		t.Fatalf("delete to uncategorized: %v", err)
 	}
@@ -374,14 +359,10 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if got := bankCategory(delPrimary, delDetailed); got != 0 {
 		t.Fatalf("bank category after delete=%d", got)
 	}
-	changed = model.RuleApplyChange{}
-	check(g.Where("run_id = ? AND transaction_id = ?", delRun.ID, targetTx.ID).First(&changed).Error)
-	if changed.PrevCategoryID != nil {
-		t.Fatalf("deleted category prev reference=%v want nil", changed.PrevCategoryID)
-	}
-	check(g.First(&delRun, delRun.ID).Error)
-	if len(delRun.CreatedCategories) != 0 {
-		t.Fatalf("deleted category still in created_categories: %v", delRun.CreatedCategories)
+	undo(t, g, member, beforeDelete)
+	check(g.First(&txDelUndo, txDelUndo.ID).Error)
+	if txDelUndo.CategoryID != nil {
+		t.Fatalf("undo brought back a deleted category: %v", *txDelUndo.CategoryID)
 	}
 	if _, err := catRepo.GetVisible(ctx, &member, delFrom.ID); err == nil {
 		t.Fatal("deleted category still visible")

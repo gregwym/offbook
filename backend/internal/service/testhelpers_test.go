@@ -1,6 +1,7 @@
 package service_test
 
 import (
+	"context"
 	"fmt"
 	"testing"
 	"time"
@@ -8,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/service/records"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -31,7 +33,6 @@ func seedTestUser(t testing.TB, g *gorm.DB) int64 {
 	t.Cleanup(func() {
 		// Cascade scrub: child rows first, then the user. None of these
 		// tables have ON DELETE CASCADE, so order matters.
-		g.Exec("DELETE FROM rule_apply_runs WHERE user_id = ?", u.ID)
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Transaction{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Position{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Budget{})
@@ -62,7 +63,6 @@ func seedMemberUser(t testing.TB, g *gorm.DB) int64 {
 		t.Fatalf("seed member user: %v", err)
 	}
 	t.Cleanup(func() {
-		g.Exec("DELETE FROM rule_apply_runs WHERE user_id = ?", u.ID)
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Transaction{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Position{})
 		g.Unscoped().Where("user_id = ?", u.ID).Delete(&model.Budget{})
@@ -84,4 +84,14 @@ func categorySlugID(t testing.TB, g *gorm.DB, slug string) int64 {
 		t.Fatalf("load category %q: %v", slug, err)
 	}
 	return c.ID
+}
+
+// undo takes back a change like the web app and the assistant do.
+func undo(t *testing.T, g *gorm.DB, userID, receiptID int64) (restored, kept int) {
+	t.Helper()
+	out, err := records.New(g, nil).Undo(context.Background(), userID, receiptID, false)
+	if err != nil {
+		t.Fatalf("undo %d: %v", receiptID, err)
+	}
+	return len(out.Changes), len(out.Kept)
 }

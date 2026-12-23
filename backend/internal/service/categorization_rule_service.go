@@ -27,10 +27,6 @@ var (
 	ErrUnknownRuleAccount = inputError("account does not exist")
 	ErrInvalidAmountRange = inputError("amount_min and amount_max must be >= 0 and amount_min <= amount_max")
 	ErrRuleHasNoAction    = inputError("rule must set a category, rename the merchant, add tags or hide")
-	// ErrRuleApplyRunNotFound: no such apply run for this user (#565).
-	ErrRuleApplyRunNotFound = inputError("rule apply run not found")
-	// ErrRuleApplyNotUndoable: the run was already undone (#565).
-	ErrRuleApplyNotUndoable = inputError("this run was already undone")
 	// ErrAnalysisJobNotFound: no such manual analysis job for this owner.
 	ErrAnalysisJobNotFound = inputError("analysis job not found")
 )
@@ -139,8 +135,7 @@ func NewCategorizationRuleService(
 
 // WithBulkApply wires the dependencies needed for the Apply (bulk
 // re-categorize) endpoint — a transaction repository for the scan and a
-// *gorm.DB so each chunk runs in its own DB transaction. Returns the
-// receiver for one-line construction in the router.
+// *gorm.DB for the transaction of the run. Returns the receiver for one-line construction in the router.
 func (s *CategorizationRuleService) WithBulkApply(txRepo repository.TransactionRepository, db *gorm.DB) *CategorizationRuleService {
 	s.txRepo = txRepo
 	s.db = db
