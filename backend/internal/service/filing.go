@@ -156,7 +156,7 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 		return Filing{Category: *rule.CategoryID, Method: categorization.MethodRule, Rule: rule.RuleID, Sure: true}
 	}
 	debit, investment := t.Amount.IsNegative(), bank.Product == "investment"
-	cardReward := !investment && !debit && t.TransferPairID == nil &&
+	cardReward := !investment && !debit && t.TransferPairID == nil && bank.Primary != "LOAN_PAYMENTS" &&
 		cardRewardWords.MatchString(value(t.MerchantName)+" "+value(t.Description))
 	mapped := f.mapped[bank.Primary+"|"+bank.Detailed]
 	if investment {
@@ -274,7 +274,8 @@ var (
 	interestWords = regexp.MustCompile(`(?i)\binterest\b`)
 	rewardWords   = regexp.MustCompile(`(?i)\b(rewards?|rebates?|cash ?back)\b`)
 	// At a bank "reward" alone can be the name of an account or a shop, so only
-	// whole phrases say that a card paid its reward.
+	// whole phrases say that a card paid its reward. A repayment never is one,
+	// whatever the card is called.
 	cardRewardWords = regexp.MustCompile(`(?i)\bcash ?back (rewards?|bonus|credit|redemption)\b|\b(cash|rewards?) redemption\b|\brewards? credit\b`)
 )
 

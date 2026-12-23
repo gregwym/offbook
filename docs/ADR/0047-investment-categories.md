@@ -20,7 +20,7 @@ Investments is for swapping money and holdings. What money earns is income, wher
 
 **When the institution's kind is too general, the name decides.** Brokers report dividends as a "deposit", and exchanges report interest and rewards as a bare "transfer". `investmentCategory` looks for the words statements use, such as interest, dividend, reward and rebate. When the name does not tell either, the entry has no category yet, and the owner's earlier choices or a confident answer of the model file it. At a broker that answer may be Transfer. For spending it may not, because the money would drop out of reports.
 
-**A bank transaction that names a card reward goes to Rewards**, such as "Cash back reward" or "Cash redemption". Plaid files these as a transfer or general income. Only whole phrases count: "Rewards" alone can be the name of an account.
+**A bank transaction that names a card reward goes to Rewards**, such as "Cash back reward" or "Cash redemption". Plaid files these as a transfer or general income. Only whole phrases count: "Rewards" alone can be the name of an account. What the bank reports as a repayment stays one.
 
 **In reports** Transfer and Investments, each with its subcategories, are neither income nor spending. Money that arrives under Income or its subcategories is income. `txn_in_uncounted_category` and `txn_in_income_category` decide this in the database, `IsUncountedCategory` and `IsIncomeCategory` in Go, and one test compares them.
 
