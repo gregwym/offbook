@@ -37,6 +37,7 @@ func TestMigrations_FromEmpty(t *testing.T) {
 	}
 	defer func() { _ = conn.Close() }()
 	for query, want := range map[string]int{
+		`SELECT count(*) FROM categories WHERE is_system AND deleted_at IS NULL`: 25,
 		`SELECT count(*) FROM categories WHERE slug IN ('income', 'transfer', 'reconciliation') AND is_system AND deleted_at IS NULL`: 3,
 		`SELECT count(DISTINCT plaid_primary) FROM plaid_category_map m JOIN categories c ON c.id = m.category_id
 			WHERE plaid_primary IN ('INCOME', 'TRANSFER_IN') AND c.deleted_at IS NULL`: 2,
