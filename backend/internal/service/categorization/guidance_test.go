@@ -5,23 +5,21 @@ import (
 	"testing"
 )
 
-// #1031 batch 2 acceptance 6: active analysis guides generic one-sided
-// investment transfer flows to propose the existing Transfer category instead
-// of omitting them, while still keeping ordinary spending away from Transfer.
-func TestSystemPromptGuidesInvestmentTransferProposals(t *testing.T) {
-	for _, want := range []string{
-		"Do not propose Transfer for ordinary spending",
-		"bank_kind and bank_subtype are both transfer",
-		"do not omit it",
-		"propose new_name Transfer with an empty parent",
-	} {
-		if !strings.Contains(DefaultSystemPrompt, want) {
-			t.Fatalf("DefaultSystemPrompt missing %q:\n%s", want, DefaultSystemPrompt)
+// The rules explain every table the request carries, and the owner's
+// preferences are only there when there are any.
+func TestSystemPromptExplainsWhatIsSent(t *testing.T) {
+	plain := SystemPrompt("")
+	for line := range strings.Lines(BuildCompactPrompt([]Candidate{{MerchantName: new("Shop")}}, nil)) {
+		if name := strings.TrimSpace(line); name != "" && name == strings.ToUpper(name) && !strings.Contains(name, ",") && !strings.Contains(plain, name) {
+			t.Errorf("table %s is not explained", name)
 		}
 	}
-	for _, custom := range []string{"", "Keep rewards under a custom category."} {
-		if !strings.Contains(SystemPrompt(custom), "bank_kind and bank_subtype are both transfer") {
-			t.Fatalf("custom guidance dropped investment transfer instruction: %q", custom)
-		}
+	if strings.Contains(plain, "preferences") {
+		t.Error("mentions preferences without any")
+	}
+	const own = "Costco is always Groceries."
+	with := SystemPrompt(own)
+	if !strings.Contains(with, own) || !strings.HasPrefix(with, rules) || !strings.HasSuffix(with, answerFormat) {
+		t.Errorf("preferences replaced the rules:\n%s", with)
 	}
 }

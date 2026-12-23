@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios'
 import { useCallback, useEffect, useState } from 'react'
 import { deleteCategory, updateCategory } from '../../api/categories'
 import { undoApplyRun } from '../../api/categorizationRules'
+import { updateUserSettings } from '../../api/userSettings'
 import {
   applyOrganize, discardOrganizeRun, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun, startOrganizeRun,
 } from '../../api/organize'
@@ -44,6 +45,7 @@ export function useOrganize(userId: number, onChange: () => void) {
   const [failure, setFailure] = useState<{ text: string, retry: () => void }>()
   const [saved, setSaved] = useState<Saved>()
   const [estimate, setEstimate] = useState<OrganizeEstimate>()
+  const [editing, setEditing] = useState(false)
   const run = view?.run
 
   // attempt runs one request at a time. A failure says what did not work and
@@ -82,11 +84,16 @@ export function useOrganize(userId: number, onChange: () => void) {
     void attempt('Checking transactions and building choices…', 'load your transactions', load)
   }
 
+  function closePanel() {
+    setEstimate(undefined)
+    setEditing(false)
+  }
+
   function close() {
     setOpen(false)
     setView(undefined)
     setSaved(undefined)
-    setEstimate(undefined)
+    closePanel()
     setFailure(undefined)
     setMessage('')
   }
@@ -118,16 +125,28 @@ export function useOrganize(userId: number, onChange: () => void) {
     }
   }, [open, following, paused, load])
 
-  const analyze = (input: { everything: boolean, prompt?: string }) =>
+  const analyze = (everything = false) =>
     attempt('Starting the analysis…', 'start the analysis', async () => {
-      const next = await startOrganizeRun(input)
-      setEstimate(undefined)
+      const next = await startOrganizeRun(everything)
+      closePanel()
       setView(v => v && { ...v, run: next })
       if (!active(next)) await load()
     })
 
   const offer = () => attempt('Estimating the size of the analysis. This won’t call the model.', 'prepare the analysis', async () => {
-    setEstimate(await estimateOrganizeRun(run?.prompt ?? ''))
+    setEstimate(await estimateOrganizeRun())
+  })
+
+  // Preferences come first: an analysis started with them follows them.
+  const savePreferences = (text: string) => attempt('Saving…', 'save your preferences', async () => {
+    if (text !== view!.preferences) await updateUserSettings({ classification_preferences: text })
+    if (estimate) {
+      setView(v => v && { ...v, preferences: text })
+      await analyze(true)
+      return
+    }
+    await load()
+    closePanel()
   })
 
   const pause = () => attempt('', 'pause the analysis', async () => {
@@ -191,8 +210,8 @@ export function useOrganize(userId: number, onChange: () => void) {
   }
 
   return {
-    open, view, run, draft, change, busy, message, failure, saved, estimate,
-    start, close, analyze, offer, cancelOffer: () => setEstimate(undefined), pause, discard, apply, undo, accept,
+    open, view, run, draft, change, busy, message, failure, saved, estimate, editing,
+    start, close, analyze, offer, edit: () => setEditing(true), closePanel, savePreferences, pause, discard, apply, undo, accept,
     reviewRest: () => setSaved(undefined),
   }
 }

@@ -76,7 +76,7 @@ func (s *Service) prepare(ctx context.Context, b *book, asks []*ask) error {
 		}
 		c := categorization.Candidate{
 			AccountID: first.AccountID, AccountType: account.kind, Institution: account.institution, AccountCurrency: account.currency,
-			Count: len(a.rows), AmountSign: direction(first), Currency: first.symbol, Asset: first.symbol, Kind: first.Kind,
+			Count: len(a.rows), AmountSign: direction(first), Currency: first.symbol,
 			TransactionName: transactionName(&first.Transaction), Current: b.cats.byID[a.from].Slug,
 			Bank: first.bank.Detailed, BankPrimary: first.bank.Primary, BankKind: first.bank.Kind,
 			BankSubtype: first.bank.Subtype, BankConfidence: first.bank.Confidence,
@@ -188,9 +188,7 @@ func (b *book) answer(question string, v categorization.Verdict, at time.Time) m
 
 func (s *Service) client(b *book) (categorization.Categorizer, error) {
 	target := *b.target
-	if b.run != nil {
-		target.ClassificationPrompt = b.run.Prompt
-	}
+	target.Preferences = b.preferences
 	return s.factory(&target)
 }
 
@@ -271,12 +269,12 @@ func (s *Service) account(ctx context.Context, b *book, id int64) (*accountConte
 		t := &rows[i]
 		category := value(t.CategoryID)
 		source := historySource(value(t.CategorizationMethod))
-		if source == "" || b.cats.byID[category].ID == 0 || b.cats.uncounted(category) || again && source == "prediction" {
+		if source == "" || b.cats.byID[category].ID == 0 || again && source == "prediction" {
 			continue
 		}
 		p := pastChoice{
 			id: t.ID, merchant: sanitize(value(t.MerchantName)), name: transactionName(t), bank: bank[t.ID].Detailed,
-			category: b.cats.byID[category].Name, dir: direction(&row{Transaction: *t}), source: source, corrected: corrected[t.ID],
+			category: b.cats.byID[category].Slug, dir: direction(&row{Transaction: *t}), source: source, corrected: corrected[t.ID],
 		}
 		p.tokens = tokens(p.merchant, p.name, p.bank)
 		out.history = append(out.history, p)
@@ -334,7 +332,7 @@ func (a *accountContext) related(r *row, merchantName string, asked map[int64]bo
 	}
 	history := make([]categorization.ChoiceHistory, 0, len(stats))
 	for h, n := range stats {
-		h.Count, h.Correction = n, corrected[h.Category]
+		h.Count, h.Corrected = n, corrected[h.Category]
 		history = append(history, h)
 	}
 	slices.SortFunc(history, func(x, y categorization.ChoiceHistory) int {
@@ -350,16 +348,10 @@ func (a *accountContext) related(r *row, merchantName string, asked map[int64]bo
 	})
 	var examples []categorization.HistoryExample
 	for _, p := range found[:min(len(found), 4)] {
-		e := categorization.HistoryExample{
-			Relation: "negative", MerchantName: p.merchant, TransactionName: p.name, Category: p.category,
-			Direction: p.dir, Source: p.source, Correction: p.corrected,
-		}
-		if p.corrected {
-			e.Relation = "correction"
-		} else if p.category == top[0] {
-			e.Relation = "positive"
-		}
-		examples = append(examples, e)
+		examples = append(examples, categorization.HistoryExample{
+			MerchantName: p.merchant, TransactionName: p.name, Category: p.category,
+			Direction: p.dir, Source: p.source, Corrected: p.corrected,
+		})
 	}
 	return history, examples
 }

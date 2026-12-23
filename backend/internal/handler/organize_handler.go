@@ -23,23 +23,17 @@ func (h *OrganizeHandler) Register(g *gin.RouterGroup) {
 		h.reply(c)(h.svc.View(c.Request.Context(), h.user(c)))
 	})
 	g.POST("/organize/estimate", func(c *gin.Context) {
-		var in struct {
-			Prompt string `json:"prompt"`
-		}
-		if h.bind(c, &in) {
-			h.reply(c)(h.svc.Estimate(c.Request.Context(), h.user(c), in.Prompt))
-		}
+		h.reply(c)(h.svc.Estimate(c.Request.Context(), h.user(c)))
 	})
 	g.GET("/organize/run", func(c *gin.Context) {
 		h.reply(c)(h.svc.Progress(c.Request.Context(), h.user(c)))
 	})
 	g.POST("/organize/run", func(c *gin.Context) {
 		var in struct {
-			Everything bool   `json:"everything"`
-			Prompt     string `json:"prompt"`
+			Everything bool `json:"everything"`
 		}
 		if h.bind(c, &in) {
-			h.reply(c)(h.svc.Start(c.Request.Context(), h.user(c), in.Everything, in.Prompt))
+			h.reply(c)(h.svc.Start(c.Request.Context(), h.user(c), in.Everything))
 		}
 	})
 	g.POST("/organize/run/pause", func(c *gin.Context) {

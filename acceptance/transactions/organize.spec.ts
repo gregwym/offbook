@@ -48,7 +48,7 @@ async function serve(page: Page) {
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {
       return reply(route, { data: {
-        groups, inbox: groups.flatMap(g => g.transactions).length, pending: 0, model: 'openai / demo', default_prompt: 'Sort these.', run: null,
+        groups, inbox: groups.flatMap(g => g.transactions).length, pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null,
         options: categories.map(c => ({ id: c.id, name: c.name, parent_id: c.parent_id ?? undefined, can_parent: !c.parent_id, budget: '' })),
       } })
     }
@@ -83,6 +83,11 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await open()
   await expect(dialog.getByRole('heading', { name: 'Confirm new categories' })).toBeVisible()
   await expectFits(page)
+  await dialog.getByRole('button', { name: 'Preferences' }).click()
+  await dialog.getByText('What the AI is told every time').click()
+  await expect(dialog.getByText('Sort these.')).toBeVisible()
+  await expectFits(page)
+  await dialog.getByRole('button', { name: 'Cancel' }).click()
   await next.click()
   await expect(dialog.getByText('AI 93%')).toBeVisible()
   await hotel.click()

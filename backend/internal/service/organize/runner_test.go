@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
@@ -18,11 +19,14 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	w.automatic()
 	w.spend("Known", "-1", filed(w.category("groceries"), "manual"), reviewed)
 	sure, unsure, creates, known := w.spend("Sure", "-1"), w.spend("Unsure", "-2"), w.spend("Creates", "-3"), w.spend("Known", "-4")
+	moved := w.spend("Moved", "-7")
 	bank := w.bank(w.spend("Bank", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
 	old := w.spend("Sure", "-6", onDay(1))
 	w.model.verdicts["SURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.9}
 	w.model.verdicts["UNSURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.3}
 	w.model.verdicts["CREATES"] = categorization.Verdict{NewName: "Hobbies", Confidence: 0.9}
+	// Leaving income and spending is for the owner to confirm.
+	w.model.verdicts["MOVED"] = categorization.Verdict{CategorySlug: "transfer", Confidence: 0.95}
 	w.pass()
 	if row := w.read(sure.ID); value(row.CategoryID) != w.category("shopping") || value(row.CategorizationMethod) != fromAI || row.ReviewedAt == nil {
 		t.Errorf("sure: %+v", row)
@@ -30,7 +34,7 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	if row := w.read(known.ID); value(row.CategorizationMethod) != fromHistory {
 		t.Errorf("known: %+v", row)
 	}
-	for _, txn := range []*model.Transaction{unsure, creates, bank, old} {
+	for _, txn := range []*model.Transaction{unsure, creates, moved, bank, old} {
 		if row := w.read(txn.ID); row.CategoryID != nil || row.ReviewedAt != nil {
 			t.Errorf("%s was filed: %+v", *txn.MerchantName, row)
 		}
@@ -51,6 +55,31 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	w.pass()
 	if w.read(sure.ID).CategoryID != nil || len(w.model.calls) != calls {
 		t.Error("an undone decision was made again")
+	}
+}
+
+// What the owner says about categories holds for new transactions too, also
+// for a merchant the model answered before.
+func TestPreferencesReachEveryRequest(t *testing.T) {
+	w := newWorld(t)
+	w.automatic()
+	w.spend("Warehouse", "-1")
+	w.model.verdicts["WAREHOUSE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.3}
+	w.pass()
+	if w.model.preferences != "" || len(w.model.calls) != 1 {
+		t.Fatalf("%d calls with %q", len(w.model.calls), w.model.preferences)
+	}
+	settings := service.NewUserSettingsService(repository.NewUserSettingsRepository(w.db))
+	_, err := settings.Update(w.Context(), w.user, service.UserSettingsChange{ClassificationPreferences: new(" Warehouse is Groceries. ")})
+	w.ok(err)
+	w.model.verdicts["WAREHOUSE"] = categorization.Verdict{CategorySlug: "groceries", Confidence: 0.9}
+	later := w.spend("Warehouse", "-2")
+	w.pass()
+	if w.model.preferences != "Warehouse is Groceries." || value(w.read(later.ID).CategoryID) != w.category("groceries") {
+		t.Errorf("asked with %q, filed %+v", w.model.preferences, w.read(later.ID))
+	}
+	if v := w.view(); v.Preferences != "Warehouse is Groceries." || v.Rules == "" {
+		t.Errorf("view %q %q", v.Preferences, v.Rules)
 	}
 }
 
@@ -288,7 +317,7 @@ func TestTheOwnerGoesFirst(t *testing.T) {
 	w.model.hook = func(_ int, asked []categorization.Candidate) ([]categorization.Verdict, error) {
 		if !started {
 			started = true
-			_, err := w.svc.Start(w.Context(), w.user, false, "")
+			_, err := w.svc.Start(w.Context(), w.user, false)
 			w.ok(err)
 		}
 		return nil, nil
@@ -322,7 +351,7 @@ func TestEstimateMatchesTheRun(t *testing.T) {
 	for i := range 5 {
 		w.spend(fmt.Sprintf("Shop %c", 'A'+i), "-1", filed(w.category("shopping"), "manual"), reviewed)
 	}
-	e, err := w.svc.Estimate(w.Context(), w.user, "")
+	e, err := w.svc.Estimate(w.Context(), w.user)
 	w.ok(err)
 	w.run(true)
 	calls := len(w.model.calls) + 1 // the category review

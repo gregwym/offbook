@@ -20,7 +20,7 @@ import (
 
 // PatternCategorizer suggests categories through any configured connection.
 type PatternCategorizer struct {
-	guidance                          string
+	preferences                       string
 	provider, apiKey, endpoint, model string
 	effort                            string // "" keeps the model's default
 	http                              *http.Client
@@ -37,7 +37,7 @@ func NewPatternCategorizerWithTransport(p *service.ResolvedProvider, transport h
 		return nil, service.ErrCategorizationSettings
 	}
 	c := &PatternCategorizer{
-		guidance: p.ClassificationPrompt, provider: p.Provider, apiKey: p.Token, model: p.Model, effort: p.Effort,
+		preferences: p.Preferences, provider: p.Provider, apiKey: p.Token, model: p.Model, effort: p.Effort,
 		http: &http.Client{
 			Timeout: replyTimeout(p.Effort), Transport: transport,
 			CheckRedirect: noRedirect,
@@ -74,7 +74,7 @@ func (c *PatternCategorizer) Categorize(ctx context.Context, candidates []catego
 		return nil, nil
 	}
 	q := question{
-		kind: "categorize", system: categorization.SystemPrompt(c.guidance),
+		kind: "categorize", system: categorization.SystemPrompt(c.preferences),
 		user: categorization.BuildCompactPrompt(candidates, options), format: verdictFormat,
 	}
 	text, err := c.complete(ctx, q)

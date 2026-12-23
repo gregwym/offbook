@@ -26,8 +26,9 @@ func (h *UserSettingsHandler) Register(g *gin.RouterGroup) {
 }
 
 type userPreferencesView struct {
-	UserID           int64 `json:"user_id"`
-	AutoPriceRefresh bool  `json:"auto_price_refresh"`
+	UserID                    int64  `json:"user_id"`
+	AutoPriceRefresh          bool   `json:"auto_price_refresh"`
+	ClassificationPreferences string `json:"classification_preferences"`
 }
 
 func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err error) {
@@ -35,7 +36,9 @@ func (h *UserSettingsHandler) respond(c *gin.Context, s *model.UserSettings, err
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "could not read or save settings", "code": "INTERNAL"})
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{UserID: s.UserID, AutoPriceRefresh: s.AutoPriceRefresh}})
+	c.JSON(http.StatusOK, gin.H{"data": userPreferencesView{
+		UserID: s.UserID, AutoPriceRefresh: s.AutoPriceRefresh, ClassificationPreferences: s.ClassificationPreferences,
+	}})
 }
 
 func (h *UserSettingsHandler) Get(c *gin.Context) {
@@ -43,14 +46,13 @@ func (h *UserSettingsHandler) Get(c *gin.Context) {
 	h.respond(c, s, err)
 }
 
+// Update changes the preferences the request names and leaves the others.
 func (h *UserSettingsHandler) Update(c *gin.Context) {
-	var body struct {
-		AutoPriceRefresh *bool `json:"auto_price_refresh"`
-	}
-	if err := c.ShouldBindJSON(&body); err != nil || body.AutoPriceRefresh == nil {
+	var body service.UserSettingsChange
+	if err := c.ShouldBindJSON(&body); err != nil || body == (service.UserSettingsChange{}) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid request", "code": "INVALID_REQUEST"})
 		return
 	}
-	s, err := h.svc.SetAutoPriceRefresh(c.Request.Context(), auth.MustUserID(c.Request.Context()), *body.AutoPriceRefresh)
+	s, err := h.svc.Update(c.Request.Context(), auth.MustUserID(c.Request.Context()), body)
 	h.respond(c, s, err)
 }

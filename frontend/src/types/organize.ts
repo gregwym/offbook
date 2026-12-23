@@ -51,7 +51,6 @@ export type OrganizeRun = {
   state: 'running' | 'paused' | 'failed' | 'done'
   // Set when the owner asked again about every transaction.
   since?: string
-  prompt: string
   total: number
   remaining: number
   failed: number
@@ -79,7 +78,10 @@ export type OrganizeView = {
   inbox: number
   pending: number
   model?: string
-  default_prompt: string
+  // The owner's own rules for categories.
+  preferences: string
+  // The fixed rules every request starts with.
+  rules: string
   run: OrganizeRun | null
   suggestions?: CategorySuggestion[]
 }

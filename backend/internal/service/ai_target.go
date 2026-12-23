@@ -22,9 +22,8 @@ type ResolvedProvider struct {
 	// Since is when automatic classification was switched on; nil elsewhere.
 	Since *time.Time
 
-	// ClassificationPrompt replaces the default guidance for one run, never
-	// stored in Settings.
-	ClassificationPrompt string `json:"-"`
+	// Preferences are the owner's own classification rules, in their words.
+	Preferences string `json:"-"`
 }
 
 // TargetSource answers where classification requests go right now. It returns

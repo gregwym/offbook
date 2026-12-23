@@ -42,6 +42,8 @@ type fakeModel struct {
 	calls  [][]categorization.Candidate
 	review []categorization.CategoryReviewSuggestion
 	seen   *categorization.CategoryReviewInput
+	// preferences came with the last request.
+	preferences string
 }
 
 func (m *fakeModel) Categorize(_ context.Context, asked []categorization.Candidate, _ []categorization.CategoryOption) ([]categorization.Verdict, error) {
@@ -83,7 +85,10 @@ func newWorld(t *testing.T) *world {
 	w.user = w.newUser(true)
 	w.account = w.newAccount("checking")
 	w.svc = New(db, func(context.Context) (*service.ResolvedProvider, error) { return w.target, nil },
-		func(*service.ResolvedProvider) (categorization.Categorizer, error) { return w.model, nil },
+		func(p *service.ResolvedProvider) (categorization.Categorizer, error) {
+			w.model.preferences = p.Preferences
+			return w.model, nil
+		},
 		Config{Batch: 10, Threshold: 0.7, DailyCalls: 100})
 	w.svc.pause = func(context.Context, time.Duration) {}
 	t.Cleanup(func() {
@@ -204,7 +209,7 @@ func (w *world) group(t *model.Transaction) Group {
 // run starts the owner's run and works until nothing is left.
 func (w *world) run(everything bool) *model.ClassificationRun {
 	w.Helper()
-	_, err := w.svc.Start(w.Context(), w.user, everything, "")
+	_, err := w.svc.Start(w.Context(), w.user, everything)
 	w.ok(err)
 	return w.pass()
 }

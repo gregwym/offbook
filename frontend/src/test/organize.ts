@@ -19,5 +19,5 @@ export const view = (groups: OrganizeGroup[], more: Partial<OrganizeView> = {}):
     { id: 3, name: 'Hotels', parent_id: 2, can_parent: false, budget: '' },
   ],
   inbox: groups.flatMap(g => g.transactions).filter(t => t.unreviewed).length,
-  pending: 0, model: 'openai / demo', default_prompt: 'Sort these.', run: null, ...more,
+  pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null, ...more,
 })
