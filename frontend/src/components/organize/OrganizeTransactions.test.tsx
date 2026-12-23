@@ -14,7 +14,8 @@ const run = (more: Partial<OrganizeRun> = {}): OrganizeRun => ({
 })
 
 // A stand-in server: `state.view` is what it suggests, `sent` what it was asked.
-function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}) {
+// Applying leaves `rest` to review.
+function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}, rest = view([])) {
   const state = { view: first }
   const sent: [string, unknown?][] = []
   const ok = (data: unknown) => HttpResponse.json({ data })
@@ -47,6 +48,7 @@ function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}) {
     }),
     http.post(`${API}/organize/apply`, async ({ request }) => {
       sent.push(['apply', (await request.json() as { decisions: unknown }).decisions])
+      state.view = rest
       return ok({ run_id: 8, updated: 1, ...applied })
     }),
     http.post(`${API}/categorization-rules/apply-runs/8/undo`, () => ok({ rows_restored: 1 })),
@@ -105,7 +107,7 @@ it('applies ready suggestions and the owner’s choices together, then offers un
 })
 
 it('keeps every choice through a reload, a failed save and a refused merchant', async () => {
-  const { state, sent } = serve(view([cafe, kiosk]), { refused: [{ key: 'kiosk', reason: 'That category no longer exists.' }] })
+  const { sent } = serve(view([cafe, kiosk]), { refused: [{ key: 'kiosk', reason: 'That category no longer exists.' }] }, view([kiosk]))
   const page = await open()
   choose('Kiosk', 'Travel')
   page.unmount()
@@ -122,10 +124,22 @@ it('keeps every choice through a reload, a failed save and a refused merchant', 
   expect(screen.getByRole('alert')).toHaveTextContent('Kiosk: That category no longer exists.')
   expect(sent).toHaveLength(1)
 
-  state.view = view([kiosk])
   press('Review the rest')
   expect(await screen.findByRole('button', { name: 'Category for Kiosk' })).toHaveTextContent('Travel')
   expect(screen.queryByRole('button', { name: 'Category for Cafe' })).toBeNull()
+})
+
+it('keeps what was split meanwhile for review, and does not save twice', async () => {
+  const { sent } = serve(view([cafe]), { updated: 0, run_id: null, skipped: [1] }, view([group('Cafe', [1], { mark_only: true })]))
+  await open()
+  press('Continue')
+  server.use(http.get(`${API}/organize`, () => HttpResponse.json({ error: 'database is busy' }, { status: 503 }), { once: true }))
+  press('Apply to 1 transaction')
+  expect(await screen.findByText('The server could not load your transactions. database is busy')).toBeVisible()
+  press('Try again')
+  expect(await screen.findByText(/^Nothing was saved\. 1 transaction was removed or split .* 1 transaction still needs review\.$/)).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Review the rest' })).toBeVisible()
+  expect(sent).toHaveLength(1)
 })
 
 it('confirms suggested categories first and creates one added in a row only on apply', async () => {

@@ -75,7 +75,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </div>}
         {o.message && <p role="status" className="rounded-xl bg-gray-50 p-4">{o.message}</p>}
         {saved && <>
-          <p role="status" className="rounded-xl bg-gray-50 p-4">{savedText(saved)}</p>
+          <p role="status" className="rounded-xl bg-gray-50 p-4">{savedText(saved, view?.inbox)}</p>
           {saved.refused.length > 0 && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
             <p className="font-medium">These could not be saved. Your choices are still here.</p>
             <ul className="space-y-1">
@@ -84,7 +84,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
           </div>}
           <div className="flex flex-wrap items-center gap-4">
             {saved.runId && <button type="button" disabled={!!busy} className={link} onClick={() => void o.undo(saved.runId!)}>Undo</button>}
-            {saved.more && <button type="button" disabled={!!busy} className={link}
+            {!!view?.groups.length && <button type="button" disabled={!!busy} className={link}
               onClick={() => { setStep(1); o.reviewRest() }}>Review the rest</button>}
           </div>
         </>}
