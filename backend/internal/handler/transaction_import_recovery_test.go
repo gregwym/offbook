@@ -167,7 +167,7 @@ func (e *statementTestEnv) postExtract(t *testing.T, filename string, data []byt
 	_ = w.WriteField("config_version", version)
 	_ = w.WriteField("allow_duplicate", "true")
 	_ = w.Close()
-	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/accounts/%d/transactions/import/extract", e.accountID), &body)
+	req := httptest.NewRequest(http.MethodPost, fmt.Sprintf("/api/v1/imports/extract?account_id=%d", e.accountID), &body)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	rec := httptest.NewRecorder()
 	e.router.ServeHTTP(rec, req)
@@ -267,13 +267,13 @@ func TestStatementConsentAndRouting_BlockingReceiverSendsOnce(t *testing.T) {
 		t.Fatalf("receiver calls after resubmit = %d, want 1", calls.Load())
 	}
 	// Closing and reopening polls the same job and lists it as active.
-	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/transactions/import/jobs/%d", jobID), nil)
+	req := httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/imports/%d", jobID), nil)
 	rec := httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("get job = %d", rec.Code)
 	}
-	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/accounts/%d/imports", env.accountID), nil)
+	req = httptest.NewRequest(http.MethodGet, fmt.Sprintf("/api/v1/imports?account_id=%d", env.accountID), nil)
 	rec = httptest.NewRecorder()
 	env.router.ServeHTTP(rec, req)
 	if rec.Code != http.StatusOK {

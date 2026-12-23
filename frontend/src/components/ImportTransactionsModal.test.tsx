@@ -39,7 +39,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
 
   it('lists past imports and calls out a statement-total mismatch', async () => {
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () =>
+      http.get(`${API}/imports`, () =>
         HttpResponse.json({
           total: 2,
           data: [
@@ -68,7 +68,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       job_id: 1, source: 'csv', file_name: 'old.csv', imported_at: '2026-07-01T00:00:00Z',
       rows_total: 4, rows_imported: 4, rows_duplicate: 0, rows_error: 0, reconciled: null, can_undo: false,
     }
-    server.use(http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({ total: 1, data: [entry] })))
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ total: 1, data: [entry] })))
     render(
       <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} />,
     )
@@ -86,8 +86,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
     const after = { ...entry, can_undo: false, undone_at: '2026-08-02T00:00:00Z', rows_undone: 4 }
     let current = entry
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({ total: 1, data: [current] })),
-      http.post(`${API}/accounts/:id/imports/3/undo`, async ({ request }) => {
+      http.get(`${API}/imports`, () => HttpResponse.json({ total: 1, data: [current] })),
+      http.post(`${API}/imports/3/undo`, async ({ request }) => {
         const review = await request.json() as { preview?: boolean; version?: string }
         if (review.preview) return HttpResponse.json({ data: { ...entry, version: 'checked', rows_undone: 4, preserved: 1 } })
         expect(review.version).toBe('checked')
@@ -112,8 +112,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
       rows_total: 4, rows_imported: 4, rows_duplicate: 0, rows_error: 0, reconciled: null, can_undo: true,
     }
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({ total: 1, data: [entry] })),
-      http.post(`${API}/accounts/:id/imports/3/undo`, () =>
+      http.get(`${API}/imports`, () => HttpResponse.json({ total: 1, data: [entry] })),
+      http.post(`${API}/imports/3/undo`, () =>
         HttpResponse.json({ error: 'database is unavailable', code: 'INTERNAL' }, { status: 500 }),
       ),
     )
@@ -137,12 +137,12 @@ describe('ImportTransactionsModal import history (#376)', () => {
     // The window loaded before august.pdf landed; the refetch sees it.
     let landed = false
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () =>
+      http.get(`${API}/imports`, () =>
         HttpResponse.json(landed
           ? { total: 2, data: [newer, { ...older, can_undo: false, undo_blocked_by: 4 }] }
           : { total: 1, data: [older] }),
       ),
-      http.post(`${API}/accounts/:id/imports/3/undo`, () => {
+      http.post(`${API}/imports/3/undo`, () => {
         landed = true
         return HttpResponse.json({ error: 'this import cannot be undone: newer observation', code: 'IMPORT_NOT_UNDOABLE' }, { status: 409 })
       }),
@@ -171,7 +171,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
     }
     let undoneNewer = false
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () =>
+      http.get(`${API}/imports`, () =>
         HttpResponse.json({
           total: 2,
           data: undoneNewer
@@ -179,7 +179,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
             : [newer, older],
         }),
       ),
-      http.post(`${API}/accounts/:id/imports/6/undo`, () => {
+      http.post(`${API}/imports/6/undo`, () => {
         undoneNewer = true
         return HttpResponse.json({ data: { ...newer, can_undo: false, undone_at: '2026-08-01T00:00:00Z', rows_undone: 1 } })
       }),
@@ -197,7 +197,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
   })
 
   it('degrades to a quiet message when history fails to load', async () => {
-    server.use(http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({ error: 'x', code: 'X' }, { status: 500 })))
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ error: 'x', code: 'X' }, { status: 500 })))
     renderModal()
     expect(await screen.findByText(/Couldn’t load import history/)).toBeInTheDocument()
   })
@@ -205,7 +205,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
   it('blocks a duplicate AI extraction with an explicit override', async () => {
     let calls = 0
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import/extract`, async ({ request }) => {
+      http.post(`${API}/imports/extract`, async ({ request }) => {
         calls++
         const form = await request.formData()
         if (form.get('allow_duplicate') !== 'true') {
@@ -238,11 +238,11 @@ describe('ImportTransactionsModal import history (#376)', () => {
   it('a commit refused as already imported drops the preview and refreshes history (#649)', async () => {
     let historyCalls = 0
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () => {
+      http.get(`${API}/imports`, () => {
         historyCalls++
         return HttpResponse.json({ data: [], total: 0 })
       }),
-      http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
+      http.post(`${API}/imports/extract`, () =>
         HttpResponse.json({
           data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
@@ -251,7 +251,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
           }),
         }),
       ),
-      http.post(`${API}/transactions/import/jobs/:id/commit`, () =>
+      http.post(`${API}/imports/:id/commit`, () =>
         HttpResponse.json({ error: 'import job is not pending', code: 'IMPORT_JOB_NOT_PENDING' }, { status: 409 }),
       ),
     )
@@ -278,7 +278,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         ? { effect: { current_quantity: '0', adjustment: quantity, kind: 'opening_balance' } }
         : { error: 'unreadable quantity' }),
     }
-    server.use(http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
+    server.use(http.post(`${API}/imports/extract`, () =>
       HttpResponse.json({ data: aiJob({
         committed: false, source: 'pdf', mapping: {}, headers: [], total_rows: 0, new_count: 0,
         duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [],
@@ -310,8 +310,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
       committed: true, source: 'pdf', total_rows: 0, new_count: 0, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 0, rows: [], positions: holdings,
     } }))
     server.use(
-      http.post(`${API}/transactions/import/jobs/11/commit`, commit),
-      http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
+      http.post(`${API}/imports/11/commit`, commit),
+      http.post(`${API}/imports/extract`, () =>
         HttpResponse.json({
           data: aiJob({
             committed: false, source: 'pdf', mapping: { date: '', amount: '', description: '' }, headers: [],
@@ -358,7 +358,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       },
     }
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import/extract`, async ({ request }) => {
+      http.post(`${API}/imports/extract`, async ({ request }) => {
         const form = await request.formData()
         form.forEach((v, k) => { if (k !== 'file') formSeen[k] = String(v) })
         return HttpResponse.json({ data: {
@@ -367,7 +367,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
           created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:00Z',
         } }, { status: 202 })
       }),
-      http.get(`${API}/transactions/import/jobs/21`, () => {
+      http.get(`${API}/imports/21`, () => {
         polls++
         return HttpResponse.json({ data: {
           ...aiJob(preview as Record<string, unknown>, 21),
@@ -398,11 +398,11 @@ describe('ImportTransactionsModal import history (#376)', () => {
       rows: [{ line: 1, page: 1, date: '2026-05-15', amount: '-4.50', description: 'Coffee', status: 'new', confidence: 0.95, needs_review: false }],
     }
     server.use(
-      http.get(`${API}/accounts/:id/imports`, () => HttpResponse.json({
+      http.get(`${API}/imports`, () => HttpResponse.json({
         data: [], total: 0,
         active: [aiJob(preview, 31)],
       })),
-      http.post(`${API}/transactions/import/jobs/31/discard`, () => HttpResponse.json({
+      http.post(`${API}/imports/31/discard`, () => HttpResponse.json({
         data: { id: 31, status: 'failed', phase: 'discarded', source: 'pdf', dispatch_state: 'received', rows_total: 1, error_code: 'discarded', error_message: 'Preview discarded by the user.', created_at: '2026-07-01T00:00:00Z', updated_at: '2026-07-01T00:00:01Z' },
       })),
     )
@@ -424,7 +424,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
       ],
     }
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 51) })),
+      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 51) })),
     )
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
@@ -463,8 +463,8 @@ describe('ImportTransactionsModal import history (#376)', () => {
       },
     }
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 45) })),
-      http.post(`${API}/transactions/import/jobs/45/commit`, async ({ request }) => {
+      http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 45) })),
+      http.post(`${API}/imports/45/commit`, async ({ request }) => {
         bodies.push(await request.json() as Record<string, unknown>)
         return HttpResponse.json({ data: { committed: true, source: 'pdf', total_rows: 1, new_count: 1, duplicate_count: 0, error_count: 0, review_count: 0, inserted_count: 1, rows: [] } })
       }),
@@ -495,7 +495,7 @@ describe('ImportTransactionsModal import history (#376)', () => {
         issues: [{ code: 'page_missing', message: 'Page 2 is missing from the extraction.', page: 2 }],
       },
     }
-    server.use(http.post(`${API}/accounts/:id/transactions/import/extract`, () => HttpResponse.json({ data: aiJob(preview, 44) })))
+    server.use(http.post(`${API}/imports/extract`, () => HttpResponse.json({ data: aiJob(preview, 44) })))
     const { container } = renderModal()
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
     fireEvent.change(input, { target: { files: [new File(['%PDF'], 'stmt.pdf', { type: 'application/pdf' })] } })
@@ -539,7 +539,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
       })
   }
   const csvImport = (seen: Seen[]) =>
-    http.post(`${API}/accounts/:id/transactions/import`, ({ request }) => respond(request, seen))
+    http.post(`${API}/imports`, ({ request }) => respond(request, seen))
 
   function pickCSV(container: HTMLElement) {
     const input = container.querySelector('input[type="file"]') as HTMLInputElement
@@ -548,7 +548,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
 
   it('checks a candidate and the previous adjustment together before saving the revised preview', async () => {
     const saved = vi.fn()
-    server.use(http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
       const form = await request.formData()
       const review = JSON.parse(String(form.get('review') ?? '{}'))
       if (form.get('commit') === 'true') saved(review)
@@ -611,7 +611,7 @@ describe('ImportTransactionsModal CSV amount signs (#542)', () => {
     const seen: Seen[] = []
     let first = true
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+      http.post(`${API}/imports`, async ({ request }) => {
         if (first) {
           first = false
           return HttpResponse.json(
@@ -660,7 +660,7 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
       committed: false, source: 'csv', version: 'v1', mapping: { date: 'Date', amount: 'Amount', description: 'Description' }, headers: ['Date', 'Amount', 'Description'],
       total_rows: 2, new_count: 1, duplicate_count: 0, error_count: 1, review_count: 0, inserted_count: 0, rows,
     }
-    server.use(http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+    server.use(http.post(`${API}/imports`, async ({ request }) => {
       const committed = (await request.formData()).get('commit') === 'true'
       return HttpResponse.json({ data: { ...result, committed, inserted_count: committed ? 1 : 0 } })
     }))
@@ -693,7 +693,7 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
     })) as Record<string, unknown>[]
     rows[16] = { line: 18, date: '', description: '', amount: '0', status: 'error', confidence: 0, needs_review: false, error: 'unparseable date "13/45/2026"' }
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import`, () =>
+      http.post(`${API}/imports`, () =>
         HttpResponse.json({
           data: {
             committed: false, source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
@@ -723,7 +723,7 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
       status: i === 16 ? 'new' : 'duplicate', confidence: 1, needs_review: false,
     }))
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import`, () =>
+      http.post(`${API}/imports`, () =>
         HttpResponse.json({
           data: {
             committed: false, source: 'csv', mapping: { date: 'Date', amount: 'Amount', description: 'Description' },
@@ -745,7 +745,7 @@ describe('ImportTransactionsModal unreadable rows and files (#639)', () => {
     ['IMPORT_PARSE_ERROR', 'read header: bare " in non-quoted field', 'couldn’t be read as a CSV'],
   ])('replaces the raw %s parser text with a next step', async (code, raw, friendly) => {
     server.use(
-      http.post(`${API}/accounts/:id/transactions/import`, () => HttpResponse.json({ error: raw, code }, { status: 400 })),
+      http.post(`${API}/imports`, () => HttpResponse.json({ error: raw, code }, { status: 400 })),
     )
     const { container } = renderModal()
     pick(container)
@@ -822,7 +822,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const seen: Seen[] = []
     server.use(
       categoriesHandler(),
-      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+      http.post(`${API}/imports`, async ({ request }) => {
         const form = await request.formData()
         const fields: Seen = {}
         form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
@@ -878,7 +878,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     }
     server.use(
       categoriesHandler(),
-      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+      http.post(`${API}/imports`, async ({ request }) => {
         const form = await request.formData()
         const fields: Seen = {}
         form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
@@ -911,7 +911,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     ]
     server.use(
       categoriesHandler(),
-      http.post(`${API}/accounts/:id/transactions/import`, () => previewResponse(rows, { new_count: 0, duplicate_count: 3 })),
+      http.post(`${API}/imports`, () => previewResponse(rows, { new_count: 0, duplicate_count: 3 })),
     )
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
@@ -933,7 +933,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const rows = [reversedPurchase, refundSelected, paymentCredit]
     server.use(
       categoriesHandler(),
-      http.post(`${API}/accounts/:id/transactions/import`, () => previewResponse(rows)),
+      http.post(`${API}/imports`, () => previewResponse(rows)),
     )
     const { container } = render(
       <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
@@ -955,7 +955,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     }
     server.use(
       categoriesHandler(),
-      http.post(`${API}/accounts/:id/transactions/import`, async ({ request }) => {
+      http.post(`${API}/imports`, async ({ request }) => {
         const form = await request.formData()
         const fields: Seen = {}
         form.forEach((v, k) => { if (k !== 'file') fields[k] = String(v) })
@@ -1000,10 +1000,10 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const bodies: Array<Record<string, unknown>> = []
     server.use(
       categoriesHandler(),
-      http.post(`${API}/accounts/:id/transactions/import/extract`, () =>
+      http.post(`${API}/imports/extract`, () =>
         HttpResponse.json({ data: { ...aiJob(preview, 41), account_id: card.id } }),
       ),
-      http.post(`${API}/transactions/import/jobs/41/commit`, async ({ request }) => {
+      http.post(`${API}/imports/41/commit`, async ({ request }) => {
         const body = await request.json() as Record<string, unknown>
         bodies.push(body)
         const choices = (body.row_categories ?? {}) as Record<string, number>

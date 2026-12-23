@@ -42,28 +42,15 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 	g.GET("/transactions", h.List)
 	// The user's tags with row counts (#544).
 	g.GET("/transactions/tags", h.ListTags)
-	g.GET("/transactions/:id", h.Get)
 	g.PATCH("/transactions/:id", h.Update)
 	g.DELETE("/transactions/:id", h.Delete)
 	// Bulk category / hide edit and its undo (#567).
 	g.POST("/transactions/bulk-edit", h.BulkEdit)
 	// Category splits (#438): replace-all; empty array clears.
 	g.PUT("/transactions/:id/splits", h.ReplaceSplits)
-	// CSV statement import is account-scoped (#330): the account fixes the
-	// asset and the dedup namespace.
-	g.POST("/accounts/:id/transactions/import", h.Import)
 	g.GET("/accounts/:id/transactions/evidence", h.Evidence)
 	g.POST("/accounts/:id/transactions/evidence", h.Evidence)
-	// AI import (ADR-0019 §7): extract+stage runs the document extractor once
-	// and stages rows; commit applies a staged job with no second egress.
-	g.POST("/accounts/:id/transactions/import/extract", h.ImportExtract)
-	g.GET("/transactions/import/jobs/:job_id", h.ImportJob)
-	g.POST("/transactions/import/jobs/:job_id/commit", h.ImportCommit)
-	g.POST("/transactions/import/jobs/:job_id/discard", h.ImportDiscard)
-	// Per-account import history (#376): append-only read of ingestion_jobs.
-	g.GET("/accounts/:id/imports", h.ImportHistory)
-	// Undo a committed import: soft-deletes the rows it created.
-	g.POST("/accounts/:id/imports/:job_id/undo", h.ImportUndo)
+	h.registerImports(g)
 }
 
 // List returns a paginated, filtered slice of transactions.
@@ -288,19 +275,6 @@ func (h *TransactionHandler) Create(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"data": t})
-}
-
-func (h *TransactionHandler) Get(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	t, err := h.svc.Get(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
-	if err != nil {
-		h.writeServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": t})
 }
 
 // updateTransactionRequest mirrors the sparse-patch service input. A null

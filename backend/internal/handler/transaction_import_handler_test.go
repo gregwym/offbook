@@ -67,7 +67,7 @@ func codeOf(t *testing.T, body []byte) string {
 func TestImportExtract_RequiresConsent(t *testing.T) {
 	r := importRouter(7, service.NewGlobalAISettingsService(nil, nil))
 	body, ct := pdfMultipart(t, false) // no consent
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import/extract", body)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/imports/extract?account_id=1", body)
 	req.Header.Set("Content-Type", ct)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -83,7 +83,7 @@ func TestImportExtract_RequiresConsent(t *testing.T) {
 func TestImportExtract_NoReaderIsNotImplemented(t *testing.T) {
 	r := importRouter(7) // no statement reader wired
 	body, ct := pdfMultipart(t, true)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import/extract", body)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/imports/extract?account_id=1", body)
 	req.Header.Set("Content-Type", ct)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
@@ -98,7 +98,7 @@ func TestImportExtract_NoReaderIsNotImplemented(t *testing.T) {
 
 func TestImportCommit_InvalidJobID(t *testing.T) {
 	r := importRouter(7)
-	req := httptest.NewRequest(http.MethodPost, "/api/v1/transactions/import/jobs/not-a-number/commit", nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/v1/imports/not-a-number/commit", nil)
 	w := httptest.NewRecorder()
 	r.ServeHTTP(w, req)
 
@@ -164,7 +164,7 @@ func TestImportCSV_DebitCreditFormFields(t *testing.T) {
 			_ = w.WriteField("flip_sign", "true")
 			_ = w.Close()
 
-			req := httptest.NewRequest(http.MethodPost, "/api/v1/accounts/1/transactions/import", &body)
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/imports?account_id=1", &body)
 			req.Header.Set("Content-Type", w.FormDataContentType())
 			rec := httptest.NewRecorder()
 			importRouter(7).ServeHTTP(rec, req)

@@ -252,7 +252,7 @@ test.describe('rule run order', () => {
     // The broad rule was made last, so it sits on top and wins.
     await api(cookie, '/categorization-rules', { pattern: 'AMAZON PRIME', match_type: 'contains', category_id: subs.id, priority: 10 })
     await api(cookie, '/categorization-rules', { pattern: 'AMAZON', match_type: 'contains', category_id: shopping.id, priority: 20 })
-    const categoryOf = async () => (await get(cookie, `/transactions/${prime.id}`)).data.category_id as number
+    const categoryOf = async () => (await transaction(cookie, prime.id)).category_id as number
 
     await signIn(page, user.email, user.password)
     await page.goto('/rules')
@@ -501,7 +501,7 @@ test.describe('rule conditions', () => {
     const big = await tx(joint, 'QACOND AMZN Mktp US 2', '-649.00')
     const mid = await tx(joint, 'QACOND AMZN Mktp US 3', '-89.50')
     const elsewhere = await tx(card, 'QACOND AMZN Mktp US 4', '-12.99')
-    const categoryOf = async (id: number) => ((await get(cookie, `/transactions/${id}`)).data.category_id ?? null) as number | null
+    const categoryOf = async (id: number) => ((await transaction(cookie, id)).category_id ?? null) as number | null
 
     await signIn(page, user.email, user.password)
     await page.goto('/rules')
@@ -667,6 +667,11 @@ async function get(cookie: string, path: string) {
   const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
   if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
   return res.json()
+}
+
+async function transaction(cookie: string, id: number) {
+  const { data } = await get(cookie, '/transactions?limit=200')
+  return (data as { id: number; category_id?: number; merchant_name?: string }[]).find((t) => t.id === id)!
 }
 
 async function api(cookie: string, path: string, body: unknown) {

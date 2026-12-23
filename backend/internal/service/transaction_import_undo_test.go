@@ -101,7 +101,7 @@ func TestUndoImport_ProtectsLaterConfirmation(t *testing.T) {
 	}
 	// A newer owner decision depends on this observation. Withdrawing just
 	// the file must not erase that decision, its evidence or the postings.
-	if _, err := svc.UndoImport(ctx, userID, accountID, *res.JobID); !errors.Is(err, service.ErrDifferenceChanged) {
+	if _, err := svc.UndoImport(ctx, userID, *res.JobID); !errors.Is(err, service.ErrDifferenceChanged) {
 		t.Fatalf("wanted decision conflict, got %v", err)
 	}
 	if fold().String() != "900" || posQty().String() != "900" {
@@ -139,7 +139,7 @@ func TestUndoImport_RevertsStatementPositions(t *testing.T) {
 	if !q.IsZero() {
 		t.Fatalf("snapshot changed ledger to %s, want 0", q)
 	}
-	if _, err := svc.UndoImport(ctx, userID, accountID, *res.JobID); err != nil {
+	if _, err := svc.UndoImport(ctx, userID, *res.JobID); err != nil {
 		t.Fatalf("undo: %v", err)
 	}
 	q, _ = txRepo.FoldQuantity(ctx, userID, accountID, asset.ID)
@@ -221,14 +221,14 @@ func TestUndoImport_BlocksOlderWhileNewerStands(t *testing.T) {
 	}
 	assertHistory("both standing", res2.JobID, false)
 
-	if _, err := svc.UndoImport(ctx, userID, accountID, *res1.JobID); !errors.Is(err, service.ErrImportNotUndoable) {
+	if _, err := svc.UndoImport(ctx, userID, *res1.JobID); !errors.Is(err, service.ErrImportNotUndoable) {
 		t.Fatalf("undo older err = %v, want ErrImportNotUndoable", err)
 	}
-	if _, err := svc.UndoImport(ctx, userID, accountID, *res2.JobID); err != nil {
+	if _, err := svc.UndoImport(ctx, userID, *res2.JobID); err != nil {
 		t.Fatalf("undo newest: %v", err)
 	}
 	assertHistory("newest undone", nil, true)
-	if _, err := svc.UndoImport(ctx, userID, accountID, *res1.JobID); err != nil {
+	if _, err := svc.UndoImport(ctx, userID, *res1.JobID); err != nil {
 		t.Fatalf("undo older after newest: %v", err)
 	}
 }

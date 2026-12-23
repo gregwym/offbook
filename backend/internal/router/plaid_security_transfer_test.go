@@ -359,7 +359,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	check(err)
 	check(writer.WriteField("commit", "true"))
 	check(writer.Close())
-	req := httptest.NewRequest("POST", "/api/v1"+detail+"/transactions/import", &form)
+	req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/imports?account_id=%d", account.ID), &form)
 	req.Header.Set("Content-Type", writer.FormDataContentType())
 	req.AddCookie(cookie)
 	imported := httptest.NewRecorder()

@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { AlertTriangle } from 'lucide-react'
-import { undoImport } from '../../api/transactions'
+import { undoImport } from '../../api/imports'
 import type { ImportHistoryEntry, ImportJob } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
 import { OpeningEffects } from '../ImportDecisions'
@@ -10,7 +10,6 @@ import { isNotUndoable, undoErrMsg } from './importFile'
 // was imported when, row outcomes, and whether it reconciled to the statement's
 // own total. A mismatch is called out in amber, never buried.
 export function ImportHistoryList({
-  accountID,
   entries,
   active,
   failed,
@@ -20,7 +19,6 @@ export function ImportHistoryList({
   onResume,
   busy,
 }: {
-  accountID: number
   entries: ImportHistoryEntry[] | null
   active: ImportJob[] | null
   failed: boolean
@@ -41,11 +39,11 @@ export function ImportHistoryList({
     setUndoError(null)
     try {
       if (preview) {
-        setImpact(await undoImport(accountID, jobID, { preview: true }))
+        setImpact(await undoImport(jobID, { preview: true }))
         setConfirming(jobID)
         return
       }
-      onUndone(await undoImport(accountID, jobID, impact?.job_id === jobID ? { version: impact.version } : undefined))
+      onUndone(await undoImport(jobID, impact?.job_id === jobID ? { version: impact.version } : undefined))
       setImpact(undefined)
       setConfirming(null)
     } catch (err) {

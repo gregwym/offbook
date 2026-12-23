@@ -102,8 +102,8 @@ test.describe('edit details journey', () => {
       pattern: 'QAEDIT SQ *BLUE BTL', match_type: 'contains', category_id: dining.id, rename_merchant: 'Blue Bottle', priority: 50,
     })
     await api(cookie, '/categorization-rules/apply', {})
-    expect((await get(cookie, `/transactions/${coffee}`)).data.merchant_name).toBe('Blue Bottle Coffee')
-    expect((await get(cookie, `/transactions/${other}`)).data.merchant_name).toBe('Blue Bottle')
+    expect((await transaction(cookie, coffee)).merchant_name).toBe('Blue Bottle Coffee')
+    expect((await transaction(cookie, other)).merchant_name).toBe('Blue Bottle')
     const top = (await get(cookie, '/dashboard/top-merchants?limit=20')).data as { merchant: string }[]
     expect(top.map((m) => m.merchant)).toEqual(expect.arrayContaining(['Blue Bottle Coffee', 'Blue Bottle']))
 
@@ -118,7 +118,7 @@ test.describe('edit details journey', () => {
     await dlg.getByRole('button', { name: 'Save' }).click()
     await expect(dlg).toBeHidden()
     await api(cookie, '/categorization-rules/apply', {})
-    expect((await get(cookie, `/transactions/${coffee}`)).data.merchant_name).toBe('Blue Bottle')
+    expect((await transaction(cookie, coffee)).merchant_name).toBe('Blue Bottle')
 
     expect(await spending(cookie)).toBe(spendBefore)
   })
@@ -161,6 +161,11 @@ async function get(cookie: string, path: string) {
   const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
   if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
   return res.json()
+}
+
+async function transaction(cookie: string, id: number) {
+  const { data } = await get(cookie, '/transactions?limit=200')
+  return (data as { id: number; category_id?: number; merchant_name?: string }[]).find((t) => t.id === id)!
 }
 
 async function api(cookie: string, path: string, body: unknown) {

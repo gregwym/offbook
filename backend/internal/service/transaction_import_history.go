@@ -212,59 +212,25 @@ var ErrImportNotUndoable = errors.New("this import cannot be undone")
 var ErrImportNotLatest = fmt.Errorf("%w: undo the newer import into this account first", ErrImportNotUndoable)
 
 // UndoImport retires this document and recomputes only its remaining effects.
-func (s *TransactionService) UndoImport(ctx context.Context, userID, accountID, jobID int64) (*ImportHistoryEntry, error) {
-	if s.jobRepo == nil {
+func (s *TransactionService) UndoImport(ctx context.Context, userID, jobID int64) (*ImportHistoryEntry, error) {
+	if s.jobRepo == nil || s.db == nil {
 		return nil, ErrImportStagingUnavailable
 	}
-	account, err := s.fetchOwnedAccount(ctx, userID, accountID)
-	if err != nil {
-		return nil, err
-	}
 	job, err := s.jobRepo.GetForUser(ctx, userID, jobID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrImportJobNotFound
-		}
-		return nil, err
-	}
-	if job.AccountID == nil || *job.AccountID != accountID {
+	if errors.Is(err, repository.ErrNotFound) || (err == nil && job.AccountID == nil) {
 		return nil, ErrImportJobNotFound
 	}
-	if job.Status != "completed" || job.UndoneAt != nil {
-		return nil, ErrImportNotUndoable
-	}
-	if s.db != nil && len(job.Reconciliation) > 0 {
-		return s.withdraw(ctx, account, jobID)
-	}
-	if s.db != nil {
-		return nil, ErrImportNotUndoable
-	}
-	jobs, err := s.jobRepo.ListCompletedByAccount(ctx, userID, accountID, 200)
 	if err != nil {
 		return nil, err
 	}
-	claims, err := s.balanceClaims(ctx, userID, jobs)
+	account, err := s.fetchOwnedAccount(ctx, userID, *job.AccountID)
 	if err != nil {
 		return nil, err
 	}
-	if undoBlocker(jobs, claims, *job) != nil {
-		return nil, ErrImportNotLatest
-	}
-
-	if s.review.Preview {
+	if job.Status != "completed" || job.UndoneAt != nil || len(job.Reconciliation) == 0 {
 		return nil, ErrImportNotUndoable
 	}
-	n, err := s.repo.SoftDeleteByImportJob(ctx, userID, jobID)
-	if err != nil {
-		return nil, err
-	}
-	now, count := time.Now(), int(n)
-	job.UndoneAt, job.RowsUndone = &now, &count
-	if err := s.jobRepo.Update(ctx, job); err != nil {
-		return nil, err
-	}
-	e := historyEntry(*job)
-	return &e, nil
+	return s.withdraw(ctx, account, jobID)
 }
 
 // applyResultToJob copies counts and reconciliation from an ImportResult onto
@@ -313,12 +279,7 @@ func (s *TransactionService) ListImportHistory(ctx context.Context, userID, acco
 	out := make([]ImportHistoryEntry, 0, len(jobs))
 	for _, j := range jobs {
 		e := historyEntry(j)
-		// An import that only recorded a balance (every row a duplicate) is
-		// still undoable: undo removes its observation.
-		e.CanUndo = j.UndoneAt == nil && (live[j.ID] > 0 || claims[j.ID])
-		if s.db != nil {
-			e.CanUndo = j.UndoneAt == nil && len(j.Reconciliation) > 0
-		}
+		e.CanUndo = j.UndoneAt == nil && len(j.Reconciliation) > 0
 		if e.CanUndo {
 			if b := undoBlocker(jobs, claims, j); b != nil && live[j.ID] > 0 {
 				e.CanUndo, e.UndoBlockedBy = false, &b.ID

@@ -146,7 +146,7 @@ func TestTransactionList_AccountAssetScope(t *testing.T) {
 		t.Fatal("balance-only share exposed transaction rows")
 	}
 	request("GET", fmt.Sprintf("/accounts/%d", portfolio.ID), "", memberSession, 404)
-	request("GET", fmt.Sprintf("/transactions/%d", first.ID), "", memberSession, 404)
+	request("PATCH", fmt.Sprintf("/transactions/%d", first.ID), `{"notes":"not mine"}`, memberSession, 404)
 	request("GET", "/transactions?asset_id=1", "", ownerSession, 400)
 	request("GET", fmt.Sprintf("/transactions?account_id=%d&asset_id=", portfolio.ID), "", ownerSession, 400)
 }

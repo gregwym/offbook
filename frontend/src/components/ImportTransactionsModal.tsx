@@ -1,16 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Sparkles, UploadCloud, X } from 'lucide-react'
-import {
-  ImportError,
-  ImportUnmappableError,
-  commitImportJob,
-  discardImportJob,
-  extractStatement,
-  getImportJob,
-  importTransactions,
-  listImportActivity,
-} from '../api/transactions'
+import { ImportError, ImportUnmappableError, commitImportJob, discardImportJob, extractStatement, getImportJob, importTransactions, listImportActivity } from '../api/imports'
 import { getGlobalAISettings } from '../api/aiSettings'
 import { listCategories } from '../api/categories'
 import { isBrokerage } from '../lib/accountActions'
@@ -511,7 +502,6 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         {accountID && (
           <div ref={historyRef}>
             <ImportHistoryList
-              accountID={Number(accountID)}
               entries={history?.entries ?? null}
               active={history?.active ?? null}
               failed={history?.failed ?? false}

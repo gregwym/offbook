@@ -128,7 +128,7 @@ func (h *cardCreditHarness) uploadReq(a model.Account, file, data string, commit
 	if err := w.Close(); err != nil {
 		h.t.Fatal(err)
 	}
-	req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/accounts/%d/transactions/import", a.ID), &body)
+	req := httptest.NewRequest("POST", fmt.Sprintf("/api/v1/imports?account_id=%d", a.ID), &body)
 	req.Header.Set("Content-Type", w.FormDataContentType())
 	req.AddCookie(h.session)
 	rec := httptest.NewRecorder()
@@ -190,8 +190,8 @@ func (h *cardCreditHarness) household() (string, string) {
 func (h *cardCreditHarness) undo(a model.Account, jobID int64) {
 	h.t.Helper()
 	var prev service.ImportHistoryEntry
-	h.do("POST", fmt.Sprintf("/accounts/%d/imports/%d/undo", a.ID, jobID), `{"preview":true}`, 200, &prev)
-	h.do("POST", fmt.Sprintf("/accounts/%d/imports/%d/undo", a.ID, jobID), fmt.Sprintf(`{"version":%q}`, prev.Version), 200, nil)
+	h.do("POST", fmt.Sprintf("/imports/%d/undo", jobID), `{"preview":true}`, 200, &prev)
+	h.do("POST", fmt.Sprintf("/imports/%d/undo", jobID), fmt.Sprintf(`{"version":%q}`, prev.Version), 200, nil)
 }
 
 func (h *cardCreditHarness) category(slug string) int64 {
@@ -524,7 +524,7 @@ func TestCardCreditImport(t *testing.T) {
 		if err := h.db.Create(&job).Error; err != nil {
 			t.Fatalf("seed staged job: %v", err)
 		}
-		commitPath := fmt.Sprintf("/transactions/import/jobs/%d/commit", job.ID)
+		commitPath := fmt.Sprintf("/imports/%d/commit", job.ID)
 		var preview service.ImportResult
 		h.do("POST", commitPath, `{"preview":true}`, 200, &preview)
 		if preview.NewCount != 2 {

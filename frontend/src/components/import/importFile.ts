@@ -1,4 +1,4 @@
-import { ImportError } from '../../api/transactions'
+import { ImportError } from '../../api/imports'
 import type { GlobalAIUseCase } from '../../types/aiSettings'
 import type { ImportJob } from '../../types/transaction'
 

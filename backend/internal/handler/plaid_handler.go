@@ -39,7 +39,9 @@ func (h *PlaidHandler) Register(g *gin.RouterGroup) {
 	g.GET("/plaid/items/:item_id/errors", h.ListSyncErrors)
 	g.POST("/plaid/errors/:error_id/retry", h.RetrySyncError)
 	g.POST("/plaid/errors/:error_id/dismiss", h.DismissSyncError)
-	g.POST("/plaid/items/:item_id/sandbox/reset-login", h.ResetSandboxItemLogin)
+	if h.env == "sandbox" {
+		g.POST("/plaid/items/:item_id/sandbox/reset-login", h.ResetSandboxItemLogin)
+	}
 }
 
 type createLinkTokenRequest struct {
@@ -84,12 +86,8 @@ func (h *PlaidHandler) CreateLinkToken(c *gin.Context) {
 
 // ResetSandboxItemLogin forces the item into ITEM_LOGIN_REQUIRED via
 // Plaid's sandbox-only endpoint, so acceptance tests can exercise the #364
-// re-auth flow deterministically. 404s on any non-sandbox instance.
+// re-auth flow deterministically. Only a sandbox instance has this route.
 func (h *PlaidHandler) ResetSandboxItemLogin(c *gin.Context) {
-	if h.env != "" && h.env != "sandbox" {
-		c.JSON(http.StatusNotFound, gin.H{"error": "not found", "code": "NOT_FOUND"})
-		return
-	}
 	plaidItemID := c.Param("item_id")
 	if plaidItemID == "" {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "item_id is required", "code": "INVALID_REQUEST"})

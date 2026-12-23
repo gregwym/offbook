@@ -132,7 +132,7 @@ func TestUndoImport_RemovesOnlyThatImportsRowsAndAllowsReimport(t *testing.T) {
 	}
 	jobA := h[1].JobID
 
-	entry, err := svc.UndoImport(ctx, userID, accountID, jobA)
+	entry, err := svc.UndoImport(ctx, userID, jobA)
 	if err != nil {
 		t.Fatalf("undo A: %v", err)
 	}
@@ -146,7 +146,7 @@ func TestUndoImport_RemovesOnlyThatImportsRowsAndAllowsReimport(t *testing.T) {
 	}
 
 	// Second undo is refused; the duplicate-statement guard no longer sees A.
-	if _, err := svc.UndoImport(ctx, userID, accountID, jobA); !errors.Is(err, service.ErrImportNotUndoable) {
+	if _, err := svc.UndoImport(ctx, userID, jobA); !errors.Is(err, service.ErrImportNotUndoable) {
 		t.Errorf("repeat undo err = %v, want ErrImportNotUndoable", err)
 	}
 	pre, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("a.csv", csvA), mustExtract(t, csvA), false)
@@ -159,7 +159,7 @@ func TestUndoImport_RemovesOnlyThatImportsRowsAndAllowsReimport(t *testing.T) {
 	}
 }
 
-func TestUndoImport_RejectsForeignUserAndAccount(t *testing.T) {
+func TestUndoImport_RejectsForeignUser(t *testing.T) {
 	svc, userID, accountID, g := newImportSvc(t)
 	ctx := context.Background()
 	if _, err := svc.ImportDocument(ctx, userID, accountID, csvDoc("a.csv", historyCSV), mustExtract(t, historyCSV), true); err != nil {
@@ -167,8 +167,8 @@ func TestUndoImport_RejectsForeignUserAndAccount(t *testing.T) {
 	}
 	h, _ := svc.ListImportHistory(ctx, userID, accountID)
 	other := seedTestUser(t, g)
-	if _, err := svc.UndoImport(ctx, other, accountID, h[0].JobID); !errors.Is(err, service.ErrAccountNotFound) {
-		t.Errorf("foreign user err = %v, want ErrAccountNotFound", err)
+	if _, err := svc.UndoImport(ctx, other, h[0].JobID); !errors.Is(err, service.ErrImportJobNotFound) {
+		t.Errorf("foreign user err = %v, want ErrImportJobNotFound", err)
 	}
 	var live int64
 	g.Model(&model.Transaction{}).Where("account_id = ?", accountID).Count(&live)

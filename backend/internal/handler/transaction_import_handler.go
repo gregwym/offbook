@@ -19,7 +19,31 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-// Import ingests a statement file into the path account. Multipart form fields:
+// registerImports wires the imports of one user. An import is a job: a file for
+// one account, read, previewed, then committed or discarded, and undoable.
+func (h *TransactionHandler) registerImports(g *gin.RouterGroup) {
+	g.GET("/imports", h.ImportHistory)
+	g.POST("/imports", h.Import)
+	// Reading a PDF or a photo sends it to the AI once. Committing does not (ADR 0019).
+	g.POST("/imports/extract", h.ImportExtract)
+	g.GET("/imports/:id", h.ImportJob)
+	g.POST("/imports/:id/commit", h.ImportCommit)
+	g.POST("/imports/:id/discard", h.ImportDiscard)
+	g.POST("/imports/:id/undo", h.ImportUndo)
+}
+
+// importAccount reads the account an import is for from the query. It comes
+// before the body, so an upload for no account is refused without reading it.
+func importAccount(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Query("account_id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "account_id is required", "code": "INVALID_REQUEST"})
+		return 0, false
+	}
+	return id, true
+}
+
+// Import ingests a CSV statement into the account. Multipart form fields:
 //
 //	file            — the statement file (required); CSV today, PDF/photo later
 //	commit          — "true" writes new rows; otherwise (default) preview only
@@ -36,7 +60,7 @@ import (
 // The response is an ImportResult: per-row new/duplicate/error classification
 // plus totals. A preview run writes nothing.
 func (h *TransactionHandler) Import(c *gin.Context) {
-	id, ok := parseID(c)
+	id, ok := importAccount(c)
 	if !ok {
 		return
 	}
@@ -94,9 +118,9 @@ func (h *TransactionHandler) Import(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": res})
 }
 
-// ImportHistory lists the path account's committed imports, newest first.
+// ImportHistory lists an account's committed imports, newest first.
 func (h *TransactionHandler) ImportHistory(c *gin.Context) {
-	id, ok := parseID(c)
+	id, ok := importAccount(c)
 	if !ok {
 		return
 	}
@@ -118,9 +142,8 @@ func (h *TransactionHandler) ImportHistory(c *gin.Context) {
 // extracted, a deterministic preview recomputed from staged data without any
 // model call.
 func (h *TransactionHandler) ImportJob(c *gin.Context) {
-	jobID, err := strconv.ParseInt(c.Param("job_id"), 10, 64)
-	if err != nil || jobID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
+	jobID, ok := parseID(c)
+	if !ok {
 		return
 	}
 	v, err := h.svc.GetImportJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
@@ -132,9 +155,8 @@ func (h *TransactionHandler) ImportJob(c *gin.Context) {
 }
 
 func (h *TransactionHandler) ImportDiscard(c *gin.Context) {
-	jobID, err := strconv.ParseInt(c.Param("job_id"), 10, 64)
-	if err != nil || jobID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
+	jobID, ok := parseID(c)
+	if !ok {
 		return
 	}
 	v, err := h.svc.DiscardImportJob(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
@@ -147,13 +169,8 @@ func (h *TransactionHandler) ImportDiscard(c *gin.Context) {
 
 // ImportUndo removes the rows a committed import created.
 func (h *TransactionHandler) ImportUndo(c *gin.Context) {
-	id, ok := parseID(c)
+	jobID, ok := parseID(c)
 	if !ok {
-		return
-	}
-	jobID, err := strconv.ParseInt(c.Param("job_id"), 10, 64)
-	if err != nil || jobID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
 		return
 	}
 	var review service.ImportReview
@@ -161,7 +178,7 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 		c.JSON(400, gin.H{"error": "Invalid review", "code": "INVALID_REQUEST"})
 		return
 	}
-	entry, err := h.svc.Reviewing(review).UndoImport(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, jobID)
+	entry, err := h.svc.Reviewing(review).UndoImport(c.Request.Context(), auth.MustUserID(c.Request.Context()), jobID)
 	if err != nil {
 		h.writeImportError(c, err)
 		return
@@ -180,7 +197,7 @@ func (h *TransactionHandler) ImportUndo(c *gin.Context) {
 // Returns an ImportResult preview with a job_id; the client reviews, then POSTs
 // to the commit endpoint. Writes no transactions.
 func (h *TransactionHandler) ImportExtract(c *gin.Context) {
-	id, ok := parseID(c)
+	id, ok := importAccount(c)
 	if !ok {
 		return
 	}
@@ -308,9 +325,8 @@ func (h *TransactionHandler) ImportExtract(c *gin.Context) {
 // ImportCommit applies the rows staged by a prior ImportExtract call. No second
 // extractor egress — the staged rows are re-validated, deduped, and inserted.
 func (h *TransactionHandler) ImportCommit(c *gin.Context) {
-	jobID, err := strconv.ParseInt(c.Param("job_id"), 10, 64)
-	if err != nil || jobID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "invalid job id", "code": "INVALID_REQUEST"})
+	jobID, ok := parseID(c)
+	if !ok {
 		return
 	}
 	var payload struct {

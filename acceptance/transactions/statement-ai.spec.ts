@@ -176,7 +176,7 @@ test('global statement extraction works across entries, upload limits, resume an
     form.append('file', new Blob([oversized], { type: 'application/pdf' }), 'oversized-synthetic.pdf')
     form.append('consent', 'true')
     form.append('config_version', settings.data.version)
-    const tooLarge = await fetch(`${acceptanceBaseURL()}/api/v1/accounts/${accountID}/transactions/import/extract`, {
+    const tooLarge = await fetch(`${acceptanceBaseURL()}/api/v1/imports/extract?account_id=${accountID}`, {
       method: 'POST', headers: { cookie }, body: form,
     })
     expect(tooLarge.status).toBe(413)

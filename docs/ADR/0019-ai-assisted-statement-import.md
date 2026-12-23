@@ -118,10 +118,10 @@ A subtlety the CSV slice didn't have: **CSV is parsed twice** (once for preview,
 
 Decision: the AI path is **stateful and job-staged**, while CSV stays stateless and unchanged.
 
-- **Extract (preview):** `POST /accounts/:id/transactions/import/extract` with `consent=true`. The handler resolves the user's provider, runs the `DocumentExtractor` once, re-validates + reconciles, and **stages** the resulting rows in an `ingestion_jobs` row (`extraction JSONB`, `status='extracted'`). It returns the same `ImportResult` preview shape plus the `job_id`. This is the single egress event and is audited here.
-- **Commit:** `POST /transactions/import/jobs/:job_id/commit`. Loads the staged rows for the session user, re-validates them again, dedups, inserts, and marks the job `completed`. **No second AI call.** Ownership is enforced on `ingestion_jobs.user_id`.
+- **Extract (preview):** `POST /imports/extract?account_id=` with `consent=true`. The handler resolves the user's provider, runs the `DocumentExtractor` once, re-validates + reconciles, and **stages** the resulting rows in an `ingestion_jobs` row (`extraction JSONB`, `status='extracted'`). It returns the same `ImportResult` preview shape plus the `job_id`. This is the single egress event and is audited here.
+- **Commit:** `POST /imports/:id/commit`. Loads the staged rows for the session user, re-validates them again, dedups, inserts, and marks the job `completed`. **No second AI call.** Ownership is enforced on `ingestion_jobs.user_id`.
 
-CSV keeps its existing stateless `POST /accounts/:id/transactions/import` (deterministic re-parse on commit) untouched, so the shipped CSV frontend and its contract are unaffected — the AI endpoints are purely additive. Unifying CSV onto job-staging is possible later but deliberately out of scope to avoid a contract break on a working flow.
+CSV keeps its existing stateless `POST /imports?account_id=` (deterministic re-parse on commit) untouched, so the shipped CSV frontend and its contract are unaffected — the AI endpoints are purely additive. Unifying CSV onto job-staging is possible later but deliberately out of scope to avoid a contract break on a working flow.
 
 `ingestion_jobs` becomes the import audit trail *and* the AI staging store. It gains `user_id NOT NULL`, `provider`, `extractor` (`deterministic`|`ai`), `consented_at`, and `extraction JSONB`; the `source` CHECK widens to include `photo` (and `transactions.source` likewise). Stale uncommitted `extracted` jobs need eventual cleanup — filed as a follow-up, not a launch blocker.
 

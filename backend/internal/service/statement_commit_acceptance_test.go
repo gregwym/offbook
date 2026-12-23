@@ -156,7 +156,7 @@ func TestImportCommitsReadableRows(t *testing.T) {
 	if fixed.InsertedCount != 1 || fixed.DuplicateCount != 2 || liveTxnCount(t, g, accountID) != 3 {
 		t.Fatalf("corrected copy inserted=%d duplicates=%d", fixed.InsertedCount, fixed.DuplicateCount)
 	}
-	if _, err := svc.UndoImport(ctx, userID, accountID, view.ID); err != nil {
+	if _, err := svc.UndoImport(ctx, userID, view.ID); err != nil {
 		t.Fatalf("undo: %v", err)
 	}
 	// The corrected copy also reports the first import's rows, so they stay.

@@ -153,7 +153,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		}
 		check(w.Close())
 		var res service.ImportResult
-		call(app, "POST", path(a)+"/transactions/import", &body, w.FormDataContentType(), wantUpload, &res)
+		call(app, "POST", fmt.Sprintf("/imports?account_id=%d", a.ID), &body, w.FormDataContentType(), wantUpload, &res)
 		return res
 	}
 
@@ -189,7 +189,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	}
 	undo := func(a model.Account, id int64) {
 		t.Helper()
-		url := fmt.Sprintf("%s/imports/%d/undo", path(a), id)
+		url := fmt.Sprintf("/imports/%d/undo", id)
 		var prev service.ImportHistoryEntry
 		do("POST", url, "{\"preview\":true}", 200, &prev)
 		do("POST", url, fmt.Sprintf("{\"version\":%q}", prev.Version), 200, nil)
@@ -219,7 +219,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			t.Fatalf("overlap row was not linked automatically: %+v", r)
 		}
 	}
-	url := fmt.Sprintf("/transactions/import/jobs/%d/commit", *pdf.JobID)
+	url := fmt.Sprintf("/imports/%d/commit", *pdf.JobID)
 	var checked service.ImportResult
 	do("POST", url, `{"preview":true}`, 200, &checked)
 	do("POST", url, fmt.Sprintf(`{"version":%q}`, checked.Version), 200, nil)
@@ -237,7 +237,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		t.Fatal("unverified earlier opening")
 	}
 	// A later correction invalidates both confirmation and undo previews.
-	url = fmt.Sprintf("%s/imports/%d/undo", path(bank), *again.JobID)
+	url = fmt.Sprintf("/imports/%d/undo", *again.JobID)
 	var removal service.ImportHistoryEntry
 	do("POST", url, `{"preview":true}`, 200, &removal)
 	var changed model.Transaction
@@ -289,7 +289,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	if photo.Rows[0].Match != photoID {
 		t.Fatalf("photo overlap was not linked automatically: %+v", photo.Rows[0])
 	}
-	url = fmt.Sprintf("/transactions/import/jobs/%d/commit", *photo.JobID)
+	url = fmt.Sprintf("/imports/%d/commit", *photo.JobID)
 	do("POST", url, `{"preview":true}`, 200, &checked)
 	do("POST", url, fmt.Sprintf(`{"version":%q}`, checked.Version), 200, nil)
 	undo(card, *photo.JobID)
@@ -430,7 +430,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 	if alt.Rows[0].Match != alt.Rows[0].Candidates[0].ID || alt.Rows[1].Match != alt.Rows[1].Candidates[0].ID {
 		t.Fatalf("PDF overlaps were not linked automatically: %+v", alt.Rows)
 	}
-	url = fmt.Sprintf("/transactions/import/jobs/%d/commit", *alt.JobID)
+	url = fmt.Sprintf("/imports/%d/commit", *alt.JobID)
 	do("POST", url, `{"preview":true}`, 200, &checked)
 	do("POST", url, fmt.Sprintf(`{"version":%q}`, checked.Version), 200, nil)
 	undo(linked, *matched.JobID)
@@ -714,7 +714,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			t.Fatalf("later flow missing: %d", len(flows()))
 		}
 		var history []service.ImportHistoryEntry
-		do("GET", path(acct)+"/imports", "", 200, &history)
+		do("GET", fmt.Sprintf("/imports?account_id=%d", acct.ID), "", 200, &history)
 		if len(history) != 2 || history[0].JobID != *later.JobID || history[1].JobID != *committed.JobID || history[0].UndoneAt != nil || history[1].UndoneAt != nil {
 			t.Fatalf("history before undo = %+v", history)
 		}
@@ -728,7 +728,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			t.Fatalf("undo later left %d flows, want 5", len(flows()))
 		}
 		history = nil
-		do("GET", path(acct)+"/imports", "", 200, &history)
+		do("GET", fmt.Sprintf("/imports?account_id=%d", acct.ID), "", 200, &history)
 		if len(history) != 2 || history[0].JobID != *later.JobID || history[0].UndoneAt == nil || history[1].JobID != *committed.JobID || history[1].UndoneAt != nil {
 			t.Fatalf("history after later undo = %+v", history)
 		}
@@ -741,7 +741,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			t.Fatalf("undo backfill left %d flows", len(flows()))
 		}
 		history = nil
-		do("GET", path(acct)+"/imports", "", 200, &history)
+		do("GET", fmt.Sprintf("/imports?account_id=%d", acct.ID), "", 200, &history)
 		if len(history) != 2 || history[0].UndoneAt == nil || history[1].UndoneAt == nil {
 			t.Fatalf("history after both undos = %+v", history)
 		}
