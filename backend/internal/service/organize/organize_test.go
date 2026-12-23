@@ -227,7 +227,7 @@ func TestApplyIsFinal(t *testing.T) {
 	if !slices.Equal(out.Skipped, []int64{split.ID}) {
 		t.Errorf("a category does not apply to a split entry: %+v", out.Skipped)
 	}
-	if out.Updated != 6 || len(out.Refused) != 2 || out.Refused[0].Key != "gone" || out.Refused[1].Key != "bad" {
+	if out.Updated != 5 || len(out.Refused) != 2 || out.Refused[0].Key != "gone" || out.Refused[1].Key != "bad" {
 		t.Fatalf("got %+v", out)
 	}
 	if row := w.read(chosen.ID); value(row.CategoryID) != shopping || value(row.CategorizationMethod) != "manual" || row.ReviewedAt == nil {
@@ -239,15 +239,15 @@ func TestApplyIsFinal(t *testing.T) {
 	if row := w.read(blank.ID); row.CategoryID != nil || row.ReviewedAt == nil {
 		t.Errorf("blank: %+v", row)
 	}
-	if row := w.read(split.ID); row.CategoryID != nil || row.ReviewedAt == nil {
-		t.Errorf("split: %+v", row)
+	if row := w.read(split.ID); row.CategoryID != nil || row.ReviewedAt != nil {
+		t.Errorf("a category changed a split entry: %+v", row)
 	}
 	trains := w.category("model-trains")
 	if value(w.read(fresh.ID).CategoryID) != trains || value(w.read(twin.ID).CategoryID) != trains {
 		t.Error("both decisions use one new category")
 	}
-	if v := w.view(); v.Inbox != 0 || len(v.Groups) != 0 {
-		t.Errorf("left: %+v", v)
+	if v := w.view(); v.Inbox != 1 || len(v.Groups) != 1 {
+		t.Errorf("only the split entry is left: %+v", v)
 	}
 	w.undo(out.RunID)
 	if row := w.read(chosen.ID); value(row.CategoryID) != groceries || row.ReviewedAt != nil {
