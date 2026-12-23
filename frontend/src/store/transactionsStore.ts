@@ -61,9 +61,29 @@ const PAGE_SIZE = 50
 // server out of order.
 let reviewChain: Promise<unknown> = Promise.resolve()
 
+// The rows as they are now, with those of a failed write as they were before.
+function restored(before: Transaction[], now: Transaction[], failed: Set<number>): Transaction[] {
+  const current = new Map(now.map((t) => [t.id, t]))
+  return before.flatMap((t) => (failed.has(t.id) ? t : current.get(t.id) ?? []))
+}
+
 type TransactionScope = { account_id: number; asset_id?: number; group_trades?: boolean }
 
-export const createTransactionsStore = (scope?: TransactionScope) => create<State>((set, get) => ({
+export const createTransactionsStore = (scope?: TransactionScope) => {
+  // A list the server read before a change to a row was saved must not replace
+  // what is on screen. So a load waits for the changes under way, and starts
+  // again if another one began in the meantime.
+  let writes = 0
+  const underWay = new Set<Promise<unknown>>()
+  const track = <T,>(write: Promise<T>): Promise<T> => {
+    writes++
+    underWay.add(write)
+    const done = () => { underWay.delete(write) }
+    write.then(done, done)
+    return write
+  }
+
+  return create<State>((set, get) => ({
   transactions: [],
   total: 0,
   spendTotal: null,
@@ -77,9 +97,12 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
   fetch: (() => {
     let fetchSeq = 0
     return async () => {
-      const { filter, page, pageSize } = get()
       const seq = ++fetchSeq
       set({ loading: true, error: null })
+      while (underWay.size > 0) await Promise.allSettled(underWay)
+      if (seq !== fetchSeq) return
+      const { filter, page, pageSize } = get()
+      const seen = writes
       try {
         const { items, total, spend_total } = await listTransactions({
           ...filter,
@@ -87,6 +110,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
           offset: page * pageSize,
         })
         if (seq !== fetchSeq) return
+        if (seen !== writes) return get().fetch()
         // A write elsewhere (review, bulk edit, delete) can shrink the list
         // so the page we asked for no longer exists (#708). Step back to the
         // last real page instead of showing an empty page with no way back.
@@ -150,13 +174,12 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
     set({ transactions: next })
     try {
       if (categoryID === null) {
-        await apiUpdate(id, { clear_category: true })
+        await track(apiUpdate(id, { clear_category: true }))
       } else {
-        await apiUpdate(id, { category_id: categoryID })
+        await track(apiUpdate(id, { category_id: categoryID }))
       }
     } catch (err) {
-      // Revert.
-      set({ transactions: before, error: errMsg(err) })
+      set({ transactions: restored(before, get().transactions, new Set([id])), error: errMsg(err) })
       throw err
     }
   },
@@ -164,7 +187,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
   update: async (id, input) => {
     set({ error: null })
     try {
-      const t = await apiUpdate(id, input)
+      const t = await track(apiUpdate(id, input))
       set({ transactions: get().transactions.map((x) => (x.id === id ? t : x)) })
       return t
     } catch (err) {
@@ -211,14 +234,14 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
       total = Math.max(0, totalBefore - leaving.length)
     }
     set({ transactions: next, total, error: null, reviewPending: get().reviewPending + 1 })
-    const write = reviewChain.then(() => setTransactionsReviewed(ids, reviewed))
+    const write = track(reviewChain.then(() => setTransactionsReviewed(ids, reviewed)))
     reviewChain = write.catch(() => undefined)
     let ok = false
     try {
       await write
       ok = true
     } catch (err) {
-      set({ transactions: before, total: totalBefore, error: errMsg(err) })
+      set({ transactions: restored(before, get().transactions, idSet), total: get().total + totalBefore - total, error: errMsg(err) })
       throw err
     } finally {
       const pending = get().reviewPending - 1
@@ -239,7 +262,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
   remove: async (id) => {
     set({ error: null })
     try {
-      await apiDelete(id)
+      await track(apiDelete(id))
       const { transactions, total } = get()
       const next = transactions.filter((t) => t.id !== id)
       set({ transactions: next, total: Math.max(0, total - (transactions.length - next.length)) })
@@ -248,7 +271,8 @@ export const createTransactionsStore = (scope?: TransactionScope) => create<Stat
       throw err
     }
   },
-}))
+  }))
+}
 
 export type TransactionsStore = ReturnType<typeof createTransactionsStore>
 export const useTransactionsStore = createTransactionsStore()

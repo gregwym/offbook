@@ -33,7 +33,6 @@ export function useTransactionActions(store: TransactionsStore, needsReview: boo
   useEffect(() => { void refreshCount() }, [syncedAt, filter, refreshCount])
 
   const run = async (action: () => Promise<Outcome | null>) => {
-    const startedWith = store.getState().filter
     setBusy(true)
     try {
       setOutcome(await action())
@@ -42,9 +41,6 @@ export function useTransactionActions(store: TransactionsStore, needsReview: boo
     } finally {
       setBusy(false)
       void refreshCount()
-      // A list loaded for a new filter meanwhile still has the rows as they
-      // were before this action.
-      if (store.getState().filter !== startedWith) void fetch()
     }
   }
 
