@@ -44,6 +44,6 @@ Transfer is among the categories the model may choose, but such a suggestion wai
 
 A new source of evidence is one more step in `filing.go`, or in `organize/decide.go` when it needs a model. A new provider needs `ai.complete`, not a classifier.
 
-Migration 82 removes the previous queue, jobs and cached answers. Categories, rules and undo history are untouched; merchants without a category can be analyzed again. Migration 88 replaces the prompt of a run with the saved preferences. Migration 91 removes the reviewed marks: entries still waiting with a bank category become guesses, and a rule that did nothing but mark entries is deleted.
+Migration 82 removes the previous queue, jobs and cached answers. Categories, rules and undo history are untouched; merchants without a category can be analyzed again. Migration 88 replaces the prompt of a run with the saved preferences. Migration 91 removes the reviewed marks: entries still waiting with a bank category become guesses, and a rule that did nothing but mark entries is deleted. An entry of an import that the owner had marked still stays when that import is undone.
 
 See `internal/service/organize/*_test.go`, `frontend/src/components/organize` and `acceptance/transactions/organize.spec.ts`.

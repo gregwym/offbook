@@ -181,6 +181,10 @@ func TestAskingAboutEverything(t *testing.T) {
 	w.spend("Same", "-2", filed(groceries, "history"))
 	w.spend("Unsure", "-3", filed(groceries, service.MethodBank))
 	w.spend("Between accounts", "-4", filed(w.category("transfer"), service.MethodBank))
+	// The bank is sure of another category, and so is an earlier choice.
+	banked := w.bank(w.spend("Banked", "-8", filed(shopping, "ai")), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
+	w.spend("Habit", "-9", filed(groceries, "manual"))
+	habit := w.spend("Habit", "-10", filed(shopping, "ai"))
 	// What the owner chose is not a question any more, by hand or by rule.
 	w.spend("Moved", "-5", filed(groceries, "manual"))
 	w.spend("Moved", "-6", filed(groceries, "rule"))
@@ -196,12 +200,17 @@ func TestAskingAboutEverything(t *testing.T) {
 	if run := w.run(true); run.State != model.RunDone || run.Remaining != 0 {
 		t.Fatalf("run: %+v", run)
 	}
-	if w.model.questions() != 3 {
+	if w.model.questions() != 5 {
 		t.Fatalf("asked %d", w.model.questions())
 	}
 	v := w.view()
-	if len(v.Groups) != 1 {
+	if len(v.Groups) != 3 {
 		t.Fatalf("groups: %+v", v.Groups)
+	}
+	for _, txn := range []*model.Transaction{banked, habit} {
+		if g := w.group(txn); g.FromID != shopping || g.Suggestion.CategoryID != groceries || g.Ready {
+			t.Errorf("%s: got %+v", value(txn.Description), g)
+		}
 	}
 	g := w.group(moved)
 	if g.FromID != groceries || g.Suggestion.CategoryID != shopping || g.Ready || len(g.Transactions) != 1 {
