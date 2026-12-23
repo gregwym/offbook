@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 type SyncInvestmentTransactionsResult struct {
@@ -316,7 +317,7 @@ func applyInvestmentHistory(
 	}
 	resolvedAssets := make(map[investmentSecurityKey]int64, len(securities))
 	maps.Copy(resolvedAssets, holdings.assetBySecurity)
-	var transfer model.Category
+	var filing *investmentFiling
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok || strings.EqualFold(row.Type, "cancel") {
@@ -425,20 +426,12 @@ func applyInvestmentHistory(
 			} else {
 				result.CashInserted++
 			}
-			// The Transfer category excludes cash movements from spending.
-			// In-kind movements retain their reported value in cash flow.
-			if strings.EqualFold(row.Type, "transfer") {
-				if plan.Action == ActionSingleCash {
-					if transfer.ID == 0 {
-						if err := tx.WithContext(ctx).Where("slug = ? AND deleted_at IS NULL", "transfer").First(&transfer).Error; err != nil {
-							return result, err
-						}
-					}
-					entry.CategoryID = &transfer.ID
-					entry.CategorizationMethod = new(CategorizationMethodPlaidDefault)
+			if filing == nil {
+				if filing, err = loadInvestmentFiling(ctx, tx, userID); err != nil {
+					return result, err
 				}
-				entry.ReviewedAt = new(time.Now().UTC())
 			}
+			filing.file(entry, row, plan.Action == ActionSingleCash)
 			if err := txRepo.Create(ctx, entry); err != nil {
 				return result, err
 			}
@@ -462,6 +455,56 @@ func applyInvestmentHistory(
 		}
 	}
 	return result, nil
+}
+
+// investmentFiling gives new entries that are not trades a category, in the
+// same order as bank transactions: the owner's rules, a transfer the
+// institution reports, the owner's earlier choices, the institution's own kind.
+type investmentFiling struct {
+	rules      []categorization.CompiledRule
+	organizer  service.Organizer
+	categories map[string]int64
+}
+
+func loadInvestmentFiling(ctx context.Context, tx *gorm.DB, userID int64) (*investmentFiling, error) {
+	rules, err := repository.NewCategorizationRuleRepository(tx).List(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	categories, err := repository.NewCategoryRepository(tx).List(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	f := &investmentFiling{
+		rules: categorization.Compile(rules), organizer: service.ImportOrganizer(ctx, tx, userID), categories: map[string]int64{},
+	}
+	for _, c := range categories {
+		f.categories[c.Slug] = c.ID
+	}
+	return f, nil
+}
+
+func (f *investmentFiling) file(entry *model.Transaction, row PlaidInvestmentTransaction, cash bool) {
+	entry.FillDescriptionClean()
+	moved := strings.EqualFold(row.Type, "transfer")
+	slug := service.InvestmentCategory(row.Subtype, entry.Amount.IsNegative())
+	if moved && cash {
+		slug = model.TransferCategorySlug
+	}
+	rule, _ := categorization.Apply(entry, f.rules)
+	if id := f.categories[slug]; id != 0 && !rule.SetsCategory() {
+		entry.CategoryID, entry.CategorizationMethod = &id, new(CategorizationMethodPlaidDefault)
+	}
+	if rule.SetsCategory() || slug != model.TransferCategorySlug {
+		f.organizer.FinishBankImport(entry, "", "", "HIGH")
+	} else {
+		moved = true
+	}
+	// Moving money or holdings needs no review, also when the holding still
+	// has no category.
+	if moved && entry.ReviewedAt == nil {
+		entry.ReviewedAt = new(time.Now().UTC())
+	}
 }
 
 // Look up the booked originals after capture, even if this poll returned no trades.

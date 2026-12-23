@@ -6,7 +6,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
@@ -21,8 +20,8 @@ func (b *book) waiting(g *group) bool {
 
 // open reports whether the owner still has something to decide.
 func (g *group) open() bool {
-	for _, it := range g.items {
-		if it[0].ReviewedAt == nil {
+	for i := range g.rows {
+		if g.rows[i].ReviewedAt == nil {
 			return true
 		}
 	}
@@ -57,13 +56,13 @@ func (b *book) display() []Group {
 		m := byKey[key]
 		if m == nil {
 			joined := *g
-			joined.items = slices.Clone(g.items)
+			joined.rows = slices.Clone(g.rows)
 			m = &merged{group: &joined, waiting: waiting}
 			byKey[key] = m
 			order = append(order, m)
 			continue
 		}
-		m.items = append(m.items, g.items...)
+		m.rows = append(m.rows, g.rows...)
 		m.mixed = m.mixed || m.from != g.from
 		if g.suggested.confidence > 0 && g.suggested.confidence < m.suggested.confidence {
 			m.suggested.confidence = g.suggested.confidence
@@ -72,17 +71,17 @@ func (b *book) display() []Group {
 	}
 	out := make([]Group, 0, len(order))
 	for _, m := range order {
-		slices.SortStableFunc(m.items, func(x, y item) int {
-			return cmp.Or(y[0].TransactionDate.Compare(x[0].TransactionDate), cmp.Compare(y[0].ID, x[0].ID))
+		slices.SortStableFunc(m.rows, func(x, y row) int {
+			return cmp.Or(y.TransactionDate.Compare(x.TransactionDate), cmp.Compare(y.ID, x.ID))
 		})
-		first := m.items[0][0].ID
+		first := m.rows[0].ID
 		v := Group{
 			Merchant: m.merchant, Direction: direction(m.first()), FromID: m.from, FromMixed: m.mixed, Reason: m.suggested.reason,
 			Pending: m.waiting, MarkOnly: m.markOnly,
 		}
-		for _, it := range m.items {
-			first = min(first, it[0].ID)
-			v.Transactions = append(v.Transactions, it.view())
+		for i := range m.rows {
+			first = min(first, m.rows[i].ID)
+			v.Transactions = append(v.Transactions, m.rows[i].view())
 		}
 		v.Key = strconv.FormatInt(first, 10)
 		if s := m.suggested; !s.empty() {
@@ -109,14 +108,12 @@ func direction(r *row) string {
 	return categorization.AmountSignCredit
 }
 
-// view shows a trade once, with its cash amount.
-func (it item) view() Transaction {
-	t := it[0]
+func (t *row) view() Transaction {
 	name := merchantName(&t.Transaction)
 	out := Transaction{
 		ID: t.ID, Date: t.TransactionDate.Format("2006-01-02"), Name: name,
 		Amount: t.Amount.String(), Currency: t.symbol, AccountID: t.AccountID, CategoryID: t.CategoryID,
-		Unreviewed: t.Kind == model.KindFlow && t.ReviewedAt == nil,
+		Unreviewed: t.ReviewedAt == nil,
 	}
 	if raw := squash(value(t.Description)); !strings.EqualFold(raw, name) {
 		out.BankDescription = raw

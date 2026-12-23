@@ -1,7 +1,6 @@
 package model
 
 import (
-	"strings"
 	"time"
 
 	"gorm.io/gorm"
@@ -11,6 +10,12 @@ const (
 	ReconciliationCategorySlug = "reconciliation"
 	IncomeCategorySlug         = "income"
 	TransferCategorySlug       = "transfer"
+
+	// Fixed categories for investment activity (ADR 0047).
+	InvestmentsCategorySlug     = "investments"
+	InvestmentBuysCategorySlug  = "investment-buys"
+	InvestmentSellsCategorySlug = "investment-sells"
+	DividendsCategorySlug       = "dividends"
 )
 
 type Category struct {
@@ -44,25 +49,39 @@ func (c Category) IsReconciliationCategory() bool {
 	return c.Slug == ReconciliationCategorySlug
 }
 
-// IsIncomeCategory reports whether cat is the Income category itself or a
-// direct subcategory of Income. parent is cat's resolved parent, nil for a
+// IsUncountedCategory reports whether cat is neither income nor spending: money
+// moved between accounts, or swapped for a holding. It matches the SQL function
+// txn_in_uncounted_category. parent is cat's resolved parent, nil for a
 // top-level category.
-func IsIncomeCategory(cat *Category, parent *Category) bool {
+func IsUncountedCategory(cat *Category, parent *Category) bool {
 	if cat == nil {
 		return false
 	}
-	if strings.EqualFold(cat.Slug, IncomeCategorySlug) {
+	switch cat.Slug {
+	case TransferCategorySlug, InvestmentBuysCategorySlug, InvestmentSellsCategorySlug:
 		return true
 	}
-	return parent != nil && strings.EqualFold(parent.Slug, IncomeCategorySlug)
+	return parent != nil && parent.Slug == TransferCategorySlug
+}
+
+// IsIncomeCategory reports whether cat is Income, Investments or a direct
+// subcategory of either, except buys and sells. It matches the SQL function
+// txn_in_income_category.
+func IsIncomeCategory(cat *Category, parent *Category) bool {
+	if cat == nil || IsUncountedCategory(cat, parent) {
+		return false
+	}
+	income := func(c *Category) bool { return c.Slug == IncomeCategorySlug || c.Slug == InvestmentsCategorySlug }
+	return income(cat) || parent != nil && income(parent)
 }
 
 // IsRoleCategory reports whether deleting or re-parenting this category would
-// change accounting behavior: income, transfer and reconciliation keep their
-// roles even when an administrator renames them.
+// change accounting behavior. They keep their roles even when an administrator
+// renames them.
 func (c Category) IsRoleCategory() bool {
 	switch c.Slug {
-	case IncomeCategorySlug, TransferCategorySlug, ReconciliationCategorySlug:
+	case IncomeCategorySlug, TransferCategorySlug, ReconciliationCategorySlug,
+		InvestmentsCategorySlug, InvestmentBuysCategorySlug, InvestmentSellsCategorySlug, DividendsCategorySlug:
 		return true
 	}
 	return false

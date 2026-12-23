@@ -21,7 +21,7 @@ var (
 	ErrCategoryNameTaken     = inputError("a category with this name already exists")
 	ErrInvalidParent         = inputError("parent must be an existing top-level category")
 	ErrCategoryAdminRequired = inputError("only an instance administrator can manage categories")
-	ErrCategoryRoleProtected = inputError("income, transfer and reconciliation categories keep their accounting role and can't be deleted or moved")
+	ErrCategoryRoleProtected = inputError("this category has an accounting role, so it can be renamed but not deleted or moved")
 	ErrCategoryNotFound      = inputError("category not found")
 	ErrInvalidReplacement    = inputError("pick another existing category, or Uncategorized")
 )

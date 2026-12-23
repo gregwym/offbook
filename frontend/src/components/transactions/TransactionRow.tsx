@@ -9,7 +9,7 @@ import type { Category } from '../../types/category'
 import type { Transaction } from '../../types/transaction'
 import { type RowAction, RowActionsMenu } from '../RowActionsMenu'
 import { txDisplayName, txSecondaryDescription } from '../../lib/txName'
-import { effectiveDecimals, excludedAsTransfer, isCashUnit, tradeLeg } from '../../lib/transactionRows'
+import { effectiveDecimals, isCashUnit, tradeLeg, uncounted } from '../../lib/transactionRows'
 import { TradeLegAmount } from './TradeLegAmount'
 
 type RowProps = {
@@ -75,19 +75,19 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
   const rawDescription = trade ? tx.description : txSecondaryDescription(tx)
   const splitCount = tx.splits?.length ?? 0
   const tags = tx.tags ?? []
-  // A row already out of spending as a transfer gets no "Hide from
+  // A row its category already keeps out of spending gets no "Hide from
   // spending" (#643); one hidden before it paired can still be unhidden.
   const hideable = onToggleHidden != null && tx.kind === 'flow' &&
-    (tx.hidden_at != null || !excludedAsTransfer(tx, currentCategory))
+    (tx.hidden_at != null || !uncounted(tx, currentCategory))
   const hidden = hideable && tx.hidden_at != null
   // A bank row the user deleted that sync brought back (#696): say why it's
   // here until it's reviewed.
   const restoredAfterDelete = tx.restored_after_user_delete_at != null && tx.reviewed_at == null
   const splittable = onSplit != null && tx.kind === 'flow'
   const stale = splitCount > 0 && tx.splits_need_attention === true
-  // A Transfer-category row is excluded from spending/income/budgets
+  // Transfers and trades are excluded from spending/income/budgets
   // (#461) — say so, otherwise the list and Insights look inconsistent.
-  const movesMoney = tx.kind === 'flow' && excludedAsTransfer(tx, currentCategory)
+  const movesMoney = tx.kind === 'flow' && uncounted(tx, currentCategory)
   const categorySelect = splitCount > 0 ? (
     <button
       type="button"
@@ -191,7 +191,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
             )}
             {movesMoney && (
               <span
-                title="Transfers are not counted in spending, income or budgets."
+                title="This category is not counted in spending, income or budgets."
                 className="ml-1.5 inline-flex items-center rounded border border-gray-200 bg-gray-50 px-1 py-px align-middle text-[10px] font-medium leading-4 text-gray-600"
               >
                 not in spending

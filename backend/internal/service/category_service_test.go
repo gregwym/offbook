@@ -198,6 +198,9 @@ func TestCategoryService_UpdateMoveAndRoles(t *testing.T) {
 	if _, err := svc.Update(ctx, admin, transferID, service.UpdateCategoryInput{SetParent: true, ParentID: &food}); !errors.Is(err, service.ErrCategoryRoleProtected) {
 		t.Fatalf("role move err = %v, want ErrCategoryRoleProtected", err)
 	}
+	if _, err := svc.Update(ctx, admin, systemCategoryID(t, model.DividendsCategorySlug), service.UpdateCategoryInput{SetParent: true}); !errors.Is(err, service.ErrCategoryRoleProtected) {
+		t.Fatalf("role move to the top err = %v, want ErrCategoryRoleProtected", err)
+	}
 	if _, err := svc.Update(ctx, admin, child.ID, service.UpdateCategoryInput{SetParent: true, ParentID: &child.ID}); !errors.Is(err, service.ErrInvalidParent) {
 		t.Fatalf("self parent err = %v, want ErrInvalidParent", err)
 	}

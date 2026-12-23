@@ -1,7 +1,6 @@
 package organize
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"regexp"
@@ -37,9 +36,12 @@ func newCategories(all []model.Category) categories {
 	return c
 }
 
-func (c categories) isTransfer(id int64) bool {
+// uncounted reports whether a category is left out of income and spending:
+// Transfer, or a trade.
+func (c categories) uncounted(id int64) bool {
 	v := c.byID[id]
-	return v.Slug == model.TransferCategorySlug || c.byID[value(v.ParentID)].Slug == model.TransferCategorySlug
+	parent := c.byID[value(v.ParentID)]
+	return model.IsUncountedCategory(&v, &parent)
 }
 
 func (c categories) canParent(id int64) bool {
@@ -76,18 +78,13 @@ type row struct {
 }
 
 func (r *row) investment() bool { return r.bank.Product == "investment" }
-func (r *row) trade() bool      { return r.Kind == model.KindTradeLeg }
 
-// item is what the owner sees as one transaction: a cash flow, or a trade
-// with both of its legs. The first row speaks for it.
-type item []row
-
-// group is every item that asks the same question about the same current
+// group is every transaction that asks the same question about the same current
 // category.
 type group struct {
 	question string
 	merchant string
-	items    []item
+	rows     []row
 	from     int64
 	markOnly bool
 	// local is what the ledger itself decides, before asking the model.
@@ -99,7 +96,7 @@ type group struct {
 	suggested suggestion
 }
 
-func (g *group) first() *row { return &g.items[0][0] }
+func (g *group) first() *row { return &g.rows[0] }
 
 type book struct {
 	uid    int64
@@ -162,38 +159,35 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	if b.splits, err = repository.SplitTransactionIDs(ctx, s.db, uid); err != nil {
 		return nil, err
 	}
-	items, err := s.items(ctx, uid, rows)
+	described, err := s.describe(ctx, uid, rows)
 	if err != nil {
 		return nil, err
 	}
 	counts := map[int64]int{}
 	byKey := map[string]*group{}
-	for _, it := range items {
-		first := &it[0]
-		if first.Kind == model.KindFlow && first.ReviewedAt == nil {
+	for i := range described {
+		r := &described[i]
+		if r.ReviewedAt == nil {
 			b.inbox++
 		}
 		// Reviewed rows without a category only come back when they are
 		// investment activity, which imports mark reviewed on their own.
-		if since == nil && !first.investment() && first.ReviewedAt != nil {
+		if since == nil && !r.investment() && r.ReviewedAt != nil {
 			continue
 		}
-		if first.trade() && !first.investment() {
-			continue
-		}
-		counts[value(first.CategoryID)]++
-		g := b.decide(first)
+		counts[value(r.CategoryID)]++
+		g := b.decide(r)
 		key := digest(g.question, g.from, g.markOnly, g.local.source, g.local.category, g.ask, g.unsure)
 		if prior := byKey[key]; prior != nil {
-			prior.items = append(prior.items, it)
+			prior.rows = append(prior.rows, *r)
 			continue
 		}
-		g.items = []item{it}
+		g.rows = []row{*r}
 		byKey[key] = g
 		b.groups = append(b.groups, g)
 	}
 	for _, c := range b.cats.order {
-		if !b.cats.isTransfer(c.ID) {
+		if !b.cats.uncounted(c.ID) {
 			b.options = append(b.options, categorization.CategoryOption{
 				ID: c.ID, Slug: c.Slug, Name: c.Name, Parent: b.cats.byID[value(c.ParentID)].Slug, Count: counts[c.ID],
 			})
@@ -203,8 +197,8 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	return b, nil
 }
 
-// items attaches bank evidence and currency, and joins the legs of a trade.
-func (s *Service) items(ctx context.Context, uid int64, rows []model.Transaction) ([]item, error) {
+// describe attaches what the bank says and the currency.
+func (s *Service) describe(ctx context.Context, uid int64, rows []model.Transaction) ([]row, error) {
 	var ids []int64
 	for i := range rows {
 		if rows[i].Source == "plaid" {
@@ -217,8 +211,7 @@ func (s *Service) items(ctx context.Context, uid int64, rows []model.Transaction
 	}
 	assets := repository.NewAssetRepository(s.db)
 	symbols := map[int64]string{}
-	trades := map[int64]int{}
-	var out []item
+	out := make([]row, 0, len(rows))
 	for i := range rows {
 		t := rows[i]
 		symbol, ok := symbols[t.AssetID]
@@ -230,22 +223,7 @@ func (s *Service) items(ctx context.Context, uid int64, rows []model.Transaction
 			symbol = a.Symbol
 			symbols[t.AssetID] = symbol
 		}
-		r := row{Transaction: t, bank: bank[t.ID], symbol: symbol}
-		if r.trade() && t.TransferPairID != nil {
-			pair := min(t.ID, *t.TransferPairID)
-			if at, ok := trades[pair]; ok {
-				out[at] = append(out[at], r)
-				continue
-			}
-			trades[pair] = len(out)
-		}
-		out = append(out, item{r})
-	}
-	// The cash side of a trade carries its amount and direction.
-	for _, it := range out {
-		slices.SortStableFunc(it, func(a, b row) int {
-			return cmp.Compare(boolInt(a.bank.SecurityMovement), boolInt(b.bank.SecurityMovement))
-		})
+		out = append(out, row{Transaction: t, bank: bank[t.ID], symbol: symbol})
 	}
 	return out, nil
 }
@@ -270,7 +248,7 @@ func (b *book) question(r *row, merchant string) string {
 	if b.run != nil {
 		prompt = b.run.Prompt
 	}
-	return digest(destination, prompt, r.AccountID, r.AssetID, r.trade(), r.Amount.IsNegative(), words(merchant), words(transactionName(&r.Transaction)),
+	return digest(destination, prompt, r.AccountID, r.AssetID, r.Amount.IsNegative(), words(merchant), words(transactionName(&r.Transaction)),
 		r.bank.Product, r.bank.Primary, r.bank.Detailed, r.bank.Kind, r.bank.Subtype)
 }
 

@@ -293,7 +293,7 @@ func (r *DashboardRepository) RecurringCandidates(ctx context.Context, book Book
 			t.amount, t.transaction_date AS date
 		FROM transactions t
 		WHERE t.deleted_at IS NULL
-		  AND NOT txn_in_transfer_category(t.category_id)
+		  AND NOT txn_in_uncounted_category(t.category_id)
 		  AND t.hidden_at IS NULL
 		  AND t.kind = 'flow'
 		  AND t.amount < 0

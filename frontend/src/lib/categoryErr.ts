@@ -12,7 +12,7 @@ export function categoryErr(err: unknown, name: string): string {
     case 'CATEGORY_ADMIN_REQUIRED':
       return 'Only an instance administrator can manage shared categories.'
     case 'CATEGORY_ROLE_PROTECTED':
-      return 'Income, Transfer and Reconciliation keep their accounting role. Rename them, but do not delete or move them.'
+      return 'Reports depend on this category. You can rename it, but not delete or move it.'
     default: {
       const r = (err as { response?: { data?: { error?: string } } })?.response
       const msg = r?.data?.error ?? (err instanceof Error ? err.message : 'request failed')

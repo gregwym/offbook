@@ -1,0 +1,114 @@
+package plaid_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+)
+
+// Investment activity is filed as it arrives: trades and dividends in their
+// fixed categories, the rest by the owner's rules and earlier choices.
+func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
+	g := openPlaidTestDB(t)
+	userID := seedPlaidTestUser(t, g)
+	activity := func(id, kind, subtype, name string, amount, quantity float64, security any) map[string]any {
+		return map[string]any{
+			"investment_transaction_id": id, "account_id": "broker", "security_id": security, "amount": amount, "name": name,
+			"date": time.Now().UTC().AddDate(0, 0, -1).Format(time.DateOnly), "iso_currency_code": "USD",
+			"type": kind, "subtype": subtype, "price": 0, "quantity": quantity, "fees": 0,
+		}
+	}
+	reported := []any{
+		activity("buy", "buy", "buy", "Bought coins", 20, 0.5, "coin"),
+		activity("sell", "sell", "sell", "Sold coins", -10, -0.2, "coin"),
+		activity("dividend", "cash", "dividend", "Quarterly payout", -5, 0, nil),
+		activity("interest", "cash", "interest", "Cash interest", -3, 0, nil),
+		activity("ruled", "cash", "interest", "Special bonus", -4, 0, nil),
+		activity("deposit", "cash", "deposit", "Money added", -50, 0, nil),
+		activity("reward", "transfer", "transfer", "Coin reward", 0, 0.01, "coin"),
+	}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		out := map[string]any{"request_id": "test", "accounts": []any{map[string]any{
+			"account_id": "broker", "name": "Broker", "type": "investment", "subtype": "brokerage",
+			"balances": map[string]any{"current": 0, "iso_currency_code": "USD"},
+		}}, "item": map[string]any{
+			"item_id": "review", "products": []string{"transactions"}, "billed_products": []string{"transactions"},
+			"consented_products": []string{"transactions", "investments"},
+		}}
+		securities := []any{map[string]any{"security_id": "coin", "ticker_symbol": "BTC", "name": "Bitcoin", "type": "cryptocurrency", "is_cash_equivalent": false}}
+		switch r.URL.Path {
+		case "/transactions/sync":
+			out["added"], out["modified"], out["removed"] = []any{}, []any{}, []any{}
+			out["next_cursor"], out["has_more"] = "done", false
+		case "/investments/holdings/get":
+			out["holdings"], out["securities"] = []any{}, securities
+		case "/investments/transactions/get":
+			out["investment_transactions"], out["securities"], out["total_investment_transactions"] = reported, securities, len(reported)
+		}
+		_ = json.NewEncoder(w).Encode(out)
+	}))
+	t.Cleanup(server.Close)
+	category := func(slug string) int64 {
+		var c model.Category
+		if err := g.Where("slug = ?", slug).First(&c).Error; err != nil {
+			t.Fatal(slug, err)
+		}
+		return c.ID
+	}
+	gifts := category("gifts-and-donations")
+	if err := g.Create(&model.CategorizationRule{UserID: userID, Pattern: "SPECIAL BONUS", MatchType: "contains", CategoryID: &gifts, IsActive: true}).Error; err != nil {
+		t.Fatal(err)
+	}
+	svc, _ := brokerageServices(t, g, userID, server.URL)
+	sync := func() {
+		t.Helper()
+		if err := svc.SyncItem(t.Context(), userID, "review"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	filed := func(id, slug, method string) model.Transaction {
+		t.Helper()
+		var row model.Transaction
+		if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, id).First(&row).Error; err != nil {
+			t.Fatal(id, err)
+		}
+		if slug == "" {
+			if row.CategoryID != nil {
+				t.Errorf("%s: filed under %d", id, *row.CategoryID)
+			}
+		} else if row.CategoryID == nil || *row.CategoryID != category(slug) || row.CategorizationMethod == nil || *row.CategorizationMethod != method {
+			t.Errorf("%s: got %v %v, want %s by %s", id, row.CategoryID, row.CategorizationMethod, slug, method)
+		}
+		if row.Kind == model.KindFlow && row.ReviewedAt == nil {
+			t.Errorf("%s still needs review", id)
+		}
+		return row
+	}
+
+	sync()
+	bank := plaidsvc.CategorizationMethodPlaidDefault
+	filed("buy", model.InvestmentBuysCategorySlug, bank)
+	filed("buy:cash", model.InvestmentBuysCategorySlug, bank)
+	filed("sell", model.InvestmentSellsCategorySlug, bank)
+	filed("sell:cash", model.InvestmentSellsCategorySlug, bank)
+	filed("dividend", model.DividendsCategorySlug, bank)
+	filed("interest", model.IncomeCategorySlug, bank)
+	filed("ruled", "gifts-and-donations", "rule")
+	filed("deposit", model.TransferCategorySlug, bank)
+	reward := filed("reward", "", "")
+
+	// The owner files the reward once, and the next one follows.
+	if err := g.Model(&reward).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual"}).Error; err != nil {
+		t.Fatal(err)
+	}
+	reported = append(reported, activity("reward-2", "transfer", "transfer", "Coin reward", 0, 0.02, "coin"))
+	sync()
+	filed("reward", "gifts-and-donations", "manual")
+	filed("reward-2", "gifts-and-donations", "history")
+}

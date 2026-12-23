@@ -30,7 +30,7 @@ import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
 import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
 import { reviewGroups } from '../lib/reviewGroups'
-import { excludedAsTransfer, mapByID, tradePartners } from '../lib/transactionRows'
+import { mapByID, tradePartners, uncounted } from '../lib/transactionRows'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
@@ -110,7 +110,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
     void fetch()
   }
   const currencyOf = (tx: Transaction) => assetByID.get(tx.asset_id)?.symbol ?? accountByID.get(tx.account_id)?.currency ?? 'USD'
-  const isTransfer = (tx: Transaction) => excludedAsTransfer(tx, categoryByID.get(tx.category_id ?? 0))
+  const isTransfer = (tx: Transaction) => uncounted(tx, categoryByID.get(tx.category_id ?? 0))
   const newCategory = canManageCategories
     ? (name: string, apply: (category: Category) => void) => setDialog({ kind: 'category', name, apply })
     : undefined

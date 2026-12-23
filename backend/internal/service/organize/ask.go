@@ -19,7 +19,7 @@ type ask struct {
 	question  string
 	merchant  string
 	from      int64
-	items     []item
+	rows      []row
 	candidate categorization.Candidate
 }
 
@@ -41,10 +41,10 @@ func (b *book) pending() []*ask {
 			byQuestion[g.question] = a
 			out = append(out, a)
 		}
-		a.items = append(a.items, g.items...)
+		a.rows = append(a.rows, g.rows...)
 	}
 	slices.SortStableFunc(out, func(x, y *ask) int {
-		return cmp.Compare(x.items[0][0].AccountID, y.items[0][0].AccountID)
+		return cmp.Compare(x.rows[0].AccountID, y.rows[0].AccountID)
 	})
 	return out
 }
@@ -67,7 +67,7 @@ func (s *Service) prepare(ctx context.Context, b *book, asks []*ask) error {
 	settled := b.settledSummary()
 	var account *accountContext
 	for _, a := range asks {
-		first := &a.items[0][0]
+		first := &a.rows[0]
 		if account == nil || account.id != first.AccountID {
 			var err error
 			if account, err = s.account(ctx, b, first.AccountID); err != nil {
@@ -76,7 +76,7 @@ func (s *Service) prepare(ctx context.Context, b *book, asks []*ask) error {
 		}
 		c := categorization.Candidate{
 			AccountID: first.AccountID, AccountType: account.kind, Institution: account.institution, AccountCurrency: account.currency,
-			Count: len(a.items), AmountSign: direction(first), Currency: first.symbol, Asset: first.symbol, Kind: first.Kind,
+			Count: len(a.rows), AmountSign: direction(first), Currency: first.symbol, Asset: first.symbol, Kind: first.Kind,
 			TransactionName: transactionName(&first.Transaction), Current: b.cats.byID[a.from].Slug,
 			Bank: first.bank.Detailed, BankPrimary: first.bank.Primary, BankKind: first.bank.Kind,
 			BankSubtype: first.bank.Subtype, BankConfidence: first.bank.Confidence,
@@ -85,11 +85,9 @@ func (s *Service) prepare(ctx context.Context, b *book, asks []*ask) error {
 			c.MerchantName = &m
 		}
 		asked := map[int64]bool{}
-		for _, it := range a.items {
-			for i := range it {
-				asked[it[i].ID] = true
-			}
-			t := &it[0].Transaction
+		for i := range a.rows {
+			t := &a.rows[i].Transaction
+			asked[t.ID] = true
 			c.Dates = addExample(c.Dates, t.TransactionDate.Format(time.DateOnly))
 			c.Amounts = addExample(c.Amounts, t.Amount.String())
 			for _, p := range []*string{t.DescriptionClean, t.Description} {
@@ -273,7 +271,7 @@ func (s *Service) account(ctx context.Context, b *book, id int64) (*accountConte
 		t := &rows[i]
 		category := value(t.CategoryID)
 		source := historySource(value(t.CategorizationMethod))
-		if source == "" || b.cats.byID[category].ID == 0 || b.cats.isTransfer(category) || again && source == "prediction" {
+		if source == "" || b.cats.byID[category].ID == 0 || b.cats.uncounted(category) || again && source == "prediction" {
 			continue
 		}
 		p := pastChoice{

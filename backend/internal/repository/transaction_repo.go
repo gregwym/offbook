@@ -39,10 +39,13 @@ type TransactionRepository interface {
 	// job. On success the supplied legs are populated with their assigned
 	// IDs and the shared TransferPairID.
 	//
-	// The pairing scheme stores legA.TransferPairID = legB.ID and
-	// legB.TransferPairID = legA.ID — symmetric, so either side can find
-	// its partner with one indexed lookup.
-	CreateTradePair(ctx context.Context, legA, legB *model.Transaction) error
+	// Each leg's TransferPairID is the other leg's ID, so either side can
+	// find its partner with one indexed lookup.
+	//
+	// Every trade goes through here, so this is also where legs without a
+	// category are filed under Investment Buys or Investment Sells
+	// (ADR 0047).
+	CreateTradePair(ctx context.Context, security, cash *model.Transaction) error
 	// ListByAccountAndAsset returns every non-deleted transaction for the
 	// (account, asset) pair ordered by transaction_date ASC, id ASC. Used
 	// by the cost-basis recompute, which walks the entire trade history
@@ -346,35 +349,60 @@ func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID
 	return out, nil
 }
 
-func (r *transactionRepo) CreateTradePair(ctx context.Context, legA, legB *model.Transaction) error {
-	if legA == nil || legB == nil {
+func (r *transactionRepo) CreateTradePair(ctx context.Context, security, cash *model.Transaction) error {
+	if security == nil || cash == nil {
 		return errors.New("trade pair requires two legs")
 	}
-	if legA.UserID == 0 || legB.UserID == 0 || legA.UserID != legB.UserID {
+	if security.UserID == 0 || security.UserID != cash.UserID {
 		return errors.New("trade pair legs must share a user_id")
 	}
 	// Wrap both inserts in one DB transaction so a mid-flight failure
 	// rolls back the partner row. Use a tx-bound repo for both writes.
 	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Create(legA).Error; err != nil {
+		if err := fileTrade(tx, security, cash); err != nil {
 			return err
 		}
-		if err := tx.Create(legB).Error; err != nil {
+		if err := tx.Create(security).Error; err != nil {
 			return err
 		}
-		// Cross-link by ID: legA points at legB, legB points at legA.
-		legA.TransferPairID = &legB.ID
-		legB.TransferPairID = &legA.ID
-		if err := tx.Model(legA).Where("id = ?", legA.ID).
-			Update("transfer_pair_id", legB.ID).Error; err != nil {
+		if err := tx.Create(cash).Error; err != nil {
 			return err
 		}
-		if err := tx.Model(legB).Where("id = ?", legB.ID).
-			Update("transfer_pair_id", legA.ID).Error; err != nil {
+		security.TransferPairID = &cash.ID
+		cash.TransferPairID = &security.ID
+		if err := tx.Model(security).Where("id = ?", security.ID).
+			Update("transfer_pair_id", cash.ID).Error; err != nil {
+			return err
+		}
+		if err := tx.Model(cash).Where("id = ?", cash.ID).
+			Update("transfer_pair_id", security.ID).Error; err != nil {
 			return err
 		}
 		return nil
 	})
+}
+
+// fileTrade puts a trade without a category under Investment Buys or
+// Investment Sells.
+func fileTrade(tx *gorm.DB, security, cash *model.Transaction) error {
+	if security.CategoryID != nil || cash.CategoryID != nil {
+		return nil
+	}
+	slug := model.InvestmentSellsCategorySlug
+	if security.Amount.IsPositive() {
+		slug = model.InvestmentBuysCategorySlug
+	}
+	var c model.Category
+	if err := tx.Where("slug = ?", slug).First(&c).Error; err != nil {
+		return err
+	}
+	for _, leg := range []*model.Transaction{security, cash} {
+		leg.CategoryID = &c.ID
+		if leg.CategorizationMethod == nil {
+			leg.CategorizationMethod = new("plaid_default")
+		}
+	}
+	return nil
 }
 
 func (r *transactionRepo) SoftDelete(ctx context.Context, userID, id int64) error {
