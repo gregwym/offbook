@@ -99,7 +99,7 @@ One backend image, one frontend image and PostgreSQL ([ADR 0041](ADR/0041-one-in
 
 **HTTP.** Routes are under `/api/v1`. A list is `{"data": [...], "total": n}`, one item is `{"data": {...}}`, and an error is `{"error": "for people", "code": "FOR_CODE"}`. Lists take `limit` (50, at most 200) and `offset`. A day is `2024-01-15` and a moment is RFC 3339. `routes.golden` lists every route, and CI checks that each call in `frontend/src/api` has one.
 
-**Database.** The schema changes only through a numbered pair of files in `backend/migrations`. CI runs each of them up, down and up again. A unique rule on a table with `deleted_at` is a partial index that leaves deleted rows out. GORM runs without implicit transactions, so work that writes more than one row opens one.
+**Database.** The schema changes only through a numbered file in `backend/migrations`, and only forward ([ADR 0048](ADR/0048-forward-migrations.md)). CI applies all of them to an empty database. A unique rule on a table with `deleted_at` is a partial index that leaves deleted rows out. GORM runs without implicit transactions, so work that writes more than one row opens one.
 
 **Go.** Constructors take what they need. An error the owner can act on is made with `inputError` and shown as it is; anything else is logged and answered in general terms.
 

@@ -1,8 +1,6 @@
 // Migration CLI built into the repo. Use instead of a system `migrate` install.
 //
 //	go run ./cmd/migrate up             # apply all pending migrations
-//	go run ./cmd/migrate down           # roll back one step
-//	go run ./cmd/migrate down-all       # drop everything (dev only)
 //	go run ./cmd/migrate version        # print current version
 //	go run ./cmd/migrate force <ver>    # mark version <ver> as clean (recovery)
 package main
@@ -51,16 +49,6 @@ func main() {
 			log.Fatalf("up: %v", err)
 		}
 		log.Println("up: OK")
-	case "down":
-		if err := m.Steps(-1); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-			log.Fatalf("down: %v", err)
-		}
-		log.Println("down: OK")
-	case "down-all":
-		if err := m.Down(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-			log.Fatalf("down-all: %v", err)
-		}
-		log.Println("down-all: OK")
 	case "version":
 		v, dirty, err := m.Version()
 		if errors.Is(err, migrate.ErrNilVersion) {
@@ -108,5 +96,5 @@ func newMigrator(databaseURL, path string) (*migrate.Migrate, func(), error) {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: migrate [-path <dir>] {up|down|down-all|version|force <ver>}")
+	fmt.Fprintln(os.Stderr, "usage: migrate [-path <dir>] {up|version|force <ver>}")
 }

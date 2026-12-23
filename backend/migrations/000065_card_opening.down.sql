@@ -1,1 +1,0 @@
-ALTER TABLE account_balance_observations DROP COLUMN card_resolution;

@@ -1,1 +1,0 @@
-ALTER TABLE plaid_items DROP COLUMN investment_transactions_enabled;

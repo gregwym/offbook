@@ -85,33 +85,4 @@ func TestMigration000077_AnalysisDiscardCompatibility(t *testing.T) {
 	if got := scalarInt(t, conn, `SELECT COUNT(*) FROM classification_analysis_verdicts WHERE job_id = `+intText(runningID)); got != 1 {
 		t.Fatalf("owned verdicts=%d want 1", got)
 	}
-
-	// Downgrade restores the old schema and removes only discarded rows that
-	// the previous version cannot represent; ordinary history is preserved.
-	mustMigrateTo(t, m, 76)
-	var table sql.NullString
-	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('public.classification_analysis_verdicts')::text`).Scan(&table); err != nil || table.Valid {
-		t.Fatalf("verdict table after down=%v err=%v", table, err)
-	}
-	if got := scalarInt(t, conn, `SELECT COUNT(*) FROM information_schema.columns WHERE table_name = 'classification_analysis_jobs' AND column_name IN ('round_tracked','discarded_at','discard_note')`); got != 0 {
-		t.Fatalf("discard columns after down=%d", got)
-	}
-	if got := scalarInt(t, conn, `SELECT COUNT(*) FROM classification_analysis_jobs WHERE id = `+intText(runningID)); got != 1 {
-		t.Fatalf("ordinary legacy job lost on down=%d", got)
-	}
-	if got := scalarInt(t, conn, `SELECT COUNT(*) FROM classification_analysis_jobs WHERE id = `+intText(retainedID)); got != 0 {
-		t.Fatalf("discarded row retained on old schema=%d", got)
-	}
-	if _, err := conn.ExecContext(ctx, `UPDATE classification_analysis_jobs SET state = 'discarded' WHERE id = $1`, runningID); err == nil {
-		t.Fatal("old state constraint accepted discarded after downgrade")
-	}
-
-	// Re-applying the migration restores the new shape and legacy defaults.
-	mustMigrateTo(t, m, 77)
-	if err := conn.QueryRowContext(ctx, `SELECT round_tracked FROM classification_analysis_jobs WHERE id = $1`, runningID).Scan(&roundTracked); err != nil || roundTracked {
-		t.Fatalf("re-up legacy tracked=%v err=%v", roundTracked, err)
-	}
-	if err := conn.QueryRowContext(ctx, `SELECT to_regclass('public.classification_analysis_verdicts')::text`).Scan(&table); err != nil || !table.Valid {
-		t.Fatalf("verdict table after re-up=%v err=%v", table, err)
-	}
 }

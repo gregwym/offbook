@@ -2,12 +2,10 @@ package db_test
 
 import (
 	"database/sql"
-	"errors"
 	"fmt"
 	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
 	"strings"
 	"testing"
 	"time"
@@ -17,114 +15,36 @@ import (
 	_ "github.com/golang-migrate/migrate/v4/source/file"
 	_ "github.com/lib/pq"
 
+	"github.com/gregwym/offbook/backend/internal/db"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// TestMigrations_UpDownUpIsIdempotent walks every migration version N from 1
-// to the latest and asserts that the round-trip up(N) → down(N-1) → up(N)
-// produces a schema identical to the first up(N). A broken down-migration
-// (forgetting a DROP, leaving a stale index) surfaces as a snapshot diff.
-//
-// As a final invariant, after applying down-all from latest back to 0 the
-// only public-schema table left must be schema_migrations, and it must be
-// empty.
-//
-// The test runs against an ephemeral database created next to the
-// DATABASE_URL target — the prod/dev DB is never touched. Requires a role
-// with CREATEDB; local tests skip with a clear message if the privilege is
-// missing.
-//
-// Schema-only snapshot: column types, nullability, defaults + index
-// definitions. Seed-data migrations (000002 categories, 000005
-// plaid_category_map) are exercised by the round trip but their rows aren't
-// snapshotted — schema reversibility is what we're testing here. Data
-// integrity is covered by the regular integration suite.
-func TestMigrations_UpDownUpIsIdempotent(t *testing.T) {
-	baseURL := testutil.BaseDatabaseURL(t)
-
-	migrationsPath, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
+// TestMigrations_FromEmpty: a new instance reaches the newest schema and has
+// the categories that everything else counts on.
+func TestMigrations_FromEmpty(t *testing.T) {
+	path, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
-		t.Fatalf("resolve migrations path: %v", err)
+		t.Fatal(err)
 	}
-	versions, err := listMigrationVersions(migrationsPath)
-	if err != nil {
-		t.Fatalf("list migrations: %v", err)
-	}
-	if len(versions) == 0 {
-		t.Fatalf("no migrations found at %s", migrationsPath)
-	}
-
-	ephemeral, cleanup := createEphemeralDB(t, baseURL)
+	database, cleanup := createEphemeralDB(t, testutil.BaseDatabaseURL(t))
 	defer cleanup()
-
-	m, closeFn := newMigrator(t, ephemeral, migrationsPath)
-	defer closeFn()
-
-	snapshots := make(map[uint]schemaSnapshot, len(versions))
-	for _, v := range versions {
-		mustMigrateTo(t, m, v)
-		snapshots[v] = takeSnapshot(t, ephemeral)
+	if err := db.RunMigrations(database, path, nil); err != nil {
+		t.Fatal(err)
 	}
-
-	for i, v := range versions {
-		// Step the most recent up to v fully clear: down to the previous
-		// version (or 0 if v is the very first), then up to v again, and
-		// assert the schema is byte-identical to the first capture.
-		var prev int
-		if i == 0 {
-			prev = 0
-		} else {
-			prev = int(versions[i-1])
-		}
-		mustMigrateTo(t, m, uint(prev))
-		mustMigrateTo(t, m, v)
-
-		got := takeSnapshot(t, ephemeral)
-		if diff := snapshots[v].diff(got); diff != "" {
-			t.Errorf("migration %d not idempotent under up→down→up:\n%s", v, diff)
-		}
-	}
-
-	// Final invariant: down-all from latest leaves nothing but the
-	// schema_migrations bookkeeping table, with zero rows.
-	if err := m.Down(); err != nil && !errors.Is(err, migrate.ErrNoChange) {
-		t.Fatalf("down-all: %v", err)
-	}
-	assertOnlySchemaMigrations(t, ephemeral)
-}
-
-// --- helpers ---
-
-// listMigrationVersions returns the sorted unique version numbers parsed from
-// the *.up.sql filenames in dir.
-func listMigrationVersions(dir string) ([]uint, error) {
-	entries, err := os.ReadDir(dir)
+	conn, err := sql.Open("postgres", database)
 	if err != nil {
-		return nil, err
+		t.Fatal(err)
 	}
-	seen := make(map[uint]struct{})
-	for _, e := range entries {
-		name := e.Name()
-		if !strings.HasSuffix(name, ".up.sql") {
-			continue
+	defer func() { _ = conn.Close() }()
+	for query, want := range map[string]int{
+		`SELECT count(*) FROM categories WHERE slug IN ('income', 'transfer', 'reconciliation') AND is_system AND deleted_at IS NULL`: 3,
+		`SELECT count(DISTINCT plaid_primary) FROM plaid_category_map m JOIN categories c ON c.id = m.category_id
+			WHERE plaid_primary IN ('INCOME', 'TRANSFER_IN') AND c.deleted_at IS NULL`: 2,
+	} {
+		if got := scalarInt(t, conn, query); got != want {
+			t.Errorf("%s: %d, want %d", query, got, want)
 		}
-		// Filename pattern: NNNNNN_slug.up.sql
-		under := strings.Index(name, "_")
-		if under <= 0 {
-			continue
-		}
-		var v uint
-		if _, err := fmt.Sscanf(name[:under], "%d", &v); err != nil {
-			continue
-		}
-		seen[v] = struct{}{}
 	}
-	out := make([]uint, 0, len(seen))
-	for v := range seen {
-		out = append(out, v)
-	}
-	sort.Slice(out, func(i, j int) bool { return out[i] < out[j] })
-	return out, nil
 }
 
 // createEphemeralDB issues CREATE DATABASE against the same Postgres
@@ -211,165 +131,7 @@ func newMigrator(t *testing.T, databaseURL, migrationsPath string) (*migrate.Mig
 
 func mustMigrateTo(t *testing.T, m *migrate.Migrate, v uint) {
 	t.Helper()
-	var err error
-	if v == 0 {
-		err = m.Down()
-	} else {
-		err = m.Migrate(v)
-	}
-	if err != nil && !errors.Is(err, migrate.ErrNoChange) {
+	if err := m.Migrate(v); err != nil {
 		t.Fatalf("migrate to %d: %v", v, err)
-	}
-}
-
-// schemaSnapshot is the canonical-form schema we compare across round trips.
-// Each entry is one line; equality reduces to string equality.
-type schemaSnapshot struct {
-	columns []string
-	indexes []string
-}
-
-func (s schemaSnapshot) diff(other schemaSnapshot) string {
-	var b strings.Builder
-	if d := lineDiff("columns", s.columns, other.columns); d != "" {
-		b.WriteString(d)
-	}
-	if d := lineDiff("indexes", s.indexes, other.indexes); d != "" {
-		b.WriteString(d)
-	}
-	return b.String()
-}
-
-func lineDiff(label string, want, got []string) string {
-	wantSet := make(map[string]struct{}, len(want))
-	for _, w := range want {
-		wantSet[w] = struct{}{}
-	}
-	gotSet := make(map[string]struct{}, len(got))
-	for _, g := range got {
-		gotSet[g] = struct{}{}
-	}
-	var missing, extra []string
-	for w := range wantSet {
-		if _, ok := gotSet[w]; !ok {
-			missing = append(missing, w)
-		}
-	}
-	for g := range gotSet {
-		if _, ok := wantSet[g]; !ok {
-			extra = append(extra, g)
-		}
-	}
-	if len(missing) == 0 && len(extra) == 0 {
-		return ""
-	}
-	sort.Strings(missing)
-	sort.Strings(extra)
-	var b strings.Builder
-	fmt.Fprintf(&b, "  %s diff:\n", label)
-	for _, m := range missing {
-		fmt.Fprintf(&b, "    -%s\n", m)
-	}
-	for _, e := range extra {
-		fmt.Fprintf(&b, "    +%s\n", e)
-	}
-	return b.String()
-}
-
-func takeSnapshot(t *testing.T, databaseURL string) schemaSnapshot {
-	t.Helper()
-	conn, err := sql.Open("postgres", databaseURL)
-	if err != nil {
-		t.Fatalf("snapshot open: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	const colQuery = `
-		SELECT table_name, column_name, data_type, is_nullable,
-		       COALESCE(column_default, '')
-		  FROM information_schema.columns
-		 WHERE table_schema = 'public'
-		   AND table_name <> 'schema_migrations'
-		 ORDER BY table_name, ordinal_position`
-	rows, err := conn.Query(colQuery)
-	if err != nil {
-		t.Fatalf("snapshot columns: %v", err)
-	}
-	var cols []string
-	for rows.Next() {
-		var table, col, typ, nullable, def string
-		if err := rows.Scan(&table, &col, &typ, &nullable, &def); err != nil {
-			t.Fatalf("scan column row: %v", err)
-		}
-		cols = append(cols, fmt.Sprintf("%s.%s %s nullable=%s default=%s", table, col, typ, nullable, def))
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("columns rows.Err: %v", err)
-	}
-	_ = rows.Close()
-
-	const idxQuery = `
-		SELECT tablename, indexname, indexdef
-		  FROM pg_indexes
-		 WHERE schemaname = 'public'
-		   AND tablename  <> 'schema_migrations'
-		 ORDER BY tablename, indexname`
-	irows, err := conn.Query(idxQuery)
-	if err != nil {
-		t.Fatalf("snapshot indexes: %v", err)
-	}
-	var idxs []string
-	for irows.Next() {
-		var table, idx, def string
-		if err := irows.Scan(&table, &idx, &def); err != nil {
-			t.Fatalf("scan index row: %v", err)
-		}
-		idxs = append(idxs, fmt.Sprintf("%s.%s := %s", table, idx, def))
-	}
-	if err := irows.Err(); err != nil {
-		t.Fatalf("indexes rows.Err: %v", err)
-	}
-	_ = irows.Close()
-
-	return schemaSnapshot{columns: cols, indexes: idxs}
-}
-
-// assertOnlySchemaMigrations verifies that after a full down-all the public
-// schema has exactly one table — schema_migrations — and it has no rows.
-func assertOnlySchemaMigrations(t *testing.T, databaseURL string) {
-	t.Helper()
-	conn, err := sql.Open("postgres", databaseURL)
-	if err != nil {
-		t.Fatalf("post-down open: %v", err)
-	}
-	defer func() { _ = conn.Close() }()
-
-	rows, err := conn.Query(`SELECT table_name FROM information_schema.tables
-	                          WHERE table_schema = 'public' ORDER BY table_name`)
-	if err != nil {
-		t.Fatalf("list tables after down-all: %v", err)
-	}
-	var tables []string
-	for rows.Next() {
-		var name string
-		if err := rows.Scan(&name); err != nil {
-			t.Fatalf("scan table name: %v", err)
-		}
-		tables = append(tables, name)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatalf("tables rows.Err: %v", err)
-	}
-	_ = rows.Close()
-
-	if len(tables) != 1 || tables[0] != "schema_migrations" {
-		t.Fatalf("after down-all want only schema_migrations, got %v", tables)
-	}
-	var count int
-	if err := conn.QueryRow(`SELECT COUNT(*) FROM schema_migrations`).Scan(&count); err != nil {
-		t.Fatalf("count schema_migrations: %v", err)
-	}
-	if count != 0 {
-		t.Fatalf("schema_migrations row count = %d, want 0", count)
 	}
 }
