@@ -48,5 +48,4 @@ func TestMigration000080_KeepsAISettings(t *testing.T) {
 	if modelID != "kept-model" || effort != "high" || name != "Kept" || !refresh || !since.Equal(time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)) {
 		t.Fatalf("model=%q effort=%q name=%q refresh=%v since=%v", modelID, effort, name, refresh, since)
 	}
-	mustMigrateTo(t, m, 79)
 }

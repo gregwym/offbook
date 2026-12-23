@@ -18,6 +18,6 @@ Aggregate by destination after deduplication. A confirmed zero replaces the matc
 
 ## Verification and recovery
 
-See `TestGroupHoldings`, `TestHoldingIdentity`, `TestPlaidInvestmentHistory_CombinedAndScheduledSync`, `TestPlaidInvestmentHistory_FirstOpening` and `AccountActivityPage.test.tsx`. Production details require a subsequent routine report. The earlier image ignores the new table. Running the down migration discards choices and source details.
+See `TestGroupHoldings`, `TestHoldingIdentity`, `TestPlaidInvestmentHistory_CombinedAndScheduledSync`, `TestPlaidInvestmentHistory_FirstOpening` and `AccountActivityPage.test.tsx`. Production details require a subsequent routine report. The earlier image ignores the new table.
 
 [ADR 0032](0032-activity-evidence.md) supersedes this decision for the handling of ledger-only symbols.

@@ -3,7 +3,6 @@ package db_test
 import (
 	"context"
 	"database/sql"
-	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -17,8 +16,8 @@ import (
 // TestMigration000078_SharedCategoriesCompatibility verifies legacy custom
 // categories become part of the shared catalog without changing IDs or
 // references: colliding slugs are made globally unique while role slugs stay
-// reserved, same-name different-parent categories remain separate, duplicate
-// siblings stay present and distinguishable, and down/up round-trips work.
+// reserved, same-name different-parent categories remain separate, and
+// duplicate siblings stay present and distinguishable.
 func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	baseURL := testutil.BaseDatabaseURL(t)
 	migrationsPath, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
@@ -219,38 +218,5 @@ func TestMigration000078_SharedCategoriesCompatibility(t *testing.T) {
 	}
 	if strings.Contains(indexDef, "COALESCE") || !strings.Contains(indexDef, "(slug)") {
 		t.Fatalf("slug index still per-owner: %s", indexDef)
-	}
-
-	// Downgrade restores the old owner-scoped index and keeps every row/ref.
-	mustMigrateTo(t, m, 77)
-	if err := conn.QueryRowContext(ctx, `SELECT indexdef FROM pg_indexes WHERE indexname = 'uq_categories_slug'`).Scan(&indexDef); err != nil {
-		t.Fatalf("read old slug index: %v", err)
-	}
-	if !strings.Contains(indexDef, "COALESCE") {
-		t.Fatalf("down did not restore per-owner slug index: %s", indexDef)
-	}
-	for _, id := range []int64{coffeeA, coffeeB, coffee2B, customTransfer, siblingA, siblingB, txnID} {
-		var count int
-		table := "categories"
-		if id == txnID {
-			table = "transactions"
-		}
-		if err := conn.QueryRowContext(ctx, fmt.Sprintf(`SELECT count(*) FROM %s WHERE id = $1`, table), id).Scan(&count); err != nil || count != 1 {
-			t.Fatalf("row %s/%d lost on down: count=%d err=%v", table, id, count, err)
-		}
-	}
-
-	// Re-applying the migration is clean and references remain intact.
-	mustMigrateTo(t, m, 78)
-	checkRow(&gotCat, `SELECT category_id FROM transactions WHERE id = $1`, txnID)
-	if gotCat != coffeeA {
-		t.Fatalf("transaction reference after re-up=%d want %d", gotCat, coffeeA)
-	}
-	checkRow(&gotCat, `SELECT category_id FROM categorization_rules WHERE id = $1`, rule2ID)
-	if gotCat != coffee2B {
-		t.Fatalf("suffixed rule reference after re-up=%d want %d", gotCat, coffee2B)
-	}
-	if got := scalarInt(t, conn, `SELECT count(*) FROM categories WHERE id IN (`+fmt.Sprintf("%d,%d,%d,%d,%d,%d", coffeeA, coffeeB, coffee2B, customTransfer, siblingA, siblingB)+`) AND deleted_at IS NULL`); got != 6 {
-		t.Fatalf("preserved categories after re-up=%d want 6", got)
 	}
 }

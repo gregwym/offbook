@@ -127,10 +127,10 @@ jobs:
         with:
           go-version-file: backend/go.mod
           cache-dependency-path: backend/go.sum
-      # Asserts every migration reverses cleanly and seed data re-lands (#358).
-      # Runs against the throwaway offbook_test DB — the tool refuses any other.
-      - name: Migration round-trip
-        run: go run ./cmd/migrate-roundtrip
+      # Migrations only go forward (ADR 0048). Branch protection requires this
+      # job by its old name.
+      - name: Migrate from empty
+        run: go run ./cmd/migrate up
 
   schema-check:
     name: Schema report up-to-date

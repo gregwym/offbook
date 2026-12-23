@@ -39,7 +39,7 @@ This decision supersedes only the indicated parts of these records.
 
 `TestReconcileSources_HTTP` exercises upload, staged commit, provider replay, correction and withdrawal with synthetic data. `TestAutoLinkSources` covers automatic cross-source links in both arrival orders, format overlap and explicit overrides. `TestPlaidSecurityTransfers_ReplayFromRetainedSources` covers account-specific matches. See the [product contract](../product/PRODUCT-CONTRACT.md).
 
-Migration 67 is additive and leaves earlier data in place. Retain the new tables and receipts on rollback. After new evidence is saved, an older image's import undo cannot see shared support. Suspend affected writes until the compatible version is restored. The down migration discards the evidence and is for disposable databases only.
+Migration 67 is additive and leaves earlier data in place. Retain the new tables and receipts on rollback. After new evidence is saved, an older image's import undo cannot see shared support. Suspend affected writes until the compatible version is restored.
 
 ## Investment automatic openings (#901)
 

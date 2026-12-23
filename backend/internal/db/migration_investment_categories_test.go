@@ -76,22 +76,19 @@ func TestMigration000087_FilesTradesAlreadyInTheBook(t *testing.T) {
 			}
 		}
 	}
-	for range 2 {
-		mustMigrateTo(t, m, 87)
-		check("buy", buy, "investment-buys", "plaid_default")
-		check("sell", sell, "investment-sells", "plaid_default")
-		check("recorded by hand", recorded, "investment-buys", "manual")
-		check("left uncategorized", left, "", "manual")
-		check("chosen", chosen, "fees-and-charges", "manual")
-		investments := id(`SELECT id FROM categories WHERE slug = 'investments' AND parent_id IS NULL`)
-		for _, c := range []int64{own, below} {
-			if parent := id(`SELECT parent_id FROM categories WHERE id = $1`, c); parent != investments {
-				t.Errorf("category %d is under %d, want Investments", c, parent)
-			}
+	mustMigrateTo(t, m, 87)
+	check("buy", buy, "investment-buys", "plaid_default")
+	check("sell", sell, "investment-sells", "plaid_default")
+	check("recorded by hand", recorded, "investment-buys", "manual")
+	check("left uncategorized", left, "", "manual")
+	check("chosen", chosen, "fees-and-charges", "manual")
+	investments := id(`SELECT id FROM categories WHERE slug = 'investments' AND parent_id IS NULL`)
+	for _, c := range []int64{own, below} {
+		if parent := id(`SELECT parent_id FROM categories WHERE id = $1`, c); parent != investments {
+			t.Errorf("category %d is under %d, want Investments", c, parent)
 		}
-		if got := id(`SELECT category_id FROM plaid_category_map WHERE plaid_detailed = 'INCOME_DIVIDENDS'`); got != own {
-			t.Errorf("bank dividends go to %d, want %d", got, own)
-		}
-		mustMigrateTo(t, m, 86)
+	}
+	if got := id(`SELECT category_id FROM plaid_category_map WHERE plaid_detailed = 'INCOME_DIVIDENDS'`); got != own {
+		t.Errorf("bank dividends go to %d, want %d", got, own)
 	}
 }

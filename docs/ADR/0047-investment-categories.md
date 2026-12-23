@@ -26,6 +26,6 @@ A buy or a sell needs no judgment: the ledger already knows what it is. It had n
 
 ## Consequences
 
-Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Going back to the previous version keeps the categories as ordinary ones.
+Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is.
 
 See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports` and `TestInvestmentActivity`.

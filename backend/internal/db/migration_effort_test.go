@@ -13,11 +13,10 @@ import (
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
-// TestMigration000073_EffortConstraintAndDowngrade checks the only schema
+// TestMigration000073_EffortConstraint checks the only schema
 // change approved for #970: ai_use_cases.effort accepts newer protocol and
-// Ollama boolean/named choices while preserving existing values. A downgrade
-// with incompatible values must stop without clearing them.
-func TestMigration000073_EffortConstraintAndDowngrade(t *testing.T) {
+// Ollama boolean/named choices while preserving existing values.
+func TestMigration000073_EffortConstraint(t *testing.T) {
 	baseURL := testutil.BaseDatabaseURL(t)
 	migrationsPath, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
@@ -78,34 +77,5 @@ func TestMigration000073_EffortConstraintAndDowngrade(t *testing.T) {
 	}
 	if !strings.Contains(legacyConstraint, "none") || strings.Contains(legacyConstraint, "xhigh") || strings.Contains(legacyConstraint, "max") {
 		t.Fatalf("user_settings constraint changed: %s", legacyConstraint)
-	}
-
-	// Downgrade stops and leaves every value intact.
-	if err := m.Migrate(72); err == nil || !strings.Contains(err.Error(), "cannot downgrade migration 73") {
-		t.Fatalf("downgrade with incompatible values err = %v", err)
-	}
-	expectEffort("categorization", sql.NullString{String: "max", Valid: true})
-	expectEffort("personal_qa", sql.NullString{String: "xhigh", Valid: true})
-	expectEffort("household_qa", sql.NullString{String: "bool:true", Valid: true})
-	expectEffort("statement_extraction", sql.NullString{})
-
-	// After an explicit operator adjustment the downgrade succeeds without
-	// clearing rows, and the legacy constraint is restored.
-	if err := m.Force(73); err != nil {
-		t.Fatalf("clear dirty migration state: %v", err)
-	}
-	if _, err := conn.ExecContext(ctx, `
-		UPDATE ai_use_cases SET effort = 'high' WHERE key = 'categorization';
-		UPDATE ai_use_cases SET effort = 'low' WHERE key = 'personal_qa';
-		UPDATE ai_use_cases SET effort = 'medium' WHERE key = 'household_qa';`); err != nil {
-		t.Fatalf("adjust for downgrade: %v", err)
-	}
-	mustMigrateTo(t, m, 72)
-	expectEffort("categorization", sql.NullString{String: "high", Valid: true})
-	expectEffort("statement_extraction", sql.NullString{})
-	expectEffort("personal_qa", sql.NullString{String: "low", Valid: true})
-	expectEffort("household_qa", sql.NullString{String: "medium", Valid: true})
-	if _, err := conn.ExecContext(ctx, `UPDATE ai_use_cases SET effort = 'xhigh' WHERE key = 'personal_qa'`); err == nil {
-		t.Fatal("legacy constraint accepted xhigh after downgrade")
 	}
 }

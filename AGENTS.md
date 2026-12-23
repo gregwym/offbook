@@ -28,8 +28,8 @@ See [local setup](README.md#quick-start), [acceptance tests](docs/QA.md) and [Co
 
 ## Migration Safety
 
-- Use paired six-digit `backend/migrations/NNNNNN_slug.{up,down}.sql` files. From backend, run `make migrate-roundtrip` and `make schema`, and commit the generated [schema](docs/db/schema.md).
-- Keep the owner's data and choices. Say so when a migration drops data: a down migration cannot bring it back, only the [backup](docs/ops/backup-restore.md) taken before the upgrade can.
+- Add a six-digit `backend/migrations/NNNNNN_slug.up.sql` file. Migrations only go forward and a released one never changes ([ADR 0048](docs/ADR/0048-forward-migrations.md)). From backend, run `make schema` and commit the generated [schema](docs/db/schema.md).
+- Keep the owner's data and choices. Say so when a migration drops data: only the [backup](docs/ops/backup-restore.md) taken before the upgrade brings it back.
 
 ## Money and privacy
 

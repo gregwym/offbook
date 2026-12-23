@@ -30,8 +30,15 @@ func TestRunMigrationsBacksUpOnlyBeforeAnUpgrade(t *testing.T) {
 	run(0, "empty database")
 	run(0, "already current")
 
+	files, err := filepath.Glob(filepath.Join(path, "*.up.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	behind, cleanupBehind := createEphemeralDB(t, testutil.BaseDatabaseURL(t))
+	defer cleanupBehind()
+	database = behind
 	m, closeFn := newMigrator(t, database, path)
-	if err := m.Steps(-1); err != nil {
+	if err := m.Steps(len(files) - 1); err != nil {
 		t.Fatal(err)
 	}
 	closeFn()

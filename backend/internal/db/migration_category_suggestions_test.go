@@ -66,6 +66,10 @@ func TestMigration000076_KeepsExistingGlobalReanalysisRunnable(t *testing.T) {
 		return id
 	}
 	runningID := insertJob(userID, "running", true)
+	// Completed legacy global passes and ordinary manual jobs must not be
+	// re-queued for a new paid summary.
+	completedID := insertJob(userID, "completed", true)
+	ordinaryID := insertJob(otherUserID, "paused", false)
 	mustMigrateTo(t, m, 76)
 
 	expectSummaryState := func(id int64, want string) {
@@ -78,24 +82,6 @@ func TestMigration000076_KeepsExistingGlobalReanalysisRunnable(t *testing.T) {
 			t.Fatalf("legacy job %d summary_state = %q, want %q", id, got, want)
 		}
 	}
-	expectSummaryState(runningID, "pending")
-
-	// Re-adding the columns after a downgrade must also backfill rows that
-	// were left in-flight at the time of the upgrade.
-	mustMigrateTo(t, m, 75)
-	var retained int
-	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM classification_analysis_jobs WHERE id = $1 AND state = 'running'`, runningID).Scan(&retained); err != nil || retained != 1 {
-		t.Fatalf("in-flight job lost during down migration: %d err=%v", retained, err)
-	}
-	mustMigrateTo(t, m, 76)
-	expectSummaryState(runningID, "pending")
-
-	// Completed legacy global passes and ordinary manual jobs must not be
-	// re-queued for a new paid summary.
-	completedID := insertJob(userID, "completed", true)
-	ordinaryID := insertJob(otherUserID, "paused", false)
-	mustMigrateTo(t, m, 75)
-	mustMigrateTo(t, m, 76)
 	expectSummaryState(runningID, "pending")
 	expectSummaryState(completedID, "")
 	expectSummaryState(ordinaryID, "")

@@ -21,7 +21,6 @@ Accepted for [#814](https://github.com/gregwym/offbook/issues/814). Replaces the
 
 * A transfer whose two rows are not both under Transfer counts on the side that is not. Reconciliation hints for unmatched Transfer rows need separate design, because money can move to accounts Offbook does not track.
 * The Transactions page decides "already out of spending" by the Transfer category only. It does not yet look at subcategories.
-* Migration 000070 is reversible; the down migration restores the 000038 view and the 000042 function.
 
 ## Evidence
 
