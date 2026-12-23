@@ -15,17 +15,16 @@ func TestMergePlaidUpdate_PendingToPosted(t *testing.T) {
 	categoryID := int64(42)
 	notes := "Date night with Sam"
 	existing := model.Transaction{
-		ID:                 999,
-		UserID:             7,
-		AccountID:          11,
-		AssetID:            1,
-		Amount:             decimal.NewFromFloat(-50.00), // initial pending amount
-		Description:        ptr("Restaurant pending"),
-		TransactionDate:    mustDate("2026-05-10"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-1"),
-		CategoryID:         &categoryID,
-		Notes:              &notes,
+		ID:              999,
+		UserID:          7,
+		AccountID:       11,
+		AssetID:         1,
+		Amount:          decimal.NewFromFloat(-50.00), // initial pending amount
+		Description:     ptr("Restaurant pending"),
+		TransactionDate: mustDate("2026-05-10"),
+		Source:          "plaid",
+		CategoryID:      &categoryID,
+		Notes:           &notes,
 	}
 
 	// Plaid now reports the cleared amount and a different merchant name.
@@ -42,7 +41,7 @@ func TestMergePlaidUpdate_PendingToPosted(t *testing.T) {
 		AuthorizedDate:     &auth,
 	}
 
-	merged, err := plaidsvc.MergePlaidUpdate(existing, incoming, 11, 1)
+	merged, err := plaidsvc.MergePlaidUpdate(existing, incoming)
 	if err != nil {
 		t.Fatalf("MergePlaidUpdate: %v", err)
 	}
@@ -83,15 +82,14 @@ func TestMergePlaidUpdate_NilFieldsClearable(t *testing.T) {
 	// drop the merchant_name — Plaid is authoritative for that field.
 	prior := "Old Merchant"
 	existing := model.Transaction{
-		ID:                 1,
-		UserID:             1,
-		AccountID:          1,
-		AssetID:            1,
-		Amount:             decimal.NewFromFloat(-1),
-		MerchantName:       &prior,
-		TransactionDate:    mustDate("2026-05-10"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-x"),
+		ID:              1,
+		UserID:          1,
+		AccountID:       1,
+		AssetID:         1,
+		Amount:          decimal.NewFromFloat(-1),
+		MerchantName:    &prior,
+		TransactionDate: mustDate("2026-05-10"),
+		Source:          "plaid",
 	}
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-x",
@@ -102,7 +100,7 @@ func TestMergePlaidUpdate_NilFieldsClearable(t *testing.T) {
 		Date:               "2026-05-10",
 		// MerchantName intentionally nil
 	}
-	merged, err := plaidsvc.MergePlaidUpdate(existing, incoming, 1, 1)
+	merged, err := plaidsvc.MergePlaidUpdate(existing, incoming)
 	if err != nil {
 		t.Fatalf("MergePlaidUpdate: %v", err)
 	}
@@ -139,8 +137,8 @@ func TestMergePlaidUpdate_PreservesHiddenAt(t *testing.T) {
 	}{{"hidden", &hidden}, {"visible", nil}} {
 		t.Run(tc.name, func(t *testing.T) {
 			existing := model.Transaction{ID: 1, UserID: 7, AccountID: 11, AssetID: 1, Source: "plaid",
-				PlaidTransactionID: ptr("ptx-10"), TransactionDate: mustDate("2026-05-10"), HiddenAt: tc.in}
-			merged, err := plaidsvc.MergePlaidUpdate(existing, incoming, 11, 1)
+				TransactionDate: mustDate("2026-05-10"), HiddenAt: tc.in}
+			merged, err := plaidsvc.MergePlaidUpdate(existing, incoming)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -155,16 +153,15 @@ func TestMergePlaidUpdate_PreservesHiddenAt(t *testing.T) {
 // adoption must carry them over untouched.
 func TestMergePlaidUpdate_PreservesTags(t *testing.T) {
 	existing := model.Transaction{
-		ID:                 1001,
-		UserID:             7,
-		AccountID:          11,
-		AssetID:            1,
-		Amount:             decimal.NewFromFloat(-20),
-		TransactionDate:    mustDate("2026-05-10"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-tags"),
-		Pending:            true,
-		Tags:               model.Tags{"vacation", "reimbursable"},
+		ID:              1001,
+		UserID:          7,
+		AccountID:       11,
+		AssetID:         1,
+		Amount:          decimal.NewFromFloat(-20),
+		TransactionDate: mustDate("2026-05-10"),
+		Source:          "plaid",
+		Pending:         true,
+		Tags:            model.Tags{"vacation", "reimbursable"},
 	}
 	incoming := plaidsvc.PlaidTransaction{
 		PlaidTransactionID: "ptx-tags-posted",
@@ -174,7 +171,7 @@ func TestMergePlaidUpdate_PreservesTags(t *testing.T) {
 		Name:               "HOTEL",
 		Date:               "2026-05-11",
 	}
-	merged, err := plaidsvc.MergePlaidUpdate(existing, incoming, 11, 1)
+	merged, err := plaidsvc.MergePlaidUpdate(existing, incoming)
 	if err != nil {
 		t.Fatalf("MergePlaidUpdate: %v", err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // fakeFixedPayloadServer always returns the same /transactions/sync payload
@@ -149,7 +150,7 @@ func TestPlaidSync_NoDuplicatesOnReSync(t *testing.T) {
 	for _, ptxID := range []string{"ptx-dedup-1", "ptx-dedup-2"} {
 		var c int64
 		if err := g.Model(&model.Transaction{}).
-			Where("plaid_transaction_id = ?", ptxID).Count(&c).Error; err != nil {
+			Where(testutil.BankID, ptxID).Count(&c).Error; err != nil {
 			t.Fatalf("count %s: %v", ptxID, err)
 		}
 		if c != 1 {
@@ -191,20 +192,19 @@ func TestPlaidSync_SoftDeletedReSurfaces(t *testing.T) {
 	priorNotes := "Notes attached by user before deletion"
 	categoryID := cat.ID
 	original := &model.Transaction{
-		UserID:             userID,
-		AccountID:          acct.ID,
-		Amount:             decimal.NewFromFloat(-3.14),
-		Description:        ptr("Stable charge A"),
-		TransactionDate:    mustDate("2026-05-10"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-dedup-1"),
-		ExternalID:         ptr("ptx-dedup-1"),
-		CategoryID:         &categoryID,
-		Notes:              &priorNotes,
+		UserID:          userID,
+		AccountID:       acct.ID,
+		Amount:          decimal.NewFromFloat(-3.14),
+		Description:     ptr("Stable charge A"),
+		TransactionDate: mustDate("2026-05-10"),
+		Source:          "plaid",
+		CategoryID:      &categoryID,
+		Notes:           &priorNotes,
 	}
 	if err := g.Create(original).Error; err != nil {
 		t.Fatalf("seed original: %v", err)
 	}
+	testutil.SeedBankRecord(t, g, original, "ptx-dedup-1")
 	originalID := original.ID
 	// Soft-delete via the repo path so we exercise the same code path the
 	// user would.
@@ -259,7 +259,7 @@ func TestPlaidSync_SoftDeletedReSurfaces(t *testing.T) {
 
 	// The resurrected row is the SAME id as before — proves restore-in-place.
 	var restored model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-dedup-1").First(&restored).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-dedup-1").First(&restored).Error; err != nil {
 		t.Fatalf("fetch restored: %v", err)
 	}
 	if restored.ID != originalID {

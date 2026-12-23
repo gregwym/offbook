@@ -13,7 +13,7 @@ import (
 
 // Only newly booked history can move an automatic opening. Later live reports are
 // evidence, never a reason to absorb new spending into the opening.
-func reconcileCard(ctx context.Context, db *gorm.DB, a model.Account, report *decimal.Decimal, fresh []string, notReady bool) error {
+func reconcileCard(ctx context.Context, db *gorm.DB, a model.Account, report *decimal.Decimal, fresh []int64, notReady bool) error {
 	rows := repository.NewTransactionRepository(db)
 	asset := a.PrimaryQuoteAssetID
 	now := time.Now().UTC()
@@ -77,7 +77,7 @@ func reconcileCard(ctx context.Context, db *gorm.DB, a model.Account, report *de
 // Investment openings use extendInvestmentOpenings, which also checks both
 // trade legs and the original holdings report. A match records a cutoff, not
 // an edited opening. Offset only history earlier than every matched statement.
-func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset int64, fresh []string, card bool) error {
+func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset int64, fresh []int64, card bool) error {
 	var h struct {
 		ReportID, OpeningID int64
 		FirstDay            time.Time
@@ -98,7 +98,7 @@ func extendAutomaticOpening(ctx context.Context, db *gorm.DB, uid, aid, asset in
 	FROM first_report b
 	LEFT JOIN entries p ON p.kind='opening_balance'
 	JOIN transactions t ON t.user_id=@owner AND t.account_id=@account AND t.asset_id=@asset
-	WHERE t.deleted_at IS NULL AND NOT t.pending AND t.plaid_transaction_id IN @fresh
+	WHERE t.deleted_at IS NULL AND NOT t.pending AND t.id IN @fresh
 	  AND t.transaction_date < b.day AND p.acknowledged_at IS NULL
  -- A snapshot without an activity start does not prove coverage.
       AND (@card OR (p.transaction_date < b.day AND

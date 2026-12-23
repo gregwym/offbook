@@ -146,8 +146,7 @@ func MapInvestmentTransaction(
 	}
 
 	plaidID := pit.PlaidTransactionID
-	externalID := plaidID
-	source := "plaid"
+	source := model.SourcePlaid
 	desc := pit.Name
 	descPtr := &desc
 
@@ -172,44 +171,37 @@ func MapInvestmentTransaction(
 		// convention for the security leg. No sign flip on quantity.
 		securityAmount := pit.Quantity
 		sec := &model.Transaction{
-			UserID:             userID,
-			AccountID:          accountID,
-			AssetID:            securityAssetID,
-			Kind:               model.KindTradeLeg,
-			Amount:             securityAmount,
-			Description:        descPtr,
-			TransactionDate:    txDate,
-			Source:             source,
-			ExternalID:         strPtr(externalID + ":sec"),
-			PlaidTransactionID: strPtr(plaidID),
+			UserID:          userID,
+			AccountID:       accountID,
+			AssetID:         securityAssetID,
+			Kind:            model.KindTradeLeg,
+			Amount:          securityAmount,
+			Description:     descPtr,
+			TransactionDate: txDate,
+			Source:          source,
 		}
 		cash := &model.Transaction{
-			UserID:             userID,
-			AccountID:          accountID,
-			AssetID:            cashAssetID,
-			Kind:               model.KindTradeLeg,
-			Amount:             cashAmount,
-			Description:        descPtr,
-			TransactionDate:    txDate,
-			Source:             source,
-			ExternalID:         strPtr(externalID + ":cash"),
-			PlaidTransactionID: strPtr(plaidID + ":cash"),
+			UserID:          userID,
+			AccountID:       accountID,
+			AssetID:         cashAssetID,
+			Kind:            model.KindTradeLeg,
+			Amount:          cashAmount,
+			Description:     descPtr,
+			TransactionDate: txDate,
+			Source:          source,
 		}
 		return InvestmentPlan{Action: ActionPair, Security: sec, Cash: cash}, nil
 
 	case "cash", "fee", "transfer":
-		// Standalone movements retain the provider identity for cancellations.
 		entry := &model.Transaction{
-			UserID:             userID,
-			AccountID:          accountID,
-			AssetID:            cashAssetID,
-			Kind:               model.KindFlow,
-			Amount:             cashAmount,
-			Description:        descPtr,
-			TransactionDate:    txDate,
-			Source:             source,
-			ExternalID:         strPtr(externalID),
-			PlaidTransactionID: strPtr(plaidID),
+			UserID:          userID,
+			AccountID:       accountID,
+			AssetID:         cashAssetID,
+			Kind:            model.KindFlow,
+			Amount:          cashAmount,
+			Description:     descPtr,
+			TransactionDate: txDate,
+			Source:          source,
 		}
 		if isInvestmentSecurityTransfer(pit) && securityAssetID != 0 && securityAssetID != cashAssetID {
 			entry.AssetID = securityAssetID

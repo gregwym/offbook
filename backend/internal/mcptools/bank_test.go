@@ -16,7 +16,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 var december = time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
@@ -95,8 +96,10 @@ func (b *bank) connection(user int64, name, kind string) (*model.Account, *model
 
 func (b *bank) booked(a *model.Account, id, amount string) *model.Transaction {
 	b.Helper()
-	return add(b.world, model.Transaction{UserID: a.UserID, AccountID: a.ID, AssetID: a.PrimaryQuoteAssetID, Source: "plaid", Kind: model.KindFlow,
-		TransactionDate: december, Amount: decimal.RequireFromString(amount), PlaidTransactionID: &id})
+	entry := add(b.world, model.Transaction{UserID: a.UserID, AccountID: a.ID, AssetID: a.PrimaryQuoteAssetID, Source: "plaid", Kind: model.KindFlow,
+		TransactionDate: december, Amount: decimal.RequireFromString(amount)})
+	testutil.SeedBankRecord(b, b.db, entry, id)
+	return entry
 }
 
 func (b *bank) original(a *model.Account, item *model.PlaidItem, id, product, payload string, entry *int64) {
@@ -104,10 +107,11 @@ func (b *bank) original(a *model.Account, item *model.PlaidItem, id, product, pa
 	outcome := "skipped"
 	if entry != nil {
 		outcome = "booked"
+		b.ok(b.db.Delete(&model.SourceRecord{}, "transaction_id = ?", *entry).Error)
 	}
-	b.ok(plaidsource.New(b.db).Save(b.Context(), plaidsource.Row{UserID: a.UserID, PlaidItemID: item.ID, AccountID: &a.ID, ProviderAccountID: *a.PlaidAccountID,
-		ProviderID: id, Product: product, Event: map[string]string{"bank": "added", "investment": "investment"}[product], BookedDate: "2026-12-01", PayloadDigest: id,
-		FirstRequestID: "r", FirstSeenAt: december, LastSeenAt: december, Outcome: outcome, TransactionID: entry}, payload, ""))
+	b.ok(sources.New(b.db).Save(b.Context(), &model.SourceRecord{Source: model.SourcePlaid, Current: entry != nil, UserID: a.UserID, PlaidItemID: &item.ID, AccountID: &a.ID, ProviderAccountID: *a.PlaidAccountID,
+		SourceKey: id, Product: product, Event: map[string]string{"bank": "added", "investment": "investment"}[product], BookedDate: "2026-12-01", Digest: id,
+		FirstRequestID: "r", FirstSeenAt: december, LastSeenAt: december, Outcome: outcome, TransactionID: entry}, sources.Saved{Payload: payload}))
 }
 
 func TestBankCurrent(t *testing.T) {
@@ -157,10 +161,10 @@ func TestBankOriginals(t *testing.T) {
 	b.original(card, item, "lunch", "bank", `{"transaction_id":"lunch","account_id":"saved-card-account","date":"2026-12-01","amount":7.0000000000000001,"original_description":"bank-memo","account_owner":"bank-owner"}`, &entry.ID)
 	b.original(card, item, "dinner", "bank", `{"transaction_id":"dinner","account_id":"saved-card-account","date":"2026-12-01","amount":11.250000000000000001,"name":"Dinner"}`, nil)
 
-	contains(t, c.read("bank.originals", obj{"account_id": card.ID, "transaction_id": entry.ID}), `"total":1`, `"provider_id":"lunch"`)
+	contains(t, c.read("bank.originals", obj{"account_id": card.ID, "transaction_id": entry.ID}), `"total":1`, `"source_key":"lunch"`)
 	list := c.call("read", obj{"view": "bank.originals", "input": obj{"account_id": card.ID, "unbooked_only": true}})
 	dinner := list["data"].([]any)[0].(obj)["id"]
-	contains(t, c.read("bank.original", obj{"account_id": card.ID, "source_id": dinner}), `"amount":"11.250000000000000001"`, "plaid_saved_by_offbook_sync")
+	contains(t, c.read("bank.original", obj{"account_id": card.ID, "source_id": dinner}), `"amount":"11.250000000000000001"`, "saved_by_offbook")
 }
 
 func TestReadHistoryAgain(t *testing.T) {
@@ -188,12 +192,12 @@ func TestReadHistoryAgain(t *testing.T) {
 	var rows []model.Transaction
 	b.ok(b.db.Where("account_id = ? AND source = 'plaid'", card.ID).Find(&rows).Error)
 	for _, row := range rows {
-		amounts[*row.PlaidTransactionID] = row.Amount.String()
+		amounts[testutil.BankIDOf(t, b.db, row.ID)] = row.Amount.String()
 	}
 	if want := map[string]string{"same": "-7", "changed": "-9", "missing": "-1"}; !maps.Equal(amounts, want) {
 		t.Errorf("entries are %v, want %v", amounts, want)
 	}
-	contains(t, c.read("bank.originals", obj{"account_id": card.ID, "transaction_id": same.ID}), `"total":1`)
+	contains(t, c.read("bank.originals", obj{"account_id": card.ID, "transaction_id": same.ID}), `"total":2`, `"event":"added","request_id":"r"`)
 
 	other := b.connect(b.user("other"))
 	if text, failed := other.try("refresh", obj{"account_id": card.ID}); !failed || !strings.Contains(text, "no active Plaid connection") {

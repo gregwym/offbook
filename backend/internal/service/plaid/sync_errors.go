@@ -1,6 +1,7 @@
 package plaid
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -11,7 +12,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 )
 
 // Sync-error management domain errors.
@@ -104,9 +105,9 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		if !accounts.open(pt.PlaidAccountID) {
 			return ErrSyncErrorReplay
 		}
-		pt.source = &sourceCapture{row: plaidsource.Row{
-			UserID: userID, PlaidItemID: item.ID, Product: "bank",
-			ProviderAccountID: pt.PlaidAccountID, ProviderID: payload.SourceProviderID, PayloadDigest: payload.SourceDigest,
+		pt.source = &sourceCapture{retry: true, row: model.SourceRecord{
+			UserID: userID, PlaidItemID: &item.ID, Source: model.SourcePlaid, Product: "bank", BookedDate: pt.Date,
+			ProviderAccountID: pt.PlaidAccountID, SourceKey: cmp.Or(payload.SourceProviderID, pt.PlaidTransactionID), Digest: payload.SourceDigest,
 		}}
 		undone, err := loadBankUndos(tx, item, []PlaidTransaction{pt})
 		if err != nil {
@@ -116,7 +117,7 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 			return ErrSyncErrorReplay
 		}
 		// Apply it to an existing entry only if nothing newer came since.
-		correction, err := plaidsource.New(tx).IsLatest(ctx, pt.source.row)
+		correction, err := sources.New(tx).IsLatest(ctx, pt.source.row)
 		if err != nil {
 			return err
 		}
@@ -126,11 +127,6 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		}
 		if err := b.book(pt, correction); err != nil {
 			return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
-		}
-		if pt.source.row.Outcome == "booked" && payload.SourceDigest != "" {
-			if err := plaidsource.New(tx).LinkRetry(ctx, pt.source.row, *pt.source.row.AccountID, pt.PlaidTransactionID); err != nil {
-				return fmt.Errorf("plaid: link retried source record: %w", err)
-			}
 		}
 		err = repository.NewPlaidSyncErrorRepository(tx).MarkResolved(ctx, userID, errorID, model.ResolutionRetriedOK, time.Now().UTC())
 		if errors.Is(err, repository.ErrNotFound) {

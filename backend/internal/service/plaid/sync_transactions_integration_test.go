@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // fakeTxnsSyncServer returns a paginated /transactions/sync response.
@@ -175,7 +176,7 @@ func TestService_SyncTransactions_PaginatesAndPersistsCursor(t *testing.T) {
 	// Sign convention: ptx-001 was 5.43 (outflow), stored as -5.43.
 	// ptx-002 was -2000 (inflow), stored as +2000.
 	var charge model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-001").First(&charge).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-001").First(&charge).Error; err != nil {
 		t.Fatalf("fetch ptx-001: %v", err)
 	}
 	if !charge.Amount.Equal(decimal.NewFromFloat(-5.43)) {
@@ -189,7 +190,7 @@ func TestService_SyncTransactions_PaginatesAndPersistsCursor(t *testing.T) {
 	}
 
 	var deposit model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-002").First(&deposit).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-002").First(&deposit).Error; err != nil {
 		t.Fatalf("fetch ptx-002: %v", err)
 	}
 	if !deposit.Amount.Equal(decimal.NewFromInt(2000)) {
@@ -440,7 +441,7 @@ func TestService_SyncTransactions_PartialSuccess(t *testing.T) {
 
 	// And the txn landed.
 	var retried model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "mix-bad-1").First(&retried).Error; err != nil {
+	if err := g.Where(testutil.BankID, "mix-bad-1").First(&retried).Error; err != nil {
 		t.Fatalf("retried txn missing: %v", err)
 	}
 	if retried.AccountID != badAcct.ID {

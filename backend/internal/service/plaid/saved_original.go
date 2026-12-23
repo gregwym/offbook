@@ -5,14 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
+	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
 type SavedOriginal struct {
-	plaidsource.Row
-	Fields   any                 `json:"plaid_fields,omitempty"`
-	Security *sourceSecurity     `json:"security,omitempty"`
-	Entries  []plaidsource.Entry `json:"offbook_entries"`
+	sources.Listed
+	Fields   any             `json:"fields,omitempty"`
+	Security *sourceSecurity `json:"security,omitempty"`
+	Entries  []sources.Entry `json:"offbook_entries"`
 }
 
 // Original projects the authorized saved original into source-only fields.
@@ -24,11 +25,13 @@ func (s *SourceService) Original(ctx context.Context, userID, accountID, rowID i
 	}
 	detail.FirstSeenAt = detail.FirstSeenAt.UTC()
 	detail.LastSeenAt = detail.LastSeenAt.UTC()
-	out := SavedOriginal{Row: detail.Row, Entries: detail.Entries}
+	out := SavedOriginal{Listed: detail.Listed, Entries: detail.Entries}
 	if detail.Payload == "" {
 		return out, nil
 	}
 	switch detail.Product {
+	case "": // one line of a file
+		out.Fields = &ingestion.ParsedRow{}
 	case "bank":
 		if detail.Event == "removed" {
 			out.Fields = &struct {
@@ -41,7 +44,7 @@ func (s *SourceService) Original(ctx context.Context, userID, accountID, rowID i
 	case "investment":
 		out.Fields = &sourceInvestmentTransaction{}
 	default:
-		return SavedOriginal{}, errors.New("unrecognized archived Plaid source product")
+		return SavedOriginal{}, errors.New("unrecognized source product")
 	}
 	if err := json.Unmarshal([]byte(detail.Payload), out.Fields); err != nil {
 		return SavedOriginal{}, err

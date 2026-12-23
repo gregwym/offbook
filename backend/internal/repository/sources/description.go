@@ -1,4 +1,4 @@
-package plaidsource
+package sources
 
 import (
 	"context"
@@ -30,7 +30,7 @@ func OriginalDescription(payload string) (string, error) {
 
 func (r *Repository) BankPayload(ctx context.Context, userID, rowID int64) (string, error) {
 	var row record
-	err := r.db.WithContext(ctx).Select("payload").Where("user_id = ? AND id = ? AND product = 'bank'", userID, rowID).Take(&row).Error
+	err := r.db.WithContext(ctx).Model(&record{}).Select("payload").Where("user_id = ? AND id = ? AND product = 'bank'", userID, rowID).Take(&row).Error
 	return row.Payload, err
 }
 

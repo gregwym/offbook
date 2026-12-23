@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // fakeServerPFC returns a single-page response where the same Plaid txn
@@ -142,11 +143,11 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 		t.Fatalf("sync #1: %v", err)
 	}
 	var salary model.Transaction
-	if err := g.Where("user_id=? AND plaid_transaction_id=?", userID, plaidTxnID+"-salary").First(&salary).Error; err != nil || !salary.Unsettled() || salary.CategoryID == nil {
+	if err := g.Where("user_id=? AND "+testutil.BankID, userID, plaidTxnID+"-salary").First(&salary).Error; err != nil || !salary.Unsettled() || salary.CategoryID == nil {
 		t.Fatalf("salary without confidence: %+v %v", salary, err)
 	}
 	var afterFirst model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&afterFirst).Error; err != nil {
+	if err := g.Where(testutil.BankID, plaidTxnID).First(&afterFirst).Error; err != nil {
 		t.Fatalf("fetch after sync #1: %v", err)
 	}
 	if afterFirst.Unsettled() || len(afterFirst.Tags) != 1 || afterFirst.Tags[0] != "work" {
@@ -201,7 +202,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 		t.Fatalf("sync #2: %v", err)
 	}
 	var afterSecond model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&afterSecond).Error; err != nil {
+	if err := g.Where(testutil.BankID, plaidTxnID).First(&afterSecond).Error; err != nil {
 		t.Fatalf("fetch after sync #2: %v", err)
 	}
 	if afterSecond.CategoryID == nil || *afterSecond.CategoryID != entertainment.ID {
@@ -293,7 +294,7 @@ func TestPlaidSync_NoMappingLeavesCategoryNull(t *testing.T) {
 	}
 
 	var got model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&got).Error; err != nil {
+	if err := g.Where(testutil.BankID, plaidTxnID).First(&got).Error; err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
 	if got.CategoryID != nil {

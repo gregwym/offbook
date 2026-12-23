@@ -293,7 +293,7 @@ func TestChange_RejectsWhatItCannotDo(t *testing.T) {
 		edit records.Edit
 	}{
 		{"unknown table", edit("users", "delete", 1, nil)},
-		{"unknown table", edit("plaid_source_rows", "update", 1, fields{"outcome": "x"})},
+		{"unknown table", edit("source_records", "update", 1, fields{"outcome": "x"})},
 		{"trades supports: create, delete", edit("trades", "update", 1, nil)},
 		{"accounts supports: create, update, delete", edit("accounts", "merge", account, nil)},
 		{"give id", edit("accounts", "update", 0, fields{"name": "x"})},

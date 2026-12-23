@@ -76,7 +76,7 @@ const positionBalanceUnconfirmedSQL = `(
 	)
 	AND (EXISTS (
 		SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
-		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL AND t.source = 'plaid' AND t.plaid_transaction_id IS NOT NULL
+		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL AND t.source = 'plaid' AND t.kind IN ('flow', 'trade_leg')
 	) OR (p.quantity = 0 AND NOT EXISTS (
 		SELECT 1 FROM transactions t WHERE t.user_id = p.user_id AND t.account_id = p.account_id
 		AND t.asset_id = p.asset_id AND t.deleted_at IS NULL
@@ -151,7 +151,7 @@ type HistoricalAsset struct {
 func (r *positionRepo) HistoricalAssets(ctx context.Context, userID int64, from, until time.Time) ([]HistoricalAsset, error) {
 	var rows []HistoricalAsset
 	err := r.db.WithContext(ctx).Model(&model.Transaction{}).
-		Select(`asset_id, bool_or(source='plaid' AND kind='trade_leg' AND external_id=plaid_transaction_id || ':sec') AS plaid_security`).
+		Select(`asset_id, bool_or(source='plaid' AND kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=transactions.id AND s.current AND s.outcome='booked')) AS plaid_security`).
 		Where("user_id = ? AND transaction_date < ?", userID, until.Format(time.DateOnly)).
 		Group("asset_id").Having("MAX(transaction_date) >= ? OR SUM(amount) <> 0", from.Format(time.DateOnly)).
 		Order("asset_id").Scan(&rows).Error

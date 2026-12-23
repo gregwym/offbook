@@ -18,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestBrokerageSyncReportsMissingHoldingsAndRecovery(t *testing.T) {
@@ -318,12 +319,12 @@ func checkBrokerageClosedHolding(t *testing.T, mode, closing string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	id := "transfer-only"
 	movement := model.Transaction{UserID: userID, AccountID: initial.AccountID, AssetID: coin.ID, Amount: decimal.NewFromInt(-2),
-		Source: "plaid", PlaidTransactionID: &id, Kind: model.KindFlow, TransactionDate: time.Now().UTC()}
+		Source: "plaid", Kind: model.KindFlow, TransactionDate: time.Now().UTC()}
 	if err := g.Create(&movement).Error; err != nil {
 		t.Fatal(err)
 	}
+	testutil.SeedBankRecord(t, g, &movement, "transfer-only")
 	if err := repository.NewPositionRepository(g).Upsert(ctx, &model.Position{UserID: userID, AccountID: initial.AccountID, AssetID: coin.ID, Quantity: movement.Amount}); err != nil {
 		t.Fatal(err)
 	}
@@ -472,7 +473,7 @@ func TestSyncItem_InvestmentConsent(t *testing.T) {
 			check(2)
 			if tc.portfolio && tc.consent {
 				var rows []model.Transaction
-				err := g.Where("user_id=? AND plaid_transaction_id=? AND category_id IS NULL", userID, "broker-transfer").Find(&rows).Error
+				err := g.Where("user_id=? AND "+testutil.BankID+" AND category_id IS NULL", userID, "broker-transfer").Find(&rows).Error
 				if err != nil || len(rows) != 1 || rows[0].Amount.String() != "20" {
 					t.Fatalf("cash movement after resync: %+v %v", rows, err)
 				}

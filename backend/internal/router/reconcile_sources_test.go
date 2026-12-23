@@ -20,6 +20,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 	"github.com/shopspring/decimal"
 )
 
@@ -340,7 +341,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		if e.Source != "plaid" {
 			continue
 		}
-		if e.TransactionID == nil || e.Decision != "linked" {
+		if e.TransactionID == nil || e.Outcome != model.SourceLinked {
 			t.Fatalf("provider overlap was not linked automatically: %+v", e)
 		}
 		if used[*e.TransactionID] {
@@ -373,7 +374,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			if e.JobID == nil || *e.JobID != *saved.JobID {
 				continue
 			}
-			if e.Decision != "conflict" || e.TransactionID != nil {
+			if e.Reason != model.SourceConflict || e.TransactionID != nil {
 				t.Fatal("incorrect conflict state", e)
 			}
 			found = true
@@ -385,7 +386,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		// An unlinked conflicting document must not invalidate the native
 		// posting or prevent independent confirmation by a correct file.
 		var original model.Transaction
-		check(db.Where("account_id=? AND plaid_transaction_id=?", linked.ID, "original-id").Take(&original).Error)
+		check(db.Where("account_id=? AND "+testutil.BankID, linked.ID, "original-id").Take(&original).Error)
 		correct := "Date,Description,Amount,Transaction ID\n2025-03-12,Verified,-12,original-id\n"
 		for _, removed := range []bool{false, true} {
 			if removed {
@@ -394,7 +395,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			for range 2 {
 				do("POST", syncPath, "", 204, nil)
 			}
-			check(db.Model(&service.ActivityEvidence{}).Where("account_id=? AND source='plaid' AND source_key=? AND decision='conflict' AND withdrawn_at IS NULL", linked.ID, "original-id").Count(&count).Error)
+			check(db.Model(&model.SourceRecord{}).Where("account_id=? AND source='plaid' AND source_key=? AND reason='conflict' AND current", linked.ID, "original-id").Count(&count).Error)
 			if count != 0 {
 				t.Errorf("native replay became a conflict (document withdrawn=%t)", removed)
 			}
@@ -418,7 +419,7 @@ func TestReconcileSources_HTTP(t *testing.T) {
 		t.Fatal(matched)
 	}
 	do("POST", syncPath, "", 204, nil)
-	check(db.Model(&service.ActivityEvidence{}).Where("account_id=? AND source_key=? AND decision='conflict' AND withdrawn_at IS NULL", linked.ID, "original-id").Count(&count).Error)
+	check(db.Model(&model.SourceRecord{}).Where("account_id=? AND source_key=? AND reason='conflict' AND current", linked.ID, "original-id").Count(&count).Error)
 	if count != 0 {
 		t.Fatal("replaying the same provider ID after matching a file produced a conflict")
 	}
@@ -448,9 +449,9 @@ func TestReconcileSources_HTTP(t *testing.T) {
 			do("POST", syncPath, "", 204, nil)
 		}
 		for id, want := range map[string]string{"same": "linked", "changed": "conflict"} {
-			var e service.ActivityEvidence
-			check(db.Where("account_id=? AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", linked.ID, id).Take(&e).Error)
-			if e.Decision != want || (e.TransactionID != nil) != (want == "linked") {
+			var e model.SourceRecord
+			check(db.Where("account_id=? AND source='plaid' AND source_key=? AND current", linked.ID, id).Take(&e).Error)
+			if e.Outcome != want && e.Reason != want || (e.TransactionID != nil) != (want == "linked") {
 				t.Fatal(id, e)
 			}
 		}

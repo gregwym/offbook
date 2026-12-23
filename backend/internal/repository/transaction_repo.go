@@ -7,7 +7,6 @@ import (
 
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
@@ -25,11 +24,6 @@ type TransactionRepository interface {
 	SpendTotal(ctx context.Context, userID int64, f TransactionFilter) (decimal.Decimal, error)
 	Update(ctx context.Context, t *model.Transaction) error
 	SoftDelete(ctx context.Context, userID, id int64) error
-	// CreateBatch inserts many transactions in one round-trip, doing
-	// nothing on conflict with the (plaid_transaction_id) unique index.
-	// Returns the number of rows actually inserted — caller compares that
-	// to len(txns) to derive "skipped as duplicate" if needed.
-	CreateBatch(ctx context.Context, txns []model.Transaction) (int64, error)
 	// CreateTradePair inserts two paired transaction rows in one DB
 	// transaction, generating a shared transfer_pair_id pointing at both
 	// rows' IDs. Used by manual trade entry and Plaid investment-
@@ -129,19 +123,6 @@ type TransactionRepository interface {
 	// "skipped_manual" for the response. For scope='plaid_default' the
 	// method filter inherently excludes manual rows.
 	ListForCategorizationScope(ctx context.Context, userID int64, scope string, afterID int64, limit int) ([]model.Transaction, error)
-	// ExistingExternalIDs returns the subset of the supplied external_ids that
-	// already have a LIVE (deleted_at IS NULL) transaction for the (user,
-	// account) pair — matching the uq_transactions_external partial index. Used
-	// by CSV import (#330) to classify rows as new vs duplicate before insert.
-	// Empty input → empty set.
-	ExistingExternalIDs(ctx context.Context, userID, accountID int64, externalIDs []string) (map[string]struct{}, error)
-	// ImportBatch inserts CSV-sourced transactions in one round-trip, doing
-	// nothing on conflict with the (account_id, external_id) partial unique
-	// index uq_transactions_external. Returns the number of rows inserted —
-	// the caller compares against len(txns) to count duplicates skipped by a
-	// concurrent import. Like CreateBatch, this only guards LIVE duplicates;
-	// soft-deleted rows sit outside the partial index.
-	ImportBatch(ctx context.Context, txns []model.Transaction) (int64, error)
 	// ImportJobAssetIDs locks reported positions for undo and returns the
 	// assets of the import's live rows, including confirmed adjustments.
 	ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error)
@@ -277,37 +258,6 @@ func (r *transactionRepo) Update(ctx context.Context, t *model.Transaction) erro
 		return ErrNotFound
 	}
 	return nil
-}
-
-func (r *transactionRepo) CreateBatch(ctx context.Context, txns []model.Transaction) (int64, error) {
-	if len(txns) == 0 {
-		return 0, nil
-	}
-	// ON CONFLICT DO NOTHING on the partial unique index
-	// `uq_transactions_user_plaid` (migration 000004 — user-scoped per #63):
-	//   (user_id, plaid_transaction_id)
-	//   WHERE deleted_at IS NULL AND plaid_transaction_id IS NOT NULL
-	// Postgres requires the conflict target's columns AND its partial
-	// predicate to match the index exactly, hence TargetWhere — without
-	// it we get "no unique or exclusion constraint matching the ON CONFLICT
-	// specification".
-	//
-	// Note: this only catches LIVE duplicates. A soft-deleted row with the
-	// same (user_id, plaid_transaction_id) sits outside the partial index,
-	// so a naive re-insert WOULD create a second row. The Plaid service's
-	// resurrect-on-resurface pass (see plaid.Service.SyncTransactions)
-	// handles that case by undeleting the existing row instead of inserting.
-	res := r.db.WithContext(ctx).Clauses(clause.OnConflict{
-		Columns: []clause.Column{{Name: "user_id"}, {Name: "plaid_transaction_id"}},
-		TargetWhere: clause.Where{Exprs: []clause.Expression{
-			clause.Expr{SQL: "deleted_at IS NULL AND plaid_transaction_id IS NOT NULL"},
-		}},
-		DoNothing: true,
-	}).Create(&txns)
-	if res.Error != nil {
-		return 0, res.Error
-	}
-	return res.RowsAffected, nil
 }
 
 // softDeleteWhere soft-deletes the live rows matching cond in one UPDATE,

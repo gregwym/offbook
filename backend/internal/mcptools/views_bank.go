@@ -10,14 +10,15 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/mcpserver"
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 	"github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
-// savedOriginals names the source of records Offbook kept from past syncs.
-const savedOriginals = "plaid_saved_by_offbook_sync"
+// savedOriginals names the source of records Offbook kept from past syncs
+// and imports.
+const savedOriginals = "saved_by_offbook"
 
 type linkFilter struct {
 	mcpserver.Page
@@ -29,7 +30,7 @@ type originalFilter struct {
 	mcpserver.Page
 	days
 	AccountID     mcpserver.ID `json:"account_id"`
-	ProviderID    string       `json:"plaid_transaction_id,omitempty"`
+	SourceKey     string       `json:"source_key,omitempty" jsonschema:"The bank's own transaction ID."`
 	TransactionID mcpserver.ID `json:"transaction_id,omitempty" jsonschema:"The ledger entry it became."`
 	Unbooked      bool         `json:"unbooked_only,omitempty" jsonschema:"Only originals that are not in the ledger."`
 }
@@ -61,18 +62,18 @@ func (src Sources) bankViews() []View {
 				})
 				return Result{Source: "plaid_current", Data: out, Total: out.Total}, err
 			}),
-		view("bank.originals", "Bank records exactly as Offbook received them while syncing, and the entries they became.",
+		view("bank.originals", "What bank connections and imported files said, exactly as Offbook received it, and the entries it became. One entry can have several.",
 			func(ctx context.Context, userID int64, in originalFilter) (Result, error) {
 				if _, _, err := in.bounds(); err != nil {
 					return Result{}, err
 				}
-				rows, total, err := src.Originals.List(ctx, userID, int64(in.AccountID), plaidsource.Filter{
-					From: iso(in.From), To: iso(in.To), ProviderID: in.ProviderID, TransactionID: int64(in.TransactionID),
+				rows, total, err := src.Originals.List(ctx, userID, int64(in.AccountID), sources.Filter{
+					From: iso(in.From), To: iso(in.To), SourceKey: in.SourceKey, TransactionID: int64(in.TransactionID),
 					Unbooked: in.Unbooked, Limit: in.Size(), Offset: in.Skip(),
 				})
 				return Result{Source: savedOriginals, Data: rows, Total: &total}, err
 			}),
-		view("bank.original", "One saved bank record in full.", func(ctx context.Context, userID int64, in struct {
+		view("bank.original", "One saved original in full.", func(ctx context.Context, userID int64, in struct {
 			accountID
 			ID mcpserver.ID `json:"source_id" jsonschema:"From the bank.originals view."`
 		}) (Result, error) {

@@ -16,8 +16,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // Plaid often delivers pending→posted as remove(pending id) + add(posted id,
@@ -166,7 +167,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	// User edits the pending row: category, note, hidden, and a
 	// two-way split.
 	var pending model.Transaction
-	if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, "ptx-pending").First(&pending).Error; err != nil {
+	if err := g.Where("user_id = ? AND "+testutil.BankID, userID, "ptx-pending").First(&pending).Error; err != nil {
 		t.Fatalf("fetch pending: %v", err)
 	}
 	if !pending.Pending {
@@ -207,8 +208,8 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	if got.ID != pending.ID {
 		t.Errorf("row id = %d, want adopted pending id %d", got.ID, pending.ID)
 	}
-	if got.PlaidTransactionID == nil || *got.PlaidTransactionID != "ptx-posted" {
-		t.Errorf("plaid_transaction_id = %v, want ptx-posted", got.PlaidTransactionID)
+	if testutil.BankIDOf(t, g, got.ID) != "ptx-posted" {
+		t.Errorf("bank ID = %v, want ptx-posted", testutil.BankIDOf(t, g, got.ID))
 	}
 	if !got.Amount.Equal(decimal.NewFromInt(-46)) {
 		t.Errorf("amount = %s, want -46 (bank-posted)", got.Amount)
@@ -264,22 +265,22 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 		if err := g.First(&stored, got.ID).Error; err != nil || !stored.Amount.Equal(decimal.NewFromInt(want)) {
 			t.Fatalf("sync %d: %v, amount %s", i+4, err, stored.Amount)
 		}
-		var sources []plaidsource.Row
-		if err := g.Where("user_id = ? AND provider_id = ?", userID, "ptx-posted").Order("id").Find(&sources).Error; err != nil {
+		var originals []model.SourceRecord
+		if err := g.Where("user_id = ? AND source_key = ?", userID, "ptx-posted").Order("id").Find(&originals).Error; err != nil {
 			t.Fatal(err)
 		}
 		if i < 2 {
-			if !stored.UpdatedAt.Equal(got.UpdatedAt) || len(sources) != 1 || sources[0].Reason != "replaced_pending" {
+			if !stored.UpdatedAt.Equal(got.UpdatedAt) || len(originals) != 1 || originals[0].Reason != "replaced_pending" {
 				t.Fatalf("description only changed the booking or its evidence on sync %d", i+4)
 			}
-			detail, err := plaidsource.New(g).Find(t.Context(), userID, *sources[0].AccountID, sources[0].ID)
+			detail, err := sources.New(g).Find(t.Context(), userID, *originals[0].AccountID, originals[0].ID)
 			if err != nil || detail.SupplementalDescription == nil || detail.SupplementalDescription.Text != "fixture bank text" {
 				t.Fatal("missing bank text on existing source")
 			}
-		} else if len(sources) != 2 {
-			t.Fatalf("amount correction produced %d revisions", len(sources))
+		} else if len(originals) != 2 {
+			t.Fatalf("amount correction produced %d revisions", len(originals))
 		} else if i >= 4 {
-			latest, err := plaidsource.New(g).IsLatest(t.Context(), sources[0])
+			latest, err := sources.New(g).IsLatest(t.Context(), originals[0])
 			if err != nil || !latest {
 				t.Fatalf("sync %d: the return to the initial amount is not the latest revision: %v", i+4, err)
 			}
@@ -300,8 +301,8 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 		if !cancelled.DeletedAt.Valid || !cancelled.Amount.Equal(decimal.NewFromInt(-48)) {
 			t.Fatalf("deleted=%v amount=%s, want cancelled after correction", cancelled.DeletedAt.Valid, cancelled.Amount)
 		}
-		var last plaidsource.Row
-		if err := g.Where("user_id = ? AND provider_id = 'ptx-posted'", userID).Order("replay_seen_at DESC, id DESC").First(&last).Error; err != nil {
+		var last model.SourceRecord
+		if err := g.Where("user_id = ? AND source_key = 'ptx-posted'", userID).Order("replay_seen_at DESC, id DESC").First(&last).Error; err != nil {
 			t.Fatal(err)
 		}
 		if last.Event != "removed" || last.Outcome != "removed" {
@@ -383,7 +384,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRemovedInEarlierSync(t *tes
 
 	sync(1)
 	var pending model.Transaction
-	if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, "ptx2-pending").First(&pending).Error; err != nil {
+	if err := g.Where("user_id = ? AND "+testutil.BankID, userID, "ptx2-pending").First(&pending).Error; err != nil {
 		t.Fatalf("fetch pending: %v", err)
 	}
 	var cat model.Category
@@ -425,8 +426,8 @@ func TestService_SyncTransactions_PostedAdoptsPendingRemovedInEarlierSync(t *tes
 	if got.ID != pending.ID {
 		t.Errorf("row id = %d, want adopted pending id %d", got.ID, pending.ID)
 	}
-	if got.PlaidTransactionID == nil || *got.PlaidTransactionID != "ptx2-posted" {
-		t.Errorf("plaid_transaction_id = %v, want ptx2-posted", got.PlaidTransactionID)
+	if testutil.BankIDOf(t, g, got.ID) != "ptx2-posted" {
+		t.Errorf("bank ID = %v, want ptx2-posted", testutil.BankIDOf(t, g, got.ID))
 	}
 	if got.Pending {
 		t.Error("pending still true after the posted replacement adopted the row")

@@ -16,6 +16,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // TestService_SyncTransactions_ConcurrentTwoUsersIsolated runs two users'
@@ -76,11 +77,11 @@ func TestService_SyncTransactions_ConcurrentTwoUsersIsolated(t *testing.T) {
 			UserID: seed.userID, AccountID: seed.acctID,
 			Amount: decimal.NewFromFloat(-5.00), Description: ptr(seed.desc),
 			TransactionDate: mustDate("2026-05-01"), Source: "plaid",
-			PlaidTransactionID: ptr(seed.extID), ExternalID: ptr(seed.extID),
 		}
 		if err := g.Create(row).Error; err != nil {
 			t.Fatalf("seed prior transaction %s: %v", seed.extID, err)
 		}
+		testutil.SeedBankRecord(t, g, row, seed.extID)
 	}
 
 	var (
@@ -269,16 +270,14 @@ func TestService_SyncTransactions_ConcurrentTwoUsersIsolated(t *testing.T) {
 			if row.AccountID == w.otherAcct {
 				t.Errorf("user %s row %d leaked into other user's account %d", w.label, row.ID, row.AccountID)
 			}
-			if row.PlaidTransactionID == nil || row.ExternalID == nil {
-				t.Fatalf("user %s row %d missing Plaid source id", w.label, row.ID)
+			bankID := testutil.BankIDOf(t, g, row.ID)
+			if bankID == "" {
+				t.Fatalf("user %s row %d has no bank record", w.label, row.ID)
 			}
-			if *row.ExternalID != *row.PlaidTransactionID {
-				t.Errorf("user %s row %d external_id %q != plaid_transaction_id %q", w.label, row.ID, *row.ExternalID, *row.PlaidTransactionID)
-			}
-			if *row.PlaidTransactionID == w.otherNewID {
+			if bankID == w.otherNewID {
 				t.Errorf("user %s received other user's transaction %q", w.label, w.otherNewID)
 			}
-			byID[*row.PlaidTransactionID] = row
+			byID[bankID] = row
 		}
 		if _, ok := byID[w.priorID]; !ok {
 			t.Errorf("user %s prior transaction %q missing", w.label, w.priorID)
@@ -296,7 +295,7 @@ func TestService_SyncTransactions_ConcurrentTwoUsersIsolated(t *testing.T) {
 
 		var cross int64
 		if err := g.Model(&model.Transaction{}).
-			Where("plaid_transaction_id = ? AND user_id <> ?", w.newID, w.userID).
+			Where(testutil.BankID+" AND user_id <> ?", w.newID, w.userID).
 			Count(&cross).Error; err != nil {
 			t.Fatalf("cross-check %s transaction: %v", w.label, err)
 		}
@@ -524,8 +523,8 @@ func TestSyncScheduler_RunOnce_ConcurrentExistingErrorAndReauthWithNormalUser(t 
 		t.Fatalf("fetch normal flow rows: %v", err)
 	}
 	normalRow := normalRows[0]
-	if normalRow.PlaidTransactionID == nil || *normalRow.PlaidTransactionID != "ptx-"+tokenNormal {
-		t.Errorf("normal row plaid_transaction_id = %v, want ptx-%s", normalRow.PlaidTransactionID, tokenNormal)
+	if testutil.BankIDOf(t, g, normalRow.ID) != "ptx-"+tokenNormal {
+		t.Errorf("normal row has the bank ID %q, want ptx-%s", testutil.BankIDOf(t, g, normalRow.ID), tokenNormal)
 	}
 	if !normalRow.Amount.Equal(decimal.NewFromFloat(-9.99)) {
 		t.Errorf("normal row amount = %s, want -9.99", normalRow.Amount)

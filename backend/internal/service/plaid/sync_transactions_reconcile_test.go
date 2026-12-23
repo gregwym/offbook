@@ -429,7 +429,7 @@ func TestCardOpening_CorrectedSettlement(t *testing.T) {
 				}
 				switch i {
 				case 0:
-					if err := db.Where("user_id = ? AND plaid_transaction_id = ?", user, "hold").First(&hold).Error; err != nil || !hold.Pending {
+					if err := db.Where("user_id = ? AND "+testutil.BankID, user, "hold").First(&hold).Error; err != nil || !hold.Pending {
 						t.Fatalf("missing initial hold: %v", err)
 					}
 				case 1:
@@ -444,7 +444,7 @@ func TestCardOpening_CorrectedSettlement(t *testing.T) {
 						t.Fatalf("round %d: missing bank report of -55: %v", i, err)
 					}
 					var posted model.Transaction
-					err = db.Where("user_id = ? AND plaid_transaction_id = ?", user, "posted").First(&posted).Error
+					err = db.Where("user_id = ? AND "+testutil.BankID, user, "posted").First(&posted).Error
 					if err != nil || posted.ID != hold.ID || posted.Pending {
 						t.Errorf("round %d: expected hold %d to settle, got %d pending=%v: %v", i, hold.ID, posted.ID, posted.Pending, err)
 					}

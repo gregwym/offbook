@@ -38,20 +38,12 @@ func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (m
 		Product, Payload string
 	}
 	var rows []source
-	// Two lookups, so that each one can use its index.
 	err := db.WithContext(ctx).Raw(`
- WITH targets AS (
-   SELECT id, user_id, plaid_transaction_id FROM transactions WHERE user_id=? AND id IN ? AND deleted_at IS NULL
- ), sources AS (
-   SELECT tg.id AS tid, s.* FROM targets tg
-   JOIN plaid_source_rows s ON s.user_id=tg.user_id AND s.transaction_id=tg.id
-   UNION ALL
-   SELECT tg.id, s.* FROM targets tg
-   JOIN plaid_source_rows s ON s.user_id=tg.user_id AND s.provider_id=tg.plaid_transaction_id AND s.product='investment'
- )
- SELECT DISTINCT ON (tid) tid AS transaction_id, product, payload FROM sources
- WHERE outcome='booked' AND event<>'removed'
- ORDER BY tid, COALESCE(replay_seen_at, first_seen_at) DESC, id DESC`, uid, ids).Scan(&rows).Error
+ SELECT DISTINCT ON (s.transaction_id) s.transaction_id, s.product, s.payload
+ FROM source_records s JOIN transactions t ON t.id=s.transaction_id
+ WHERE s.user_id=? AND s.transaction_id IN ? AND t.deleted_at IS NULL
+   AND s.source='plaid' AND s.outcome='booked' AND s.event<>'removed' AND s.payload<>''
+ ORDER BY s.transaction_id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

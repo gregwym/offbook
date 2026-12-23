@@ -38,11 +38,11 @@ func newCardImportSvc(t *testing.T, accountType string) (*service.TransactionSer
 	t.Cleanup(func() {
 		g.Where("account_id = ?", acct.ID).Delete(&model.Position{})
 		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.IngestionJob{})
-		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&service.ActivityEvidence{})
+		g.Unscoped().Where("account_id = ?", acct.ID).Delete(&model.SourceRecord{})
 	})
 	t.Cleanup(func() {
 		g.Unscoped().Where("user_id = ?", uid).Delete(&model.IngestionJob{})
-		g.Unscoped().Where("user_id = ?", uid).Delete(&service.ActivityEvidence{})
+		g.Unscoped().Where("user_id = ?", uid).Delete(&model.SourceRecord{})
 	})
 	svc.WithStatementPositions(g, repository.NewAssetRepository(g))
 	return svc, uid, acct.ID, g

@@ -13,6 +13,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -65,10 +66,11 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 
 	var result SyncInvestmentTransactionsResult
 	var holdingsErr error
-	var sources []*sourceCapture
+	var captures []*sourceCapture
 	for _, row := range fetched.Transactions {
 		if row.source != nil {
-			sources = append(sources, row.source)
+			row.source.row.UserID, row.source.row.PlaidItemID = item.UserID, &item.ID
+			captures = append(captures, row.source)
 		}
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
@@ -109,8 +111,8 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 		if err != nil {
 			return err
 		}
-		prepareSourceCaptures(sources, connection)
-		if err := linkInvestmentHistory(tx, connection, selected, fetched); err != nil {
+		prepareSourceCaptures(captures, connection)
+		if err := linkInvestmentHistory(ctx, tx, connection, selected, fetched); err != nil {
 			return err
 		}
 		if holdings.deferred != nil {
@@ -119,11 +121,11 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 				return holdingsErr
 			}
 		}
-		result, err = applyInvestmentHistory(ctx, tx, item.UserID, selected, holdings, fetched, start, end)
+		result, err = applyInvestmentHistory(ctx, tx, item, selected, holdings, fetched, start, end)
 		if err != nil {
 			return err
 		}
-		if err := persistSourceCaptures(ctx, tx, item, sources); err != nil {
+		if err := persistSourceCaptures(ctx, tx, captures); err != nil {
 			return err
 		}
 		return reconcileAbsentHoldings(ctx, tx, item.UserID, selected, holdings)
@@ -142,7 +144,7 @@ func (s *Service) syncInvestmentTransactions(ctx context.Context, discovery Sync
 
 // linkInvestmentHistory finds the trades an earlier connection imported for
 // the portfolios this one took over.
-func linkInvestmentHistory(tx *gorm.DB, connection itemAccounts, accounts map[string]model.Account, fetched InvestmentTransactionsResult) error {
+func linkInvestmentHistory(ctx context.Context, tx *gorm.DB, connection itemAccounts, accounts map[string]model.Account, fetched InvestmentTransactionsResult) error {
 	symbols := make(map[string]string, len(fetched.Securities))
 	for _, security := range fetched.Securities {
 		symbols[security.PlaidSecurityID] = SecuritySymbol(security)
@@ -166,12 +168,12 @@ func linkInvestmentHistory(tx *gorm.DB, connection itemAccounts, accounts map[st
 			}
 		}
 		if entry != nil {
-			reported[row.PlaidAccountID] = append(reported[row.PlaidAccountID], historyRow{row.PlaidTransactionID, entry.TransactionDate, row.Name, symbol, entry.Amount})
+			reported[row.PlaidAccountID] = append(reported[row.PlaidAccountID], historyRow{row.PlaidTransactionID, entry.TransactionDate, row.Name, symbol, entry.Amount, row.source})
 		}
 	}
 	for id := range accounts {
 		if link := connection.takeover(id); link != nil {
-			if _, err := linkHistory(tx, *link, reported[id], true); err != nil {
+			if _, err := linkHistory(ctx, tx, *link, reported[id], true); err != nil {
 				return err
 			}
 		}
@@ -179,73 +181,56 @@ func linkInvestmentHistory(tx *gorm.DB, connection itemAccounts, accounts map[st
 	return nil
 }
 
-type investmentTransactionKey struct {
-	accountID int64
-	plaidID   string
-}
-
 func applyInvestmentHistory(
-	ctx context.Context, tx *gorm.DB, userID int64, accounts map[string]model.Account,
+	ctx context.Context, tx *gorm.DB, item *model.PlaidItem, accounts map[string]model.Account,
 	holdings HoldingsReconcileResult, fetched InvestmentTransactionsResult, start, end time.Time,
 ) (SyncInvestmentTransactionsResult, error) {
 	var result SyncInvestmentTransactionsResult
-	cancellations := make(map[investmentTransactionKey]time.Time)
+	userID := item.UserID
+	cancellations := make(map[sources.Key]*sourceCapture)
 	var ids []string
 	for _, row := range fetched.Transactions {
 		account, ok := accounts[row.PlaidAccountID]
 		if !ok {
-			if row.source != nil && row.source.row.Outcome != "ignored" {
-				row.source.outcome("skipped", "account_not_in_import")
+			if row.source.row.Outcome != model.SourceIgnored {
+				row.source.outcome(model.SourceSkipped, "account_not_in_import")
 			}
 			continue
 		}
-		row.source.bind(account.ID, row.PlaidTransactionID)
+		row.source.bind(account.ID, nil)
 		if row.PlaidTransactionID == "" {
-			row.source.outcome("failed", "missing_provider_id")
+			row.source.outcome(model.SourceFailed, "missing_provider_id")
 			continue
 		}
 		if strings.EqualFold(row.Type, "cancel") {
 			date, err := time.Parse(time.DateOnly, row.Date)
 			if err != nil || date.Before(start) || date.After(end) {
-				row.source.outcome("skipped", "date_outside_history")
+				row.source.outcome(model.SourceSkipped, "date_outside_history")
 				continue
 			}
 			plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, 0)
 			if err == nil && plan.Action == ActionCancel {
 				target := plan.CancelPlaidTransactionID
-				row.source.bind(account.ID, target)
-				row.source.outcome("cancelled", "")
-				cancellations[investmentTransactionKey{account.ID, target}] = date
-				ids = append(ids, target, target+":cash")
+				row.source.outcome(model.SourceCancelled, "")
+				cancellations[sources.Key{AccountID: account.ID, ID: target}] = row.source
+				ids = append(ids, target)
 			} else {
-				row.source.outcome("skipped", "missing_cancellation_target")
+				row.source.outcome(model.SourceSkipped, "missing_cancellation_target")
 			}
 			continue
 		}
 		ids = append(ids, row.PlaidTransactionID)
 	}
 
-	// Load tombstones as well. Already cancelled rows must stay deleted even
-	// when Plaid only returns the original on a subsequent poll.
-	existing := make(map[investmentTransactionKey]model.Transaction, len(ids))
+	// Deleted entries count as well. What the bank cancelled must stay deleted
+	// even when Plaid only returns the original on a later poll.
 	accountIDs := make([]int64, 0, len(accounts))
 	for _, account := range accounts {
 		accountIDs = append(accountIDs, account.ID)
 	}
-	slices.Sort(ids)
-	for batch := range slices.Chunk(slices.Compact(ids), 250) {
-		var rows []model.Transaction
-		if err := tx.WithContext(ctx).Unscoped().
-			Where("user_id = ? AND account_id IN ? AND source = 'plaid' AND plaid_transaction_id IN ?", userID, accountIDs, batch).
-			Order("id ASC").Find(&rows).Error; err != nil {
-			return result, err
-		}
-		for _, row := range rows {
-			key := investmentTransactionKey{row.AccountID, *row.PlaidTransactionID}
-			if prior, ok := existing[key]; !ok || prior.DeletedAt.Valid {
-				existing[key] = row
-			}
-		}
+	existing, err := sources.New(tx).Entries(ctx, userID, accountIDs, ids)
+	if err != nil {
+		return result, err
 	}
 
 	fresh := map[observedPositionKey][]model.Transaction{}
@@ -253,51 +238,47 @@ func applyInvestmentHistory(
 	recordChange := func(row model.Transaction) {
 		key := observedPositionKey{row.AccountID, row.AssetID}
 		changes[key] = true
-		if row.PlaidTransactionID != nil && !row.DeletedAt.Valid {
-			fresh[key] = append(fresh[key], row)
-		}
-	}
-	quotes := make(map[int64]int64, len(accounts))
-	for _, account := range accounts {
-		quotes[account.ID] = account.PrimaryQuoteAssetID
+		fresh[key] = append(fresh[key], row)
 	}
 	txRepo := repository.NewTransactionRepository(tx)
 	deletedAt := time.Now().UTC()
-	for key, date := range cancellations {
-		if err := service.WithdrawProviderEvidence(tx, userID, tx.Model(&model.Account{}).Select("id").Where("id=?", key.accountID), key.plaidID); err != nil {
+	for key, cancel := range cancellations {
+		if err := service.WithdrawProviderEvidence(tx, userID, []int64{key.AccountID}, key.ID); err != nil {
 			return result, err
 		}
-		original := existing[key]
-		if original.ID != 0 {
-			if supported, err := service.HasSupportingEvidence(tx, userID, key.accountID, original.ID); err != nil {
+		target, known := existing[key]
+		if !known {
+			// Plaid can report a cancellation before the original. Keep the
+			// explicit target, so that a later page never books it.
+			marker := cancel.row
+			marker.SourceKey, marker.Digest, marker.Current, marker.Reason = key.ID, "no_original", true, "provider_cancelled_entry"
+			if err := sources.New(tx).Save(ctx, &marker, sources.Saved{}); err != nil {
 				return result, err
-			} else if supported {
-				continue
 			}
+			existing[key] = sources.Booked{Record: marker}
+			continue
 		}
-		cash := existing[investmentTransactionKey{key.accountID, key.plaidID + ":cash"}]
-		if original.ID == 0 {
-			// Plaid can report a cancellation before it reports the original.
-			// Keep the explicit target tombstoned with the existing soft-delete
-			// fields so a later page can never introduce it as a live entry.
-			marker := model.Transaction{
-				UserID: userID, AccountID: key.accountID, AssetID: quotes[key.accountID],
-				Source: "plaid", PlaidTransactionID: &key.plaidID, TransactionDate: date,
-				DeletedAt: gorm.DeletedAt{Time: deletedAt, Valid: true}, DeletedBy: strPtr(model.DeletedBySync),
-			}
-			if err := txRepo.Create(ctx, &marker); err != nil {
-				return result, err
-			}
+		if target.Entry.ID == 0 {
+			continue
+		}
+		cancel.bind(key.AccountID, &target.Entry)
+		if target.Cash != nil {
+			cancel.row.CashTransactionID = &target.Cash.ID
+		}
+		if supported, err := service.HasSupportingEvidence(tx, userID, target.Entry.ID); err != nil {
+			return result, err
+		} else if supported {
+			continue
 		}
 		removed := false
-		for _, row := range []model.Transaction{original, cash} {
-			if row.ID == 0 || row.DeletedAt.Valid {
+		for _, row := range []*model.Transaction{&target.Entry, target.Cash} {
+			if row == nil || row.DeletedAt.Valid {
 				continue
 			}
-			if err := reverseInvestmentOpeningAbsorption(ctx, tx, userID, row); err != nil {
+			if err := reverseInvestmentOpeningAbsorption(ctx, tx, userID, *row); err != nil {
 				return result, err
 			}
-			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND id = ?", userID, key.accountID, row.ID).
+			if err := tx.WithContext(ctx).Model(&model.Transaction{}).Where("user_id = ? AND account_id = ? AND id = ?", userID, key.AccountID, row.ID).
 				Updates(map[string]any{"deleted_at": deletedAt, "deleted_by": model.DeletedBySync, "caused_by_observation_id": nil}).Error; err != nil {
 				return result, err
 			}
@@ -325,33 +306,41 @@ func applyInvestmentHistory(
 		if !ok || strings.EqualFold(row.Type, "cancel") {
 			continue
 		}
-		key := investmentTransactionKey{account.ID, row.PlaidTransactionID}
+		key := sources.Key{AccountID: account.ID, ID: row.PlaidTransactionID}
 		if _, cancelled := cancellations[key]; cancelled {
-			row.source.outcome("cancelled", "provider_cancelled_entry")
+			row.source.outcome(model.SourceCancelled, "provider_cancelled_entry")
 			continue
 		}
-		if prior := existing[key]; prior.ID != 0 {
-			if prior.DeletedAt.Valid {
-				row.source.outcome("ignored", "linked_ledger_entry_deleted")
+		if prior, ok := existing[key]; ok {
+			if prior.Entry.ID == 0 {
+				row.source.outcome(model.SourceCancelled, "provider_cancelled_entry")
+				continue
+			}
+			row.source.bind(account.ID, &prior.Entry)
+			if prior.Cash != nil {
+				row.source.row.CashTransactionID = &prior.Cash.ID
+			}
+			if prior.Entry.DeletedAt.Valid {
+				row.source.outcome(model.SourceIgnored, "linked_ledger_entry_deleted")
 			} else {
-				row.source.outcome("booked", "existing_ledger_entry")
+				row.source.outcome(model.SourceBooked, "existing_ledger_entry")
 			}
 			continue
 		}
 		date, err := time.Parse(time.DateOnly, row.Date)
 		if err != nil || row.PlaidTransactionID == "" {
 			result.Failed++
-			row.source.outcome("failed", "invalid_date_or_provider_id")
+			row.source.outcome(model.SourceFailed, "invalid_date_or_provider_id")
 			continue
 		}
 		if date.Before(start) || date.After(end) {
 			result.Skipped++
-			row.source.outcome("skipped", "date_outside_history")
+			row.source.outcome(model.SourceSkipped, "date_outside_history")
 			continue
 		}
 		if reason := investmentImportSkip(row, account.Currency); reason != "" {
 			result.Skipped++
-			row.source.outcome("skipped", reason)
+			row.source.outcome(model.SourceSkipped, reason)
 			continue
 		}
 		isTrade, securityTransfer := isInvestmentTrade(row), false
@@ -360,7 +349,7 @@ func applyInvestmentHistory(
 			securityTransfer, reason = investmentTransferAsset(row, securities[*row.PlaidSecurityID])
 			if reason != "" {
 				result.Skipped++
-				row.source.outcome("skipped", reason)
+				row.source.outcome(model.SourceSkipped, reason)
 				continue
 			}
 		}
@@ -384,7 +373,7 @@ func applyInvestmentHistory(
 		}
 		if securityTransfer && (assetID == 0 || assetID == account.PrimaryQuoteAssetID) {
 			result.Skipped++
-			row.source.outcome("skipped", "unresolved_security")
+			row.source.outcome(model.SourceSkipped, "unresolved_security")
 			continue
 		}
 		plan, err := MapInvestmentTransaction(row, userID, account.ID, account.PrimaryQuoteAssetID, assetID)
@@ -394,7 +383,7 @@ func applyInvestmentHistory(
 			if isTrade && assetID == 0 {
 				reason = "unresolved_security"
 			}
-			row.source.outcome("failed", reason)
+			row.source.outcome(model.SourceFailed, reason)
 			continue
 		}
 		primary := plan.Security
@@ -404,10 +393,17 @@ func applyInvestmentHistory(
 		} else {
 			cashLeg = plan.Cash
 		}
-		if held, err := service.ReviewProviderActivity(ctx, tx, primary, cashLeg, nil); err != nil {
+		if primary == nil {
+			result.Skipped++
+			row.source.outcome(model.SourceSkipped, "no_ledger_effect")
+			continue
+		}
+		if held, err := service.ReviewProviderActivity(ctx, tx, &row.source.row, primary, cashLeg, nil); err != nil {
 			return result, err
-		} else if held {
-			row.source.outcome("pending_review", "possible_overlap")
+		} else if held != nil {
+			if err := row.source.hold(ctx, tx, held); err != nil {
+				return result, err
+			}
 			continue
 		}
 		switch plan.Action {
@@ -419,11 +415,9 @@ func applyInvestmentHistory(
 			if err := txRepo.CreateTradePair(ctx, plan.Security, plan.Cash); err != nil {
 				return result, err
 			}
-			existing[key] = *plan.Security
 			recordChange(*plan.Security)
 			recordChange(*plan.Cash)
 			result.PairedInserted++
-			row.source.outcome("booked", "")
 		case ActionSingleCash, ActionSingleSecurity:
 			entry := plan.Cash
 			if plan.Action == ActionSingleSecurity {
@@ -436,13 +430,12 @@ func applyInvestmentHistory(
 			if err := txRepo.Create(ctx, entry); err != nil {
 				return result, err
 			}
-			existing[key] = *entry
 			recordChange(*entry)
-			row.source.outcome("booked", "")
-		default:
-			result.Skipped++
-			row.source.outcome("skipped", "no_ledger_effect")
 		}
+		if err := row.source.claim(ctx, tx, primary, cashLeg, ""); err != nil {
+			return result, err
+		}
+		existing[key] = sources.Booked{Record: row.source.row, Entry: *primary, Cash: cashLeg}
 	}
 	if err := extendInvestmentOpenings(ctx, tx, userID, accounts, holdings, fresh); err != nil {
 		return result, err

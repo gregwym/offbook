@@ -12,6 +12,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func d(s string) decimal.Decimal { return decimal.RequireFromString(s) }
@@ -141,9 +142,7 @@ func TestTransactionService_SplitSurvivesAmountRevision(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = svc.SoftDelete(ctx, userID, tx.ID) })
 	ptxn := "ptxn-445-" + time.Now().Format("150405.000000")
-	if err := g.Model(&model.Transaction{}).Where("id = ?", tx.ID).Update("plaid_transaction_id", ptxn).Error; err != nil {
-		t.Fatal(err)
-	}
+	testutil.SeedBankRecord(t, g, tx, ptxn)
 	a, b := catA, catB.ID
 	if _, err := svc.ReplaceSplits(ctx, userID, tx.ID, []service.SplitInput{
 		{CategoryID: &a, Amount: d("-30.50")},

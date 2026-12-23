@@ -10,7 +10,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 )
 
 // What the bank says about an entry comes from its latest booked record,
@@ -44,7 +44,7 @@ func TestBankCategories(t *testing.T) {
 	}
 	t.Cleanup(func() {
 		for _, itemID := range items {
-			g.Exec("DELETE FROM plaid_source_rows WHERE plaid_item_id = ?", itemID)
+			g.Exec("DELETE FROM source_records WHERE plaid_item_id = ?", itemID)
 			g.Exec("DELETE FROM plaid_items WHERE id = ?", itemID)
 		}
 		g.Unscoped().Where("user_id IN ?", []int64{uid, other}).Delete(&model.Transaction{})
@@ -52,11 +52,8 @@ func TestBankCategories(t *testing.T) {
 	})
 
 	day := time.Date(2026, time.May, 1, 0, 0, 0, 0, time.UTC)
-	mkTx := func(user, acc, asset int64, kind string, opts ...func(*model.Transaction)) *model.Transaction {
+	mkTx := func(user, acc, asset int64, kind string) *model.Transaction {
 		tx := &model.Transaction{UserID: user, AccountID: acc, AssetID: asset, Kind: kind, Amount: decimal.NewFromInt(-10), TransactionDate: day, Source: "plaid"}
-		for _, opt := range opts {
-			opt(tx)
-		}
 		if err := g.Create(tx).Error; err != nil {
 			t.Fatalf("seed tx: %v", err)
 		}
@@ -71,13 +68,13 @@ func TestBankCategories(t *testing.T) {
 		lastSeen := firstSeen
 		sourceSeq++
 		digest := fmt.Sprintf("%s-%s-%s-%d", providerID, outcome, event, sourceSeq)
-		row := plaidsource.Row{
-			UserID: user, PlaidItemID: itemID, AccountID: &acc, ProviderAccountID: "provider-acct",
-			ProviderID: providerID, Product: product, Event: event, BookedDate: day.Format(time.DateOnly),
-			PayloadDigest: digest, FirstRequestID: "req", FirstSeenAt: firstSeen, LastSeenAt: lastSeen,
+		row := model.SourceRecord{
+			Source: model.SourcePlaid, UserID: user, PlaidItemID: &itemID, AccountID: &acc, ProviderAccountID: "provider-acct",
+			SourceKey: providerID, Product: product, Event: event, BookedDate: day.Format(time.DateOnly),
+			Digest: digest, FirstRequestID: "req", FirstSeenAt: firstSeen, LastSeenAt: lastSeen,
 			ReplaySeenAt: replaySeen, Outcome: outcome, TransactionID: txID,
 		}
-		if err := plaidsource.New(g).Save(ctx, row, raw, ""); err != nil {
+		if err := sources.New(g).Save(ctx, &row, sources.Saved{Payload: raw}); err != nil {
 			t.Fatalf("seed source: %v", err)
 		}
 	}
@@ -113,19 +110,18 @@ func TestBankCategories(t *testing.T) {
 	noSource := mkTx(uid, acc1, usd, model.KindFlow)
 	// Source row without a payload record.
 	noPayload := mkTx(uid, acc1, usd, model.KindFlow)
-	orphanSource := plaidsource.Row{
-		UserID: uid, PlaidItemID: items[acc1], AccountID: &acc1, ProviderAccountID: "provider-acct",
-		ProviderID: "no-payload", Product: "bank", Event: "added", BookedDate: day.Format(time.DateOnly),
-		PayloadDigest: "no-payload-digest", FirstRequestID: "req", FirstSeenAt: older, LastSeenAt: older,
+	orphanSource := model.SourceRecord{
+		Source: model.SourcePlaid, UserID: uid, PlaidItemID: new(items[acc1]), AccountID: &acc1, ProviderAccountID: "provider-acct",
+		SourceKey: "no-payload", Product: "bank", Event: "added", BookedDate: day.Format(time.DateOnly),
+		Digest: "no-payload-digest", FirstRequestID: "req", FirstSeenAt: older, LastSeenAt: older,
 		Outcome: "booked", TransactionID: &noPayload.ID,
 	}
 	if err := g.Create(&orphanSource).Error; err != nil {
 		t.Fatalf("seed orphan source: %v", err)
 	}
 
-	// An investment record that names only its provider id.
-	byProvider := mkTx(uid, acc1, usd, model.KindFlow, func(r *model.Transaction) { r.PlaidTransactionID = new("provider-match") })
-	addSource(uid, acc1, nil, "provider-match", "investment", "investment", "booked", `{"type":"cash","subtype":"dividend"}`, older, nil)
+	investment := mkTx(uid, acc1, usd, model.KindFlow)
+	addSource(uid, acc1, &investment.ID, "paid", "investment", "investment", "booked", `{"type":"cash","subtype":"dividend"}`, older, nil)
 
 	// Another user's rows must never leak into uid's projection.
 	otherTx := mkTx(other, accOther, usd, model.KindFlow)
@@ -133,7 +129,7 @@ func TestBankCategories(t *testing.T) {
 
 	ids := []int64{
 		direct.ID, replayTx.ID, tieTx.ID, removed.ID, pendingSource.ID, deletedTx.ID,
-		noSource.ID, noPayload.ID, byProvider.ID, otherTx.ID,
+		noSource.ID, noPayload.ID, investment.ID, otherTx.ID,
 	}
 	got, err := repository.BankCategories(ctx, g, uid, ids)
 	if err != nil {
@@ -163,8 +159,8 @@ func TestBankCategories(t *testing.T) {
 	if _, ok := got[noPayload.ID]; ok {
 		t.Fatal("source without payload projected")
 	}
-	if got[byProvider.ID].Product != "investment" || got[byProvider.ID].Subtype != "dividend" {
-		t.Fatalf("provider id match missing: %+v", got[byProvider.ID])
+	if got[investment.ID].Product != "investment" || got[investment.ID].Subtype != "dividend" {
+		t.Fatalf("investment record missing: %+v", got[investment.ID])
 	}
 	if _, ok := got[otherTx.ID]; ok {
 		t.Fatal("other user's transaction projected")

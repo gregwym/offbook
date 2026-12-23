@@ -18,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 type fields = map[string]any
@@ -275,7 +276,7 @@ func TestReplacingAConnection(t *testing.T) {
 	want := []string{"2026-06-01 Early -25", "2026-11-02 Cafe -5", "2026-11-02 Cafe -5", "2026-11-21 Fuel -37"}
 	same(t, "checking", b.ledger(checking), want)
 	same(t, "card", b.ledger(card), []string{"2026-11-05 Dinner -60"})
-	if after := b.entries(broker); len(after) != len(trade) || after[0].ID != trade[0].ID || !strings.HasPrefix(*after[0].PlaidTransactionID, "new-shares") {
+	if after := b.entries(broker); len(after) != len(trade) || after[0].ID != trade[0].ID || !strings.HasPrefix(testutil.BankIDOf(t, b.db, after[0].ID), "new-shares") {
 		t.Errorf("the trade was not carried over: %+v", after)
 	}
 	b.holds(checking, "USD", "950")
@@ -288,7 +289,7 @@ func TestReplacingAConnection(t *testing.T) {
 	}
 
 	t.Run("later changes find the carried entries", func(t *testing.T) {
-		second.modified = []fields{purchase("new-checking", *noted.PlaidTransactionID, "2026-11-02", "CAFE 001", 6)}
+		second.modified = []fields{purchase("new-checking", testutil.BankIDOf(t, b.db, noted.ID), "2026-11-02", "CAFE 001", 6)}
 		second.removed = []string{"new-dinner"}
 		b.sync(second)
 		b.ok(b.db.First(&noted, coffees[0]).Error)
@@ -371,7 +372,7 @@ func TestAskWhichAccount(t *testing.T) {
 			second := secondConnection()
 			maps.Copy(second.accounts[0], tc.changed)
 			b.connect(second)
-			if carried := b.entries(card); *carried[0].PlaidTransactionID != "new-dinner" {
+			if carried := b.entries(card); testutil.BankIDOf(t, b.db, carried[0].ID) != "new-dinner" {
 				t.Error("the card waited for another account's answer")
 			}
 			path := "/plaid/items/" + second.id + "/relink"

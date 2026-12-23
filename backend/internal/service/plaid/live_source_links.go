@@ -1,13 +1,14 @@
 package plaid
 
 import (
-	"errors"
+	"context"
+	"slices"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 )
 
 type liveBindings struct {
@@ -19,38 +20,32 @@ type liveBindings struct {
 }
 
 func (b liveBindings) date(product, id string) (time.Time, error) {
-	var saved plaidsource.Row
-	err := b.db.Select("booked_date").
-		Where("user_id = ? AND plaid_item_id = ? AND account_id = ? AND provider_account_id = ? AND product = ? AND provider_id = ? AND booked_date <> ''",
-			b.userID, b.itemID, b.accountID, b.externalAccount, product, id).
-		Order("last_seen_at DESC, id DESC").Take(&saved).Error
-	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+	var days []string
+	if err := b.db.Model(&model.SourceRecord{}).
+		Where("user_id = ? AND account_id = ? AND product = ? AND source_key = ? AND booked_date <> ''", b.userID, b.accountID, product, id).
+		Where("(plaid_item_id = ? AND provider_account_id = ? OR current)", b.itemID, b.externalAccount).
+		Order("last_seen_at DESC, id DESC").Limit(1).Pluck("booked_date", &days).Error; err != nil {
 		return time.Time{}, err
 	}
-	if day, err := time.Parse(time.DateOnly, saved.BookedDate); err == nil {
-		return day, nil
-	}
-	var row model.Transaction
-	err = b.db.Unscoped().Select("transaction_date").
-		Where("user_id = ? AND account_id = ? AND plaid_transaction_id IN ?", b.userID, b.accountID, []string{id, id + ":cash"}).
-		Order("transaction_date, id").Take(&row).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	if len(days) == 0 {
 		return time.Time{}, ErrSourceDates
 	}
-	return row.TransactionDate, err
+	return time.Parse(time.DateOnly, days[0])
 }
 
-func (b liveBindings) ledgerIDs(id string, investment bool) ([]int64, error) {
+// ledgerIDs returns the live entries behind a bank ID, both sides of a trade.
+func (b liveBindings) ledgerIDs(ctx context.Context, id string) ([]int64, error) {
 	out := []int64{}
-	if id == "" {
-		return out, nil
+	found, err := sources.New(b.db).Entries(ctx, b.userID, []int64{b.accountID}, []string{id})
+	if err != nil {
+		return nil, err
 	}
-	ids := []string{id}
-	if investment {
-		ids = append(ids, id+":cash")
+	booked := found[sources.Key{AccountID: b.accountID, ID: id}]
+	for _, entry := range []*model.Transaction{&booked.Entry, booked.Cash} {
+		if entry != nil && entry.ID != 0 && !entry.DeletedAt.Valid {
+			out = append(out, entry.ID)
+		}
 	}
-	err := b.db.Model(&model.Transaction{}).
-		Where("user_id = ? AND account_id = ? AND plaid_transaction_id IN ?", b.userID, b.accountID, ids).
-		Order("id").Pluck("id", &out).Error
-	return out, err
+	slices.Sort(out)
+	return out, nil
 }

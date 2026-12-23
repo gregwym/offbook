@@ -81,10 +81,6 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64) (
 		postedDate = &pd
 	}
 
-	plaidID := p.PlaidTransactionID
-	externalID := plaidID // mirror so the project's external_id dedup index covers this too
-	source := "plaid"
-
 	var description *string
 	if p.Name != "" {
 		v := p.Name
@@ -92,18 +88,16 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64) (
 	}
 
 	out := model.Transaction{
-		UserID:             userID,
-		AccountID:          accountID,
-		AssetID:            assetID,
-		Amount:             p.Amount.Neg(), // sign flip, see header
-		Description:        description,
-		MerchantName:       p.MerchantName,
-		TransactionDate:    txDate,
-		PostedDate:         postedDate,
-		Source:             source,
-		ExternalID:         &externalID,
-		PlaidTransactionID: &plaidID,
-		Pending:            p.Pending,
+		UserID:          userID,
+		AccountID:       accountID,
+		AssetID:         assetID,
+		Amount:          p.Amount.Neg(), // sign flip, see header
+		Description:     description,
+		MerchantName:    p.MerchantName,
+		TransactionDate: txDate,
+		PostedDate:      postedDate,
+		Source:          model.SourcePlaid,
+		Pending:         p.Pending,
 	}
 
 	out.FillDescriptionClean()
@@ -120,18 +114,15 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64) (
 // amount and posted_date when a hold clears, but the user's categorization
 // and notes survive.
 //
-// The function is pure — it returns the merged row without writing. Caller
-// passes the result to the repo's update method. accountID is supplied
-// (rather than re-derived) so the merge stays independent of repo state.
-func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, accountID, assetID int64) (model.Transaction, error) {
-	mapped, err := MapPlaidTransaction(incoming, existing.UserID, accountID, assetID)
+// The function is pure — it returns the merged row without writing. The entry
+// stays in its account, also when the owner moved it to another one.
+func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction) (model.Transaction, error) {
+	mapped, err := MapPlaidTransaction(incoming, existing.UserID, existing.AccountID, existing.AssetID)
 	if err != nil {
 		return model.Transaction{}, err
 	}
 	merged := existing
 	// Plaid-owned fields — overwrite.
-	merged.AccountID = accountID
-	merged.AssetID = mapped.AssetID
 	merged.Amount = mapped.Amount
 	merged.Description = mapped.Description
 	// A merchant the user fixed by hand is pinned (#569).
@@ -152,8 +143,8 @@ func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, acc
 // merge updates an entry with what the bank reports now. An entry without a
 // category is filed again. When a hold settles, a rule that fits only the
 // final charge applies too. Nothing the owner took off comes back.
-func (b *bankImport) merge(old model.Transaction, pt PlaidTransaction, ref accountRef) (model.Transaction, error) {
-	next, err := MergePlaidUpdate(old, pt, ref.ID, ref.AssetID)
+func (b *bankImport) merge(old model.Transaction, pt PlaidTransaction) (model.Transaction, error) {
+	next, err := MergePlaidUpdate(old, pt)
 	if err != nil {
 		return next, err
 	}

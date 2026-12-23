@@ -183,7 +183,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		householdHandler.Register(secured)
 		scopeHandler.Register(secured)
 		plaidHandler.Register(secured)
-		handler.NewPlaidSourceHandler(plaidSourceSvc).Register(secured)
+		handler.NewSourceRecordHandler(plaidSourceSvc).Register(secured)
 		userSettingsHandler.Register(secured)
 		globalAIHandler.Register(secured)
 	}

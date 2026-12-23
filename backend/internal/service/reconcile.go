@@ -54,7 +54,7 @@ func ReconcilePosition(
 			return nil, err
 		}
 		for _, row := range rows {
-			if !row.Pending && row.Source == "plaid" && row.PlaidTransactionID != nil && row.TransactionDate.Before(date) {
+			if !row.Pending && row.Source == "plaid" && (row.Kind == model.KindFlow || row.Kind == model.KindTradeLeg) && row.TransactionDate.Before(date) {
 				date = row.TransactionDate
 				usedActivity = true
 				break

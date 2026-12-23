@@ -11,6 +11,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // TestPlaidSync_RuleWinsOverPlaidDefault: a Plaid txn with a PFC that would
@@ -102,7 +103,7 @@ func TestPlaidSync_RuleWinsOverPlaidDefault(t *testing.T) {
 	}
 
 	var got model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&got).Error; err != nil {
+	if err := g.Where(testutil.BankID, plaidTxnID).First(&got).Error; err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
 	if got.CategoryID == nil || *got.CategoryID != entertainment.ID {
@@ -201,7 +202,7 @@ func TestPlaidSync_OtherUsersRuleDoesNotApply(t *testing.T) {
 	}
 
 	var got model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&got).Error; err != nil {
+	if err := g.Where(testutil.BankID, plaidTxnID).First(&got).Error; err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
 	// Should fall through to the bank's guess (groceries), NOT entertainment.

@@ -37,12 +37,6 @@ func TestMapPlaidTransaction_SignFlipAndDates(t *testing.T) {
 	if got.Source != "plaid" {
 		t.Errorf("source = %q, want plaid", got.Source)
 	}
-	if got.PlaidTransactionID == nil || *got.PlaidTransactionID != "ptx-1" {
-		t.Errorf("plaid_transaction_id = %v", got.PlaidTransactionID)
-	}
-	if got.ExternalID == nil || *got.ExternalID != "ptx-1" {
-		t.Errorf("external_id = %v (should mirror plaid_transaction_id)", got.ExternalID)
-	}
 	if got.Description == nil || *got.Description != "Blue Bottle SF" {
 		t.Errorf("description = %v", got.Description)
 	}

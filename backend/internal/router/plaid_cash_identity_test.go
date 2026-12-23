@@ -19,6 +19,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestPlaidCashIdentity(t *testing.T) {
@@ -136,8 +137,10 @@ func TestPlaidCashIdentity(t *testing.T) {
 				soldID = sold.ID
 				for _, amount := range []int64{4, -4} {
 					id := fmt.Sprintf("%s-stock-%d", prefix, amount)
-					check(db.Create(&model.Transaction{UserID: user.ID, AccountID: account.ID, AssetID: soldID,
-						Amount: decimal.NewFromInt(amount), Kind: model.KindTradeLeg, TransactionDate: recent, Source: "plaid", PlaidTransactionID: &id}).Error)
+					leg := model.Transaction{UserID: user.ID, AccountID: account.ID, AssetID: soldID,
+						Amount: decimal.NewFromInt(amount), Kind: model.KindTradeLeg, TransactionDate: recent, Source: "plaid"}
+					check(db.Create(&leg).Error)
+					testutil.SeedBankRecord(t, db, &leg, id)
 				}
 				check(db.Create(&model.Position{UserID: user.ID, AccountID: account.ID, AssetID: soldID, Quantity: decimal.NewFromInt(4)}).Error)
 			}

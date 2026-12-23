@@ -89,7 +89,7 @@ func (s *Service) unresolvedSyncErrors(ctx context.Context, userID int64, accoun
 }
 
 // Incremental responses can be empty even when Plaid rows are already in
-// the ledger. Balance anchors do not have a Plaid transaction ID.
+// the ledger. Balance anchors are not flows.
 func (s *Service) creditTransactionsPresent(ctx context.Context, userID int64, creditIDs []string) string {
 	if len(creditIDs) == 0 {
 		return "no_credit_accounts"
@@ -99,7 +99,7 @@ func (s *Service) creditTransactionsPresent(ctx context.Context, userID int64, c
 		SELECT EXISTS (
 			SELECT 1 FROM transactions t JOIN accounts a ON a.id = t.account_id
 			WHERE t.user_id = ? AND a.user_id = ? AND a.plaid_account_id IN ?
-				AND t.plaid_transaction_id IS NOT NULL AND t.deleted_at IS NULL
+				AND t.source = 'plaid' AND t.kind = 'flow' AND t.deleted_at IS NULL
 		)`, userID, userID, creditIDs).Scan(&present).Error
 	if err != nil {
 		return "unknown"

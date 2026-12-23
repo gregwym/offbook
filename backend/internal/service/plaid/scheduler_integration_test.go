@@ -175,7 +175,7 @@ func TestSyncScheduler_NotReadyThenReplay(t *testing.T) {
 		if err := db.Where("user_id = ? AND kind = ?", userID, model.KindFlow).Find(&flows).Error; err != nil {
 			t.Fatal(err)
 		}
-		if len(flows) != want || (want == 1 && (flows[0].PlaidTransactionID == nil || *flows[0].PlaidTransactionID != "debit" || flows[0].Amount.String() != "-10")) {
+		if len(flows) != want || (want == 1 && (testutil.BankIDOf(t, db, flows[0].ID) != "debit" || flows[0].Amount.String() != "-10")) {
 			t.Fatalf("pass %d: got %+v, want %d debits", i+1, flows, want)
 		}
 	}
@@ -408,7 +408,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 		if err := g.Where("account_id = ? AND kind = ?", acctFail.ID, model.KindFlow).Find(&flows).Error; err != nil {
 			t.Fatal(err)
 		}
-		if len(flows) != 1 || flows[0].PlaidTransactionID == nil || *flows[0].PlaidTransactionID != "ptx-access-token-fail" || flows[0].Amount.String() != "-9.99" {
+		if len(flows) != 1 || testutil.BankIDOf(t, g, flows[0].ID) != "ptx-access-token-fail" || flows[0].Amount.String() != "-9.99" {
 			t.Fatalf("pass %d: wrong recovered bank transactions: %+v", pass, flows)
 		}
 	}

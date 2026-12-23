@@ -14,7 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -38,8 +38,8 @@ type bankImport struct {
 	// waiting holds the records of this sync that come after the current one.
 	waiting        []PlaidTransaction
 	refs           map[string]accountRef
-	pendingCleared map[int64]bool     // accounts that had a pending entry settle
-	fresh          map[int64][]string // new posted entries, by account
+	pendingCleared map[int64]bool    // accounts that had a pending entry settle
+	fresh          map[int64][]int64 // new posted entries, by account
 	result         SyncTransactionsResult
 }
 
@@ -51,7 +51,7 @@ func (s *Service) newBankImport(ctx context.Context, tx *gorm.DB, item *model.Pl
 	return &bankImport{
 		s: s, ctx: ctx, tx: tx, item: item, accounts: accounts, log: log,
 		filer: filer, rows: repository.NewTransactionRepository(tx),
-		taken: map[string]bool{}, refs: map[string]accountRef{}, pendingCleared: map[int64]bool{}, fresh: map[int64][]string{},
+		taken: map[string]bool{}, refs: map[string]accountRef{}, pendingCleared: map[int64]bool{}, fresh: map[int64][]int64{},
 	}, nil
 }
 
@@ -67,6 +67,11 @@ func (b *bankImport) run(d bankDrain) error {
 	undone, err := loadBankUndos(b.tx, b.item, added, modified)
 	if err != nil {
 		return err
+	}
+	for _, pt := range slices.Concat(added, modified) {
+		if ref, err := b.account(pt.PlaidAccountID); err == nil && pt.Amount != nil && fitsLedgerAmount(*pt.Amount) {
+			pt.source.row.AssetID, pt.source.row.Amount = ref.AssetID, pt.Amount.Neg()
+		}
 	}
 	added = slices.DeleteFunc(added, undone.ignore)
 	modified = slices.DeleteFunc(modified, undone.ignore)
@@ -115,7 +120,7 @@ func (b *bankImport) linkHistory(complete bool, streams ...[]PlaidTransaction) e
 			if err != nil {
 				return err
 			}
-			reported[pt.PlaidAccountID] = append(reported[pt.PlaidAccountID], historyRow{pt.PlaidTransactionID, date, pt.Name, ref.Symbol, pt.Amount.Neg()})
+			reported[pt.PlaidAccountID] = append(reported[pt.PlaidAccountID], historyRow{pt.PlaidTransactionID, date, pt.Name, ref.Symbol, pt.Amount.Neg(), pt.source})
 		}
 	}
 	for id := range b.accounts.links {
@@ -123,7 +128,7 @@ func (b *bankImport) linkHistory(complete bool, streams ...[]PlaidTransaction) e
 		if link == nil || model.IsPortfolioAccountType(link.AccountType) {
 			continue
 		}
-		matched, err := linkHistory(b.tx, *link, reported[id], complete)
+		matched, err := linkHistory(b.ctx, b.tx, *link, reported[id], complete)
 		if err != nil {
 			return err
 		}
@@ -142,16 +147,13 @@ func (b *bankImport) try(pt PlaidTransaction, correction bool) error {
 		return nil
 	}
 	code := rowErrorCode(cause)
-	pt.source.outcome("failed", code)
-	payload := syncErrorPayload{PlaidTransaction: pt}
-	if pt.source != nil {
-		digest, err := pt.source.digest()
-		if err != nil {
-			return err
-		}
-		payload.SourceProviderID, payload.SourceDigest = pt.source.row.ProviderID, digest
+	pt.source.outcome(model.SourceFailed, code)
+	pt.source.row.TransactionID, pt.source.saved = nil, false // rolled back
+	digest, err := pt.source.digest()
+	if err != nil {
+		return err
 	}
-	raw, err := json.Marshal(payload)
+	raw, err := json.Marshal(syncErrorPayload{PlaidTransaction: pt, SourceProviderID: pt.source.row.SourceKey, SourceDigest: digest})
 	if err != nil {
 		return err
 	}
@@ -189,7 +191,7 @@ func (b *bankImport) book(pt PlaidTransaction, correction bool) error {
 	if err != nil {
 		return err
 	}
-	pt.source.bind(ref.ID, pt.PlaidTransactionID)
+	pt.source.bind(ref.ID, nil)
 	entry, err := b.find(ref.ID, pt.PlaidTransactionID)
 	switch {
 	case err != nil:
@@ -197,16 +199,17 @@ func (b *bankImport) book(pt PlaidTransaction, correction bool) error {
 	case entry == nil:
 		return b.bookNew(pt, ref)
 	case entry.DeletedAt.Valid:
-		return b.revive(*entry, pt, ref)
+		return b.revive(*entry, pt)
 	}
+	pt.source.bind(ref.ID, entry)
 	if err := b.dropPending(pt, *entry); err != nil {
 		return err
 	}
 	switch {
 	case correction && !pt.source.alreadyBooked(*entry), !correction && supersedes(pt, *entry):
-		return b.correct(*entry, pt, ref)
+		return b.correct(*entry, pt)
 	default:
-		pt.source.outcome("ignored", plaidsource.DuplicateAdded)
+		pt.source.outcome(model.SourceIgnored, sources.DuplicateAdded)
 		return nil
 	}
 }
@@ -214,7 +217,7 @@ func (b *bankImport) book(pt PlaidTransaction, correction bool) error {
 // dropPending removes a pending entry the bank only now says became a posted
 // one that is already here.
 func (b *bankImport) dropPending(pt PlaidTransaction, posted model.Transaction) error {
-	pending, err := b.find(posted.AccountID, pt.PendingTransactionID)
+	pending, err := b.find(*pt.source.row.AccountID, pt.PendingTransactionID)
 	if err != nil || pending == nil || pending.DeletedAt.Valid || pending.ID == posted.ID {
 		return err
 	}
@@ -225,21 +228,26 @@ func (b *bankImport) dropPending(pt PlaidTransaction, posted model.Transaction) 
 // entry: it settled a pending one, or the bank changed it while Offbook was
 // not looking. An old version sent again must not undo a correction.
 func supersedes(pt PlaidTransaction, entry model.Transaction) bool {
-	return (entry.Pending && !pt.Pending) || (pt.source != nil && pt.source.revised)
+	return (entry.Pending && !pt.Pending) || pt.source.revised
 }
 
-// find returns the live entry with a bank ID, or the last deleted one.
+// find returns the entry a bank ID stands for, also when it is deleted or the
+// owner moved it to another account.
 func (b *bankImport) find(accountID int64, id string) (*model.Transaction, error) {
 	if id == "" {
 		return nil, nil
 	}
-	var entry model.Transaction
-	err := b.tx.Unscoped().Where("user_id = ? AND account_id = ? AND plaid_transaction_id = ?", b.item.UserID, accountID, id).
-		Order("deleted_at IS NOT NULL, id DESC").First(&entry).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return nil, nil
+	return b.findIn([]int64{accountID}, id)
+}
+
+func (b *bankImport) findIn(accountIDs []int64, id string) (*model.Transaction, error) {
+	found, err := sources.New(b.tx).Entries(b.ctx, b.item.UserID, accountIDs, []string{id})
+	for _, booked := range found {
+		if booked.Entry.ID != 0 {
+			return &booked.Entry, err
+		}
 	}
-	return &entry, err
+	return nil, err
 }
 
 func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
@@ -250,10 +258,9 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 			return err
 		}
 		if pending != nil {
-			return b.settle(*pending, pt, ref)
+			return b.settle(*pending, pt)
 		}
-		accounts := b.tx.Model(&model.Account{}).Select("id").Where("id = ? AND user_id = ?", ref.ID, b.item.UserID)
-		if err := service.WithdrawProviderEvidence(b.tx, b.item.UserID, accounts, pt.PendingTransactionID); err != nil {
+		if err := service.WithdrawProviderEvidence(b.tx, b.item.UserID, []int64{ref.ID}, pt.PendingTransactionID); err != nil {
 			return err
 		}
 	}
@@ -261,28 +268,20 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 	if err != nil {
 		return err
 	}
-	if held, err := service.ReviewProviderActivity(b.ctx, b.tx, &row, nil, b.lookalikes(pt)); err != nil {
+	if held, err := service.ReviewProviderActivity(b.ctx, b.tx, &pt.source.row, &row, nil, b.lookalikes(pt)); err != nil {
 		return err
-	} else if held {
-		pt.source.outcome("pending_review", "possible_overlap")
-		return nil
+	} else if held != nil {
+		return pt.source.hold(b.ctx, b.tx, held)
 	}
 	b.filer.File(&row, pt.bank())
-	n, err := b.rows.CreateBatch(b.ctx, []model.Transaction{row})
-	if err != nil {
+	if err := b.rows.Create(b.ctx, &row); err != nil {
 		return err
-	}
-	if n == 0 {
-		// The owner moved this entry to another account.
-		pt.source.outcome("ignored", plaidsource.DuplicateAdded)
-		return nil
 	}
 	b.result.Inserted++
 	if !row.Pending {
-		b.fresh[ref.ID] = append(b.fresh[ref.ID], pt.PlaidTransactionID)
+		b.fresh[ref.ID] = append(b.fresh[ref.ID], row.ID)
 	}
-	b.booked(pt, "")
-	return nil
+	return b.booked(pt, row, "")
 }
 
 // lookalikes are the records still to come that could be the same statement
@@ -303,12 +302,11 @@ func (b *bankImport) lookalikes(pt PlaidTransaction) []service.Arrival {
 
 // settle turns a pending entry into the posted one, which has another ID, so
 // that what the owner did to it stays (#690, #696).
-func (b *bankImport) settle(pending model.Transaction, pt PlaidTransaction, ref accountRef) error {
-	merged, err := b.merge(pending, pt, ref)
+func (b *bankImport) settle(pending model.Transaction, pt PlaidTransaction) error {
+	merged, err := b.merge(pending, pt)
 	if err != nil {
 		return err
 	}
-	merged.PlaidTransactionID, merged.ExternalID = &pt.PlaidTransactionID, &pt.PlaidTransactionID
 	if pending.DeletedAt.Valid {
 		ReviveSoftDeleted(pending, &merged, time.Now())
 	}
@@ -320,64 +318,71 @@ func (b *bankImport) settle(pending model.Transaction, pt PlaidTransaction, ref 
 	} else {
 		b.result.Modified++
 	}
-	if pt.source != nil {
-		pt.source.replaces = pt.PendingTransactionID
-	}
-	b.booked(pt, "replaced_pending")
-	return nil
+	return b.booked(pt, merged, "replaced_pending")
 }
 
-func (b *bankImport) correct(entry model.Transaction, pt PlaidTransaction, ref accountRef) error {
-	merged, err := b.merge(entry, pt, ref)
+func (b *bankImport) correct(entry model.Transaction, pt PlaidTransaction) error {
+	merged, err := b.merge(entry, pt)
 	if err != nil {
 		return err
 	}
 	if !merged.Amount.Equal(entry.Amount) || !merged.TransactionDate.Equal(entry.TransactionDate) {
-		if supported, err := service.HasSupportingEvidence(b.tx, b.item.UserID, ref.ID, entry.ID); err != nil {
+		if supported, err := service.HasSupportingEvidence(b.tx, b.item.UserID, entry.ID); err != nil {
 			return err
 		} else if supported {
-			pt.source.outcome("pending_review", "conflicting_evidence")
+			pt.source.outcome(model.SourceReview, "conflicting_evidence")
 			return nil
 		}
 	}
 	if entry.Pending && !merged.Pending {
-		b.pendingCleared[ref.ID] = true
+		b.pendingCleared[entry.AccountID] = true
 	}
 	if err := b.tx.Save(&merged).Error; err != nil {
 		return err
 	}
 	b.result.Modified++
-	b.booked(pt, "modified")
-	return nil
+	return b.booked(pt, merged, "modified")
 }
 
 // revive brings a deleted entry back because the bank reports it again. One
 // the owner deleted stays deleted when the bank only repeats its history.
-func (b *bankImport) revive(entry model.Transaction, pt PlaidTransaction, ref accountRef) error {
+func (b *bankImport) revive(entry model.Transaction, pt PlaidTransaction) error {
 	bySync := entry.DeletedBy != nil && *entry.DeletedBy == model.DeletedBySync
 	if (b.replay || b.taken[pt.PlaidTransactionID]) && !bySync {
-		pt.source.outcome("ignored", "linked_ledger_entry_deleted")
+		pt.source.bind(*pt.source.row.AccountID, &entry)
+		pt.source.outcome(model.SourceIgnored, "linked_ledger_entry_deleted")
 		return nil
 	}
-	merged, err := b.merge(entry, pt, ref)
+	merged, err := b.merge(entry, pt)
 	if err != nil {
 		return err
 	}
 	if !pt.Pending && (entry.Pending || pt.PendingTransactionID != "") {
-		b.pendingCleared[ref.ID] = true
+		b.pendingCleared[entry.AccountID] = true
 	}
 	ReviveSoftDeleted(entry, &merged, time.Now())
 	if err := b.tx.Unscoped().Save(&merged).Error; err != nil {
 		return err
 	}
 	b.result.Resurrected++
-	b.booked(pt, "restored")
-	return nil
+	return b.booked(pt, merged, "restored")
 }
 
-func (b *bankImport) booked(pt PlaidTransaction, reason string) {
-	pt.source.outcome("booked", reason)
+func (b *bankImport) booked(pt PlaidTransaction, entry model.Transaction, reason string) error {
+	if err := b.refreshMoved(entry, *pt.source.row.AccountID); err != nil {
+		return err
+	}
 	b.log.imported(pt, 1)
+	return pt.source.claim(b.ctx, b.tx, &entry, nil, reason)
+}
+
+// refreshMoved updates the balance of an entry the owner moved to an account
+// this connection does not reconcile.
+func (b *bankImport) refreshMoved(entry model.Transaction, reported int64) error {
+	if entry.AccountID == reported {
+		return nil
+	}
+	return refreshInvestmentPosition(b.ctx, b.tx, b.rows, b.item.UserID, observedPositionKey{entry.AccountID, entry.AssetID})
 }
 
 // remove deletes an entry the bank took back, unless a statement also shows
@@ -385,44 +390,59 @@ func (b *bankImport) booked(pt PlaidTransaction, reason string) {
 func (b *bankImport) remove(removal RemovedPlaidTransaction) error {
 	id := removal.PlaidTransactionID
 	if id == "" {
-		removal.source.outcome("failed", "missing_provider_id")
+		removal.source.outcome(model.SourceFailed, "missing_provider_id")
 		return nil
 	}
 	b.result.Removed++
 	if removal.PlaidAccountID != "" && !b.accounts.open(removal.PlaidAccountID) {
 		return nil
 	}
-	owned := b.tx.Model(&model.Account{}).Select("id").Where("user_id = ? AND (plaid_item_id = ? OR plaid_item_id IS NULL)", b.item.UserID, b.item.PlaidItemID)
+	accounts := b.tx.Model(&model.Account{}).Where("user_id = ? AND (plaid_item_id = ? OR plaid_item_id IS NULL)", b.item.UserID, b.item.PlaidItemID)
 	if removal.PlaidAccountID != "" {
-		owned = owned.Where("plaid_account_id = ?", removal.PlaidAccountID)
+		accounts = accounts.Where("plaid_account_id = ?", removal.PlaidAccountID)
+	}
+	var owned []int64
+	if err := accounts.Pluck("id", &owned).Error; err != nil {
+		return err
 	}
 	if err := service.WithdrawProviderEvidence(b.tx, b.item.UserID, owned, id); err != nil {
 		return err
 	}
-	var entry model.Transaction
-	err := b.tx.Where("user_id = ? AND plaid_transaction_id = ? AND account_id IN (?)", b.item.UserID, id, owned).Take(&entry).Error
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		removal.source.outcome("removed", "no_live_ledger_entry")
-		if removal.source != nil {
-			removal.source.ledgerID = id
-		}
-		return nil
-	}
+	entry, err := b.findIn(owned, id)
 	if err != nil {
 		return err
 	}
-	if supported, err := service.HasSupportingEvidence(b.tx, b.item.UserID, entry.AccountID, entry.ID); err != nil {
+	if entry == nil || entry.DeletedAt.Valid {
+		// A posted charge may have taken the entry over from this ID.
+		last, err := sources.New(b.tx).Last(b.ctx, b.item.UserID, owned, id)
+		if err != nil {
+			return err
+		}
+		reason := "no_live_ledger_entry"
+		if last != nil {
+			removal.source.bind(last.AccountID, last)
+			if !last.DeletedAt.Valid {
+				reason = "replaced_pending"
+			}
+		}
+		removal.source.outcome(model.SourceRemoved, reason)
+		return nil
+	}
+	removal.source.bind(entry.AccountID, entry)
+	if supported, err := service.HasSupportingEvidence(b.tx, b.item.UserID, entry.ID); err != nil {
 		return err
 	} else if supported {
-		removal.source.outcome("removed", "other_evidence")
+		removal.source.outcome(model.SourceRemoved, "other_evidence")
 		return nil
 	}
 	if entry.Pending {
 		b.pendingCleared[entry.AccountID] = true
 	}
-	removal.source.bind(entry.AccountID, id)
-	removal.source.outcome("removed", "")
-	return deleteSynced(b.tx, entry.ID)
+	removal.source.outcome(model.SourceRemoved, "")
+	if err := deleteSynced(b.tx, entry.ID); err != nil || slices.Contains(owned, entry.AccountID) {
+		return err
+	}
+	return b.refreshMoved(*entry, 0)
 }
 
 // accountRef is what an entry needs to know about its account.

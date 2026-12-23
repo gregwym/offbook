@@ -2,8 +2,6 @@ package service
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"slices"
@@ -46,7 +44,6 @@ type ImportRowResult struct {
 	Date        time.Time        `json:"date"`
 	Amount      decimal.Decimal  `json:"amount"`
 	Description string           `json:"description"`
-	ExternalID  string           `json:"external_id,omitempty"`
 	Status      ImportRowStatus  `json:"status"`
 	Error       string           `json:"error,omitempty"`
 	// Currency is set when the row is booked in money other than the account's.
@@ -137,8 +134,7 @@ func (s *TransactionService) ImportStatement(ctx context.Context, userID, accoun
 	return res, err
 }
 
-func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, eid string, jobID *int64) model.Transaction {
-	eidCopy := eid
+func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, jobID *int64) model.Transaction {
 	t := model.Transaction{
 		UserID:          userID,
 		AccountID:       account.ID,
@@ -147,32 +143,12 @@ func buildImportTxn(userID int64, account *model.Account, source string, row ing
 		Amount:          row.Amount,
 		TransactionDate: row.Date,
 		Source:          source,
-		ExternalID:      &eidCopy,
 		ImportJobID:     jobID,
 	}
 	if desc := strings.TrimSpace(row.Description); desc != "" {
 		t.Description = &desc
 	}
 	return t
-}
-
-// dedupKey is the content signature for a row, normalized so trivial
-// whitespace differences don't defeat dedup.
-func dedupKey(row ingestion.ParsedRow) string {
-	return strings.Join([]string{
-		row.Date.Format("2006-01-02"),
-		row.Amount.String(),
-		strings.ToLower(strings.TrimSpace(row.Description)),
-	}, "|")
-}
-
-// importExternalID hashes the content key + occurrence index into a short,
-// stable id, prefixed by source so the same statement re-imported as a
-// different format doesn't masquerade as a duplicate. 8 bytes (16 hex chars)
-// is ample collision resistance for a single account's statement history.
-func importExternalID(source, base string, occurrence int) string {
-	sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d", base, occurrence)))
-	return source + ":" + hex.EncodeToString(sum[:8])
 }
 
 func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64, ext *ingestion.Extraction, commit bool, jobID *int64, choices map[string]int64) (*ImportResult, error) {
@@ -238,20 +214,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 	}
 	lines := make([]importLine, len(ext.Rows))
-	ids := make([]string, 0, len(lines))
+	keys := make([]string, 0, len(lines))
 	refs := map[string]int{}
-	occ := map[string]int{}
 	for i, row := range ext.Rows {
 		if row.Reference != "" && !row.Report() {
 			refs[row.Reference]++
 		}
-		base := dedupKey(row)
-		if s.documentHash != "" && s.db != nil {
-			base = checksum(s.documentHash, row.Line, base, row.Symbol)
-		}
-		eid := importExternalID(source, base, occ[base])
-		occ[base]++
-		ids = append(ids, eid)
 		l := &lines[i]
 		l.row = row
 		l.asset = a.PrimaryQuoteAssetID
@@ -297,15 +265,19 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 				}
 			}
 		}
-		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, ExternalID: eid, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines}
+		l.result = ImportRowResult{Line: row.Line, Date: row.Date, Amount: row.Amount, Activity: row.Activity, Symbol: row.Symbol, Cash: row.Cash, Description: row.Description, Confidence: row.Confidence, Page: row.Page, PostedDate: row.PostedDate, SourceText: row.SourceText, SourceLocator: row.SourceLocator, MemoLines: row.MemoLines}
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
 		}
-		l.tx = buildImportTxn(uid, a, source, row, eid, jobID)
+		l.tx = buildImportTxn(uid, a, source, row, jobID)
 		l.tx.AssetID = l.asset
-		l.evidence = ActivityEvidence{UserID: uid, AccountID: aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, Posted: row.Date}
+		l.evidence = ActivityEvidence{Original: l.row, SourceRecord: model.SourceRecord{
+			UserID: uid, AccountID: &aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), ReferenceDigest: referenceDigest(uid, aid, row),
+			JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, BookedDate: row.Date.Format(time.DateOnly), Current: true,
+		}}
+		keys = append(keys, l.evidence.SourceKey)
 	}
-	existing, err := s.repo.ExistingExternalIDs(ctx, uid, aid, ids)
+	undone, err := s.undoneLines(ctx, uid, aid, source, keys)
 	if err != nil {
 		return nil, err
 	}
@@ -342,24 +314,12 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			}
 			continue
 		}
-		if _, ok := existing[rr.ExternalID]; ok {
-			// Re-attaching a file after Undo needs a live link when a
-			// different source or edit kept its original posting alive.
-			if s.db != nil && s.documentHash != "" {
-				for _, entry := range b.Rows {
-					if entry.ExternalID != nil && *entry.ExternalID == rr.ExternalID && entry.AssetID == l.asset {
-						rr.Status, rr.Match = ImportDuplicate, entry.ID
-						e.TransactionID = &rr.Match
-						used[entry.ID] = true
-						break
-					}
-				}
-				if rr.Match > 0 {
-					continue
-				}
-			}
-			rr.Status = ImportDuplicate
-			l.repeat = true
+		// Importing a file again after Undo finds the entry that something
+		// else kept in the ledger.
+		if entry := b.row(undone[[2]string{e.SourceKey, e.Digest}]); entry != nil && entry.AssetID == l.asset {
+			rr.Status, rr.Match = ImportDuplicate, entry.ID
+			e.TransactionID = &rr.Match
+			used[entry.ID] = true
 			continue
 		}
 		if row.Report() {
@@ -491,7 +451,11 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		}
 	}
 	for i := range lines {
-		lines[i].result = legs[i].result
+		l := &lines[i]
+		l.result = legs[i].result
+		if t := b.row(l.result.Match); t != nil && t.Kind == model.KindTradeLeg {
+			l.evidence.CashTransactionID = t.TransferPairID
+		}
 	}
 	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
@@ -553,6 +517,29 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	return r, nil
 }
 
+// undoneLines finds the entries that lines of a file made before its import
+// was undone, by source key and digest.
+func (s *TransactionService) undoneLines(ctx context.Context, uid, aid int64, source string, keys []string) (map[[2]string]int64, error) {
+	out := map[[2]string]int64{}
+	if s.db == nil || s.documentHash == "" {
+		return out, nil
+	}
+	for chunk := range slices.Chunk(keys, 500) {
+		var rows []model.SourceRecord
+		if err := s.db.WithContext(ctx).Select("source_key", "digest", "transaction_id").
+			Where("user_id = ? AND account_id = ? AND source = ? AND source_key IN ? AND NOT current AND outcome = 'booked'", uid, aid, source, chunk).
+			Find(&rows).Error; err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			if row.TransactionID != nil {
+				out[[2]string{row.SourceKey, row.Digest}] = *row.TransactionID
+			}
+		}
+	}
+	return out, nil
+}
+
 // rowCurrency finds the money a cash row is stated in. A trade settles in the
 // account's own currency, so one stated in another has no asset here.
 func (s *TransactionService) rowCurrency(ctx context.Context, row ingestion.ParsedRow) (*model.Asset, error) {
@@ -593,16 +580,11 @@ func (s *TransactionService) createActivity(ctx context.Context, quote int64, t 
 	if amount == nil {
 		return []*model.Transaction{t}, s.repo.Create(ctx, t)
 	}
-	if t.AssetID == quote || t.ExternalID == nil || t.Amount.IsZero() || amount.Sign() != -t.Amount.Sign() {
+	if t.AssetID == quote || t.Amount.IsZero() || amount.Sign() != -t.Amount.Sign() {
 		return nil, ErrDifferenceChanged
 	}
 	cash := *t
-	eid := *t.ExternalID + ":cash"
-	cash.AssetID, cash.Amount, cash.ExternalID = quote, *amount, &eid
-	if t.PlaidTransactionID != nil {
-		id := *t.PlaidTransactionID + ":cash"
-		cash.PlaidTransactionID = &id
-	}
+	cash.AssetID, cash.Amount = quote, *amount
 	t.Kind, cash.Kind = model.KindTradeLeg, model.KindTradeLeg
 	return []*model.Transaction{t, &cash}, s.repo.CreateTradePair(ctx, t, &cash)
 }
@@ -623,8 +605,8 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				return err
 			}
 			r.InsertedCount += len(entries)
-			e.Decision = "created"
-			e.TransactionID = &t.ID
+			e.Outcome = model.SourceBooked
+			e.TransactionID, e.CashTransactionID = &t.ID, t.TransferPairID
 			for _, entry := range entries {
 				touched[entry.AssetID] = true
 				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
@@ -636,9 +618,9 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				r.receipt.Booked = append(r.receipt.Booked, d)
 			}
 		case ImportDuplicate:
-			e.Decision = "linked"
+			e.Outcome = model.SourceLinked
 		case ImportReport:
-			e.Decision = "report"
+			e.Outcome = model.SourceReport
 			if s.db != nil && (l.row.Activity == "closing" || l.row.Activity == "position") {
 				if err := repository.NewBalanceObservationRepository(s.db).Insert(ctx, &model.AccountBalanceObservation{UserID: a.UserID, AccountID: a.ID, AssetID: l.asset, AsOf: l.row.Date, ObservedQuantity: l.row.Amount, Source: "statement", ReportKind: l.row.Activity, ImportJobID: e.JobID}); err != nil {
 					return err
@@ -647,13 +629,13 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 				r.PositionsReconciled++
 			}
 		default:
-			e.Decision = "review"
+			e.Outcome, e.Reason = model.SourceReview, model.SourceOverlap
 			if l.result.Conflict {
-				e.Decision = "conflict"
+				e.Reason = model.SourceConflict
 			}
 		}
 		if s.db != nil && e.JobID != nil {
-			if err := e.save(ctx, s.db, l.row); err != nil {
+			if err := s.db.WithContext(ctx).Create(e).Error; err != nil {
 				return err
 			}
 		}
