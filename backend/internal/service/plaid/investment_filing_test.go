@@ -26,6 +26,8 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	reported := []any{
 		activity("buy", "buy", "buy", "Bought coins", 20, 0.5, "coin"),
 		activity("sell", "sell", "sell", "Sold coins", -10, -0.2, "coin"),
+		activity("ruled-buy", "buy", "buy", "Special bonus buy", 6, 0.1, "coin"),
+		activity("ruled-sell", "sell", "sell", "Special bonus sale", -7, -0.1, "coin"),
 		activity("dividend", "cash", "dividend", "Quarterly payout", -5, 0, nil),
 		activity("interest", "cash", "interest", "Cash interest", -3, 0, nil),
 		activity("ruled", "cash", "interest", "Special bonus", -4, 0, nil),
@@ -97,6 +99,9 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	filed("buy:cash", model.InvestmentBuysCategorySlug, bank)
 	filed("sell", model.InvestmentSellsCategorySlug, bank)
 	filed("sell:cash", model.InvestmentSellsCategorySlug, bank)
+	for _, id := range []string{"ruled-buy", "ruled-buy:cash", "ruled-sell", "ruled-sell:cash"} {
+		filed(id, "gifts-and-donations", "rule")
+	}
 	filed("dividend", model.DividendsCategorySlug, bank)
 	filed("interest", model.IncomeCategorySlug, bank)
 	filed("ruled", "gifts-and-donations", "rule")

@@ -383,10 +383,15 @@ func (r *transactionRepo) CreateTradePair(ctx context.Context, security, cash *m
 }
 
 // fileTrade puts a trade without a category under Investment Buys or
-// Investment Sells.
+// Investment Sells. A category that a rule gave one side is for both.
 func fileTrade(tx *gorm.DB, security, cash *model.Transaction) error {
-	if security.CategoryID != nil || cash.CategoryID != nil {
-		return nil
+	for _, legs := range [][2]*model.Transaction{{security, cash}, {cash, security}} {
+		if from, to := legs[0], legs[1]; from.CategoryID != nil {
+			if to.CategoryID == nil {
+				to.CategoryID, to.CategorizationMethod, to.CategorizationRuleID = from.CategoryID, from.CategorizationMethod, from.CategorizationRuleID
+			}
+			return nil
+		}
 	}
 	slug := model.InvestmentSellsCategorySlug
 	if security.Amount.IsPositive() {
