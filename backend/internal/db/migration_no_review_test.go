@@ -10,7 +10,8 @@ import (
 
 // TestMigration000091_KeepsOpenQuestions: entries that waited for review with
 // the bank's category still wait, now as a guess. Categories and updated_at
-// stay, and a rule that only marked entries reviewed is gone.
+// stay, a rule that only marked entries reviewed is gone, and an import still
+// knows which entries the owner had marked since.
 func TestMigration000091_KeepsOpenQuestions(t *testing.T) {
 	path, err := filepath.Abs(filepath.Join("..", "..", "migrations"))
 	if err != nil {
@@ -66,8 +67,26 @@ func TestMigration000091_KeepsOpenQuestions(t *testing.T) {
 		id(`INSERT INTO categorization_rules (user_id, pattern, match_type, mark_reviewed, add_tags)
 			VALUES ($1, $2, 'contains', TRUE, array_remove(ARRAY[$3], '')) RETURNING id`, user, name, action)
 	}
+	// The import booked "waiting", "seen" after a mark of its own, and "chosen".
+	// The owner marked "seen" later and took the mark off "chosen".
+	job := id(`INSERT INTO ingestion_jobs (user_id, account_id, source, status, reconciliation) VALUES ($1, $2, 'csv', 'completed', jsonb_build_object(
+		'version', 'kept', 'booked', jsonb_build_array(
+			jsonb_build_object('id', $3::bigint, 'updated', '2026-01-03T00:00:00Z'),
+			jsonb_build_object('id', $4::bigint, 'updated', '2026-01-03T00:00:00Z', 'reviewed', TRUE, 'opening_id', 7),
+			jsonb_build_object('id', $5::bigint, 'updated', '2026-01-03T00:00:00Z', 'reviewed', TRUE)))) RETURNING id`,
+		user, account, entries[0].id, entries[1].id, entries[2].id)
+	plain := id(`INSERT INTO ingestion_jobs (user_id, account_id, source, status, reconciliation) VALUES ($1, $2, 'csv', 'completed', '{"version": "x"}') RETURNING id`, user, account)
 
 	mustMigrateTo(t, m, 91)
+	if id(`SELECT count(*) FROM ingestion_jobs WHERE id = $1 AND reconciliation ->> 'version' = 'kept'
+			AND reconciliation -> 'booked' -> 0 ->> 'updated' = '2026-01-03T00:00:00Z'
+			AND reconciliation -> 'booked' -> 1 ->> 'updated' = '0001-01-01T00:00:00Z' AND reconciliation -> 'booked' -> 1 ->> 'opening_id' = '7'
+			AND reconciliation -> 'booked' -> 2 ->> 'updated' = '0001-01-01T00:00:00Z'`, job) != 1 {
+		t.Error("the import lost which entries the owner had marked")
+	}
+	if id(`SELECT count(*) FROM ingestion_jobs WHERE id = $1 AND reconciliation = '{"version": "x"}'`, plain) != 1 {
+		t.Error("an import without entries changed")
+	}
 	for _, e := range entries {
 		if id(`SELECT count(*) FROM transactions WHERE id = $1 AND COALESCE(categorization_method, '') = $2
 			AND (category_id IS NOT NULL) = $3 AND updated_at = '2026-01-03'`, e.id, e.want, e.category) != 1 {

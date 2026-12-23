@@ -91,6 +91,10 @@ func (b *book) suggest(threshold float64) {
 	answers := b.resolve()
 	for _, g := range b.groups {
 		b.suggestFor(g, answers, threshold)
+		if !g.unsettled && g.suggested.category != g.from {
+			// It has a category. Another one is for the owner to pick.
+			g.suggested.ready, g.suggested.sure = false, false
+		}
 		if g.restored {
 			// Whether it counts at all is for the owner to say.
 			g.suggested.ready, g.suggested.sure, g.suggested.reason = false, false, restoredReason
