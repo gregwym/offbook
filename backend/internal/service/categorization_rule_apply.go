@@ -2,9 +2,7 @@ package service
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"time"
 
 	"gorm.io/gorm"
 
@@ -29,9 +27,9 @@ type ApplyResult struct {
 	// DryRun is true when nothing was written; Updated and the per-action
 	// counts then describe the rows that would change.
 	DryRun bool `json:"dry_run"`
-	// RunID identifies the committed run so it can be undone (#565). Nil on
-	// a dry run and when nothing changed.
-	RunID *int64 `json:"run_id,omitempty"`
+	// ReceiptID undoes the run. It is left out on a dry run and when nothing
+	// changed.
+	ReceiptID int64 `json:"receipt_id,omitempty"`
 }
 
 // count adds the actions d takes on t to the per-action counters. Call it
@@ -51,188 +49,79 @@ func (r *ApplyResult) count(d categorization.Decision, t *model.Transaction) {
 	}
 }
 
-// Apply walks the user's transactions in chunks and re-runs the categorization
-// engine against the current rule set. The scope filters which rows are
-// scanned (see repository.CategorizationScope* constants); within the scanned
-// set, rows whose categorization_method is 'manual' are always skipped (user
-// picks are sacred). A row is updated only when a rule matches AND the
-// resulting decision differs from the row's current state — re-runs are
-// effectively idempotent.
+// Apply re-runs the rules over the owner's transactions as one change that can
+// be undone. The scope says which rows are scanned (see the
+// repository.CategorizationScope constants). What the owner picked by hand
+// stays. A row changes only when a rule matches and decides something else
+// than it has, so applying again changes nothing.
 func (s *CategorizationRuleService) Apply(ctx context.Context, userID int64, scope string) (ApplyResult, error) {
-	return s.apply(ctx, userID, scope, false)
+	var out ApplyResult
+	if s.db == nil {
+		return out, ErrInvalidApplyScope
+	}
+	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		receipt := model.ChangeReceipt{UserID: userID, Origin: model.OriginRules}
+		if err := repository.OpenReceipt(ctx, tx, &receipt); err != nil {
+			return err
+		}
+		var err error
+		if out, err = s.apply(ctx, repository.NewTransactionRepository(tx), userID, scope, false); err != nil {
+			return err
+		}
+		_, err = repository.CloseReceipt(ctx, tx, &receipt)
+		out.ReceiptID = receipt.ID
+		return err
+	})
+	return out, err
 }
 
 // Preview is Apply without writes: it reports how many rows the current rule
 // set would re-categorize so the user can see the impact before committing.
 func (s *CategorizationRuleService) Preview(ctx context.Context, userID int64, scope string) (ApplyResult, error) {
-	return s.apply(ctx, userID, scope, true)
+	if s.txRepo == nil {
+		return ApplyResult{}, ErrInvalidApplyScope
+	}
+	return s.apply(ctx, s.txRepo, userID, scope, true)
 }
 
-func (s *CategorizationRuleService) apply(ctx context.Context, userID int64, scope string, dryRun bool) (ApplyResult, error) {
-	if scope == "" {
-		scope = repository.CategorizationScopeAll
-	}
+func (s *CategorizationRuleService) apply(ctx context.Context, rows repository.TransactionRepository, userID int64, scope string, dryRun bool) (ApplyResult, error) {
+	result := ApplyResult{DryRun: dryRun}
 	switch scope {
-	case repository.CategorizationScopeAll,
+	case "", repository.CategorizationScopeAll,
 		repository.CategorizationScopeUncategorized,
 		repository.CategorizationScopePlaidDefault:
 	default:
-		return ApplyResult{}, ErrInvalidApplyScope
+		return result, ErrInvalidApplyScope
 	}
-	if s.txRepo == nil || s.db == nil {
-		// Wiring bug — Apply was called on a service without WithBulkApply.
-		// Return ErrInvalidApplyScope rather than panicking so the handler maps
-		// it to a 400; the router should always call WithBulkApply.
-		return ApplyResult{}, ErrInvalidApplyScope
-	}
-
 	stored, err := s.repo.List(ctx, userID)
 	if err != nil {
-		return ApplyResult{}, fmt.Errorf("load rules: %w", err)
+		return result, fmt.Errorf("load rules: %w", err)
 	}
 	rules := categorization.Compile(stored)
-
-	result := ApplyResult{DryRun: dryRun}
-	const chunkSize = 1000
-	afterID := int64(0)
-
-	for {
-		batch, err := s.txRepo.ListForCategorizationScope(ctx, userID, scope, afterID, chunkSize)
-		if err != nil {
-			return result, fmt.Errorf("scan transactions: %w", err)
+	scanned, err := rows.ListForCategorizationScope(ctx, userID, scope)
+	if err != nil {
+		return result, fmt.Errorf("scan transactions: %w", err)
+	}
+	for i := range scanned {
+		row := &scanned[i]
+		result.Scanned++
+		if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
+			result.SkippedManual++
+			continue
 		}
-		if len(batch) == 0 {
-			break
+		d, ok := categorization.Match(rules, row)
+		if !ok || d.SameAs(row) {
+			continue
 		}
-		// Wrap each chunk in its own DB transaction so a mid-chunk failure
-		// commits prior chunks' progress. Per-row Update lives behind a
-		// tx-bound repo so all writes hit the same Postgres transaction.
-		err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-			txRepo := repository.NewTransactionRepository(tx)
-			// Prior state of each row this chunk changes, recorded in the
-			// same transaction as the writes so the run can be undone (#565).
-			var changes []model.RuleApplyChange
-			for i := range batch {
-				row := &batch[i]
-				result.Scanned++
-				afterID = row.ID
-
-				if row.CategorizationMethod != nil && *row.CategorizationMethod == "manual" {
-					result.SkippedManual++
-					continue
-				}
-				d, ok := categorization.Match(rules, row)
-				if !ok || d.SameAs(row) {
-					continue
-				}
-				result.count(d, row)
-				if dryRun {
-					result.Updated++
-					continue
-				}
-				change := model.ChangeFromTransaction(row)
-				d.SetActions(row)
-				if err := txRepo.Update(ctx, row); err != nil {
-					return fmt.Errorf("update transaction %d: %w", row.ID, err)
-				}
-				change.AppliedUpdatedAt = row.UpdatedAt
-				changes = append(changes, change)
-				result.Updated++
-			}
-			if len(changes) == 0 {
-				return nil
-			}
-			runRepo := repository.NewRuleApplyRunRepository(tx)
-			if result.RunID == nil {
-				run := &model.RuleApplyRun{UserID: userID, Scope: scope}
-				if err := runRepo.Create(ctx, run); err != nil {
-					return fmt.Errorf("record apply run: %w", err)
-				}
-				result.RunID = &run.ID
-			}
-			if err := runRepo.AddChanges(ctx, *result.RunID, changes); err != nil {
-				return fmt.Errorf("record apply changes: %w", err)
-			}
-			return nil
-		})
-		if err != nil {
-			return result, err
+		result.count(d, row)
+		result.Updated++
+		if dryRun {
+			continue
 		}
-		if len(batch) < chunkSize {
-			break
+		d.SetActions(row)
+		if err := rows.Update(ctx, row); err != nil {
+			return result, fmt.Errorf("update transaction %d: %w", row.ID, err)
 		}
 	}
 	return result, nil
-}
-
-// ApplyRuns returns the last run the owner started and the last automatic one,
-// newest first, leaving out what was undone (#565).
-func (s *CategorizationRuleService) ApplyRuns(ctx context.Context, userID int64) ([]model.RuleApplyRun, error) {
-	return repository.NewRuleApplyRunRepository(s.db).Undoable(ctx, userID)
-}
-
-// UndoApply reverts one apply run (#565): every row it changed
-// gets its prior category, provenance, merchant, hidden and tag state
-// back, in one DB transaction. A row modified since the run (a manual edit, a
-// sync merge, a later rule at import) is kept as it is and counted in
-// RowsKept, so a later run over other rows does not stand in the way. Amounts
-// and balances are never touched — a rule run doesn't change them. Undoing
-// twice is ErrRuleApplyNotUndoable.
-func (s *CategorizationRuleService) UndoApply(ctx context.Context, userID, runID int64) (*model.RuleApplyRun, error) {
-	if s.db == nil {
-		return nil, ErrRuleApplyRunNotFound
-	}
-	var out *model.RuleApplyRun
-	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		runRepo := repository.NewRuleApplyRunRepository(tx)
-		run, err := runRepo.GetForUpdate(ctx, userID, runID)
-		if errors.Is(err, repository.ErrNotFound) {
-			return ErrRuleApplyRunNotFound
-		}
-		if err != nil {
-			return err
-		}
-		if run.UndoneAt != nil {
-			return ErrRuleApplyNotUndoable
-		}
-		restored, err := runRepo.Restore(ctx, userID, run.ID)
-		if err != nil {
-			return fmt.Errorf("restore transactions: %w", err)
-		}
-		categories := repository.NewCategoryRepository(tx)
-		// Delete children before parents so an unused proposed parent+child
-		// pair is removed completely on undo.
-		for i := len(run.CreatedCategories) - 1; i >= 0; i-- {
-			id := run.CreatedCategories[i]
-			// The whole family files under one list. The lock keeps anyone
-			// from starting to use the category in between.
-			if err := tx.Exec("SELECT 1 FROM categories WHERE id = ? FOR UPDATE", id).Error; err != nil {
-				return err
-			}
-			usage, e := categories.GlobalUsage(ctx, id)
-			if e != nil {
-				return e
-			}
-			if usage == (repository.CategoryUsage{}) {
-				deleted := tx.Where("user_id=? AND id=? AND updated_at=created_at", userID, id).Delete(&model.Category{})
-				if deleted.Error != nil {
-					return deleted.Error
-				}
-				if deleted.RowsAffected == 0 {
-					run.RetainedCategories++
-				}
-			} else {
-				run.RetainedCategories++
-			}
-		}
-		if err := runRepo.MarkUndone(ctx, run, time.Now().UTC(), restored, run.RowsChanged-restored); err != nil {
-			return fmt.Errorf("mark run undone: %w", err)
-		}
-		out = run
-		return nil
-	})
-	if err != nil {
-		return nil, err
-	}
-	return out, nil
 }

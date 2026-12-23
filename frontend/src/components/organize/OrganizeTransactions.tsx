@@ -85,7 +85,7 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
             </ul>
           </div>}
           <div className="flex flex-wrap items-center gap-4">
-            {saved.runId && <button type="button" disabled={!!busy} className={link} onClick={() => void o.undo(saved.runId!)}>Undo</button>}
+            {saved.receiptId && <button type="button" disabled={!!busy} className={link} onClick={() => void o.undo(saved.receiptId!)}>Undo</button>}
             {!!view?.groups.length && <button type="button" disabled={!!busy} className={link}
               onClick={() => { setStep(1); o.reviewRest() }}>Review the rest</button>}
           </div>

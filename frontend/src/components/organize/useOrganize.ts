@@ -1,14 +1,14 @@
 import { isAxiosError } from 'axios'
 import { useCallback, useEffect, useState } from 'react'
 import { deleteCategory, updateCategory } from '../../api/categories'
-import { undoApplyRun } from '../../api/categorizationRules'
+import { undoChange } from '../../api/changes'
 import { updateUserSettings } from '../../api/userSettings'
 import {
   applyOrganize, discardOrganizeRun, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun, startOrganizeRun,
 } from '../../api/organize'
 import { decisions, emptyDraft, forget, hasDecisions, leftText, mergeCategory, transactions, type OrganizeDraft, type OrganizeRow } from '../../lib/organize'
 import { clearOrganizeDraft, loadOrganizeDraft, saveOrganizeDraft } from '../../lib/organizeDraft'
-import { formatUndoResult } from '../../lib/ruleChanges'
+import { formatUndone } from '../../lib/ruleChanges'
 import type { CategorySuggestion, OrganizeEstimate, OrganizeRun, OrganizeView } from '../../types/organize'
 
 export const analysisErrors: Record<string, string> = {
@@ -32,7 +32,7 @@ function explain(err: unknown, task: string): string {
 
 export const active = (run?: OrganizeRun | null) => run?.state === 'running' || run?.state === 'paused'
 
-export type Saved = { runId: number | null, count: number, skipped: number, refused: { merchant: string, reason: string }[] }
+export type Saved = { receiptId?: number, count: number, skipped: number, refused: { merchant: string, reason: string }[] }
 
 // useOrganize holds everything behind the Organize dialog: what the server
 // suggests, what the owner decided so far and the analysis in progress.
@@ -175,7 +175,7 @@ export function useOrganize(userId: number, onChange: () => void) {
     onChange()
     setView(undefined)
     setSaved({
-      runId: result.run_id, count: done.filter(t => !skipped.has(t.id)).length, skipped: skipped.size,
+      receiptId: result.receipt_id, count: done.filter(t => !skipped.has(t.id)).length, skipped: skipped.size,
       refused: rows.filter(r => refused.has(r.key)).map(r => ({ merchant: r.group.merchant, reason: refused.get(r.key)! })),
     })
     // Transactions may have changed meanwhile, so the server says what is left.
@@ -183,12 +183,12 @@ export function useOrganize(userId: number, onChange: () => void) {
     await attempt('Checking what is left…', 'load your transactions', load)
   })
 
-  const undo = (runId: number) => attempt('', 'undo the last run', async () => {
-    const result = await undoApplyRun(runId)
+  const undo = (receiptId: number) => attempt('', 'undo the last run', async () => {
+    const result = await undoChange(receiptId)
     setSaved(undefined)
     onChange()
     await load()
-    setMessage(formatUndoResult(result) + (result.retained_categories ? ' Categories still in use were kept.' : ''))
+    setMessage(formatUndone(result))
   })
 
   // Accepting a category suggestion is an ordinary category edit. It returns

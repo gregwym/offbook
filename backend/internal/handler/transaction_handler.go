@@ -47,7 +47,6 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 	g.DELETE("/transactions/:id", h.Delete)
 	// Bulk category / hide edit and its undo (#567).
 	g.POST("/transactions/bulk-edit", h.BulkEdit)
-	g.POST("/transactions/bulk-edit/undo", h.BulkUndo)
 	// Category splits (#438): replace-all; empty array clears.
 	g.PUT("/transactions/:id/splits", h.ReplaceSplits)
 	// CSV statement import is account-scoped (#330): the account fixes the

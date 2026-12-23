@@ -59,7 +59,7 @@ export const handlers = [
     HttpResponse.json({ data: { scanned: 0, matched: 0, would_change: 0, would_rename: 0, would_hide: 0, would_tag: 0, skipped_manual: 0, samples: [] } }),
   ),
   // No rules were ever re-applied, so nothing to undo (#565).
-  http.get(`${API}/categorization-rules/apply-runs`, () => HttpResponse.json({ data: [], total: 0 })),
+  http.get(`${API}/changes/runs`, () => HttpResponse.json({ data: [], total: 0 })),
 
   // Reports; the household's are the same routes with ?scope=household
   http.get(`${API}/dashboard/accounts`, () => list(fx.accountBalances)),

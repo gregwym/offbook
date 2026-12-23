@@ -49,9 +49,9 @@ function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}, rest
     http.post(`${API}/organize/apply`, async ({ request }) => {
       sent.push(['apply', (await request.json() as { decisions: unknown }).decisions])
       state.view = rest
-      return ok({ run_id: 8, updated: 1, ...applied })
+      return ok({ receipt_id: 8, updated: 1, ...applied })
     }),
-    http.post(`${API}/categorization-rules/apply-runs/8/undo`, () => ok({ rows_restored: 1 })),
+    http.post(`${API}/changes/8/undo`, () => ok({ restored: 1, kept: 0, kept_categories: 0 })),
   )
   return { state, sent }
 }
@@ -130,7 +130,7 @@ it('keeps every choice through a reload, a failed save and a refused merchant', 
 })
 
 it('says what was split meanwhile, and does not save twice', async () => {
-  const { sent } = serve(view([cafe]), { updated: 0, run_id: null, skipped: [1] }, view([kiosk]))
+  const { sent } = serve(view([cafe]), { updated: 0, receipt_id: undefined, skipped: [1] }, view([kiosk]))
   await open()
   press('Continue')
   server.use(http.get(`${API}/organize`, () => HttpResponse.json({ error: 'database is busy' }, { status: 503 }), { once: true }))

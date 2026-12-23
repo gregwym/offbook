@@ -551,12 +551,12 @@ type BulkEditInput struct {
 	Hidden        *bool
 }
 
-// BulkEditResult reports a bulk edit. Undo holds the prior state of every
-// changed row; posting it back to BulkUndo reverts exactly this edit.
+// BulkEditResult reports a bulk edit. ReceiptID undoes it and is left out when
+// nothing changed.
 type BulkEditResult struct {
-	Updated      int                        `json:"updated"`
-	SkippedSplit int                        `json:"skipped_split"`
-	Undo         []repository.BulkEditPrior `json:"undo"`
+	ReceiptID    int64 `json:"receipt_id,omitempty"`
+	Updated      int   `json:"updated"`
+	SkippedSplit int   `json:"skipped_split"`
 }
 
 // BulkEdit sets or clears the category of, or hides/unhides, the selected
@@ -586,45 +586,14 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 			return nil, err
 		}
 	}
-	prior, skipped, err := s.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
+	res, err := s.repo.BulkEdit(ctx, userID, ids, repository.BulkEdit{
 		CategoryID: in.CategoryID, ClearCategory: in.ClearCategory, Hidden: in.Hidden,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("bulk edit: %w", err)
 	}
-	if prior == nil {
-		prior = []repository.BulkEditPrior{}
-	}
-	return &BulkEditResult{Updated: len(prior), SkippedSplit: skipped, Undo: prior}, nil
+	return new(BulkEditResult(res)), nil
 }
-
-// BulkUndo reverts a bulk edit from its Undo list (#567). A row changed since
-// the edit (a manual edit, a sync merge, a rule run) is kept as it is.
-// Returns how many rows were restored.
-func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior []repository.BulkEditPrior) (int, error) {
-	if len(prior) == 0 {
-		return 0, ErrNoTransactions
-	}
-	for _, p := range prior {
-		if p.CategorizationMethod != nil && !validCategorizationMethod[*p.CategorizationMethod] {
-			return 0, ErrInvalidBulkEdit
-		}
-		// The undo list is client-supplied: a restored category must be one
-		// the user may reference (#573), so a bad id is a 400, not an FK 500.
-		if p.CategoryID != nil {
-			if err := s.assertCategoryExists(ctx, userID, *p.CategoryID); err != nil {
-				return 0, err
-			}
-		}
-	}
-	n, err := s.repo.BulkRestore(ctx, userID, prior)
-	if err != nil {
-		return 0, fmt.Errorf("bulk undo: %w", err)
-	}
-	return n, nil
-}
-
-var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "history": true, "plaid_default": true, model.CategorizationGuess: true}
 
 // SoftDelete removes an entry. The two sides of a trade go together.
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {

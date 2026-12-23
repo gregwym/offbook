@@ -2,7 +2,6 @@ package service_test
 
 import (
 	"context"
-	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -10,13 +9,13 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/records"
 )
 
-// TestCategorizationRuleService_UndoApply covers #565: a committed bulk
+// TestCategorizationRuleService_Undo covers #565: a committed bulk
 // apply can be reverted to exactly the prior state of every row it changed.
-func TestCategorizationRuleService_UndoApply(t *testing.T) {
+func TestCategorizationRuleService_Undo(t *testing.T) {
 	type fixture struct {
 		svc                          *service.CategorizationRuleService
 		userID, accountID, targetCat int64
@@ -25,9 +24,6 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 	}
 	setup := func(t *testing.T) (fixture, func(...func(*model.Transaction)) *model.Transaction, func(id int64) model.Transaction) {
 		svc, userID, accountID, targetCat, g := newRuleApplySvc(t)
-		t.Cleanup(func() {
-			g.Exec("DELETE FROM rule_apply_runs WHERE user_id = ?", userID)
-		})
 		prior := &model.Category{Name: "UndoPrior", Slug: "undo-prior-" + time.Now().Format("150405.000000")}
 		if err := g.Create(prior).Error; err != nil {
 			t.Fatalf("seed category: %v", err)
@@ -70,25 +66,21 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
-		if res.Updated != 1 || res.RunID == nil {
-			t.Fatalf("Apply result = %+v, want 1 updated with a run id", res)
+		if res.Updated != 1 || res.ReceiptID == 0 {
+			t.Fatalf("Apply result = %+v, want 1 updated with a receipt", res)
 		}
 		applied := load(row.ID)
 		if applied.HiddenAt == nil || *applied.CategoryID != f.targetCat {
 			t.Fatalf("apply did not take effect: %+v", applied)
 		}
 
-		runs, err := f.svc.ApplyRuns(ctx, f.userID)
-		if err != nil || len(runs) != 1 || runs[0].ID != *res.RunID || runs[0].RowsChanged != 1 {
-			t.Fatalf("ApplyRuns = %+v, %v", runs, err)
+		runs := lastRuns(t, f.g, f.userID)
+		if len(runs) != 1 || runs[0].ID != res.ReceiptID || runs[0].Changed != 1 || runs[0].Origin != model.OriginRules {
+			t.Fatalf("LastRuns = %+v", runs)
 		}
 
-		run, err := f.svc.UndoApply(ctx, f.userID, *res.RunID)
-		if err != nil {
-			t.Fatalf("UndoApply: %v", err)
-		}
-		if run.UndoneAt == nil || *run.RowsRestored != 1 || *run.RowsKept != 0 {
-			t.Fatalf("undo run = %+v", run)
+		if restored, kept := undo(t, f.g, f.userID, res.ReceiptID); restored != 1 || kept != 0 {
+			t.Fatalf("restored/kept = %d/%d, want 1/0", restored, kept)
 		}
 		after := load(row.ID)
 		if after.CategoryID == nil || *after.CategoryID != f.priorCat {
@@ -135,12 +127,8 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 			t.Fatalf("manual edit: %v", err)
 		}
 
-		run, err := f.svc.UndoApply(ctx, f.userID, *res.RunID)
-		if err != nil {
-			t.Fatalf("UndoApply: %v", err)
-		}
-		if *run.RowsRestored != 1 || *run.RowsKept != 1 {
-			t.Fatalf("restored/kept = %d/%d, want 1/1", *run.RowsRestored, *run.RowsKept)
+		if restored, kept := undo(t, f.g, f.userID, res.ReceiptID); restored != 1 || kept != 1 {
+			t.Fatalf("restored/kept = %d/%d, want 1/1", restored, kept)
 		}
 		if got := load(edited.ID); got.CategoryID == nil || *got.CategoryID != f.priorCat || got.HiddenAt == nil {
 			t.Errorf("edited row was overwritten: %+v", got)
@@ -150,45 +138,39 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		}
 	})
 
-	t.Run("each run can be undone once, in any order", func(t *testing.T) {
+	t.Run("runs can be undone in any order", func(t *testing.T) {
 		f, mk, load := setup(t)
 		ctx := context.Background()
 		mine := mk(withDescription("UNDOME first"))
 		first, err := f.svc.Apply(ctx, f.userID, "")
-		if err != nil || first.RunID == nil {
+		if err != nil || first.ReceiptID == 0 {
 			t.Fatalf("Apply 1 = %+v, %v", first, err)
 		}
 		theirs := mk(withDescription("UNDOME second"))
 		second, err := f.svc.Apply(ctx, f.userID, "")
-		if err != nil || second.RunID == nil || second.Updated != 1 {
+		if err != nil || second.ReceiptID == 0 || second.Updated != 1 {
 			t.Fatalf("Apply 2 = %+v, %v", second, err)
 		}
 		// An automatic run afterwards does not take the owner's away.
-		if err := f.g.Model(&model.RuleApplyRun{}).Where("id = ?", *second.RunID).Update("scope", repository.ApplyScopeAuto).Error; err != nil {
+		if err := f.g.Model(&model.ChangeReceipt{}).Where("id = ?", second.ReceiptID).Update("origin", model.OriginAuto).Error; err != nil {
 			t.Fatal(err)
 		}
 		undoable := func(want ...int64) {
 			t.Helper()
-			runs, err := f.svc.ApplyRuns(ctx, f.userID)
 			var got []int64
-			for _, run := range runs {
+			for _, run := range lastRuns(t, f.g, f.userID) {
 				got = append(got, run.ID)
 			}
-			if err != nil || !slices.Equal(got, want) {
-				t.Errorf("undoable %v, %v; want %v", got, err, want)
+			if !slices.Equal(got, want) {
+				t.Errorf("undoable %v; want %v", got, want)
 			}
 		}
-		undoable(*second.RunID, *first.RunID)
-		if _, err := f.svc.UndoApply(ctx, f.userID, *first.RunID); err != nil {
-			t.Fatalf("undo the older run: %v", err)
-		}
+		undoable(second.ReceiptID, first.ReceiptID)
+		undo(t, f.g, f.userID, first.ReceiptID)
 		if load(mine.ID).CategoryID != nil || load(theirs.ID).CategoryID == nil {
 			t.Error("only the rows of the older run come back")
 		}
-		undoable(*second.RunID)
-		if _, err := f.svc.UndoApply(ctx, f.userID, *first.RunID); !errors.Is(err, service.ErrRuleApplyNotUndoable) {
-			t.Errorf("second undo err = %v, want ErrRuleApplyNotUndoable", err)
-		}
+		undoable(second.ReceiptID)
 	})
 
 	t.Run("dry run and no-op runs record nothing", func(t *testing.T) {
@@ -196,35 +178,27 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		ctx := context.Background()
 		mk(withDescription("UNDOME dry"))
 		preview, err := f.svc.Preview(ctx, f.userID, "")
-		if err != nil || preview.RunID != nil {
-			t.Fatalf("Preview = %+v, %v; want no run id", preview, err)
+		if err != nil || preview.ReceiptID != 0 {
+			t.Fatalf("Preview = %+v, %v; want no receipt", preview, err)
 		}
-		if runs, err := f.svc.ApplyRuns(ctx, f.userID); err != nil || len(runs) != 0 {
-			t.Fatalf("ApplyRuns after preview = %+v, %v", runs, err)
+		if runs := lastRuns(t, f.g, f.userID); len(runs) != 0 {
+			t.Fatalf("runs after preview = %+v", runs)
 		}
 		if _, err := f.svc.Apply(ctx, f.userID, ""); err != nil {
 			t.Fatalf("Apply: %v", err)
 		}
 		again, err := f.svc.Apply(ctx, f.userID, "")
-		if err != nil || again.Updated != 0 || again.RunID != nil {
+		if err != nil || again.Updated != 0 || again.ReceiptID != 0 {
 			t.Fatalf("idempotent re-apply = %+v, %v; want 0 updated, no run", again, err)
 		}
 	})
+}
 
-	t.Run("another user's run is not found", func(t *testing.T) {
-		f, mk, _ := setup(t)
-		other, _, _ := setup(t)
-		ctx := context.Background()
-		mk(withDescription("UNDOME mine"))
-		res, err := f.svc.Apply(ctx, f.userID, "")
-		if err != nil || res.RunID == nil {
-			t.Fatalf("Apply = %+v, %v", res, err)
-		}
-		if _, err := f.svc.UndoApply(ctx, other.userID, *res.RunID); !errors.Is(err, service.ErrRuleApplyRunNotFound) {
-			t.Errorf("cross-user undo err = %v, want ErrRuleApplyRunNotFound", err)
-		}
-		if runs, err := f.svc.ApplyRuns(ctx, other.userID); err != nil || len(runs) != 0 {
-			t.Errorf("cross-user runs = %+v, %v", runs, err)
-		}
-	})
+func lastRuns(t *testing.T, g *gorm.DB, userID int64) []records.Run {
+	t.Helper()
+	runs, err := records.New(g, nil).LastRuns(context.Background(), userID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return runs
 }

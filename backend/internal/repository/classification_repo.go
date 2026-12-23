@@ -148,8 +148,9 @@ func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) 
 	return unsettled(r.db.WithContext(ctx).Model(&model.Transaction{})).
 		Where("transactions.restored_after_user_delete_at IS NULL").
 		Where("transactions.created_at >= ? AND transactions.transaction_date >= ?", since, since.UTC().Format(time.DateOnly)).
-		Where(`NOT EXISTS (SELECT 1 FROM rule_apply_changes c JOIN rule_apply_runs u ON u.id = c.run_id
-			WHERE c.transaction_id = transactions.id AND u.scope = ? AND u.undone_at IS NOT NULL)`, ApplyScopeAuto)
+		Where(`NOT EXISTS (SELECT 1 FROM record_changes c JOIN change_receipts r ON r.id = c.receipt_id
+			JOIN change_receipts u ON u.undo_of = r.id
+			WHERE c.table_name = 'transactions' AND c.row_id = transactions.id AND r.origin = ?)`, model.OriginAuto)
 }
 
 // Rows lists the unsettled transactions. With everything also those that a
@@ -179,11 +180,12 @@ func (r ClassificationRepository) History(ctx context.Context, uid, accountID in
 		return nil, nil, err
 	}
 	var ids []int64
-	err := db.Raw(`SELECT DISTINCT t.id FROM rule_apply_changes c
-		JOIN rule_apply_runs u ON u.id = c.run_id AND u.scope = ? AND u.undone_at IS NULL
-		JOIN transactions t ON t.id = c.transaction_id
-		WHERE u.user_id = ? AND t.account_id = ? AND t.categorization_method = 'manual'`,
-		ApplyScopeAuto, uid, accountID).Scan(&ids).Error
+	err := db.Raw(`SELECT DISTINCT t.id FROM record_changes c
+		JOIN change_receipts r ON r.id = c.receipt_id AND r.origin = ? AND r.undo_of IS NULL
+			AND NOT EXISTS (SELECT 1 FROM change_receipts u WHERE u.undo_of = r.id)
+		JOIN transactions t ON t.id = c.row_id AND c.table_name = 'transactions'
+		WHERE r.user_id = ? AND t.account_id = ? AND t.categorization_method = 'manual'`,
+		model.OriginAuto, uid, accountID).Scan(&ids).Error
 	corrected := make(map[int64]bool, len(ids))
 	for _, id := range ids {
 		corrected[id] = true

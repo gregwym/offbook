@@ -34,9 +34,9 @@ type Refused struct {
 }
 
 type Applied struct {
-	// RunID identifies the change for undo; nil when nothing changed.
-	RunID   *int64 `json:"run_id"`
-	Updated int    `json:"updated"`
+	// ReceiptID undoes the change. It is left out when nothing changed.
+	ReceiptID int64 `json:"receipt_id,omitempty"`
+	Updated   int   `json:"updated"`
 	// Skipped lists transactions that were removed or split meanwhile, so the
 	// chosen category does not apply to them.
 	Skipped []int64   `json:"skipped,omitempty"`
@@ -57,6 +57,10 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 		ids = append(ids, d.TransactionIDs...)
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		receipt := model.ChangeReceipt{UserID: uid, Origin: model.OriginOrganize}
+		if err := repository.OpenReceipt(ctx, tx, &receipt); err != nil {
+			return err
+		}
 		// Lock first, so that nobody splits or removes a transaction between
 		// this check and the save.
 		if _, err := lockRows(ctx, tx, uid, ids); err != nil {
@@ -66,7 +70,7 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 		if err != nil {
 			return err
 		}
-		w := writer{tx: tx, run: model.RuleApplyRun{UserID: uid, Scope: repository.ApplyScopeOrganize}}
+		transactions := repository.NewTransactionRepository(tx)
 		created := map[string]int64{}
 		for _, d := range decisions {
 			// A new category is made only for transactions that are still
@@ -88,7 +92,7 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 			switch {
 			case d.Keep || !fits:
 			case d.New != nil:
-				if category, reason, err = w.create(ctx, uid, cats, created, *d.New); err != nil {
+				if category, reason, err = create(ctx, tx, uid, cats, created, *d.New); err != nil {
 					return err
 				}
 			case category == 0:
@@ -105,24 +109,19 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 				if splits[t.ID] {
 					continue
 				}
-				change := model.ChangeFromTransaction(t)
 				if !d.Keep {
 					t.CategoryID = &category
 				}
 				// Leaving it uncategorized is a choice like any other.
 				t.CategorizationMethod, t.CategorizationRuleID = new("manual"), nil
-				if err := w.save(ctx, t, change); err != nil {
+				if err := transactions.Update(ctx, t); err != nil {
 					return err
 				}
 			}
 		}
-		if err := w.record(ctx); err != nil {
-			return err
-		}
-		if len(w.changes) > 0 {
-			out.RunID, out.Updated = &w.run.ID, len(w.changes)
-		}
-		return nil
+		out.Updated, err = repository.CloseReceipt(ctx, tx, &receipt)
+		out.ReceiptID = receipt.ID
+		return err
 	})
 	return out, err
 }
@@ -131,7 +130,11 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 // to make.
 func (s *Service) settle(ctx context.Context, b *book) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		w := writer{tx: tx, run: model.RuleApplyRun{UserID: b.uid, Scope: repository.ApplyScopeAuto}}
+		receipt := model.ChangeReceipt{UserID: b.uid, Origin: model.OriginAuto}
+		if err := repository.OpenReceipt(ctx, tx, &receipt); err != nil {
+			return err
+		}
+		transactions := repository.NewTransactionRepository(tx)
 		for _, g := range b.groups {
 			to := g.suggested
 			if !to.sure || to.category == 0 {
@@ -157,14 +160,14 @@ func (s *Service) settle(ctx context.Context, b *book) error {
 				if !t.Unsettled() || !t.UpdatedAt.Equal(seen[t.ID]) {
 					continue
 				}
-				change := model.ChangeFromTransaction(t)
 				t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = &to.category, &method, nil
-				if err := w.save(ctx, t, change); err != nil {
+				if err := transactions.Update(ctx, t); err != nil {
 					return err
 				}
 			}
 		}
-		return w.record(ctx)
+		_, err := repository.CloseReceipt(ctx, tx, &receipt)
+		return err
 	})
 }
 
@@ -177,40 +180,12 @@ func lockRows(ctx context.Context, tx *gorm.DB, uid int64, ids []int64) ([]model
 	return rows, err
 }
 
-// writer saves category changes and records them as one run to undo.
-type writer struct {
-	tx      *gorm.DB
-	run     model.RuleApplyRun
-	changes []model.RuleApplyChange
-}
-
-func (w *writer) save(ctx context.Context, t *model.Transaction, before model.RuleApplyChange) error {
-	if err := repository.NewTransactionRepository(w.tx).Update(ctx, t); err != nil {
-		return err
-	}
-	before.AppliedUpdatedAt = t.UpdatedAt
-	w.changes = append(w.changes, before)
-	return nil
-}
-
-func (w *writer) record(ctx context.Context) error {
-	if len(w.changes) == 0 {
-		return nil
-	}
-	repo := repository.NewRuleApplyRunRepository(w.tx)
-	if err := repo.Create(ctx, &w.run); err != nil {
-		return err
-	}
-	return repo.AddChanges(ctx, w.run.ID, w.changes)
-}
-
 // create makes a new category, and its new parent, once per submission. A
 // name that exists by now is that category. It runs in a savepoint: a refused
 // name leaves the other decisions intact and explains itself.
-func (w *writer) create(ctx context.Context, uid int64, cats categories, created map[string]int64, in NewCategory) (id int64, refused string, err error) {
-	var ids []int64
+func create(ctx context.Context, tx *gorm.DB, uid int64, cats categories, created map[string]int64, in NewCategory) (id int64, refused string, err error) {
 	made := map[string]int64{}
-	err = w.tx.Transaction(func(tx *gorm.DB) error {
+	err = tx.Transaction(func(tx *gorm.DB) error {
 		svc := service.NewCategoryService(tx)
 		ensure := func(name string, parent int64) (int64, error) {
 			key := digest(strings.ToLower(squash(name)), parent)
@@ -231,7 +206,6 @@ func (w *writer) create(ctx context.Context, uid int64, cats categories, created
 				return 0, err
 			}
 			made[key] = c.ID
-			ids = append(ids, c.ID)
 			return c.ID, nil
 		}
 		parent := value(in.ParentID)
@@ -256,6 +230,5 @@ func (w *writer) create(ctx context.Context, uid int64, cats categories, created
 	for key, id := range made {
 		created[key] = id
 	}
-	w.run.CreatedCategories = append(w.run.CreatedCategories, ids...)
 	return id, "", nil
 }

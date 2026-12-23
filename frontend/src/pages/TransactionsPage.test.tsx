@@ -446,31 +446,25 @@ describe('TransactionsPage bulk edit (#567)', () => {
       hidden_at: null as string | null,
     }))
     const bodies: unknown[] = []
+    const receipts: typeof rows[] = []
     server.use(
       http.get(`${API}/transactions`, () => HttpResponse.json({ data: rows, total: rows.length })),
       http.post(`${API}/transactions/bulk-edit`, async ({ request }) => {
         const body = (await request.json()) as { ids: number[]; category_id?: number; hidden?: boolean }
         bodies.push(body)
-        const undo = rows.filter((t) => body.ids.includes(t.id)).map((t) => ({
-          id: t.id, category_id: t.category_id, categorization_method: null, categorization_rule_id: null,
-          hidden_at: t.hidden_at, updated_at: '2026-10-21T00:00:00Z',
-        }))
+        const before = rows.filter((t) => body.ids.includes(t.id)).map((t) => ({ ...t }))
+        receipts.push(before)
         for (const t of rows) {
           if (!body.ids.includes(t.id)) continue
           if (body.category_id !== undefined) t.category_id = body.category_id
           if (body.hidden !== undefined) t.hidden_at = body.hidden ? '2026-10-21T00:00:00Z' : null
         }
-        return HttpResponse.json({ data: { updated: undo.length, skipped_split: 0, undo } })
+        return HttpResponse.json({ data: { updated: before.length, skipped_split: 0, receipt_id: receipts.length } })
       }),
-      http.post(`${API}/transactions/bulk-edit/undo`, async ({ request }) => {
-        const body = (await request.json()) as { undo: { id: number; category_id: number | null; hidden_at: string | null }[] }
-        bodies.push(body)
-        for (const p of body.undo) {
-          const t = rows.find((r) => r.id === p.id)!
-          t.category_id = p.category_id
-          t.hidden_at = p.hidden_at
-        }
-        return HttpResponse.json({ data: { restored: body.undo.length, kept: 0 } })
+      http.post(`${API}/changes/:id/undo`, ({ params }) => {
+        const before = receipts[Number(params.id) - 1]
+        for (const row of before) Object.assign(rows.find((r) => r.id === row.id)!, row)
+        return HttpResponse.json({ data: { restored: before.length, kept: 0, kept_categories: 0 } })
       }),
     )
     return { rows, bodies }

@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { useStore } from 'zustand'
 import { transactionCount } from '../lib/transactionRows'
 import type { TransactionsStore } from '../store/transactionsStore'
-import type { BulkEditAction, BulkEditPrior } from '../types/transaction'
+import type { BulkEditAction } from '../types/transaction'
 
 export type TransactionActions = ReturnType<typeof useTransactionActions>
 
@@ -12,7 +12,7 @@ type Outcome = { message: string; undo?: () => Promise<void> }
 // the selection and the last outcome with its undo. A failure is shown by the
 // store.
 export function useTransactionActions(store: TransactionsStore) {
-  const { bulkEdit, undoBulkEdit } = useStore(store)
+  const { bulkEdit, undo } = useStore(store)
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [outcome, setOutcome] = useState<Outcome | null>(null)
   const [busy, setBusy] = useState(false)
@@ -28,8 +28,8 @@ export function useTransactionActions(store: TransactionsStore) {
     }
   }
 
-  const undoEdit = (undo: BulkEditPrior[]) => run(async () => {
-    const { restored, kept } = await undoBulkEdit(undo)
+  const undoEdit = (receiptID: number) => run(async () => {
+    const { restored, kept } = await undo(receiptID)
     const note = kept > 0 ? ` ${kept} you changed since ${kept === 1 ? 'was kept as it is' : 'were kept as they are'}.` : ''
     return { message: `Undone: ${transactionCount(restored)} restored.${note}` }
   })
@@ -39,12 +39,12 @@ export function useTransactionActions(store: TransactionsStore) {
   const edit = async (ids: number[], action: BulkEditAction, done: (count: string) => string) => {
     if (ids.length === 0) return
     await run(async () => {
-      const { updated, skipped_split: split, undo } = await bulkEdit(ids, action)
+      const { updated, skipped_split: split, receipt_id: receiptID } = await bulkEdit(ids, action)
       setSelected(new Set())
       const note = split > 0 ? ` ${split} split transaction${split === 1 ? '' : 's'} skipped: set ${split === 1 ? 'its' : 'their'} category on the split lines.` : ''
-      return updated === 0
+      return !receiptID
         ? { message: `Nothing to change: the selection already matches.${note}` }
-        : { message: `${done(transactionCount(updated))}${note}`, undo: () => undoEdit(undo) }
+        : { message: `${done(transactionCount(updated))}${note}`, undo: () => undoEdit(receiptID) }
     })
   }
 

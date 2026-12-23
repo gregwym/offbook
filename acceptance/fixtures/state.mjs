@@ -144,8 +144,6 @@ export async function deleteThrowawayUsers(suite) {
         await client.query('DELETE FROM savings_goals WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM budgets WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM categorization_rules WHERE user_id = ANY($1::bigint[])', [ids])
-        await client.query('DELETE FROM rule_apply_changes WHERE run_id IN (SELECT id FROM rule_apply_runs WHERE user_id = ANY($1::bigint[]))', [ids])
-        await client.query('DELETE FROM rule_apply_runs WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM classification_runs WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM positions WHERE user_id = ANY($1::bigint[])', [ids])
         await client.query('DELETE FROM account_balance_observations WHERE user_id = ANY($1::bigint[])', [ids])

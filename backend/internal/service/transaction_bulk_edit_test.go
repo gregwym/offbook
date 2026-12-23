@@ -11,6 +11,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/records"
 )
 
 // TestTransactionService_BulkEdit covers #567: one category or hide edit over
@@ -67,7 +68,7 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		if err != nil {
 			t.Fatalf("BulkEdit: %v", err)
 		}
-		if res.Updated != 3 || res.SkippedSplit != 1 || len(res.Undo) != 3 {
+		if res.Updated != 3 || res.SkippedSplit != 1 || res.ReceiptID == 0 {
 			t.Fatalf("result = %+v, want 3 updated, 1 split skipped", res)
 		}
 		for _, id := range []int64{ruled.ID, plaid.ID, bare.ID} {
@@ -91,9 +92,8 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		if _, err := svc.Update(ctx, userID, bare.ID, service.UpdateTransactionInput{CategoryID: new(other.ID)}); err != nil {
 			t.Fatalf("Update: %v", err)
 		}
-		n, err := svc.BulkUndo(ctx, userID, res.Undo)
-		if err != nil || n != 2 {
-			t.Fatalf("BulkUndo = %d, %v; want 2 restored", n, err)
+		if restored, kept := undo(t, g, userID, res.ReceiptID); restored != 2 || kept != 1 {
+			t.Fatalf("undo restored %d and kept %d, want 2 and 1", restored, kept)
 		}
 		if row := load(ruled.ID); row.CategoryID == nil || *row.CategoryID != other.ID ||
 			*row.CategorizationMethod != "rule" || row.CategorizationRuleID == nil || *row.CategorizationRuleID != rule.ID {
@@ -105,8 +105,8 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		if row := load(bare.ID); row.CategoryID == nil || *row.CategoryID != other.ID {
 			t.Errorf("row edited after the bulk edit was overwritten by undo: %+v", row)
 		}
-		if n, err := svc.BulkUndo(ctx, userID, res.Undo); err != nil || n != 0 {
-			t.Errorf("second undo = %d, %v; want 0 (already restored)", n, err)
+		if restored, kept := undo(t, g, userID, res.ReceiptID); restored != 2 || kept != 1 {
+			t.Errorf("undoing again says %d and %d, want the same answer", restored, kept)
 		}
 	})
 
@@ -131,11 +131,11 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 			t.Fatal("rows not hidden")
 		}
 		// Hiding again changes nothing.
-		if again, err := svc.BulkEdit(ctx, userID, []int64{a.ID}, service.BulkEditInput{Hidden: new(true)}); err != nil || again.Updated != 0 {
+		if again, err := svc.BulkEdit(ctx, userID, []int64{a.ID}, service.BulkEditInput{Hidden: new(true)}); err != nil || again.Updated != 0 || again.ReceiptID != 0 {
 			t.Errorf("re-hide = %+v, %v; want 0 updated", again, err)
 		}
-		if n, err := svc.BulkUndo(ctx, userID, res.Undo); err != nil || n != 2 {
-			t.Fatalf("undo hide = %d, %v", n, err)
+		if restored, _ := undo(t, g, userID, res.ReceiptID); restored != 2 {
+			t.Fatalf("undo hide restored %d", restored)
 		}
 		if load(a.ID).HiddenAt != nil {
 			t.Error("undo did not unhide")
@@ -152,7 +152,7 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		}
 	})
 
-	t.Run("another user's rows and rules are untouchable", func(t *testing.T) {
+	t.Run("another user's rows are untouchable", func(t *testing.T) {
 		otherUser := seedTestUser(t, g)
 		acc := &model.Account{UserID: otherUser, Name: "bulk-other", InstitutionSlug: "fixture", AccountType: "checking"}
 		if err := g.Create(acc).Error; err != nil {
@@ -163,34 +163,16 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 			g.Unscoped().Delete(&model.Account{}, acc.ID)
 		})
 		theirs := mkTxn(t, g, otherUser, acc.ID)
-		theirRule := &model.CategorizationRule{UserID: otherUser, Pattern: "X", MatchType: "contains", CategoryID: new(catID), Priority: 10, IsActive: true}
-		if err := g.Create(theirRule).Error; err != nil {
-			t.Fatalf("seed rule: %v", err)
-		}
-		t.Cleanup(func() { g.Unscoped().Delete(&model.CategorizationRule{}, theirRule.ID) })
-
 		res, err := svc.BulkEdit(ctx, userID, []int64{theirs.ID}, service.BulkEditInput{CategoryID: new(catID)})
 		if err != nil || res.Updated != 0 || load(theirs.ID).CategoryID != nil {
 			t.Fatalf("cross-user edit = %+v, %v", res, err)
 		}
-		if n, err := svc.BulkUndo(ctx, userID, []repository.BulkEditPrior{{ID: theirs.ID, CategoryID: new(catID), UpdatedAt: load(theirs.ID).UpdatedAt}}); err != nil || n != 0 {
-			t.Fatalf("cross-user undo = %d, %v", n, err)
+		edit, err := svc.BulkEdit(ctx, otherUser, []int64{theirs.ID}, service.BulkEditInput{Hidden: new(true)})
+		if err != nil {
+			t.Fatal(err)
 		}
-
-		// Undo can't attach someone else's rule id to my row.
-		mine := mk()
-		edit, err := svc.BulkEdit(ctx, userID, []int64{mine.ID}, service.BulkEditInput{Hidden: new(true)})
-		if err != nil || len(edit.Undo) != 1 {
-			t.Fatalf("BulkEdit: %+v, %v", edit, err)
-		}
-		forged := edit.Undo[0]
-		m := "rule"
-		forged.CategoryID, forged.CategorizationMethod, forged.CategorizationRuleID = new(catID), &m, new(theirRule.ID)
-		if n, err := svc.BulkUndo(ctx, userID, []repository.BulkEditPrior{forged}); err != nil || n != 1 {
-			t.Fatalf("undo = %d, %v", n, err)
-		}
-		if got := load(mine.ID); got.CategorizationRuleID != nil {
-			t.Errorf("undo attached another user's rule %d", *got.CategorizationRuleID)
+		if _, err := records.New(g, nil).Undo(ctx, userID, edit.ReceiptID, false); !errors.Is(err, records.ErrReceiptNotFound) {
+			t.Errorf("cross-user undo: %v", err)
 		}
 	})
 
@@ -200,11 +182,11 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 			ids[i] = mk().ID
 		}
 		res, err := svc.BulkEdit(ctx, userID, ids, service.BulkEditInput{Hidden: new(true)})
-		if err != nil || res.Updated != len(ids) || len(res.Undo) != len(ids) {
+		if err != nil || res.Updated != len(ids) {
 			t.Fatalf("BulkEdit = %d updated, %v; want %d", res.Updated, err, len(ids))
 		}
-		if n, err := svc.BulkUndo(ctx, userID, res.Undo); err != nil || n != len(ids) {
-			t.Fatalf("BulkUndo = %d, %v; want %d", n, err, len(ids))
+		if restored, _ := undo(t, g, userID, res.ReceiptID); restored != len(ids) {
+			t.Fatalf("undo restored %d, want %d", restored, len(ids))
 		}
 	})
 
@@ -227,10 +209,6 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 					t.Errorf("err = %v, want %v", err, tc.want)
 				}
 			})
-		}
-		bogus := "made_up"
-		if _, err := svc.BulkUndo(ctx, userID, []repository.BulkEditPrior{{ID: row.ID, CategorizationMethod: &bogus}}); !errors.Is(err, service.ErrInvalidBulkEdit) {
-			t.Errorf("bogus method err = %v", err)
 		}
 	})
 }

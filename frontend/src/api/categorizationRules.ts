@@ -5,7 +5,6 @@ import type {
   CategorizationRule,
   CreateRuleInput,
   DraftPreview,
-  RuleApplyRun,
   UpdateRuleInput,
 } from '../types/categorizationRule'
 
@@ -40,19 +39,6 @@ export async function reorderRules(ruleIds: number[]): Promise<CategorizationRul
 export async function applyRules(scope?: ApplyScope, dryRun?: boolean): Promise<ApplyResult> {
   const body = { ...(scope ? { scope } : {}), ...(dryRun ? { dry_run: true } : {}) }
   const res = await apiClient.post<ApiItem<ApplyResult>>('/categorization-rules/apply', body)
-  return res.data.data
-}
-
-// The last run the owner started and the last automatic one, newest first,
-// without the ones already undone (#565).
-export async function getApplyRuns(): Promise<RuleApplyRun[]> {
-  const res = await apiClient.get<ApiList<RuleApplyRun>>('/categorization-rules/apply-runs')
-  return res.data.data
-}
-
-// Reverts an apply run; rows changed since it are kept (#565).
-export async function undoApplyRun(id: number): Promise<RuleApplyRun> {
-  const res = await apiClient.post<ApiItem<RuleApplyRun>>(`/categorization-rules/apply-runs/${id}/undo`)
   return res.data.data
 }
 

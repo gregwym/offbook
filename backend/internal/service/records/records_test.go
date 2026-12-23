@@ -537,11 +537,93 @@ func TestUndo_Preview(t *testing.T) {
 	b.has("transactions", entry, fields{"amount": "-4"})
 }
 
+// A change to many entries leaves alone what changed since, instead of
+// stopping. The categories it made go when nothing uses them.
+func TestUndo_ManyEntriesKeepsWhatChangedSince(t *testing.T) {
+	b := newBook(t).withUser(true)
+	account := b.account("checking", "")
+	first, second, noted := b.flow(account, "-1", nil), b.flow(account, "-2", nil), b.flow(account, "-3", nil)
+	receipt := model.ChangeReceipt{UserID: b.user, Origin: model.OriginOrganize}
+	var used, unused int64
+	b.ok(b.db.Transaction(func(tx *gorm.DB) error {
+		b.ok(repository.OpenReceipt(b.Context(), tx, &receipt))
+		categories := service.NewCategoryService(tx)
+		for _, id := range []*int64{&used, &unused} {
+			made, err := categories.Create(b.Context(), b.user, service.CreateCategoryInput{Name: fmt.Sprint("Made ", time.Now().UnixNano())})
+			b.ok(err)
+			*id = made.ID
+		}
+		b.ok(tx.Exec("UPDATE transactions SET category_id = ?, categorization_method = 'model' WHERE id IN ?", used, []int64{first, second, noted}).Error)
+		changed, err := repository.CloseReceipt(b.Context(), tx, &receipt)
+		if changed != 3 {
+			b.Errorf("%d entries changed, want 3", changed)
+		}
+		return err
+	}))
+	b.change(edit("transactions", "update", second, fields{"category_id": used}))
+	b.change(edit("transactions", "update", noted, fields{"notes": "mine"}))
+
+	undone := b.undo(&records.Receipt{ID: receipt.ID})
+	want := []records.Record{{Table: "categories", ID: used}, {Table: "transactions", ID: second}}
+	if !slices.Equal(undone.Kept, want) || undone.Origin != model.OriginOrganize {
+		t.Errorf("kept %+v by %s, want %+v", undone.Kept, undone.Origin, want)
+	}
+	b.has("transactions", first, fields{"category_id": nil})
+	b.has("transactions", second, fields{"category_id": used})
+	b.has("transactions", noted, fields{"category_id": nil, "notes": "mine"})
+	if again := b.undo(&records.Receipt{ID: receipt.ID}); again.ID != undone.ID || !slices.Equal(again.Kept, want) {
+		t.Errorf("undoing again: %+v", again)
+	}
+	// Undoing the undo files them again.
+	b.undo(undone)
+	b.has("transactions", first, fields{"category_id": used})
+}
+
+// Confirming a category by hand and choosing another later are both about the
+// category, so undoing the first leaves the second alone.
+func TestUndo_KeepsALaterCategoryOfAConfirmedEntry(t *testing.T) {
+	b := newBook(t).withUser(true)
+	first, later := b.create("categories", fields{"name": fmt.Sprint("First ", time.Now().UnixNano())}), b.create("categories", fields{"name": fmt.Sprint("Later ", time.Now().UnixNano())})
+	entry := b.flow(b.account("checking", ""), "-1", nil)
+	b.ok(b.db.Exec("UPDATE transactions SET category_id = ?, categorization_method = 'model' WHERE id = ?", first, entry).Error)
+	entries := service.NewTransactionService(repository.NewTransactionRepository(b.db), repository.NewAccountRepository(b.db), repository.NewCategoryRepository(b.db))
+	confirmed, err := entries.BulkEdit(b.Context(), b.user, []int64{entry}, service.BulkEditInput{CategoryID: &first})
+	b.ok(err)
+	b.change(edit("transactions", "update", entry, fields{"category_id": later}))
+	if out := b.undo(&records.Receipt{ID: confirmed.ReceiptID}); len(out.Kept) != 1 {
+		t.Errorf("kept %+v", out.Kept)
+	}
+	b.has("transactions", entry, fields{"category_id": later, "categorization_method": "manual"})
+}
+
+// Undo after a category went away puts entries where the category's went.
+// Undone in turn, the category is back and so are its entries.
+func TestUndo_FollowsAReplacedCategory(t *testing.T) {
+	b := newBook(t).withUser(true)
+	category := func(name string) int64 {
+		return b.create("categories", fields{"name": fmt.Sprint(name, time.Now().UnixNano())})
+	}
+	old, next, last := category("Old"), category("Next"), category("Last")
+	entry := b.flow(b.account("checking", ""), "-1", fields{"category_id": old})
+	moved := b.change(edit("transactions", "update", entry, fields{"category_id": last}))
+	merged := b.change(edit("categories", "delete", old, fields{"replace_with": next}))
+	b.undo(moved)
+	b.has("transactions", entry, fields{"category_id": next})
+
+	again := b.change(edit("transactions", "update", entry, fields{"category_id": last}))
+	gone := b.change(edit("categories", "delete", next, nil))
+	b.undo(gone)
+	b.undo(again)
+	b.has("transactions", entry, fields{"category_id": next})
+	b.undo(merged)
+	b.has("categories", old, fields{"name": b.row("categories", old)["name"]})
+}
+
 func TestUndo_LegacyReceipt(t *testing.T) {
 	b := newBook(t)
 	var id int64
-	b.ok(b.db.Raw(`INSERT INTO change_receipts (user_id, operation_hash, request_digest, legacy_changes)
-		VALUES (?, sha256('old'), sha256('old'), '[{"action":"offset","transaction_id":7}]') RETURNING id`, b.user).Scan(&id).Error)
+	b.ok(b.db.Raw(`INSERT INTO change_receipts (user_id, origin, operation_hash, request_digest, legacy_changes)
+		VALUES (?, 'assistant', sha256('old'), sha256('old'), '[{"action":"offset","transaction_id":7}]') RETURNING id`, b.user).Scan(&id).Error)
 	receipt, err := b.svc.Receipt(t.Context(), b.user, id, "")
 	b.ok(err)
 	if !strings.Contains(string(receipt.LegacyChanges), "offset") {

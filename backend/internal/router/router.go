@@ -22,6 +22,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/organize"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/prices"
+	"github.com/gregwym/offbook/backend/internal/service/records"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
 )
 
@@ -183,6 +184,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 		householdHandler.Register(secured)
 		scopeHandler.Register(secured)
 		plaidHandler.Register(secured)
+		handler.NewChangeHandler(records.New(gormDB, householdSvc.Book)).Register(secured)
 		handler.NewSourceRecordHandler(plaidSourceSvc).Register(secured)
 		userSettingsHandler.Register(secured)
 		globalAIHandler.Register(secured)

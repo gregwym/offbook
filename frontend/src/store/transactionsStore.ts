@@ -4,13 +4,13 @@ import {
   createTransaction as apiCreate,
   deleteTransaction as apiDelete,
   listTransactions,
-  undoBulkEdit as apiUndoBulkEdit,
   updateTransaction as apiUpdate,
   type TransactionListFilter,
 } from '../api/transactions'
+import { undoChange } from '../api/changes'
+import type { Undone } from '../types/change'
 import type {
   BulkEditAction,
-  BulkEditPrior,
   BulkEditResult,
   CreateTransactionInput,
   Transaction,
@@ -45,7 +45,8 @@ type State = {
   // afterwards, since the edit can move rows in or out of the active filter.
   // Errors land in `error` and are rethrown.
   bulkEdit: (ids: number[], action: BulkEditAction) => Promise<BulkEditResult>
-  undoBulkEdit: (undo: BulkEditPrior[]) => Promise<{ restored: number; kept: number }>
+  // Undoes a change by its receipt.
+  undo: (receiptID: number) => Promise<Undone>
 }
 
 const PAGE_SIZE = 50
@@ -193,10 +194,10 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
     }
   },
 
-  undoBulkEdit: async (undo) => {
+  undo: async (receiptID) => {
     set({ error: null })
     try {
-      const res = await apiUndoBulkEdit(undo)
+      const res = await undoChange(receiptID)
       await get().fetch()
       return res
     } catch (err) {

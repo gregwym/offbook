@@ -1,4 +1,5 @@
-import type { ApplyResult, RuleApplyRun } from '../types/categorizationRule'
+import type { ApplyResult } from '../types/categorizationRule'
+import type { Run, Undone } from '../types/change'
 
 // Words for what rules change (#552), shared by the Rules page's
 // preview/apply banner and the rule form's live impact so both describe a
@@ -71,11 +72,9 @@ export function formatApplyResult(r: ApplyResult): string {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
-// Says what undoing a re-apply did (#565), e.g. "Undone: 11 transactions
+// Says what undoing a run did (#565), e.g. "Undone: 11 transactions
 // are back as they were; 1 transaction changed since then stays as it is."
-export function formatUndoResult(run: RuleApplyRun): string {
-  const restored = run.rows_restored ?? 0
-  const kept = run.rows_kept ?? 0
+export function formatUndone({ restored, kept, kept_categories: categories }: Undone): string {
   let body =
     restored === 0
       ? 'Undone: no transactions needed restoring'
@@ -83,11 +82,11 @@ export function formatUndoResult(run: RuleApplyRun): string {
   if (kept > 0) {
     body += `; ${plural(kept, 'transaction', 'transactions')} changed since then ${kept === 1 ? 'stays as it is' : 'stay as they are'}`
   }
-  return `${body}.`
+  return `${body}.${categories > 0 ? ' Categories still in use were kept.' : ''}`
 }
 
 // "Last re-apply changed 12 transactions." — the undo offer's lead (#565).
-export function describeApplyRun(run: RuleApplyRun): string {
-  const what = run.scope === 'auto' ? 'automatic classification' : run.scope === 'organize' ? 'Organize run' : 're-apply'
-  return `Last ${what} changed ${plural(run.rows_changed, 'transaction', 'transactions')}.`
+export function describeRun(run: Run): string {
+  const what = run.origin === 'auto' ? 'automatic classification' : run.origin === 'organize' ? 'Organize run' : 're-apply'
+  return `Last ${what} changed ${plural(run.changed, 'transaction', 'transactions')}.`
 }
