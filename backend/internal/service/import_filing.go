@@ -86,8 +86,7 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 
 func (f *Filer) explainCredit(id *int64) *CardCreditInfo {
 	if id == nil {
-		return &CardCreditInfo{NeedsCategory: true, Detail: "Not counted until it has a category. Choose one here or after importing: " +
-			"a repayment goes under Transfer, a refund under what you bought."}
+		return &CardCreditInfo{NeedsCategory: true, Detail: "Not counted until it has a category."}
 	}
 	c := f.categories[*id]
 	info := &CardCreditInfo{CategoryID: id, CategoryName: c.Name}

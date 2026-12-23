@@ -787,7 +787,7 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     })
   }
 
-  const notCounted = 'Not counted until it has a category. Choose one here or after importing: a repayment goes under Transfer, a refund under what you bought.'
+  const notCounted = 'Not counted until it has a category.'
   const refundNeeds = {
     line: 3, date: '2026-05-15', description: 'Shop refund', amount: '20', status: 'new', confidence: 1, needs_review: false,
     card_credit: { row_key: 'refund-key', detail: notCounted, needs_category: true },
