@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md).
+Accepted. Supersedes ADRs [0022](0022-ai-transaction-categorization.md), [0034](0034-transaction-organization.md), [0035](0035-category-patterns.md) and [0040](0040-organize-review-merchant-decisions.md). Which model answers is still set by [ADR 0037](0037-global-ai-use-cases.md), and undoing a run by [ADR 0050](0050-one-undo.md).
 
 ## Context
 
@@ -21,7 +21,7 @@ Classification had grown two engines: a queue for new transactions and a job for
 
 **No review state.** What still needs the owner follows from the category: a transaction without one, or one with a `guess`. A guess is a bank category the bank is not sure of, or an entry that came back from the bank after the owner deleted it. Only these are open questions, and the Transactions page shows their number on the Organize button. Anything the owner chose, by hand or by rule, including leaving it uncategorized, is settled and never asked again, also not when everything is analyzed again.
 
-**The owner's decision is final.** Apply takes `{transactions, category | new category | keep}` and never compares it with the suggestion. It refuses only what cannot be written, such as a category that is gone, names it, and saves the rest as one run that can be undone. The browser keeps unfinished choices per transaction, so they survive reloads, failures and different grouping.
+**The owner's decision is final.** Apply takes `{transactions, category | new category | keep}` and never compares it with the suggestion. It refuses only what cannot be written, such as a category that is gone, names it, and saves the rest as one run that [can be undone](0050-one-undo.md). The browser keeps unfinished choices per transaction, so they survive reloads, failures and different grouping.
 
 **Runs on the server.** A run can be paused, continued and discarded, and continues after a restart. A temporary provider error is retried after half an hour, a refused key or an empty account after a day. `AI_CATEGORIZE_DAILY_BUDGET` limits automatic requests only.
 

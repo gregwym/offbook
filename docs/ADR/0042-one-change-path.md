@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Supersedes ADRs [0025](0025-unified-mcp.md), [0026](0026-correction-receipts.md), [0027](0027-ledger-offsets.md) and [0029](0029-unified-record-actions.md), and the limits on assistant writes in [0023](0023-confirm-reconciliation-differences.md).
+Accepted. Supersedes ADRs [0025](0025-unified-mcp.md), [0026](0026-correction-receipts.md), [0027](0027-ledger-offsets.md) and [0029](0029-unified-record-actions.md), and the limits on assistant writes in [0023](0023-confirm-reconciliation-differences.md). [ADR 0050](0050-one-undo.md) uses the same receipts for changes made in the web app.
 
 ## Context
 
