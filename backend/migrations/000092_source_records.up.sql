@@ -56,7 +56,7 @@ GROUP BY user_id, account_id, key) sides;
 ALTER TABLE entry_links ADD COLUMN reported_for BIGINT;
 UPDATE entry_links l SET reported_for = COALESCE(
     (SELECT s.account_id FROM source_records s
-     WHERE s.user_id = l.user_id AND s.source_key = l.key AND s.event <> 'removed'
+     WHERE s.user_id = l.user_id AND s.source_key = l.key AND s.event <> 'removed' AND s.account_id IS NOT NULL
        AND (s.account_id = l.account_id
             OR NOT EXISTS (SELECT 1 FROM entry_links o WHERE o.user_id = l.user_id AND o.key = l.key AND o.account_id = s.account_id))
      ORDER BY s.account_id = l.account_id DESC, s.id DESC LIMIT 1),
