@@ -22,7 +22,6 @@ func NewCategorizationRuleHandler(s *service.CategorizationRuleService) *Categor
 func (h *CategorizationRuleHandler) Register(g *gin.RouterGroup) {
 	g.POST("/categorization-rules", h.Create)
 	g.GET("/categorization-rules", h.List)
-	g.GET("/categorization-rules/:id", h.Get)
 	g.PATCH("/categorization-rules/:id", h.Update)
 	g.DELETE("/categorization-rules/:id", h.Delete)
 	g.POST("/categorization-rules/apply", h.Apply)
@@ -174,19 +173,6 @@ func (h *CategorizationRuleHandler) Create(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"data": r})
-}
-
-func (h *CategorizationRuleHandler) Get(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	r, err := h.svc.Get(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
-	if err != nil {
-		h.writeServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": r})
 }
 
 func (h *CategorizationRuleHandler) List(c *gin.Context) {

@@ -200,7 +200,7 @@ async function importCSV(cookie: string, accountID: number, fileName = 'undo-sta
   const form = new FormData()
   form.append('file', new Blob([body], { type: 'text/csv' }), fileName)
   form.append('commit', 'true')
-  const res = await fetch(`${acceptanceAPIURL()}/accounts/${accountID}/transactions/import`, {
+  const res = await fetch(`${acceptanceAPIURL()}/imports?account_id=${accountID}`, {
     method: 'POST', headers: { cookie }, body: form,
   })
   if (!res.ok) throw new Error(`import ${res.status} ${await res.text()}`)

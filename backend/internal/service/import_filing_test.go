@@ -152,11 +152,11 @@ func TestImportFiling_CardCredits(t *testing.T) {
 	if _, err := svc.BulkEdit(ctx, uid, []int64{rows[1].ID}, service.BulkEditInput{Hidden: new(true)}); err != nil {
 		t.Fatal(err)
 	}
-	undo, err := svc.Reviewing(service.ImportReview{Preview: true}).UndoImport(ctx, uid, acct, *saved.JobID)
+	undo, err := svc.Reviewing(service.ImportReview{Preview: true}).UndoImport(ctx, uid, *saved.JobID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if undo, err = svc.Reviewing(service.ImportReview{Version: undo.Version}).UndoImport(ctx, uid, acct, *saved.JobID); err != nil || undo.RowsUndone != 5 || undo.Preserved != 2 {
+	if undo, err = svc.Reviewing(service.ImportReview{Version: undo.Version}).UndoImport(ctx, uid, *saved.JobID); err != nil || undo.RowsUndone != 5 || undo.Preserved != 2 {
 		t.Fatalf("undo = %+v, %v", undo, err)
 	}
 }

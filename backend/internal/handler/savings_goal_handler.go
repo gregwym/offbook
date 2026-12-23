@@ -27,7 +27,6 @@ func NewSavingsGoalHandler(s *service.SavingsGoalService, books Books) *SavingsG
 func (h *SavingsGoalHandler) Register(g *gin.RouterGroup) {
 	g.POST("/savings-goals", h.Create)
 	g.GET("/savings-goals", h.List)
-	g.GET("/savings-goals/:id", h.Get)
 	g.PATCH("/savings-goals/:id", h.Update)
 	g.DELETE("/savings-goals/:id", h.Delete)
 	g.POST("/savings-goals/:id/contributions", h.Contribute)
@@ -70,23 +69,6 @@ func (h *SavingsGoalHandler) Create(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"data": viewOrRaw(g)})
-}
-
-func (h *SavingsGoalHandler) Get(c *gin.Context) {
-	book, ok := h.books.read(c)
-	if !ok {
-		return
-	}
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	g, err := h.svc.Get(c.Request.Context(), book.Plans, id)
-	if err != nil {
-		h.writeServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": viewOrRaw(g)})
 }
 
 func (h *SavingsGoalHandler) List(c *gin.Context) {

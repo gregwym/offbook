@@ -2,15 +2,8 @@ import { apiClient, type ApiItem, type ApiList } from './client'
 import type {
   BulkEditAction,
   BulkEditResult,
-  ColumnMapping,
   CreateTransactionInput,
   ActivityEvidence,
-  ImportReview,
-  ImportRowCategories,
-  ImportHistoryEntry,
-  ImportActivity,
-  ImportJob,
-  ImportResult,
   TagCount,
   Transaction,
   UpdateTransactionInput,
@@ -106,171 +99,10 @@ export async function deleteTransaction(id: number): Promise<void> {
   await apiClient.delete(`/transactions/${id}`)
 }
 
-// ImportUnmappableError is thrown when the backend couldn't auto-detect the
-// required columns (code IMPORT_UNMAPPABLE). It carries the source headers and
-// the unmatched fields so the UI can render manual column pickers.
-export class ImportUnmappableError extends Error {
-  headers: string[]
-  missing: string[]
-  constructor(message: string, headers: string[], missing: string[]) {
-    super(message)
-    this.name = 'ImportUnmappableError'
-    this.headers = headers
-    this.missing = missing
-  }
-}
-
-// ImportError carries the backend machine code (e.g. AI_IMPORT_UNAVAILABLE,
-// IMPORT_UNSUPPORTED_TYPE) so the modal can branch — e.g. prompt the user to
-// add a provider key in Settings rather than just showing a raw message.
-export class ImportError extends Error {
-  code: string
-  data?: unknown
-  constructor(message: string, code: string, data?: unknown) {
-    super(message)
-    this.name = 'ImportError'
-    this.code = code
-    this.data = data
-  }
-}
-
-function asImportError(err: unknown): never {
-  const body = (err as { response?: { data?: { code?: string; error?: string; data?: unknown } } })?.response?.data
-  if (body?.code) {
-    throw new ImportError(body.error ?? 'Import failed', body.code, body.data ?? body)
-  }
-  throw err
-}
-
 export async function activityEvidence(accountID: number, choice?: { id: number; version: string; match: number }) {
   const path = `/accounts/${accountID}/transactions/evidence`
   const res = choice
     ? await apiClient.post<ApiList<ActivityEvidence>>(path, choice)
     : await apiClient.get<ApiList<ActivityEvidence>>(path)
   return res.data.data
-}
-
-// listImportActivity returns committed history and resumable work separately.
-// Resumable jobs are never mixed into the undoable rows.
-export async function listImportActivity(accountID: number): Promise<ImportActivity> {
-  const res = await apiClient.get<ApiList<ImportHistoryEntry> & { active?: ImportJob[] }>(`/accounts/${accountID}/imports`)
-  return { entries: res.data.data, active: res.data.active ?? [] }
-}
-
-// undoImport removes the rows a committed import created (IMP-01). The
-// returned entry carries undone_at / rows_undone.
-export async function undoImport(accountID: number, jobID: number, review?: ImportReview): Promise<ImportHistoryEntry> {
-  const res = await apiClient.post<ApiItem<ImportHistoryEntry>>(`/accounts/${accountID}/imports/${jobID}/undo`, review)
-  return res.data.data
-}
-
-// extractStatement starts one extraction job for the exact global target the
-// user saw. Consent is never implicit: the modal only calls this after the
-// explicit Send & preview click, and sends the config version bound to it.
-export async function extractStatement(
-  accountID: number,
-  file: File,
-  opts: { configVersion: string; allowDuplicate?: boolean; consent: true },
-): Promise<ImportJob> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('consent', opts.consent ? 'true' : 'false')
-  form.append('config_version', opts.configVersion)
-  if (opts.allowDuplicate) form.append('allow_duplicate', 'true')
-  try {
-    const res = await apiClient.post<ApiItem<ImportJob>>(
-      `/accounts/${accountID}/transactions/import/extract`,
-      form,
-      { headers: { 'Content-Type': 'multipart/form-data' } },
-    )
-    return res.data.data
-  } catch (err) {
-    return asImportError(err)
-  }
-}
-
-export async function getImportJob(jobID: number): Promise<ImportJob> {
-  try {
-    const res = await apiClient.get<ApiItem<ImportJob>>(`/transactions/import/jobs/${jobID}`)
-    return res.data.data
-  } catch (err) {
-    return asImportError(err)
-  }
-}
-
-export async function discardImportJob(jobID: number): Promise<ImportJob> {
-  try {
-    const res = await apiClient.post<ApiItem<ImportJob>>(`/transactions/import/jobs/${jobID}/discard`)
-    return res.data.data
-  } catch (err) {
-    return asImportError(err)
-  }
-}
-
-// commitImportJob applies the rows staged by a prior extractStatement call.
-// No second egress — the staged rows are re-validated and inserted server-side.
-// Per-row category choices travel separately from the review object.
-export async function commitImportJob(
-  jobID: number,
-  review?: ImportReview,
-  rowCategories?: ImportRowCategories,
-): Promise<ImportResult> {
-  try {
-    const body = rowCategories && Object.keys(rowCategories).length
-      ? { ...(review ?? {}), row_categories: rowCategories }
-      : review
-    const res = await apiClient.post<ApiItem<ImportResult>>(
-      `/transactions/import/jobs/${jobID}/commit`, body,
-    )
-    return res.data.data
-  } catch (err) {
-    return asImportError(err)
-  }
-}
-
-// importTransactions uploads a CSV statement into an account. commit=false
-// (default) previews — the backend classifies rows and writes nothing; pass
-// commit=true to insert the new rows. Optional mapping overrides the
-// auto-detected column→field assignment.
-export async function importTransactions(
-  accountID: number,
-  file: File,
-  opts: {
-    review?: ImportReview
-    commit?: boolean
-    mapping?: Partial<ColumnMapping>
-    rowCategories?: ImportRowCategories
-  } = {},
-): Promise<ImportResult> {
-  const form = new FormData()
-  form.append('file', file)
-  form.append('commit', opts.commit ? 'true' : 'false')
-  if (opts.review) form.append('review', JSON.stringify(opts.review))
-  if (opts.rowCategories && Object.keys(opts.rowCategories).length) {
-    form.append('row_categories', JSON.stringify(opts.rowCategories))
-  }
-  if (opts.mapping?.date) form.append('date_col', opts.mapping.date)
-  if (opts.mapping?.amount) form.append('amount_col', opts.mapping.amount)
-  if (opts.mapping?.description) form.append('description_col', opts.mapping.description)
-  if (opts.mapping?.debit) form.append('debit_col', opts.mapping.debit)
-  if (opts.mapping?.credit) form.append('credit_col', opts.mapping.credit)
-  if (opts.mapping?.flip_sign) form.append('flip_sign', 'true')
-
-  try {
-    const res = await apiClient.post<ApiItem<ImportResult>>(
-      `/accounts/${accountID}/transactions/import`,
-      form,
-      // Let the browser set the multipart boundary; override the client's
-      // default application/json.
-      { headers: { 'Content-Type': 'multipart/form-data' } },
-    )
-    return res.data.data
-  } catch (err) {
-    const body = (err as { response?: { data?: { code?: string; headers?: string[]; missing?: string[]; error?: string } } })
-      ?.response?.data
-    if (body?.code === 'IMPORT_UNMAPPABLE') {
-      throw new ImportUnmappableError(body.error ?? 'Could not detect columns', body.headers ?? [], body.missing ?? [])
-    }
-    throw err
-  }
 }

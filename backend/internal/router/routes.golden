@@ -15,7 +15,6 @@ DELETE /api/v1/transactions/:id
 GET /api/v1/accounts
 GET /api/v1/accounts/:id
 GET /api/v1/accounts/:id/identity
-GET /api/v1/accounts/:id/imports
 GET /api/v1/accounts/:id/reconciliation
 GET /api/v1/accounts/:id/shares
 GET /api/v1/accounts/:id/source-records
@@ -25,13 +24,11 @@ GET /api/v1/ai/connections/:id/models
 GET /api/v1/ai/settings
 GET /api/v1/assets
 GET /api/v1/budgets
-GET /api/v1/budgets/:id
 GET /api/v1/budgets/spend
 GET /api/v1/budgets/summary
 GET /api/v1/categories
 GET /api/v1/categories/:id/usage
 GET /api/v1/categorization-rules
-GET /api/v1/categorization-rules/:id
 GET /api/v1/changes/runs
 GET /api/v1/dashboard/accounts
 GET /api/v1/dashboard/allocation
@@ -44,6 +41,8 @@ GET /api/v1/dashboard/summary
 GET /api/v1/dashboard/top-merchants
 GET /api/v1/health
 GET /api/v1/households/:id
+GET /api/v1/imports
+GET /api/v1/imports/:id
 GET /api/v1/mcp
 GET /api/v1/me
 GET /api/v1/me/mcp-key
@@ -55,12 +54,9 @@ GET /api/v1/plaid/items
 GET /api/v1/plaid/items/:item_id/errors
 GET /api/v1/plaid/items/:item_id/relink
 GET /api/v1/savings-goals
-GET /api/v1/savings-goals/:id
 GET /api/v1/savings-goals/:id/contributions
 GET /api/v1/setup/status
 GET /api/v1/transactions
-GET /api/v1/transactions/:id
-GET /api/v1/transactions/import/jobs/:job_id
 GET /api/v1/transactions/tags
 PATCH /api/v1/accounts/:id
 PATCH /api/v1/accounts/:id/identity
@@ -77,13 +73,10 @@ PATCH /api/v1/transactions/:id
 PATCH /api/v1/transactions/:id/acknowledge
 POST /api/v1/accounts
 POST /api/v1/accounts/:id/balance
-POST /api/v1/accounts/:id/imports/:job_id/undo
 POST /api/v1/accounts/:id/reconciliation/adjustment
 POST /api/v1/accounts/:id/reconciliation/statement
 POST /api/v1/accounts/:id/trades
 POST /api/v1/accounts/:id/transactions/evidence
-POST /api/v1/accounts/:id/transactions/import
-POST /api/v1/accounts/:id/transactions/import/extract
 POST /api/v1/ai/connections
 POST /api/v1/ai/use-cases/categorization/sample
 POST /api/v1/assets/:id/prices
@@ -102,6 +95,11 @@ POST /api/v1/changes/:id/undo
 POST /api/v1/households
 POST /api/v1/households/:id/invites
 POST /api/v1/households/:id/transfer-owner
+POST /api/v1/imports
+POST /api/v1/imports/:id/commit
+POST /api/v1/imports/:id/discard
+POST /api/v1/imports/:id/undo
+POST /api/v1/imports/extract
 POST /api/v1/invites/:token/accept
 POST /api/v1/mcp
 POST /api/v1/organize/apply
@@ -111,7 +109,6 @@ POST /api/v1/organize/run/pause
 POST /api/v1/plaid/errors/:error_id/dismiss
 POST /api/v1/plaid/errors/:error_id/retry
 POST /api/v1/plaid/items/:item_id/relink
-POST /api/v1/plaid/items/:item_id/sandbox/reset-login
 POST /api/v1/plaid/items/:item_id/sync
 POST /api/v1/plaid/link/exchange
 POST /api/v1/plaid/link/token
@@ -121,8 +118,6 @@ POST /api/v1/savings-goals/:id/contributions
 POST /api/v1/setup/admin
 POST /api/v1/transactions
 POST /api/v1/transactions/bulk-edit
-POST /api/v1/transactions/import/jobs/:job_id/commit
-POST /api/v1/transactions/import/jobs/:job_id/discard
 PUT /api/v1/accounts/:id/holding-choice
 PUT /api/v1/accounts/:id/shares/:householdID
 PUT /api/v1/ai/use-cases/:key

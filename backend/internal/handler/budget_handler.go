@@ -26,7 +26,6 @@ func (h *BudgetHandler) Register(g *gin.RouterGroup) {
 	g.GET("/budgets", h.List)
 	g.GET("/budgets/summary", h.Summary)
 	g.GET("/budgets/spend", h.Spend)
-	g.GET("/budgets/:id", h.Get)
 	g.PATCH("/budgets/:id", h.Update)
 	g.DELETE("/budgets/:id", h.Delete)
 }
@@ -63,23 +62,6 @@ func (h *BudgetHandler) Create(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusCreated, gin.H{"data": b})
-}
-
-func (h *BudgetHandler) Get(c *gin.Context) {
-	book, ok := h.books.read(c)
-	if !ok {
-		return
-	}
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	b, err := h.svc.Get(c.Request.Context(), book.Plans, id)
-	if err != nil {
-		h.writeServiceError(c, err)
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": b})
 }
 
 func (h *BudgetHandler) List(c *gin.Context) {

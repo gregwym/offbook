@@ -116,10 +116,6 @@ type TransactionRepository interface {
 	// ImportJobAssetIDs locks reported positions for undo and returns the
 	// assets of the import's live rows, including confirmed adjustments.
 	ImportJobAssetIDs(ctx context.Context, userID, jobID int64) ([]int64, error)
-	// SoftDeleteByImportJob soft-deletes every live row created by the job
-	// (flow rows and reconciling adjustments) and returns how many were
-	// removed. User-scoped.
-	SoftDeleteByImportJob(ctx context.Context, userID, jobID int64) (int64, error)
 	// CountLiveByImportJobs counts live rows with no other active support.
 	CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error)
 	// ListUnmatchedTransfers returns the account's live, non-hidden,

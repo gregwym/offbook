@@ -29,11 +29,6 @@ func (r *transactionRepo) ImportJobAssetIDs(ctx context.Context, userID, jobID i
 	return ids, err
 }
 
-func (r *transactionRepo) SoftDeleteByImportJob(ctx context.Context, userID, jobID int64) (int64, error) {
-	res := softDeleteWhere(r.db.WithContext(ctx), model.DeletedByImportUndo, "user_id = ? AND import_job_id = ?", userID, jobID)
-	return res.RowsAffected, res.Error
-}
-
 func (r *transactionRepo) CountLiveByImportJobs(ctx context.Context, userID int64, jobIDs []int64) (map[int64]int64, error) {
 	out := make(map[int64]int64, len(jobIDs))
 	if len(jobIDs) == 0 {
