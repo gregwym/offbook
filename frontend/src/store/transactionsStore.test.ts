@@ -91,3 +91,54 @@ describe('transactionsStore review write ordering', () => {
     expect(useTransactionsStore.getState().reviewPending).toBe(0)
   })
 })
+
+describe('transactionsStore changes while the list loads', () => {
+  // The server answers a list with the rows as they were when it was asked.
+  let saved: Map<number, number | null>
+  const rows = () => [...saved].map(([id, category_id]) => ({ ...fx.transactions[0], id, category_id: category_id ?? undefined }))
+  const shown = () => useTransactionsStore.getState().transactions.map((t) => t.category_id ?? null)
+
+  beforeEach(() => {
+    resetStores()
+    saved = new Map([[1, null], [2, null]])
+    useTransactionsStore.setState({ filter: {}, page: 0, transactions: rows(), total: 2 })
+    server.use(
+      http.get(`${API}/transactions`, async () => {
+        const data = rows()
+        await delay(60)
+        return HttpResponse.json({ data, total: 2 })
+      }),
+      http.patch(`${API}/transactions/:id`, async ({ params, request }) => {
+        const { category_id } = (await request.json()) as { category_id: number }
+        await delay(30)
+        if (category_id === 99) return HttpResponse.json({ error: 'boom' }, { status: 500 })
+        saved.set(Number(params.id), category_id)
+        return HttpResponse.json({ data: rows().find((t) => t.id === Number(params.id)) })
+      }),
+    )
+  })
+
+  it('keeps a category chosen after the load began', async () => {
+    const s = useTransactionsStore.getState()
+    const load = s.fetch()
+    await delay(20)
+    await s.setCategory(1, 7)
+    await load
+    expect(shown()).toEqual([7, null])
+  })
+
+  it('keeps a category still being saved when the load begins', async () => {
+    const s = useTransactionsStore.getState()
+    const save = s.setCategory(1, 7)
+    await Promise.all([save, s.fetch()])
+    expect(shown()).toEqual([7, null])
+  })
+
+  it('puts back only the row that was not saved', async () => {
+    const s = useTransactionsStore.getState()
+    const failed = s.setCategory(1, 99).catch((e: unknown) => e)
+    await s.setCategory(2, 7)
+    expect(await failed).toBeInstanceOf(Error)
+    expect(shown()).toEqual([null, 7])
+  })
+})
