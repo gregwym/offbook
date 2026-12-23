@@ -36,7 +36,9 @@ func NewHouseholdHandler(s *household.Service) *HouseholdHandler {
 //	GET    /accounts/:id/shares           what the household sees of an account
 //	PUT    /accounts/:id/shares           set or clear it
 //
-// A person is in one household at most, so none of them names it.
+// A person is in one household at most, so the paths do not name it. Leaving,
+// dissolving and sharing also take household_id, the one the page showed: they
+// answer 409 when the person is in another one by now.
 func (h *HouseholdHandler) Register(g *gin.RouterGroup) {
 	g.POST("/household", h.Create)
 	g.GET("/household", h.Get)
@@ -64,7 +66,8 @@ type createInviteRequest struct {
 }
 
 type setShareRequest struct {
-	Visibility string `json:"visibility"`
+	HouseholdID int64  `json:"household_id" binding:"required"`
+	Visibility  string `json:"visibility"`
 }
 
 type updateMemberRoleRequest struct {
@@ -115,7 +118,11 @@ func (h *HouseholdHandler) Rename(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) Dissolve(c *gin.Context) {
-	if err := h.svc.Dissolve(c.Request.Context(), auth.MustUserID(c.Request.Context())); err != nil {
+	seen, ok := seenHousehold(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.Dissolve(c.Request.Context(), auth.MustUserID(c.Request.Context()), seen); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -147,7 +154,11 @@ func (h *HouseholdHandler) AcceptInvite(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) LeaveSelf(c *gin.Context) {
-	if err := h.svc.Leave(c.Request.Context(), auth.MustUserID(c.Request.Context())); err != nil {
+	seen, ok := seenHousehold(c)
+	if !ok {
+		return
+	}
+	if err := h.svc.Leave(c.Request.Context(), auth.MustUserID(c.Request.Context()), seen); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -226,7 +237,7 @@ func (h *HouseholdHandler) SetShare(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	share, err := h.svc.SetShare(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, req.Visibility)
+	share, err := h.svc.SetShare(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, req.HouseholdID, req.Visibility)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -237,6 +248,16 @@ func (h *HouseholdHandler) SetShare(c *gin.Context) {
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"data": share})
+}
+
+// seenHousehold reads the household that the page showed.
+func seenHousehold(c *gin.Context) (int64, bool) {
+	id, err := strconv.ParseInt(c.Query("household_id"), 10, 64)
+	if err != nil || id <= 0 {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "household_id must be a positive integer", "code": "INVALID_REQUEST"})
+		return 0, false
+	}
+	return id, true
 }
 
 // writeError maps household domain errors to HTTP status codes.
@@ -252,6 +273,8 @@ func (h *HouseholdHandler) writeError(c *gin.Context, err error) {
 		c.JSON(http.StatusForbidden, gin.H{"error": err.Error(), "code": "FORBIDDEN"})
 	case errors.Is(err, household.ErrLastOwner):
 		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "LAST_OWNER"})
+	case errors.Is(err, household.ErrChanged):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error(), "code": "HOUSEHOLD_CHANGED"})
 	case errors.Is(err, household.ErrCannotModifySelf):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "CANNOT_MODIFY_SELF"})
 	case errors.Is(err, household.ErrMemberNotFound):

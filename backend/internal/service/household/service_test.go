@@ -2,6 +2,8 @@ package household_test
 
 import (
 	"errors"
+	"fmt"
+	"net/http"
 	"reflect"
 	"slices"
 	"testing"
@@ -72,7 +74,7 @@ func TestInvite(t *testing.T) {
 func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 	a, ctx := newApp(t), t.Context()
 	owner, partner, outsider := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner"), seedUser(t, a.db, "outsider")
-	a.family(t, owner, partner)
+	home := a.family(t, owner, partner).ID
 	svc := a.households
 
 	manage := func(userID int64) map[string]error {
@@ -97,7 +99,7 @@ func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 	for what, err := range map[string]error{"role": err, "remove": svc.RemoveMember(ctx, owner, neighbor), "transfer": svc.TransferOwner(ctx, owner, neighbor)} {
 		wantErr(t, "another household's member: "+what, err, household.ErrMemberNotFound)
 	}
-	wantErr(t, "contributor dissolve", svc.Dissolve(ctx, partner), household.ErrForbidden)
+	wantErr(t, "contributor dissolve", svc.Dissolve(ctx, partner, home), household.ErrForbidden)
 	_, err = svc.Get(ctx, outsider)
 	wantErr(t, "outsider reads the household", err, service.ErrNoHousehold)
 
@@ -109,7 +111,7 @@ func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 	wantErr(t, "own role", err, household.ErrCannotModifySelf)
 	wantErr(t, "remove oneself", svc.RemoveMember(ctx, owner, owner), household.ErrCannotModifySelf)
 	wantErr(t, "transfer to a stranger", svc.TransferOwner(ctx, owner, outsider), household.ErrMemberNotFound)
-	wantErr(t, "owner leaves", svc.Leave(ctx, owner), household.ErrLastOwner)
+	wantErr(t, "owner leaves", svc.Leave(ctx, owner, home), household.ErrLastOwner)
 
 	if m, err := svc.UpdateMemberRole(ctx, owner, partner, model.RoleViewOnly); err != nil || m.Role != model.RoleViewOnly {
 		t.Fatalf("change role: %+v, %v", m, err)
@@ -123,7 +125,7 @@ func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 		t.Fatalf("after transfer: %+v, %v", detail, err)
 	}
 	// The former owner may leave now.
-	if err := svc.Leave(ctx, owner); err != nil {
+	if err := svc.Leave(ctx, owner, home); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -131,7 +133,7 @@ func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 func TestSharing(t *testing.T) {
 	a, ctx := newApp(t), t.Context()
 	owner, partner := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner")
-	a.family(t, owner, partner)
+	home := a.family(t, owner, partner).ID
 	acct := seedAccount(t, a.db, partner, "Checking")
 
 	for _, visibility := range []string{model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns, model.VisibilityPrivate, model.VisibilityPrivate} {
@@ -148,39 +150,39 @@ func TestSharing(t *testing.T) {
 			t.Errorf("set %s, got %+v", visibility, shares)
 		}
 	}
-	_, err := a.households.SetShare(ctx, partner, acct.ID, "everything")
+	_, err := a.households.SetShare(ctx, partner, acct.ID, home, "everything")
 	wantErr(t, "unknown visibility", err, household.ErrInvalidVisibility)
-	_, err = a.households.SetShare(ctx, owner, acct.ID, model.VisibilityBalanceOnly)
+	_, err = a.households.SetShare(ctx, owner, acct.ID, home, model.VisibilityBalanceOnly)
 	wantErr(t, "share another's account", err, household.ErrAccountNotOwned)
 	_, err = a.households.ListShares(ctx, owner, acct.ID)
 	wantErr(t, "read another's shares", err, household.ErrAccountNotOwned)
 	single := seedUser(t, a.db, "single")
-	_, err = a.households.SetShare(ctx, single, seedAccount(t, a.db, single, "Alone").ID, model.VisibilityBalanceOnly)
+	_, err = a.households.SetShare(ctx, single, seedAccount(t, a.db, single, "Alone").ID, home, model.VisibilityBalanceOnly)
 	wantErr(t, "share without a household", err, service.ErrNoHousehold)
 }
 
 // Leaving, being removed and dissolving all end sharing at once, and joining
 // again starts private.
 func TestSharingEndsWithMembership(t *testing.T) {
-	for name, end := range map[string]func(a *app, t *testing.T, owner, partner int64) error{
-		"leave": func(a *app, t *testing.T, _, partner int64) error {
-			return a.households.Leave(t.Context(), partner)
+	for name, end := range map[string]func(a *app, t *testing.T, owner, partner, home int64) error{
+		"leave": func(a *app, t *testing.T, _, partner, home int64) error {
+			return a.households.Leave(t.Context(), partner, home)
 		},
-		"removed": func(a *app, t *testing.T, owner, partner int64) error {
+		"removed": func(a *app, t *testing.T, owner, partner, _ int64) error {
 			return a.households.RemoveMember(t.Context(), owner, partner)
 		},
-		"dissolved": func(a *app, t *testing.T, owner, _ int64) error {
-			return a.households.Dissolve(t.Context(), owner)
+		"dissolved": func(a *app, t *testing.T, owner, _, home int64) error {
+			return a.households.Dissolve(t.Context(), owner, home)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, ctx := newApp(t), t.Context()
 			owner, partner := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner")
-			a.family(t, owner, partner)
+			home := a.family(t, owner, partner).ID
 			mine, theirs := seedAccount(t, a.db, owner, "Mine"), seedAccount(t, a.db, partner, "Theirs")
 			a.share(t, mine, model.VisibilityBalanceAndTxns)
 			a.share(t, theirs, model.VisibilityBalanceAndTxns)
-			if err := end(a, t, owner, partner); err != nil {
+			if err := end(a, t, owner, partner, home); err != nil {
 				t.Fatal(err)
 			}
 			_, err := a.households.Book(ctx, partner)
@@ -228,7 +230,7 @@ func TestShareNeedsAMember(t *testing.T) {
 	}
 	saved := make(chan error, 1)
 	go func() {
-		_, err := a.households.SetShare(ctx, partner, acct.ID, model.VisibilityBalanceAndTxns)
+		_, err := a.households.SetShare(ctx, partner, acct.ID, home.ID, model.VisibilityBalanceAndTxns)
 		saved <- err
 	}()
 	select {
@@ -248,5 +250,46 @@ func TestShareNeedsAMember(t *testing.T) {
 	}
 	if none := repository.Accounts(); !reflect.DeepEqual(book.Balances, none) || !reflect.DeepEqual(book.Flows, none) {
 		t.Errorf("the household still sees %+v", book)
+	}
+}
+
+// A page can stay open while the person moves to another household. What it
+// asks for then must not reach the people in the new one.
+func TestAnOldPageCannotReachAnotherHousehold(t *testing.T) {
+	a, ctx := newApp(t), t.Context()
+	mover, partner := seedUser(t, a.db, "mover"), seedUser(t, a.db, "partner")
+	acct := seedAccount(t, a.db, mover, "Checking")
+	old := a.family(t, mover).ID
+	if err := a.households.Dissolve(ctx, mover, old); err != nil {
+		t.Fatal(err)
+	}
+	a.family(t, mover, partner)
+	a.share(t, acct, model.VisibilityBalanceOnly)
+
+	share := fmt.Sprintf("/accounts/%d/shares", acct.ID)
+	for _, page := range []struct {
+		user               int64
+		method, path, body string
+		want               int
+	}{
+		{mover, http.MethodPut, share, fmt.Sprintf(`{"household_id":%d,"visibility":"balance_and_txns"}`, old), http.StatusConflict},
+		{mover, http.MethodPut, share, fmt.Sprintf(`{"household_id":%d,"visibility":"private"}`, old), http.StatusConflict},
+		{mover, http.MethodDelete, fmt.Sprintf("/household?household_id=%d", old), "", http.StatusConflict},
+		{partner, http.MethodDelete, fmt.Sprintf("/household/members/me?household_id=%d", old), "", http.StatusConflict},
+		{mover, http.MethodPut, share, `{"visibility":"private"}`, http.StatusBadRequest},
+		{mover, http.MethodDelete, "/household", "", http.StatusBadRequest},
+	} {
+		if res := a.send(t, page.user, page.method, page.path, page.body); res.Code != page.want {
+			t.Errorf("%s %s %s: HTTP %d, want %d: %s", page.method, page.path, page.body, res.Code, page.want, res.Body)
+		}
+	}
+
+	detail, err := a.households.Get(ctx, partner)
+	if err != nil || len(detail.Members) != 2 {
+		t.Fatalf("the new household: %+v, %v", detail, err)
+	}
+	shares, err := a.households.ListShares(ctx, mover, acct.ID)
+	if err != nil || len(shares) != 1 || shares[0].Visibility != model.VisibilityBalanceOnly {
+		t.Fatalf("shares: %+v, %v", shares, err)
 	}
 }

@@ -257,7 +257,7 @@ export function AccountsPage() {
                     </div>
                     <SyncStatusPill account={a} />
                     {householdId != null && !wide && (
-                      <AccountVisibilityChip accountID={a.id} />
+                      <AccountVisibilityChip accountID={a.id} householdID={householdId} />
                     )}
                     <div className="flex flex-wrap gap-x-3 text-xs">
                       {isBrokerage(a) && (
@@ -332,7 +332,7 @@ export function AccountsPage() {
                 )}
                 {householdId != null && (
                   <td className="hidden px-4 py-2 align-top md:table-cell">
-                    {wide && <AccountVisibilityChip accountID={a.id} />}
+                    {wide && <AccountVisibilityChip accountID={a.id} householdID={householdId} />}
                   </td>
                 )}
                 <td className="hidden whitespace-nowrap px-2 py-0.5 text-right align-top md:table-cell">

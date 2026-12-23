@@ -74,7 +74,7 @@ export function HouseholdSettingsPage() {
     if (!window.confirm(question)) return
     setLeaving(true)
     try {
-      await (isOwner ? remove : leave)()
+      await (isOwner ? remove : leave)(detail.household.id)
       await hydrateScope()
       navigate('/insights', { replace: true })
     } catch {

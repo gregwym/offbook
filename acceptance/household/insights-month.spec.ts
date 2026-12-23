@@ -34,8 +34,8 @@ test.describe('household insights spending month', () => {
     const shared = await account('HH Month Joint')
     const balOnly = await account('HH Month Savings')
     const priv = await account('HH Month Private')
-    await call(cookie, 'PUT', `/accounts/${shared}/shares`, { visibility: 'balance_and_txns' })
-    await call(cookie, 'PUT', `/accounts/${balOnly}/shares`, { visibility: 'balance_only' })
+    await call(cookie, 'PUT', `/accounts/${shared}/shares`, { household_id: householdID, visibility: 'balance_and_txns' })
+    await call(cookie, 'PUT', `/accounts/${balOnly}/shares`, { household_id: householdID, visibility: 'balance_only' })
 
     const now = new Date()
     const ymd = (monthOffset: number, d: number) =>

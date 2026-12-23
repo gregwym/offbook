@@ -57,6 +57,7 @@ func newApp(t *testing.T) *app {
 	handler.NewDashboardHandler(a.reports, books).Register(a.api)
 	handler.NewBudgetHandler(a.budgets, books).Register(a.api)
 	handler.NewSavingsGoalHandler(a.goals, books).Register(a.api)
+	handler.NewHouseholdHandler(a.households).Register(a.api)
 	return a
 }
 
@@ -105,7 +106,11 @@ func (a *app) join(t *testing.T, owner, userID int64, role string) {
 
 func (a *app) share(t *testing.T, acct *model.Account, visibility string) {
 	t.Helper()
-	if _, err := a.households.SetShare(t.Context(), acct.UserID, acct.ID, visibility); err != nil {
+	home, err := a.households.Get(t.Context(), acct.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.households.SetShare(t.Context(), acct.UserID, acct.ID, home.Household.ID, visibility); err != nil {
 		t.Fatal(err)
 	}
 }

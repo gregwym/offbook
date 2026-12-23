@@ -13,6 +13,10 @@ var (
 	ErrInvalidVisibility    = service.NewInputError("invalid visibility")
 	ErrCannotPromoteToOwner = service.NewInputError("cannot promote to owner; use transfer-owner")
 
+	// ErrChanged answers a page that still shows a household the person has
+	// left since.
+	ErrChanged = service.NewInputError("your household has changed; reload the page")
+
 	ErrForbidden        = service.NewInputError("forbidden")
 	ErrAlreadyMember    = service.NewInputError("already a member of a household")
 	ErrLastOwner        = service.NewInputError("the owner cannot leave; transfer ownership or dissolve the household")

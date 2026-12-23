@@ -33,12 +33,14 @@ export async function acceptInvite(token: string): Promise<unknown> {
 }
 
 // Ends the household for every member. Nobody's accounts or entries change.
-export async function deleteHousehold(): Promise<void> {
-  await apiClient.delete('/household')
+// Like leaving, it names the household the page shows, so that an old page
+// cannot end another one.
+export async function deleteHousehold(householdID: number): Promise<void> {
+  await apiClient.delete('/household', { params: { household_id: householdID } })
 }
 
-export async function leaveHousehold(): Promise<void> {
-  await apiClient.delete('/household/members/me')
+export async function leaveHousehold(householdID: number): Promise<void> {
+  await apiClient.delete('/household/members/me', { params: { household_id: householdID } })
 }
 
 export async function updateMemberRole(userID: number, role: HouseholdRole): Promise<HouseholdMember> {

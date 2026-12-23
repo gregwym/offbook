@@ -12,8 +12,8 @@ type State = {
   // refresh keeps the shown detail while it loads, for use after a change.
   refresh: () => Promise<void>
   rename: (name: string) => Promise<void>
-  leave: () => Promise<void>
-  remove: () => Promise<void>
+  leave: (id: number) => Promise<void>
+  remove: (id: number) => Promise<void>
   clearError: () => void
 }
 
@@ -54,13 +54,13 @@ export const useHouseholdStore = create<State>((set, get) => {
       await get().refresh()
     },
 
-    leave: async () => {
-      await write(leaveHousehold())
+    leave: async (id) => {
+      await write(leaveHousehold(id))
       set({ detail: null })
     },
 
-    remove: async () => {
-      await write(deleteHousehold())
+    remove: async (id) => {
+      await write(deleteHousehold(id))
       set({ detail: null })
     },
 

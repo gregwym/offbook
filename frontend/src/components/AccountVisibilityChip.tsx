@@ -8,6 +8,7 @@ import {
 
 type Props = {
   accountID: number
+  householdID: number
 }
 
 const OPTIONS: Array<{ value: AccountShareVisibility; label: string; description: string; icon: React.ComponentType<{ size?: number }> }> = [
@@ -37,10 +38,10 @@ const STYLES: Record<AccountShareVisibility, string> = {
   balance_and_txns: 'bg-emerald-100 text-emerald-800',
 }
 
-// AccountVisibilityChip renders the what the household sees of an account
+// AccountVisibilityChip shows what the household sees of an account
 // and lets its owner change it via a click-to-open dropdown.
 // Read happens lazily on mount; PUT is optimistic with rollback on error.
-export function AccountVisibilityChip({ accountID }: Props) {
+export function AccountVisibilityChip({ accountID, householdID }: Props) {
   const [visibility, setVisibility] = useState<AccountShareVisibility>('private')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -74,7 +75,7 @@ export function AccountVisibilityChip({ accountID }: Props) {
     setVisibility(next)
     setSaving(true)
     try {
-      await setAccountShare(accountID, next)
+      await setAccountShare(accountID, householdID, next)
     } catch {
       setVisibility(prev)
     } finally {

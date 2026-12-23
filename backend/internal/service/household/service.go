@@ -178,12 +178,16 @@ func (s *Service) Rename(ctx context.Context, userID int64, name string) (*model
 	return h, nil
 }
 
-// Dissolve ends the household and everything shared in it. Owner only.
-func (s *Service) Dissolve(ctx context.Context, userID int64) error {
+// Dissolve ends the household and everything shared in it. Owner only. The
+// caller names the household they saw, so an old page cannot end another one.
+func (s *Service) Dissolve(ctx context.Context, userID, seen int64) error {
 	return s.write(ctx, func(st store) error {
 		m, err := st.owner(ctx, userID)
 		if err != nil {
 			return err
+		}
+		if m.HouseholdID != seen {
+			return ErrChanged
 		}
 		members, err := st.Members(ctx, m.HouseholdID)
 		if err != nil {
@@ -199,12 +203,16 @@ func (s *Service) Dissolve(ctx context.Context, userID int64) error {
 }
 
 // Leave takes the user and their accounts out of the household. An owner
-// first transfers ownership, or dissolves the household.
-func (s *Service) Leave(ctx context.Context, userID int64) error {
+// first transfers ownership, or dissolves the household. Like Dissolve, it
+// takes the household they saw.
+func (s *Service) Leave(ctx context.Context, userID, seen int64) error {
 	return s.write(ctx, func(st store) error {
 		m, err := st.member(ctx, userID)
 		if err != nil {
 			return err
+		}
+		if m.HouseholdID != seen {
+			return ErrChanged
 		}
 		if m.Role == model.RoleOwner {
 			return ErrLastOwner
@@ -392,8 +400,9 @@ func (s *Service) ListShares(ctx context.Context, userID, accountID int64) ([]mo
 }
 
 // SetShare decides what the user's household sees of one of their accounts.
-// It returns nil when the account is private.
-func (s *Service) SetShare(ctx context.Context, userID, accountID int64, visibility string) (*model.AccountShare, error) {
+// It returns nil when the account is private. The caller names the household
+// they saw, so an old page cannot share with other people.
+func (s *Service) SetShare(ctx context.Context, userID, accountID, seen int64, visibility string) (*model.AccountShare, error) {
 	if err := s.requireAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
@@ -405,6 +414,9 @@ func (s *Service) SetShare(ctx context.Context, userID, accountID int64, visibil
 		}
 		if err != nil {
 			return err
+		}
+		if m.HouseholdID != seen {
+			return ErrChanged
 		}
 		switch visibility {
 		case model.VisibilityPrivate:
