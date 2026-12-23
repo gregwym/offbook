@@ -13,7 +13,8 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository/sources"
 )
 
-// What the bank says about an entry comes from its latest booked record,
+// What the bank says about an entry comes from its latest booked record, or
+// from one that shows an entry a file made,
 // whether the record names the entry or only its provider id.
 func TestBankCategories(t *testing.T) {
 	ctx := context.Background()
@@ -123,13 +124,22 @@ func TestBankCategories(t *testing.T) {
 	investment := mkTx(uid, acc1, usd, model.KindFlow)
 	addSource(uid, acc1, &investment.ID, "paid", "investment", "investment", "booked", `{"type":"cash","subtype":"dividend"}`, older, nil)
 
+	// A record that only shows the entry counts while it is current, and never
+	// before the one that made the entry.
+	shown, withdrawn := mkTx(uid, acc1, usd, model.KindFlow), mkTx(uid, acc1, usd, model.KindFlow)
+	addSource(uid, acc1, &shown.ID, "shown", "bank", "added", "linked", rawBank("LOAN_PAYMENTS", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", "HIGH"), older, nil)
+	addSource(uid, acc1, &withdrawn.ID, "withdrawn", "bank", "added", "linked", rawBank("LOAN_PAYMENTS", "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT", "HIGH"), older, nil)
+	if err := g.Exec("UPDATE source_records SET current = (transaction_id = ?) WHERE transaction_id IN ?", shown.ID, []int64{shown.ID, withdrawn.ID}).Error; err != nil {
+		t.Fatal(err)
+	}
+
 	// Another user's rows must never leak into uid's projection.
 	otherTx := mkTx(other, accOther, usd, model.KindFlow)
 	addSource(other, accOther, &otherTx.ID, "other-provider", "bank", "added", "booked", rawBank("INCOME", "INCOME_WAGES", "HIGH"), older, nil)
 
 	ids := []int64{
 		direct.ID, replayTx.ID, tieTx.ID, removed.ID, pendingSource.ID, deletedTx.ID,
-		noSource.ID, noPayload.ID, investment.ID, otherTx.ID,
+		noSource.ID, noPayload.ID, investment.ID, otherTx.ID, shown.ID, withdrawn.ID,
 	}
 	got, err := repository.BankCategories(ctx, g, uid, ids)
 	if err != nil {
@@ -161,6 +171,12 @@ func TestBankCategories(t *testing.T) {
 	}
 	if got[investment.ID].Product != "investment" || got[investment.ID].Subtype != "dividend" {
 		t.Fatalf("investment record missing: %+v", got[investment.ID])
+	}
+	if got[shown.ID].Detailed != "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT" {
+		t.Fatalf("a record of an entry from a file is missing: %+v", got[shown.ID])
+	}
+	if _, ok := got[withdrawn.ID]; ok {
+		t.Fatal("withdrawn source projected")
 	}
 	if _, ok := got[otherTx.ID]; ok {
 		t.Fatal("other user's transaction projected")

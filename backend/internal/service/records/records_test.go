@@ -406,6 +406,47 @@ func TestChange_Trades(t *testing.T) {
 	b.holds(account, usd, "1000")
 }
 
+// Undoing an earlier trade leaves the cost of the later ones.
+func TestUndo_AnEarlierTradeKeepsTheCostOfLaterOnes(t *testing.T) {
+	b := newBook(t)
+	stock := model.Asset{Symbol: fmt.Sprint("RC", b.user), Kind: model.AssetKindEquity}
+	b.ok(b.db.Create(&stock).Error)
+	account := b.account("investment", "1000")
+	buy := func(quantity, price, day string) *records.Receipt {
+		return b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "buy", "asset_id": stock.ID, "quantity": quantity, "price": price, "trade_date": day}))
+	}
+	costs := func(want string) {
+		t.Helper()
+		var cost decimal.Decimal
+		b.ok(b.db.Raw("SELECT cost_basis FROM positions WHERE account_id = ? AND asset_id = ?", account, stock.ID).Row().Scan(&cost))
+		if !cost.Equal(decimal.RequireFromString(want)) {
+			t.Errorf("cost basis %s, want %s", cost, want)
+		}
+	}
+	first := buy("4", "10", "2026-03-01")
+	second := buy("2", "10", "2026-03-02")
+	costs("60")
+	b.undo(first)
+	b.holds(account, stock.ID, "2")
+	costs("20")
+
+	third := buy("1", "50", "2026-03-03")
+	costs("70")
+	b.undo(third)
+	costs("20")
+	b.undo(second)
+	b.holds(account, stock.ID, "0")
+
+	// Later trades can bring the cost back to what the first one made it.
+	first = buy("2", "20", "2026-03-04")
+	buy("8", "5", "2026-03-05")
+	b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "sell", "asset_id": stock.ID, "quantity": "5", "price": "5", "trade_date": "2026-03-06"}))
+	costs("40")
+	b.undo(first)
+	b.holds(account, stock.ID, "3")
+	costs("15")
+}
+
 func TestChange_SharedPlans(t *testing.T) {
 	b := newBook(t)
 	partner, viewer, stranger := b.withUser(false), b.withUser(false), b.withUser(false)

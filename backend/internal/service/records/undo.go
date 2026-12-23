@@ -212,7 +212,8 @@ func (s *session) restore(table clause.Table, r changeRow) error {
 }
 
 // reversePosition folds the quantity from the ledger again and puts back the
-// cost basis unless something newer replaced it.
+// cost basis. The trades that are left decide what it is, because later ones
+// can have changed it too. Only a cost they cannot tell stays as it was put back.
 func (s *session) reversePosition(r changeRow) error {
 	if err := s.tx.Exec(`UPDATE positions SET cost_basis = (?::jsonb ->> 'cost_basis')::numeric
 		WHERE id = ? AND ?::jsonb -> 'cost_basis' IS NOT NULL AND to_jsonb(cost_basis) IS NOT DISTINCT FROM
@@ -222,6 +223,14 @@ func (s *session) reversePosition(r changeRow) error {
 	}
 	var p model.Position
 	if err := s.tx.Unscoped().First(&p, r.RowID).Error; err != nil {
+		return err
+	}
+	var after map[string]json.RawMessage
+	if err := json.Unmarshal(orEmpty(r.After), &after); err != nil {
+		return err
+	}
+	if _, costed := after["cost_basis"]; costed {
+		_, err := service.RefreshTraded(s.ctx, s.tx, p.UserID, p.AccountID, p.AssetID)
 		return err
 	}
 	quantity, err := repository.NewTransactionRepository(s.tx).FoldQuantity(s.ctx, p.UserID, p.AccountID, p.AssetID)

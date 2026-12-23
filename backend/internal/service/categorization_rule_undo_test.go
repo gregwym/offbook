@@ -165,7 +165,14 @@ func TestCategorizationRuleService_Undo(t *testing.T) {
 				t.Errorf("undoable %v; want %v", got, want)
 			}
 		}
-		undoable(second.ReceiptID, first.ReceiptID)
+		bulk := model.ChangeReceipt{UserID: f.userID, Origin: model.OriginBulkEdit, OperationHash: make([]byte, 32), RequestDigest: make([]byte, 32)}
+		if err := f.g.Create(&bulk).Error; err != nil {
+			t.Fatal(err)
+		}
+		undoable(bulk.ID, second.ReceiptID, first.ReceiptID)
+		if err := f.g.Delete(&bulk).Error; err != nil {
+			t.Fatal(err)
+		}
 		undo(t, f.g, f.userID, first.ReceiptID)
 		if load(mine.ID).CategoryID != nil || load(theirs.ID).CategoryID == nil {
 			t.Error("only the rows of the older run come back")

@@ -249,8 +249,8 @@ type Run struct {
 	CreatedAt time.Time `json:"created_at"`
 }
 
-// LastRuns returns the last rules or Organize run and the last automatic one,
-// newest first, leaving out what was undone.
+// LastRuns returns the last rules or Organize run, the last automatic one and
+// the last bulk edit, newest first, leaving out what was undone.
 func (s *Service) LastRuns(ctx context.Context, userID int64) ([]Run, error) {
 	runs := []Run{}
 	err := s.db.WithContext(ctx).Raw(`
@@ -260,9 +260,9 @@ func (s *Service) LastRuns(ctx context.Context, userID int64) ([]Run, error) {
 		WHERE r.id IN (SELECT max(id) FROM change_receipts r
 		               WHERE user_id = ? AND origin IN ? AND undo_of IS NULL
 		                 AND NOT EXISTS (SELECT 1 FROM change_receipts u WHERE u.undo_of = r.id)
-		               GROUP BY origin = ?)
+		               GROUP BY origin = ?, origin = ?)
 		ORDER BY r.id DESC`,
-		userID, []string{model.OriginRules, model.OriginOrganize, model.OriginAuto}, model.OriginAuto).Scan(&runs).Error
+		userID, []string{model.OriginRules, model.OriginOrganize, model.OriginAuto, model.OriginBulkEdit}, model.OriginAuto, model.OriginBulkEdit).Scan(&runs).Error
 	return runs, err
 }
 

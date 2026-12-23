@@ -16,7 +16,8 @@ type BankCategory struct {
 }
 
 // BankCategories returns the category evidence for each cash flow that has a
-// linked bank record.
+// bank record. The record can have made the entry, or show one that came from a
+// file or was typed in.
 func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (map[int64]BankCategory, error) {
 	if len(ids) == 0 {
 		return nil, nil
@@ -42,8 +43,8 @@ func BankCategories(ctx context.Context, db *gorm.DB, uid int64, ids []int64) (m
  SELECT DISTINCT ON (s.transaction_id) s.transaction_id, s.product, s.payload
  FROM source_records s JOIN transactions t ON t.id=s.transaction_id
  WHERE s.user_id=? AND s.transaction_id IN ? AND t.deleted_at IS NULL
-   AND s.source='plaid' AND s.outcome='booked' AND s.event<>'removed' AND s.payload<>''
- ORDER BY s.transaction_id, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
+   AND s.source='plaid' AND (s.outcome='booked' OR s.outcome='linked' AND s.current) AND s.event<>'removed' AND s.payload<>''
+ ORDER BY s.transaction_id, s.outcome, COALESCE(s.replay_seen_at, s.first_seen_at) DESC, s.id DESC`, uid, ids).Scan(&rows).Error
 	if err != nil {
 		return nil, err
 	}

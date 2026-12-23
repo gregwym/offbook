@@ -85,8 +85,14 @@ export function formatUndone({ restored, kept, kept_categories: categories }: Un
   return `${body}.${categories > 0 ? ' Categories still in use were kept.' : ''}`
 }
 
+export const runWords: Record<Run['origin'], { name: string; undo: string }> = {
+  rules: { name: 're-apply', undo: 'Undo re-apply' },
+  organize: { name: 'Organize run', undo: 'Undo Organize' },
+  auto: { name: 'automatic classification', undo: 'Undo automatic changes' },
+  bulk_edit: { name: 'bulk edit', undo: 'Undo bulk edit' },
+}
+
 // "Last re-apply changed 12 transactions." — the undo offer's lead (#565).
 export function describeRun(run: Run): string {
-  const what = run.origin === 'auto' ? 'automatic classification' : run.origin === 'organize' ? 'Organize run' : 're-apply'
-  return `Last ${what} changed ${plural(run.changed, 'transaction', 'transactions')}.`
+  return `Last ${runWords[run.origin].name} changed ${plural(run.changed, 'transaction', 'transactions')}.`
 }

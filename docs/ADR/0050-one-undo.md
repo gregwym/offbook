@@ -12,7 +12,7 @@ What an assistant changed was kept in `change_receipts` and `record_changes`, wr
 
 **Every large change leaves a receipt.** Its `origin` says what made it: an assistant, a bulk edit, the owner's rules, Organize or automatic filing. The trigger writes the rows, before and after. `repository.OpenReceipt` starts one inside the transaction that makes the change and `CloseReceipt` ends it. An action that changed nothing leaves none.
 
-**One endpoint undoes it**: `POST /changes/:id/undo`. An action returns the `receipt_id` to send there. `GET /changes/runs` lists the last run the owner started and the last automatic one, for the Rules page.
+**One endpoint undoes it**: `POST /changes/:id/undo`. An action returns the `receipt_id` to send there. `GET /changes/runs` lists the last run the owner started, the last automatic one and the last bulk edit, for the Rules page.
 
 **What changed since stays.** An action over many entries is undone for every entry that is still as it left it, and says how many it kept. The edits of an assistant belong together, so one that changed since still stops that undo. An undo is itself a receipt. Undoing twice gives the same answer.
 

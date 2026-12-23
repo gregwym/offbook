@@ -1,7 +1,7 @@
-// A rules, Organize or automatic run that can be undone.
+// A rules, Organize or automatic run, or a bulk edit, that can be undone.
 export type Run = {
   id: number
-  origin: 'rules' | 'organize' | 'auto'
+  origin: 'rules' | 'organize' | 'auto' | 'bulk_edit'
   changed: number
   created_at: string
 }

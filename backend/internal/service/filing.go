@@ -82,11 +82,9 @@ func (f *Filer) loadChoices(ctx context.Context, db *gorm.DB, uid int64) error {
 	if err != nil {
 		return err
 	}
-	var ids []int64
+	ids := make([]int64, 0, len(rows))
 	for _, t := range rows {
-		if t.Source == "plaid" {
-			ids = append(ids, t.ID)
-		}
+		ids = append(ids, t.ID)
 	}
 	bank, err := repository.BankCategories(ctx, db, uid, ids)
 	if err != nil {
@@ -157,7 +155,7 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 	}
 	debit, investment := t.Amount.IsNegative(), bank.Product == "investment"
 	cardReward := !investment && !debit && t.TransferPairID == nil && bank.Primary != "LOAN_PAYMENTS" &&
-		cardRewardWords.MatchString(value(t.MerchantName)+" "+value(t.Description))
+		namesCardReward(value(t.MerchantName)+" "+value(t.Description))
 	mapped := f.mapped[bank.Primary+"|"+bank.Detailed]
 	if investment {
 		mapped = f.slugs[investmentCategory(t, bank)]
@@ -277,7 +275,14 @@ var (
 	// whole phrases say that a card paid its reward. A repayment never is one,
 	// whatever the card is called.
 	cardRewardWords = regexp.MustCompile(`(?i)\bcash ?back (rewards?|bonus|credit|redemption)\b|\b(cash|rewards?) redemption\b|\brewards? credit\b`)
+	creditCardWords = regexp.MustCompile(`(?i)\bcredit card\b`)
 )
+
+// namesCardReward reports whether a name says that a card paid its reward. The
+// credit in "REWARDS CREDIT CARD PAYMENT" belongs to the card, not the reward.
+func namesCardReward(name string) bool {
+	return cardRewardWords.MatchString(creditCardWords.ReplaceAllString(name, "card"))
+}
 
 func incomeNamed(name string) string {
 	switch {
