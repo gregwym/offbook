@@ -627,7 +627,7 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 			e.TransactionID = &t.ID
 			for _, entry := range entries {
 				touched[entry.AssetID] = true
-				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt}
+				d := BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt, Reviewed: entry.ReviewedAt != nil}
 				for _, v := range r.Changes {
 					if v.Blocked == "" && v.AssetID == entry.AssetID && beforeDay(entry.TransactionDate, v.Anchor) && !slices.Contains(s.review.Excluded, l.row.Line) {
 						d.OpeningID, d.Anchor = v.ID, v.Anchor

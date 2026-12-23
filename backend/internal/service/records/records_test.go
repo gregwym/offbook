@@ -457,6 +457,33 @@ func TestChange_SharedPlans(t *testing.T) {
 	b.has("budgets", budget, fields{"amount": "400"})
 	b.has("savings_goals", goal, fields{"current_amount": "10"})
 
+	// Managing the category list does not stand in for the household role.
+	b.ok(b.db.Exec("UPDATE users SET is_admin = TRUE WHERE id IN ?", []int64{partner.user, stranger.user}).Error)
+	role := func(set map[string]any) {
+		b.ok(b.db.Model(&model.HouseholdMember{}).Where("user_id = ?", partner.user).Updates(set).Error)
+	}
+	for table, e := range map[string]records.Edit{
+		"budgets":       edit("budgets", "update", budget, fields{"amount": "500"}),
+		"savings_goals": edit("savings_goals", "update", goal, fields{"contribute": "7"}),
+	} {
+		mixed := partner.change(edit("categories", "create", 0, fields{"name": "Mixed " + table}), e)
+		role(map[string]any{"role": model.RoleViewOnly})
+		_, err := partner.svc.Undo(t.Context(), partner.user, mixed.ID, false)
+		partner.refused(err, "not change it")
+		role(map[string]any{"role": model.RoleContributor})
+		partner.undo(mixed)
+	}
+	b.has("budgets", budget, fields{"amount": "400"})
+	b.has("savings_goals", goal, fields{"current_amount": "10"})
+
+	// Merging categories moves budgets of every household, and back.
+	from, to := stranger.category("From shared"), stranger.category("To shared")
+	moved := b.create("budgets", fields{"category_id": from, "amount": "50", "shared": true})
+	merged := stranger.change(edit("categories", "delete", from, fields{"replace_with": to}))
+	b.has("budgets", moved, fields{"category_id": to})
+	stranger.undo(merged)
+	b.has("budgets", moved, fields{"category_id": from})
+
 	b.undo(b.change(remove, edit("savings_goals", "delete", goal, nil)))
 	b.has("budgets", budget, fields{"deleted_at": nil})
 	b.undo(created)
