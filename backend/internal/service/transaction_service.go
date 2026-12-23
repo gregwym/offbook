@@ -80,10 +80,6 @@ type UpdateTransactionInput struct {
 	TransactionDate *time.Time
 	PostedDate      *time.Time
 	Notes           *string
-	// Reviewed sets (true) or clears (false) review state; nil leaves it alone.
-	// Review is independent of category edits (#424): changing a category does
-	// not implicitly mark a row reviewed, and vice versa.
-	Reviewed *bool
 	// Hidden hides (true) or unhides (false) a flow row from spending, budgets
 	// and merchant reports (#465); nil leaves it alone. Ledger is unaffected.
 	Hidden *bool
@@ -177,11 +173,6 @@ func (s *TransactionService) newTransaction(ctx context.Context, userID int64, i
 		if err := s.assertCategoryExists(ctx, userID, *in.CategoryID); err != nil {
 			return nil, err
 		}
-	}
-	if src == "manual" {
-		// A row the user typed in themselves has, by definition, been seen.
-		now := time.Now().UTC()
-		t.ReviewedAt = &now
 	}
 	if t.Kind == model.KindOpeningBalance {
 		t.AcknowledgedAt = new(time.Now().UTC())
@@ -452,16 +443,6 @@ func (s *TransactionService) Update(ctx context.Context, userID, id int64, in Up
 			return !slices.ContainsFunc(t.Tags, func(current string) bool { return strings.EqualFold(tag, current) })
 		})
 	}
-	if in.Reviewed != nil {
-		if *in.Reviewed {
-			if t.ReviewedAt == nil {
-				now := time.Now().UTC()
-				t.ReviewedAt = &now
-			}
-		} else {
-			t.ReviewedAt = nil
-		}
-	}
 	if in.Hidden != nil {
 		if *in.Hidden {
 			if t.HiddenAt == nil {
@@ -557,28 +538,8 @@ func (s *TransactionService) ReplaceSplits(ctx context.Context, userID, id int64
 	return s.Get(ctx, userID, id)
 }
 
-// ErrInvalidReviewBatch is returned for an empty id list.
-var ErrInvalidReviewBatch = inputError("choose at least one transaction")
-
-// SetReviewed marks the given transactions reviewed (reviewed=true) or
-// unreviewed (false) in one statement and returns how many rows changed.
-// Idempotent; ids not owned by the user are ignored. Already-reviewed rows
-// keep their original reviewed_at on re-review.
-func (s *TransactionService) SetReviewed(ctx context.Context, userID int64, ids []int64, reviewed bool) (int64, error) {
-	if len(ids) == 0 {
-		return 0, ErrInvalidReviewBatch
-	}
-	var at *time.Time
-	if reviewed {
-		now := time.Now().UTC()
-		at = &now
-	}
-	n, err := s.repo.SetReviewed(ctx, userID, ids, at)
-	if err != nil {
-		return 0, fmt.Errorf("set reviewed: %w", err)
-	}
-	return n, nil
-}
+// ErrNoTransactions is returned for an empty id list.
+var ErrNoTransactions = inputError("choose at least one transaction")
 
 // ErrInvalidBulkEdit: a bulk edit must name exactly one action (#567).
 var ErrInvalidBulkEdit = inputError("set exactly one of category_id, clear_category or hidden")
@@ -601,11 +562,11 @@ type BulkEditResult struct {
 // BulkEdit sets or clears the category of, or hides/unhides, the selected
 // flow rows in one DB transaction (#567). A category pick is a manual
 // categorization, exactly like the single-row edit; split parents are
-// skipped. Amounts, dates, review state and the ledger are never touched.
+// skipped. Amounts, dates and the ledger are never touched.
 // Ids the user doesn't own are ignored.
 func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []int64, in BulkEditInput) (*BulkEditResult, error) {
 	if len(ids) == 0 {
-		return nil, ErrInvalidReviewBatch
+		return nil, ErrNoTransactions
 	}
 	actions := 0
 	if in.CategoryID != nil {
@@ -642,7 +603,7 @@ func (s *TransactionService) BulkEdit(ctx context.Context, userID int64, ids []i
 // Returns how many rows were restored.
 func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior []repository.BulkEditPrior) (int, error) {
 	if len(prior) == 0 {
-		return 0, ErrInvalidReviewBatch
+		return 0, ErrNoTransactions
 	}
 	for _, p := range prior {
 		if p.CategorizationMethod != nil && !validCategorizationMethod[*p.CategorizationMethod] {
@@ -663,7 +624,7 @@ func (s *TransactionService) BulkUndo(ctx context.Context, userID int64, prior [
 	return n, nil
 }
 
-var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "history": true, "plaid_default": true}
+var validCategorizationMethod = map[string]bool{"manual": true, "rule": true, "ai": true, "history": true, "plaid_default": true, model.CategorizationGuess: true}
 
 // SoftDelete removes an entry. The two sides of a trade go together.
 func (s *TransactionService) SoftDelete(ctx context.Context, userID, id int64) error {

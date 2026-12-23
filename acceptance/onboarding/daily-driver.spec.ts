@@ -5,7 +5,7 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 as ONE journey (#623): a brand-new user goes from an
 // empty book to a trusted month using only the UI — add an account, import a
-// statement, recategorize and split in the review inbox, clear the inbox,
+// statement, recategorize and split until nothing is left to organize,
 // read spending on Insights, budget a category, and check net worth. Every
 // hand-off is checked against the same exact decimals, so a split counted
 // differently by Insights and Budgets, or a net worth that disagrees with
@@ -18,7 +18,7 @@ const FUEL = 'Daily Fuel Stop'
 const GROCER = 'Daily Grocer'
 
 test.describe('daily driver journey', () => {
-  test('empty book → import → review/categorize/split → spending → budget → net worth', async ({ page }, testInfo) => {
+  test('empty book → import → categorize/split → spending → budget → net worth', async ({ page }, testInfo) => {
     test.setTimeout(120_000)
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `daily-driver-${testInfo.project.name}` })
@@ -79,9 +79,9 @@ test.describe('daily driver journey', () => {
     await expect(page.getByText('4,301.20').first()).toBeVisible()
     await expectNoClipping(page, 'accounts after import')
 
-    // 3. Review inbox: every imported row is waiting there.
+    // 3. Every imported row still needs a category, and Organize says so.
     await page.goto('/transactions')
-    await page.getByRole('button', { name: /needs review/i }).first().click()
+    await expect(page.getByRole('button', { name: 'Organize transactions · 4' })).toBeVisible()
     for (const d of [PAYROLL, SUPERSTORE, FUEL, GROCER]) {
       await expect(page.getByLabel(`Select ${d}`)).toBeVisible()
     }
@@ -106,24 +106,10 @@ test.describe('daily driver journey', () => {
     await expect(split).toBeHidden()
     await expect(page.getByRole('button', { name: `Edit split for ${SUPERSTORE}` }).locator('visible=true')).toBeVisible()
 
-    // Edits don't silently clear the inbox: the rows are still there until
-    // the user marks them reviewed.
-    for (const d of [PAYROLL, SUPERSTORE, FUEL, GROCER]) await page.getByLabel(`Select ${d}`).check()
-    await expectNoClipping(page, 'review inbox with selection')
-    await shot('review-selected')
-    await page.getByRole('region', { name: 'Bulk actions' }).getByRole('button', { name: /mark reviewed/i }).click()
-    await expect(page.getByText(/all caught up/i)).toBeVisible()
-    // The inbox empties optimistically; the toast is the server-confirmed
-    // "saved" signal, so wait for it before leaving the page.
-    await expect(page.getByRole('status').filter({ hasText: '4 transactions marked reviewed' })).toBeVisible()
-
-    // Reload: categories, the split and the reviewed state all persisted.
+    // Nothing is left to ask, and a reload shows the same.
+    await expect(page.getByRole('button', { name: 'Organize transactions', exact: true })).toBeVisible()
     await page.reload()
-    await expect(page.getByText(/all caught up/i)).toBeVisible()
-    // The filter is URL-persisted; turning it off shows the full list.
-    const reviewChip = page.getByRole('button', { name: /needs review/i }).first()
-    await expect(reviewChip).toHaveAttribute('aria-pressed', 'true')
-    await reviewChip.click()
+    await expect(page.getByRole('button', { name: 'Organize transactions', exact: true })).toBeVisible()
     await expect(page.getByRole('button', { name: `Edit split for ${SUPERSTORE}` }).locator('visible=true')).toBeVisible()
     await expect(categoryTrigger(page, `Category for ${FUEL}`)).toContainText('Gas')
     await expect(categoryTrigger(page, `Category for ${GROCER}`)).toContainText('Groceries')

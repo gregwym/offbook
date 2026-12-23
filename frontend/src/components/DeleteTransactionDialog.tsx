@@ -14,7 +14,7 @@ type Props = {
 
 // DeleteTransactionDialog confirms a transaction delete (#696). A row your
 // bank synced can be sent again (a pending charge posting, a re-sync), and
-// then it comes back into Needs review, so the dialog says that up front and
+// then Organize asks about it, so the dialog says that up front and
 // offers Hide, which keeps the row in the balance but out of spending and
 // budgets. Manual and imported rows get a plain confirm.
 export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide }: Props) {
@@ -57,7 +57,7 @@ export function DeleteTransactionDialog({ tx, canHide, onClose, onDelete, onHide
           <>
             <p>
               Your bank may send it again{tx.pending ? ' when this pending charge posts' : ', for example on a later sync'}.
-              If it does, it comes back so your balance stays right, and it shows up in <strong>Needs review</strong>.
+              If it does, it comes back so your balance stays right, and <strong>Organize transactions</strong> asks you about it.
             </p>
             {canHide && (
               <p>

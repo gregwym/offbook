@@ -86,7 +86,10 @@ type group struct {
 	merchant string
 	rows     []row
 	from     int64
-	markOnly bool
+	// unsettled transactions wait for the owner whatever the suggestion is.
+	unsettled bool
+	// restored transactions came back after the owner deleted them.
+	restored bool
 	// local is what the ledger itself decides, before asking the model.
 	local suggestion
 	// ask sends the question to the model.
@@ -106,13 +109,12 @@ type book struct {
 	// preferences are the owner's own classification rules.
 	preferences string
 
-	cats    categories
-	options []categorization.CategoryOption
-	filer   *service.Filer
-	splits  map[int64]bool
-	answers map[string]model.ClassificationAnswer
-	groups  []*group
-	inbox   int
+	cats      categories
+	options   []categorization.CategoryOption
+	filer     *service.Filer
+	answers   map[string]model.ClassificationAnswer
+	groups    []*group
+	unsettled int
 }
 
 // load reads the ledger and groups it into questions. rows narrows it to new
@@ -129,7 +131,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		since = run.Since
 	}
 	if rows == nil {
-		if rows, err = s.runs.Rows(ctx, uid, since); err != nil {
+		if rows, err = s.runs.Rows(ctx, uid, since != nil); err != nil {
 			return nil, err
 		}
 	}
@@ -147,9 +149,6 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	if b.filer, err = service.LoadFiler(ctx, s.db, uid); err != nil {
 		return nil, err
 	}
-	if b.splits, err = repository.SplitTransactionIDs(ctx, s.db, uid); err != nil {
-		return nil, err
-	}
 	described, err := s.describe(ctx, uid, rows)
 	if err != nil {
 		return nil, err
@@ -158,17 +157,12 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 	byKey := map[string]*group{}
 	for i := range described {
 		r := &described[i]
-		if r.ReviewedAt == nil {
-			b.inbox++
-		}
-		// Reviewed rows without a category only come back when they are
-		// investment activity, which imports mark reviewed on their own.
-		if since == nil && !r.investment() && r.ReviewedAt != nil {
-			continue
+		if r.Unsettled() {
+			b.unsettled++
 		}
 		counts[value(r.CategoryID)]++
 		g := b.decide(r)
-		key := digest(g.question, g.from, g.markOnly, g.local.source, g.local.category, g.ask, g.unsure)
+		key := digest(g.question, g.from, g.unsettled, g.restored, g.local.source, g.local.category, g.ask, g.unsure)
 		if prior := byKey[key]; prior != nil {
 			prior.rows = append(prior.rows, *r)
 			prior.local.sure = prior.local.sure && g.local.sure

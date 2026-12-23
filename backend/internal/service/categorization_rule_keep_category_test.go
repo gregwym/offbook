@@ -116,8 +116,8 @@ func TestCategorizationRuleService_KeepCategoryRule(t *testing.T) {
 		if !errors.Is(err, service.ErrRuleHasNoAction) {
 			t.Fatalf("clear category on a rule with no other action: err = %v (rule %+v), want ErrRuleHasNoAction", err, got)
 		}
-		reviewed := true
-		got, err = svc.Update(ctx, userID, below.ID, service.UpdateRuleInput{ClearCategoryID: true, MarkReviewed: &reviewed})
+		hide := true
+		got, err = svc.Update(ctx, userID, below.ID, service.UpdateRuleInput{ClearCategoryID: true, HideMatches: &hide})
 		if err != nil {
 			t.Fatalf("Update: %v", err)
 		}

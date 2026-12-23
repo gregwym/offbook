@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
-	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
@@ -75,7 +74,6 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 			return ErrInvalidCategory
 		}
 		l.tx.CategoryID, l.tx.CategorizationMethod, l.tx.CategorizationRuleID = &id, new("manual"), nil
-		l.tx.ReviewedAt = new(time.Now().UTC())
 	}
 	for key, l := range credits {
 		l.result.CardCredit = filer.explainCredit(l.tx.CategoryID)

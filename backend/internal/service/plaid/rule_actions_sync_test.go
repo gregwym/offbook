@@ -17,7 +17,7 @@ import (
 
 // A rule acts on an entry once. The bank sends its own merchant name with
 // every update, so the clean name is written each time, but what the owner
-// takes off again (hidden, reviewed, a tag) stays off. A name typed by hand
+// takes off again (hidden, a tag) stays off. A name typed by hand
 // beats both.
 func TestPlaidSync_RuleActionsAcrossUpdates(t *testing.T) {
 	g := openPlaidTestDB(t)
@@ -26,7 +26,7 @@ func TestPlaidSync_RuleActionsAcrossUpdates(t *testing.T) {
 	acct := &model.Account{UserID: uid, Name: "Actions", InstitutionSlug: "ins_test", AccountType: "checking",
 		Currency: "USD", PlaidAccountID: ptr(bankAccount), IsActive: true}
 	rule := &model.CategorizationRule{UserID: uid, Pattern: "BLUE BOTTLE", MatchType: "contains", IsActive: true,
-		RenameMerchant: ptr("Coffee shop"), HideMatches: true, MarkReviewed: true, AddTags: model.Tags{"work"}}
+		RenameMerchant: ptr("Coffee shop"), HideMatches: true, AddTags: model.Tags{"work"}}
 	for _, row := range []any{acct, rule} {
 		if err := g.Create(row).Error; err != nil {
 			t.Fatal(err)
@@ -78,16 +78,16 @@ func TestPlaidSync_RuleActionsAcrossUpdates(t *testing.T) {
 	}
 
 	row := sync("-6.5")
-	if row.MerchantName == nil || *row.MerchantName != "Coffee shop" || row.HiddenAt == nil || row.ReviewedAt == nil || len(row.Tags) != 1 {
-		t.Fatalf("new entry: merchant=%v hidden=%v reviewed=%v tags=%v", row.MerchantName, row.HiddenAt, row.ReviewedAt, row.Tags)
+	if row.MerchantName == nil || *row.MerchantName != "Coffee shop" || row.HiddenAt == nil || len(row.Tags) != 1 {
+		t.Fatalf("new entry: merchant=%v hidden=%v tags=%v", row.MerchantName, row.HiddenAt, row.Tags)
 	}
-	edit(row.ID, map[string]any{"hidden_at": nil, "reviewed_at": nil, "tags": model.Tags{}})
+	edit(row.ID, map[string]any{"hidden_at": nil, "tags": model.Tags{}})
 
 	event, amount = "modified", 7
 	for _, pending = range []bool{true, false} {
 		row = sync("-7")
-		if row.MerchantName == nil || *row.MerchantName != "Coffee shop" || row.HiddenAt != nil || row.ReviewedAt != nil || len(row.Tags) != 0 {
-			t.Fatalf("update pending=%t: merchant=%v hidden=%v reviewed=%v tags=%v", pending, row.MerchantName, row.HiddenAt, row.ReviewedAt, row.Tags)
+		if row.MerchantName == nil || *row.MerchantName != "Coffee shop" || row.HiddenAt != nil || len(row.Tags) != 0 {
+			t.Fatalf("update pending=%t: merchant=%v hidden=%v tags=%v", pending, row.MerchantName, row.HiddenAt, row.Tags)
 		}
 	}
 

@@ -46,6 +46,8 @@ type merchantChoice struct {
 const (
 	MethodHistory = "history"
 	MethodBank    = "plaid_default"
+	// MethodGuess is the bank's category when it was not sure.
+	MethodGuess = model.CategorizationGuess
 )
 
 // LoadFiler reads what the owner decided so far.
@@ -122,7 +124,7 @@ type Filing struct {
 	Method string
 	Rule   int64
 	Tags   model.Tags
-	// Sure: this needs no review.
+	// Sure: nobody has to look at it.
 	Sure bool
 	// Unsure: the evidence disagrees with itself, so the owner decides.
 	// Category is at most a guess.
@@ -171,7 +173,7 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 	// so is a card reward it names.
 	trusted := investment || cardReward || bank.Confidence == "HIGH" || bank.Confidence == "VERY_HIGH"
 	if f.uncounted(mapped) {
-		return Filing{Category: mapped, Method: MethodBank, Sure: trusted}
+		return bankFiling(mapped, trusted)
 	}
 	chosen := merchantChoice{}
 	if key := choiceKey(t, bank.Detailed); key.name != "" {
@@ -185,11 +187,20 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 		}
 		return filing
 	}
-	filing := Filing{Unsure: chosen.count > 0}
+	conflict := chosen.count > 0
+	filing := Filing{}
 	if mapped != 0 {
-		filing.Category, filing.Method, filing.Sure = mapped, MethodBank, trusted && !filing.Unsure
+		filing = bankFiling(mapped, trusted && !conflict)
 	}
+	filing.Unsure = conflict
 	return filing
+}
+
+func bankFiling(category int64, sure bool) Filing {
+	if sure {
+		return Filing{Category: category, Method: MethodBank, Sure: true}
+	}
+	return Filing{Category: category, Method: MethodGuess}
 }
 
 // Settle writes the filing on t.
@@ -201,7 +212,7 @@ func (g Filing) Settle(t *model.Transaction) {
 	if g.Rule != 0 {
 		t.CategorizationRuleID = new(g.Rule)
 	}
-	categorization.Decision{MarkReviewed: g.Sure, AddTags: g.Tags}.SetActions(t)
+	categorization.Decision{AddTags: g.Tags}.SetActions(t)
 }
 
 func (f *Filer) uncounted(id int64) bool {

@@ -39,8 +39,6 @@ type CompiledRule struct {
 	RenameMerchant *string
 	// Hide, when true, hides the flow rows this rule wins (#536).
 	Hide bool
-	// MarkReviewed, when true, marks the flow rows this rule wins reviewed (#538).
-	MarkReviewed bool
 	// AddTags are added to the flow rows this rule wins (#546).
 	AddTags []string
 	// AccountID, AmountMin and AmountMax narrow the rule to one account
@@ -64,9 +62,6 @@ type Decision struct {
 	RenameMerchant *string
 	// Hide is true when the winning rule hides its matches (#536).
 	Hide bool
-	// MarkReviewed is true when the winning rule marks its matches
-	// reviewed (#538).
-	MarkReviewed bool
 	// AddTags are the winning rule's tags to add (#546).
 	AddTags []string
 }
@@ -96,16 +91,9 @@ func (d Decision) HideChanged(t *model.Transaction) bool {
 	return d.Hide && t.HiddenAt == nil && (t.Kind == "" || t.Kind == model.KindFlow)
 }
 
-// ReviewChanged reports whether applying d would mark t reviewed: the rule
-// marks reviewed, t is a flow row (only flow rows are in the review inbox)
-// and t isn't reviewed yet. A rule never un-reviews.
-func (d Decision) ReviewChanged(t *model.Transaction) bool {
-	return d.MarkReviewed && t.ReviewedAt == nil && (t.Kind == "" || t.Kind == model.KindFlow)
-}
-
 // TagsToAdd returns the rule tags t doesn't carry yet (case-insensitive),
 // capped so t stays within model.MaxTagsPerRow. Only flow rows are tagged,
-// like hide and review. A rule never removes a tag.
+// like hide. A rule never removes a tag.
 func (d Decision) TagsToAdd(t *model.Transaction) []string {
 	if len(d.AddTags) == 0 || (t.Kind != "" && t.Kind != model.KindFlow) {
 		return nil
@@ -137,7 +125,7 @@ func (d Decision) TagsChanged(t *model.Transaction) bool {
 
 // SameAs reports whether a row's stored categorization already reflects d:
 // the rule's category and the rule as provenance (when the rule sets a
-// category), its merchant rename, its hide, its review mark and its tags.
+// category), its merchant rename, its hide and its tags.
 // Re-applying such a row is a no-op.
 func (d Decision) SameAs(t *model.Transaction) bool {
 	if d.CategoryID != nil && (d.CategoryChanged(t) ||
@@ -147,7 +135,6 @@ func (d Decision) SameAs(t *model.Transaction) bool {
 	}
 	return !d.MerchantChanged(t) &&
 		!d.HideChanged(t) &&
-		!d.ReviewChanged(t) &&
 		!d.TagsChanged(t)
 }
 
@@ -180,7 +167,6 @@ func Compile(rules []model.CategorizationRule) []CompiledRule {
 			}
 		}
 		c.Hide = r.HideMatches
-		c.MarkReviewed = r.MarkReviewed
 		if len(r.AddTags) > 0 {
 			c.AddTags = []string(r.AddTags)
 		}
@@ -243,13 +229,13 @@ func (r CompiledRule) conditionsMatch(t *model.Transaction) bool {
 }
 
 func (r CompiledRule) decision() Decision {
-	return Decision{RuleID: r.ID, CategoryID: r.CategoryID, RenameMerchant: r.RenameMerchant, Hide: r.Hide, MarkReviewed: r.MarkReviewed, AddTags: r.AddTags}
+	return Decision{RuleID: r.ID, CategoryID: r.CategoryID, RenameMerchant: r.RenameMerchant, Hide: r.Hide, AddTags: r.AddTags}
 }
 
 // Apply runs Match and, when a rule matches, mutates tx in place to
 // reflect the decision: when the rule sets a category, CategoryID,
 // CategorizationMethod="rule" and CategorizationRuleID; when it renames,
-// hides, marks reviewed or tags, MerchantName, HiddenAt, ReviewedAt and Tags.
+// hides or tags, MerchantName, HiddenAt and Tags.
 // Returns the decision and whether a rule matched. A matched rule without a
 // category leaves the row's category to the caller's fallback (#553).
 // Caller is responsible for deciding whether to call Apply — typically only
@@ -267,8 +253,8 @@ func Apply(tx *model.Transaction, rules []CompiledRule) (Decision, bool) {
 }
 
 // SetActions writes the decision onto tx: its category with the rule as
-// provenance (when the rule sets one), merchant rename, hide, review mark
-// and tags, if any.
+// provenance (when the rule sets one), merchant rename, hide and tags,
+// if any.
 func (d Decision) SetActions(tx *model.Transaction) {
 	if d.CategoryID != nil {
 		catID := *d.CategoryID
@@ -285,10 +271,6 @@ func (d Decision) SetActions(tx *model.Transaction) {
 	now := time.Now().UTC()
 	if d.HideChanged(tx) {
 		tx.HiddenAt = &now
-	}
-	if d.ReviewChanged(tx) {
-		reviewed := now
-		tx.ReviewedAt = &reviewed
 	}
 	if add := d.TagsToAdd(tx); len(add) > 0 {
 		tags := make(model.Tags, 0, len(tx.Tags)+len(add))

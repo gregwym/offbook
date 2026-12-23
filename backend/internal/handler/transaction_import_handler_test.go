@@ -110,15 +110,12 @@ func TestImportCommit_InvalidJobID(t *testing.T) {
 	}
 }
 
-// #424: bulk review + reviewed filter reject malformed input before any DB call.
-func TestReviewEndpoints_Validation(t *testing.T) {
+// Filters and bulk edits reject malformed input before any DB call.
+func TestTransactionEndpoints_Validation(t *testing.T) {
 	r := importRouter(7)
 	for _, tc := range []struct {
 		name, method, path, body string
 	}{
-		{"missing reviewed flag", http.MethodPost, "/api/v1/transactions/review", `{"ids":[1]}`},
-		{"empty ids", http.MethodPost, "/api/v1/transactions/review", `{"ids":[],"reviewed":true}`},
-		{"bad reviewed query", http.MethodGet, "/api/v1/transactions?reviewed=maybe", ""},
 		// Spending drill-down (#571): merchant only means something in the spending lens.
 		{"bad spending query", http.MethodGet, "/api/v1/transactions?spending=sure", ""},
 		{"merchant without spending", http.MethodGet, "/api/v1/transactions?merchant=Target", ""},

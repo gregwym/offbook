@@ -86,10 +86,6 @@ type TransactionRepository interface {
 	// transaction (#438). An empty slice clears them. Returns ErrNotFound when
 	// the transaction is not the user's / is deleted.
 	ReplaceSplits(ctx context.Context, userID, txnID int64, splits []model.TransactionSplit) error
-	// SetReviewed sets (reviewedAt non-nil) or clears (nil) reviewed_at on the
-	// given rows, scoped to the user, and returns the number of rows changed.
-	// Ids belonging to other users / deleted rows are silently not matched.
-	SetReviewed(ctx context.Context, userID int64, ids []int64, reviewedAt *time.Time) (int64, error)
 	// BulkEdit applies one edit to the user's live flow rows among ids in a
 	// single DB transaction (#567) and returns the prior state of every row it
 	// actually changed, so the edit can be undone. Ids of other users, deleted
@@ -336,7 +332,7 @@ func (r *transactionRepo) ListForCategorizationScope(ctx context.Context, userID
 	case CategorizationScopeUncategorized:
 		q = q.Where("category_id IS NULL")
 	case CategorizationScopePlaidDefault:
-		q = q.Where("categorization_method = ?", "plaid_default")
+		q = q.Where("categorization_method IN ?", []string{"plaid_default", model.CategorizationGuess})
 	case CategorizationScopeAll, "":
 		// no extra predicate
 	default:

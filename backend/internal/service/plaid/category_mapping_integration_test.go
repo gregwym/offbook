@@ -142,15 +142,15 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 		t.Fatalf("sync #1: %v", err)
 	}
 	var salary model.Transaction
-	if err := g.Where("user_id=? AND plaid_transaction_id=?", userID, plaidTxnID+"-salary").First(&salary).Error; err != nil || salary.ReviewedAt != nil || salary.CategoryID == nil {
+	if err := g.Where("user_id=? AND plaid_transaction_id=?", userID, plaidTxnID+"-salary").First(&salary).Error; err != nil || !salary.Unsettled() || salary.CategoryID == nil {
 		t.Fatalf("salary without confidence: %+v %v", salary, err)
 	}
 	var afterFirst model.Transaction
 	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&afterFirst).Error; err != nil {
 		t.Fatalf("fetch after sync #1: %v", err)
 	}
-	if afterFirst.ReviewedAt == nil || len(afterFirst.Tags) != 1 || afterFirst.Tags[0] != "work" {
-		t.Error("mapped bank transaction missing tag or still in review")
+	if afterFirst.Unsettled() || len(afterFirst.Tags) != 1 || afterFirst.Tags[0] != "work" {
+		t.Error("mapped bank transaction missing tag or unsettled")
 	}
 	if afterFirst.CategoryID == nil || *afterFirst.CategoryID != groceries.ID {
 		t.Errorf("first sync category = %v, want groceries (%d)", afterFirst.CategoryID, groceries.ID)
@@ -160,7 +160,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	}
 
 	// A new user rule should correct an already populated bank default across
-	// history, even after it has left the inbox. Resync preserves that result.
+	// history, Resync preserves that result.
 	ctx := context.Background()
 	var shopping model.Category
 	if err := g.Where("slug = ?", "shopping").First(&shopping).Error; err != nil {
@@ -180,7 +180,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 		t.Fatal(err)
 	}
 	got, err := txRepo.GetByID(ctx, userID, afterFirst.ID)
-	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || !slices.Equal(got.Tags, model.Tags{"work", "home"}) || !slices.Equal(got.AutoTags, got.Tags) || got.ReviewedAt == nil {
+	if err != nil || got.CategoryID == nil || *got.CategoryID != shopping.ID || !slices.Equal(got.Tags, model.Tags{"work", "home"}) || !slices.Equal(got.AutoTags, got.Tags) {
 		t.Fatalf("rule result after resync: %+v %v", got, err)
 	}
 

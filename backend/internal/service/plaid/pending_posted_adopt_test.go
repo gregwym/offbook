@@ -142,7 +142,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingFirstRule(t *testing.T) {
 		}
 		row := rows[0]
 		if i == 0 {
-			if !row.Pending || row.CategoryID != nil || row.ReviewedAt != nil || len(row.Tags) != 0 {
+			if !row.Pending || row.CategoryID != nil || len(row.Tags) != 0 {
 				t.Fatal("pending matched the rule too early")
 			}
 			id = row.ID
@@ -151,8 +151,8 @@ func TestService_SyncTransactions_PostedAdoptsPendingFirstRule(t *testing.T) {
 		if row.ID != id || row.Pending || !row.Amount.Equal(decimal.NewFromInt(-46)) ||
 			row.CategoryID == nil || *row.CategoryID != cat.ID ||
 			row.CategorizationRuleID == nil || *row.CategorizationRuleID != rule.ID ||
-			row.ReviewedAt == nil || len(row.Tags) != 1 || row.Tags[0] != "cafe" {
-			t.Fatalf("posted sync %d: id=%d amount=%s category=%v review=%v tags=%v", i, row.ID, row.Amount, row.CategoryID, row.ReviewedAt, row.Tags)
+			len(row.Tags) != 1 || row.Tags[0] != "cafe" {
+			t.Fatalf("posted sync %d: id=%d amount=%s category=%v tags=%v", i, row.ID, row.Amount, row.CategoryID, row.Tags)
 		}
 	}
 }
@@ -163,7 +163,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 		t.Fatalf("sync #1: %v", err)
 	}
 
-	// User edits the pending row: category, note, reviewed, hidden, and a
+	// User edits the pending row: category, note, hidden, and a
 	// two-way split.
 	var pending model.Transaction
 	if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, "ptx-pending").First(&pending).Error; err != nil {
@@ -180,7 +180,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	note := "team lunch"
 	if err := g.Model(&model.Transaction{}).Where("id = ?", pending.ID).
 		Updates(map[string]any{
-			"tags": model.Tags{"team"}, "notes": note, "reviewed_at": now, "hidden_at": now,
+			"tags": model.Tags{"team"}, "notes": note, "hidden_at": now,
 			"category_id": cat.ID, "categorization_method": "manual",
 		}).Error; err != nil {
 		t.Fatalf("edit pending: %v", err)
@@ -218,9 +218,6 @@ func TestService_SyncTransactions_PostedAdoptsPendingRow(t *testing.T) {
 	}
 	if got.Notes == nil || *got.Notes != note {
 		t.Errorf("notes = %v, want preserved", got.Notes)
-	}
-	if got.ReviewedAt == nil {
-		t.Error("reviewed_at lost across pending→posted")
 	}
 	if got.Pending {
 		t.Error("pending still true after the posted replacement adopted the row (#513)")
@@ -397,7 +394,7 @@ func TestService_SyncTransactions_PostedAdoptsPendingRemovedInEarlierSync(t *tes
 	note := "team lunch"
 	if err := g.Model(&model.Transaction{}).Where("id = ?", pending.ID).
 		Updates(map[string]any{
-			"notes": note, "reviewed_at": now, "hidden_at": now,
+			"notes": note, "hidden_at": now,
 			"category_id": cat.ID, "categorization_method": "manual",
 		}).Error; err != nil {
 		t.Fatalf("edit pending: %v", err)
@@ -436,9 +433,6 @@ func TestService_SyncTransactions_PostedAdoptsPendingRemovedInEarlierSync(t *tes
 	}
 	if got.Notes == nil || *got.Notes != note {
 		t.Errorf("notes = %v, want preserved", got.Notes)
-	}
-	if got.ReviewedAt == nil {
-		t.Error("reviewed_at lost across a split pending→posted drain")
 	}
 	if got.RestoredAfterUserDeleteAt != nil {
 		t.Error("restored_after_user_delete_at set on a row Plaid (not the user) removed (#696)")

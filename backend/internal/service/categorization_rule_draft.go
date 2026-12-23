@@ -28,8 +28,6 @@ type DraftRuleInput struct {
 	RenameMerchant *string
 	// HideMatches as on CreateRuleInput (#536).
 	HideMatches bool
-	// MarkReviewed as on CreateRuleInput (#538).
-	MarkReviewed bool
 	// AddTags as on CreateRuleInput (#546).
 	AddTags []string
 	// AccountID / AmountMin / AmountMax as on CreateRuleInput (#550).
@@ -48,8 +46,8 @@ type DraftPreview struct {
 	// ordering against the user's other rules), manual picks excluded.
 	Matched int `json:"matched"`
 	// WouldChange is the subset of Matched whose stored category, rule,
-	// merchant (when the draft renames), hidden state (when it hides),
-	// review state (when it marks reviewed) or tags (when it tags) differ.
+	// merchant (when the draft renames), hidden state (when it hides)
+	// or tags (when it tags) differ.
 	WouldChange int `json:"would_change"`
 	// WouldRecategorize is the subset of Matched whose category the draft
 	// would change (#552).
@@ -59,9 +57,6 @@ type DraftPreview struct {
 	WouldRename int `json:"would_rename"`
 	// WouldHide is the subset of Matched the draft would hide (#536).
 	WouldHide int `json:"would_hide"`
-	// WouldMarkReviewed is the subset of Matched the draft would mark
-	// reviewed (#538).
-	WouldMarkReviewed int `json:"would_mark_reviewed"`
 	// WouldTag is the subset of Matched that would gain at least one of the
 	// draft's tags (#546).
 	WouldTag      int `json:"would_tag"`
@@ -90,7 +85,6 @@ func (s *CategorizationRuleService) PreviewDraft(ctx context.Context, userID int
 		ID:             math.MaxInt64, // new rules get the highest id, so lose priority ties
 		RenameMerchant: normRename(in.RenameMerchant),
 		HideMatches:    in.HideMatches,
-		MarkReviewed:   in.MarkReviewed,
 		AccountID:      in.AccountID,
 		AmountMin:      in.AmountMin,
 		AmountMax:      in.AmountMax,
@@ -172,9 +166,6 @@ func (s *CategorizationRuleService) PreviewDraft(ctx context.Context, userID int
 			}
 			if d.HideChanged(row) {
 				out.WouldHide++
-			}
-			if d.ReviewChanged(row) {
-				out.WouldMarkReviewed++
 			}
 			if d.TagsChanged(row) {
 				out.WouldTag++

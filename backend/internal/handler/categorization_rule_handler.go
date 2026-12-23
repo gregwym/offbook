@@ -114,8 +114,6 @@ type previewDraftRequest struct {
 	RenameMerchant *string `json:"rename_merchant"`
 	// HideMatches: hide matching transactions (#536).
 	HideMatches bool `json:"hide_matches"`
-	// MarkReviewed: mark matching transactions reviewed (#538).
-	MarkReviewed bool `json:"mark_reviewed"`
 	// AddTags: tags to add to matching transactions (#546).
 	AddTags []string `json:"add_tags"`
 	// AccountID / AmountMin / AmountMax: optional conditions (#550).
@@ -143,7 +141,6 @@ func (h *CategorizationRuleHandler) PreviewDraft(c *gin.Context) {
 		AssetID:        req.AssetID,
 		RenameMerchant: req.RenameMerchant,
 		HideMatches:    req.HideMatches,
-		MarkReviewed:   req.MarkReviewed,
 		AddTags:        req.AddTags,
 		AccountID:      req.AccountID,
 		AmountMin:      req.AmountMin,
@@ -168,8 +165,6 @@ type createRuleRequest struct {
 	RenameMerchant *string `json:"rename_merchant"`
 	// HideMatches: hide matching transactions (#536).
 	HideMatches bool `json:"hide_matches"`
-	// MarkReviewed: mark matching transactions reviewed (#538).
-	MarkReviewed bool `json:"mark_reviewed"`
 	// AddTags: tags to add to matching transactions (#546).
 	AddTags []string `json:"add_tags"`
 	// AccountID / AmountMin / AmountMax: optional conditions (#550).
@@ -193,7 +188,6 @@ func (h *CategorizationRuleHandler) Create(c *gin.Context) {
 		AssetID:        req.AssetID,
 		RenameMerchant: req.RenameMerchant,
 		HideMatches:    req.HideMatches,
-		MarkReviewed:   req.MarkReviewed,
 		AddTags:        req.AddTags,
 		AccountID:      req.AccountID,
 		AmountMin:      req.AmountMin,
@@ -242,8 +236,6 @@ type updateRuleRequest struct {
 	RenameMerchant *string `json:"rename_merchant"`
 	// HideMatches: turn hiding on or off (#536).
 	HideMatches *bool `json:"hide_matches"`
-	// MarkReviewed: turn review marking on or off (#538).
-	MarkReviewed *bool `json:"mark_reviewed"`
 	// AddTags: replace the rule's tags; [] clears them (#546).
 	AddTags *[]string `json:"add_tags"`
 	// Conditions (#550): set a value, or send clear_* true to drop it.
@@ -276,7 +268,6 @@ func (h *CategorizationRuleHandler) Update(c *gin.Context) {
 		ClearAssetID:    req.ClearAssetID,
 		RenameMerchant:  req.RenameMerchant,
 		HideMatches:     req.HideMatches,
-		MarkReviewed:    req.MarkReviewed,
 		AddTags:         req.AddTags,
 		AccountID:       req.AccountID,
 		ClearAccountID:  req.ClearAccountID,

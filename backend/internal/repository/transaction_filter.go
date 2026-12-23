@@ -21,15 +21,13 @@ type TransactionFilter struct {
 	CategoryID        *int64
 	UncategorizedOnly bool // matches rows with no assigned or default category
 	// CategorizationMethod, when non-empty, restricts to rows where
-	// categorization_method matches exactly. Inbox state is separate.
+	// categorization_method matches exactly.
 	CategorizationMethod string
-	// Reviewed, when non-nil, restricts to reviewed (true) or unreviewed
-	// (false) rows (#424). Unreviewed is restricted to kind=flow: reconciling
-	// rows and trade legs are system-written and never enter the inbox.
-	Reviewed *bool
-	From     *time.Time // inclusive lower bound on transaction_date
-	To       *time.Time // inclusive upper bound on transaction_date
-	Search   string     // ILIKE %term% across description + merchant_name
+	// Unsettled restricts to the rows Organize asks the owner about.
+	Unsettled bool
+	From      *time.Time // inclusive lower bound on transaction_date
+	To        *time.Time // inclusive upper bound on transaction_date
+	Search    string     // ILIKE %term% across description + merchant_name
 	// Tag, when non-empty, restricts to rows carrying this exact tag (#544).
 	Tag string
 	// Spending switches to the spending lens (#571): only rows with a
@@ -121,12 +119,8 @@ func (r *transactionRepo) filtered(ctx context.Context, userID int64, f Transact
 	if m := f.CategorizationMethod; m != "" {
 		q = q.Where("categorization_method = ?", m)
 	}
-	if f.Reviewed != nil {
-		if *f.Reviewed {
-			q = q.Where("reviewed_at IS NOT NULL")
-		} else {
-			q = q.Where("reviewed_at IS NULL AND kind = ?", model.KindFlow)
-		}
+	if f.Unsettled {
+		q = unsettled(q)
 	}
 	if f.From != nil {
 		q = q.Where("transaction_date >= ?", *f.From)
@@ -156,10 +150,7 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	}
 
 	var total int64
-	// The inbox contains flows only. Keep a merchant's ambiguous payments
-	// together before pagination so repeats can be handled as a group.
-	inbox := f.Reviewed != nil && !*f.Reviewed
-	if !inbox && f.GroupTrades && f.AssetID == nil && !f.Spending {
+	if f.GroupTrades && f.AssetID == nil && !f.Spending {
 		var err error
 		q, total, err = r.tradeActivityPage(ctx, q, limit, f.Offset)
 		if err != nil {
@@ -168,9 +159,6 @@ func (r *transactionRepo) List(ctx context.Context, userID int64, f TransactionF
 	} else {
 		if err := q.Count(&total).Error; err != nil {
 			return nil, 0, err
-		}
-		if inbox {
-			q = q.Order("UPPER(COALESCE(NULLIF(BTRIM(merchant_name), ''), BTRIM(description_clean))), account_id, asset_id, (amount < 0)")
 		}
 		q = q.Order("transaction_date DESC, id DESC").Limit(limit).Offset(f.Offset)
 	}

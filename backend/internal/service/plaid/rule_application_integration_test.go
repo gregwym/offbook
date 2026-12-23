@@ -204,13 +204,13 @@ func TestPlaidSync_OtherUsersRuleDoesNotApply(t *testing.T) {
 	if err := g.Where("plaid_transaction_id = ?", plaidTxnID).First(&got).Error; err != nil {
 		t.Fatalf("fetch: %v", err)
 	}
-	// Should fall through to plaid_default (groceries), NOT entertainment.
+	// Should fall through to the bank's guess (groceries), NOT entertainment.
 	if got.CategoryID == nil || *got.CategoryID != groceries.ID {
 		t.Errorf("category = %v, want groceries (%d) — userB's rule must not apply",
 			got.CategoryID, groceries.ID)
 	}
-	if got.CategorizationMethod == nil || *got.CategorizationMethod != "plaid_default" {
-		t.Errorf("method = %v, want plaid_default", got.CategorizationMethod)
+	if got.CategorizationMethod == nil || *got.CategorizationMethod != model.CategorizationGuess {
+		t.Errorf("method = %v, want guess", got.CategorizationMethod)
 	}
 	if got.CategorizationRuleID != nil {
 		t.Errorf("rule_id = %v, want nil (no rule matched)", got.CategorizationRuleID)

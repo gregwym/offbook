@@ -1,14 +1,13 @@
 import { describe, expect, it } from 'vitest'
 import { describeManualPicks, describeRuleChanges, formatApplyResult, type RuleChangeCounts } from './ruleChanges'
 
-const none: RuleChangeCounts = { category: 0, renamed: 0, hidden: 0, reviewed: 0, tagged: 0 }
+const none: RuleChangeCounts = { category: 0, renamed: 0, hidden: 0, tagged: 0 }
 
 describe('describeRuleChanges (#552)', () => {
   it.each<[string, Partial<RuleChangeCounts>, string, string]>([
     ['category', { category: 3 }, '3 would change category', '3 changed category'],
     ['rename only', { renamed: 2 }, '2 would be renamed', '2 renamed'],
     ['hide only', { hidden: 1 }, '1 would be hidden', '1 hidden'],
-    ['review only', { reviewed: 4 }, '4 would be marked reviewed', '4 marked reviewed'],
     ['tag only', { tagged: 2 }, '2 would be tagged', '2 tagged'],
     [
       'every action, zero parts omitted',

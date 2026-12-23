@@ -178,7 +178,7 @@ func TestChange_EveryTableAndBack(t *testing.T) {
 
 	edited := b.change(
 		edit("accounts", "update", account, fields{"name": "Pocket", "last_four": "4321"}),
-		edit("transactions", "update", entry, fields{"amount": "-2", "notes": "ferry", "posted_date": "2026-02-05", "reviewed": true, "hidden": true, "tags": []string{}, "category_id": nil}),
+		edit("transactions", "update", entry, fields{"amount": "-2", "notes": "ferry", "posted_date": "2026-02-05", "hidden": true, "tags": []string{}, "category_id": nil}),
 		edit("savings_goals", "update", goal, fields{"account_id": nil, "contribute": "-2.5"}),
 		edit("budgets", "update", budget, fields{"amount": "33"}),
 		edit("categorization_rules", "update", rule, fields{"is_active": false, "account_id": nil, "amount_min": "3"}),

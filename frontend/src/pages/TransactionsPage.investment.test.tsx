@@ -46,7 +46,7 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
     http.get('/api/v1/assets', () => HttpResponse.json({ data: [fx.assetUSD, security], total: 2 })),
     http.get('/api/v1/transactions', ({ request }) => {
       const params = new URL(request.url).searchParams
-      if (params.get('reviewed') === 'false' || params.get('account_id') !== String(portfolio.id)) {
+      if (params.has('unsettled') || params.get('account_id') !== String(portfolio.id)) {
         return HttpResponse.json({ data: [], total: 0 })
       }
       accountQueries.push(params)

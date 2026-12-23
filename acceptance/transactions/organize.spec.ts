@@ -18,7 +18,7 @@ const account = {
 }
 const entries = (merchant: string, ids: number[], amount: string) => ids.map(id => ({
   id, date: '2026-05-02', name: merchant, bank_description: `POS ${merchant.toUpperCase()} #${id} SPRINGFIELD`, amount, currency: 'USD',
-  account_id: 1, category_id: null, unreviewed: true,
+  account_id: 1, category_id: null, unsettled: true,
 }))
 const group = (merchant: string, ids: number[], amount: string, more: Record<string, unknown> = {}) => ({
   key: merchant.toLowerCase(), merchant, direction: 'debit', from_id: 0, ready: false, transactions: entries(merchant, ids, amount), ...more,
@@ -48,7 +48,7 @@ async function serve(page: Page) {
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {
       return reply(route, { data: {
-        groups, inbox: groups.flatMap(g => g.transactions).length, pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null,
+        groups, unsettled: groups.flatMap(g => g.transactions).length, pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null,
         options: categories.map(c => ({ id: c.id, name: c.name, parent_id: c.parent_id ?? undefined, can_parent: !c.parent_id, budget: '' })),
       } })
     }
@@ -104,7 +104,7 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await expect(dialog.getByText('3 merchants · 3 transactions selected')).toBeVisible()
   await next.click()
   await expect(dialog.getByText('Uncategorized → Travel › Hotels')).toBeVisible()
-  await expect(dialog.getByText('1 transaction still needs review')).toBeVisible()
+  await expect(dialog.getByText('1 transaction left to organize')).toBeVisible()
   await expectFits(page)
   await dialog.getByRole('button', { name: 'Apply to 3 transactions' }).click()
   await expect(dialog.getByRole('alert')).toContainText('Conference Center: That category no longer exists.')

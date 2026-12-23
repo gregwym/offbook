@@ -163,15 +163,3 @@ func (r *transactionRepo) BulkRestore(ctx context.Context, userID int64, prior [
 	}
 	return restored, nil
 }
-
-func (r *transactionRepo) SetReviewed(ctx context.Context, userID int64, ids []int64, reviewedAt *time.Time) (int64, error) {
-	if len(ids) == 0 {
-		return 0, nil
-	}
-	// Updates("reviewed_at", nil) writes NULL; updated_at is deliberately not
-	// bumped — review is metadata, not an edit of the transaction itself.
-	res := r.db.WithContext(ctx).Model(&model.Transaction{}).
-		Where("user_id = ? AND id IN ?", userID, ids).
-		UpdateColumn("reviewed_at", reviewedAt)
-	return res.RowsAffected, res.Error
-}

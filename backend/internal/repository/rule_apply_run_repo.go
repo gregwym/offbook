@@ -90,7 +90,6 @@ func (r *ruleApplyRunRepo) Restore(ctx context.Context, userID, runID int64) (in
 			categorization_rule_id = c.prev_categorization_rule_id,
 			merchant_name          = c.prev_merchant_name,
 			hidden_at              = c.prev_hidden_at,
-			reviewed_at            = c.prev_reviewed_at,
 			tags                   = c.prev_tags,
 			auto_tags              = c.prev_auto_tags,
 			updated_at             = NOW()

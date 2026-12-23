@@ -90,8 +90,8 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 		} else if row.CategoryID == nil || *row.CategoryID != category(slug) || row.CategorizationMethod == nil || *row.CategorizationMethod != method {
 			t.Errorf("%s: got %v %v, want %s by %s", id, row.CategoryID, row.CategorizationMethod, slug, method)
 		}
-		if row.Kind == model.KindFlow && (row.ReviewedAt == nil) != (slug == "") {
-			t.Errorf("%s: reviewed at %v", id, row.ReviewedAt)
+		if row.Kind == model.KindFlow && row.Unsettled() != (slug == "") {
+			t.Errorf("%s: filed by %v", id, row.CategorizationMethod)
 		}
 		return row
 	}
@@ -114,7 +114,7 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	unnamed := filed("unnamed", "", "")
 
 	// The owner files one once, and the next one follows.
-	if err := g.Model(&unnamed).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual", "reviewed_at": time.Now()}).Error; err != nil {
+	if err := g.Model(&unnamed).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual"}).Error; err != nil {
 		t.Fatal(err)
 	}
 	reported = append(reported, activity("unnamed-2", "transfer", "transfer", "CREDIT", 0, 0.02, "coin"))

@@ -185,7 +185,6 @@ function Transactions({ row, draft, busy, onChange, render }: Line & {
 function Choice({ row, options, proposals, draft, busy, onChange, onNew, compact }: Line & { compact?: boolean }) {
   const { group, choice, suggested, target } = row
   const from = group.from_mixed ? 'Mixed categories' : categoryPath(options, group.from_id)
-  if (group.mark_only) return <p className="truncate text-sm text-gray-800">Split · marks reviewed only</p>
   const keep = group.from_mixed ? 'Keep current categories' : group.from_id ? 'Keep ' + from : 'Leave uncategorized'
   const label = suggested?.kind === 'keep' ? keep : suggested ? targetPath(suggested, options) : 'Choose a category…'
   const ownSuggestion = group.suggestion?.new && suggested?.kind === 'create' ? suggested.key : ''

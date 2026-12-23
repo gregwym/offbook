@@ -89,7 +89,7 @@ var tables = []Table{
 			if err != nil {
 				return err
 			}
-			rest := transactionFields{Tags: f.Tags, Hidden: f.Hidden, Reviewed: f.Reviewed, Splits: f.Splits}
+			rest := transactionFields{Tags: f.Tags, Hidden: f.Hidden, Splits: f.Splits}
 			return updateTransaction(s, row.ID, rest)
 		},
 		update: updateTransaction,
@@ -149,7 +149,7 @@ var tables = []Table{
 		create: func(s *session, f ruleFields) error {
 			_, err := s.rules.Create(s.ctx, s.userID, service.CreateRuleInput{
 				Pattern: f.Pattern.Or(""), MatchType: f.MatchType.Or("contains"), CategoryID: f.CategoryID.Value, AssetID: f.AssetID.Value,
-				RenameMerchant: f.Rename.Value, HideMatches: f.Hide.Or(false), MarkReviewed: f.Reviewed.Or(false), AddTags: f.Tags.Or(nil),
+				RenameMerchant: f.Rename.Value, HideMatches: f.Hide.Or(false), AddTags: f.Tags.Or(nil),
 				AccountID: f.AccountID.Value, AmountMin: exact(f.Min), AmountMax: exact(f.Max), Priority: f.Priority.Or(0), IsActive: f.Active.Value,
 			})
 			return err
@@ -162,7 +162,7 @@ var tables = []Table{
 				Pattern: f.Pattern.Value, MatchType: f.MatchType.Value,
 				CategoryID: f.CategoryID.Value, ClearCategoryID: f.CategoryID.Cleared(),
 				AssetID: f.AssetID.Value, ClearAssetID: f.AssetID.Cleared(),
-				RenameMerchant: f.Rename.Value, HideMatches: f.Hide.Value, MarkReviewed: f.Reviewed.Value, AddTags: f.Tags.Value,
+				RenameMerchant: f.Rename.Value, HideMatches: f.Hide.Value, AddTags: f.Tags.Value,
 				AccountID: f.AccountID.Value, ClearAccountID: f.AccountID.Cleared(),
 				AmountMin: exact(f.Min), ClearAmountMin: f.Min.Cleared(), AmountMax: exact(f.Max), ClearAmountMax: f.Max.Cleared(),
 				Priority: f.Priority.Value, IsActive: f.Active.Value,
@@ -266,7 +266,6 @@ type transactionFields struct {
 	CategoryID    Field[int64]    `json:"category_id" use:"create update null"`
 	Splits        Field[[]Split]  `json:"splits" about:"Replaces all splits; they add up to the amount. An empty list removes them."`
 	Hidden        Field[bool]     `json:"hidden" about:"Leaves the entry out of spending and income."`
-	Reviewed      Field[bool]     `json:"reviewed"`
 	ObservationID Field[int64]    `json:"observation_id" use:"create update null" about:"The balance report this opening or adjustment explains."`
 }
 
@@ -310,7 +309,6 @@ type ruleFields struct {
 	Rename     Field[string]   `json:"rename_merchant" use:"create update null"`
 	Tags       Field[[]string] `json:"add_tags"`
 	Hide       Field[bool]     `json:"hide_matches"`
-	Reviewed   Field[bool]     `json:"mark_reviewed"`
 	Priority   Field[int]      `json:"priority" about:"Higher runs first."`
 	Active     Field[bool]     `json:"is_active"`
 }
@@ -346,7 +344,7 @@ func updateTransaction(s *session, id int64, f transactionFields) error {
 		AccountID: f.AccountID.Value, AssetID: f.AssetID.Value, Kind: f.Kind.Value, ObservationID: f.ObservationID.Value,
 		CategoryID: f.CategoryID.Value, ClearCategory: f.CategoryID.Cleared(), Amount: exact(f.Amount), Description: f.Description.Value,
 		MerchantName: f.Merchant.Value, TransactionDate: day(f.Date), PostedDate: day(f.Posted), Notes: f.Notes.Value,
-		Reviewed: f.Reviewed.Value, Hidden: f.Hidden.Value, Tags: f.Tags.Value,
+		Hidden: f.Hidden.Value, Tags: f.Tags.Value,
 	}
 	// The service spells "clear" as an empty value.
 	if f.Merchant.Cleared() {

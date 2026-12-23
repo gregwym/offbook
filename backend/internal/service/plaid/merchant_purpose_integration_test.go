@@ -27,7 +27,7 @@ func seedPlaidPurposeHistory(t *testing.T, g *gorm.DB, uid, acctID, assetID int6
 	row := &model.Transaction{
 		UserID: uid, AccountID: acctID, AssetID: assetID, MerchantName: &merchantName,
 		Amount: decimal.NewFromInt(-12), TransactionDate: time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC),
-		Source: "plaid", CategoryID: &category, CategorizationMethod: new("manual"), ReviewedAt: &now,
+		Source: "plaid", CategoryID: &category, CategorizationMethod: new("manual"),
 	}
 	if err := g.Create(row).Error; err != nil {
 		t.Fatalf("seed history row: %v", err)
@@ -176,7 +176,7 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	}
 	checkHistory := func(row *model.Transaction, stage string) {
 		t.Helper()
-		if row.CategoryID == nil || *row.CategoryID != child.ID || row.CategorizationMethod == nil || *row.CategorizationMethod != "history" || row.ReviewedAt == nil {
+		if row.CategoryID == nil || *row.CategoryID != child.ID || row.CategorizationMethod == nil || *row.CategorizationMethod != "history" {
 			t.Fatalf("%s: exact manual choice not applied: %+v", stage, row)
 		}
 	}
@@ -234,9 +234,8 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	}
 
 	// A manual reclassification survives later modified syncs; the other row keeps history.
-	manualAt := time.Now().UTC().Truncate(time.Second)
 	if err := g.Model(&model.Transaction{}).Where("id = ?", freshID).Updates(map[string]any{
-		"category_id": groceries.ID, "categorization_method": "manual", "categorization_rule_id": nil, "reviewed_at": manualAt,
+		"category_id": groceries.ID, "categorization_method": "manual", "categorization_rule_id": nil,
 	}).Error; err != nil {
 		t.Fatalf("manual edit: %v", err)
 	}
@@ -244,8 +243,7 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 		t.Fatalf("sync after manual edit: %v", err)
 	}
 	edited := byPlaidID("ptx-mp-fresh")
-	if edited.CategoryID == nil || *edited.CategoryID != groceries.ID || edited.CategorizationMethod == nil || *edited.CategorizationMethod != "manual" ||
-		edited.ReviewedAt == nil || !edited.ReviewedAt.Equal(manualAt) {
+	if edited.CategoryID == nil || *edited.CategoryID != groceries.ID || edited.CategorizationMethod == nil || *edited.CategorizationMethod != "manual" {
 		t.Fatalf("manual choice overwritten: %+v", edited)
 	}
 	checkHistory(byPlaidID("ptx-mp-posted"), "posted after sibling manual edit")

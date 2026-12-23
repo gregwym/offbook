@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it } from 'vitest'
 import * as fx from '../test/fixtures'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
+import type { TransactionListFilter } from '../api/transactions'
 import { useTransactionsStore } from '../store/transactionsStore'
 import { TransactionsPage } from './TransactionsPage'
 
@@ -42,7 +43,7 @@ describe('TransactionsPage smoke', () => {
     let requestedTransaction: string | null = null
     server.use(
       http.get(`${API}/transactions`, ({ request }) => {
-        requestedTransaction = new URL(request.url).searchParams.get('transaction_id')
+        requestedTransaction ??= new URL(request.url).searchParams.get('transaction_id')
         return HttpResponse.json({ data: [{ ...fx.transaction1, id: 42 }], total: 1 })
       }),
     )
@@ -55,8 +56,7 @@ describe('TransactionsPage smoke', () => {
   })
 })
 
-// #424: the daily review journey against a stateful fake of the review API.
-describe('TransactionsPage review inbox (#424)', () => {
+describe('TransactionsPage categories by hand', () => {
   beforeEach(() => {
     resetStores()
   })
@@ -82,146 +82,27 @@ describe('TransactionsPage review inbox (#424)', () => {
     expect(screen.getAllByText('pending', { exact: true }).length).toBeGreaterThan(0)
   })
 
-  it('selects unresolved same-account merchant flows without trades, splits, manual picks or credits', async () => {
-    const same = { ...fx.transaction1, merchant_name: 'Tulip', categorization_method: null, reviewed_at: null }
-    const data = [{}, { merchant_name: null, description_clean: 'TULIP' }, { kind: 'trade_leg' },
-      { splits: [{ id: 8 }] }, { account_id: 4 }, { asset_id: 3 }, { amount: '5' },
-      { categorization_method: 'manual' }, { restored_after_user_delete_at: '2026-07-02' }]
-      .map((item, i) => ({ ...same, id: i + 1, ...item }))
-    const bodies: unknown[] = []
-    server.use(
-      http.get(`${API}/transactions`, () => HttpResponse.json({ data, total: data.length })),
-      http.post(`${API}/transactions/review`, async ({ request }) => {
-        bodies.push(await request.json())
-        return HttpResponse.json({ data: { updated: 2 } })
-      }),
-    )
-    renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Needs review/ }))
-    fireEvent.click(await screen.findByRole('button', { name: /Tulip .*out · 2/ }))
-    const region = await screen.findByRole('region', { name: 'Bulk actions' })
-    fireEvent.click(within(region).getByRole('button', { name: 'Mark reviewed' }))
-    await waitFor(() => expect(bodies).toEqual([{ ids: [1, 2], reviewed: true }]))
-  })
-
-  function installReviewApi() {
-    const rows = [1, 2, 3, 4].map((id) => ({
-      ...fx.transaction1,
-      id,
-      description: `MERCHANT ${id}`,
-      merchant_name: `Merchant ${id}`,
-      // Row 4 starts reviewed; 1-3 are the inbox. Row 1 is already
-      // categorized 'manual' — categorization must not imply reviewed.
-      reviewed_at: id === 4 ? '2026-07-01T00:00:00Z' : null,
-    }))
-    const reviewBodies: unknown[] = []
+  // What the AI is not sure about waits in Organize; the button says how many.
+  it('counts the unsettled transactions on Organize and follows a category picked here', async () => {
+    const row = { ...fx.transaction1, id: 72, description: 'OPEN CAFE', category_id: null, categorization_method: null }
+    let unsettled = 3
     server.use(
       http.get(`${API}/transactions`, ({ request }) => {
-        const r = new URL(request.url).searchParams.get('reviewed')
-        const data = rows.filter((t) => r == null || (r === 'false') === (t.reviewed_at == null))
-        return HttpResponse.json({ data, total: data.length })
+        const count = new URL(request.url).searchParams.get('unsettled') === 'true'
+        return HttpResponse.json(count ? { data: [], total: unsettled } : { data: [row], total: 1 })
       }),
-      http.post(`${API}/transactions/review`, async ({ request }) => {
-        const body = (await request.json()) as { ids: number[]; reviewed: boolean }
-        reviewBodies.push(body)
-        for (const t of rows) {
-          if (body.ids.includes(t.id)) t.reviewed_at = body.reviewed ? '2026-07-02T00:00:00Z' : (null as unknown as string)
-        }
-        return HttpResponse.json({ data: { updated: body.ids.length } })
+      http.patch(`${API}/transactions/72`, async () => {
+        await delay(30)
+        unsettled = 2
+        return HttpResponse.json({ data: { ...row, category_id: 1, categorization_method: 'manual' } })
       }),
     )
-    return { rows, reviewBodies }
-  }
-
-  it('shows the inbox count, bulk-reviews to inbox zero, and undoes', async () => {
-    const { reviewBodies } = installReviewApi()
     renderPage(<TransactionsPage />)
-    await expectHealthySmoke()
-
-    const chip = await screen.findByRole('button', { name: /needs review/i })
-    await waitFor(() => expect(chip).toHaveTextContent('3'))
-
-    fireEvent.click(chip)
-    await screen.findByText('3 to review')
-    expect(screen.queryByText('Merchant 4')).not.toBeInTheDocument()
-
-    fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
-    expect(screen.getByText('3 selected')).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /^mark reviewed$/i }))
-
-    expect(await screen.findByText(/you.re all caught up/i)).toBeInTheDocument()
-    expect(reviewBodies).toEqual([{ ids: [1, 2, 3], reviewed: true }])
-    await waitFor(() => expect(screen.getByRole('button', { name: /needs review/i })).not.toHaveTextContent('3'))
-
-    // Accidental click? One-click undo brings all three back.
-    fireEvent.click(screen.getByRole('button', { name: /undo/i }))
-    expect(await screen.findByText('Merchant 1')).toBeInTheDocument()
-    expect(screen.getByText('3 to review')).toBeInTheDocument()
-    expect(reviewBodies[1]).toEqual({ ids: [1, 2, 3], reviewed: false })
-  })
-
-  // #633: inbox zero is only claimed once the server has saved it, so a
-  // reload (or leaving the page) right after the click can't lose the write.
-  it('says saving, not all caught up, until the review is saved', async () => {
-    const { rows } = installReviewApi()
-    let release: () => void = () => {}
-    const gate = new Promise<void>((r) => { release = r })
-    server.use(
-      http.post(`${API}/transactions/review`, async ({ request }) => {
-        const body = (await request.json()) as { ids: number[]; reviewed: boolean }
-        await gate
-        for (const t of rows) {
-          if (body.ids.includes(t.id)) t.reviewed_at = body.reviewed ? '2026-07-02T00:00:00Z' : (null as unknown as string)
-        }
-        return HttpResponse.json({ data: { updated: body.ids.length } })
-      }),
-    )
-    renderPage(<TransactionsPage />, '/transactions?review=1')
-    await screen.findByText('3 to review')
-    fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
-    fireEvent.click(screen.getByRole('button', { name: /^mark reviewed$/i }))
-
-    expect(await screen.findByText(/saving your review/i)).toBeInTheDocument()
-    expect(screen.queryByText(/you.re all caught up/i)).not.toBeInTheDocument()
-
-    release()
-    expect(await screen.findByText(/you.re all caught up/i)).toBeInTheDocument()
-    expect(screen.queryByText(/saving your review/i)).not.toBeInTheDocument()
-    expect(rows.filter((t) => t.reviewed_at == null)).toHaveLength(0)
-  })
-
-  it('restores the Needs review inbox from the URL after a reload', async () => {
-    installReviewApi()
-    renderPage(<TransactionsPage />, '/transactions?review=1')
-    await screen.findByText('3 to review')
-    expect(screen.getByRole('button', { name: /needs review/i })).toHaveAttribute('aria-pressed', 'true')
-    expect(screen.queryByText('Merchant 4')).not.toBeInTheDocument()
-  })
-
-  it('reviews a single row without touching its category', async () => {
-    const { reviewBodies } = installReviewApi()
-    renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /needs review/i }))
-    await screen.findByText('3 to review')
-
-    // Phone and desktop render the same toggle; only one shows at a time.
-    fireEvent.click((await screen.findAllByRole('button', { name: /mark merchant 2 reviewed/i }))[0])
-    await screen.findByText('2 to review')
-    expect(reviewBodies).toEqual([{ ids: [2], reviewed: true }])
-  })
-
-  it('reverts and surfaces an error when the review call fails', async () => {
-    installReviewApi()
-    server.use(http.post(`${API}/transactions/review`, () => HttpResponse.json({ error: 'boom' }, { status: 500 })))
-    renderPage(<TransactionsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /needs review/i }))
-    await screen.findByText('3 to review')
-
-    // Phone and desktop render the same toggle; only one shows at a time.
-    fireEvent.click((await screen.findAllByRole('button', { name: /mark merchant 1 reviewed/i }))[0])
-    expect(await screen.findByText('boom')).toBeInTheDocument()
-    expect(screen.getByText('3 to review')).toBeInTheDocument()
-    expect(screen.getByText('Merchant 1')).toBeInTheDocument()
+    expect(await screen.findByRole('button', { name: 'Organize transactions · 3' })).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Category for OPEN CAFE' })[0])
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Groceries' }))
+    expect(await screen.findByRole('button', { name: 'Organize transactions · 2' })).toBeInTheDocument()
+    expect(screen.queryByText(/review/i)).toBeNull()
   })
 })
 
@@ -453,7 +334,7 @@ describe('TransactionsPage notes (#569)', () => {
   })
 })
 
-// #554: on a phone the row keeps category + reviewed inline and folds the
+// #554: on a phone the row keeps the category inline and folds the
 // rest into one "More actions" menu with keyboard support.
 describe('TransactionsPage row actions menu (#554)', () => {
   beforeEach(() => {
@@ -517,22 +398,20 @@ describe('TransactionsPage row actions menu (#554)', () => {
   })
 })
 
-// #563: desktop keeps only Reviewed inline; every other row action sits in
-// the same menu as on a phone, so the actions cell is one line of controls.
+// #563: on desktop every row action sits in the same menu as on a phone, so the actions cell is one line of controls.
 describe('TransactionsPage desktop row actions (#563)', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('shows Reviewed and More actions inline, nothing else', async () => {
-    const row = { ...fx.transaction1, id: 52, description: 'DESK CAFE', tags: [], reviewed_at: null }
+  it('shows More actions inline, nothing else', async () => {
+    const row = { ...fx.transaction1, id: 52, description: 'DESK CAFE', tags: [] }
     server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })))
     renderPage(<TransactionsPage />)
     await screen.findAllByText('DESK CAFE')
 
     const desktopCell = screen.getAllByRole('button', { name: 'More actions for DESK CAFE' })[1].closest('td')!
     expect(within(desktopCell).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Mark DESK CAFE reviewed',
       'More actions for DESK CAFE',
     ])
     fireEvent.click(within(desktopCell).getByRole('button', { name: 'More actions for DESK CAFE' }))
@@ -684,8 +563,8 @@ describe('TransactionsPage spending drill-down', () => {
     server.use(
       http.get(`${API}/transactions`, ({ request }) => {
         const q = new URL(request.url).searchParams
-        // The review-count probe (reviewed=false&limit=1) is a separate query.
-        if (q.get('reviewed') !== 'false') seen.push(q)
+        // How many are unsettled is a separate query.
+        if (!q.has('unsettled')) seen.push(q)
         return HttpResponse.json({
           data: fx.transactions,
           total: fx.transactions.length,
@@ -737,7 +616,7 @@ describe('TransactionsPage spending drill-down', () => {
     server.use(
       http.get(`${API}/transactions`, ({ request }) => {
         const q = new URL(request.url).searchParams
-        if (q.get('reviewed') !== 'false') merchant = q.get('merchant')
+        if (!q.has('unsettled')) merchant = q.get('merchant')
         return HttpResponse.json({ data: fx.transactions, total: 1, spend_total: '9.99' })
       }),
     )
@@ -855,29 +734,20 @@ describe('TransactionsPage account filter (#657)', () => {
 })
 
 
-// #675: on one account's list, the Needs review count is that account's,
-// and the Account column / phone suffix that would repeat its name go away.
-describe('TransactionsPage review count and account column under a filter (#675)', () => {
+// #675: on one account's list the Account column / phone suffix that would
+// repeat its name goes away.
+describe('TransactionsPage account column under a filter (#675)', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  it('counts only the filtered account and hides the Account column until the filter clears', async () => {
+  it('hides the Account column until the filter clears', async () => {
     const card = { ...fx.account1, id: 3, name: 'QAM Card', account_type: 'credit_card' as const }
-    const countQueries: URLSearchParams[] = []
     server.use(
       http.get(`${API}/accounts`, () => HttpResponse.json({ data: [fx.account1, card], total: 2 })),
-      http.get(`${API}/transactions`, async ({ request }) => {
-        const q = new URL(request.url).searchParams
-        if (q.get('reviewed') === 'false') {
-          countQueries.push(q)
-          // 207 across every account, 4 on the card. The unfiltered count
-          // answers late, so a stale response must not overwrite the card's.
-          if (q.get('account_id') === '3') return HttpResponse.json({ data: [], total: 4 })
-          await delay(150)
-          return HttpResponse.json({ data: [], total: 207 })
-        }
-        const rows = q.get('account_id') === '3' ? [{ ...fx.transaction1, account_id: 3 }] : fx.transactions
+      http.get(`${API}/transactions`, ({ request }) => {
+        const one = new URL(request.url).searchParams.get('account_id') === '3'
+        const rows = one ? [{ ...fx.transaction1, account_id: 3 }] : fx.transactions
         return HttpResponse.json({ data: rows, total: rows.length })
       }),
     )
@@ -886,107 +756,15 @@ describe('TransactionsPage review count and account column under a filter (#675)
         <TransactionsPage />
       </MemoryRouter>,
     )
-    const chip = await screen.findByRole('button', { name: /needs review/i })
-    await waitFor(() => expect(chip).toHaveTextContent('Needs review· 4'))
-    // Let the late unfiltered response land; the count must stay the card's.
-    await new Promise((r) => setTimeout(r, 250))
-    expect(chip).toHaveTextContent('Needs review· 4')
-    expect(countQueries.at(-1)?.get('account_id')).toBe('3')
-    expect(countQueries.at(-1)?.get('limit')).toBe('1')
-    expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull()
     await screen.findByRole('region', { name: 'Account QAM Card' })
+    expect(screen.queryByRole('columnheader', { name: 'Account' })).toBeNull()
     // The phone meta line no longer repeats the account name.
     const table = screen.getByRole('table')
     expect(within(table).queryByText(/· QAM Card/)).toBeNull()
 
     // Clearing the filter brings both back.
     fireEvent.click(screen.getByRole('button', { name: 'All accounts' }))
-    await waitFor(() => expect(screen.getByRole('button', { name: /needs review/i })).toHaveTextContent('Needs review· 207'))
-    expect(countQueries.at(-1)?.get('account_id')).toBeNull()
-    expect(screen.getByRole('columnheader', { name: 'Account' })).toBeTruthy()
-  })
-})
-
-// #688: an action that resolves after the filter changed must refresh the
-// Needs review count for the filter now on screen, not the one it started on.
-describe('TransactionsPage review count after a delayed action (#688)', () => {
-  beforeEach(() => {
-    resetStores()
-  })
-
-  // Account A (id 1) has 4 unreviewed rows (3 once one is reviewed), account
-  // B (id 3) has 9, and all accounts together have 13. The review POST is
-  // held until the test releases it.
-  const setup = () => {
-    const b = { ...fx.account1, id: 3, name: 'Second Card', account_type: 'credit_card' as const }
-    const rowA = { ...fx.transaction1, id: 41, account_id: 1, merchant_name: 'Alpha Store', description_clean: 'Alpha Store', description: 'ALPHA STORE', reviewed_at: null }
-    const rowB = { ...fx.transaction1, id: 42, account_id: 3, merchant_name: 'Beta Store', description_clean: 'Beta Store', description: 'BETA STORE', reviewed_at: null }
-    let reviewedA = false
-    let release: () => void = () => {}
-    const held = new Promise<void>((r) => { release = r })
-    server.use(
-      http.get(`${API}/accounts`, () => HttpResponse.json({ data: [fx.account1, b], total: 2 })),
-      http.post(`${API}/transactions/review`, async () => {
-        await held
-        reviewedA = true
-        return HttpResponse.json({ data: { updated: 1 } })
-      }),
-      http.get(`${API}/transactions`, ({ request }) => {
-        const q = new URL(request.url).searchParams
-        const acct = q.get('account_id')
-        if (q.get('reviewed') === 'false' && q.get('limit') === '1') {
-          const a = reviewedA ? 3 : 4
-          const total = acct === '1' ? a : acct === '3' ? 9 : a + 9
-          return HttpResponse.json({ data: [], total })
-        }
-        let rows = acct === '1' ? [rowA] : acct === '3' ? [rowB] : [rowA, rowB]
-        if (q.get('reviewed') === 'false' && reviewedA) rows = rows.filter((t) => t !== rowA)
-        return HttpResponse.json({ data: rows, total: rows.length })
-      }),
-    )
-    render(
-      <MemoryRouter initialEntries={['/transactions?account_id=1']}>
-        <TransactionsPage />
-      </MemoryRouter>,
-    )
-    return { release: () => release() }
-  }
-  const chip = () => screen.getByRole('button', { name: /needs review/i })
-
-  it('keeps the new account\'s count when a review on the old account resolves late', async () => {
-    const { release } = setup()
-    await waitFor(() => expect(chip()).toHaveTextContent('Needs review· 4'))
-    fireEvent.click(chip())
-    fireEvent.click((await screen.findAllByRole('button', { name: /mark alpha store reviewed/i }))[0])
-
-    // While A's review is in flight, switch to account B.
-    fireEvent.change(screen.getByLabelText('Account'), { target: { value: '3' } })
-    await waitFor(() => expect(chip()).toHaveTextContent('Needs review· 9'))
-
-    release()
-    await waitFor(() => expect(screen.queryByText(/saving your review/i)).toBeNull())
-    await new Promise((r) => setTimeout(r, 100))
-    expect(chip()).toHaveTextContent('Needs review· 9')
-  })
-
-  it('counts every account when the filter is cleared while a review is pending', async () => {
-    const { release } = setup()
-    await waitFor(() => expect(chip()).toHaveTextContent('Needs review· 4'))
-    fireEvent.click(chip())
-    fireEvent.click((await screen.findAllByRole('button', { name: /mark alpha store reviewed/i }))[0])
-
-    fireEvent.click(screen.getByRole('button', { name: 'All accounts' }))
-    await waitFor(() => expect(chip()).toHaveTextContent('Needs review· 13'))
-
-    release()
-    // A's review landed, so the all-accounts count drops to 12, never A's 3.
-    await waitFor(() => expect(chip()).toHaveTextContent('Needs review· 12'))
-    await new Promise((r) => setTimeout(r, 100))
-    expect(chip()).toHaveTextContent('Needs review· 12')
-    // The inbox list was fetched for all accounts before A's write landed;
-    // it reloads, so the reviewed row is gone from it too.
-    await waitFor(() => expect(screen.queryByText('Alpha Store')).toBeNull())
-    expect(screen.getByText('1 to review')).toBeInTheDocument()
+    expect(await screen.findByRole('columnheader', { name: 'Account' })).toBeTruthy()
   })
 })
 
@@ -1018,12 +796,18 @@ describe('TransactionsPage bank-synced delete (#696)', () => {
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   })
 
-  it('explains a row the bank sent again after the user deleted it, until reviewed', async () => {
-    const row = { ...fx.transaction1, id: 62, description: 'BACK CAFE', source: 'plaid' as const, plaid_transaction_id: 'ptx-62', reviewed_at: null, restored_after_user_delete_at: '2026-10-11T00:00:00Z', tags: [] }
-    server.use(http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })))
+  it('explains a row the bank sent again after the user deleted it, until it has a category', async () => {
+    const row = { ...fx.transaction1, id: 62, description: 'BACK CAFE', source: 'plaid' as const, plaid_transaction_id: 'ptx-62', categorization_method: 'guess', restored_after_user_delete_at: '2026-10-11T00:00:00Z', tags: [] }
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
+      http.patch(`${API}/transactions/62`, () => HttpResponse.json({ data: { ...row, categorization_method: 'manual' } })),
+    )
     renderPage(<TransactionsPage />)
     await expectHealthySmoke()
     expect(await screen.findByText(/You deleted this, then your bank sent it again/)).toBeInTheDocument()
+    fireEvent.click(screen.getAllByRole('button', { name: 'Category for BACK CAFE' })[0])
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Income' }))
+    await waitFor(() => expect(screen.queryByText(/your bank sent it again/)).toBeNull())
   })
 })
 
@@ -1062,7 +846,7 @@ describe('TransactionsPage pagination (#702)', () => {
     const queries: URLSearchParams[] = []
     server.use(http.get(`${API}/transactions`, ({ request }) => {
       const q = new URL(request.url).searchParams
-      if (!q.has('reviewed')) queries.push(q)
+      if (!q.has('unsettled')) queries.push(q)
       return HttpResponse.json({ data: [{ ...bankRow, description: `Fixture ${q.get('offset')}` }], total: 551 })
     }))
     useTransactionsStore.setState({ filter: { from: '2026-01-01', to: '2026-02-01', search: 'Fixture' } })
@@ -1106,133 +890,65 @@ describe('TransactionsPage pagination (#702)', () => {
 
 // #708: a write that empties the current page (the sole row on page 2 of
 // 51) must land the user on a real page of what still matches, not on an
-// empty page that claims inbox zero and has no Prev.
+// empty page that has no Prev.
 describe('TransactionsPage stale page after a shrinking write (#708)', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  function installPagedInbox(n: number) {
-    const rows = Array.from({ length: n }, (_, i) => ({
-      ...fx.transaction1,
-      id: i + 1,
-      description: `PAGED ${i + 1}`,
-      merchant_name: null,
-      description_clean: null,
-      reviewed_at: null as string | null,
-      hidden_at: null as string | null,
+  // 51 uncategorized rows, listed under the filters given.
+  async function openPage2(filter: TransactionListFilter = {}) {
+    const rows = Array.from({ length: 51 }, (_, i) => ({
+      ...fx.transaction1, id: i + 1, description: `PAGED ${i + 1}`, merchant_name: null, description_clean: null,
+      category_id: null as number | null,
     }))
     const listCalls: URLSearchParams[] = []
-    let failReview = false
     server.use(
       http.get(`${API}/transactions`, ({ request }) => {
         const q = new URL(request.url).searchParams
+        if (q.has('unsettled')) return HttpResponse.json({ data: [], total: 0 })
         listCalls.push(q)
-        const r = q.get('reviewed')
-        const search = q.get('search')
-        const data = rows.filter((t) =>
-          (r == null || (r === 'false') === (t.reviewed_at == null)) &&
-          (!search || t.description.includes(search)) &&
-          (r == null || t.hidden_at == null))
+        const data = rows.filter((t) => t.description.includes(q.get('search') ?? '') && (q.get('category_id') !== 'null' || t.category_id == null))
         const offset = Number(q.get('offset') ?? 0)
-        const limit = Number(q.get('limit') ?? 50)
-        return HttpResponse.json({ data: data.slice(offset, offset + limit), total: data.length })
+        return HttpResponse.json({ data: data.slice(offset, offset + 50), total: data.length })
       }),
-      http.post(`${API}/transactions/review`, async ({ request }) => {
-        const body = (await request.json()) as { ids: number[]; reviewed: boolean }
-        if (failReview) return HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
-        for (const t of rows) if (body.ids.includes(t.id)) t.reviewed_at = body.reviewed ? '2026-07-02T00:00:00Z' : null
-        return HttpResponse.json({ data: { updated: body.ids.length } })
+      http.delete(`${API}/transactions/51`, () => {
+        rows.pop()
+        return new HttpResponse(null, { status: 204 })
       }),
       http.post(`${API}/transactions/bulk-edit`, async ({ request }) => {
-        const body = (await request.json()) as { ids: number[]; hidden?: boolean }
-        for (const t of rows) if (body.ids.includes(t.id)) t.hidden_at = '2026-07-02T00:00:00Z'
+        const body = (await request.json()) as { ids: number[]; category_id: number }
+        for (const t of rows) if (body.ids.includes(t.id)) t.category_id = body.category_id
         return HttpResponse.json({ data: { updated: body.ids.length, skipped_split: 0, undo: [] } })
       }),
     )
-    return { rows, listCalls, setFailReview: (v: boolean) => { failReview = v } }
-  }
-
-  async function openPage2() {
-    renderPage(<TransactionsPage />, '/transactions?review=1')
-    await screen.findByText('51 to review')
+    useTransactionsStore.setState({ filter })
+    renderPage(<TransactionsPage />)
+    await screen.findByText('51 total')
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Pagination' })).getByRole('button', { name: 'Next' }))
     await screen.findByText('PAGED 51')
     await waitFor(() => expect(screen.queryByText('PAGED 1')).not.toBeInTheDocument())
+    return listCalls
   }
 
-  it('returns to the previous page after deleting its only successor', async () => {
-    const { rows } = installPagedInbox(51)
-    rows[50].source = 'plaid'
-    server.use(http.delete(`${API}/transactions/51`, () => {
-      rows.pop()
-      return new HttpResponse(null, { status: 204 })
-    }))
-    await openPage2()
+  it('returns to the previous page after deleting its only successor, with the search kept', async () => {
+    const listCalls = await openPage2({ search: 'PAGED' })
     fireEvent.click(screen.getAllByRole('button', { name: 'More actions for PAGED 51' })[0])
     fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: 'Delete PAGED 51' }))
     fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Delete' }))
     expect(await screen.findByText('PAGED 1')).toBeVisible()
-    expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument()
-  })
-
-  it('reviewing the sole row on page 2 shows the remaining 50, not inbox zero', async () => {
-    installPagedInbox(51)
-    await openPage2()
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Mark PAGED 51 reviewed' })[0])
-
-    expect(await screen.findByText('PAGED 1')).toBeInTheDocument()
-    expect(screen.getByText('50 to review')).toBeInTheDocument()
-    expect(screen.queryByText(/you.re all caught up/i)).not.toBeInTheDocument()
     // 50 fit on one page now: #702's no-pager presentation at a valid page.
     expect(screen.queryByRole('navigation', { name: 'Pagination' })).not.toBeInTheDocument()
-
-    // Undo brings the row back into the inbox.
-    fireEvent.click(screen.getByRole('button', { name: /undo/i }))
-    expect(await screen.findByText('51 to review')).toBeInTheDocument()
-  })
-
-  it('keeps the search filter when stepping back a page', async () => {
-    const { listCalls } = installPagedInbox(51)
-    renderPage(<TransactionsPage />, '/transactions?review=1')
-    await screen.findByText('51 to review')
-    fireEvent.change(screen.getByPlaceholderText(/description or merchant/i), { target: { value: 'PAGED' } })
-    await waitFor(() => expect(listCalls.some((q) => q.get('search') === 'PAGED')).toBe(true))
-    await screen.findByText('51 to review')
-    fireEvent.click(within(screen.getByRole('navigation', { name: 'Pagination' })).getByRole('button', { name: 'Next' }))
-    await screen.findByText('PAGED 51')
-    fireEvent.click(screen.getAllByRole('button', { name: 'Mark PAGED 51 reviewed' })[0])
-
-    expect(await screen.findByText('PAGED 1')).toBeInTheDocument()
-    const last = listCalls[listCalls.length - 1]
-    expect(last.get('search')).toBe('PAGED')
-    expect(last.get('reviewed')).toBe('false')
-    expect(last.get('offset')).toBe('0')
-  })
-
-  it('a failed review keeps the row on page 2 with Prev available', async () => {
-    const { setFailReview } = installPagedInbox(51)
-    await openPage2()
-    setFailReview(true)
-
-    fireEvent.click(screen.getAllByRole('button', { name: 'Mark PAGED 51 reviewed' })[0])
-
-    expect(await screen.findByText('boom')).toBeInTheDocument()
-    expect(screen.getByText('PAGED 51')).toBeInTheDocument()
-    expect(screen.getByText('51 to review')).toBeInTheDocument()
-    expect(within(screen.getByRole('navigation', { name: 'Pagination' })).getByRole('button', { name: 'Prev' })).toBeEnabled()
+    expect(listCalls.at(-1)?.get('search')).toBe('PAGED')
+    expect(listCalls.at(-1)?.get('offset')).toBe('0')
   })
 
   it('a bulk edit that empties page 2 steps back to a real page', async () => {
-    installPagedInbox(51)
-    await openPage2()
-
+    await openPage2({ category_id: null })
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
-    fireEvent.click(screen.getByRole('button', { name: /^hide$/i }))
-
+    fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: 'Set category for selected' }))
+    fireEvent.click(within(screen.getByRole('listbox')).getByRole('option', { name: 'Groceries' }))
     expect(await screen.findByText('PAGED 1')).toBeInTheDocument()
-    expect(screen.getByText('50 to review')).toBeInTheDocument()
-    expect(screen.queryByText(/you.re all caught up/i)).not.toBeInTheDocument()
+    expect(screen.getByText('50 total')).toBeInTheDocument()
   })
 })

@@ -201,16 +201,19 @@ func (p PlaidTransaction) bank() repository.BankCategory {
 //
 // Policy: a row that
 // Plaid removed (or that has no deleted_by, i.e. predates #696) comes back
-// exactly as it was, keeping review state, so pending -> posted is seamless.
+// exactly as it was, so pending -> posted is seamless.
 // A row the *user* deleted also comes back, because the posted charge is real
 // money and dropping it would make the balance wrong, but it comes back
-// unreviewed and stamped with RestoredAfterUserDeleteAt, so it lands in Needs
-// review with a note that the bank sent it again after the delete.
+// with its category as a guess and stamped with RestoredAfterUserDeleteAt, so
+// Organize asks about it with a note that the bank sent it again.
 func ReviveSoftDeleted(existing model.Transaction, merged *model.Transaction, now time.Time) {
 	merged.DeletedAt = gorm.DeletedAt{}
 	merged.DeletedBy = nil
 	if existing.DeletedBy != nil && *existing.DeletedBy == model.DeletedByUser {
-		merged.ReviewedAt = nil
+		merged.CategorizationMethod, merged.CategorizationRuleID = nil, nil
+		if merged.CategoryID != nil {
+			merged.CategorizationMethod = new(service.MethodGuess)
+		}
 		t := now.UTC()
 		merged.RestoredAfterUserDeleteAt = &t
 	}

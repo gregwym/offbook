@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { CheckCheck, Eye, EyeOff, Undo2 } from 'lucide-react'
+import { Eye, EyeOff } from 'lucide-react'
 import type { TransactionActions } from '../../hooks/useTransactionActions'
 import { uncounted } from '../../lib/transactionRows'
 import type { Category } from '../../types/category'
@@ -7,16 +7,15 @@ import type { Transaction } from '../../types/transaction'
 import { CategoryPicker } from '../CategoryPicker'
 
 // BulkActionsBar edits the selected rows together.
-export function BulkActionsBar({ rows, actions, needsReview, categories, categoryByID, onNewCategory }: {
+export function BulkActionsBar({ rows, actions, categories, categoryByID, onNewCategory }: {
   rows: Transaction[]
   actions: TransactionActions
-  needsReview: boolean
   categories: Category[]
   categoryByID: Map<number, Category>
   // Offered when the user may add categories.
   onNewCategory?: (name: string, apply: (category: Category) => void) => void
 }) {
-  const { busy, review, edit } = actions
+  const { busy, edit } = actions
   const ids = rows.map((t) => t.id)
   // A transfer is out of spending already, so hiding it would change nothing.
   const hideable = rows
@@ -37,17 +36,6 @@ export function BulkActionsBar({ rows, actions, needsReview, categories, categor
       className="sticky top-(--app-header-height) z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"
     >
       <span className="font-medium">{rows.length} selected</span>
-      <button
-        type="button"
-        disabled={busy}
-        onClick={() => void review(ids, true)}
-        className="inline-flex min-h-9 items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
-      >
-        <CheckCheck size={16} /> Mark reviewed
-      </button>
-      {!needsReview && (
-        <SecondaryButton disabled={busy} onClick={() => void review(ids, false)}><Undo2 size={16} /> Needs review</SecondaryButton>
-      )}
       <div className="w-44 max-w-full">
         <CategoryPicker
           label="Set category for selected"

@@ -41,16 +41,11 @@ test.describe('tags journey', () => {
     // The newest row's actions are on the first screen at both widths.
     await expect(page.getByRole('button', { name: 'More actions for QATAG Corner grocer' }).locator('visible=true')).toBeInViewport()
     if (!mobile) {
-      // #563: on desktop an untagged row is one line of controls — Reviewed
-      // and More actions — and the date doesn't wrap.
+      // #563: on desktop an untagged row is one line and the date doesn't wrap.
       const row = page.locator('tbody tr').filter({ hasText: 'QATAG Corner grocer' })
       const box = (await row.boundingBox())!
       expect(box.height, 'transaction row height on desktop').toBeLessThanOrEqual(64)
-      const review = row.getByRole('button', { name: /QATAG Corner grocer.*review/ }).locator('visible=true')
       const more = row.getByRole('button', { name: 'More actions for QATAG Corner grocer' }).locator('visible=true')
-      const rb = (await review.boundingBox())!
-      const mb = (await more.boundingBox())!
-      expect(Math.abs(rb.y - mb.y), 'Reviewed and More actions share a line').toBeLessThanOrEqual(4)
       await expect(row.getByRole('button', { name: 'Tags for QATAG Corner grocer' })).toHaveCount(0)
       await testInfo.attach(`${testInfo.project.name}-compact-rows`, { body: await page.screenshot(), contentType: 'image/png' })
       await more.click()
@@ -63,12 +58,11 @@ test.describe('tags journey', () => {
     }
     if (mobile) {
       // #554: an untagged row is compact, so several fit on one screen;
-      // category and the reviewed toggle stay one tap away.
+      // the category stays one tap away.
       const row = page.locator('tbody tr').filter({ hasText: 'QATAG Corner grocer' })
       const box = (await row.boundingBox())!
       expect(box.height, 'transaction row height on a phone').toBeLessThanOrEqual(120)
       await expect(row.getByRole('button', { name: 'Category for QATAG Corner grocer' }).locator('visible=true')).toBeVisible()
-      await expect(row.getByRole('button', { name: /QATAG Corner grocer.*review/ }).locator('visible=true')).toBeVisible()
       const more = row.getByRole('button', { name: 'More actions for QATAG Corner grocer' }).locator('visible=true')
       const mb = (await more.boundingBox())!
       expect(Math.min(mb.width, mb.height), 'More actions target size').toBeGreaterThanOrEqual(44)

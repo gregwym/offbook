@@ -255,9 +255,6 @@ export function RulesPage() {
                   {r.hide_matches && (
                     <span className="block font-sans text-xs text-gray-500">Hides matches</span>
                   )}
-                  {r.mark_reviewed && (
-                    <span className="block font-sans text-xs text-gray-500">Marks reviewed</span>
-                  )}
                   {r.add_tags && r.add_tags.length > 0 && (
                     <span className="block font-sans text-xs text-gray-500">Adds tags: {r.add_tags.join(', ')}</span>
                   )}

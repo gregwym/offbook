@@ -9,8 +9,8 @@ export type OrganizeTransaction = {
   currency: string
   account_id: number
   category_id: number | null
-  // Still in the review inbox.
-  unreviewed?: boolean
+  // Nobody is sure about its category yet.
+  unsettled?: boolean
 }
 
 export type NewCategory = { name: string, parent_id?: number, parent_name?: string }
@@ -32,8 +32,6 @@ export type OrganizeGroup = {
   conflict?: boolean
   // The model has not answered yet.
   pending?: boolean
-  // Split transactions keep a category on each part.
-  mark_only?: boolean
   transactions: OrganizeTransaction[]
 }
 
@@ -75,7 +73,7 @@ export type CategorySuggestion = {
 export type OrganizeView = {
   groups: OrganizeGroup[]
   options: OrganizeOption[]
-  inbox: number
+  unsettled: number
   pending: number
   model?: string
   // The owner's own rules for categories.

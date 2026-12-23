@@ -72,7 +72,7 @@ export function PreferencesPanel({ model, estimate, preferences, rules, busy, on
   const title = estimate ? 'Re-analyze all merchants' : 'Category preferences'
   return <section aria-label={title} className="space-y-3">
     <h3 className="text-xl font-semibold text-gray-900">{title}</h3>
-    {estimate && <p>Asks {model} again about every merchant, including ones you categorized yourself, using your current categories. Your own categories only change if you pick a suggestion.</p>}
+    {estimate && <p>Asks {model} again about every merchant except the ones you or your rules decided, using your current categories. Nothing changes until you pick a suggestion.</p>}
     <div className="space-y-1">
       <label htmlFor="category-preferences" className="font-medium">Your preferences (optional)</label>
       <p id="category-preferences-help">Say in your own words how you want things sorted. The AI puts this first, also when it sorts new transactions.</p>

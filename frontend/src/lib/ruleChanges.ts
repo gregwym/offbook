@@ -8,7 +8,6 @@ export type RuleChangeCounts = {
   category: number
   renamed: number
   hidden: number
-  reviewed: number
   tagged: number
 }
 
@@ -22,7 +21,6 @@ export function describeRuleChanges(c: RuleChangeCounts, tense: Tense): string {
     [c.category, 'would change category', 'changed category', 'changed category'],
     [c.renamed, 'would be renamed', 'renamed', 'renamed'],
     [c.hidden, 'would be hidden', 'hidden', 'hidden'],
-    [c.reviewed, 'would be marked reviewed', 'marked reviewed', 'marked reviewed'],
     [c.tagged, 'would be tagged', 'tagged', 'tagged'],
   ]
   return parts
@@ -49,7 +47,6 @@ export function formatApplyResult(r: ApplyResult): string {
       category: r.recategorized ?? 0,
       renamed: r.renamed ?? 0,
       hidden: r.hidden ?? 0,
-      reviewed: r.marked_reviewed ?? 0,
       tagged: r.tagged ?? 0,
     },
     tense,

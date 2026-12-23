@@ -30,7 +30,7 @@ describe('RulesPage smoke', () => {
         const body = (await request.json()) as { dry_run?: boolean }
         bodies.push(body)
         return HttpResponse.json({
-          data: { scanned: 40, updated: 7, skipped_manual: 2, recategorized: 0, renamed: 7, hidden: 0, marked_reviewed: 0, tagged: 3, dry_run: !!body.dry_run },
+          data: { scanned: 40, updated: 7, skipped_manual: 2, recategorized: 0, renamed: 7, hidden: 0, tagged: 3, dry_run: !!body.dry_run },
         })
       }),
     )
@@ -60,7 +60,7 @@ describe('RulesPage smoke', () => {
       http.post(`${API}/categorization-rules/apply`, () => {
         applied = true
         return HttpResponse.json({
-          data: { scanned: 40, updated: 12, skipped_manual: 0, recategorized: 12, renamed: 0, hidden: 0, marked_reviewed: 0, tagged: 0, dry_run: false, run_id: 31 },
+          data: { scanned: 40, updated: 12, skipped_manual: 0, recategorized: 12, renamed: 0, hidden: 0, tagged: 0, dry_run: false, run_id: 31 },
         })
       }),
       http.post(`${API}/categorization-rules/apply-runs/:id/undo`, ({ params }) => {
@@ -108,7 +108,7 @@ describe('RulesPage smoke', () => {
       http.post(`${API}/categorization-rules/preview`, async ({ request }) => {
         bodies.push((await request.json()) as Record<string, unknown>)
         return HttpResponse.json({
-          data: { scanned: 40, matched: 3, would_change: 2, would_recategorize: 2, would_rename: 0, would_hide: 0, would_mark_reviewed: 0, would_tag: 0, skipped_manual: 1, samples: ['WHOLEFDS #1', 'WHOLEFDS #2'] },
+          data: { scanned: 40, matched: 3, would_change: 2, would_recategorize: 2, would_rename: 0, would_hide: 0, would_tag: 0, skipped_manual: 1, samples: ['WHOLEFDS #1', 'WHOLEFDS #2'] },
         })
       }),
     )
@@ -139,7 +139,7 @@ describe('RulesPage smoke', () => {
       http.post(`${API}/categorization-rules/preview`, async ({ request }) => {
         previews.push((await request.json()) as Record<string, unknown>)
         return HttpResponse.json({
-          data: { scanned: 10, matched: 2, would_change: 2, would_recategorize: 0, would_rename: 2, would_hide: 0, would_mark_reviewed: 0, would_tag: 0, skipped_manual: 0, samples: ['AMZN MKTP US*2K4'] },
+          data: { scanned: 10, matched: 2, would_change: 2, would_recategorize: 0, would_rename: 2, would_hide: 0, would_tag: 0, skipped_manual: 0, samples: ['AMZN MKTP US*2K4'] },
         })
       }),
       http.post(`${API}/categorization-rules`, async ({ request }) => {
@@ -199,7 +199,7 @@ describe('RulesPage smoke', () => {
         const body = (await request.json()) as Record<string, unknown>
         previews.push(body)
         return HttpResponse.json({
-          data: { scanned: 10, matched: 3, would_change: 3, would_recategorize: 0, would_rename: 0, would_hide: body.hide_matches ? 3 : 0, would_mark_reviewed: 0, would_tag: 0, skipped_manual: 0, samples: ['CASH SWEEP'] },
+          data: { scanned: 10, matched: 3, would_change: 3, would_recategorize: 0, would_rename: 0, would_hide: body.hide_matches ? 3 : 0, would_tag: 0, skipped_manual: 0, samples: ['CASH SWEEP'] },
         })
       }),
       http.post(`${API}/categorization-rules`, async ({ request }) => {
@@ -237,60 +237,6 @@ describe('RulesPage smoke', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(screen.queryByText('Hides matches')).toBeNull())
     expect(patches[0]).toMatchObject({ hide_matches: false })
-  })
-
-  // #538: a rule can also mark its matches reviewed. The draft preview
-  // carries the flag and counts the rows; saving sends it; the list marks the
-  // rule; unticking on edit sends false.
-  it('marks matching transactions reviewed from a rule, previews it, and turns it off on edit', async () => {
-    const previews: Record<string, unknown>[] = []
-    const creates: Record<string, unknown>[] = []
-    const patches: Record<string, unknown>[] = []
-    let stored = [...fx.rules]
-    server.use(
-      http.get(`${API}/categorization-rules`, () => HttpResponse.json({ data: stored, total: stored.length })),
-      http.post(`${API}/categorization-rules/preview`, async ({ request }) => {
-        const body = (await request.json()) as Record<string, unknown>
-        previews.push(body)
-        return HttpResponse.json({
-          data: { scanned: 10, matched: 2, would_change: 2, would_recategorize: 0, would_rename: 0, would_hide: 0, would_mark_reviewed: body.mark_reviewed ? 2 : 0, would_tag: 0, skipped_manual: 0, samples: ['ACME PAYROLL'] },
-        })
-      }),
-      http.post(`${API}/categorization-rules`, async ({ request }) => {
-        const body = (await request.json()) as Record<string, unknown>
-        creates.push(body)
-        const r = { ...fx.rule1, id: 4, pattern: 'PAYROLL', mark_reviewed: true }
-        stored = [...stored, r]
-        return HttpResponse.json({ data: r }, { status: 201 })
-      }),
-      http.patch(`${API}/categorization-rules/:id`, async ({ request }) => {
-        const body = (await request.json()) as Record<string, unknown>
-        patches.push(body)
-        stored = stored.map((r) => (r.id === 4 ? { ...r, mark_reviewed: false } : r))
-        return HttpResponse.json({ data: stored.find((r) => r.id === 4) })
-      }),
-    )
-    renderPage(<RulesPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /new rule/i }))
-    fireEvent.change(screen.getByPlaceholderText('e.g. WHOLEFDS'), { target: { value: 'PAYROLL' } })
-    pickCategory('Income')
-    fireEvent.click(screen.getByLabelText(/Also mark matching transactions reviewed/))
-
-    expect(await screen.findByText(/2 would be marked reviewed/)).toBeTruthy()
-    expect(previews.at(-1)).toMatchObject({ pattern: 'PAYROLL', mark_reviewed: true })
-
-    fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-    expect(await screen.findByText('Marks reviewed')).toBeTruthy()
-    expect(creates[0]).toMatchObject({ pattern: 'PAYROLL', mark_reviewed: true })
-
-    const row = screen.getByText('Marks reviewed').closest('tr')!
-    fireEvent.click(within(row).getByRole('button', { name: /edit/i }))
-    const box = screen.getByLabelText(/Also mark matching transactions reviewed/) as HTMLInputElement
-    expect(box.checked).toBe(true)
-    fireEvent.click(box)
-    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(screen.queryByText('Marks reviewed')).toBeNull())
-    expect(patches[0]).toMatchObject({ mark_reviewed: false })
   })
 
   // #540: rules run top to bottom; moving one sends the full new order and
@@ -354,7 +300,7 @@ describe('RulesPage smoke', () => {
         const body = (await request.json()) as Record<string, unknown>
         previews.push(body)
         return HttpResponse.json({
-          data: { scanned: 10, matched: 3, would_change: 3, would_recategorize: 0, would_rename: 0, would_hide: 0, would_mark_reviewed: 0, would_tag: body.add_tags ? 3 : 0, skipped_manual: 0, samples: ['UBER TRIP'] },
+          data: { scanned: 10, matched: 3, would_change: 3, would_recategorize: 0, would_rename: 0, would_hide: 0, would_tag: body.add_tags ? 3 : 0, skipped_manual: 0, samples: ['UBER TRIP'] },
         })
       }),
       http.post(`${API}/categorization-rules`, async ({ request }) => {
@@ -408,7 +354,7 @@ describe('RulesPage smoke', () => {
       http.post(`${API}/categorization-rules/preview`, async ({ request }) => {
         previews.push((await request.json()) as Record<string, unknown>)
         return HttpResponse.json({
-          data: { scanned: 10, matched: 2, would_change: 2, would_recategorize: 0, would_rename: 0, would_hide: 0, would_mark_reviewed: 0, would_tag: 2, skipped_manual: 0, samples: ['UBER TRIP'] },
+          data: { scanned: 10, matched: 2, would_change: 2, would_recategorize: 0, would_rename: 0, would_hide: 0, would_tag: 2, skipped_manual: 0, samples: ['UBER TRIP'] },
         })
       }),
       http.post(`${API}/categorization-rules`, async ({ request }) => {
@@ -421,7 +367,7 @@ describe('RulesPage smoke', () => {
       http.patch(`${API}/categorization-rules/:id`, async ({ request }) => {
         const body = (await request.json()) as Record<string, unknown>
         patches.push(body)
-        stored = stored.map((r) => (r.id === fx.rule1.id ? { ...r, category_id: null, mark_reviewed: true } : r))
+        stored = stored.map((r) => (r.id === fx.rule1.id ? { ...r, category_id: null, hide_matches: true } : r))
         return HttpResponse.json({ data: stored.find((r) => r.id === fx.rule1.id) })
       }),
     )
@@ -432,7 +378,7 @@ describe('RulesPage smoke', () => {
     pickCategory('Keep current category')
 
     // Keep category alone does nothing: no preview, and saving is blocked.
-    expect(screen.getByText(/Add a rename, tags, hide or mark reviewed to see/)).toBeTruthy()
+    expect(screen.getByText(/Add a rename, tags or hide to see/)).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(await screen.findByText(/This rule would change nothing/)).toBeTruthy()
     expect(creates).toHaveLength(0)
@@ -452,10 +398,10 @@ describe('RulesPage smoke', () => {
     const first = screen.getByText(fx.rule1.pattern).closest('tr')!
     fireEvent.click(within(first).getByRole('button', { name: /edit/i }))
     pickCategory('Keep current category')
-    fireEvent.click(screen.getByLabelText(/Also mark matching transactions reviewed/))
+    fireEvent.click(screen.getByLabelText(/Also hide matching transactions/))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patches).toHaveLength(1))
-    expect(patches[0]).toMatchObject({ clear_category_id: true, mark_reviewed: true })
+    expect(patches[0]).toMatchObject({ clear_category_id: true, hide_matches: true })
     expect(patches[0]).not.toHaveProperty('category_id')
     await waitFor(() => expect(within(screen.getByText(fx.rule1.pattern).closest('tr')!).getByText('Category unchanged')).toBeTruthy())
   })
@@ -478,7 +424,7 @@ describe('RulesPage smoke', () => {
       http.post(`${API}/categorization-rules/preview`, async ({ request }) => {
         previews.push((await request.json()) as Record<string, unknown>)
         return HttpResponse.json({
-          data: { scanned: 10, matched: 1, would_change: 1, would_recategorize: 0, would_rename: 0, would_hide: 0, would_mark_reviewed: 0, would_tag: 0, skipped_manual: 0, samples: ['AMZN Mktp US'] },
+          data: { scanned: 10, matched: 1, would_change: 1, would_recategorize: 0, would_rename: 0, would_hide: 0, would_tag: 0, skipped_manual: 0, samples: ['AMZN Mktp US'] },
         })
       }),
       http.post(`${API}/categorization-rules`, async ({ request }) => {

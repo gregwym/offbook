@@ -18,8 +18,8 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 
 - Transactions, balances, positions, prices and reconciliation adjustments are auditable facts.
 - The ledger determines balances except for [current mapped holdings](../ADR/0031-plaid-holding-links.md). A first report may anchor an opening. Later reports reveal differences without changing the ledger. A [linked credit card](../ADR/0030-card-openings.md) uses the first bank figure and posted transactions immediately, shows pending separately, and accounts for newly imported older history once. Without a basis for the opening the balance is unknown. With a verified statement and cutoff, the owner can correct the opening or record a dated adjustment. Keep live reports as history and never adjust against them. Only the account owner may [confirm a recomputed adjustment](../ADR/0023-confirm-reconciliation-differences.md).
-- Review state, categorization, splitting, visibility, tags and reports must not silently alter account holdings or balances.
-- New transactions with a clear category leave **Needs review** by themselves. Categories come, in order, from the owner's choice, rules, consistent history of the same merchant and purpose, clear bank evidence and the configured AI model. Manual tags stay.
+- Categorization, splitting, visibility, tags and reports must not silently alter account holdings or balances.
+- New transactions with a clear category file themselves. There is no review state: only a transaction without a category, one the AI and the bank are not sure about, or one the bank sent again after the owner deleted it waits in Organize, and its button shows how many. Categories come, in order, from the owner's choice, rules, consistent history of the same merchant and purpose, clear bank evidence and the configured AI model. Manual tags stay.
 - Import retry, account resync and pending-to-posted updates are idempotent and preserve user overrides.
 - Buys and sells file themselves under Investment Buys and Investment Sells, and what an account earned under Interest, Dividends or Rewards, below Income. The name decides when a broker only reports a deposit or a transfer. The organizer never asks about a trade. A category the owner picked stays. See [ADR 0047](../ADR/0047-investment-categories.md) and `TestSyncItem_FilesInvestmentActivity`.
 - Transfers, credit-card payments, refunds and trade legs do not double-count spending or net worth.
@@ -42,12 +42,12 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 
 ## Organizing transactions
 
-**Transactions → Organize transactions** settles everything in **Needs review** at once, across all dates and the owner's accounts.
+**Transactions → Organize transactions** settles everything nobody is sure about at once, across all dates and the owner's accounts. What the owner picked, by hand or by rule, is never asked again.
 
-- **The owner's pick is final.** AI output, confidence, bank labels and rules set defaults and hints, never what may be saved. Any group except a split one can be given a category, including pending, hidden and investment rows. Picks last through failed requests, reloads and new analysis until they are applied or discarded. Applying saves everything it can and names the rest with the reason.
+- **The owner's pick is final.** AI output, confidence, bank labels and rules set defaults and hints, never what may be saved. Picks last through failed requests, reloads and new analysis until they are applied or discarded. Applying saves everything it can and names the rest with the reason.
 - **Review.** Rows with the same merchant and the same result form one group across accounts, directions and spellings. Different results stay apart. Groups that need a choice come first and start unselected, ready ones start selected. A group shows its current and suggested category, accounts, count, total and reason, and expands to the same columns as Transactions, where single rows can be left out.
 - **Categories.** The analysis can propose a new category when none fits. An administrator confirms each once, renames it, picks an existing one or declines. Others choose from the existing list. Nothing is created before **Apply changes**.
-- **Analysis.** Opening the page only previews. **Analyze new merchants** and **Re-analyze all merchants** ask the model, the latter after showing its size. They run on the server, so the page can be closed, and can be paused, continued or discarded. Discarding drops only that round's suggestions. A suggestion about a category the owner set starts unselected.
+- **Analysis.** Opening the page only previews. **Analyze new merchants** and **Re-analyze all merchants** ask the model, the latter after showing its size. They run on the server, so the page can be closed, and can be paused, continued or discarded. Discarding drops only that round's suggestions. A suggestion to change a category that is already set starts unselected.
 - **Preferences.** The owner can say in their own words how things are sorted, such as "Costco is always Groceries". It is saved once, comes before the general rules, and automatic classification follows it too. The panel shows everything else the AI is told.
 - **Undo.** The latest applied run can be undone. Rows changed since then keep their new values.
 

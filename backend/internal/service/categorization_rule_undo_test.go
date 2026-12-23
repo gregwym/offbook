@@ -36,7 +36,7 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		rule := &model.CategorizationRule{
 			UserID: userID, Pattern: "UNDOME", MatchType: "contains",
 			CategoryID: new(targetCat), RenameMerchant: new("Clean Name"),
-			HideMatches: true, MarkReviewed: true, AddTags: []string{"bulk"},
+			HideMatches: true, AddTags: []string{"bulk"},
 			Priority: 10, IsActive: true,
 		}
 		if err := g.Create(rule).Error; err != nil {
@@ -74,7 +74,7 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 			t.Fatalf("Apply result = %+v, want 1 updated with a run id", res)
 		}
 		applied := load(row.ID)
-		if applied.HiddenAt == nil || applied.ReviewedAt == nil || *applied.CategoryID != f.targetCat {
+		if applied.HiddenAt == nil || *applied.CategoryID != f.targetCat {
 			t.Fatalf("apply did not take effect: %+v", applied)
 		}
 
@@ -103,8 +103,8 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		if after.MerchantName == nil || *after.MerchantName != "RAW MERCHANT" {
 			t.Errorf("merchant = %v, want RAW MERCHANT", after.MerchantName)
 		}
-		if after.HiddenAt != nil || after.ReviewedAt != nil {
-			t.Errorf("hidden/reviewed = %v/%v, want nil/nil", after.HiddenAt, after.ReviewedAt)
+		if after.HiddenAt != nil {
+			t.Errorf("hidden = %v, want nil", after.HiddenAt)
 		}
 		if len(after.Tags) != 1 || after.Tags[0] != "keep" {
 			t.Errorf("tags = %v, want [keep]", after.Tags)

@@ -18,9 +18,6 @@ export type CategorizationRule = {
   // Hides every flow transaction this rule wins from spending, budgets and
   // merchant reports (#536). Never unhides.
   hide_matches?: boolean
-  // Marks every flow transaction this rule wins reviewed, so it skips the
-  // Needs review inbox (#538). Never un-reviews.
-  mark_reviewed?: boolean
   // Tags added to every flow transaction this rule wins, skipping ones it
   // already has (#546). Never removes a tag.
   add_tags?: string[]
@@ -45,7 +42,6 @@ export type CreateRuleInput = {
   // Blank clears the rename on update (#534).
   rename_merchant?: string
   hide_matches?: boolean
-  mark_reviewed?: boolean
   // [] clears the rule's tags on update (#546).
   add_tags?: string[]
   // Optional conditions (#550); amounts are non-negative decimal strings.
@@ -71,7 +67,6 @@ export type ApplyResult = {
   recategorized?: number
   renamed?: number
   hidden?: number
-  marked_reviewed?: number
   tagged?: number
   // true when nothing was written; `updated` and the per-action counts then
   // describe what would change.
@@ -107,8 +102,6 @@ export type DraftPreview = {
   would_rename: number
   // Matched rows the draft would hide (#536).
   would_hide: number
-  // Matched rows the draft would mark reviewed (#538).
-  would_mark_reviewed: number
   // Matched rows that would gain at least one of the draft's tags (#546).
   would_tag: number
   skipped_manual: number

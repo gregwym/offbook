@@ -11,31 +11,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
-type setReviewedRequest struct {
-	IDs      []int64 `json:"ids"`
-	Reviewed *bool   `json:"reviewed"`
-}
-
-// SetReviewed handles POST /transactions/review — bulk mark reviewed/unreviewed
-// (#424). Body: {"ids":[...], "reviewed": true|false}.
-func (h *TransactionHandler) SetReviewed(c *gin.Context) {
-	var req setReviewedRequest
-	if err := c.ShouldBindJSON(&req); err != nil || req.Reviewed == nil {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "ids and reviewed are required", "code": "INVALID_REQUEST"})
-		return
-	}
-	n, err := h.svc.SetReviewed(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.IDs, *req.Reviewed)
-	if err != nil {
-		if errors.Is(err, service.ErrInvalidReviewBatch) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
-			return
-		}
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
-		return
-	}
-	c.JSON(http.StatusOK, gin.H{"data": gin.H{"updated": n}})
-}
-
 type bulkEditRequest struct {
 	IDs           []int64 `json:"ids"`
 	CategoryID    *int64  `json:"category_id"`
@@ -81,7 +56,7 @@ func (h *TransactionHandler) BulkUndo(c *gin.Context) {
 
 func writeBulkEditError(c *gin.Context, err error) {
 	switch {
-	case errors.Is(err, service.ErrInvalidReviewBatch), errors.Is(err, service.ErrInvalidBulkEdit):
+	case errors.Is(err, service.ErrNoTransactions), errors.Is(err, service.ErrInvalidBulkEdit):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 	case errors.Is(err, service.ErrInvalidCategory):
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_CATEGORY"})
