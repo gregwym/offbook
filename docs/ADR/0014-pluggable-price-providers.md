@@ -189,7 +189,9 @@ allows one request per second and 25 per day, one symbol each. A refresh
 therefore asks for the holdings with the oldest prices first and stops when the
 daily allowance is used, keeping the quotes it already has. A book with more
 than 25 such holdings is updated over several days. See
-`TestRefreshForUser_DailyLimitRotatesOldestFirst`.
+`TestRefreshForUser_DailyLimitRotatesOldestFirst`. The daily job covers everyone
+who opted in at once, so the allowance goes to the oldest prices of the whole
+household. See `TestScheduler_RunOnce_SharesADailyLimit`.
 
 A quote names no currency, so only US listings are asked for. A symbol with an
 exchange after the dot (`TSCO.LON`) or a holding recorded in another currency

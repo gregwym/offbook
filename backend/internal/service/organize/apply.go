@@ -52,16 +52,25 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 		return nil, err
 	}
 	cats := newCategories(list)
-	splits, err := repository.SplitTransactionIDs(ctx, s.db, uid)
-	if err != nil {
-		return nil, err
+	var ids []int64
+	for _, d := range decisions {
+		ids = append(ids, d.TransactionIDs...)
 	}
 	err = s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// Lock first, so that nobody splits or removes a transaction between
+		// this check and the save.
+		if _, err := lockRows(ctx, tx, uid, ids); err != nil {
+			return err
+		}
+		splits, err := repository.SplitTransactionIDs(ctx, tx, uid)
+		if err != nil {
+			return err
+		}
 		w := writer{tx: tx, run: model.RuleApplyRun{UserID: uid, Scope: repository.ApplyScopeOrganize}, now: s.now()}
 		created := map[string]int64{}
 		for _, d := range decisions {
-			// Locked first: a new category is made only for transactions
-			// that are still there to go in it.
+			// A new category is made only for transactions that are still
+			// there to go in it.
 			rows, err := lockRows(ctx, tx, uid, d.TransactionIDs)
 			if err != nil {
 				return err
@@ -93,6 +102,9 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 			}
 			for i := range rows {
 				t := &rows[i]
+				if splits[t.ID] && !d.Keep {
+					continue
+				}
 				change := model.ChangeFromTransaction(t)
 				t.ReviewedAt = &w.now
 				if !splits[t.ID] {

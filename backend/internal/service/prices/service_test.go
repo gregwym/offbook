@@ -381,6 +381,41 @@ func TestRefreshForUser_DailyLimitRotatesOldestFirst(t *testing.T) {
 	}
 }
 
+// TestScheduler_RunOnce_SharesADailyLimit: two people share what a source
+// allows in a day. The oldest prices go first, whoever holds them, so the
+// second person's are not left out day after day.
+func TestScheduler_RunOnce_SharesADailyLimit(t *testing.T) {
+	g := openTestDB(t)
+	ctx := context.Background()
+	usd := testutil.LookupUSDAssetID(t, g)
+	first, second := seedUser(t, g), seedUser(t, g)
+	repo := repository.NewPriceRepository(g)
+	now := time.Now().UTC().Truncate(time.Second)
+	hold := func(userID int64, age int) string {
+		id := seedEquityAsset(t, g, usd)
+		seedPosition(t, g, userID, seedAccount(t, g, userID).ID, id, "1")
+		if err := repo.Insert(ctx, &model.Price{AssetID: id, QuoteAssetID: usd, AsOf: now.AddDate(0, 0, -age), Price: decimal.NewFromInt(5), Source: "manual"}); err != nil {
+			t.Fatalf("insert price: %v", err)
+		}
+		var a model.Asset
+		if err := g.First(&a, id).Error; err != nil {
+			t.Fatalf("load asset: %v", err)
+		}
+		return a.Symbol
+	}
+	hold(first, 1)
+	hold(first, 2)
+	oldest := hold(second, 3)
+	source := &limitedProvider{limit: 1, asOf: now}
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo, source)
+
+	prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{first, second}, nil }).RunOnce(ctx)
+
+	if len(source.asked) == 0 || source.asked[0] != oldest {
+		t.Errorf("asked %v, want %s first", source.asked, oldest)
+	}
+}
+
 // TestScheduler_RunOnce_RefreshesOptedInUsersOnly: the background pass
 // (#338 Phase 3) covers exactly the users whose auto_price_refresh setting
 // is true — consent is stored, not implied (ADR-0014 §3). Wired through the
@@ -423,7 +458,7 @@ func TestScheduler_RunOnce_RefreshesOptedInUsersOnly(t *testing.T) {
 		g.Unscoped().Where("source = ? AND as_of = ?", "fake", asOf).Delete(&model.Price{})
 	})
 
-	prices.NewScheduler(svc, settingsRepo.ListAutoRefreshUserIDs).WithPause(0).RunOnce(ctx)
+	prices.NewScheduler(svc, settingsRepo.ListAutoRefreshUserIDs).RunOnce(ctx)
 
 	if len(fake.requested) != 1 || fake.requested[0].ID != btc {
 		t.Errorf("provider asked for %+v, want exactly opted-in user's BTC (opt-out user's ETH must not egress)", fake.requested)

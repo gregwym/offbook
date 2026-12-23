@@ -88,7 +88,33 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 	if err != nil {
 		return nil, fmt.Errorf("prices: load user: %w", err)
 	}
+	return s.refresh(ctx, user.PrimaryCurrencyAssetID, userID)
+}
 
+// RefreshForUsers does the same for several people at once, once per primary
+// currency. An asset two of them hold is asked for once, and a provider's daily
+// limit goes to the oldest prices of all of them instead of to the first person.
+func (s *Service) RefreshForUsers(ctx context.Context, userIDs []int64) ([]*RefreshResult, error) {
+	byCurrency := map[int64][]int64{}
+	for _, id := range userIDs {
+		user, err := s.users.GetByID(ctx, id)
+		if err != nil {
+			return nil, fmt.Errorf("prices: load user: %w", err)
+		}
+		byCurrency[user.PrimaryCurrencyAssetID] = append(byCurrency[user.PrimaryCurrencyAssetID], id)
+	}
+	var out []*RefreshResult
+	for _, currency := range slices.Sorted(maps.Keys(byCurrency)) {
+		result, err := s.refresh(ctx, currency, byCurrency[currency]...)
+		if err != nil {
+			return out, err
+		}
+		out = append(out, result)
+	}
+	return out, nil
+}
+
+func (s *Service) refresh(ctx context.Context, currency int64, userIDs ...int64) (*RefreshResult, error) {
 	allAssets, err := s.assets.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("prices: list assets: %w", err)
@@ -97,27 +123,29 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 	for _, a := range allAssets {
 		assetByID[a.ID] = a
 	}
-	quote, ok := assetByID[user.PrimaryCurrencyAssetID]
+	quote, ok := assetByID[currency]
 	if !ok {
-		return nil, fmt.Errorf("prices: primary currency asset %d not found", user.PrimaryCurrencyAssetID)
+		return nil, fmt.Errorf("prices: primary currency asset %d not found", currency)
 	}
 
-	positions, err := s.positions.ListByUserID(ctx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("prices: list positions: %w", err)
-	}
 	seen := map[int64]bool{}
-	held := make([]model.Asset, 0, len(positions))
-	for _, p := range positions {
-		if p.Quantity.IsZero() || p.AssetID == quote.ID || seen[p.AssetID] {
-			continue
+	var held []model.Asset
+	for _, userID := range userIDs {
+		positions, err := s.positions.ListByUserID(ctx, userID)
+		if err != nil {
+			return nil, fmt.Errorf("prices: list positions: %w", err)
 		}
-		seen[p.AssetID] = true
-		a, ok := assetByID[p.AssetID]
-		if !ok {
-			continue
+		for _, p := range positions {
+			if p.Quantity.IsZero() || p.AssetID == quote.ID || seen[p.AssetID] {
+				continue
+			}
+			seen[p.AssetID] = true
+			a, ok := assetByID[p.AssetID]
+			if !ok {
+				continue
+			}
+			held = append(held, a)
 		}
-		held = append(held, a)
 	}
 	// Oldest price first: a provider with a daily limit then rotates through
 	// the whole portfolio instead of repeating its first symbols.
@@ -179,8 +207,10 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 	}
 	sort.Strings(result.Skipped)
 	if s.historyMonths > 0 && quote.Kind == model.AssetKindFiat && quote.Symbol == "USD" {
-		if err := s.backfillUSD(ctx, userID, assetByID, quote.ID, result); err != nil {
-			return nil, fmt.Errorf("prices: historical USD: %w", err)
+		for _, userID := range userIDs {
+			if err := s.backfillUSD(ctx, userID, assetByID, quote.ID, result); err != nil {
+				return nil, fmt.Errorf("prices: historical USD: %w", err)
+			}
 		}
 	}
 	return result, nil
