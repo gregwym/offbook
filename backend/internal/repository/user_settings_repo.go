@@ -5,16 +5,17 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // UserSettingsRepository is the data-access contract for user_settings.
-// One row per user; Get auto-returns ErrNotFound so the service can
-// upsert defaults on first read.
+// One row per user, written with the first change; until then Get returns
+// ErrNotFound.
 type UserSettingsRepository interface {
 	Get(ctx context.Context, userID int64) (*model.UserSettings, error)
-	Upsert(ctx context.Context, s *model.UserSettings) error
+	Update(ctx context.Context, userID int64, set map[string]any) error
 	// ListAutoRefreshUserIDs returns the ids of every user who opted in to
 	// the scheduled price refresh (#338 Phase 3). Ordered by user_id so the
 	// scheduler's pass order is deterministic.
@@ -50,12 +51,13 @@ func (r *userSettingsRepo) ListAutoRefreshUserIDs(ctx context.Context) ([]int64,
 	return ids, err
 }
 
-// Upsert writes the row, inserting on first call and updating on
-// subsequent ones. The conflict target is the PK (user_id) so the upsert
-// is collision-safe under concurrent writes from multiple sessions.
-func (r *userSettingsRepo) Upsert(ctx context.Context, s *model.UserSettings) error {
-	// Plain Save() works here: gorm will INSERT if no row exists and UPDATE
-	// otherwise. Race condition is benign — both writes carry the same
-	// user's settings.
-	return r.db.WithContext(ctx).Save(s).Error
+// Update writes only the named columns, so that two devices changing different
+// preferences at once both keep theirs. A first change creates the row.
+func (r *userSettingsRepo) Update(ctx context.Context, userID int64, set map[string]any) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&model.UserSettings{UserID: userID}).Error; err != nil {
+			return err
+		}
+		return tx.Model(&model.UserSettings{UserID: userID}).Updates(set).Error
+	})
 }

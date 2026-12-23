@@ -157,15 +157,13 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	settings := repository.NewUserSettingsRepository(db)
 	scheduler := prices.NewScheduler(svc, settings.ListAutoRefreshUserIDs)
 	check(db.Exec("CREATE TEMP TABLE user_settings (LIKE public.user_settings INCLUDING ALL) ON COMMIT DROP").Error)
-	opts := &model.UserSettings{UserID: user.ID}
-	check(settings.Upsert(t.Context(), opts))
+	check(settings.Update(t.Context(), user.ID, map[string]any{"auto_price_refresh": false}))
 	previous := calls
 	scheduler.RunOnce(t.Context())
 	if previous != calls {
 		t.Fatal("scheduled history without consent")
 	}
-	opts.AutoPriceRefresh = true
-	check(settings.Upsert(t.Context(), opts))
+	check(settings.Update(t.Context(), user.ID, map[string]any{"auto_price_refresh": true}))
 	scheduler.RunOnce(t.Context())
 	for i, p := range trend() {
 		want := "-79"
