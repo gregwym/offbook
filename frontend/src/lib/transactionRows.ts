@@ -47,7 +47,7 @@ export function tradePartners(transactions: Transaction[]): Map<number, Transact
   return partners
 }
 
-const uncountedSlugs = new Set(['transfer', 'investment-buys', 'investment-sells'])
+const uncountedSlugs = new Set(['transfer', 'investments', 'investment-buys', 'investment-sells'])
 
 // uncounted: an unsplit row filed as a transfer or a trade (#461) is already
 // left out of spending, income and budgets.

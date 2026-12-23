@@ -10,22 +10,30 @@ A buy or a sell needs no judgment: the ledger already knows what it is. It had n
 
 ## Decision
 
-**Four categories belong to the system:** Investments, and below it Investment Buys, Investment Sells and Dividends. They work like Income and Transfer: they can be renamed, not deleted or moved. The owner can add more under Investments.
+**The system owns these categories:** Investments, with Investment Buys and Investment Sells below it, and Interest, Dividends and Rewards below Income. They work like Income and Transfer: they can be renamed, not deleted or moved. The owner can add more below either.
+
+Investments is for swapping money and holdings. What money earns is income, wherever the account is: the interest of a savings account and of a stablecoin are the same thing. A dividend that is reinvested is two entries, the income and a buy with its own cost.
 
 **Trades file themselves.** `CreateTradePair` is the one place that saves a trade, whether the owner records it, a statement contains it or a bank reports it. It puts both sides under Investment Buys or Investment Sells, by the direction of the holding, unless a rule already chose a category. Trades never reach Organize or a model.
 
-**Other investment activity follows the same order as bank transactions:** the owner's rules, a transfer the institution reports, the owner's earlier choices, the institution's own kind. A dividend that arrives goes to Dividends, interest and capital gains to Income, fees to Fees & Charges. `InvestmentCategory` holds this list, in Plaid's words. A reward in coins has no kind of its own, so the owner files the first one and the next ones follow.
+**Other investment activity follows the same order as bank transactions:** the owner's rules, a transfer the institution reports, the owner's earlier choices, the institution's own kind. A dividend or a capital gain distribution goes to Dividends, interest to Interest, fees to Fees & Charges.
 
-**In reports** Investment Buys and Investment Sells are neither income nor spending, like Transfer. Everything else under Investments counts as income when money comes in and as spending when it goes out. `txn_in_uncounted_category` and `txn_in_income_category` decide this in the database, `IsUncountedCategory` and `IsIncomeCategory` in Go, and one test compares them.
+**When the institution's kind is too general, the name decides.** Brokers report dividends as a "deposit", and exchanges report interest and rewards as a bare "transfer". `investmentCategory` looks for the words statements use, such as interest, dividend, reward and rebate. When the name does not tell either, the entry has no category yet, and the owner's earlier choices or a confident answer of the model file it. At a broker that answer may be Transfer. For spending it may not, because the money would drop out of reports.
+
+**A bank transaction that names a card reward goes to Rewards**, such as "Cash back reward" or "Cash redemption". Plaid files these as a transfer or general income. Only whole phrases count: "Rewards" alone can be the name of an account. What the bank reports as a repayment stays one.
+
+**In reports** Transfer and Investments, each with its subcategories, are neither income nor spending. Money that arrives under Income or its subcategories is income. `txn_in_uncounted_category` and `txn_in_income_category` decide this in the database, `IsUncountedCategory` and `IsIncomeCategory` in Go, and one test compares them.
 
 ## Alternatives
 
 - *Leave trades without a category and hide them from Organize.* Then the owner cannot find or total them by category.
 - *Let the owner choose which category means a buy.* It is a setting nobody needs: renaming does the same.
+- *Keep dividends under Investments, or have one Investment Income category.* Then half of a tree counts and the other half does not, and interest has two places.
+- *Take rewards off spending.* Most of them arrive as coins in another account, not as a refund of a purchase.
 - *Put buys and sells under Transfer.* The money does not go to another account, and the check for unmatched transfers would report each of them.
 
 ## Consequences
 
-Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is.
+Migration 87 adds the categories, takes over existing ones with these names, and files the trades already in the book. A trade that has a category, or that the owner left without one, stays as it is. Migration 90 moves Dividends to Income, adds Interest and Rewards, and files the interest, dividends and rewards already in the book, except what the owner, a rule or a model decided.
 
-See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports` and `TestInvestmentActivity`.
+See `TestMigration000087_FilesTradesAlreadyInTheBook`, `TestMigration000090_FilesWhatAccountsEarned`, `TestSyncItem_FilesInvestmentActivity`, `TestInvestmentCategoriesInReports` and `TestInvestmentActivity`.

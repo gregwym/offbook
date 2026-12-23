@@ -116,7 +116,10 @@ func (b *book) suggest(threshold float64) {
 			continue
 		}
 		g.suggested = ai
-		g.suggested.ready = confident && !g.unsure && !b.cats.uncounted(ai.category) && !b.cats.uncounted(ai.parent)
+		// Filed as a transfer, spending would drop out of reports. Money at a
+		// broker mostly is one.
+		left := b.cats.uncounted(ai.category) || b.cats.uncounted(ai.parent)
+		g.suggested.ready = confident && !g.unsure && (!left || g.rows[0].investment())
 		g.suggested.sure = g.suggested.ready
 	}
 }

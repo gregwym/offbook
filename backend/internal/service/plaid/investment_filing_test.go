@@ -11,8 +11,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
-// Investment activity is filed as it arrives: trades and dividends in their
-// fixed categories, the rest by the owner's rules and earlier choices.
+// Investment activity is filed as it arrives: trades and what the account
+// earned in their fixed categories, the rest by the owner's rules and earlier
+// choices.
 func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	g := openPlaidTestDB(t)
 	userID := seedPlaidTestUser(t, g)
@@ -32,7 +33,9 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 		activity("interest", "cash", "interest", "Cash interest", -3, 0, nil),
 		activity("ruled", "cash", "interest", "Special bonus", -4, 0, nil),
 		activity("deposit", "cash", "deposit", "Money added", -50, 0, nil),
+		activity("withdrawal", "cash", "withdrawal", "Money sent", 30, 0, nil),
 		activity("reward", "transfer", "transfer", "Coin reward", 0, 0.01, "coin"),
+		activity("unnamed", "transfer", "transfer", "CREDIT", 0, 0.03, "coin"),
 	}
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -87,8 +90,8 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 		} else if row.CategoryID == nil || *row.CategoryID != category(slug) || row.CategorizationMethod == nil || *row.CategorizationMethod != method {
 			t.Errorf("%s: got %v %v, want %s by %s", id, row.CategoryID, row.CategorizationMethod, slug, method)
 		}
-		if row.Kind == model.KindFlow && row.ReviewedAt == nil {
-			t.Errorf("%s still needs review", id)
+		if row.Kind == model.KindFlow && (row.ReviewedAt == nil) != (slug == "") {
+			t.Errorf("%s: reviewed at %v", id, row.ReviewedAt)
 		}
 		return row
 	}
@@ -103,17 +106,19 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 		filed(id, "gifts-and-donations", "rule")
 	}
 	filed("dividend", model.DividendsCategorySlug, bank)
-	filed("interest", model.IncomeCategorySlug, bank)
+	filed("interest", model.InterestCategorySlug, bank)
 	filed("ruled", "gifts-and-donations", "rule")
-	filed("deposit", model.TransferCategorySlug, bank)
-	reward := filed("reward", "", "")
+	filed("withdrawal", model.TransferCategorySlug, bank)
+	filed("deposit", "", "")
+	filed("reward", model.RewardsCategorySlug, bank)
+	unnamed := filed("unnamed", "", "")
 
-	// The owner files the reward once, and the next one follows.
-	if err := g.Model(&reward).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual"}).Error; err != nil {
+	// The owner files one once, and the next one follows.
+	if err := g.Model(&unnamed).Updates(map[string]any{"category_id": gifts, "categorization_method": "manual", "reviewed_at": time.Now()}).Error; err != nil {
 		t.Fatal(err)
 	}
-	reported = append(reported, activity("reward-2", "transfer", "transfer", "Coin reward", 0, 0.02, "coin"))
+	reported = append(reported, activity("unnamed-2", "transfer", "transfer", "CREDIT", 0, 0.02, "coin"))
 	sync()
-	filed("reward", "gifts-and-donations", "manual")
-	filed("reward-2", "gifts-and-donations", "history")
+	filed("unnamed", "gifts-and-donations", "manual")
+	filed("unnamed-2", "gifts-and-donations", "history")
 }
