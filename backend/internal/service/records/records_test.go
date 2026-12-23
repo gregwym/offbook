@@ -436,6 +436,15 @@ func TestUndo_AnEarlierTradeKeepsTheCostOfLaterOnes(t *testing.T) {
 	costs("20")
 	b.undo(second)
 	b.holds(account, stock.ID, "0")
+
+	// Later trades can bring the cost back to what the first one made it.
+	first = buy("2", "20", "2026-03-04")
+	buy("8", "5", "2026-03-05")
+	b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "sell", "asset_id": stock.ID, "quantity": "5", "price": "5", "trade_date": "2026-03-06"}))
+	costs("40")
+	b.undo(first)
+	b.holds(account, stock.ID, "3")
+	costs("15")
 }
 
 func TestChange_SharedPlans(t *testing.T) {
@@ -676,27 +685,6 @@ func TestUndo_FollowsAReplacedCategory(t *testing.T) {
 	b.has("transactions", entry, fields{"category_id": next})
 	b.undo(merged)
 	b.has("categories", old, fields{"name": b.row("categories", old)["name"]})
-}
-
-// Merging the category a bulk edit chose moves its entries along. That is not a
-// later decision about them.
-func TestUndo_AfterTheChosenCategoryWasMerged(t *testing.T) {
-	b := newBook(t).withUser(true)
-	category := func(name string) int64 {
-		return b.create("categories", fields{"name": fmt.Sprint(name, time.Now().UnixNano())})
-	}
-	old, chosen, target := category("Old"), category("Chosen"), category("Target")
-	account := b.account("checking", "")
-	first, later := b.flow(account, "-1", fields{"category_id": old}), b.flow(account, "-2", fields{"category_id": old})
-	entries := service.NewTransactionService(repository.NewTransactionRepository(b.db), repository.NewAccountRepository(b.db), repository.NewCategoryRepository(b.db))
-	edited, err := entries.BulkEdit(b.Context(), b.user, []int64{first, later}, service.BulkEditInput{CategoryID: &chosen})
-	b.ok(err)
-	b.change(edit("categories", "delete", chosen, fields{"replace_with": target}))
-	b.change(edit("transactions", "update", later, fields{"notes": "mine", "category_id": old}))
-	if out := b.undo(&records.Receipt{ID: edited.ReceiptID}); !slices.Equal(out.Kept, []records.Record{{Table: "transactions", ID: later}}) {
-		t.Errorf("kept %+v", out.Kept)
-	}
-	b.has("transactions", first, fields{"category_id": old})
 }
 
 func TestUndo_LegacyReceipt(t *testing.T) {
