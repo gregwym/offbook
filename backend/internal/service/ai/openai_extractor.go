@@ -59,7 +59,7 @@ func NewOpenAIExtractor(cfg OpenAIConfig, model string, effort *string, nativePD
 func (e *OpenAIExtractor) Name() string { return "openai" }
 
 func (e *OpenAIExtractor) Handles(mime string) bool {
-	switch normalizeMediaType(mime) {
+	switch ingestion.MediaType(mime, "") {
 	case "application/pdf", "image/png", "image/jpeg", "image/gif", "image/webp":
 		return true
 	default:
@@ -97,7 +97,7 @@ type openAIExtractRequest struct {
 }
 
 func (e *OpenAIExtractor) Extract(ctx context.Context, doc ingestion.Document) (*ingestion.Extraction, error) {
-	mt := normalizeMediaType(doc.MIME)
+	mt := ingestion.MediaType(doc.MIME, "")
 	parts := []openAIContentPart{{Type: "text", Text: extractUserPrompt}}
 	method := ""
 	switch mt {

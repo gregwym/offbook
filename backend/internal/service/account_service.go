@@ -27,20 +27,6 @@ var (
 	ErrEmptyInstitution = inputError("institution_slug must not be empty")
 )
 
-// validAccountTypes mirrors the CHECK constraint in migration 000001.
-// Per ADR-0013, account_type is a display hint (which UI to render), not a
-// data-shape switch — schema treats every account as a bag of positions.
-var validAccountTypes = map[string]struct{}{
-	"checking":    {},
-	"savings":     {},
-	"credit_card": {},
-	"loan":        {},
-	"investment":  {},
-	"crypto":      {},
-	"cash":        {},
-	"other":       {},
-}
-
 // CreateAccountInput is the validated, decoded request payload for account
 // creation. OpeningBalance, when non-zero, seeds a position in the account's
 // primary quote asset.
@@ -680,7 +666,7 @@ func validate(a *model.Account) error {
 	if strings.TrimSpace(a.InstitutionSlug) == "" {
 		return ErrEmptyInstitution
 	}
-	if _, ok := validAccountTypes[a.AccountType]; !ok {
+	if !slices.Contains(model.AccountTypes, a.AccountType) {
 		return ErrInvalidType
 	}
 	if len(a.Currency) != 3 {

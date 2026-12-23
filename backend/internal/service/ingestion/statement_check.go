@@ -5,6 +5,8 @@ import (
 	"strings"
 
 	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
 )
 
 // Movement is the cash activity in a statement's readable rows. Holdings and
@@ -46,7 +48,7 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 	}
 	m := CashMovement(ext.Rows)
 	s := st.Summary
-	liability := isLiability(st.AccountType)
+	liability := model.IsLiabilityAccountType(strings.ToLower(strings.TrimSpace(st.AccountType)))
 	note := func(page int, format string, args ...any) {
 		notices = append(notices, StatementIssue{Code: "unbalanced", Page: page, Message: fmt.Sprintf(format, args...)})
 	}
@@ -99,11 +101,12 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		}
 	}
 
-	// Follow the running balance. A row that prints none still moves it forward
-	// for the next row that does.
-	running, known := printedAmount(s.Opening)
+	// Follow the running balance. A row that prints none still counts for the
+	// next row that does.
+	last, known := printedAmount(s.Opening)
+	moved := decimal.Zero
 	for _, row := range m.Rows {
-		running = running.Add(row.Amount)
+		moved = moved.Add(row.Amount)
 		if row.BalanceAfter == "" {
 			continue
 		}
@@ -113,10 +116,14 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 			note(row.Page, "Line %d has a running balance that could not be read.", row.Line)
 			continue
 		}
-		if known && !running.Equal(after) {
-			note(row.Page, "Line %d prints a balance of %s, but the rows before it lead to %s.", row.Line, after, running)
+		if known && !same(moved, after.Sub(last)) {
+			lead := last.Add(moved)
+			if liability && last.IsPositive() {
+				lead = last.Sub(moved)
+			}
+			note(row.Page, "Line %d prints a balance of %s, but the rows before it lead to %s.", row.Line, after, lead)
 		}
-		running, known = after, true
+		last, moved, known = after, decimal.Zero, true
 	}
 
 	// A brokerage's reported balance includes holdings, so only a cash account
@@ -130,14 +137,6 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 		}
 	}
 	return checked, notices
-}
-
-func isLiability(accountType string) bool {
-	switch strings.ToLower(strings.TrimSpace(accountType)) {
-	case "credit_card", "loan":
-		return true
-	}
-	return false
 }
 
 func holdsSecurities(accountType string, positions []ParsedPosition) bool {

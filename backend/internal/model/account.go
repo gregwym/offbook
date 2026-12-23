@@ -32,8 +32,21 @@ type Account struct {
 	DeletedAt           gorm.DeletedAt `gorm:"index" json:"-"`
 }
 
+// AccountTypes are the kinds of account, as in the CHECK constraint on the
+// table. Every account is a bag of positions (ADR-0013); the type picks the
+// screens and what IsPortfolioAccountType allows.
+var AccountTypes = []string{"checking", "savings", "credit_card", "loan", "investment", "crypto", "cash", "other"}
+
+// IsPortfolioAccountType reports whether an account holds securities and
+// takes trades next to its cash.
 func IsPortfolioAccountType(accountType string) bool {
 	return accountType == "investment" || accountType == "crypto"
+}
+
+// IsLiabilityAccountType reports whether an account holds money owed. Its
+// balance is negative here, while banks report it as a positive amount.
+func IsLiabilityAccountType(accountType string) bool {
+	return accountType == "credit_card" || accountType == "loan"
 }
 
 func (Account) TableName() string { return "accounts" }

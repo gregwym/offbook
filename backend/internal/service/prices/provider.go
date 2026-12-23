@@ -39,3 +39,14 @@ type Provider interface {
 	// the upstream call itself failed.
 	Fetch(ctx context.Context, assets []model.Asset, quote model.Asset) ([]Quote, error)
 }
+
+// Providers lists the sources behind both the button and the daily refresh.
+// CoinGecko covers crypto, Frankfurter covers currencies and Stooq covers US
+// securities. Alpha Vantage backs Stooq up when there is a key for it.
+func Providers(alphaVantageKey string) []Provider {
+	list := []Provider{NewCoinGecko(), NewFrankfurter(), NewStooq()}
+	if alphaVantageKey != "" {
+		list = append(list, NewAlphaVantage(alphaVantageKey))
+	}
+	return list
+}

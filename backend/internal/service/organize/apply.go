@@ -35,8 +35,11 @@ type Refused struct {
 
 type Applied struct {
 	// RunID identifies the change for undo; nil when nothing changed.
-	RunID   *int64    `json:"run_id"`
-	Updated int       `json:"updated"`
+	RunID   *int64 `json:"run_id"`
+	Updated int    `json:"updated"`
+	// Skipped lists transactions that were removed or split meanwhile, so the
+	// chosen category does not apply to them.
+	Skipped []int64   `json:"skipped,omitempty"`
 	Refused []Refused `json:"refused,omitempty"`
 }
 
@@ -57,10 +60,24 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 		w := writer{tx: tx, run: model.RuleApplyRun{UserID: uid, Scope: repository.ApplyScopeOrganize}, now: s.now()}
 		created := map[string]int64{}
 		for _, d := range decisions {
+			// Locked first: a new category is made only for transactions
+			// that are still there to go in it.
+			rows, err := lockRows(ctx, tx, uid, d.TransactionIDs)
+			if err != nil {
+				return err
+			}
+			fits := false
+			for _, id := range d.TransactionIDs {
+				if !slices.ContainsFunc(rows, func(t model.Transaction) bool { return t.ID == id }) || !d.Keep && splits[id] {
+					out.Skipped = append(out.Skipped, id)
+				} else {
+					fits = true
+				}
+			}
 			category := d.CategoryID
 			reason := ""
 			switch {
-			case d.Keep:
+			case d.Keep || !fits:
 			case d.New != nil:
 				if category, reason, err = w.create(ctx, uid, cats, created, *d.New); err != nil {
 					return err
@@ -73,10 +90,6 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 			if reason != "" {
 				out.Refused = append(out.Refused, Refused{Key: d.Key, Reason: reason})
 				continue
-			}
-			rows, err := lockRows(ctx, tx, uid, d.TransactionIDs)
-			if err != nil {
-				return err
 			}
 			for i := range rows {
 				t := &rows[i]

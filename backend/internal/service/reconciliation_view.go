@@ -106,6 +106,27 @@ func NewReconciliationService(
 	}
 }
 
+// comparedReport picks the report the ledger should match, from one asset's
+// reports, newest first. It is the newest one, except on a linked card: the
+// bank's live figure proves nothing there, so only a balance the owner entered
+// counts, until it is settled or a later statement is confirmed. settled holds
+// the reports that already have an opening or adjustment.
+func comparedReport(a *model.Account, reports []model.AccountBalanceObservation, settled map[int64]bool) *model.AccountBalanceObservation {
+	for i := range reports {
+		o := &reports[i]
+		if statementStatus(a) == "" {
+			return o
+		}
+		if o.CardResolution != nil || o.Source == "manual" && settled[o.ID] {
+			return nil
+		}
+		if o.Source == "manual" {
+			return o
+		}
+	}
+	return nil
+}
+
 // A linked card needs a verified statement cutoff. A live report, even
 // one equal to the ledger, cannot establish that a cycle reconciled.
 func statementStatus(a *model.Account) string {
@@ -139,18 +160,31 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 	// cannot tell us which report caused an opening or adjustment.
 	byObservation := make(map[int64]*model.Transaction, len(reconciling))
 	confirmed := make(map[int64]bool)
+	settled := make(map[int64]bool)
 	for i := range reconciling {
 		row := &reconciling[i]
 		if row.CausedByObservationID == nil {
 			continue
 		}
 		id := *row.CausedByObservationID
+		settled[id] = true
 		// A historical correction precedes its offset in this list.
 		if byObservation[id] == nil {
 			byObservation[id] = row
 		}
 		if row.Kind == model.KindAdjustment {
 			confirmed[id] = true
+		}
+	}
+
+	byAsset := make(map[int64][]model.AccountBalanceObservation)
+	for _, o := range observations {
+		byAsset[o.AssetID] = append(byAsset[o.AssetID], o)
+	}
+	compared := make(map[int64]bool)
+	for _, reports := range byAsset {
+		if o := comparedReport(account, reports, settled); o != nil {
+			compared[o.ID] = true
 		}
 	}
 
@@ -240,7 +274,7 @@ func (s *ReconciliationService) Report(ctx context.Context, userID, accountID in
 			}
 			cp.UnmatchedTransfers = &unmatched
 		}
-		cp.Latest = !seen && status == ""
+		cp.Latest = compared[o.ID]
 		if cp.Resolution != nil {
 			cp.PriorFold = cp.Resolution.Ledger
 			cp.Delta = o.ObservedQuantity.Sub(cp.PriorFold)

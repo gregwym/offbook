@@ -73,7 +73,7 @@ async function mockApp(page: Page, writes: string[], scope: 'personal' | 'househ
     if (pathname === '/transactions' && method === 'GET') return json(route, { data: [transaction], total: 1 })
     if (pathname === '/transactions/tags') return json(route, { data: [], total: 0 })
     if (pathname === '/categorization-rules' && method === 'GET') return json(route, { data: [], total: 0 })
-    if (pathname === '/categorization-rules/apply-runs/latest') return json(route, { data: null })
+    if (pathname === '/categorization-rules/apply-runs') return json(route, { data: [], total: 0 })
     if (pathname === '/budgets' && method === 'GET') return json(route, { data: [], total: 0 })
     if (pathname === '/budgets/summary') return json(route, { data: summary })
     if (pathname === '/households/10') {

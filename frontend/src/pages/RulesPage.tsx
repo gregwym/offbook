@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { ArrowDown, ArrowUp, Pencil, Plus, RefreshCw, Trash2, Undo2 } from 'lucide-react'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { RuleFormModal } from '../components/RuleFormModal'
-import { getLatestApplyRun, undoApplyRun } from '../api/categorizationRules'
+import { getApplyRuns, undoApplyRun } from '../api/categorizationRules'
 import { describeApplyRun, formatApplyResult, formatUndoResult } from '../lib/ruleChanges'
 import { useAccountsStore } from '../store/accountsStore'
 import { useCategoriesStore } from '../store/categoriesStore'
@@ -24,21 +24,20 @@ export function RulesPage() {
   const [moving, setMoving] = useState(false)
   const [applyMsg, setApplyMsg] = useState<string | null>(null)
   const [previewed, setPreviewed] = useState(false)
-  // The latest committed re-apply, offered for undo until it is undone (#565).
-  const [lastRun, setLastRun] = useState<RuleApplyRun | null>(null)
-  const [undoing, setUndoing] = useState(false)
+  // Runs that can be undone (#565).
+  const [runs, setRuns] = useState<RuleApplyRun[]>([])
+  const [undoing, setUndoing] = useState<number>()
   const [undoError, setUndoError] = useState<string | null>(null)
+
+  // Best-effort: without it the page just doesn't offer Undo.
+  const loadRuns = useCallback(() => getApplyRuns().then(setRuns).catch(() => setRuns([])), [])
 
   useEffect(() => {
     void fetch()
     void fetchCategories()
     void fetchAccounts()
-    getLatestApplyRun()
-      .then(setLastRun)
-      .catch(() => {
-        // Best-effort — without it the page just doesn't offer Undo.
-      })
-  }, [fetch, fetchCategories, fetchAccounts])
+    void loadRuns()
+  }, [fetch, fetchCategories, fetchAccounts, loadRuns])
 
   const categoriesById = useMemo(() => {
     const m = new Map<number, Category>()
@@ -75,12 +74,7 @@ export function RulesPage() {
       setPreviewed(dryRun)
       if (result.run_id) {
         setUndoError(null)
-        setLastRun({
-          id: result.run_id,
-          scope: 'all',
-          rows_changed: result.updated,
-          created_at: new Date().toISOString(),
-        })
+        await loadRuns()
       }
     } catch {
       // store already captured the error; toast it via the error banner
@@ -89,30 +83,25 @@ export function RulesPage() {
     }
   }
 
-  const runUndo = async () => {
-    if (!lastRun) return
-    setUndoing(true)
+  const runUndo = async (id: number) => {
+    setUndoing(id)
     setUndoError(null)
     try {
-      const run = await undoApplyRun(lastRun.id)
-      setLastRun(run)
+      const run = await undoApplyRun(id)
+      await loadRuns()
       setApplyMsg(formatUndoResult(run))
       setPreviewed(false)
     } catch (err) {
       if (undoErrorCode(err) === 'RULE_APPLY_NOT_UNDOABLE') {
-        // Already undone (another tab) or a newer run exists: show what is
-        // actually undoable now.
-        setUndoError('That change can no longer be undone: only the latest apply run can be undone, once.')
-        getLatestApplyRun().then(setLastRun).catch(() => setLastRun(null))
+        setUndoError('That run was already undone.')
+        await loadRuns()
       } else {
-        setUndoError('Could not undo the last re-apply. Nothing was changed; try again.')
+        setUndoError('Could not undo that run. Nothing was changed; try again.')
       }
     } finally {
-      setUndoing(false)
+      setUndoing(undefined)
     }
   }
-
-  const canUndo = lastRun != null && !lastRun.undone_at && lastRun.rows_changed > 0
 
   return (
     <div>
@@ -188,22 +177,22 @@ export function RulesPage() {
           <button type="button" aria-label="Dismiss" onClick={() => setUndoError(null)} className="ml-3 text-red-600 hover:text-red-800">×</button>
         </div>
       )}
-      {canUndo && (
-        <div className="mt-4 flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 sm:flex-row sm:items-center sm:justify-between">
+      {runs.map(run => (
+        <div key={run.id} className="mt-4 flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 sm:flex-row sm:items-center sm:justify-between">
           <span>
-            {describeApplyRun(lastRun)}
+            {describeApplyRun(run)}
           </span>
           <button
             type="button"
-            onClick={runUndo}
-            disabled={undoing || applying}
+            onClick={() => runUndo(run.id)}
+            disabled={undoing !== undefined || applying}
             className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
           >
             <Undo2 size={16} />
-            {undoing ? 'Undoing…' : lastRun.scope === 'auto' ? 'Undo automatic changes' : 'Undo re-apply'}
+            {undoing === run.id ? 'Undoing…' : run.scope === 'auto' ? 'Undo automatic changes' : run.scope === 'organize' ? 'Undo Organize' : 'Undo re-apply'}
           </button>
         </div>
-      )}
+      ))}
 
       <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
         <table className="min-w-full divide-y divide-gray-200 text-sm">

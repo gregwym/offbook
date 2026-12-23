@@ -336,6 +336,9 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for _, id := range opt.Matches {
 		chosen[id] = id > 0
 	}
+	// Lines that no exact link settles: rest is all of them, and free those
+	// that may still pair with an entry by amount, day and name.
+	var rest, free []int
 	assets := []int64{}
 	for i := range lines {
 		l := &lines[i]
@@ -409,21 +412,35 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 			e.TransactionID = &rr.Match
 			continue
 		}
+		rest = append(rest, i)
 		if !explicit && row.Cash == nil {
-			var available []Candidate
-			for _, c := range rr.Candidates {
-				if c.Pending || used[c.ID] || chosen[c.ID] || !sameTrade(b, b.row(c.ID), nil) {
-					continue
-				}
-				available = append(available, c)
-			}
-			if id := pickCandidate(row.Description, available); id != 0 {
-				rr.Status, rr.Match = ImportDuplicate, id
-				e.TransactionID = &rr.Match
-				used[id] = true
-				continue
+			free = append(free, i)
+		}
+	}
+	names := make([]string, len(free))
+	available := make([][]Candidate, len(free))
+	for n, i := range free {
+		names[n] = lines[i].row.Description
+		for _, c := range lines[i].result.Candidates {
+			if !c.Pending && !used[c.ID] && !chosen[c.ID] && sameTrade(b, b.row(c.ID), nil) {
+				available[n] = append(available[n], c)
 			}
 		}
+	}
+	for n, id := range pairByName(names, available) {
+		if id != 0 {
+			l := &lines[free[n]]
+			l.result.Status, l.result.Match = ImportDuplicate, id
+			l.evidence.TransactionID = &l.result.Match
+		}
+	}
+	for _, i := range rest {
+		l := &lines[i]
+		row, rr := l.row, &l.result
+		if rr.Match > 0 {
+			continue
+		}
+		choice, explicit := opt.Matches[row.Line]
 		opening, anchor, protected := b.opening(l.asset)
 		rr.Early = opening != nil && beforeDay(row.Date, anchor)
 		sameDay := opening != nil && row.Date.Format(time.DateOnly) == anchor.Format(time.DateOnly)

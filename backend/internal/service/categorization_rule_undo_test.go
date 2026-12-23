@@ -3,12 +3,14 @@ package service_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -76,9 +78,9 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 			t.Fatalf("apply did not take effect: %+v", applied)
 		}
 
-		latest, err := f.svc.LatestApplyRun(ctx, f.userID)
-		if err != nil || latest.ID != *res.RunID || latest.RowsChanged != 1 || latest.UndoneAt != nil {
-			t.Fatalf("LatestApplyRun = %+v, %v", latest, err)
+		runs, err := f.svc.ApplyRuns(ctx, f.userID)
+		if err != nil || len(runs) != 1 || runs[0].ID != *res.RunID || runs[0].RowsChanged != 1 {
+			t.Fatalf("ApplyRuns = %+v, %v", runs, err)
 		}
 
 		run, err := f.svc.UndoApply(ctx, f.userID, *res.RunID)
@@ -148,26 +150,43 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		}
 	})
 
-	t.Run("second undo and older run are not undoable", func(t *testing.T) {
-		f, mk, _ := setup(t)
+	t.Run("each run can be undone once, in any order", func(t *testing.T) {
+		f, mk, load := setup(t)
 		ctx := context.Background()
-		mk(withDescription("UNDOME first"))
+		mine := mk(withDescription("UNDOME first"))
 		first, err := f.svc.Apply(ctx, f.userID, "")
 		if err != nil || first.RunID == nil {
 			t.Fatalf("Apply 1 = %+v, %v", first, err)
 		}
-		mk(withDescription("UNDOME second"))
+		theirs := mk(withDescription("UNDOME second"))
 		second, err := f.svc.Apply(ctx, f.userID, "")
 		if err != nil || second.RunID == nil || second.Updated != 1 {
 			t.Fatalf("Apply 2 = %+v, %v", second, err)
 		}
+		// An automatic run afterwards does not take the owner's away.
+		if err := f.g.Model(&model.RuleApplyRun{}).Where("id = ?", *second.RunID).Update("scope", repository.ApplyScopeAuto).Error; err != nil {
+			t.Fatal(err)
+		}
+		undoable := func(want ...int64) {
+			t.Helper()
+			runs, err := f.svc.ApplyRuns(ctx, f.userID)
+			var got []int64
+			for _, run := range runs {
+				got = append(got, run.ID)
+			}
+			if err != nil || !slices.Equal(got, want) {
+				t.Errorf("undoable %v, %v; want %v", got, err, want)
+			}
+		}
+		undoable(*second.RunID, *first.RunID)
+		if _, err := f.svc.UndoApply(ctx, f.userID, *first.RunID); err != nil {
+			t.Fatalf("undo the older run: %v", err)
+		}
+		if load(mine.ID).CategoryID != nil || load(theirs.ID).CategoryID == nil {
+			t.Error("only the rows of the older run come back")
+		}
+		undoable(*second.RunID)
 		if _, err := f.svc.UndoApply(ctx, f.userID, *first.RunID); !errors.Is(err, service.ErrRuleApplyNotUndoable) {
-			t.Errorf("undo older run err = %v, want ErrRuleApplyNotUndoable", err)
-		}
-		if _, err := f.svc.UndoApply(ctx, f.userID, *second.RunID); err != nil {
-			t.Fatalf("undo latest: %v", err)
-		}
-		if _, err := f.svc.UndoApply(ctx, f.userID, *second.RunID); !errors.Is(err, service.ErrRuleApplyNotUndoable) {
 			t.Errorf("second undo err = %v, want ErrRuleApplyNotUndoable", err)
 		}
 	})
@@ -180,8 +199,8 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		if err != nil || preview.RunID != nil {
 			t.Fatalf("Preview = %+v, %v; want no run id", preview, err)
 		}
-		if _, err := f.svc.LatestApplyRun(ctx, f.userID); !errors.Is(err, service.ErrRuleApplyRunNotFound) {
-			t.Fatalf("LatestApplyRun after preview err = %v, want not found", err)
+		if runs, err := f.svc.ApplyRuns(ctx, f.userID); err != nil || len(runs) != 0 {
+			t.Fatalf("ApplyRuns after preview = %+v, %v", runs, err)
 		}
 		if _, err := f.svc.Apply(ctx, f.userID, ""); err != nil {
 			t.Fatalf("Apply: %v", err)
@@ -204,8 +223,8 @@ func TestCategorizationRuleService_UndoApply(t *testing.T) {
 		if _, err := f.svc.UndoApply(ctx, other.userID, *res.RunID); !errors.Is(err, service.ErrRuleApplyRunNotFound) {
 			t.Errorf("cross-user undo err = %v, want ErrRuleApplyRunNotFound", err)
 		}
-		if _, err := f.svc.LatestApplyRun(ctx, other.userID); !errors.Is(err, service.ErrRuleApplyRunNotFound) {
-			t.Errorf("cross-user latest err = %v, want not found", err)
+		if runs, err := f.svc.ApplyRuns(ctx, other.userID); err != nil || len(runs) != 0 {
+			t.Errorf("cross-user runs = %+v, %v", runs, err)
 		}
 	})
 }

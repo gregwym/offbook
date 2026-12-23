@@ -112,7 +112,7 @@ func statementEffect(fold, reported decimal.Decimal) ReconcileEffect {
 // A brokerage account may be new or the statement may omit its holdings
 // page. Any of these signals makes the generic closing balance ambiguous.
 func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, account *model.Account, ext *ingestion.Extraction) (bool, error) {
-	_, brokerage := brokerageAccountTypes[account.AccountType]
+	brokerage := model.IsPortfolioAccountType(account.AccountType)
 	if brokerage || len(ext.Positions) > 0 {
 		return true, nil
 	}

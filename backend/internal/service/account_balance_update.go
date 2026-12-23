@@ -50,7 +50,7 @@ func (s *AccountService) UpdateBalance(ctx context.Context, userID, accountID in
 	if err != nil {
 		return nil, err
 	}
-	if _, ok := brokerageAccountTypes[a.AccountType]; ok {
+	if model.IsPortfolioAccountType(a.AccountType) {
 		return nil, ErrBalanceNeedsHoldings
 	}
 	// A balance "as of today" is observed now, so it reads "just now" rather

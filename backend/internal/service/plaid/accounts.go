@@ -189,7 +189,7 @@ func (s *Service) fillInstitution(ctx context.Context, item *model.PlaidItem, ac
 // card and loan balances as a positive amount owed; here a debt is negative
 // (ADR-0013).
 func cashQuantity(accountType string, reported decimal.Decimal) decimal.Decimal {
-	if IsLiabilityAccountType(accountType) {
+	if model.IsLiabilityAccountType(accountType) {
 		return reported.Neg()
 	}
 	return reported
@@ -469,7 +469,7 @@ func accountClass(accountType string) string {
 	switch {
 	case model.IsPortfolioAccountType(accountType):
 		return "portfolio"
-	case IsLiabilityAccountType(accountType):
+	case model.IsLiabilityAccountType(accountType):
 		return "debt"
 	default:
 		return "cash"

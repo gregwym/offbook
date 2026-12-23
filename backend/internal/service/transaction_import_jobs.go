@@ -145,20 +145,9 @@ func (s *TransactionService) StartStatementExtraction(
 	if _, err := s.fetchOwnedAccount(ctx, userID, accountID); err != nil {
 		return nil, false, err
 	}
-	mt := strings.ToLower(strings.TrimSpace(doc.MIME))
-	if i := strings.IndexByte(mt, ';'); i >= 0 {
-		mt = strings.TrimSpace(mt[:i])
-	}
-	source := "photo"
-	switch mt {
-	case "application/pdf":
-		if len(doc.Data) < 5 || string(doc.Data[:5]) != "%PDF-" {
-			return nil, false, ingestion.ErrInvalidPDF
-		}
-		source = "pdf"
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-	default:
-		return nil, false, ingestion.ErrUnsupportedMediaType
+	source, err := ingestion.StatementKind(doc)
+	if err != nil {
+		return nil, false, err
 	}
 	hash := contentHash(doc.Data)
 	if active, err := s.jobRepo.FindActiveByHash(ctx, userID, accountID, hash); err == nil && active != nil {

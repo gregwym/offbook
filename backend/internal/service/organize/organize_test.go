@@ -224,6 +224,9 @@ func TestApplyIsFinal(t *testing.T) {
 		Decision{Key: "gone", TransactionIDs: []int64{twin.ID}, CategoryID: 1 << 40},
 		Decision{Key: "bad", TransactionIDs: []int64{twin.ID}, New: &NewCategory{Name: strings.Repeat("x", 200)}},
 	)
+	if !slices.Equal(out.Skipped, []int64{split.ID}) {
+		t.Errorf("a category does not apply to a split entry: %+v", out.Skipped)
+	}
 	if out.Updated != 6 || len(out.Refused) != 2 || out.Refused[0].Key != "gone" || out.Refused[1].Key != "bad" {
 		t.Fatalf("got %+v", out)
 	}
@@ -253,6 +256,56 @@ func TestApplyIsFinal(t *testing.T) {
 	if v := w.view(); v.Inbox != 6 || slices.ContainsFunc(v.Options, func(o Option) bool { return o.Name == "Model Trains" || o.Name == "Hobbies" }) {
 		t.Errorf("undo also removes the new categories: %+v", v.Options)
 	}
+}
+
+// A category made by Organize stays when someone else in the family uses it by
+// the time the owner undoes the run.
+func TestUndoKeepsACategoryTheFamilyUses(t *testing.T) {
+	w := newWorld(t)
+	mine, gone := w.spend("Fresh", "-4"), w.spend("Gone", "-5")
+	w.ok(w.db.Delete(&gone).Error)
+	out := w.apply(Decision{Key: "fresh", TransactionIDs: []int64{mine.ID, gone.ID}, New: &NewCategory{Name: "Family Trains"}})
+	if out.Updated != 1 || !slices.Equal(out.Skipped, []int64{gone.ID}) {
+		t.Errorf("got %+v", out)
+	}
+	trains := w.category("family-trains")
+	other := newWorld(t)
+	theirs := other.spend("Station", "-6", filed(trains, "manual"))
+	w.undo(out.RunID)
+	if w.read(mine.ID).CategoryID != nil {
+		t.Error("the run was not undone")
+	}
+	if value(other.read(theirs.ID).CategoryID) != trains || w.category("family-trains") != trains {
+		t.Error("the category in use is gone")
+	}
+}
+
+// Transactions that are gone by now leave no category behind.
+func TestNoCategoryForNothing(t *testing.T) {
+	w := newWorld(t)
+	gone := w.spend("Gone", "-5")
+	w.ok(w.db.Delete(&gone).Error)
+	out := w.apply(Decision{Key: "gone", TransactionIDs: []int64{gone.ID}, New: &NewCategory{Name: "Ghost Trains", ParentName: "Ghosts"}})
+	if out.RunID != nil || !slices.Equal(out.Skipped, []int64{gone.ID}) {
+		t.Errorf("got %+v", out)
+	}
+	if slices.ContainsFunc(w.view().Options, func(o Option) bool { return strings.HasPrefix(o.Name, "Ghost") }) {
+		t.Error("an empty category was left behind")
+	}
+}
+
+// Transfer takes subcategories here as it does in Settings.
+func TestTransferSubcategory(t *testing.T) {
+	w := newWorld(t)
+	transfer := w.category(model.TransferCategorySlug)
+	if !slices.ContainsFunc(w.view().Options, func(o Option) bool { return o.ID == transfer && o.CanParent }) {
+		t.Error("Transfer is not offered as a parent")
+	}
+	out := w.apply(Decision{Key: "x", TransactionIDs: []int64{w.spend("Rent share", "-5").ID}, New: &NewCategory{Name: "Family Money", ParentID: &transfer}})
+	if out.Updated != 1 || w.category("family-money") == 0 {
+		t.Errorf("got %+v", out)
+	}
+	w.undo(out.RunID)
 }
 
 // Categories are shared, so only an administrator adds one. The rest of the

@@ -35,7 +35,7 @@ func ExtractionUsesPageImages(p *service.ResolvedProvider) bool {
 }
 
 func ExtractionMethod(p *service.ResolvedProvider, mime string) string {
-	mt := normalizeMediaType(mime)
+	mt := ingestion.MediaType(mime, "")
 	if mt != "application/pdf" {
 		return "photo"
 	}

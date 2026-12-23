@@ -8,6 +8,7 @@ import (
 	"github.com/shopspring/decimal"
 	"gorm.io/gorm"
 
+	"github.com/gregwym/offbook/backend/internal/merchant"
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
@@ -110,12 +111,15 @@ func unknownRows(tx *gorm.DB, link accountLink, rows []historyRow) ([]historyRow
 	return slices.DeleteFunc(rows, func(r historyRow) bool { return known[r.id] }), nil
 }
 
-// matchHistory pairs rows with entries of the same amount. The same day
-// settles it, with the same text first. The rest pair up within a few days: as
-// many as can, then the nearest. Two equal purchases are interchangeable, so
-// any order between them is right.
+// matchHistory pairs rows with entries of the same amount. The same name on
+// the same day comes first. Then the same day is enough, because banks word a
+// purchase differently, unless the owner deleted the entry: a purchase under
+// another name must not vanish with it. On other days within the slack only
+// the same name counts: as many pairs as can, then the nearest. Two equal
+// purchases are interchangeable, so any order between them is right.
 func matchHistory(rows []historyRow, entries []historyEntry) map[string]*historyEntry {
 	type value struct{ asset, amount string }
+	name := func(text string) string { return strings.ToLower(merchant.CleanDescription(text)) }
 	open := make(map[value][]*historyEntry)
 	for i := range entries {
 		key := value{entries[i].Asset, entries[i].Amount.String()}
@@ -123,28 +127,34 @@ func matchHistory(rows []historyRow, entries []historyEntry) map[string]*history
 	}
 	matched := make(map[string]*historyEntry)
 	pair := func(row historyRow, entry *historyEntry) { entry.assigned, matched[row.id] = true, entry }
-	for _, sameText := range []bool{true, false} {
+	for _, anyName := range []bool{false, true} {
 		for _, row := range rows {
 			if matched[row.id] != nil {
 				continue
 			}
 			for _, entry := range open[value{row.asset, row.amount.String()}] {
-				if !entry.assigned && row.date.Equal(entry.Date) && (!sameText || strings.EqualFold(row.text, entry.Text)) {
+				if !entry.assigned && row.date.Equal(entry.Date) && (name(row.text) == name(entry.Text) || anyName && !entry.Deleted) {
 					pair(row, entry)
 					break
 				}
 			}
 		}
 	}
-	left := make(map[value][]historyRow)
+	type purchase struct {
+		value
+		name string
+	}
+	left := make(map[purchase][]historyRow)
 	for _, row := range rows {
 		if matched[row.id] == nil {
-			key := value{row.asset, row.amount.String()}
+			key := purchase{value{row.asset, row.amount.String()}, name(row.text)}
 			left[key] = append(left[key], row)
 		}
 	}
 	for key, rows := range left {
-		pairNearby(rows, slices.DeleteFunc(open[key], func(e *historyEntry) bool { return e.assigned }), pair)
+		pairNearby(rows, slices.DeleteFunc(slices.Clone(open[key.value]), func(e *historyEntry) bool {
+			return e.assigned || name(e.Text) != key.name
+		}), pair)
 	}
 	return matched
 }

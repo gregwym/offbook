@@ -23,9 +23,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
-// MaxEdits keeps one request to a size a person can check.
-const MaxEdits = 200
-
 // Edit is one create, update or delete of one record.
 type Edit struct {
 	Table  string          `json:"table" jsonschema:"Table name. Use the records view to see each table's fields."`
@@ -105,8 +102,8 @@ type changeRow struct {
 
 // Change applies the edits in order and returns their receipt.
 func (s *Service) Change(ctx context.Context, userID int64, in Request) (*Receipt, error) {
-	if len(in.Edits) == 0 || len(in.Edits) > MaxEdits {
-		return nil, service.NewInputError("provide between 1 and %d edits", MaxEdits)
+	if len(in.Edits) == 0 {
+		return nil, service.NewInputError("provide at least one edit")
 	}
 	raw, err := json.Marshal(in.Edits)
 	if err != nil {

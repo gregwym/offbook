@@ -3,7 +3,6 @@ package handler
 import (
 	"context"
 	"errors"
-	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -14,30 +13,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
-func mimeForUpload(header, filename string) string {
-	mt := strings.ToLower(strings.TrimSpace(header))
-	if i := strings.IndexByte(mt, ';'); i >= 0 {
-		mt = strings.TrimSpace(mt[:i])
-	}
-	if mt != "" && mt != "application/octet-stream" {
-		return mt
-	}
-	switch strings.ToLower(filepath.Ext(filename)) {
-	case ".pdf":
-		return "application/pdf"
-	case ".png":
-		return "image/png"
-	case ".jpg", ".jpeg":
-		return "image/jpeg"
-	case ".gif":
-		return "image/gif"
-	case ".webp":
-		return "image/webp"
-	default:
-		return mt
-	}
-}
-
 func (h *TransactionHandler) failJob(userID, jobID int64, code, message, dispatch string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -46,49 +21,14 @@ func (h *TransactionHandler) failJob(userID, jobID int64, code, message, dispatc
 
 // runStatementExtraction prepares local PDF facts/images, rechecks the
 // persisted configuration version and target immediately before sending, and
-// performs at most one provider request. Temporary original bytes live only in
-// a private directory for this goroutine and are removed on every exit path.
+// performs at most one provider request.
 func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProvider, userID, accountID, jobID int64, doc ingestion.Document) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 
-	dir, err := os.MkdirTemp("", "offbook-statement-")
-	if err != nil {
-		h.failJob(userID, jobID, "unavailable", "Could not prepare a temporary workspace for this statement. Nothing was sent.", "not_sent")
-		return
-	}
-	defer func() { _ = os.RemoveAll(dir) }()
-
-	mt := strings.ToLower(strings.TrimSpace(doc.MIME))
-	if i := strings.IndexByte(mt, ';'); i >= 0 {
-		mt = strings.TrimSpace(mt[:i])
-	}
-	switch mt {
-	case "application/pdf":
-		path := filepath.Join(dir, "statement.pdf")
-		if err := os.WriteFile(path, doc.Data, 0o600); err != nil {
-			h.failJob(userID, jobID, "unavailable", "Could not prepare the statement locally. Nothing was sent.", "not_sent")
-			return
-		}
-		info, err := ingestion.AnalyzePDF(path)
-		if err != nil {
-			code, msg := localFileFailure(err)
-			h.failJob(userID, jobID, code, msg, "not_sent")
-			return
-		}
-		doc.PDF = info
-		if ai.ExtractionUsesPageImages(target) {
-			imgs, err := ingestion.RenderPDFPages(path, dir)
-			if err != nil {
-				code, msg := localFileFailure(err)
-				h.failJob(userID, jobID, code, msg, "not_sent")
-				return
-			}
-			doc.PageImages = imgs
-		}
-	case "image/png", "image/jpeg", "image/gif", "image/webp":
-	default:
-		h.failJob(userID, jobID, "unsupported", "This file type is not supported. Choose a PDF or a PNG, JPEG, GIF or WebP photo.", "not_sent")
+	if err := doc.Prepare(ai.ExtractionUsesPageImages(target)); err != nil {
+		code, msg := localFileFailure(err)
+		h.failJob(userID, jobID, code, msg, "not_sent")
 		return
 	}
 
@@ -130,7 +70,7 @@ func (h *TransactionHandler) runStatementExtraction(target *service.ResolvedProv
 		h.failJob(userID, jobID, "unavailable", "Could not verify the statement extraction settings. Nothing was sent; review the destination and click Send & preview again.", "not_sent")
 		return
 	}
-	doc.Method = ai.ExtractionMethod(current, mt)
+	doc.Method = ai.ExtractionMethod(current, doc.MIME)
 	doc.TargetHost = current.Host
 	doc.Model = current.Model
 	doc.Effort = current.Effort
@@ -175,8 +115,10 @@ func localFileFailure(err error) (string, string) {
 		return "unavailable", "This server image cannot read the PDF locally yet. Nothing was sent."
 	case errors.Is(err, ingestion.ErrInvalidPDF):
 		return "invalid_file", "This PDF could not be read. Check that it opens in a PDF viewer and choose it again. Nothing was sent."
+	case errors.Is(err, ingestion.ErrUnsupportedMediaType):
+		return "unsupported", "This file type is not supported. Choose a PDF or a PNG, JPEG, GIF or WebP photo. Nothing was sent."
 	default:
-		return "invalid_file", "This file could not be validated. Choose it again. Nothing was sent."
+		return "unavailable", "Could not prepare the statement on this server. Nothing was sent."
 	}
 }
 

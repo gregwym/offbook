@@ -28,27 +28,21 @@ func (h *CategorizationRuleHandler) Register(g *gin.RouterGroup) {
 	g.POST("/categorization-rules/apply", h.Apply)
 	g.POST("/categorization-rules/preview", h.PreviewDraft)
 	g.POST("/categorization-rules/reorder", h.Reorder)
-	g.GET("/categorization-rules/apply-runs/latest", h.LatestApplyRun)
+	g.GET("/categorization-rules/apply-runs", h.ApplyRuns)
 	g.POST("/categorization-rules/apply-runs/:id/undo", h.UndoApply)
 }
 
-// LatestApplyRun returns the caller's most recent committed apply run so the
-// Rules page can keep offering Undo after a reload (#565). No run is
-// {"data": null}, not a 404 — "never applied" is a normal state.
-func (h *CategorizationRuleHandler) LatestApplyRun(c *gin.Context) {
-	run, err := h.svc.LatestApplyRun(c.Request.Context(), auth.MustUserID(c.Request.Context()))
-	if errors.Is(err, service.ErrRuleApplyRunNotFound) {
-		c.JSON(http.StatusOK, gin.H{"data": nil})
-		return
-	}
+// ApplyRuns returns the runs the Rules page offers to undo (#565).
+func (h *CategorizationRuleHandler) ApplyRuns(c *gin.Context) {
+	runs, err := h.svc.ApplyRuns(c.Request.Context(), auth.MustUserID(c.Request.Context()))
 	if err != nil {
 		h.writeServiceError(c, err)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"data": run})
+	c.JSON(http.StatusOK, gin.H{"data": runs, "total": len(runs)})
 }
 
-// UndoApply reverts the caller's latest apply run (#565).
+// UndoApply reverts one of the caller's apply runs (#565).
 func (h *CategorizationRuleHandler) UndoApply(c *gin.Context) {
 	id, ok := parseID(c)
 	if !ok {
