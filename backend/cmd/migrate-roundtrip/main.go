@@ -32,7 +32,7 @@ import (
 )
 
 // The round-trip asserts the seeded system categories re-appear after a fresh up.
-const systemCategoryCount = 21
+const systemCategoryCount = 25
 
 func main() {
 	path := flag.String("path", "migrations", "migrations directory")
