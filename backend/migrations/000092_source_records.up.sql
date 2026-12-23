@@ -51,11 +51,22 @@ FROM (SELECT id, user_id, account_id, deleted_at,
       FROM transactions WHERE plaid_transaction_id IS NOT NULL) t
 GROUP BY user_id, account_id, key) sides;
 
+-- The owner may have moved an entry since. Its ID stays with the account the
+-- bank reported it for, where the next sync looks for it.
+ALTER TABLE entry_links ADD COLUMN reported_for BIGINT;
+UPDATE entry_links l SET reported_for = COALESCE(
+    (SELECT s.account_id FROM source_records s
+     WHERE s.user_id = l.user_id AND s.source_key = l.key AND s.event <> 'removed'
+       AND (s.account_id = l.account_id
+            OR NOT EXISTS (SELECT 1 FROM entry_links o WHERE o.user_id = l.user_id AND o.key = l.key AND o.account_id = s.account_id))
+     ORDER BY s.account_id = l.account_id DESC, s.id DESC LIMIT 1),
+    l.account_id);
+
 UPDATE source_records s SET current = TRUE, outcome = 'booked', transaction_id = l.entry, cash_transaction_id = l.cash_entry,
     asset_id = COALESCE(s.asset_id, t.asset_id), amount = COALESCE(s.amount, t.amount)
 FROM entry_links l JOIN transactions t ON t.id = l.entry
 WHERE s.id = (SELECT r.id FROM source_records r
-              WHERE r.user_id = l.user_id AND r.account_id = l.account_id AND r.source_key = l.key AND r.event <> 'removed'
+              WHERE r.user_id = l.user_id AND r.account_id = l.reported_for AND r.source_key = l.key AND r.event <> 'removed'
               ORDER BY r.outcome = 'booked' DESC, COALESCE(r.replay_seen_at, r.first_seen_at) DESC, r.id DESC LIMIT 1);
 
 -- Entries from before originals were kept have only their ID, and nothing
@@ -69,13 +80,14 @@ FROM entry_links l
 JOIN accounts a ON a.id = l.account_id
 JOIN transactions t ON t.id = l.entry
 WHERE NOT EXISTS (SELECT 1 FROM source_records s
-                  WHERE s.user_id = l.user_id AND s.account_id = l.account_id AND s.source_key = l.key AND s.current);
+                  WHERE s.user_id = l.user_id AND s.account_id = l.reported_for AND s.source_key = l.key AND s.current);
 
 -- What was decided about a bank record goes to that record. The record of a
 -- decision that no longer applied added nothing to the original.
 UPDATE source_records s SET
     current = TRUE, asset_id = e.asset_id, amount = e.amount, original = e.original, reference_digest = e.reference_digest,
     transaction_id = COALESCE(e.transaction_id, s.transaction_id),
+    cash_transaction_id = COALESCE((SELECT t.transfer_pair_id FROM transactions t WHERE t.id = e.transaction_id AND t.kind = 'trade_leg'), s.cash_transaction_id),
     outcome = CASE e.decision WHEN 'created' THEN 'booked' WHEN 'linked' THEN 'linked' ELSE 'pending_review' END,
     reason = CASE e.decision WHEN 'created' THEN s.reason WHEN 'linked' THEN '' WHEN 'review' THEN 'possible_overlap' ELSE e.decision END
 FROM activity_evidence e
