@@ -506,7 +506,7 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 							continue
 						}
 						for _, entry := range entries {
-							receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt})
+							receipt.Booked = append(receipt.Booked, BookedEntry{ID: entry.ID, Updated: entry.UpdatedAt, Reviewed: entry.ReviewedAt != nil})
 						}
 						data, err := json.Marshal(receipt)
 						if err != nil {

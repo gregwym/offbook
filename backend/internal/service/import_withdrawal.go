@@ -69,10 +69,11 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			if t.Kind == model.KindTradeLeg && t.TransferPairID != nil && affected[*t.TransferPairID] {
 				affected[t.ID] = true
 			}
-			// What the owner did to an entry since then keeps it. A review
-			// mark alone does not move updated_at.
+			// What the owner did to an entry since then keeps it. Marking
+			// it reviewed or not does not move updated_at.
 			d, ok := entries[t.ID]
-			if !ok || t.ReviewedAt != nil && t.ReviewedAt.After(d.Updated) || !t.UpdatedAt.Truncate(time.Microsecond).Equal(d.Updated.Truncate(time.Microsecond)) || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
+			reviewed := (t.ReviewedAt != nil) != d.Reviewed || t.ReviewedAt != nil && t.ReviewedAt.After(d.Updated)
+			if !ok || reviewed || !t.UpdatedAt.Truncate(time.Microsecond).Equal(d.Updated.Truncate(time.Microsecond)) || (t.Kind != model.KindTradeLeg && t.TransferPairID != nil) {
 				preserved[t.ID] = true
 			}
 		}

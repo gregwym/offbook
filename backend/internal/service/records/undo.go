@@ -52,9 +52,15 @@ func (s *session) reverse(receiptID int64) error {
 			positions = append(positions, r)
 			continue
 		}
-		if !categories && (r.TableName == "budgets" || r.TableName == "savings_goals") {
-			// Who may change a shared plan can be different by now.
-			if _, err := s.plan(r.TableName, r.RowID); err != nil {
+		if r.TableName == "budgets" || r.TableName == "savings_goals" {
+			// Who may change a shared plan can be different by now. Merging
+			// categories also moves the budgets of other households, and the
+			// administrator who did that can put them back.
+			_, err := s.plan(r.TableName, r.RowID)
+			if merged := categories && r.TableName == "budgets"; merged && errors.Is(err, ErrRecordNotFound) {
+				err = nil
+			}
+			if err != nil {
 				return err
 			}
 		}

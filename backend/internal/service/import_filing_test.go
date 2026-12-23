@@ -150,11 +150,14 @@ func TestImportFiling_CardCredits(t *testing.T) {
 	if _, err := svc.SetReviewed(ctx, uid, []int64{rows[6].ID}, true); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := svc.SetReviewed(ctx, uid, []int64{rows[1].ID}, false); err != nil {
+		t.Fatal(err)
+	}
 	undo, err := svc.Reviewing(service.ImportReview{Preview: true}).UndoImport(ctx, uid, acct, *saved.JobID)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if undo, err = svc.Reviewing(service.ImportReview{Version: undo.Version}).UndoImport(ctx, uid, acct, *saved.JobID); err != nil || undo.RowsUndone != 6 || undo.Preserved != 1 {
+	if undo, err = svc.Reviewing(service.ImportReview{Version: undo.Version}).UndoImport(ctx, uid, acct, *saved.JobID); err != nil || undo.RowsUndone != 5 || undo.Preserved != 2 {
 		t.Fatalf("undo = %+v, %v", undo, err)
 	}
 }
