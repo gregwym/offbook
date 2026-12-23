@@ -37,15 +37,14 @@ test.describe('auth and setup cold-start acceptance', () => {
     expect(closedSignup.res.status()).toBe(403)
     expect(closedSignup.json.code).toBe('SIGNUP_CLOSED')
 
-    const household = await request('/households', {
+    const household = await request('/household', {
       method: 'POST',
       cookie: setup.cookie,
       body: { name: 'Cold Start Household' },
     })
     expect(household.res.status()).toBe(201)
-    const householdID = household.json.data.id
 
-    const invite = await request(`/households/${householdID}/invites`, {
+    const invite = await request('/household/invites', {
       method: 'POST',
       cookie: setup.cookie,
       body: { role: 'contributor' },
@@ -64,10 +63,10 @@ test.describe('auth and setup cold-start acceptance', () => {
     expect(signup.res.status()).toBe(201)
     expect(signup.cookie).toBeTruthy()
 
-    const members = await request(`/households/${householdID}/members`, {
+    const members = await request('/household', {
       cookie: setup.cookie,
     })
     expect(members.res.status()).toBe(200)
-    expect(members.json.data.active.map((member: { user_id: number }) => member.user_id)).toContain(signup.json.data.id)
+    expect(members.json.data.members.map((member: { user_id: number }) => member.user_id)).toContain(signup.json.data.id)
   })
 })

@@ -76,7 +76,7 @@ async function mockApp(page: Page, writes: string[], scope: 'personal' | 'househ
     if (pathname === '/changes/runs') return json(route, { data: [], total: 0 })
     if (pathname === '/budgets' && method === 'GET') return json(route, { data: [], total: 0 })
     if (pathname === '/budgets/summary') return json(route, { data: summary })
-    if (pathname === '/households/10') {
+    if (pathname === '/household') {
       return json(route, { data: {
         household: { id: 10, name: 'Synthetic House', created_at: now, updated_at: now },
         members: [{ id: 1, household_id: 10, user_id: 1, role: 'owner', joined_at: now }],

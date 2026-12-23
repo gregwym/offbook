@@ -118,11 +118,7 @@ func (src Sources) reportViews() []View {
 func (src Sources) householdViews() []View {
 	return []View{
 		view("household", "Your household, its members and what each may do.", func(ctx context.Context, userID int64, _ none) (Result, error) {
-			book, err := src.Household.Book(ctx, userID)
-			if err != nil {
-				return Result{}, err
-			}
-			return one(src.Household.Get(ctx, userID, *book.Plans.HouseholdID))
+			return one(src.Household.Get(ctx, userID))
 		}),
 		view("account_shares", "Who can see one of your accounts.", func(ctx context.Context, userID int64, in accountID) (Result, error) {
 			return one(src.Household.ListShares(ctx, userID, int64(in.AccountID)))

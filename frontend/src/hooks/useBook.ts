@@ -23,7 +23,7 @@ export function useBook(): Book {
   const householdMissing = inHousehold && householdId == null
 
   useEffect(() => {
-    if (hydrated && inHousehold && householdId != null) void load(householdId)
+    if (hydrated && inHousehold && householdId != null) void load()
   }, [hydrated, inHousehold, householdId, load])
 
   return {

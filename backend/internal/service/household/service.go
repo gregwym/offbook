@@ -14,6 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 )
 
@@ -71,41 +72,38 @@ func (s *Service) write(ctx context.Context, fn func(store) error) error {
 	})
 }
 
-// member returns the user's membership of this household.
-func (st store) member(ctx context.Context, userID, householdID int64) (*model.HouseholdMember, error) {
+// member returns the user's membership. A person is in one household at most,
+// so it also says which household they mean.
+func (st store) member(ctx context.Context, userID int64) (*model.HouseholdMember, error) {
 	m, err := st.MemberByUser(ctx, userID)
-	if errors.Is(err, repository.ErrNotFound) || (err == nil && m.HouseholdID != householdID) {
-		return nil, ErrNotMember
+	if errors.Is(err, repository.ErrNotFound) {
+		return nil, service.ErrNoHousehold
 	}
 	return m, err
 }
 
-func (st store) requireOwner(ctx context.Context, userID, householdID int64) error {
-	m, err := st.member(ctx, userID, householdID)
+func (st store) owner(ctx context.Context, userID int64) (*model.HouseholdMember, error) {
+	m, err := st.member(ctx, userID)
 	if err == nil && m.Role != model.RoleOwner {
-		return ErrForbidden
+		return nil, ErrForbidden
 	}
-	return err
+	return m, err
 }
 
 // other returns a member an owner acts on. Owners change their own membership
 // by transferring ownership, leaving or dissolving the household.
-func (st store) other(ctx context.Context, ownerID, householdID, targetID int64) (*model.HouseholdMember, error) {
-	if err := st.requireOwner(ctx, ownerID, householdID); err != nil {
-		return nil, err
-	}
-	if targetID == ownerID {
+func (st store) other(ctx context.Context, owner *model.HouseholdMember, targetID int64) (*model.HouseholdMember, error) {
+	if targetID == owner.UserID {
 		return nil, ErrCannotModifySelf
 	}
-	m, err := st.member(ctx, targetID, householdID)
-	if errors.Is(err, ErrNotMember) {
+	m, err := st.member(ctx, targetID)
+	if errors.Is(err, service.ErrNoHousehold) || (err == nil && m.HouseholdID != owner.HouseholdID) {
 		return nil, ErrMemberNotFound
 	}
 	return m, err
 }
 
-// join adds the user and opens the household for them by default. A person is
-// in one household at most.
+// join adds the user and opens the household for them by default.
 func (st store) join(ctx context.Context, m *model.HouseholdMember) error {
 	if _, err := st.MemberByUser(ctx, m.UserID); err == nil {
 		return ErrAlreadyMember
@@ -140,18 +138,18 @@ func (s *Service) Create(ctx context.Context, userID int64, name string) (*model
 	return h, nil
 }
 
-// Get returns the household to one of its members.
-func (s *Service) Get(ctx context.Context, userID, householdID int64) (*Detail, error) {
+// Get returns the user's household.
+func (s *Service) Get(ctx context.Context, userID int64) (*Detail, error) {
 	st := s.read()
-	m, err := st.member(ctx, userID, householdID)
+	m, err := st.member(ctx, userID)
 	if err != nil {
 		return nil, err
 	}
-	h, err := st.GetByID(ctx, householdID)
+	h, err := st.GetByID(ctx, m.HouseholdID)
 	if err != nil {
 		return nil, err
 	}
-	members, err := st.Members(ctx, householdID)
+	members, err := st.Members(ctx, m.HouseholdID)
 	if err != nil {
 		return nil, fmt.Errorf("list members: %w", err)
 	}
@@ -159,16 +157,17 @@ func (s *Service) Get(ctx context.Context, userID, householdID int64) (*Detail, 
 }
 
 // Rename changes the household's name. Owner only.
-func (s *Service) Rename(ctx context.Context, userID, householdID int64, name string) (*model.Household, error) {
+func (s *Service) Rename(ctx context.Context, userID int64, name string) (*model.Household, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return nil, ErrEmptyName
 	}
 	st := s.read()
-	if err := st.requireOwner(ctx, userID, householdID); err != nil {
+	m, err := st.owner(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
-	h, err := st.GetByID(ctx, householdID)
+	h, err := st.GetByID(ctx, m.HouseholdID)
 	if err != nil {
 		return nil, err
 	}
@@ -180,12 +179,13 @@ func (s *Service) Rename(ctx context.Context, userID, householdID int64, name st
 }
 
 // Dissolve ends the household and everything shared in it. Owner only.
-func (s *Service) Dissolve(ctx context.Context, userID, householdID int64) error {
+func (s *Service) Dissolve(ctx context.Context, userID int64) error {
 	return s.write(ctx, func(st store) error {
-		if err := st.requireOwner(ctx, userID, householdID); err != nil {
+		m, err := st.owner(ctx, userID)
+		if err != nil {
 			return err
 		}
-		members, err := st.Members(ctx, householdID)
+		members, err := st.Members(ctx, m.HouseholdID)
 		if err != nil {
 			return err
 		}
@@ -194,15 +194,15 @@ func (s *Service) Dissolve(ctx context.Context, userID, householdID int64) error
 				return err
 			}
 		}
-		return st.SoftDelete(ctx, householdID)
+		return st.SoftDelete(ctx, m.HouseholdID)
 	})
 }
 
 // Leave takes the user and their accounts out of the household. An owner
 // first transfers ownership, or dissolves the household.
-func (s *Service) Leave(ctx context.Context, userID, householdID int64) error {
+func (s *Service) Leave(ctx context.Context, userID int64) error {
 	return s.write(ctx, func(st store) error {
-		m, err := st.member(ctx, userID, householdID)
+		m, err := st.member(ctx, userID)
 		if err != nil {
 			return err
 		}
@@ -214,9 +214,13 @@ func (s *Service) Leave(ctx context.Context, userID, householdID int64) error {
 }
 
 // RemoveMember takes another member and their accounts out. Owner only.
-func (s *Service) RemoveMember(ctx context.Context, userID, householdID, targetID int64) error {
+func (s *Service) RemoveMember(ctx context.Context, userID, targetID int64) error {
 	return s.write(ctx, func(st store) error {
-		m, err := st.other(ctx, userID, householdID, targetID)
+		owner, err := st.owner(ctx, userID)
+		if err != nil {
+			return err
+		}
+		m, err := st.other(ctx, owner, targetID)
 		if err != nil {
 			return err
 		}
@@ -226,7 +230,7 @@ func (s *Service) RemoveMember(ctx context.Context, userID, householdID, targetI
 
 // UpdateMemberRole changes what another member may do. Owner only. Ownership
 // itself moves through TransferOwner.
-func (s *Service) UpdateMemberRole(ctx context.Context, userID, householdID, targetID int64, role string) (*model.HouseholdMember, error) {
+func (s *Service) UpdateMemberRole(ctx context.Context, userID, targetID int64, role string) (*model.HouseholdMember, error) {
 	switch role {
 	case model.RoleContributor, model.RoleViewOnly:
 	case model.RoleOwner:
@@ -235,7 +239,11 @@ func (s *Service) UpdateMemberRole(ctx context.Context, userID, householdID, tar
 		return nil, ErrInvalidRole
 	}
 	st := s.read()
-	m, err := st.other(ctx, userID, householdID, targetID)
+	owner, err := st.owner(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	m, err := st.other(ctx, owner, targetID)
 	if err != nil {
 		return nil, err
 	}
@@ -247,13 +255,13 @@ func (s *Service) UpdateMemberRole(ctx context.Context, userID, householdID, tar
 }
 
 // TransferOwner makes another member the owner and the caller a contributor.
-func (s *Service) TransferOwner(ctx context.Context, userID, householdID, targetID int64) error {
+func (s *Service) TransferOwner(ctx context.Context, userID, targetID int64) error {
 	return s.write(ctx, func(st store) error {
-		target, err := st.other(ctx, userID, householdID, targetID)
+		owner, err := st.owner(ctx, userID)
 		if err != nil {
 			return err
 		}
-		owner, err := st.member(ctx, userID, householdID)
+		target, err := st.other(ctx, owner, targetID)
 		if err != nil {
 			return err
 		}
@@ -270,7 +278,7 @@ func (s *Service) TransferOwner(ctx context.Context, userID, householdID, target
 
 // CreateInvite mints a token that lets one person join with a role,
 // contributor by default. Owner only.
-func (s *Service) CreateInvite(ctx context.Context, userID, householdID int64, role string) (*NewInvite, error) {
+func (s *Service) CreateInvite(ctx context.Context, userID int64, role string) (*NewInvite, error) {
 	switch role {
 	case "":
 		role = model.RoleContributor
@@ -279,7 +287,8 @@ func (s *Service) CreateInvite(ctx context.Context, userID, householdID int64, r
 		return nil, ErrInvalidRole
 	}
 	st := s.read()
-	if err := st.requireOwner(ctx, userID, householdID); err != nil {
+	owner, err := st.owner(ctx, userID)
+	if err != nil {
 		return nil, err
 	}
 	token, err := auth.NewToken()
@@ -288,7 +297,7 @@ func (s *Service) CreateInvite(ctx context.Context, userID, householdID int64, r
 	}
 	now := s.now()
 	inv := &model.HouseholdInvite{
-		HouseholdID: householdID,
+		HouseholdID: owner.HouseholdID,
 		TokenHash:   auth.HashToken(token, s.secret),
 		Role:        role,
 		CreatedBy:   userID,
@@ -350,8 +359,8 @@ func (s *Service) AcceptInvite(ctx context.Context, userID int64, token string) 
 			if inv.AcceptedBy == nil || *inv.AcceptedBy != userID {
 				return ErrInviteAlreadyAccepted
 			}
-			out.Member, err = st.member(ctx, userID, inv.HouseholdID)
-			if errors.Is(err, ErrNotMember) {
+			out.Member, err = st.member(ctx, userID)
+			if errors.Is(err, service.ErrNoHousehold) || (err == nil && out.Member.HouseholdID != inv.HouseholdID) {
 				return ErrInviteAlreadyAccepted
 			}
 			return err
@@ -384,24 +393,24 @@ func (s *Service) ListShares(ctx context.Context, userID, accountID int64) ([]mo
 
 // SetShare decides what the user's household sees of one of their accounts.
 // It returns nil when the account is private.
-func (s *Service) SetShare(ctx context.Context, userID, accountID, householdID int64, visibility string) (*model.AccountShare, error) {
+func (s *Service) SetShare(ctx context.Context, userID, accountID int64, visibility string) (*model.AccountShare, error) {
 	if err := s.requireAccount(ctx, userID, accountID); err != nil {
 		return nil, err
 	}
 	var share *model.AccountShare
 	err := s.write(ctx, func(st store) error {
 		m, err := st.KeepMember(ctx, userID)
-		if errors.Is(err, repository.ErrNotFound) || (err == nil && m.HouseholdID != householdID) {
-			return ErrNotMember
+		if errors.Is(err, repository.ErrNotFound) {
+			return service.ErrNoHousehold
 		}
 		if err != nil {
 			return err
 		}
 		switch visibility {
 		case model.VisibilityPrivate:
-			return st.Unshare(ctx, accountID, householdID)
+			return st.Unshare(ctx, accountID, m.HouseholdID)
 		case model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns:
-			share, err = st.Share(ctx, accountID, householdID, visibility)
+			share, err = st.Share(ctx, accountID, m.HouseholdID, visibility)
 			return err
 		default:
 			return ErrInvalidVisibility

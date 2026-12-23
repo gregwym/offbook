@@ -14,7 +14,6 @@ var (
 	ErrCannotPromoteToOwner = service.NewInputError("cannot promote to owner; use transfer-owner")
 
 	ErrForbidden        = service.NewInputError("forbidden")
-	ErrNotMember        = service.NewInputError("not a member of this household")
 	ErrAlreadyMember    = service.NewInputError("already a member of a household")
 	ErrLastOwner        = service.NewInputError("the owner cannot leave; transfer ownership or dissolve the household")
 	ErrAccountNotOwned  = service.NewInputError("account does not belong to user")

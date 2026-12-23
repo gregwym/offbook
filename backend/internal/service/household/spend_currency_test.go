@@ -30,9 +30,9 @@ func TestSpendingReports_RefundInForeignCurrency(t *testing.T) {
 	}
 	balanceOnly := seedAccount(t, db, owner, "Show balance")
 	private := seedAccount(t, db, owner, "Private")
-	a.share(t, dollars, family.ID, model.VisibilityBalanceAndTxns)
-	a.share(t, yen, family.ID, model.VisibilityBalanceAndTxns)
-	a.share(t, balanceOnly, family.ID, model.VisibilityBalanceOnly)
+	a.share(t, dollars, model.VisibilityBalanceAndTxns)
+	a.share(t, yen, model.VisibilityBalanceAndTxns)
+	a.share(t, balanceOnly, model.VisibilityBalanceOnly)
 
 	day := time.Date(2001, 1, 15, 0, 0, 0, 0, time.UTC)
 	insertPrice(t, db, jpy, usd, "0.07", day.Add(time.Hour))

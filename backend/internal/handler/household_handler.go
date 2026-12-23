@@ -7,6 +7,7 @@ import (
 
 	"github.com/gin-gonic/gin"
 
+	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/household"
 )
@@ -21,33 +22,35 @@ func NewHouseholdHandler(s *household.Service) *HouseholdHandler {
 
 // Register attaches routes to the authenticated /api/v1 group.
 //
-//	POST   /households                        create
-//	GET    /households/:id                    detail (member-only)
-//	PATCH  /households/:id                    rename (owner)
-//	DELETE /households/:id                    dissolve (owner)
-//	POST   /households/:id/invites            mint invite token (owner)
-//	POST   /invites/:token/accept             consume token
-//	DELETE /households/:id/members/me         leave
-//	PATCH  /households/:id/members/:userID    change role (owner)
-//	DELETE /households/:id/members/:userID    remove (owner)
-//	POST   /households/:id/transfer-owner     hand over ownership (owner)
+//	POST   /household                     create
+//	GET    /household                     the user's household and its members
+//	PATCH  /household                     rename (owner)
+//	DELETE /household                     dissolve (owner)
+//	POST   /household/invites             mint invite token (owner)
+//	POST   /invites/:token/accept         consume token
+//	DELETE /household/members/me          leave
+//	PATCH  /household/members/:userID     change role (owner)
+//	DELETE /household/members/:userID     remove (owner)
+//	POST   /household/transfer-owner      hand over ownership (owner)
 //
-//	GET    /accounts/:id/shares                       list visibility per household
-//	PUT    /accounts/:id/shares/:householdID          set/clear visibility
+//	GET    /accounts/:id/shares           what the household sees of an account
+//	PUT    /accounts/:id/shares           set or clear it
+//
+// A person is in one household at most, so none of them names it.
 func (h *HouseholdHandler) Register(g *gin.RouterGroup) {
-	g.POST("/households", h.Create)
-	g.GET("/households/:id", h.Get)
-	g.PATCH("/households/:id", h.Rename)
-	g.DELETE("/households/:id", h.Dissolve)
-	g.POST("/households/:id/invites", h.CreateInvite)
+	g.POST("/household", h.Create)
+	g.GET("/household", h.Get)
+	g.PATCH("/household", h.Rename)
+	g.DELETE("/household", h.Dissolve)
+	g.POST("/household/invites", h.CreateInvite)
 	g.POST("/invites/:token/accept", h.AcceptInvite)
-	g.DELETE("/households/:id/members/me", h.LeaveSelf)
-	g.PATCH("/households/:id/members/:userID", h.UpdateMemberRole)
-	g.DELETE("/households/:id/members/:userID", h.RemoveMember)
-	g.POST("/households/:id/transfer-owner", h.TransferOwner)
+	g.DELETE("/household/members/me", h.LeaveSelf)
+	g.PATCH("/household/members/:userID", h.UpdateMemberRole)
+	g.DELETE("/household/members/:userID", h.RemoveMember)
+	g.POST("/household/transfer-owner", h.TransferOwner)
 
 	g.GET("/accounts/:id/shares", h.ListShares)
-	g.PUT("/accounts/:id/shares/:householdID", h.SetShare)
+	g.PUT("/accounts/:id/shares", h.SetShare)
 }
 
 // --- request shapes ---
@@ -89,11 +92,7 @@ func (h *HouseholdHandler) Create(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) Get(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	detail, err := h.svc.Get(c.Request.Context(), auth.MustUserID(c.Request.Context()), id)
+	detail, err := h.svc.Get(c.Request.Context(), auth.MustUserID(c.Request.Context()))
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -102,16 +101,12 @@ func (h *HouseholdHandler) Get(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) Rename(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
 	var req householdNameRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	hh, err := h.svc.Rename(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req.Name)
+	hh, err := h.svc.Rename(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Name)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -120,11 +115,7 @@ func (h *HouseholdHandler) Rename(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) Dissolve(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	if err := h.svc.Dissolve(c.Request.Context(), auth.MustUserID(c.Request.Context()), id); err != nil {
+	if err := h.svc.Dissolve(c.Request.Context(), auth.MustUserID(c.Request.Context())); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -132,16 +123,12 @@ func (h *HouseholdHandler) Dissolve(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) CreateInvite(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
 	var req createInviteRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		// Empty body is allowed — role defaults to contributor.
 		req = createInviteRequest{}
 	}
-	res, err := h.svc.CreateInvite(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req.Role)
+	res, err := h.svc.CreateInvite(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.Role)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -160,11 +147,7 @@ func (h *HouseholdHandler) AcceptInvite(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) LeaveSelf(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
-	if err := h.svc.Leave(c.Request.Context(), auth.MustUserID(c.Request.Context()), id); err != nil {
+	if err := h.svc.Leave(c.Request.Context(), auth.MustUserID(c.Request.Context())); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -172,10 +155,6 @@ func (h *HouseholdHandler) LeaveSelf(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) UpdateMemberRole(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
 	targetUserID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
 	if err != nil || targetUserID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "userID must be a positive integer", "code": "INVALID_REQUEST"})
@@ -186,7 +165,7 @@ func (h *HouseholdHandler) UpdateMemberRole(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	mem, err := h.svc.UpdateMemberRole(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, targetUserID, req.Role)
+	mem, err := h.svc.UpdateMemberRole(c.Request.Context(), auth.MustUserID(c.Request.Context()), targetUserID, req.Role)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -195,16 +174,12 @@ func (h *HouseholdHandler) UpdateMemberRole(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) RemoveMember(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
 	targetUserID, err := strconv.ParseInt(c.Param("userID"), 10, 64)
 	if err != nil || targetUserID <= 0 {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "userID must be a positive integer", "code": "INVALID_REQUEST"})
 		return
 	}
-	if err := h.svc.RemoveMember(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, targetUserID); err != nil {
+	if err := h.svc.RemoveMember(c.Request.Context(), auth.MustUserID(c.Request.Context()), targetUserID); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -212,10 +187,6 @@ func (h *HouseholdHandler) RemoveMember(c *gin.Context) {
 }
 
 func (h *HouseholdHandler) TransferOwner(c *gin.Context) {
-	id, ok := parseID(c)
-	if !ok {
-		return
-	}
 	var req transferOwnerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
@@ -225,7 +196,7 @@ func (h *HouseholdHandler) TransferOwner(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "user_id must be a positive integer", "code": "INVALID_REQUEST"})
 		return
 	}
-	if err := h.svc.TransferOwner(c.Request.Context(), auth.MustUserID(c.Request.Context()), id, req.UserID); err != nil {
+	if err := h.svc.TransferOwner(c.Request.Context(), auth.MustUserID(c.Request.Context()), req.UserID); err != nil {
 		h.writeError(c, err)
 		return
 	}
@@ -250,17 +221,12 @@ func (h *HouseholdHandler) SetShare(c *gin.Context) {
 	if !ok {
 		return
 	}
-	householdID, err := strconv.ParseInt(c.Param("householdID"), 10, 64)
-	if err != nil || householdID <= 0 {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "householdID must be a positive integer", "code": "INVALID_REQUEST"})
-		return
-	}
 	var req setShareRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error(), "code": "INVALID_REQUEST"})
 		return
 	}
-	share, err := h.svc.SetShare(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, householdID, req.Visibility)
+	share, err := h.svc.SetShare(c.Request.Context(), auth.MustUserID(c.Request.Context()), accountID, req.Visibility)
 	if err != nil {
 		h.writeError(c, err)
 		return
@@ -278,7 +244,7 @@ func (h *HouseholdHandler) writeError(c *gin.Context, err error) {
 	switch {
 	case errors.Is(err, household.ErrInviteNotFound):
 		c.JSON(http.StatusNotFound, gin.H{"error": err.Error(), "code": "NOT_FOUND"})
-	case errors.Is(err, household.ErrNotMember),
+	case errors.Is(err, service.ErrNoHousehold),
 		errors.Is(err, household.ErrAccountNotOwned):
 		// Treat as 404 so non-members can't fingerprint existence.
 		c.JSON(http.StatusNotFound, gin.H{"error": "not found", "code": "NOT_FOUND"})

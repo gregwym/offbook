@@ -30,7 +30,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	a, db := newApp(t), testutil.OpenTestDB(t)
 	owner, partner, stranger := seedUser(t, db, "owner"), seedUser(t, db, "partner"), seedUser(t, db, "stranger")
 	home := a.family(t, owner, partner)
-	elsewhere := a.family(t, stranger)
+	a.family(t, stranger)
 	usd := testutil.LookupUSDAssetID(t, db)
 	food, secret := seedCategory(t, db, "Shared food"), seedCategory(t, db, "SECRET category")
 
@@ -38,7 +38,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 		acct := seedAccount(t, db, userID, name)
 		hold(t, db, acct, usd, balance)
 		if visibility != "" {
-			a.share(t, acct, home.ID, visibility)
+			a.share(t, acct, visibility)
 		}
 		return acct
 	}
@@ -48,7 +48,7 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 	private := account(partner, "SECRET private", "", "7777")
 	outside := seedAccount(t, db, stranger, "SECRET outside")
 	hold(t, db, outside, usd, "8888")
-	a.share(t, outside, elsewhere.ID, model.VisibilityBalanceAndTxns)
+	a.share(t, outside, model.VisibilityBalanceAndTxns)
 
 	// The balance-only account holds a stock without a price.
 	hold(t, db, balanceOnly, seedAsset(t, db, "SECRETSTOCK", model.AssetKindEquity, usd), "3")
@@ -131,8 +131,8 @@ func TestHouseholdReportsShowOnlyWhatIsShared(t *testing.T) {
 func TestHouseholdPlans(t *testing.T) {
 	a := newApp(t)
 	owner, viewer, stranger := seedUser(t, a.db, "owner"), seedUser(t, a.db, "viewer"), seedUser(t, a.db, "stranger")
-	home := a.family(t, owner)
-	a.join(t, home.ID, owner, viewer, model.RoleViewOnly)
+	a.family(t, owner)
+	a.join(t, owner, viewer, model.RoleViewOnly)
 	a.family(t, stranger)
 	food := seedCategory(t, a.db, "Food")
 

@@ -3,13 +3,11 @@ import { ChevronDown, Eye, EyeOff, Lock } from 'lucide-react'
 import {
   listAccountShares,
   setAccountShare,
-  type AccountShare,
   type AccountShareVisibility,
 } from '../api/accountShares'
 
 type Props = {
   accountID: number
-  householdID: number
 }
 
 const OPTIONS: Array<{ value: AccountShareVisibility; label: string; description: string; icon: React.ComponentType<{ size?: number }> }> = [
@@ -39,10 +37,10 @@ const STYLES: Record<AccountShareVisibility, string> = {
   balance_and_txns: 'bg-emerald-100 text-emerald-800',
 }
 
-// AccountVisibilityChip renders the current visibility for an account-household
-// pair and lets the account owner change it via a click-to-open dropdown.
+// AccountVisibilityChip renders the what the household sees of an account
+// and lets its owner change it via a click-to-open dropdown.
 // Read happens lazily on mount; PUT is optimistic with rollback on error.
-export function AccountVisibilityChip({ accountID, householdID }: Props) {
+export function AccountVisibilityChip({ accountID }: Props) {
   const [visibility, setVisibility] = useState<AccountShareVisibility>('private')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
@@ -50,18 +48,14 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
   const rootRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    // The /accounts/:id/shares endpoint returns 0 or 1 share row per (account,
-    // household) — each user is in at most one household. Filter to our household.
+    // A user is in one household at most, so an account has one share or none.
     listAccountShares(accountID)
-      .then((rows: AccountShare[]) => {
-        const mine = rows.find((r) => r.household_id === householdID)
-        setVisibility(mine?.visibility ?? 'private')
-      })
+      .then((shares) => setVisibility(shares[0]?.visibility ?? 'private'))
       .catch(() => {
         // Ignore — the chip falls back to 'private' (the absent-row default).
       })
       .finally(() => setLoading(false))
-  }, [accountID, householdID])
+  }, [accountID])
 
   // Close the dropdown when the user clicks outside.
   useEffect(() => {
@@ -80,7 +74,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
     setVisibility(next)
     setSaving(true)
     try {
-      await setAccountShare(accountID, householdID, next)
+      await setAccountShare(accountID, next)
     } catch {
       setVisibility(prev)
     } finally {

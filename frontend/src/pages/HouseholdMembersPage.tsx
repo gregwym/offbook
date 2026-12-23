@@ -31,7 +31,7 @@ export function HouseholdMembersPage() {
   const [busyUserID, setBusyUserID] = useState<number | null>(null)
 
   useEffect(() => {
-    if (householdId != null) void load(householdId)
+    if (householdId != null) void load()
   }, [householdId, load])
 
   if (householdId == null) {
@@ -64,7 +64,7 @@ export function HouseholdMembersPage() {
   const { members } = detail
 
   const handleMintInvite = async (role: HouseholdRole) => {
-    setLastInvite(await createInvite(householdId, role))
+    setLastInvite(await createInvite(role))
   }
 
   const change = async (member: HouseholdMember, write: () => Promise<unknown>) => {
@@ -72,7 +72,7 @@ export function HouseholdMembersPage() {
     setChangeError(null)
     try {
       await write()
-      await refresh(householdId)
+      await refresh()
     } catch (e) {
       setChangeError(errMsg(e))
     } finally {
@@ -81,12 +81,12 @@ export function HouseholdMembersPage() {
   }
 
   const handleRoleChange = async (member: HouseholdMember, role: HouseholdRole) => {
-    if (role !== member.role) await change(member, () => updateMemberRole(householdId, member.user_id, role))
+    if (role !== member.role) await change(member, () => updateMemberRole(member.user_id, role))
   }
 
   const handleRemove = async (member: HouseholdMember) => {
     if (!window.confirm(`Remove member #${member.user_id}? Their accounts stop counting here.`)) return
-    await change(member, () => removeMember(householdId, member.user_id))
+    await change(member, () => removeMember(member.user_id))
   }
 
   return (

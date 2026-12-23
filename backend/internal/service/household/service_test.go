@@ -25,7 +25,7 @@ func TestInvite(t *testing.T) {
 	owner, guest, late := seedUser(t, a.db, "owner"), seedUser(t, a.db, "guest"), seedUser(t, a.db, "late")
 	home := a.family(t, owner)
 
-	invite, err := a.households.CreateInvite(ctx, owner, home.ID, "")
+	invite, err := a.households.CreateInvite(ctx, owner, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -55,8 +55,8 @@ func TestInvite(t *testing.T) {
 	// One household per person.
 	_, err = a.households.Create(ctx, guest, "Second")
 	wantErr(t, "second household", err, household.ErrAlreadyMember)
-	other := a.family(t, late)
-	theirs, err := a.households.CreateInvite(ctx, late, other.ID, model.RoleViewOnly)
+	a.family(t, late)
+	theirs, err := a.households.CreateInvite(ctx, late, model.RoleViewOnly)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -72,52 +72,58 @@ func TestInvite(t *testing.T) {
 func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 	a, ctx := newApp(t), t.Context()
 	owner, partner, outsider := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner"), seedUser(t, a.db, "outsider")
-	home := a.family(t, owner, partner)
+	a.family(t, owner, partner)
 	svc := a.households
 
 	manage := func(userID int64) map[string]error {
-		_, rename := svc.Rename(ctx, userID, home.ID, "Ours")
-		_, invite := svc.CreateInvite(ctx, userID, home.ID, "")
-		_, role := svc.UpdateMemberRole(ctx, userID, home.ID, outsider, model.RoleViewOnly)
+		_, rename := svc.Rename(ctx, userID, "Ours")
+		_, invite := svc.CreateInvite(ctx, userID, "")
+		_, role := svc.UpdateMemberRole(ctx, userID, outsider, model.RoleViewOnly)
 		return map[string]error{
 			"rename": rename, "invite": invite, "role": role,
-			"remove":   svc.RemoveMember(ctx, userID, home.ID, outsider),
-			"transfer": svc.TransferOwner(ctx, userID, home.ID, outsider),
+			"remove":   svc.RemoveMember(ctx, userID, outsider),
+			"transfer": svc.TransferOwner(ctx, userID, outsider),
 		}
 	}
 	for what, err := range manage(partner) {
 		wantErr(t, "contributor "+what, err, household.ErrForbidden)
 	}
 	for what, err := range manage(outsider) {
-		wantErr(t, "outsider "+what, err, household.ErrNotMember)
+		wantErr(t, "outsider "+what, err, service.ErrNoHousehold)
 	}
-	wantErr(t, "contributor dissolve", svc.Dissolve(ctx, partner, home.ID), household.ErrForbidden)
-	_, err := svc.Get(ctx, outsider, home.ID)
-	wantErr(t, "outsider reads the household", err, household.ErrNotMember)
+	neighbor := seedUser(t, a.db, "neighbor")
+	a.family(t, neighbor)
+	_, err := svc.UpdateMemberRole(ctx, owner, neighbor, model.RoleViewOnly)
+	for what, err := range map[string]error{"role": err, "remove": svc.RemoveMember(ctx, owner, neighbor), "transfer": svc.TransferOwner(ctx, owner, neighbor)} {
+		wantErr(t, "another household's member: "+what, err, household.ErrMemberNotFound)
+	}
+	wantErr(t, "contributor dissolve", svc.Dissolve(ctx, partner), household.ErrForbidden)
+	_, err = svc.Get(ctx, outsider)
+	wantErr(t, "outsider reads the household", err, service.ErrNoHousehold)
 
-	_, err = svc.UpdateMemberRole(ctx, owner, home.ID, partner, model.RoleOwner)
+	_, err = svc.UpdateMemberRole(ctx, owner, partner, model.RoleOwner)
 	wantErr(t, "second owner", err, household.ErrCannotPromoteToOwner)
-	_, err = svc.UpdateMemberRole(ctx, owner, home.ID, partner, "boss")
+	_, err = svc.UpdateMemberRole(ctx, owner, partner, "boss")
 	wantErr(t, "unknown role", err, household.ErrInvalidRole)
-	_, err = svc.UpdateMemberRole(ctx, owner, home.ID, owner, model.RoleViewOnly)
+	_, err = svc.UpdateMemberRole(ctx, owner, owner, model.RoleViewOnly)
 	wantErr(t, "own role", err, household.ErrCannotModifySelf)
-	wantErr(t, "remove oneself", svc.RemoveMember(ctx, owner, home.ID, owner), household.ErrCannotModifySelf)
-	wantErr(t, "transfer to a stranger", svc.TransferOwner(ctx, owner, home.ID, outsider), household.ErrMemberNotFound)
-	wantErr(t, "owner leaves", svc.Leave(ctx, owner, home.ID), household.ErrLastOwner)
+	wantErr(t, "remove oneself", svc.RemoveMember(ctx, owner, owner), household.ErrCannotModifySelf)
+	wantErr(t, "transfer to a stranger", svc.TransferOwner(ctx, owner, outsider), household.ErrMemberNotFound)
+	wantErr(t, "owner leaves", svc.Leave(ctx, owner), household.ErrLastOwner)
 
-	if m, err := svc.UpdateMemberRole(ctx, owner, home.ID, partner, model.RoleViewOnly); err != nil || m.Role != model.RoleViewOnly {
+	if m, err := svc.UpdateMemberRole(ctx, owner, partner, model.RoleViewOnly); err != nil || m.Role != model.RoleViewOnly {
 		t.Fatalf("change role: %+v, %v", m, err)
 	}
-	if err := svc.TransferOwner(ctx, owner, home.ID, partner); err != nil {
+	if err := svc.TransferOwner(ctx, owner, partner); err != nil {
 		t.Fatal(err)
 	}
-	detail, err := svc.Get(ctx, partner, home.ID)
+	detail, err := svc.Get(ctx, partner)
 	if err != nil || detail.Role != model.RoleOwner || len(detail.Members) != 2 ||
 		detail.Members[0].UserID != partner || detail.Members[1].Role != model.RoleContributor {
 		t.Fatalf("after transfer: %+v, %v", detail, err)
 	}
 	// The former owner may leave now.
-	if err := svc.Leave(ctx, owner, home.ID); err != nil {
+	if err := svc.Leave(ctx, owner); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -125,11 +131,11 @@ func TestOnlyTheOwnerManagesTheHousehold(t *testing.T) {
 func TestSharing(t *testing.T) {
 	a, ctx := newApp(t), t.Context()
 	owner, partner := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner")
-	home := a.family(t, owner, partner)
+	a.family(t, owner, partner)
 	acct := seedAccount(t, a.db, partner, "Checking")
 
 	for _, visibility := range []string{model.VisibilityBalanceOnly, model.VisibilityBalanceAndTxns, model.VisibilityPrivate, model.VisibilityPrivate} {
-		a.share(t, acct, home.ID, visibility)
+		a.share(t, acct, visibility)
 		shares, err := a.households.ListShares(ctx, partner, acct.ID)
 		if err != nil {
 			t.Fatal(err)
@@ -142,40 +148,39 @@ func TestSharing(t *testing.T) {
 			t.Errorf("set %s, got %+v", visibility, shares)
 		}
 	}
-	_, err := a.households.SetShare(ctx, partner, acct.ID, home.ID, "everything")
+	_, err := a.households.SetShare(ctx, partner, acct.ID, "everything")
 	wantErr(t, "unknown visibility", err, household.ErrInvalidVisibility)
-	_, err = a.households.SetShare(ctx, owner, acct.ID, home.ID, model.VisibilityBalanceOnly)
+	_, err = a.households.SetShare(ctx, owner, acct.ID, model.VisibilityBalanceOnly)
 	wantErr(t, "share another's account", err, household.ErrAccountNotOwned)
 	_, err = a.households.ListShares(ctx, owner, acct.ID)
 	wantErr(t, "read another's shares", err, household.ErrAccountNotOwned)
-	stranger := seedUser(t, a.db, "stranger")
-	elsewhere := a.family(t, stranger)
-	_, err = a.households.SetShare(ctx, partner, acct.ID, elsewhere.ID, model.VisibilityBalanceOnly)
-	wantErr(t, "share into another household", err, household.ErrNotMember)
+	single := seedUser(t, a.db, "single")
+	_, err = a.households.SetShare(ctx, single, seedAccount(t, a.db, single, "Alone").ID, model.VisibilityBalanceOnly)
+	wantErr(t, "share without a household", err, service.ErrNoHousehold)
 }
 
 // Leaving, being removed and dissolving all end sharing at once, and joining
 // again starts private.
 func TestSharingEndsWithMembership(t *testing.T) {
-	for name, end := range map[string]func(a *app, t *testing.T, owner, partner, home int64) error{
-		"leave": func(a *app, t *testing.T, _, partner, home int64) error {
-			return a.households.Leave(t.Context(), partner, home)
+	for name, end := range map[string]func(a *app, t *testing.T, owner, partner int64) error{
+		"leave": func(a *app, t *testing.T, _, partner int64) error {
+			return a.households.Leave(t.Context(), partner)
 		},
-		"removed": func(a *app, t *testing.T, owner, partner, home int64) error {
-			return a.households.RemoveMember(t.Context(), owner, home, partner)
+		"removed": func(a *app, t *testing.T, owner, partner int64) error {
+			return a.households.RemoveMember(t.Context(), owner, partner)
 		},
-		"dissolved": func(a *app, t *testing.T, owner, _, home int64) error {
-			return a.households.Dissolve(t.Context(), owner, home)
+		"dissolved": func(a *app, t *testing.T, owner, _ int64) error {
+			return a.households.Dissolve(t.Context(), owner)
 		},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, ctx := newApp(t), t.Context()
 			owner, partner := seedUser(t, a.db, "owner"), seedUser(t, a.db, "partner")
-			home := a.family(t, owner, partner)
+			a.family(t, owner, partner)
 			mine, theirs := seedAccount(t, a.db, owner, "Mine"), seedAccount(t, a.db, partner, "Theirs")
-			a.share(t, mine, home.ID, model.VisibilityBalanceAndTxns)
-			a.share(t, theirs, home.ID, model.VisibilityBalanceAndTxns)
-			if err := end(a, t, owner, partner, home.ID); err != nil {
+			a.share(t, mine, model.VisibilityBalanceAndTxns)
+			a.share(t, theirs, model.VisibilityBalanceAndTxns)
+			if err := end(a, t, owner, partner); err != nil {
 				t.Fatal(err)
 			}
 			_, err := a.households.Book(ctx, partner)
@@ -194,7 +199,7 @@ func TestSharingEndsWithMembership(t *testing.T) {
 			if !slices.EqualFunc(rows, []int64{mine.ID}, func(r service.AccountBalance, id int64) bool { return r.AccountID == id }) {
 				t.Errorf("the household still sees %+v", rows)
 			}
-			a.join(t, home.ID, owner, partner, model.RoleContributor)
+			a.join(t, owner, partner, model.RoleContributor)
 			a.get(t, owner, "/dashboard/accounts?scope=household", &rows)
 			if len(rows) != 1 {
 				t.Errorf("joining again must start private: %+v", rows)
@@ -223,7 +228,7 @@ func TestShareNeedsAMember(t *testing.T) {
 	}
 	saved := make(chan error, 1)
 	go func() {
-		_, err := a.households.SetShare(ctx, partner, acct.ID, home.ID, model.VisibilityBalanceAndTxns)
+		_, err := a.households.SetShare(ctx, partner, acct.ID, model.VisibilityBalanceAndTxns)
 		saved <- err
 	}()
 	select {
@@ -234,7 +239,7 @@ func TestShareNeedsAMember(t *testing.T) {
 	if err := leaving.Commit().Error; err != nil {
 		t.Fatal(err)
 	}
-	wantErr(t, "share while leaving", <-saved, household.ErrNotMember)
+	wantErr(t, "share while leaving", <-saved, service.ErrNoHousehold)
 
 	create(t, a.db, &model.AccountShare{AccountID: acct.ID, HouseholdID: home.ID, Visibility: model.VisibilityBalanceAndTxns})
 	book, err := a.households.Book(ctx, owner)

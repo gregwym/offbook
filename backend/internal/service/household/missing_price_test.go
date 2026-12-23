@@ -17,7 +17,7 @@ func TestHouseholdCurrency(t *testing.T) {
 	a := newApp(t)
 	db := a.db
 	owner, member := seedUser(t, db, "currency-owner"), seedUser(t, db, "currency-member")
-	home := a.family(t, owner, member)
+	a.family(t, owner, member)
 	usd := testutil.LookupUSDAssetID(t, db)
 	jpy := testutil.LookupAssetID(t, db, "JPY", model.AssetKindFiat)
 	setCurrency(t, db, member, jpy)
@@ -27,8 +27,8 @@ func TestHouseholdCurrency(t *testing.T) {
 	}
 	hold(t, db, dollars, usd, "100")
 	hold(t, db, yen, jpy, "1000")
-	a.share(t, dollars, home.ID, model.VisibilityBalanceOnly)
-	a.share(t, yen, home.ID, model.VisibilityBalanceOnly)
+	a.share(t, dollars, model.VisibilityBalanceOnly)
+	a.share(t, yen, model.VisibilityBalanceOnly)
 	now := time.Date(2001, 2, 1, 15, 0, 0, 0, time.UTC)
 	a.reports.SetClock(func() time.Time { return now })
 
@@ -81,7 +81,7 @@ func TestMissingPriceStaysPrivate(t *testing.T) {
 	a := newApp(t)
 	db := a.db
 	owner, reader := seedUser(t, db, "price-owner"), seedUser(t, db, "price-reader")
-	home := a.family(t, owner, reader)
+	a.family(t, owner, reader)
 	broker := seedAccount(t, db, owner, "broker")
 	usd := broker.PrimaryQuoteAssetID
 	stock := seedAsset(t, db, "SHAREDTEST", model.AssetKindEquity, usd)
@@ -89,7 +89,7 @@ func TestMissingPriceStaysPrivate(t *testing.T) {
 	hold(t, db, broker, usd, "100")
 	hold(t, db, broker, stock, "3")
 	hold(t, db, broker, currency, "2")
-	a.share(t, broker, home.ID, model.VisibilityBalanceOnly)
+	a.share(t, broker, model.VisibilityBalanceOnly)
 
 	check := func(total string, complete bool, notices ...service.UnpricedAsset) {
 		t.Helper()
@@ -106,9 +106,9 @@ func TestMissingPriceStaysPrivate(t *testing.T) {
 	// Another member shows the same stock in full.
 	full := seedAccount(t, db, reader, "shared")
 	hold(t, db, full, stock, "1")
-	a.share(t, full, home.ID, model.VisibilityBalanceAndTxns)
+	a.share(t, full, model.VisibilityBalanceAndTxns)
 	check("100", false, service.UnpricedAsset{AssetID: stock, Symbol: "SHAREDTEST", Kind: model.AssetKindEquity, Quote: "USD", QuoteAssetID: usd})
-	a.share(t, full, home.ID, model.VisibilityBalanceOnly)
+	a.share(t, full, model.VisibilityBalanceOnly)
 	check("100", false)
 	insertPrice(t, db, stock, usd, "10", time.Now())
 	check("140", false)
@@ -122,7 +122,7 @@ func TestMissingExchangeRateIsNamed(t *testing.T) {
 	a := newApp(t)
 	db := a.db
 	owner, reader := seedUser(t, db, "yen-owner"), seedUser(t, db, "yen-reader")
-	home := a.family(t, owner, reader)
+	a.family(t, owner, reader)
 	cash, broker := seedAccount(t, db, reader, "USD"), seedAccount(t, db, owner, "JPY")
 	usd := cash.PrimaryQuoteAssetID
 	jpy := testutil.LookupAssetID(t, db, "JPY", model.AssetKindFiat)
@@ -132,8 +132,8 @@ func TestMissingExchangeRateIsNamed(t *testing.T) {
 	stock := seedAsset(t, db, "HIDDENJPY", model.AssetKindEquity, jpy)
 	hold(t, db, cash, usd, "100")
 	hold(t, db, broker, stock, "3")
-	a.share(t, cash, home.ID, model.VisibilityBalanceOnly)
-	a.share(t, broker, home.ID, model.VisibilityBalanceOnly)
+	a.share(t, cash, model.VisibilityBalanceOnly)
+	a.share(t, broker, model.VisibilityBalanceOnly)
 	now := time.Date(2002, 2, 1, 12, 0, 0, 0, time.UTC)
 	a.reports.SetClock(func() time.Time { return now })
 

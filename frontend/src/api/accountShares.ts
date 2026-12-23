@@ -22,11 +22,10 @@ export async function listAccountShares(accountID: number): Promise<AccountShare
 // the row + responds 204). Otherwise the new share row.
 export async function setAccountShare(
   accountID: number,
-  householdID: number,
   visibility: AccountShareVisibility,
 ): Promise<AccountShare | null> {
   const res = await apiClient.put<ApiItem<AccountShare> | ''>(
-    `/accounts/${accountID}/shares/${householdID}`,
+    `/accounts/${accountID}/shares`,
     { visibility },
   )
   if (res.status === 204 || typeof res.data === 'string') return null

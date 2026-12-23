@@ -36,7 +36,7 @@ test.describe('household insights asset-class drill-in', () => {
       `${isoMonth(-1, 12)},Drill Grocer,-200.00`,
     ])
     await importCSV(cookie, priv, ['Date,Description,Amount', `${isoMonth(-1, 5)},Drill Secret Deposit,777.00`])
-    await apiPut(cookie, `/accounts/${shared}/shares/${householdID}`, { visibility: 'balance_and_txns' })
+    await apiPut(cookie, `/accounts/${shared}/shares`, { visibility: 'balance_and_txns' })
 
     await signIn(page, user.email, user.password)
     await page.goto('/h/insights')
