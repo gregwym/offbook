@@ -359,7 +359,8 @@ func TestTransactionsView(t *testing.T) {
 	c.call("change", obj{"edits": []obj{{"table": "trades", "action": "create", "fields": obj{
 		"account_id": account.ID, "side": "buy", "asset_id": stock.ID, "quantity": "2", "price": "24", "trade_date": today().AddDate(0, 0, 1).Format(time.DateOnly)}}}})
 	contains(t, c.read("transactions", obj{"group_trades": true, "limit": 1}), `"amount":"-48"`, `"amount":"2"`, `"total":4`)
-	contains(t, c.read("prices", obj{"asset_id": stock.ID, "to": today().AddDate(0, 0, 1).Format(time.DateOnly)}), `"price":"24"`)
+	add(w, model.Price{AssetID: stock.ID, QuoteAssetID: w.usd, AsOf: today(), Price: decimal.NewFromInt(25), Source: "manual"})
+	contains(t, c.read("prices", obj{"asset_id": stock.ID, "to": today().AddDate(0, 0, 1).Format(time.DateOnly)}), `"price":"25"`, `"total":1`)
 }
 
 func TestHouseholdFollowsMembership(t *testing.T) {

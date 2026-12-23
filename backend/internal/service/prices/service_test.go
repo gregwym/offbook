@@ -612,7 +612,7 @@ func TestSetManualPrice_Validation(t *testing.T) {
 
 // TestSetManualPrice_FillsValuationGap: the #352/#373 regression — a
 // manually priced equity must stop being reported as unpriced by the
-// valuation layer, exactly like a provider or trade price would.
+// valuation layer, exactly like a provider price would.
 func TestSetManualPrice_FillsValuationGap(t *testing.T) {
 	g := openTestDB(t)
 	ctx := context.Background()

@@ -46,8 +46,8 @@ type setManualPriceRequest struct {
 }
 
 // SetManual is the Tier-1 manual price-entry affordance (#373, ADR-0013 §5):
-// the always-available pricing floor for an asset no provider covers and no
-// trade has priced yet. Asset-scoped by URL; quote_asset_id defaults to the
+// the always-available pricing floor for an asset no provider covers.
+// Asset-scoped by URL; quote_asset_id defaults to the
 // session user's primary currency when omitted.
 func (h *PriceHandler) SetManual(c *gin.Context) {
 	assetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
