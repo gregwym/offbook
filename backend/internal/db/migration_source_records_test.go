@@ -42,7 +42,7 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 		return id(`INSERT INTO accounts (user_id, name, institution_slug, account_type, primary_quote_asset_id, plaid_account_id)
 			VALUES ($1, $2::text, 'generic', $3, $4, 'bank-' || $2::text) RETURNING id`, user, name, kind, usd)
 	}
-	checking, broker := account("checking", "checking"), account("broker", "investment")
+	checking, broker, savings := account("checking", "checking"), account("broker", "investment"), account("savings", "savings")
 	first := id(`INSERT INTO plaid_items (user_id, plaid_item_id, access_token_enc) VALUES ($1, 'm92-first', '\x00') RETURNING id`, user)
 	second := id(`INSERT INTO plaid_items (user_id, plaid_item_id, access_token_enc) VALUES ($1, 'm92-second', '\x00') RETURNING id`, user)
 	job := id(`INSERT INTO ingestion_jobs (user_id, account_id, source, file_name, status) VALUES ($1, $2, 'csv', 'may.csv', 'completed') RETURNING id`, user, checking)
@@ -57,10 +57,10 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 			VALUES ($1, $2, $3, 'bank', $4, $5, 'added', '2026-05-01', $6, 'request', $7::timestamptz, $7::timestamptz, $8, $9, NULLIF($10::bigint, 0), json_build_object('amount', $11::numeric, 'name', $12::text)) RETURNING id`,
 			user, item, account, key, product, digest, at, outcome, reason, transaction, amount, name)
 	}
-	evidence := func(source, key, decision string, job any, transaction int64, withdrawn bool) int64 {
+	evidence := func(account int64, source, key, decision string, job any, transaction int64, withdrawn bool) int64 {
 		return id(`INSERT INTO activity_evidence (user_id, account_id, source, source_key, digest, job_id, line, asset_id, amount, posted, transaction_id, decision, original, withdrawn_at)
 			VALUES ($1, $2, $3, $4, 'digest', $5, 3, $6, -7, '2026-05-01', NULLIF($7::bigint, 0), $8, '{"description":"LUNCH"}', CASE WHEN $9::boolean THEN now() END) RETURNING id`,
-			user, checking, source, key, job, usd, transaction, decision, withdrawn)
+			user, account, source, key, job, usd, transaction, decision, withdrawn)
 	}
 
 	dinner := entry(checking, usd, "-5", "plaid", "DINNER", "posted")
@@ -76,17 +76,31 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 	record(first, broker, "investment", "trade", "t", "20", "BUY", "booked", "", "2026-05-01", shares)
 	lunch := entry(checking, usd, "-7", "csv", "LUNCH", "")
 	record(first, checking, "bank", "lunch", "l", "7", "LUNCH", "linked", "", "2026-05-01", lunch)
-	evidence("csv", "line-3", "created", job, lunch, false)
-	evidence("csv", "undone", "created", job, 0, true)
-	evidence("plaid", "lunch", "linked", nil, lunch, false)
+	evidence(checking, "csv", "line-3", "created", job, lunch, false)
+	evidence(checking, "csv", "undone", "created", job, 0, true)
+	evidence(checking, "plaid", "lunch", "linked", nil, lunch, false)
 	record(first, checking, "bank", "unsure", "u", "7", "LUNCH", "pending_review", "", "2026-05-01", 0)
-	evidence("plaid", "unsure", "review", nil, 0, false)
+	evidence(checking, "plaid", "unsure", "review", nil, 0, false)
+	// Moved by the owner: the bank still reports it for the checking account.
+	rent := entry(savings, usd, "-8", "plaid", "RENT", "rent")
+	record(first, checking, "bank", "rent", "r", "8", "RENT", "booked", "", "2026-05-01", rent)
+	// A trade a file brought in and the bank reported too.
+	fileShares, fileCash := entry(broker, stock, "4", "csv", "BUY", ""), entry(broker, usd, "-40", "csv", "BUY", "")
+	if _, err := conn.Exec(`UPDATE transactions SET transfer_pair_id = CASE id WHEN $1 THEN $2::bigint ELSE $1 END WHERE id IN ($1, $2)`, fileShares, fileCash); err != nil {
+		t.Fatal(err)
+	}
+	evidence(broker, "csv", "line-4", "created", job, fileShares, false)
+	record(first, broker, "investment", "both", "b", "40", "BUY", "linked", "", "2026-05-01", fileShares)
+	evidence(broker, "plaid", "both", "linked", nil, fileShares, false)
 	groceries := entry(checking, usd, "-9", "csv", "GROCERIES", "")
 	if _, err := conn.Exec(`UPDATE transactions SET import_job_id = $1 WHERE id = $2`, job, groceries); err != nil {
 		t.Fatal(err)
 	}
 
 	mustMigrateTo(t, m, 92)
+	if got := id(`SELECT account_id FROM source_records WHERE source_key = 'rent' AND current`); got != checking {
+		t.Errorf("the record of a moved entry is in account %d, want %d: the next sync looks for it there", got, checking)
+	}
 	rows, err := conn.Query(`SELECT concat_ws(' ', s.source, s.source_key, CASE WHEN s.current THEN 'current' END, s.outcome, NULLIF(s.reason, ''), s.amount::float8, 'job=' || (s.job_id = $1)),
 			COALESCE(s.transaction_id, 0), COALESCE(s.cash_transaction_id, 0)
 		FROM source_records s ORDER BY s.source DESC, s.source_key, s.id`, job)
@@ -122,6 +136,9 @@ func TestMigration000092_OneTableForWhatSourcesSaid(t *testing.T) {
 		"plaid trade current booked 2":                                                {shares, cash},
 		"plaid lunch current linked -7":                                               {lunch, 0},
 		"plaid unsure current pending_review possible_overlap -7":                     {},
+		"plaid rent current booked -8":                                                {rent, 0},
+		"plaid both current linked -7":                                                {fileShares, fileCash},
+		"csv line-4 current booked -7 job=true":                                       {fileShares, fileCash},
 		"csv line-3 current booked -7 job=true":                                       {lunch, 0},
 		"csv undone booked -7 job=true":                                               {},
 		fmt.Sprintf("csv entry:%d current booked no_original -9 job=true", groceries): {groceries, 0},

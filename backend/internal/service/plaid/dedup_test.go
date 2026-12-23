@@ -116,6 +116,16 @@ func TestPlaidSync_NoDuplicatesOnReSync(t *testing.T) {
 		t.Errorf("sync #1: inserted=%d, want 2", r1.Inserted)
 	}
 
+	// The owner moves one to another account; the bank keeps reporting it for this one.
+	other := &model.Account{UserID: userID, Name: "Other", InstitutionSlug: "manual", AccountType: "savings", Currency: "USD", IsActive: true}
+	if err := g.Create(other).Error; err != nil {
+		t.Fatalf("seed other account: %v", err)
+	}
+	if err := g.Model(&model.Transaction{}).Where("user_id = ? AND description = ?", userID, "Stable charge A").
+		Update("account_id", other.ID).Error; err != nil {
+		t.Fatalf("move entry: %v", err)
+	}
+
 	// Simulate a cursor reset (account re-link, Plaid item recovery, etc.)
 	// by clearing the persisted cursor. Without dedup the same payload
 	// would now insert 2 more rows.

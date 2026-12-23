@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for [#939](https://github.com/gregwym/offbook/issues/939). Replaces where [ADR 0032](0032-activity-evidence.md), [ADR 0045](0045-one-connection-per-account.md) and [ADR 0046](0046-private-fields-with-their-rows.md) say records are stored and how an entry is recognized. Their rules for matching, taking over and undoing stay.
+Accepted for [#1077](https://github.com/gregwym/offbook/issues/1077). Replaces where [ADR 0032](0032-activity-evidence.md), [ADR 0045](0045-one-connection-per-account.md) and [ADR 0046](0046-private-fields-with-their-rows.md) say records are stored and how an entry is recognized. Their rules for matching, taking over and undoing stay.
 
 ## Context
 
