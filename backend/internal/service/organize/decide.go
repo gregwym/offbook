@@ -43,8 +43,11 @@ func (s suggestion) target() string {
 	return digest(s.category, nameKey(s.name), s.parent, strings.ToLower(s.newParent))
 }
 
-// decide settles what the ledger can answer by itself: the category it has,
-// or what service.Filer says. Everything else is a question for the model.
+const restoredReason = "You deleted this and the bank sent it again. Delete it in Transactions if it should not count."
+
+// decide settles what the ledger can answer by itself: what service.Filer
+// says for sure, or the category it has. Everything else is a question for
+// the model.
 func (b *book) decide(r *row) *group {
 	t := &r.Transaction
 	from := value(t.CategoryID)
@@ -52,44 +55,34 @@ func (b *book) decide(r *row) *group {
 		from = 0
 	}
 	merchant := merchantName(t)
-	g := &group{merchant: merchant, from: from, question: b.question(r, merchant)}
-	again := b.run != nil && b.run.Since != nil && !b.auto
-	switch {
-	case b.splits[t.ID]:
-		g.markOnly = true
-		return g
-	case b.cats.uncounted(from):
-		g.local = suggestion{category: from, source: fromCurrent, ready: true}
-		return g
-	case service.OwnerCategorized(t) && from != 0:
-		g.local = suggestion{category: from, source: fromCurrent, ready: true}
-		g.ask = again
-		return g
+	g := &group{
+		merchant: merchant, from: from, question: b.question(r, merchant),
+		unsettled: t.Unsettled(), restored: t.RestoredAfterUserDeleteAt != nil,
 	}
+	named := strings.TrimSpace(value(t.MerchantName)) != "" || transactionName(t) != ""
 	f := b.filer.Decide(t, r.bank, b.filer.Rule(t))
 	g.unsure = f.Unsure
-	if f.Category != 0 && !f.Unsure {
-		g.local = suggestion{category: f.Category, source: fromBank, ready: f.Sure, sure: f.Sure}
-		switch {
-		case f.Method == categorization.MethodRule:
+	switch {
+	case g.restored && from != 0:
+		g.local = suggestion{category: from, source: fromCurrent}
+	case f.Sure:
+		g.local = suggestion{category: f.Category, source: fromBank, ready: true, sure: true, reason: "The bank's own category"}
+		switch f.Method {
+		case categorization.MethodRule:
 			g.local.source, g.local.reason = fromRule, "Matches one of your rules"
-		case f.Method == service.MethodHistory:
+		case service.MethodHistory:
 			g.local.source, g.local.reason = fromHistory, "You chose this for the same merchant before"
-		case b.cats.uncounted(f.Category):
-			g.local.reason = "The bank reports a transfer between accounts"
-			g.local.ready = true
-			return g
-		case f.Sure:
-			g.local.reason = "The bank's own category"
-		default:
-			g.local.reason = "The bank's guess"
 		}
-		if f.Sure {
-			g.ask = again
-			return g
+		g.ask = !g.unsettled && named
+	case !g.unsettled:
+		g.local = suggestion{category: from, source: fromCurrent, ready: true}
+		g.ask = named
+	default:
+		if f.Category != 0 && !f.Unsure {
+			g.local = suggestion{category: f.Category, source: fromBank, reason: "The bank's guess"}
 		}
+		g.ask = named
 	}
-	g.ask = strings.TrimSpace(value(t.MerchantName)) != "" || transactionName(t) != ""
 	return g
 }
 
@@ -97,29 +90,37 @@ func (b *book) decide(r *row) *group {
 func (b *book) suggest(threshold float64) {
 	answers := b.resolve()
 	for _, g := range b.groups {
-		g.suggested = g.local
-		ai, ok := answers[g.question]
-		if !g.ask || !ok || ai.empty() {
-			if ok && g.local.empty() {
-				g.suggested.reason = ai.reason
-			}
-			continue
+		b.suggestFor(g, answers, threshold)
+		if g.restored {
+			// Whether it counts at all is for the owner to say.
+			g.suggested.ready, g.suggested.sure, g.suggested.reason = false, false, restoredReason
 		}
-		confident := threshold > 0 && ai.confidence >= threshold
-		if g.local.ready {
-			// Asked again about a settled category: only a confident,
-			// different answer is worth the owner's time.
-			if confident && ai.target() != g.local.target() {
-				g.suggested = ai
-				g.suggested.ready, g.suggested.sure = false, false
-			}
-			continue
-		}
-		g.suggested = ai
-		// Filed as a transfer, spending would drop out of reports. Money at a
-		// broker mostly is one.
-		left := b.cats.uncounted(ai.category) || b.cats.uncounted(ai.parent)
-		g.suggested.ready = confident && !g.unsure && (!left || g.rows[0].investment())
-		g.suggested.sure = g.suggested.ready
 	}
+}
+
+func (b *book) suggestFor(g *group, answers map[string]suggestion, threshold float64) {
+	g.suggested = g.local
+	ai, ok := answers[g.question]
+	if !g.ask || !ok || ai.empty() {
+		if ok && g.local.empty() {
+			g.suggested.reason = ai.reason
+		}
+		return
+	}
+	confident := threshold > 0 && ai.confidence >= threshold
+	if g.local.ready {
+		// Asked again about a settled category: only a confident,
+		// different answer is worth the owner's time.
+		if confident && ai.target() != g.local.target() {
+			g.suggested = ai
+			g.suggested.ready, g.suggested.sure = false, false
+		}
+		return
+	}
+	g.suggested = ai
+	// Filed as a transfer, spending would drop out of reports, unless the
+	// bank says so too. Money at a broker mostly is one.
+	left := b.cats.uncounted(ai.category) || b.cats.uncounted(ai.parent)
+	g.suggested.ready = confident && !g.unsure && (!left || g.rows[0].investment() || ai.target() == g.local.target())
+	g.suggested.sure = g.suggested.ready
 }

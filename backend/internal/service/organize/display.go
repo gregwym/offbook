@@ -20,12 +20,7 @@ func (b *book) waiting(g *group) bool {
 
 // open reports whether the owner still has something to decide.
 func (g *group) open() bool {
-	for i := range g.rows {
-		if g.rows[i].ReviewedAt == nil {
-			return true
-		}
-	}
-	return g.from == 0 || !g.suggested.empty() && g.suggested.category != g.from
+	return g.unsettled || !g.suggested.empty() && g.suggested.category != g.from
 }
 
 // display joins groups that ask the owner the same thing: one merchant, one
@@ -52,7 +47,7 @@ func (b *book) display() []Group {
 			targets[merchant][target] = true
 		}
 		waiting := b.waiting(g) && !g.local.ready
-		key := digest(merchant, target, g.markOnly, waiting, g.first().symbol)
+		key := digest(merchant, target, g.restored, waiting, g.first().symbol)
 		m := byKey[key]
 		if m == nil {
 			joined := *g
@@ -77,7 +72,7 @@ func (b *book) display() []Group {
 		first := m.rows[0].ID
 		v := Group{
 			Merchant: m.merchant, Direction: direction(m.first()), FromID: m.from, FromMixed: m.mixed, Reason: m.suggested.reason,
-			Pending: m.waiting, MarkOnly: m.markOnly,
+			Pending: m.waiting,
 		}
 		for i := range m.rows {
 			first = min(first, m.rows[i].ID)
@@ -113,7 +108,7 @@ func (t *row) view() Transaction {
 	out := Transaction{
 		ID: t.ID, Date: t.TransactionDate.Format("2006-01-02"), Name: name,
 		Amount: t.Amount.String(), Currency: t.symbol, AccountID: t.AccountID, CategoryID: t.CategoryID,
-		Unreviewed: t.ReviewedAt == nil,
+		Unsettled: t.Unsettled(),
 	}
 	if raw := squash(value(t.Description)); !strings.EqualFold(raw, name) {
 		out.BankDescription = raw

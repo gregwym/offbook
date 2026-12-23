@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Eye, SlidersHorizontal, X } from 'lucide-react'
+import { SlidersHorizontal, X } from 'lucide-react'
 import type { TransactionFilters } from '../../hooks/useTransactionFilters'
 import type { Account } from '../../types/account'
 import type { Category } from '../../types/category'
@@ -10,46 +10,29 @@ import { inputClass } from '../fieldStyles'
 // TransactionFilterBar narrows the list. A phone shows only the search and one
 // chip for each filter in use; the other fields open on request, so that the
 // list starts on the first screen. `scoped` is a list of one account or asset.
-export function TransactionFilterBar({ filters, scoped, accounts, categories, tags, reviewCount }: {
+export function TransactionFilterBar({ filters, scoped, accounts, categories, tags }: {
   filters: TransactionFilters
   scoped: boolean
   accounts: Account[]
   categories: Category[]
   tags: TagCount[]
-  reviewCount: number | null
 }) {
   const [open, setOpen] = useState(false)
-  const { chips, needsReview, tag } = filters
+  const { chips, tag } = filters
   const fieldClass = open ? 'block' : 'hidden md:block'
-  const pill = 'inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium'
-  const plain = 'border-gray-300 bg-surface text-gray-700 hover:bg-gray-50'
   return (
     <>
-      <div className="mt-4 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => filters.setNeedsReview(!needsReview)}
-          aria-pressed={needsReview}
-          className={`${pill} ${needsReview ? 'border-amber-400 bg-amber-50 text-amber-800' : plain}`}
-        >
-          <Eye size={12} />
-          Needs review
-          {reviewCount != null && reviewCount > 0 && (
-            <span className={needsReview ? 'text-amber-700' : 'text-gray-500'}>· {reviewCount}</span>
-          )}
-        </button>
-        <button
-          type="button"
-          onClick={() => setOpen((v) => !v)}
-          aria-expanded={open}
-          aria-controls="transaction-filters"
-          className={`${pill} md:hidden ${chips.length > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : plain}`}
-        >
-          <SlidersHorizontal size={12} />
-          Filters
-          {chips.length > 0 && <span className="text-indigo-700">· {chips.length}</span>}
-        </button>
-      </div>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-controls="transaction-filters"
+        className={`mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium md:hidden ${chips.length > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-gray-300 bg-surface text-gray-700 hover:bg-gray-50'}`}
+      >
+        <SlidersHorizontal size={12} />
+        Filters
+        {chips.length > 0 && <span className="text-indigo-700">· {chips.length}</span>}
+      </button>
 
       {chips.length > 0 && !open && (
         <ul aria-label="Active filters" className="mt-2 flex flex-wrap gap-1.5 md:hidden">

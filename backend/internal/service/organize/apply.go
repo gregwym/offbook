@@ -43,7 +43,7 @@ type Applied struct {
 	Refused []Refused `json:"refused,omitempty"`
 }
 
-// Apply saves the owner's decisions and marks the transactions reviewed.
+// Apply saves the owner's decisions. They count as chosen by hand.
 // Transactions deleted meanwhile are skipped.
 func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*Applied, error) {
 	out := &Applied{}
@@ -66,7 +66,7 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 		if err != nil {
 			return err
 		}
-		w := writer{tx: tx, run: model.RuleApplyRun{UserID: uid, Scope: repository.ApplyScopeOrganize}, now: s.now()}
+		w := writer{tx: tx, run: model.RuleApplyRun{UserID: uid, Scope: repository.ApplyScopeOrganize}}
 		created := map[string]int64{}
 		for _, d := range decisions {
 			// A new category is made only for transactions that are still
@@ -77,7 +77,7 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 			}
 			fits := false
 			for _, id := range d.TransactionIDs {
-				if !slices.ContainsFunc(rows, func(t model.Transaction) bool { return t.ID == id }) || !d.Keep && splits[id] {
+				if !slices.ContainsFunc(rows, func(t model.Transaction) bool { return t.ID == id }) || splits[id] {
 					out.Skipped = append(out.Skipped, id)
 				} else {
 					fits = true
@@ -102,18 +102,15 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 			}
 			for i := range rows {
 				t := &rows[i]
-				if splits[t.ID] && !d.Keep {
+				if splits[t.ID] {
 					continue
 				}
 				change := model.ChangeFromTransaction(t)
-				t.ReviewedAt = &w.now
-				if !splits[t.ID] {
-					if !d.Keep {
-						t.CategoryID = &category
-					}
-					// Leaving it uncategorized is a choice like any other.
-					t.CategorizationMethod, t.CategorizationRuleID = new("manual"), nil
+				if !d.Keep {
+					t.CategoryID = &category
 				}
+				// Leaving it uncategorized is a choice like any other.
+				t.CategorizationMethod, t.CategorizationRuleID = new("manual"), nil
 				if err := w.save(ctx, t, change); err != nil {
 					return err
 				}
@@ -134,7 +131,7 @@ func (s *Service) Apply(ctx context.Context, uid int64, decisions []Decision) (*
 // to make.
 func (s *Service) settle(ctx context.Context, b *book) error {
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		w := writer{tx: tx, run: model.RuleApplyRun{UserID: b.uid, Scope: repository.ApplyScopeAuto}, now: s.now()}
+		w := writer{tx: tx, run: model.RuleApplyRun{UserID: b.uid, Scope: repository.ApplyScopeAuto}}
 		for _, g := range b.groups {
 			to := g.suggested
 			if !to.sure || to.category == 0 {
@@ -157,12 +154,11 @@ func (s *Service) settle(ctx context.Context, b *book) error {
 			for i := range rows {
 				t := &rows[i]
 				// The owner or a sync got there first.
-				if t.ReviewedAt != nil || !t.UpdatedAt.Equal(seen[t.ID]) {
+				if !t.Unsettled() || !t.UpdatedAt.Equal(seen[t.ID]) {
 					continue
 				}
 				change := model.ChangeFromTransaction(t)
 				t.CategoryID, t.CategorizationMethod, t.CategorizationRuleID = &to.category, &method, nil
-				t.ReviewedAt = &w.now
 				if err := w.save(ctx, t, change); err != nil {
 					return err
 				}
@@ -186,7 +182,6 @@ type writer struct {
 	tx      *gorm.DB
 	run     model.RuleApplyRun
 	changes []model.RuleApplyChange
-	now     time.Time
 }
 
 func (w *writer) save(ctx context.Context, t *model.Transaction, before model.RuleApplyChange) error {

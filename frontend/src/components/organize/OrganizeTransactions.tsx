@@ -21,7 +21,9 @@ const link = 'min-h-10 font-medium text-indigo-700 disabled:text-gray-400'
 const primary = 'min-h-10 rounded-lg bg-indigo-600 px-4 py-2 font-medium text-white disabled:bg-gray-200 disabled:text-gray-600'
 const bar = 'flex flex-wrap items-center justify-between gap-2 rounded-xl border border-gray-200 px-4 py-2'
 
-export function OrganizeTransactions({ onChange, accountName }: {
+export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
+  // Shown on the button, so that open questions are seen without opening it.
+  unsettled?: number
   onChange: () => void
   accountName: (id: number) => string | undefined
 }) {
@@ -52,7 +54,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
 
   return <>
     <button type="button" disabled={!!busy} className="min-h-10 px-2 text-sm font-medium text-indigo-700 hover:underline" onClick={open}>
-      Organize transactions
+      Organize transactions{unsettled > 0 && ` · ${number(unsettled)}`}
     </button>
     {o.open && <ModalShell size="6xl" fullscreen aria-label="Organize transactions">
       <header className="shrink-0 border-b border-gray-200 px-5 pb-3 pt-2">
@@ -75,7 +77,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
         </div>}
         {o.message && <p role="status" className="rounded-xl bg-gray-50 p-4">{o.message}</p>}
         {saved && <>
-          <p role="status" className="rounded-xl bg-gray-50 p-4">{savedText(saved, view?.inbox)}</p>
+          <p role="status" className="rounded-xl bg-gray-50 p-4">{savedText(saved, view?.unsettled)}</p>
           {saved.refused.length > 0 && <div role="alert" className="space-y-2 rounded-xl bg-amber-50 p-4 text-amber-900">
             <p className="font-medium">These could not be saved. Your choices are still here.</p>
             <ul className="space-y-1">
@@ -111,7 +113,7 @@ export function OrganizeTransactions({ onChange, accountName }: {
             onChange={next => o.change({ ...draft, created: { ...draft.created, [p.key]: next } })} />)}
           {current === 1 && <ReviewTable rows={rows} options={view.options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName}
             onChange={o.change} onNew={isAdmin ? (key, name) => setAdding({ key, name }) : undefined} />}
-          {current === 2 && <Impact rows={selected} options={view.options} inbox={view.inbox} />}
+          {current === 2 && <Impact rows={selected} options={view.options} unsettled={view.unsettled} />}
         </>}
       </div>
       {reviewing && <footer className="shrink-0 border-t border-gray-200 p-4 text-sm">

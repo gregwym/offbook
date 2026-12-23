@@ -14,7 +14,7 @@ const run = (more: Partial<OrganizeRun> = {}): OrganizeRun => ({
 })
 
 // A stand-in server: `state.view` is what it suggests, `sent` what it was asked.
-// Applying leaves `rest` to review.
+// Applying leaves `rest` to organize.
 function serve(first: OrganizeView, applied: Partial<OrganizeApplied> = {}, rest = view([])) {
   const state = { view: first }
   const sent: [string, unknown?][] = []
@@ -93,9 +93,9 @@ it('applies ready suggestions and the owner’s choices together, then offers un
   expect(screen.getByText('Uncategorized → Dining')).toBeVisible()
   expect(screen.getByText('Budget · No active budget → Food')).toBeVisible()
   expect(screen.getByText('Uncategorized → Travel › Hotels')).toBeVisible()
-  expect(screen.getByText('Nothing left to review')).toBeVisible()
+  expect(screen.getByText('Nothing left to organize')).toBeVisible()
   press('Apply to 2 transactions')
-  expect(await screen.findByText('Saved 2 transactions. Nothing left to review.')).toBeVisible()
+  expect(await screen.findByText('Saved 2 transactions. Nothing left to organize.')).toBeVisible()
   expect(sent).toEqual([['apply', [
     { key: 'kiosk', transaction_ids: [2], category_id: 3 },
     { key: 'cafe', transaction_ids: [1], category_id: 1 },
@@ -120,7 +120,7 @@ it('keeps every choice through a reload, a failed save and a refused merchant', 
   press('Apply to 2 transactions')
   expect(await screen.findByText('The server could not save your choices. database is busy')).toBeVisible()
   press('Try again')
-  expect(await screen.findByText('Saved 1 transaction. 1 transaction still needs review.')).toBeVisible()
+  expect(await screen.findByText('Saved 1 transaction. 1 transaction left to organize.')).toBeVisible()
   expect(screen.getByRole('alert')).toHaveTextContent('Kiosk: That category no longer exists.')
   expect(sent).toHaveLength(1)
 
@@ -129,15 +129,15 @@ it('keeps every choice through a reload, a failed save and a refused merchant', 
   expect(screen.queryByRole('button', { name: 'Category for Cafe' })).toBeNull()
 })
 
-it('keeps what was split meanwhile for review, and does not save twice', async () => {
-  const { sent } = serve(view([cafe]), { updated: 0, run_id: null, skipped: [1] }, view([group('Cafe', [1], { mark_only: true })]))
+it('says what was split meanwhile, and does not save twice', async () => {
+  const { sent } = serve(view([cafe]), { updated: 0, run_id: null, skipped: [1] }, view([kiosk]))
   await open()
   press('Continue')
   server.use(http.get(`${API}/organize`, () => HttpResponse.json({ error: 'database is busy' }, { status: 503 }), { once: true }))
   press('Apply to 1 transaction')
   expect(await screen.findByText('The server could not load your transactions. database is busy')).toBeVisible()
   press('Try again')
-  expect(await screen.findByText(/^Nothing was saved\. 1 transaction was removed or split .* 1 transaction still needs review\.$/)).toBeVisible()
+  expect(await screen.findByText(/^Nothing was saved\. 1 transaction was removed or split .* 1 transaction left to organize\.$/)).toBeVisible()
   expect(screen.getByRole('button', { name: 'Review the rest' })).toBeVisible()
   expect(sent).toHaveLength(1)
 })
@@ -250,12 +250,10 @@ it('applies a category suggestion on its own and moves choices with a merge', as
   expect(box('Kiosk')).toBeChecked()
 })
 
-it('shows one merchant’s transactions, lets one be left out, and marks splits reviewed only', async () => {
+it('shows one merchant’s transactions, and lets one be left out', async () => {
   const shop = { ...group('Shop', [1, 2, 3], { from_id: 1, suggestion: { category_id: 2 }, source: 'ai', confidence: .6 }) }
-  serve(view([shop, group('Split', [4], { mark_only: true, from_id: 1 }), { ...group('Cash', []), transactions: [entry(5, { currency: 'CAD' }), entry(6)] }]))
+  serve(view([shop, { ...group('Cash', []), transactions: [entry(5, { currency: 'CAD' }), entry(6)] }]))
   await open()
-  expect(screen.queryByRole('button', { name: 'Category for Split' })).toBeNull()
-  expect(screen.getByText('Split · marks reviewed only')).toBeVisible()
   fireEvent.click(box('Shop'))
   press('Show transactions for Shop')
   fireEvent.click(screen.getByRole('checkbox', { name: 'Select Entry 2 2' }))

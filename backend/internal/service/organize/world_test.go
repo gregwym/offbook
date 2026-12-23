@@ -130,9 +130,12 @@ func onDay(day int) change {
 func described(s string) change { return func(t *model.Transaction) { t.Description = &s } }
 func inAccount(id int64) change { return func(t *model.Transaction) { t.AccountID = id } }
 func filed(category int64, method string) change {
-	return func(t *model.Transaction) { t.CategoryID, t.CategorizationMethod = &category, &method }
+	return func(t *model.Transaction) {
+		if t.CategorizationMethod = &method; category != 0 {
+			t.CategoryID = &category
+		}
+	}
 }
-func reviewed(t *model.Transaction) { t.ReviewedAt = new(time.Now().Add(-time.Hour)) }
 
 func (w *world) spend(merchant, amount string, changes ...change) *model.Transaction {
 	w.Helper()

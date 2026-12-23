@@ -37,7 +37,6 @@ type RuleApplyChange struct {
 	PrevCategorizationRuleID *int64     `json:"prev_categorization_rule_id"`
 	PrevMerchantName         *string    `json:"prev_merchant_name"`
 	PrevHiddenAt             *time.Time `json:"prev_hidden_at"`
-	PrevReviewedAt           *time.Time `json:"prev_reviewed_at"`
 	PrevTags                 Tags       `gorm:"type:text[];not null;default:'{}'" json:"prev_tags"`
 	PrevAutoTags             Tags       `gorm:"type:text[];not null;default:'{}'" json:"prev_auto_tags"`
 	AppliedUpdatedAt         time.Time  `gorm:"not null" json:"applied_updated_at"`
@@ -56,7 +55,6 @@ func ChangeFromTransaction(t *Transaction) RuleApplyChange {
 		PrevCategorizationRuleID: t.CategorizationRuleID,
 		PrevMerchantName:         t.MerchantName,
 		PrevHiddenAt:             t.HiddenAt,
-		PrevReviewedAt:           t.ReviewedAt,
 		PrevTags:                 tags,
 		PrevAutoTags:             append(Tags{}, t.AutoTags...),
 	}

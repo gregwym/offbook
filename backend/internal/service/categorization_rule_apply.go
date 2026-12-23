@@ -22,11 +22,10 @@ type ApplyResult struct {
 	// rather than calling every update a re-categorization. A row counts
 	// once per action it gets; a row whose only change is the rule
 	// provenance counts in none.
-	Recategorized  int `json:"recategorized"`
-	Renamed        int `json:"renamed"`
-	Hidden         int `json:"hidden"`
-	MarkedReviewed int `json:"marked_reviewed"`
-	Tagged         int `json:"tagged"`
+	Recategorized int `json:"recategorized"`
+	Renamed       int `json:"renamed"`
+	Hidden        int `json:"hidden"`
+	Tagged        int `json:"tagged"`
 	// DryRun is true when nothing was written; Updated and the per-action
 	// counts then describe the rows that would change.
 	DryRun bool `json:"dry_run"`
@@ -46,9 +45,6 @@ func (r *ApplyResult) count(d categorization.Decision, t *model.Transaction) {
 	}
 	if d.HideChanged(t) {
 		r.Hidden++
-	}
-	if d.ReviewChanged(t) {
-		r.MarkedReviewed++
 	}
 	if d.TagsChanged(t) {
 		r.Tagged++
@@ -176,7 +172,7 @@ func (s *CategorizationRuleService) ApplyRuns(ctx context.Context, userID int64)
 }
 
 // UndoApply reverts one apply run (#565): every row it changed
-// gets its prior category, provenance, merchant, hidden, review and tag state
+// gets its prior category, provenance, merchant, hidden and tag state
 // back, in one DB transaction. A row modified since the run (a manual edit, a
 // sync merge, a later rule at import) is kept as it is and counted in
 // RowsKept, so a later run over other rows does not stand in the way. Amounts

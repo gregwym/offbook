@@ -27,9 +27,6 @@ type CategorizationRule struct {
 	// HideMatches hides the flow rows this rule wins from spending, income,
 	// budgets and merchant reports (#536). A rule never unhides.
 	HideMatches bool `gorm:"not null;default:false" json:"hide_matches"`
-	// MarkReviewed marks the flow rows this rule wins reviewed, so they skip
-	// the Needs review inbox (#538). A rule never un-reviews.
-	MarkReviewed bool `gorm:"not null;default:false" json:"mark_reviewed"`
 	// AddTags are added to the flow rows this rule wins, skipping tags the
 	// row already has (#546). A rule never removes a tag.
 	AddTags Tags `gorm:"type:text[];not null;default:'{}'" json:"add_tags"`

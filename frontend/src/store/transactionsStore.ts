@@ -4,7 +4,6 @@ import {
   createTransaction as apiCreate,
   deleteTransaction as apiDelete,
   listTransactions,
-  setTransactionsReviewed,
   undoBulkEdit as apiUndoBulkEdit,
   updateTransaction as apiUpdate,
   type TransactionListFilter,
@@ -30,9 +29,6 @@ type State = {
   // Pagination: 0-based page; computed offset = page * pageSize.
   page: number
   pageSize: number
-  // Review writes still in flight (#633). The inbox must not claim "all
-  // caught up" while the server has not yet saved that state.
-  reviewPending: number
 
   fetch: () => Promise<void>
   setFilter: (f: TransactionListFilter) => void
@@ -42,11 +38,9 @@ type State = {
   setCategory: (id: number, categoryID: number | null) => Promise<void>
   update: (id: number, input: UpdateTransactionInput) => Promise<Transaction>
   remove: (id: number) => Promise<void>
-  // Optimistic bulk review/undo (#424). In the review inbox (filter.reviewed
-  // === false) reviewed rows leave the list immediately; reverts on failure.
-  // Writes are sent one at a time in click order, so the last action is the
-  // one the server keeps (#633).
-  markReviewed: (ids: number[], reviewed: boolean) => Promise<void>
+  // How many transactions of any account nobody is sure about yet, once the
+  // changes under way are saved.
+  countUnsettled: () => Promise<number>
   // Bulk category / hide edit and its undo (#567). Both reload the page
   // afterwards, since the edit can move rows in or out of the active filter.
   // Errors land in `error` and are rethrown.
@@ -55,11 +49,6 @@ type State = {
 }
 
 const PAGE_SIZE = 50
-
-// Tail of the review-write chain (#633). Each markReviewed POST waits for the
-// previous one to settle, so an Undo and a quick re-review can't reach the
-// server out of order.
-let reviewChain: Promise<unknown> = Promise.resolve()
 
 // The rows as they are now, with those of a failed write as they were before.
 function restored(before: Transaction[], now: Transaction[], failed: Set<number>): Transaction[] {
@@ -92,7 +81,6 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
   filter: scope ?? {},
   page: 0,
   pageSize: PAGE_SIZE,
-  reviewPending: 0,
 
   fetch: (() => {
     let fetchSeq = 0
@@ -111,7 +99,7 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
         })
         if (seq !== fetchSeq) return
         if (seen !== writes) return get().fetch()
-        // A write elsewhere (review, bulk edit, delete) can shrink the list
+        // A write elsewhere (bulk edit, delete) can shrink the list
         // so the page we asked for no longer exists (#708). Step back to the
         // last real page instead of showing an empty page with no way back.
         const last = lastPage(total, pageSize)
@@ -155,15 +143,12 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
   setCategory: async (id, categoryID) => {
     const before = get().transactions
     const filterMethod = get().filter.categorization_method
-    // Picking a category server-side flips categorization_method to
-    // 'manual' (clearing it nulls the method out). Mirror that locally
-    // so a row immediately leaves the "Needs review" view per the v6 §04
-    // acceptance criterion — no full reload.
-    const newMethod: string | null = categoryID === null ? null : 'manual'
+    // Picking or clearing a category is the owner's choice: the server sets
+    // categorization_method to 'manual'. Mirror that without a full reload.
     const next = before
       .map((t) =>
         t.id === id
-          ? { ...t, category_id: categoryID, categorization_method: newMethod ?? undefined }
+          ? { ...t, category_id: categoryID, categorization_method: 'manual' }
           : t,
       )
       // If the active filter restricts to a different method (e.g.
@@ -220,43 +205,9 @@ export const createTransactionsStore = (scope?: TransactionScope) => {
     }
   },
 
-  markReviewed: async (ids, reviewed) => {
-    const { transactions: before, total: totalBefore, filter } = get()
-    const idSet = new Set(ids)
-    const stamp = new Date().toISOString()
-    let next = before.map((t) =>
-      idSet.has(t.id) ? { ...t, reviewed_at: reviewed ? (t.reviewed_at ?? stamp) : null } : t,
-    )
-    let total = totalBefore
-    if (filter.reviewed !== undefined) {
-      const leaving = next.filter((t) => idSet.has(t.id) && (t.reviewed_at != null) !== filter.reviewed)
-      next = next.filter((t) => !leaving.includes(t))
-      total = Math.max(0, totalBefore - leaving.length)
-    }
-    set({ transactions: next, total, error: null, reviewPending: get().reviewPending + 1 })
-    const write = track(reviewChain.then(() => setTransactionsReviewed(ids, reviewed)))
-    reviewChain = write.catch(() => undefined)
-    let ok = false
-    try {
-      await write
-      ok = true
-    } catch (err) {
-      set({ transactions: restored(before, get().transactions, idSet), total: get().total + totalBefore - total, error: errMsg(err) })
-      throw err
-    } finally {
-      const pending = get().reviewPending - 1
-      const s = get()
-      // The rows on screen all left the filter but more still match it
-      // (e.g. the sole row on page 2 of 51, #708): reload a real page
-      // rather than announce an empty inbox. Only once the last queued
-      // write has landed, so the reload sees every saved review.
-      if (ok && pending === 0 && s.transactions.length === 0 && s.total > 0) {
-        set({ reviewPending: 0, page: Math.min(s.page, lastPage(s.total, s.pageSize)), loading: true })
-        void get().fetch()
-      } else {
-        set({ reviewPending: pending })
-      }
-    }
+  countUnsettled: async () => {
+    while (underWay.size > 0) await Promise.allSettled(underWay)
+    return (await listTransactions({ unsettled: true, limit: 1 })).total
   },
 
   remove: async (id) => {

@@ -26,7 +26,7 @@ var (
 	ErrRenameTooLong      = inputError("rename_merchant must be at most 200 characters")
 	ErrUnknownRuleAccount = inputError("account does not exist")
 	ErrInvalidAmountRange = inputError("amount_min and amount_max must be >= 0 and amount_min <= amount_max")
-	ErrRuleHasNoAction    = inputError("rule must set a category, rename the merchant, add tags, hide or mark reviewed")
+	ErrRuleHasNoAction    = inputError("rule must set a category, rename the merchant, add tags or hide")
 	// ErrRuleApplyRunNotFound: no such apply run for this user (#565).
 	ErrRuleApplyRunNotFound = inputError("rule apply run not found")
 	// ErrRuleApplyNotUndoable: the run was already undone (#565).
@@ -60,8 +60,6 @@ type CreateRuleInput struct {
 	RenameMerchant *string
 	// HideMatches hides the flow rows the rule wins (#536).
 	HideMatches bool
-	// MarkReviewed marks the flow rows the rule wins reviewed (#538).
-	MarkReviewed bool
 	// AddTags are added to the flow rows the rule wins (#546).
 	AddTags []string
 	// AccountID narrows the rule to one of the user's accounts (#550).
@@ -89,9 +87,6 @@ type UpdateRuleInput struct {
 	// HideMatches turns hiding on or off (#536). Turning it off leaves
 	// already-hidden rows hidden.
 	HideMatches *bool
-	// MarkReviewed turns review marking on or off (#538). Turning it off
-	// leaves already-reviewed rows reviewed.
-	MarkReviewed *bool
 	// AddTags replaces the rule's tags (#546); nil leaves them alone, an
 	// empty list clears them. Rows keep tags the rule already added.
 	AddTags *[]string
@@ -170,7 +165,6 @@ func (s *CategorizationRuleService) Create(ctx context.Context, userID int64, in
 		IsActive:       true,
 		RenameMerchant: normRename(in.RenameMerchant),
 		HideMatches:    in.HideMatches,
-		MarkReviewed:   in.MarkReviewed,
 		AccountID:      in.AccountID,
 		AmountMin:      in.AmountMin,
 		AmountMax:      in.AmountMax,
@@ -239,9 +233,6 @@ func (s *CategorizationRuleService) Update(ctx context.Context, userID, id int64
 	}
 	if in.HideMatches != nil {
 		r.HideMatches = *in.HideMatches
-	}
-	if in.MarkReviewed != nil {
-		r.MarkReviewed = *in.MarkReviewed
 	}
 	if in.AddTags != nil {
 		if err := s.setAddTags(ctx, r, *in.AddTags); err != nil {
@@ -416,7 +407,7 @@ func (s *CategorizationRuleService) validate(ctx context.Context, r *model.Categ
 	}
 
 	if r.CategoryID == nil {
-		if r.RenameMerchant == nil && !r.HideMatches && !r.MarkReviewed && len(r.AddTags) == 0 {
+		if r.RenameMerchant == nil && !r.HideMatches && len(r.AddTags) == 0 {
 			return ErrRuleHasNoAction
 		}
 		return nil

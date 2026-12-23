@@ -7,7 +7,6 @@ import (
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/shopspring/decimal"
 
@@ -20,7 +19,7 @@ import (
 // #696: a bank-synced row the user deleted must not silently reappear. Policy
 // (b): when the bank sends it again (pending -> posted under a new ID, or the
 // same ID re-added), the row comes back once, unreviewed, stamped with
-// restored_after_user_delete_at so Needs review explains why.
+// restored_after_user_delete_at so Organize asks and explains why.
 func TestService_SyncTransactions_UserDeletedRowReturnsUnreviewed(t *testing.T) {
 	cases := []struct {
 		name string
@@ -118,10 +117,14 @@ func TestService_SyncTransactions_UserDeletedRowReturnsUnreviewed(t *testing.T) 
 			if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, "ptx-a").First(&first).Error; err != nil {
 				t.Fatalf("fetch: %v", err)
 			}
-			// The user reviewed it, then deleted it from the Transactions page.
+			var chosen model.Category
+			if err := g.Where("slug = ?", "shopping").First(&chosen).Error; err != nil {
+				t.Fatal(err)
+			}
+			// The user chose a category, then deleted it from the Transactions page.
 			if err := g.Model(&model.Transaction{}).Where("id = ?", first.ID).
-				Update("reviewed_at", time.Now().UTC()).Error; err != nil {
-				t.Fatalf("review: %v", err)
+				Updates(map[string]any{"category_id": chosen.ID, "categorization_method": "manual"}).Error; err != nil {
+				t.Fatalf("categorize: %v", err)
 			}
 			if err := txRepo.SoftDelete(context.Background(), userID, first.ID); err != nil {
 				t.Fatalf("user delete: %v", err)
@@ -152,8 +155,8 @@ func TestService_SyncTransactions_UserDeletedRowReturnsUnreviewed(t *testing.T) 
 			if got.PlaidTransactionID == nil || *got.PlaidTransactionID != tc.wantPTID {
 				t.Errorf("plaid_transaction_id = %v, want %s", got.PlaidTransactionID, tc.wantPTID)
 			}
-			if got.ReviewedAt != nil {
-				t.Error("reviewed_at kept: a row the user deleted must come back into Needs review")
+			if got.CategoryID == nil || *got.CategoryID != chosen.ID || !got.Unsettled() {
+				t.Errorf("category %v by %v, want the chosen one as a guess", got.CategoryID, got.CategorizationMethod)
 			}
 			if got.RestoredAfterUserDeleteAt == nil {
 				t.Error("restored_after_user_delete_at not set: the UI can't explain why the row came back")

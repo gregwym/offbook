@@ -45,7 +45,7 @@ test.describe('delete a bank-synced transaction', () => {
     let dialog = page.getByRole('dialog', { name: 'Delete this bank transaction?' })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('when this pending charge posts')
-    await expect(dialog).toContainText('Needs review')
+    await expect(dialog).toContainText('Organize transactions')
     await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
     for (const name of ['Cancel', 'Hide instead', 'Delete']) {
       const box = await dialog.getByRole('button', { name, exact: true }).boundingBox()
@@ -66,8 +66,8 @@ test.describe('delete a bank-synced transaction', () => {
     await expect(dialog).toBeHidden()
     await expect(rowOf('QADEL Streaming')).toHaveCount(0)
     await expect(page.getByText('3 total', { exact: true })).toBeVisible()
-    // Every row left is unreviewed (the hidden one too), so the chip says 3.
-    await expect(page.getByRole('button', { name: /Needs review/ })).toContainText('· 3')
+    // Organize asks about the two that still count; the hidden one is settled.
+    await expect(page.getByRole('button', { name: 'Organize transactions · 2' })).toBeVisible()
 
     // Manual row: plain confirm, no sync warning, Cancel keeps it.
     await rowAction(page, 'QADEL Cash Gift', 'Delete QADEL Cash Gift')
@@ -96,7 +96,7 @@ function markSynced(id: number, pending: boolean, restored = false) {
   const url = process.env.ACCEPTANCE_DATABASE_URL ?? 'postgres://offbook:offbook@localhost:15432/offbook_qa'
   const n = Number(id)
   const sql = `UPDATE transactions SET source = 'plaid', plaid_transaction_id = 'qa-del-${n}', pending = ${pending}` +
-    (restored ? ', reviewed_at = NULL, restored_after_user_delete_at = NOW()' : '') + ` WHERE id = ${n}`
+    (restored ? ', restored_after_user_delete_at = NOW()' : '') + ` WHERE id = ${n}`
   execFileSync('psql', [url, '-v', 'ON_ERROR_STOP=1', '-qc', sql])
 }
 

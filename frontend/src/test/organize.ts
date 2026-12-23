@@ -3,7 +3,7 @@ import type { OrganizeGroup, OrganizeTransaction, OrganizeView } from '../types/
 // Builders for Organize test data; pass only what a test is about.
 export const entry = (id: number, more: Partial<OrganizeTransaction> = {}): OrganizeTransaction => ({
   id, date: '2026-05-02', name: `Entry ${id}`, bank_description: `BANK ${id}`, amount: '-10', currency: 'USD',
-  account_id: 1, category_id: null, unreviewed: true, ...more,
+  account_id: 1, category_id: null, unsettled: true, ...more,
 })
 
 export const group = (merchant: string, ids: number[], more: Partial<OrganizeGroup> = {}): OrganizeGroup => ({
@@ -18,6 +18,6 @@ export const view = (groups: OrganizeGroup[], more: Partial<OrganizeView> = {}):
     { id: 2, name: 'Travel', can_parent: true, budget: '' },
     { id: 3, name: 'Hotels', parent_id: 2, can_parent: false, budget: '' },
   ],
-  inbox: groups.flatMap(g => g.transactions).filter(t => t.unreviewed).length,
+  unsettled: groups.flatMap(g => g.transactions).filter(t => t.unsettled).length,
   pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null, ...more,
 })

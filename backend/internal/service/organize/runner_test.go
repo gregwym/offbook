@@ -17,7 +17,7 @@ func (w *world) automatic() { w.target.Since = new(time.Now().Add(-24 * time.Hou
 func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	w := newWorld(t)
 	w.automatic()
-	w.spend("Known", "-1", filed(w.category("groceries"), "manual"), reviewed)
+	w.spend("Known", "-1", filed(w.category("groceries"), "manual"))
 	sure, unsure, creates, known := w.spend("Sure", "-1"), w.spend("Unsure", "-2"), w.spend("Creates", "-3"), w.spend("Known", "-4")
 	moved := w.spend("Moved", "-7")
 	bank := w.bank(w.spend("Bank", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
@@ -29,7 +29,7 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	// Leaving income and spending is for the owner to confirm.
 	w.model.verdicts["MOVED"] = categorization.Verdict{CategorySlug: "transfer", Confidence: 0.95}
 	w.pass()
-	if row := w.read(sure.ID); value(row.CategoryID) != w.category("shopping") || value(row.CategorizationMethod) != fromAI || row.ReviewedAt == nil {
+	if row := w.read(sure.ID); value(row.CategoryID) != w.category("shopping") || value(row.CategorizationMethod) != fromAI {
 		t.Errorf("sure: %+v", row)
 	}
 	if row := w.read(known.ID); value(row.CategorizationMethod) != fromHistory {
@@ -39,7 +39,7 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 		t.Errorf("bank: %+v", row)
 	}
 	for _, txn := range []*model.Transaction{unsure, creates, moved, guess, old} {
-		if row := w.read(txn.ID); row.CategoryID != nil || row.ReviewedAt != nil {
+		if row := w.read(txn.ID); row.CategoryID != nil || !row.Unsettled() {
 			t.Errorf("%s was filed: %+v", *txn.MerchantName, row)
 		}
 	}
@@ -353,7 +353,7 @@ func TestEstimateMatchesTheRun(t *testing.T) {
 	w := newWorld(t)
 	w.svc.Batch = 2
 	for i := range 5 {
-		w.spend(fmt.Sprintf("Shop %c", 'A'+i), "-1", filed(w.category("shopping"), "manual"), reviewed)
+		w.spend(fmt.Sprintf("Shop %c", 'A'+i), "-1", filed(w.category("shopping"), "ai"))
 	}
 	e, err := w.svc.Estimate(w.Context(), w.user)
 	w.ok(err)

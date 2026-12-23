@@ -45,8 +45,6 @@ func (h *TransactionHandler) Register(g *gin.RouterGroup) {
 	g.GET("/transactions/:id", h.Get)
 	g.PATCH("/transactions/:id", h.Update)
 	g.DELETE("/transactions/:id", h.Delete)
-	// Bulk review state (#424).
-	g.POST("/transactions/review", h.SetReviewed)
 	// Bulk category / hide edit and its undo (#567).
 	g.POST("/transactions/bulk-edit", h.BulkEdit)
 	g.POST("/transactions/bulk-edit/undo", h.BulkUndo)
@@ -147,24 +145,17 @@ func (h *TransactionHandler) List(c *gin.Context) {
 		// Only the values the model already constrains are allowed —
 		// kept narrow to avoid a surprise filter against arbitrary strings.
 		switch v {
-		case "plaid_default", "rule", "manual", "history", "ai":
+		case "plaid_default", "rule", "manual", "history", "ai", "guess":
 			f.CategorizationMethod = v
 		default:
 			c.JSON(http.StatusBadRequest, gin.H{
-				"error": "categorization_method must be one of plaid_default, rule, manual, history, ai",
+				"error": "categorization_method must be one of plaid_default, rule, manual, history, ai, guess",
 				"code":  "INVALID_REQUEST",
 			})
 			return
 		}
 	}
-	if v := c.Query("reviewed"); v != "" {
-		b, err := strconv.ParseBool(v)
-		if err != nil {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "reviewed must be true or false", "code": "INVALID_REQUEST"})
-			return
-		}
-		f.Reviewed = &b
-	}
+	f.Unsettled = c.Query("unsettled") == "true"
 	f.Search = c.Query("search")
 	f.Tag = strings.TrimSpace(c.Query("tag"))
 	if v := c.Query("spending"); v != "" {
@@ -327,7 +318,6 @@ type updateTransactionRequest struct {
 	TransactionDate *string          `json:"transaction_date"`
 	PostedDate      *string          `json:"posted_date"`
 	Notes           *string          `json:"notes"`
-	Reviewed        *bool            `json:"reviewed"`
 	Hidden          *bool            `json:"hidden"`
 	Tags            *[]string        `json:"tags"`
 }
@@ -349,7 +339,6 @@ func (h *TransactionHandler) Update(c *gin.Context) {
 		Description:   req.Description,
 		MerchantName:  req.MerchantName,
 		Notes:         req.Notes,
-		Reviewed:      req.Reviewed,
 		Hidden:        req.Hidden,
 		Tags:          req.Tags,
 	}

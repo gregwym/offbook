@@ -127,17 +127,17 @@ func (r ClassificationRepository) ForgetUnusable(ctx context.Context, runID int6
 	return r.db.WithContext(ctx).Where("run_id = ? AND unusable", runID).Delete(&model.ClassificationAnswer{}).Error
 }
 
-// UsersWithNewRows lists users with unreviewed transactions added since a
-// moment.
+// UsersWithNewRows lists users with unsettled transactions added since
+// a moment.
 func (r ClassificationRepository) UsersWithNewRows(ctx context.Context, since time.Time) ([]int64, error) {
 	var ids []int64
 	err := r.newRows(ctx, since).Distinct().Order("user_id").Pluck("user_id", &ids).Error
 	return ids, err
 }
 
-// NewRows lists the rows automatic classification may settle: posted,
-// visible, unreviewed cash flows added since a moment, outside Transfer and
-// splits, that the owner did not take back from an earlier automatic run.
+// NewRows lists the rows automatic classification may settle: unsettled ones
+// added since a moment that the owner neither deleted before nor took back
+// from an earlier automatic run.
 func (r ClassificationRepository) NewRows(ctx context.Context, uid int64, since time.Time) ([]model.Transaction, error) {
 	var rows []model.Transaction
 	err := r.newRows(ctx, since).Where("transactions.user_id = ?", uid).Order("transactions.id").Find(&rows).Error
@@ -145,30 +145,26 @@ func (r ClassificationRepository) NewRows(ctx context.Context, uid int64, since 
 }
 
 func (r ClassificationRepository) newRows(ctx context.Context, since time.Time) *gorm.DB {
-	return ordinaryFlows(r.db.WithContext(ctx).Model(&model.Transaction{})).
-		Where("transactions.reviewed_at IS NULL AND COALESCE(transactions.categorization_method, 'plaid_default') = 'plaid_default'").
+	return unsettled(r.db.WithContext(ctx).Model(&model.Transaction{})).
+		Where("transactions.restored_after_user_delete_at IS NULL").
 		Where("transactions.created_at >= ? AND transactions.transaction_date >= ?", since, since.UTC().Format(time.DateOnly)).
 		Where(`NOT EXISTS (SELECT 1 FROM rule_apply_changes c JOIN rule_apply_runs u ON u.id = c.run_id
 			WHERE c.transaction_id = transactions.id AND u.scope = ? AND u.undone_at IS NOT NULL)`, ApplyScopeAuto)
 }
 
-// Rows lists what the owner can decide: the unreviewed inbox and investment
-// activity without a category. With since, also every other visible flow the
-// owner has not settled from then on. Trades file themselves (ADR 0047).
-func (r ClassificationRepository) Rows(ctx context.Context, uid int64, since *time.Time) ([]model.Transaction, error) {
-	inbox := (&transactionRepo{db: r.db}).filtered(ctx, uid, TransactionFilter{Reviewed: new(false)}).Select("id")
-	open := r.db.Where("t.source = 'plaid' AND t.category_id IS NULL AND t.categorization_method IS NULL")
-	if since != nil {
-		open = r.db.Where("NOT txn_in_uncounted_category(t.category_id) AND (t.reviewed_at IS NULL OR t.reviewed_at < ?)", *since)
+// Rows lists the unsettled transactions. With everything also those that a
+// bank, a model or an earlier choice filed, outside Transfer and trades. What
+// the owner chose, by hand or by rule, is never asked about.
+func (r ClassificationRepository) Rows(ctx context.Context, uid int64, everything bool) ([]model.Transaction, error) {
+	q := r.db.WithContext(ctx).Model(&model.Transaction{}).Where("transactions.user_id = ?", uid)
+	if everything {
+		q = wholeFlows(q).Where(unsettledCategory + ` OR transactions.categorization_method NOT IN ('manual', 'rule')
+			AND NOT txn_in_uncounted_category(transactions.category_id)`)
+	} else {
+		q = unsettled(q)
 	}
 	var rows []model.Transaction
-	err := r.db.WithContext(ctx).Table("transactions AS t").
-		Where("t.user_id = ? AND t.deleted_at IS NULL", uid).
-		Where(r.db.Where("t.id IN (?)", inbox).Or(r.db.
-			Where("t.kind = ? AND NOT t.pending AND t.hidden_at IS NULL AND t.restored_after_user_delete_at IS NULL", model.KindFlow).
-			Where("NOT EXISTS (SELECT 1 FROM transaction_splits s WHERE s.transaction_id = t.id)").
-			Where(open))).
-		Order("t.id").Find(&rows).Error
+	err := q.Order("transactions.id").Find(&rows).Error
 	return rows, err
 }
 

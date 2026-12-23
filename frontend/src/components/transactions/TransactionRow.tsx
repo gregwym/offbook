@@ -1,4 +1,4 @@
-import { Check, Eye, EyeOff, Pencil, Scissors, Sparkles, Tag, Trash2 } from 'lucide-react'
+import { Eye, EyeOff, Pencil, Scissors, Sparkles, Tag, Trash2 } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { AmountDisplay } from '../AmountDisplay'
 import { CategoryPicker } from '../CategoryPicker'
@@ -35,11 +35,10 @@ type RowProps = {
   onEditDetails?: () => void
   onTagClick?: (tag: string) => void
   onDelete: () => void
-  // Review state (#424). Absent for rows that don't take part in review
-  // (legs of an expanded paired trade).
+  // Absent for rows that can't be edited together (legs of an expanded
+  // paired trade).
   selected?: boolean
   onSelect?: () => void
-  onToggleReviewed?: () => void
   // Optional indent for rows rendered as legs of an expanded paired
   // trade. Keeps the visual hierarchy clear.
   indented?: boolean
@@ -47,7 +46,7 @@ type RowProps = {
 
 const PENDING_HINT = 'Your bank hasn’t posted this yet. Your edits will carry over when it posts.'
 
-export function TransactionRow({ tx, focused, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, indented, selected, onSelect, onToggleReviewed }: RowProps) {
+export function TransactionRow({ tx, focused, account, showAccount = true, asset, categories, currentCategory, onCategoryChange, onNewCategory, onCreateRule, onSplit, onToggleHidden, onEditTags, onEditDetails, onTagClick, onDelete, indented, selected, onSelect }: RowProps) {
   // Per ADR-0013, the unit on a transaction is asset_id. A cash row falls back
   // to the account currency for older rows without an id; a security row only
   // uses its own symbol, never the account currency while that symbol loads.
@@ -66,8 +65,6 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
   // ordinary flow — flag them visually and link to the per-account
   // reconciliation view (#370) rather than letting them blend into spending.
   const isReconciling = tx.kind === 'opening_balance' || tx.kind === 'adjustment'
-  const reviewable = onToggleReviewed != null && tx.kind === 'flow'
-  const unreviewed = reviewable && tx.reviewed_at == null
   const label = tx.description ?? tx.merchant_name ?? 'transaction'
   // Rows lead with the name the user recognises (#579); the raw bank string
   // stays in its own column (desktop) or the meta line (phone).
@@ -81,8 +78,9 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
     (tx.hidden_at != null || !uncounted(tx, currentCategory))
   const hidden = hideable && tx.hidden_at != null
   // A bank row the user deleted that sync brought back (#696): say why it's
-  // here until it's reviewed.
-  const restoredAfterDelete = tx.restored_after_user_delete_at != null && tx.reviewed_at == null
+  // here until the user files it.
+  const restoredAfterDelete = tx.restored_after_user_delete_at != null &&
+    (tx.categorization_method === 'guess' || (tx.categorization_method == null && tx.category_id == null))
   const splittable = onSplit != null && tx.kind === 'flow'
   const stale = splitCount > 0 && tx.splits_need_attention === true
   // Transfers and trades are excluded from spending/income/budgets
@@ -133,9 +131,9 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
     { key: 'delete', ariaLabel: `Delete ${label}`, label: <><Trash2 size={16} /> Delete</>, onSelect: onDelete, danger: true },
   ]
   return (
-    <tr id={`transaction-${tx.id}`} data-focused={focused ? 'true' : undefined} className={`hover:bg-gray-50 ${focused ? 'bg-indigo-50 ring-2 ring-indigo-500 ring-inset' : ''} ${isReconciling ? 'bg-amber-50/60' : ''} ${unreviewed ? 'border-l-2 border-l-amber-400' : ''} ${hidden ? 'text-gray-500 opacity-60' : ''}`}>
+    <tr id={`transaction-${tx.id}`} data-focused={focused ? 'true' : undefined} className={`hover:bg-gray-50 ${focused ? 'bg-indigo-50 ring-2 ring-indigo-500 ring-inset' : ''} ${isReconciling ? 'bg-amber-50/60' : ''} ${hidden ? 'text-gray-500 opacity-60' : ''}`}>
       <td className="px-2 py-2 align-top md:px-3">
-        {reviewable && onSelect && (
+        {tx.kind === 'flow' && onSelect && (
           <input
             type="checkbox"
             aria-label={`Select ${label}`}
@@ -152,7 +150,6 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
         <div className={trade ? 'flex flex-wrap items-start gap-2' : 'flex items-start gap-2'}>
           <div className={trade ? 'min-w-0 flex-auto' : 'min-w-0 flex-1'}>
             <span className="font-medium">{displayName}</span>
-            {unreviewed && <span className="sr-only"> (needs review)</span>}
             {isReconciling && account && (
               <Link
                 to={`/accounts/${account.id}/reconciliation`}
@@ -199,7 +196,7 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
             )}
             {restoredAfterDelete && (
               <div className="mt-0.5 text-xs text-amber-800">
-                You deleted this, then your bank sent it again. Review it, or hide it to keep it out of spending.
+                You deleted this, then your bank sent it again. Choose a category to keep it, or hide it to keep it out of spending.
               </div>
             )}
             {tags.length > 0 && (
@@ -248,25 +245,10 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
               {note}
             </button>
           )}
-          {/* Daily review stays inline: category, reviewed, then one menu
-              for the rest, so a row stays short on a phone (#554). */}
+          {/* The category stays inline and one menu holds the rest, so a row
+              stays short on a phone (#554). */}
           <div className="flex items-center gap-1.5">
             <div className="min-w-0 flex-1">{categorySelect}</div>
-            {reviewable && (
-              <button
-                type="button"
-                onClick={onToggleReviewed}
-                aria-label={unreviewed ? `Mark ${label} reviewed` : `Reviewed: ${label} — tap to move back to review`}
-                title={unreviewed ? 'Mark reviewed' : 'Reviewed — tap to move back to review'}
-                className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center rounded-md border ${
-                  unreviewed
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-700'
-                    : 'border-transparent text-emerald-600'
-                }`}
-              >
-                <Check size={18} />
-              </button>
-            )}
             <RowActionsMenu label={label} actions={rowActions} />
           </div>
         </div>
@@ -281,25 +263,9 @@ export function TransactionRow({ tx, focused, account, showAccount = true, asset
       {showAccount && <td className="hidden px-3 py-2 align-top text-gray-700 md:table-cell">{account?.name ?? `#${tx.account_id}`}</td>}
       <td className="hidden px-3 py-2 align-top md:table-cell">{categorySelect}</td>
       <td className="hidden px-3 py-2 align-top md:table-cell">
-        {/* Desktop mirrors the phone (#554): Reviewed stays inline and the
-            rest share one "More actions" menu, so a row is one line of
-            controls instead of six icons wrapping to two rows (#563). */}
-        <div className="flex items-center justify-end gap-1">
-          {reviewable && (
-            <button
-              type="button"
-              onClick={onToggleReviewed}
-              className={`inline-flex min-h-8 min-w-8 items-center justify-center rounded-md ${
-                unreviewed
-                  ? 'border border-emerald-300 bg-emerald-50 text-emerald-700 hover:bg-emerald-100'
-                  : 'text-emerald-600 hover:bg-gray-100'
-              }`}
-              aria-label={unreviewed ? `Mark ${label} reviewed` : `Reviewed: ${label} — click to move back to review`}
-              title={unreviewed ? 'Mark reviewed' : 'Reviewed — click to undo'}
-            >
-              <Check size={16} />
-            </button>
-          )}
+        {/* One "More actions" menu, as on the phone, so a row is one line of
+            controls (#563). */}
+        <div className="flex justify-end">
           <RowActionsMenu label={label} actions={rowActions} compact />
         </div>
       </td>

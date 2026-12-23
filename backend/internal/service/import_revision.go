@@ -24,7 +24,6 @@ type ImportReceipt struct {
 type BookedEntry struct {
 	ID        int64     `json:"id"`
 	Updated   time.Time `json:"updated"`
-	Reviewed  bool      `json:"reviewed,omitempty"`
 	OpeningID int64     `json:"opening_id,omitempty"`
 	Anchor    time.Time `json:"anchor,omitempty"`
 }

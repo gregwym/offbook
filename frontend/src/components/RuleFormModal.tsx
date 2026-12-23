@@ -36,7 +36,6 @@ type RuleFormDefaults = {
   is_active?: boolean
   rename_merchant?: string
   hide_matches?: boolean
-  mark_reviewed?: boolean
   add_tags?: string[]
   account_id?: number
 }
@@ -45,7 +44,7 @@ type RuleFormDefaults = {
 const MAX_RENAME = 200
 
 // Category select value for a rule that keeps each transaction's category
-// and only renames, tags, hides or marks reviewed (#553).
+// and only renames, tags or hides (#553).
 const KEEP_CATEGORY = 'keep'
 
 type Props = {
@@ -76,7 +75,6 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
   )
   const rename = renameMerchant.trim()
   const [hideMatches, setHideMatches] = useState(rule?.hide_matches ?? defaults?.hide_matches ?? false)
-  const [markReviewed, setMarkReviewed] = useState(rule?.mark_reviewed ?? defaults?.mark_reviewed ?? false)
   // Tags the rule adds (#546), typed comma-separated and normalized like the
   // transaction tag editor; the user's existing tags are one-tap suggestions.
   const [tagsText, setTagsText] = useState((rule?.add_tags ?? defaults?.add_tags ?? []).join(', '))
@@ -126,7 +124,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
   const [renameError, setRenameError] = useState<string | null>(null)
   const tagsError = parsedTags.error
   // A keep-category rule must do something else (#553).
-  const hasOtherAction = rename !== '' || hideMatches || markReviewed || ruleTags.length > 0
+  const hasOtherAction = rename !== '' || hideMatches || ruleTags.length > 0
 
   // Live impact of the draft rule: debounced, cancels stale requests, and
   // never blocks saving. Results are keyed by the draft they describe, so a
@@ -134,7 +132,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
   const cat = keepCategory ? 0 : Number(categoryID)
   const draftReady =
     pattern.trim() !== '' && (keepCategory ? hasOtherAction : Number.isInteger(cat) && cat > 0) && conditionsOK
-  const draftKey = JSON.stringify([pattern.trim(), matchType, cat, priority, isActive, rename, hideMatches, markReviewed, tagsKey, accountID, amountMin, amountMax, rule?.id ?? null])
+  const draftKey = JSON.stringify([pattern.trim(), matchType, cat, priority, isActive, rename, hideMatches, tagsKey, accountID, amountMin, amountMax, rule?.id ?? null])
   const [impact, setImpact] = useState<{ key: string; data: DraftPreview | null } | null>(null)
   useEffect(() => {
     if (!draftReady) return
@@ -149,7 +147,6 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
           is_active: isActive,
           ...(rename ? { rename_merchant: rename } : {}),
           ...(hideMatches ? { hide_matches: true } : {}),
-          ...(markReviewed ? { mark_reviewed: true } : {}),
           ...(tagsKey ? { add_tags: tagsKey.split('\n') } : {}),
           ...(accountID !== '' ? { account_id: accountID } : {}),
           ...(amountMin ? { amount_min: amountMin } : {}),
@@ -167,7 +164,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
       clearTimeout(timer)
       ctrl.abort()
     }
-  }, [draftKey, draftReady, keepCategory, pattern, matchType, cat, priority, isActive, rename, hideMatches, markReviewed, tagsKey, accountID, amountMin, amountMax, rule?.id])
+  }, [draftKey, draftReady, keepCategory, pattern, matchType, cat, priority, isActive, rename, hideMatches, tagsKey, accountID, amountMin, amountMax, rule?.id])
   const current = draftReady && impact?.key === draftKey ? impact : null
   const impactData = current?.data ?? null
   const impactLoading = draftReady && isActive && current === null
@@ -210,7 +207,6 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
         // Editing sends '' to clear a rename; creating omits a blank one.
         ...(rename || rule?.rename_merchant ? { rename_merchant: rename } : {}),
         hide_matches: hideMatches,
-        mark_reviewed: markReviewed,
         add_tags: ruleTags,
         // Editing sends clear_* to drop a condition; creating omits a blank one.
         ...(accountID !== '' ? { account_id: accountID } : rule?.account_id ? { clear_account_id: true } : {}),
@@ -287,7 +283,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
           />
           {keepCategory && (
             <p className="mt-1 text-xs text-gray-500">
-              Matches keep their category. Use this for a rule that only renames, tags, hides or marks reviewed.
+              Matches keep their category. Use this for a rule that only renames, tags or hides.
             </p>
           )}
         </Field>
@@ -365,15 +361,6 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
           </p>
         </div>
         <div>
-          <label className="flex items-center gap-2 text-sm text-gray-700">
-            <input type="checkbox" checked={markReviewed} onChange={(e) => setMarkReviewed(e.target.checked)} />
-            Also mark matching transactions reviewed
-          </label>
-          <p className="mt-1 text-xs text-gray-500">
-            For merchants you trust, like rent or payroll: matches skip Needs review.
-          </p>
-        </div>
-        <div>
           <label htmlFor="rule-add-tags" className="mb-1 block text-xs font-medium text-gray-600">Also add tags (optional)</label>
           <input
             id="rule-add-tags"
@@ -427,7 +414,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
           ) : current ? (
             'Couldn\u2019t check the impact right now \u2014 you can still save.'
           ) : keepCategory && pattern.trim() !== '' && !hasOtherAction ? (
-            'Add a rename, tags, hide or mark reviewed to see how many transactions this would affect.'
+            'Add a rename, tags or hide to see how many transactions this would affect.'
           ) : (
             'Fill in pattern and category to see how many transactions this would affect.'
           )}
@@ -457,7 +444,6 @@ function describeDraftImpact(d: DraftPreview, draft: { rename: string; tags: str
       category: d.would_recategorize ?? 0,
       renamed: d.would_rename,
       hidden: d.would_hide,
-      reviewed: d.would_mark_reviewed,
       tagged: d.would_tag,
     },
     'would',
@@ -476,7 +462,7 @@ function describeDraftImpact(d: DraftPreview, draft: { rename: string; tags: str
 }
 
 const NO_ACTION_MESSAGE =
-  'This rule would change nothing. Pick a category, or add a rename, tags, hide or mark reviewed.'
+  'This rule would change nothing. Pick a category, or add a rename, tags or hide.'
 
 // A non-negative decimal as typed (after stripping $ and commas).
 const DECIMAL_RE = /^\d+(\.\d+)?$/

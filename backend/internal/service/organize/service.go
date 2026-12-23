@@ -67,8 +67,9 @@ type Transaction struct {
 	Currency        string `json:"currency"`
 	AccountID       int64  `json:"account_id"`
 	CategoryID      *int64 `json:"category_id"`
-	// Unreviewed transactions leave the inbox when their group is applied.
-	Unreviewed bool `json:"unreviewed,omitempty"`
+	// Unsettled transactions have no category, or one nobody is sure of. The
+	// others are here because the model disagrees with theirs.
+	Unsettled bool `json:"unsettled,omitempty"`
 }
 
 // Suggestion is an existing category or a new one to create.
@@ -105,10 +106,7 @@ type Group struct {
 	// Conflict marks a merchant with several different suggestions.
 	Conflict bool `json:"conflict,omitempty"`
 	// Pending groups still wait for the model.
-	Pending bool `json:"pending,omitempty"`
-	// Split transactions keep a category on each part, so they can only be
-	// marked reviewed.
-	MarkOnly     bool          `json:"mark_only,omitempty"`
+	Pending      bool          `json:"pending,omitempty"`
 	Transactions []Transaction `json:"transactions"`
 }
 
@@ -126,8 +124,8 @@ type Option struct {
 type View struct {
 	Groups  []Group  `json:"groups"`
 	Options []Option `json:"options"`
-	// Inbox is how many transactions still need review.
-	Inbox int `json:"inbox"`
+	// Unsettled is how many transactions still need the owner.
+	Unsettled int `json:"unsettled"`
 	// Pending is how many questions the model has not answered.
 	Pending int    `json:"pending"`
 	Model   string `json:"model,omitempty"`
@@ -151,7 +149,7 @@ func (s *Service) View(ctx context.Context, uid int64) (*View, error) {
 		return nil, err
 	}
 	out := &View{
-		Groups: b.display(), Inbox: b.inbox, Pending: len(b.pending()),
+		Groups: b.display(), Unsettled: b.unsettled, Pending: len(b.pending()),
 		Preferences: b.preferences, Rules: categorization.SystemPrompt(""), Run: run,
 	}
 	if b.target != nil {

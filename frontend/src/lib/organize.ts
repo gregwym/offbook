@@ -46,6 +46,7 @@ export const clean = (name: string) => name.trim().replace(/\s+/g, ' ')
 const same = (a: string, b: string) => clean(a).toLowerCase() === clean(b).toLowerCase()
 export const number = (n: number) => n.toLocaleString('en-US')
 export const transactions = (n: number) => number(n) + (n === 1 ? ' transaction' : ' transactions')
+export const leftText = (n: number) => n > 0 ? `${transactions(n)} left to organize` : 'Nothing left to organize'
 export const field = 'min-h-11 w-full min-w-0 rounded-lg border border-gray-300 bg-surface px-3 text-base text-gray-900'
 
 const proposalKey = (c: NewCategory) => ['new', c.parent_id ?? c.parent_name?.toLowerCase() ?? '', clean(c.name).toLowerCase()].join(':')
@@ -133,7 +134,6 @@ export function rowsFor(view: OrganizeView, draft: OrganizeDraft, canCreate: boo
   }
   const suggestion = (group: OrganizeGroup): Target | undefined => {
     const s = group.suggestion
-    if (group.mark_only) return { kind: 'keep' }
     if (s?.new) return resolve(proposalKey(s.new))
     if (s?.category_id) return chosen(group, String(s.category_id))
     return group.from_id ? { kind: 'keep' } : undefined

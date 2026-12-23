@@ -187,7 +187,7 @@ func (r *categoryRepo) Reassign(ctx context.Context, from, to *model.Category) (
 		// once it goes to Uncategorized: turn it off rather than delete it.
 		`UPDATE categorization_rules SET category_id = @to, updated_at = now(),
 		   is_active = is_active AND (CAST(@to AS bigint) IS NOT NULL
-		     OR coalesce(rename_merchant, '') <> '' OR hide_matches OR mark_reviewed
+		     OR coalesce(rename_merchant, '') <> '' OR hide_matches
 		     OR cardinality(add_tags) > 0)
 		 WHERE category_id = @from`,
 		// Runs that created this category must not try to delete a replaced

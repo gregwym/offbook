@@ -19,7 +19,7 @@ describe('DeleteTransactionDialog (#696)', () => {
     const { onHide, onDelete, onClose } = setup()
     expect(screen.getByRole('dialog', { name: 'Delete this bank transaction?' })).toBeInTheDocument()
     expect(screen.getByText(/when this pending charge posts/)).toBeInTheDocument()
-    expect(screen.getByText(/Needs review/)).toBeInTheDocument()
+    expect(screen.getByText(/Organize transactions/)).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Cancel' })).toHaveFocus()
     fireEvent.click(screen.getByRole('button', { name: 'Hide instead' }))
     await waitFor(() => expect(onClose).toHaveBeenCalled())

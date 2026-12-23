@@ -75,9 +75,6 @@ type Transaction struct {
 	// set the amount or date, and sync leaves the row alone (ADR 0042).
 	AcknowledgedAt   *time.Time `json:"acknowledged_at,omitempty"`
 	AcknowledgedNote *string    `json:"acknowledged_note,omitempty"`
-	// ReviewedAt takes a transaction out of the review inbox. Set by
-	// the owner, a rule or an automatic decision. Metadata only.
-	ReviewedAt *time.Time `json:"reviewed_at,omitempty"`
 	// HiddenAt (#465) marks a flow row the user excluded from spending, income,
 	// budgets and merchant reports. The ledger/balances are unaffected.
 	HiddenAt *time.Time `json:"hidden_at,omitempty"`
@@ -101,8 +98,8 @@ type Transaction struct {
 	// DeletedBySync or DeletedByImportUndo. Nil on live rows. Internal only.
 	DeletedBy *string `json:"-"`
 	// RestoredAfterUserDeleteAt (#696) is set when Plaid sync brings back a
-	// row the user had deleted (the bank posted or re-sent it). The row comes
-	// back unreviewed and the UI explains why it reappeared.
+	// row the user had deleted (the bank posted or re-sent it). Organize
+	// asks about the row and the UI explains why it reappeared.
 	RestoredAfterUserDeleteAt *time.Time     `json:"restored_after_user_delete_at,omitempty"`
 	CreatedAt                 time.Time      `json:"created_at"`
 	UpdatedAt                 time.Time      `json:"updated_at"`
@@ -131,3 +128,16 @@ const (
 )
 
 func (Transaction) TableName() string { return "transactions" }
+
+// CategorizationGuess is the categorization_method of a category nobody is sure
+// of: the bank gave it with low confidence, or the owner had deleted the row.
+const CategorizationGuess = "guess"
+
+// Unsettled reports whether the row still needs a category somebody is sure
+// of. The owner leaving it without one settles it too.
+func (t *Transaction) Unsettled() bool {
+	if t.CategorizationMethod == nil {
+		return t.CategoryID == nil
+	}
+	return *t.CategorizationMethod == CategorizationGuess
+}

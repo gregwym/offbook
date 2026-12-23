@@ -24,9 +24,9 @@ export type TransactionListFilter = {
   group_trades?: boolean
   // Pass null for uncategorized-only (mapped to ?category_id=null on the wire).
   category_id?: number | null
-  categorization_method?: 'plaid_default' | 'rule' | 'manual' | 'history' | 'ai'
-  // false = the review inbox (unreviewed flow rows); true = reviewed rows (#424).
-  reviewed?: boolean
+  categorization_method?: 'plaid_default' | 'rule' | 'manual' | 'history' | 'ai' | 'guess'
+  // Only transactions nobody is sure about yet, the ones Organize asks about.
+  unsettled?: boolean
   from?: string  // YYYY-MM-DD
   to?: string
   search?: string
@@ -56,7 +56,7 @@ export async function listTransactions(
     params.category_id = f.category_id === null ? 'null' : f.category_id
   }
   if (f.categorization_method) params.categorization_method = f.categorization_method
-  if (f.reviewed !== undefined) params.reviewed = String(f.reviewed)
+  if (f.unsettled) params.unsettled = 'true'
   if (f.from) params.from = f.from
   if (f.to) params.to = f.to
   if (f.search) params.search = f.search
@@ -85,13 +85,6 @@ export async function createTransaction(input: CreateTransactionInput): Promise<
 export async function updateTransaction(id: number, input: UpdateTransactionInput): Promise<Transaction> {
   const res = await apiClient.patch<ApiItem<Transaction>>(`/transactions/${id}`, input)
   return res.data.data
-}
-
-// setTransactionsReviewed marks the given rows reviewed (or undoes it) in one
-// call; returns how many rows changed (#424).
-export async function setTransactionsReviewed(ids: number[], reviewed: boolean): Promise<number> {
-  const res = await apiClient.post<ApiItem<{ updated: number }>>('/transactions/review', { ids, reviewed })
-  return res.data.data.updated
 }
 
 // bulkEditTransactions sets the category of, or hides/unhides, the selected

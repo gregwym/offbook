@@ -125,8 +125,8 @@ test.describe('edit details journey', () => {
 })
 
 // expectPickerReadable: the row's category picker shows its whole name (no
-// ellipsis), and on a phone the Reviewed and More actions buttons beside it
-// stay on screen and at least 40px (#590).
+// ellipsis), and on a phone the More actions button beside it stays
+// on screen and at least 40px (#590).
 async function expectPickerReadable(page: Page, label: string, category: string) {
   const row = page.locator('tbody tr').filter({ hasText: label })
   const picker = row.getByRole('button', { name: `Category for ${label}` }).locator('visible=true')
@@ -136,13 +136,10 @@ async function expectPickerReadable(page: Page, label: string, category: string)
   expect(fits, `"${category}" fits its picker`).toBe(true)
   const vp = page.viewportSize()!
   if (vp.width >= 768) return
-  for (const name of [/^(Mark .* reviewed|Reviewed: )/, /^More actions for /]) {
-    const btn = row.getByRole('button', { name }).locator('visible=true').first()
-    await expect(btn).toBeInViewport({ ratio: 1 })
-    const box = (await btn.boundingBox())!
-    expect(box.width, `${name} width`).toBeGreaterThanOrEqual(40)
-    expect(box.height, `${name} height`).toBeGreaterThanOrEqual(40)
-  }
+  const more = row.getByRole('button', { name: /^More actions for / }).locator('visible=true')
+  await expect(more).toBeInViewport({ ratio: 1 })
+  const box = (await more.boundingBox())!
+  expect(Math.min(box.width, box.height), 'More actions target size').toBeGreaterThanOrEqual(40)
 }
 
 async function spending(cookie: string) {

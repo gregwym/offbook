@@ -17,7 +17,6 @@ import { BulkActionsBar } from '../components/transactions/BulkActionsBar'
 import { EmptyTransactions } from '../components/transactions/EmptyTransactions'
 import { PairedTradeRow } from '../components/transactions/PairedTradeRow'
 import { PlaidSourcesModal } from '../components/transactions/PlaidSourcesModal'
-import { ReviewBanner } from '../components/transactions/ReviewBanner'
 import { RuleCreatedToast } from '../components/transactions/RuleCreatedToast'
 import { SpendingBanner } from '../components/transactions/SpendingBanner'
 import { Toast } from '../components/transactions/Toast'
@@ -29,7 +28,6 @@ import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
 import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
-import { reviewGroups } from '../lib/reviewGroups'
 import { mapByID, tradePartners, uncounted } from '../lib/transactionRows'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAuthStore } from '../store/authStore'
@@ -61,7 +59,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       })
     : useTransactionsStore)
   const {
-    transactions, total, spendTotal, loading, error, filter, page, pageSize, reviewPending,
+    transactions, total, spendTotal, loading, error, filter, page, pageSize,
     fetch, setFilter, setPage, create, setCategory, update, remove,
   } = useStore(store)
   const { accounts: allAccounts, fetch: fetchAccounts } = useAccountsStore()
@@ -82,13 +80,21 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   }, [fetchAccounts, fetchCategories, fetchRules, refreshTags, scopedAccount])
 
   const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, categories, remembered: filter, apply: setFilter })
-  const { focusID, needsReview } = filters
-  const syncedAt = useMemo(() => accounts.map((a) => a.last_synced_at ?? '').sort().at(-1) || null, [accounts])
-  const actions = useTransactionActions(store, needsReview, syncedAt)
-  const { reviewCount, refreshCount } = actions
+  const { focusID } = filters
+  const actions = useTransactionActions(store)
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [newRule, setNewRule] = useState<string | null>(null)
   const close = useCallback(() => setDialog(null), [])
+  // Every change on this page changes or reloads the list, so the count
+  // follows the list.
+  const [unsettled, setUnsettled] = useState(0)
+  const organizes = scope === undefined
+  useEffect(() => {
+    if (!organizes || loading) return
+    let live = true
+    store.getState().countUnsettled().then((n) => { if (live) setUnsettled(n) }, () => { /* the count stays as it was */ })
+    return () => { live = false }
+  }, [store, organizes, loading, transactions])
 
   useEffect(() => {
     if (focusID == null || loading || !transactions.some((t) => t.id === focusID)) return
@@ -156,7 +162,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         selected={actions.selected.has(t.id)}
         focused={focusID === t.id}
         onSelect={() => actions.toggle(t.id)}
-        onToggleReviewed={() => void actions.review([t.id], t.reviewed_at == null)}
         onCategoryChange={(categoryID) => { void setCategory(t.id, categoryID) }}
         onNewCategory={newCategory && ((name) => newCategory(name, (c) => { void setCategory(t.id, c.id) }))}
         onToggleHidden={() => { void update(t.id, { hidden: t.hidden_at == null }) }}
@@ -177,12 +182,13 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           {scope
             ? <h2 className="font-semibold text-gray-900">Transactions</h2>
             : <h1 className="text-2xl font-semibold text-gray-900">Transactions</h1>}
-          <p className="mt-1 text-sm text-gray-500">{total} {needsReview ? 'to review' : 'total'}</p>
+          <p className="mt-1 text-sm text-gray-500">{total} total</p>
         </div>
         {scope?.assetId === undefined && (
           <div className="flex flex-wrap items-center gap-2">
-            {!scope && (
+            {organizes && (
               <OrganizeTransactions
+                unsettled={unsettled}
                 accountName={(id) => accountByID.get(id)?.name}
                 onChange={() => {
                   useCategoriesStore.setState({ loaded: false })
@@ -190,7 +196,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
                   actions.select([])
                   actions.dismiss()
                   reload()
-                  void refreshCount()
                   refreshTags()
                 }}
               />
@@ -236,9 +241,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </div>
       )}
       {filters.spending && <SpendingBanner filters={filters} total={total} spendTotal={spendTotal} />}
-      {syncedAt && !needsReview && reviewCount != null && reviewCount > 0 && (
-        <ReviewBanner key={syncedAt} syncedAt={syncedAt} count={reviewCount} onShow={() => filters.setNeedsReview(true)} />
-      )}
       {focusID != null && (
         <div className="mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
           <span>Showing transaction #{focusID}.</span>
@@ -246,14 +248,12 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         </div>
       )}
 
-      <TransactionFilterBar filters={filters} scoped={scope !== undefined} accounts={accounts} categories={categories} tags={tags} reviewCount={reviewCount} />
+      <TransactionFilterBar filters={filters} scoped={scope !== undefined} accounts={accounts} categories={categories} tags={tags} />
 
-      {needsReview && <MerchantGroups rows={transactions} accountByID={accountByID} disabled={actions.busy} onSelect={actions.select} />}
       {selectedRows.length > 0 && (
         <BulkActionsBar
           rows={selectedRows}
           actions={actions}
-          needsReview={needsReview}
           categories={categories}
           categoryByID={categoryByID}
           onNewCategory={newCategory}
@@ -275,7 +275,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               <EmptyTransactions
                 filters={filters}
                 total={total}
-                saving={reviewPending > 0}
                 scope={scope && (scope.assetId === undefined ? 'account' : 'asset')}
                 hasAccounts={accounts.length > 0}
                 onShowPage={() => setPage(Math.min(page, pages - 1))}
@@ -334,7 +333,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           onDelete={async () => {
             await remove(dialog.tx.id)
             reloadWithAccount()
-            void refreshCount()
           }}
           onHide={async () => { await update(dialog.tx.id, { hidden: true }) }}
         />
@@ -373,27 +371,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         />
       )}
       {newRule !== null && <RuleCreatedToast key={newRule} pattern={newRule} onApplied={reload} onDismiss={() => setNewRule(null)} />}
-    </div>
-  )
-}
-
-// MerchantGroups selects every row of one merchant in the review inbox.
-function MerchantGroups({ rows, accountByID, disabled, onSelect }: {
-  rows: Transaction[]
-  accountByID: Map<number, Account>
-  disabled: boolean
-  onSelect: (ids: number[]) => void
-}) {
-  const groups = reviewGroups(rows)
-  if (groups.length === 0) return null
-  return (
-    <div className="mt-3 flex flex-wrap items-center gap-2 text-sm text-gray-600">
-      Select a merchant on this page
-      {groups.map(({ merchant, row, ids }) => (
-        <button key={row.id} type="button" disabled={disabled} className="min-h-9 rounded-md border px-2 text-indigo-700" onClick={() => onSelect(ids)}>
-          {merchant} · {accountByID.get(row.account_id)?.name} · {row.amount.startsWith('-') ? 'out' : 'in'} · {ids.length}
-        </button>
-      ))}
     </div>
   )
 }

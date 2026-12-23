@@ -51,8 +51,8 @@ type transactionFilter struct {
 	AssetID        mcpserver.ID   `json:"asset_id,omitempty" jsonschema:"Needs account_id."`
 	CategoryID     mcpserver.ID   `json:"category_id,omitempty"`
 	Uncategorized  bool           `json:"uncategorized,omitempty"`
-	Method         string         `json:"categorization_method,omitempty" jsonschema:"manual, rule or plaid_default."`
-	Reviewed       *bool          `json:"reviewed,omitempty"`
+	Method         string         `json:"categorization_method,omitempty" jsonschema:"How it got its category: manual, rule, history (an earlier choice for the merchant), plaid_default (the bank), ai or guess."`
+	Unsettled      bool           `json:"unsettled,omitempty" jsonschema:"Only entries whose category is missing or a guess, the ones Organize asks about."`
 	Search         string         `json:"search,omitempty" jsonschema:"Part of the description or merchant name."`
 	Tag            string         `json:"tag,omitempty"`
 	GroupTrades    bool           `json:"group_trades,omitempty" jsonschema:"Count both sides of a trade as one row of the page."`
@@ -166,12 +166,12 @@ func (src Sources) transactions(ctx context.Context, userID int64, in transactio
 		return Result{}, service.NewInputError("choose category_id or uncategorized")
 	case !in.Spending && (in.Merchant != "" || len(in.SubcategoryIDs) > 0):
 		return Result{}, service.NewInputError("merchant and subcategory_ids need spending")
-	case in.Method != "" && !slices.Contains([]string{"manual", "rule", "plaid_default"}, in.Method):
-		return Result{}, service.NewInputError("categorization_method must be manual, rule or plaid_default")
+	case in.Method != "" && !slices.Contains([]string{"manual", "rule", "history", "plaid_default", "ai", "guess"}, in.Method):
+		return Result{}, service.NewInputError("categorization_method must be manual, rule, history, plaid_default, ai or guess")
 	}
 	f := repository.TransactionFilter{
 		AccountID: optional(in.AccountID), AssetID: optional(in.AssetID), CategoryID: optional(in.CategoryID),
-		UncategorizedOnly: in.Uncategorized, CategorizationMethod: in.Method, Reviewed: in.Reviewed,
+		UncategorizedOnly: in.Uncategorized, CategorizationMethod: in.Method, Unsettled: in.Unsettled,
 		From: from, To: to, Search: in.Search, Tag: in.Tag, Spending: in.Spending, Merchant: in.Merchant,
 		GroupTrades: in.GroupTrades && in.AssetID == 0 && !in.Spending, Limit: in.Size(), Offset: in.Skip(),
 	}

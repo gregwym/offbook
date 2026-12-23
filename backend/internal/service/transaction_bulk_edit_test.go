@@ -47,13 +47,9 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		m := "rule"
 		tx.CategoryID, tx.CategorizationMethod, tx.CategorizationRuleID = new(other.ID), &m, new(rule.ID)
 	}
-	reviewed := func(tx *model.Transaction) {
-		at := time.Date(2026, 5, 16, 0, 0, 0, 0, time.UTC)
-		tx.ReviewedAt = &at
-	}
 
 	t.Run("category applies as a manual pick and undo restores provenance", func(t *testing.T) {
-		ruled := mk(byRule, reviewed)
+		ruled := mk(byRule)
 		plaid := mk(withPlaidDefaultCategory(other.ID))
 		bare := mk()
 		same := mk(withManualCategory(catID))
@@ -83,9 +79,6 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 			if !row.Amount.Equal(decimal.NewFromInt(-10)) {
 				t.Errorf("row %d amount changed to %s", id, row.Amount)
 			}
-		}
-		if load(ruled.ID).ReviewedAt == nil {
-			t.Error("bulk category cleared review state")
 		}
 		if row := load(adj.ID); row.CategoryID != nil {
 			t.Error("non-flow row was categorized")
@@ -225,7 +218,7 @@ func TestTransactionService_BulkEdit(t *testing.T) {
 		}{
 			{"no action", []int64{row.ID}, service.BulkEditInput{}, service.ErrInvalidBulkEdit},
 			{"two actions", []int64{row.ID}, service.BulkEditInput{CategoryID: new(catID), Hidden: new(true)}, service.ErrInvalidBulkEdit},
-			{"no ids", nil, service.BulkEditInput{Hidden: new(true)}, service.ErrInvalidReviewBatch},
+			{"no ids", nil, service.BulkEditInput{Hidden: new(true)}, service.ErrNoTransactions},
 			{"unknown category", []int64{row.ID}, service.BulkEditInput{CategoryID: new(int64(1 << 40))}, service.ErrInvalidCategory},
 		}
 		for _, tc := range cases {

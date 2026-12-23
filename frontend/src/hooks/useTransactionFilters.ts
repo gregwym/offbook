@@ -9,9 +9,8 @@ import { useDebounce } from './useDebounce'
 export type TransactionFilters = ReturnType<typeof useTransactionFilters>
 
 // useTransactionFilters owns what the transaction list is narrowed to and
-// passes it to the store. The account, one linked transaction, the review inbox
-// and a spending drill-down live in the URL, so a reload or a shared link keeps
-// them. The store remembers the rest between visits. A list that belongs to one
+// passes it to the store. The account, one linked transaction and a
+// spending drill-down live in the URL, so a reload or a shared link keeps them. The store remembers the rest between visits. A list that belongs to one
 // account or asset (`scoped`) leaves the account out of both.
 export function useTransactionFilters({ scoped, accounts, categories, remembered, apply }: {
   scoped: boolean
@@ -39,7 +38,6 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
   }
   const accountID = scoped ? '' : digits('account_id')
   const focusID = digits('transaction') ? Number(digits('transaction')) : null
-  const needsReview = params.get('review') === '1'
   // Lists only the rows the spending figures count, with their total: the
   // number the user clicked on Insights or Budgets.
   const spending = !scoped && params.get('spending') === '1'
@@ -99,7 +97,6 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
       transaction_id: focusID ?? undefined,
       group_trades: groupTrades || undefined,
       category_id: categoryID === '' ? undefined : categoryID === 'null' ? null : Number(categoryID),
-      reviewed: needsReview ? false : undefined,
       from: from || undefined,
       to: to || undefined,
       search: search || undefined,
@@ -108,7 +105,7 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
       merchant: merchant || undefined,
       subcategory_ids: spending && subcategoryIDs.length ? subcategoryIDs : undefined,
     })
-  }, [apply, accountID, focusID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, needsReview, spending, merchant])
+  }, [apply, accountID, focusID, groupTrades, categoryID, subcategoryIDs, from, to, search, tag, spending, merchant])
 
   const nameOf = (id: string | number) => categories.find((c) => String(c.id) === String(id))?.name
   const subcategoryNames = subcategoryIDs.map((id) => nameOf(id) ?? `#${id}`).join(', ')
@@ -140,7 +137,6 @@ export function useTransactionFilters({ scoped, accounts, categories, remembered
     tag, setTag,
     searchInput, setSearchInput,
     focusID, clearFocus,
-    needsReview, setNeedsReview: (on: boolean) => setURL({ review: on ? '1' : '' }),
     spending, spendingLabel,
     exitSpending: () => setURL({ spending: '', merchant: '', category_id: '', subcategory_ids: '', from: '', to: '' }),
     chips,

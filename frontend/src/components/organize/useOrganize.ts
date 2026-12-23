@@ -6,7 +6,7 @@ import { updateUserSettings } from '../../api/userSettings'
 import {
   applyOrganize, discardOrganizeRun, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun, startOrganizeRun,
 } from '../../api/organize'
-import { decisions, emptyDraft, forget, hasDecisions, mergeCategory, transactions, type OrganizeDraft, type OrganizeRow } from '../../lib/organize'
+import { decisions, emptyDraft, forget, hasDecisions, leftText, mergeCategory, transactions, type OrganizeDraft, type OrganizeRow } from '../../lib/organize'
 import { clearOrganizeDraft, loadOrganizeDraft, saveOrganizeDraft } from '../../lib/organizeDraft'
 import { formatUndoResult } from '../../lib/ruleChanges'
 import type { CategorySuggestion, OrganizeEstimate, OrganizeRun, OrganizeView } from '../../types/organize'
@@ -216,8 +216,8 @@ export function useOrganize(userId: number, onChange: () => void) {
   }
 }
 
-// left is how many transactions still need review, once known.
+// left is how many transactions are still unsettled, once known.
 export const savedText = ({ count, skipped }: Saved, left?: number) =>
   (count ? `Saved ${transactions(count)}.` : 'Nothing was saved.') +
   (skipped ? ` ${transactions(skipped)} ${skipped === 1 ? 'was' : 'were'} removed or split in the meantime, so the category was not changed.` : '') +
-  (left === undefined ? '' : left ? ` ${transactions(left)} still ${left === 1 ? 'needs' : 'need'} review.` : ' Nothing left to review.')
+  (left === undefined ? '' : ` ${leftText(left)}.`)

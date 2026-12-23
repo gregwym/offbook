@@ -125,32 +125,31 @@ func TestImportFiling_CardCredits(t *testing.T) {
 		category int64
 		method   string
 		tags     int
-		reviewed bool
 	}{
-		{0, "", 1, false},
-		{groceries, "rule", 1, true},
-		{shopping, "manual", 1, true},
-		{shopping, "history", 0, true},
-		{transfer, "manual", 0, true},
-		{shopping, "manual", 0, true},
-		{0, "", 0, false},
+		{0, "", 1},
+		{groceries, "rule", 1},
+		{shopping, "manual", 1},
+		{shopping, "history", 0},
+		{transfer, "manual", 0},
+		{shopping, "manual", 0},
+		{0, "", 0},
 	} {
 		got := rows[i]
 		category, method := int64(0), ""
 		if got.CategoryID != nil {
 			category, method = *got.CategoryID, *got.CategorizationMethod
 		}
-		if category != want.category || method != want.method || len(got.Tags) != want.tags || (got.ReviewedAt != nil) != want.reviewed || (got.CategorizationRuleID != nil) != (method == "rule") {
-			t.Errorf("row %d %s: category=%d method=%q tags=%v reviewed=%v rule=%v, want %+v", i, *got.Description, category, method, got.Tags, got.ReviewedAt, got.CategorizationRuleID, want)
+		if category != want.category || method != want.method || len(got.Tags) != want.tags || (got.CategorizationRuleID != nil) != (method == "rule") {
+			t.Errorf("row %d %s: category=%d method=%q tags=%v rule=%v, want %+v", i, *got.Description, category, method, got.Tags, got.CategorizationRuleID, want)
 		}
 	}
 
 	// What the import filed goes when the import is undone. What the owner did
 	// to an entry afterwards keeps it.
-	if _, err := svc.SetReviewed(ctx, uid, []int64{rows[6].ID}, true); err != nil {
+	if _, err := svc.BulkEdit(ctx, uid, []int64{rows[6].ID}, service.BulkEditInput{ClearCategory: true}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.SetReviewed(ctx, uid, []int64{rows[1].ID}, false); err != nil {
+	if _, err := svc.BulkEdit(ctx, uid, []int64{rows[1].ID}, service.BulkEditInput{Hidden: new(true)}); err != nil {
 		t.Fatal(err)
 	}
 	undo, err := svc.Reviewing(service.ImportReview{Preview: true}).UndoImport(ctx, uid, acct, *saved.JobID)
@@ -201,7 +200,7 @@ func TestImportFiling_StagedStatement(t *testing.T) {
 	if err := g.Where("account_id = ? AND kind = ?", acct, model.KindFlow).Order("id").Find(&rows).Error; err != nil || len(rows) != 2 {
 		t.Fatalf("rows = %d, %v", len(rows), err)
 	}
-	if rows[0].CategoryID != nil || rows[0].ReviewedAt != nil || rows[1].CategoryID == nil || *rows[1].CategoryID != shopping {
+	if rows[0].CategoryID != nil || !rows[0].Unsettled() || rows[1].CategoryID == nil || *rows[1].CategoryID != shopping {
 		t.Fatalf("categories = %v, %v", rows[0].CategoryID, rows[1].CategoryID)
 	}
 }

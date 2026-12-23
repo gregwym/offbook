@@ -43,9 +43,6 @@ export type Transaction = {
   caused_by_observation_id?: number | null
   acknowledged_at?: string | null
   acknowledged_note?: string | null
-  // A flow stays in the inbox until the owner, a rule or an automatic
-  // decision sets reviewed_at.
-  reviewed_at?: string | null
   // hidden_at (#465): the user excluded this flow row from spending, income,
   // budgets and merchant reports. Still in the list; balances are unaffected.
   hidden_at?: string | null
@@ -60,7 +57,7 @@ export type Transaction = {
   // tags (#544): user labels; metadata only, never affect spending/balances.
   tags?: string[]
   // restored_after_user_delete_at (#696): the user deleted this bank row and
-  // the bank sent it again; it came back unreviewed.
+  // the bank sent it again. Organize asks about it once.
   restored_after_user_delete_at?: string | null
   created_at: string
   updated_at: string
@@ -376,8 +373,6 @@ export type UpdateTransactionInput = {
   transaction_date?: string
   posted_date?: string | null
   notes?: string | null
-  // true marks reviewed, false undoes it; independent of category edits (#424).
-  reviewed?: boolean
   // true hides the row from spending/budget reports, false unhides it (#465).
   hidden?: boolean
   // Replaces the row's tags (#544); [] clears them.
