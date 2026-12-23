@@ -491,6 +491,25 @@ describe('TransactionsPage bulk edit (#567)', () => {
     await expectHealthySmoke()
   })
 
+  it('offers the undo again when it failed', async () => {
+    const { rows } = installBulkApi()
+    server.use(http.post(`${API}/changes/:id/undo`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 }), { once: true }))
+    renderPage(<TransactionsPage />)
+    await screen.findAllByText('Shop 1')
+    fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
+    const bar = screen.getByRole('region', { name: 'Bulk actions' })
+    fireEvent.click(within(bar).getByRole('button', { name: 'Set category for selected' }))
+    fireEvent.click(within(screen.getByRole('listbox', { name: 'Set category for selected' })).getByRole('option', { name: 'Groceries' }))
+    await screen.findByText('3 transactions moved to Groceries.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText(/boom/)).toBeInTheDocument()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Undo' }))
+    expect(await screen.findByText('Undone: 3 transactions restored.')).toBeInTheDocument()
+    expect(rows.every((t) => t.category_id === null)).toBe(true)
+  })
+
   it('hides the selection, then offers Unhide for hidden rows', async () => {
     const { bodies } = installBulkApi()
     renderPage(<TransactionsPage />)

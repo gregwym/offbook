@@ -163,11 +163,11 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 			return fmt.Errorf("create trade pair: %w", err)
 		}
 
-		secPos, err := refreshTraded(ctx, tx, userID, accountID, in.AssetID)
+		secPos, err := RefreshTraded(ctx, tx, userID, accountID, in.AssetID)
 		if err != nil {
 			return err
 		}
-		cashPos, err := refreshTraded(ctx, tx, userID, accountID, acct.PrimaryQuoteAssetID)
+		cashPos, err := RefreshTraded(ctx, tx, userID, accountID, acct.PrimaryQuoteAssetID)
 		if err != nil {
 			return err
 		}
@@ -218,17 +218,17 @@ func deleteTrade(ctx context.Context, tx *gorm.DB, leg *model.Transaction) error
 		}
 	}
 	for _, t := range legs {
-		if _, err := refreshTraded(ctx, tx, t.UserID, t.AccountID, t.AssetID); err != nil {
+		if _, err := RefreshTraded(ctx, tx, t.UserID, t.AccountID, t.AssetID); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-// refreshTraded works the quantity and cost out from the whole history rather
+// RefreshTraded works the quantity and cost out from the whole history rather
 // than from deltas. A sale larger than the recorded holding leaves it negative
 // until the missing purchase is added. An account's own cash has no cost basis.
-func refreshTraded(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
+func RefreshTraded(ctx context.Context, tx *gorm.DB, userID, accountID, assetID int64) (*model.Position, error) {
 	user, err := repository.NewUserRepository(tx).GetByID(ctx, userID)
 	if err != nil {
 		return nil, fmt.Errorf("trade: load user: %w", err)

@@ -3,7 +3,7 @@ import { ArrowDown, ArrowUp, Pencil, Plus, RefreshCw, Trash2, Undo2 } from 'luci
 import { AmountDisplay } from '../components/AmountDisplay'
 import { RuleFormModal } from '../components/RuleFormModal'
 import { getRuns, undoChange } from '../api/changes'
-import { describeRun, formatApplyResult, formatUndone } from '../lib/ruleChanges'
+import { describeRun, formatApplyResult, formatUndone, runWords } from '../lib/ruleChanges'
 import { useAccountsStore } from '../store/accountsStore'
 import { useCategoriesStore } from '../store/categoriesStore'
 import { useRulesStore } from '../store/rulesStore'
@@ -184,7 +184,7 @@ export function RulesPage() {
             className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
           >
             <Undo2 size={16} />
-            {undoing === run.id ? 'Undoing…' : run.origin === 'auto' ? 'Undo automatic changes' : run.origin === 'organize' ? 'Undo Organize' : 'Undo re-apply'}
+            {undoing === run.id ? 'Undoing…' : runWords[run.origin].undo}
           </button>
         </div>
       ))}

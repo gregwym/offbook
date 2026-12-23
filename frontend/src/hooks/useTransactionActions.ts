@@ -10,7 +10,7 @@ type Outcome = { message: string; undo?: () => Promise<void> }
 
 // useTransactionActions edits the selected rows of the list together. It keeps
 // the selection and the last outcome with its undo. A failure is shown by the
-// store.
+// store, and an undo that failed can be tried again.
 export function useTransactionActions(store: TransactionsStore) {
   const { bulkEdit, undo } = useStore(store)
   const [selected, setSelected] = useState<Set<number>>(new Set())
@@ -22,7 +22,7 @@ export function useTransactionActions(store: TransactionsStore) {
     try {
       setOutcome(await action())
     } catch {
-      setOutcome(null)
+      // The store says what went wrong.
     } finally {
       setBusy(false)
     }
@@ -38,6 +38,7 @@ export function useTransactionActions(store: TransactionsStore) {
   // the rows that changed.
   const edit = async (ids: number[], action: BulkEditAction, done: (count: string) => string) => {
     if (ids.length === 0) return
+    setOutcome(null)
     await run(async () => {
       const { updated, skipped_split: split, receipt_id: receiptID } = await bulkEdit(ids, action)
       setSelected(new Set())

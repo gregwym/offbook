@@ -186,11 +186,9 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 
 // describe attaches what the bank says and the currency.
 func (s *Service) describe(ctx context.Context, uid int64, rows []model.Transaction) ([]row, error) {
-	var ids []int64
+	ids := make([]int64, 0, len(rows))
 	for i := range rows {
-		if rows[i].Source == "plaid" {
-			ids = append(ids, rows[i].ID)
-		}
+		ids = append(ids, rows[i].ID)
 	}
 	bank, err := repository.BankCategories(ctx, s.db, uid, ids)
 	if err != nil {

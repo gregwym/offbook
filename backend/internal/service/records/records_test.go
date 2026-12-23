@@ -406,6 +406,38 @@ func TestChange_Trades(t *testing.T) {
 	b.holds(account, usd, "1000")
 }
 
+// Undoing an earlier trade leaves the cost of the later ones.
+func TestUndo_AnEarlierTradeKeepsTheCostOfLaterOnes(t *testing.T) {
+	b := newBook(t)
+	stock := model.Asset{Symbol: fmt.Sprint("RC", b.user), Kind: model.AssetKindEquity}
+	b.ok(b.db.Create(&stock).Error)
+	account := b.account("investment", "1000")
+	buy := func(quantity, price, day string) *records.Receipt {
+		return b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "buy", "asset_id": stock.ID, "quantity": quantity, "price": price, "trade_date": day}))
+	}
+	costs := func(want string) {
+		t.Helper()
+		var cost decimal.Decimal
+		b.ok(b.db.Raw("SELECT cost_basis FROM positions WHERE account_id = ? AND asset_id = ?", account, stock.ID).Row().Scan(&cost))
+		if !cost.Equal(decimal.RequireFromString(want)) {
+			t.Errorf("cost basis %s, want %s", cost, want)
+		}
+	}
+	first := buy("4", "10", "2026-03-01")
+	second := buy("2", "10", "2026-03-02")
+	costs("60")
+	b.undo(first)
+	b.holds(account, stock.ID, "2")
+	costs("20")
+
+	third := buy("1", "50", "2026-03-03")
+	costs("70")
+	b.undo(third)
+	costs("20")
+	b.undo(second)
+	b.holds(account, stock.ID, "0")
+}
+
 func TestChange_SharedPlans(t *testing.T) {
 	b := newBook(t)
 	partner, viewer, stranger := b.withUser(false), b.withUser(false), b.withUser(false)
@@ -644,6 +676,27 @@ func TestUndo_FollowsAReplacedCategory(t *testing.T) {
 	b.has("transactions", entry, fields{"category_id": next})
 	b.undo(merged)
 	b.has("categories", old, fields{"name": b.row("categories", old)["name"]})
+}
+
+// Merging the category a bulk edit chose moves its entries along. That is not a
+// later decision about them.
+func TestUndo_AfterTheChosenCategoryWasMerged(t *testing.T) {
+	b := newBook(t).withUser(true)
+	category := func(name string) int64 {
+		return b.create("categories", fields{"name": fmt.Sprint(name, time.Now().UnixNano())})
+	}
+	old, chosen, target := category("Old"), category("Chosen"), category("Target")
+	account := b.account("checking", "")
+	first, later := b.flow(account, "-1", fields{"category_id": old}), b.flow(account, "-2", fields{"category_id": old})
+	entries := service.NewTransactionService(repository.NewTransactionRepository(b.db), repository.NewAccountRepository(b.db), repository.NewCategoryRepository(b.db))
+	edited, err := entries.BulkEdit(b.Context(), b.user, []int64{first, later}, service.BulkEditInput{CategoryID: &chosen})
+	b.ok(err)
+	b.change(edit("categories", "delete", chosen, fields{"replace_with": target}))
+	b.change(edit("transactions", "update", later, fields{"notes": "mine", "category_id": old}))
+	if out := b.undo(&records.Receipt{ID: edited.ReceiptID}); !slices.Equal(out.Kept, []records.Record{{Table: "transactions", ID: later}}) {
+		t.Errorf("kept %+v", out.Kept)
+	}
+	b.has("transactions", first, fields{"category_id": old})
 }
 
 func TestUndo_LegacyReceipt(t *testing.T) {

@@ -118,8 +118,12 @@ func (s *session) splitsAsLeft(rows []changeRow) error {
 
 func (s *session) reverseRow(r changeRow) error {
 	table := clause.Table{Name: r.TableName}
-	if err := s.liveCategory(&r); err != nil {
-		return err
+	// A category that was merged into another since is the same category under
+	// its new name, both to compare with and to go back to.
+	for _, row := range []*[]byte{&r.Before, &r.After} {
+		if err := s.liveCategory(row); err != nil {
+			return err
+		}
 	}
 	if r.After == nil {
 		return s.tx.Exec("INSERT INTO ? SELECT * FROM jsonb_populate_record(NULL::?, ?::jsonb)", table, table, string(r.Before)).Error
@@ -149,8 +153,8 @@ func (s *session) reverseRow(r changeRow) error {
 
 // liveCategory points a row at what replaced its old category, when that was
 // deleted since.
-func (s *session) liveCategory(r *changeRow) error {
-	if r.Before == nil {
+func (s *session) liveCategory(row *[]byte) error {
+	if *row == nil {
 		return nil
 	}
 	return s.tx.Raw(`WITH RECURSIVE went AS (
@@ -158,7 +162,7 @@ func (s *session) liveCategory(r *changeRow) error {
 			UNION SELECT c.id, c.deleted_at, c.replaced_by FROM categories c JOIN went w ON w.deleted_at IS NOT NULL AND c.id = w.replaced_by)
 		SELECT CASE WHEN EXISTS (SELECT 1 FROM went) THEN
 			jsonb_set(?::jsonb, '{category_id}', coalesce((SELECT to_jsonb(id) FROM went WHERE deleted_at IS NULL), 'null'))
-			ELSE ?::jsonb END`, string(r.Before), string(r.Before), string(r.Before)).Row().Scan(&r.Before)
+			ELSE ?::jsonb END`, string(*row), string(*row), string(*row)).Row().Scan(row)
 }
 
 // remove takes away a row the receipt added, unless later records need it.
@@ -212,16 +216,26 @@ func (s *session) restore(table clause.Table, r changeRow) error {
 }
 
 // reversePosition folds the quantity from the ledger again and puts back the
-// cost basis unless something newer replaced it.
+// cost basis. When a later trade changed the cost too, neither value holds
+// without the undone one, so it is worked out from the trades that are left.
 func (s *session) reversePosition(r changeRow) error {
-	if err := s.tx.Exec(`UPDATE positions SET cost_basis = (?::jsonb ->> 'cost_basis')::numeric
+	restored := s.tx.Exec(`UPDATE positions SET cost_basis = (?::jsonb ->> 'cost_basis')::numeric
 		WHERE id = ? AND ?::jsonb -> 'cost_basis' IS NOT NULL AND to_jsonb(cost_basis) IS NOT DISTINCT FROM
 			NULLIF(?::jsonb -> 'cost_basis', 'null'::jsonb)`,
-		string(orEmpty(r.Before)), r.RowID, string(orEmpty(r.After)), string(orEmpty(r.After))).Error; err != nil {
-		return err
+		string(orEmpty(r.Before)), r.RowID, string(orEmpty(r.After)), string(orEmpty(r.After)))
+	if restored.Error != nil {
+		return restored.Error
 	}
 	var p model.Position
 	if err := s.tx.Unscoped().First(&p, r.RowID).Error; err != nil {
+		return err
+	}
+	var after map[string]json.RawMessage
+	if err := json.Unmarshal(orEmpty(r.After), &after); err != nil {
+		return err
+	}
+	if _, costed := after["cost_basis"]; costed && restored.RowsAffected == 0 {
+		_, err := service.RefreshTraded(s.ctx, s.tx, p.UserID, p.AccountID, p.AssetID)
 		return err
 	}
 	quantity, err := repository.NewTransactionRepository(s.tx).FoldQuantity(s.ctx, p.UserID, p.AccountID, p.AssetID)

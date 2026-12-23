@@ -99,6 +99,9 @@ func TestBankRewards(t *testing.T) {
 	check("Cash Redemption", 8, repository.BankCategory{Product: "bank", Primary: "INCOME", Detailed: "INCOME_OTHER_INCOME"}, "rewards")
 	check("CASH BACK REWARD", -8, transfer, "transfer")
 	check("FROM REWARDS CHECKING", 8, transfer, "transfer")
+	check("REWARDS CREDIT CARD PAYMENT", 8, repository.BankCategory{}, "")
+	check("CASH BACK CREDIT CARD PAYMENT", 8, repository.BankCategory{}, "")
+	check("CREDIT CARD REWARDS CREDIT", 8, repository.BankCategory{}, "rewards")
 	check("REWARDS CREDIT CARD PAYMENT", 8, repository.BankCategory{Product: "bank", Primary: "LOAN_PAYMENTS", Detailed: "LOAN_PAYMENTS_CREDIT_CARD_PAYMENT"}, "transfer")
 
 	var refunds model.Category

@@ -97,6 +97,24 @@ describe('RulesPage smoke', () => {
     expect(screen.getByRole('button', { name: 'Undo re-apply' })).toBeTruthy()
   })
 
+  it('offers undo for the last bulk edit', async () => {
+    let undone = false
+    server.use(
+      http.get(`${API}/changes/runs`, () =>
+        HttpResponse.json({ data: undone ? [] : [{ id: 9, origin: 'bulk_edit', changed: 3, created_at: '2026-10-21T12:00:00Z' }], total: 1 }),
+      ),
+      http.post(`${API}/changes/9/undo`, () => {
+        undone = true
+        return HttpResponse.json({ data: { restored: 3, kept: 0, kept_categories: 0 } })
+      }),
+    )
+    renderPage(<RulesPage />)
+    expect(await screen.findByText('Last bulk edit changed 3 transactions.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo bulk edit' }))
+    expect(await screen.findByText('Undone: 3 transactions are back as they were.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Undo bulk edit' })).toBeNull()
+  })
+
   it('shows the draft rule impact in the form before saving', async () => {
     const bodies: Record<string, unknown>[] = []
     server.use(

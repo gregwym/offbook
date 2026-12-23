@@ -253,11 +253,9 @@ func (s *Service) account(ctx context.Context, b *book, id int64) (*accountConte
 	if err != nil {
 		return nil, err
 	}
-	var ids []int64
+	ids := make([]int64, 0, len(rows))
 	for _, t := range rows {
-		if t.Source == "plaid" {
-			ids = append(ids, t.ID)
-		}
+		ids = append(ids, t.ID)
 	}
 	bank, err := repository.BankCategories(ctx, s.db, b.uid, ids)
 	if err != nil {
