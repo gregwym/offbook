@@ -12,7 +12,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -75,8 +74,8 @@ func TestSyncTransactions_EqualChargesOfOneDay(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			var links []service.ActivityEvidence
-			if err := g.Where("account_id = ? AND withdrawn_at IS NULL", account.ID).Find(&links).Error; err != nil || len(links) != 1 {
+			var links []model.SourceRecord
+			if err := g.Where("account_id = ? AND current AND outcome = 'linked'", account.ID).Find(&links).Error; err != nil || len(links) != 1 {
 				t.Fatalf("%d links, %v", len(links), err)
 			}
 			if links[0].SourceKey != tc.want["linked"] || links[0].TransactionID == nil || *links[0].TransactionID != line.ID {

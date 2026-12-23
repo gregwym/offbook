@@ -10,7 +10,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -62,22 +62,22 @@ func reconcileAbsentInvestmentPosition(ctx context.Context, tx *gorm.DB, userID 
 	}
 	err = tx.WithContext(ctx).Model(&model.Transaction{}).
 		Select("s.id AS source_id, transactions.amount").
-		Joins(`LEFT JOIN plaid_source_rows s ON s.transaction_id = transactions.id
+		Joins(`LEFT JOIN source_records s ON s.transaction_id = transactions.id
 			AND s.user_id = transactions.user_id AND s.account_id = transactions.account_id
 			AND s.product = 'investment' AND s.outcome = 'booked'
-			AND transactions.kind = ? AND transactions.source = 'plaid' AND transactions.plaid_transaction_id IS NOT NULL`, model.KindTradeLeg).
+			AND transactions.kind = ? AND transactions.source = 'plaid'`, model.KindTradeLeg).
 		Where("transactions.user_id = ? AND transactions.account_id = ? AND transactions.asset_id = ?", userID, key.accountID, key.assetID).
 		Where("transactions.amount < 0 AND NOT transactions.pending AND transactions.transaction_date <= ?::date", asOf.UTC().Format(time.DateOnly)).
 		Find(&sales).Error
 	if err != nil || len(sales) == 0 {
 		return err
 	}
-	sources := plaidsource.New(tx)
+	records := sources.New(tx)
 	for _, sale := range sales {
 		if sale.SourceID == 0 {
 			return nil
 		}
-		original, err := sources.Find(ctx, userID, key.accountID, sale.SourceID)
+		original, err := records.Find(ctx, userID, key.accountID, sale.SourceID)
 		if err != nil {
 			return err
 		}

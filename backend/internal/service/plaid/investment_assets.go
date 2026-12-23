@@ -133,10 +133,8 @@ func readInvestmentAssetHistory(ctx context.Context, tx *gorm.DB, userID, accoun
 			UNION ALL
 			SELECT source = 'plaid' FROM account_balance_observations WHERE user_id = @user AND account_id = @account AND asset_id = @asset
 			UNION ALL
-			SELECT source = 'plaid' AND (
-				(kind = 'trade_leg' AND external_id = plaid_transaction_id || ':sec') OR
-				(kind = 'flow' AND external_id = plaid_transaction_id)
-			)
+			SELECT source = 'plaid' AND EXISTS (SELECT 1 FROM source_records s
+				WHERE s.transaction_id = transactions.id AND s.source = 'plaid' AND s.current AND s.outcome = 'booked')
 			FROM transactions WHERE user_id = @user AND account_id = @account AND asset_id = @asset
 		) AS history`, map[string]any{"user": userID, "account": accountID, "asset": assetID}).Scan(&history).Error
 	return history, err

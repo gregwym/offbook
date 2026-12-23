@@ -57,6 +57,22 @@ test.describe('undo statement import', () => {
     expect(again.data.duplicate_count).toBe(0)
     await page.reload()
     await expect(page.getByText('Undo Coffee')).toBeVisible()
+
+    // Another statement with the same purchase adds a source, not an entry.
+    const later = await importCSV(cookie, accountID, 'september.csv', csv + '\n2026-09-04,Undo Bakery,-3.00')
+    expect(later.data.inserted_count).toBe(1)
+    await page.reload()
+    await page.getByRole('button', { name: 'More actions for Undo Coffee' }).locator('visible=true').click()
+    await page.getByRole('menuitem', { name: 'Edit details for Undo Coffee' }).click()
+    const details = page.getByRole('dialog', { name: 'Edit details' })
+    await details.getByText('Sources').click()
+    await expect(details.getByRole('button', { name: /september\.csv/ })).toContainText('Same as your entry')
+    const source = details.getByRole('button', { name: /Booked$/ })
+    await expect(source).toHaveCount(1)
+    await source.click()
+    await expect(details.getByLabel('Original record')).toContainText('Undo Coffee')
+    await expectNoOverflow(page)
+    if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}-${testInfo.project.name}.png` })
   })
 
   // #522: an older statement can't be undone while a newer import that set the

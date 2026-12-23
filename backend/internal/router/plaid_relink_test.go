@@ -18,6 +18,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 type fields = map[string]any
@@ -275,7 +276,7 @@ func TestReplacingAConnection(t *testing.T) {
 	want := []string{"2026-06-01 Early -25", "2026-11-02 Cafe -5", "2026-11-02 Cafe -5", "2026-11-21 Fuel -37"}
 	same(t, "checking", b.ledger(checking), want)
 	same(t, "card", b.ledger(card), []string{"2026-11-05 Dinner -60"})
-	if after := b.entries(broker); len(after) != len(trade) || after[0].ID != trade[0].ID || !strings.HasPrefix(*after[0].PlaidTransactionID, "new-shares") {
+	if after := b.entries(broker); len(after) != len(trade) || after[0].ID != trade[0].ID || !strings.HasPrefix(testutil.BankIDOf(t, b.db, after[0].ID), "new-shares") {
 		t.Errorf("the trade was not carried over: %+v", after)
 	}
 	b.holds(checking, "USD", "950")
@@ -287,8 +288,32 @@ func TestReplacingAConnection(t *testing.T) {
 		t.Error("a note was lost")
 	}
 
+	t.Run("an entry lists what both connections said, wherever it is kept", func(t *testing.T) {
+		listed := func(account, entry int64) []string {
+			var out struct{ Data []model.SourceRecord }
+			b.call("GET", fmt.Sprintf("/accounts/%d/source-records?transaction_id=%d", account, entry), nil, 200, &out)
+			var lines []string
+			for _, row := range out.Data {
+				var detail struct{ Data struct{ Entries []fields } }
+				b.call("GET", fmt.Sprintf("/accounts/%d/source-records/%d", account, row.ID), nil, 200, &detail)
+				lines = append(lines, fmt.Sprintf("%s %s current=%v entries=%d", strings.TrimRight(row.SourceKey, "-0123456789"), row.Outcome, row.Current, len(detail.Data.Entries)))
+			}
+			slices.Sort(lines)
+			return lines
+		}
+		want := []string{"new-coffee booked current=true entries=1", "old-coffee booked current=false entries=1"}
+		same(t, "sources", listed(b.account(checking).ID, coffees[0]), want)
+		move := func(account int64) {
+			b.ok(b.db.Model(&model.Transaction{}).Where("id = ?", coffees[0]).Update("account_id", account).Error)
+		}
+		move(b.account(card).ID)
+		same(t, "sources after a move", listed(b.account(card).ID, coffees[0]), want)
+		b.sync(second)
+		same(t, "card", b.ledger(card), []string{"2026-11-02 Cafe -5", "2026-11-05 Dinner -60"})
+		move(b.account(checking).ID)
+	})
 	t.Run("later changes find the carried entries", func(t *testing.T) {
-		second.modified = []fields{purchase("new-checking", *noted.PlaidTransactionID, "2026-11-02", "CAFE 001", 6)}
+		second.modified = []fields{purchase("new-checking", testutil.BankIDOf(t, b.db, noted.ID), "2026-11-02", "CAFE 001", 6)}
 		second.removed = []string{"new-dinner"}
 		b.sync(second)
 		b.ok(b.db.First(&noted, coffees[0]).Error)
@@ -371,7 +396,7 @@ func TestAskWhichAccount(t *testing.T) {
 			second := secondConnection()
 			maps.Copy(second.accounts[0], tc.changed)
 			b.connect(second)
-			if carried := b.entries(card); *carried[0].PlaidTransactionID != "new-dinner" {
+			if carried := b.entries(card); testutil.BankIDOf(t, b.db, carried[0].ID) != "new-dinner" {
 				t.Error("the card waited for another account's answer")
 			}
 			path := "/plaid/items/" + second.id + "/relink"

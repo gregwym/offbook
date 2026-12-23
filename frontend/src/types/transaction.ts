@@ -32,8 +32,6 @@ export type Transaction = {
   transaction_date: string  // YYYY-MM-DD (DATE column)
   posted_date?: string | null
   source: TransactionSource
-  external_id?: string | null
-  plaid_transaction_id?: string | null
   categorization_method?: string | null
   transfer_pair_id?: number | null
   trade_partner?: Transaction
@@ -119,11 +117,12 @@ export type ActivityEvidence = {
   version: string
   source: string
   line: number
-  posted: string
+  booked_date: string
   amount: string
   asset_id: number
   transaction_id?: number
-  decision: string
+  outcome: string
+  reason?: string
   candidates?: Candidate[]
   original: { description: string; raw?: string[]; reference?: string; activity?: string; cash?: string }
 }
@@ -169,7 +168,6 @@ export type ImportRowResult = {
   date: string
   amount: string
   description: string
-  external_id?: string
   status: ImportRowStatus
   error?: string
   // confidence is the extractor's certainty (0–1). Deterministic CSV rows are

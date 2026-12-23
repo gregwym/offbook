@@ -18,7 +18,6 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -96,7 +95,7 @@ func (f *consentFakeClient) SyncTransactions(context.Context, string, string, in
 		return plaidsvc.SyncTransactionsPage{}, f.syncErr
 	}
 	if call < len(f.syncPages) {
-		return f.syncPages[call], nil
+		return plaidsvc.WithOriginals(f.syncPages[call]), nil
 	}
 	return plaidsvc.SyncTransactionsPage{
 		NextCursor:   "synthetic-tail-cursor",
@@ -182,7 +181,7 @@ func seedConsentItem(t *testing.T, g *gorm.DB, plaidItemID string, accountTypes 
 		}
 	}
 	t.Cleanup(func() {
-		g.Unscoped().Where("user_id = ?", userID).Delete(&plaidsource.Row{})
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.SourceRecord{})
 	})
 	return userID, item
 }
@@ -284,12 +283,12 @@ func TestListItemsWithSyncErrors_TransactionsPending(t *testing.T) {
 	countRows := func() (transactions, sources int64) {
 		t.Helper()
 		if err := g.Model(&model.Transaction{}).
-			Where("user_id = ? AND plaid_transaction_id = ?", userID, "ptx-consent-pending").
+			Where("user_id = ? AND "+testutil.BankID, userID, "ptx-consent-pending").
 			Count(&transactions).Error; err != nil {
 			t.Fatalf("count transactions: %v", err)
 		}
-		if err := g.Model(&plaidsource.Row{}).
-			Where("user_id = ? AND provider_id = ?", userID, "ptx-consent-pending").
+		if err := g.Model(&model.SourceRecord{}).
+			Where("user_id = ? AND source_key = ?", userID, "ptx-consent-pending").
 			Count(&sources).Error; err != nil {
 			t.Fatalf("count source rows: %v", err)
 		}

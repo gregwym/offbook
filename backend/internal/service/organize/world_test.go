@@ -14,7 +14,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/testutil"
@@ -162,10 +162,10 @@ func (w *world) bank(t *model.Transaction, product string, payload map[string]an
 	if product == "investment" {
 		event = "investment"
 	}
-	w.ok(plaidsource.New(w.db).Save(w.Context(), plaidsource.Row{
-		UserID: w.user, PlaidItemID: item.ID, AccountID: &t.AccountID, TransactionID: &t.ID, ProviderID: fmt.Sprintf("p-%d", t.ID),
+	w.ok(sources.New(w.db).Save(w.Context(), &model.SourceRecord{
+		Source: model.SourcePlaid, UserID: w.user, PlaidItemID: &item.ID, AccountID: &t.AccountID, TransactionID: &t.ID, SourceKey: fmt.Sprintf("p-%d", t.ID),
 		Product: product, Event: event, Outcome: "booked", FirstSeenAt: time.Now(), LastSeenAt: time.Now(),
-	}, string(raw), ""))
+	}, sources.Saved{Payload: string(raw)}))
 	w.ok(w.db.Model(t).UpdateColumn("source", "plaid").Error)
 	return t
 }

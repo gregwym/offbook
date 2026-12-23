@@ -20,12 +20,13 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	plaid "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
@@ -397,8 +398,11 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		check(db.Model(&model.Transaction{}).Where("user_id = ?", user.ID).Where(predicate, args...).Count(&n).Error)
 		return n
 	}
+	bothLegs := func(bankIDs ...string) int64 {
+		return count(testutil.BankID, bankIDs) + count(testutil.BankCash, bankIDs)
+	}
 	positions("100", "10")
-	if len(requests()) != 1 || count("plaid_transaction_id = ?", prefix+"-card purchase") != 1 {
+	if len(requests()) != 1 || count(testutil.BankID, prefix+"-card purchase") != 1 {
 		t.Fatal("not-ready investment history blocked card sync or skipped investment request")
 	}
 	t.Log("not ready: card entry and USD 100 / 10 shares already visible")
@@ -409,7 +413,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	setPhase("partial")
 	post(path+"/sync", "", 204)
 	positions("100", "10")
-	if count("plaid_transaction_id = ?", cashDividend["investment_transaction_id"]) != 1 {
+	if count(testutil.BankID, cashDividend["investment_transaction_id"]) != 1 {
 		t.Fatal("recent history did not import")
 	}
 	t.Log("first successful response contains only the dividend; the opening absorbs it once")
@@ -538,14 +542,14 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	}
 	var card model.Account
 	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, bankID).First(&card).Error)
-	cardSources := fmt.Sprintf("/accounts/%d/plaid-sources", card.ID)
-	portfolioSources := fmt.Sprintf("/accounts/%d/plaid-sources", account.ID)
+	cardSources := fmt.Sprintf("/accounts/%d/source-records", card.ID)
+	portfolioSources := fmt.Sprintf("/accounts/%d/source-records", account.ID)
 	var cardList, investmentList, unbooked struct {
-		Data  []plaidsource.Row `json:"data"`
-		Total int               `json:"total"`
+		Data  []model.SourceRecord `json:"data"`
+		Total int                  `json:"total"`
 	}
 	var cardSource, investmentSource struct {
-		Data plaidsource.Detail `json:"data"`
+		Data sources.Detail `json:"data"`
 	}
 	setPhase("card balance changed")
 	post(path+"/sync", "", 204)
@@ -558,7 +562,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		t.Fatalf("card source lost its original fields or entry: %+v", cardSource)
 	}
 	var cashLeg model.Transaction
-	check(db.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, prefix+"-historic purchase:cash").First(&cashLeg).Error)
+	check(db.Where("user_id = ? AND "+testutil.BankCash, user.ID, prefix+"-historic purchase").First(&cashLeg).Error)
 	get(fmt.Sprintf("%s?transaction_id=%d", portfolioSources, cashLeg.ID), &investmentList)
 	if investmentList.Total != 1 {
 		t.Fatalf("investment retry should retain one original linked to both legs: %+v", investmentList)
@@ -570,13 +574,13 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		t.Fatalf("investment record did not keep its source and both legs: %+v", investmentSource)
 	}
 	get(fmt.Sprintf("%s?unbooked=true&from=%s&to=%s", portfolioSources, day(1), day(1)), &unbooked)
-	if unbooked.Total != 2 || !slices.ContainsFunc(unbooked.Data, func(row plaidsource.Row) bool {
+	if unbooked.Total != 2 || !slices.ContainsFunc(unbooked.Data, func(row model.SourceRecord) bool {
 		return row.Reason == "currency_not_account_quote" && row.TransactionID == nil
 	}) {
 		t.Fatalf("unbooked source or its reason was lost: %+v", unbooked)
 	}
-	check(db.Unscoped().Where("plaid_item_id = ? AND provider_id = ? AND account_id IS NULL", item.ID, unknownAccount["investment_transaction_id"]).
-		Take(&plaidsource.Row{}).Error)
+	check(db.Unscoped().Where("plaid_item_id = ? AND source_key = ? AND account_id IS NULL", item.ID, unknownAccount["investment_transaction_id"]).
+		Take(&model.SourceRecord{}).Error)
 
 	var intruder = model.User{Email: prefix + "-other@example.test", PasswordHash: hash}
 	check(db.Create(&intruder).Error)
@@ -632,7 +636,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 			}
 		}
 	})
-	if count("plaid_transaction_id IN ?", []string{prefix + "-historic purchase", prefix + "-historic purchase:cash", prefix + "-never posted", prefix + "-never posted:cash"}) != 0 {
+	if bothLegs(prefix+"-historic purchase", prefix+"-never posted") != 0 {
 		t.Fatal("the later cancellation did not remove both legs or a retry resurrected them")
 	}
 	// Cancelling the covered purchase reverses its absorption, so the ledger
@@ -673,7 +677,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		return row
 	}
 	closed := readLedger(account.ID, "SIMCLOSED")
-	closedHistory := count("plaid_transaction_id IN ?", []string{prefix + "-previous holding sold", prefix + "-previous holding sold:cash"})
+	closedHistory := bothLegs(prefix + "-previous holding sold")
 	if !closed.Quantity.IsZero() || !closed.Ledger.IsZero() || !closed.Opening.Equal(decimal.NewFromInt(1)) || closedHistory != 2 {
 		t.Errorf("after a delayed complete snapshot, want a one-share opening and no current holding: %+v history=%d", closed, closedHistory)
 	} else {
@@ -693,7 +697,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 	check(db.Where("user_id = ? AND plaid_account_id = ?", user.ID, emptyPortfolioID).First(&empty).Error)
 	emptyCash := readLedger(empty.ID, "USD")
 	if emptyCash.Quantity.String() != "-100" || emptyCash.Ledger.String() != "-100" || !emptyCash.Opening.IsZero() ||
-		count("account_id = ? AND plaid_transaction_id = ?", empty.ID, withdrawal["investment_transaction_id"]) != 1 {
+		count("account_id = ? AND "+testutil.BankID, empty.ID, withdrawal["investment_transaction_id"]) != 1 {
 		t.Errorf("missing cash must not imply a zero report: %+v", emptyCash)
 	}
 
@@ -771,7 +775,7 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 		}
 	}
 	countExchangeHistory := func() int64 {
-		return count("account_id = ? AND source = 'plaid' AND plaid_transaction_id IS NOT NULL", exchange.ID)
+		return count("account_id = ? AND source = 'plaid'", exchange.ID)
 	}
 	anchors := count("account_id = ? AND source = 'system'", exchange.ID)
 	post(path+"/sync", "", 204)
@@ -989,20 +993,20 @@ func TestPlaidInvestmentHistory_CombinedAndScheduledSync(t *testing.T) {
 				*cash.TransferPairID != shares.ID || cash.AssetID != account.PrimaryQuoteAssetID {
 				t.Fatalf("page %d split a trade", offset)
 			}
-			var sources struct {
-				Data  []plaidsource.Row
+			var records struct {
+				Data  []model.SourceRecord
 				Total int
 			}
-			get(fmt.Sprintf("%s?transaction_id=%d", portfolioSources, shares.ID), &sources)
-			if sources.Total != 1 || len(sources.Data) != 1 {
+			get(fmt.Sprintf("%s?transaction_id=%d", portfolioSources, shares.ID), &records)
+			if records.Total != 1 || len(records.Data) != 1 {
 				t.Fatalf("expected one source per execution on page %d", offset)
 			}
-			source := sources.Data[0]
-			if source.CashTransactionID == nil || *source.CashTransactionID != cash.ID || want[source.ProviderID] != shares.Amount.Neg().String() {
+			source := records.Data[0]
+			if source.CashTransactionID == nil || *source.CashTransactionID != cash.ID || want[source.SourceKey] != shares.Amount.Neg().String() {
 				t.Fatalf("wrong or repeated execution on page %d", offset)
 			}
-			delete(want, source.ProviderID)
-			var detail struct{ Data plaidsource.Detail }
+			delete(want, source.SourceKey)
+			var detail struct{ Data sources.Detail }
 			get(fmt.Sprintf("%s/%d", portfolioSources, source.ID), &detail)
 			var raw struct{ Price, Fees decimal.Decimal }
 			check(json.Unmarshal([]byte(detail.Data.Payload), &raw))

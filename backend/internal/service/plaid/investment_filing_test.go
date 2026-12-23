@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // Investment activity is filed as it arrives: trades and what the account
@@ -80,7 +82,11 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	filed := func(id, slug, method string) model.Transaction {
 		t.Helper()
 		var row model.Transaction
-		if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, id).First(&row).Error; err != nil {
+		side := testutil.BankID
+		if strings.HasSuffix(id, ":cash") {
+			side = testutil.BankCash
+		}
+		if err := g.Where("user_id = ? AND "+side, userID, strings.TrimSuffix(id, ":cash")).First(&row).Error; err != nil {
 			t.Fatal(id, err)
 		}
 		if slug == "" {

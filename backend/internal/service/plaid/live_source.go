@@ -8,7 +8,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service"
 )
 
@@ -197,7 +196,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 			if row.AccountID != bindings.externalAccount || in.TransactionID != "" && row.ID != in.TransactionID {
 				continue
 			}
-			ids, err := bindings.ledgerIDs(row.ID, false)
+			ids, err := bindings.ledgerIDs(ctx, row.ID)
 			if err != nil {
 				return out, err
 			}
@@ -221,7 +220,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 			if row.CancelTransactionID != nil {
 				id = *row.CancelTransactionID
 			}
-			ids, err := bindings.ledgerIDs(id, true)
+			ids, err := bindings.ledgerIDs(ctx, id)
 			if err != nil {
 				return out, err
 			}
@@ -240,7 +239,7 @@ func (s *Service) usesInvestments(ctx context.Context, userID, itemID int64) (bo
 	// An original captured by the normal investment transaction sync also
 	// confirms a prior successful request on the same Item.
 	db := s.db.WithContext(ctx)
-	query := db.Model(&plaidsource.Row{}).Select("1").
+	query := db.Model(&model.SourceRecord{}).Select("1").
 		Where("user_id = ? AND plaid_item_id = ? AND product = ?", userID, itemID, "investment")
 	var found bool
 	err := db.Raw("SELECT EXISTS (?)", query).Scan(&found).Error

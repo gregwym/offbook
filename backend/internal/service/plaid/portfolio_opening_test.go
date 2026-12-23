@@ -20,6 +20,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func portfolioSecurity(id, symbol, kind string) map[string]any {
@@ -62,7 +63,7 @@ func newPortfolioOpeningFixture(t *testing.T, db *gorm.DB, userID int64, prefix 
 	server := httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(server.Close)
 	t.Cleanup(func() {
-		for _, table := range []string{"ingestion_jobs", "plaid_source_rows", "plaid_account_links"} {
+		for _, table := range []string{"ingestion_jobs", "source_records", "plaid_account_links"} {
 			if err := db.Exec("DELETE FROM "+table+" WHERE user_id = ?", userID).Error; err != nil {
 				t.Errorf("clean %s: %v", table, err)
 			}
@@ -357,7 +358,7 @@ func runPortfolioOpeningLocalDayCase(t *testing.T, name string) {
 	}
 
 	var transfer model.Transaction
-	if err := db.First(&transfer, "user_id = ? AND plaid_transaction_id = ?", userID, prefix+"-transfer").Error; err != nil {
+	if err := db.First(&transfer, "user_id = ? AND "+testutil.BankID, userID, prefix+"-transfer").Error; err != nil {
 		t.Fatal(err)
 	}
 	if transfer.Kind != model.KindFlow || transfer.AssetID != aID || transfer.Amount.String() != "2" || transfer.TransactionDate.Format(time.DateOnly) != tc.activityDay {

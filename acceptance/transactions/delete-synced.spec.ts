@@ -95,7 +95,7 @@ test.describe('delete a bank-synced transaction', () => {
 function markSynced(id: number, pending: boolean, restored = false) {
   const url = process.env.ACCEPTANCE_DATABASE_URL ?? 'postgres://offbook:offbook@localhost:15432/offbook_qa'
   const n = Number(id)
-  const sql = `UPDATE transactions SET source = 'plaid', plaid_transaction_id = 'qa-del-${n}', pending = ${pending}` +
+  const sql = `UPDATE transactions SET source = 'plaid', pending = ${pending}` +
     (restored ? ', restored_after_user_delete_at = NOW()' : '') + ` WHERE id = ${n}`
   execFileSync('psql', [url, '-v', 'ON_ERROR_STOP=1', '-qc', sql])
 }

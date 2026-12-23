@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
-import { getPlaidSource, listPlaidSources } from '../api/plaidSources'
-import type { PlaidSource, PlaidSourceDetail } from '../types/plaidSource'
+import { getSourceRecord, listSourceRecords } from '../api/sourceRecords'
+import type { SourceRecord, SourceRecordDetail } from '../types/sourceRecord'
 import { AmountDisplay } from './AmountDisplay'
 import { Pagination } from './Pagination'
 import { DateDisplay } from './DateDisplay'
@@ -9,65 +9,80 @@ const PAGE_SIZE = 25
 
 const OUTCOMES: Record<string, string> = {
   booked: 'Booked',
-  pending_review: 'Waiting for connection review',
+  linked: 'Same as your entry',
+  report: 'Balance',
+  pending_review: 'Not booked yet',
   ignored: 'Ignored',
   failed: 'Could not book',
   skipped: 'Skipped',
-  removed: 'Removed by Plaid',
-  cancelled: 'Cancelled by Plaid',
+  removed: 'Removed by the bank',
+  cancelled: 'Cancelled by the bank',
 }
 
-const EVENTS: Record<PlaidSource['event'], string> = {
-  added: 'New transaction',
+const EVENTS: Record<string, string> = {
   modified: 'Correction',
   removed: 'Removal',
-  investment: 'Investment activity',
 }
 
 const REASONS: Record<string, string> = {
-  history_capture: 'Retrieved later for an existing ledger entry.',
   account_retired: 'A newer connection updates this account.',
+  other_connection: 'Another connection to this account had already booked it.',
   account_or_history_review: 'Offbook needs to know which account this belongs to.',
   account_not_in_import: 'This account was outside the selected import.',
-  currency_not_account_quote: 'The source currency differs from the account currency.',
-  date_outside_history: 'The source date is outside the import window.',
-  existing_ledger_entry: 'A matching entry already exists.',
-  linked_ledger_entry_deleted: 'The matching ledger entry was already deleted.',
-  missing_amount: 'Plaid did not supply an amount.',
-  missing_trade_quantity: 'Plaid did not supply a nonzero trade quantity.',
-  missing_transfer_quantity: 'Plaid did not supply a nonzero transfer quantity.',
-  missing_provider_id: 'Plaid did not supply a transaction ID.',
-  missing_cancellation_target: 'Plaid did not identify the transaction it cancelled.',
-  no_ledger_effect: 'This event does not create a ledger entry.',
-  no_live_ledger_entry: 'No active ledger entry matched this removal.',
-  provider_cancelled_entry: 'A separate Plaid event cancelled this transaction.',
+  currency_not_account_quote: 'Its currency differs from the account currency.',
+  date_outside_history: 'Its date is outside the import window.',
+  linked_ledger_entry_deleted: 'The matching entry was already deleted.',
+  missing_amount: 'The bank did not supply an amount.',
+  missing_trade_quantity: 'The bank did not supply a nonzero trade quantity.',
+  missing_transfer_quantity: 'The bank did not supply a nonzero transfer quantity.',
+  missing_provider_id: 'The bank did not supply a transaction ID.',
+  missing_cancellation_target: 'The bank did not say which transaction it cancelled.',
+  no_ledger_effect: 'This does not change the account.',
+  no_live_ledger_entry: 'No entry matched this removal.',
+  other_evidence: 'Another source still supports the entry.',
+  provider_cancelled_entry: 'The bank cancelled this transaction later.',
   unresolved_security: 'Offbook could not match the security to an asset.',
-  unverified_security_transfer: 'The source does not confirm a fee-free transfer of this asset.',
-  replaced_pending: 'The posted transaction replaced this authorization.',
+  unverified_security_transfer: 'The bank does not confirm a fee-free transfer of this asset.',
+  replaced_pending: 'The posted transaction replaced this pending one.',
   cursor_already_advanced: 'Another sync had already imported this.',
+  duplicate_added: 'The bank sent this again.',
   possible_overlap: 'It may be an entry you already have. Decide on the Organize page.',
-  invalid_date_or_provider_id: 'Plaid did not supply a usable date or transaction ID.',
-  removed: 'Plaid removed this transaction.',
-  cancelled: 'Plaid cancelled this transaction.',
-  mapping_failed: 'Offbook could not create a ledger entry from the supplied fields.',
+  conflict: 'It differs from what this source said before.',
+  pending: 'The bank has not posted it yet.',
+  invalid_date_or_provider_id: 'The bank did not supply a usable date or transaction ID.',
+  removed: 'The bank removed this transaction.',
+  cancelled: 'The bank cancelled this transaction.',
+  mapping_failed: 'Offbook could not create an entry from the supplied fields.',
+}
+
+// An older version, or an import that was undone, no longer counts.
+function labels(row: SourceRecord) {
+  return [
+    OUTCOMES[row.outcome] ?? row.outcome,
+    row.event && EVENTS[row.event],
+    row.outcome === 'booked' && !row.current && 'Older version',
+  ].filter(Boolean).join(' · ')
 }
 
 type Load<T> = { kind: 'loading' } | { kind: 'error' } | { kind: 'ready'; data: T }
 
-export function PlaidSourceList({ accountID, transactionID }: { accountID: number; transactionID?: number }) {
+// SourceRecordList shows what the banks and files said: for an account with
+// filters, or everything behind one entry. An entry the owner typed has
+// nothing to show.
+export function SourceRecordList({ accountID, transactionID }: { accountID: number; transactionID?: number }) {
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
   const [unbooked, setUnbooked] = useState(false)
   const [page, setPage] = useState(0)
   const [attempt, setAttempt] = useState(0)
-  const [list, setList] = useState<Load<{ data: PlaidSource[]; total: number; page: number }>>({ kind: 'loading' })
+  const [list, setList] = useState<Load<{ data: SourceRecord[]; total: number; page: number }>>({ kind: 'loading' })
   const [selected, setSelected] = useState<number>()
   const invalidDates = from !== '' && to !== '' && from > to
 
   useEffect(() => {
     if (invalidDates) return
     const controller = new AbortController()
-    void listPlaidSources(accountID, {
+    void listSourceRecords(accountID, {
       transaction_id: transactionID, from: from || undefined, to: to || undefined,
       unbooked, limit: PAGE_SIZE, offset: page * PAGE_SIZE,
     }, controller.signal).then(
@@ -114,17 +129,17 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
       )}
       {invalidDates ? <p role="alert">The end date must be on or after the start date.</p> : (
         <>
-          {list.kind === 'loading' && <p role="status">Loading Plaid sources…</p>}
+          {list.kind === 'loading' && <p role="status">Loading sources…</p>}
           {list.kind === 'error' && (
-            <p role="alert">Could not load Plaid sources. <button type="button" className="underline" onClick={() => {
+            <p role="alert">Could not load the sources. <button type="button" className="underline" onClick={() => {
               setList({ kind: 'loading' })
               setAttempt((value) => value + 1)
             }}>Try again</button></p>
           )}
           {list.kind === 'ready' && list.data.data.length === 0 && (
             <p className="text-gray-600">{from || to || unbooked
-              ? 'No saved Plaid records match these filters.'
-              : 'No Plaid source has been saved here yet. Records appear as Plaid returns them during normal sync.'}</p>
+              ? 'No sources match these filters.'
+              : 'Nothing has been synced or imported here yet.'}</p>
           )}
           {list.kind === 'ready' && list.data.data.length > 0 && (
             <ul inert={changingPage} className="divide-y divide-gray-200 rounded border border-gray-200 inert:opacity-50">
@@ -132,18 +147,19 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
                 <li key={row.id} className="p-3">
                   <button type="button" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? undefined : row.id)}
                     className="w-full text-left font-medium text-indigo-700 hover:underline">
-                    {row.booked_date && <><DateDisplay value={row.booked_date} /> · </>}{OUTCOMES[row.outcome] ?? row.outcome}
-                    {' '}<span className="ml-2 font-normal text-gray-600">{EVENTS[row.event]}</span>
+                    {row.booked_date && <><DateDisplay value={row.booked_date} /> · </>}{row.origin || row.source.toUpperCase()}
+                    {' '}<span className="ml-2 font-normal text-gray-600">{labels(row)}</span>
                   </button>
-                  {row.reason && <p className="text-gray-600">{REASONS[row.reason] ?? row.reason.replaceAll('_', ' ')}</p>}
-                  {selected === row.id && <PlaidSourceRecord accountID={accountID} sourceID={row.id} />}
+                  {row.description && <p className="break-words">{row.description}</p>}
+                  {row.reason && row.outcome !== 'booked' && <p className="text-gray-600">{REASONS[row.reason] ?? row.reason.replaceAll('_', ' ')}</p>}
+                  {selected === row.id && <OriginalRecord accountID={accountID} recordID={row.id} />}
                 </li>
               ))}
             </ul>
           )}
           {list.kind === 'ready' && (
             <Pagination page={page} pages={Math.ceil(list.data.total / PAGE_SIZE)} onPage={showPage} loading={changingPage}
-              range={changingPage ? 'Loading Plaid sources…' : `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + list.data.data.length} of ${list.data.total}`} />
+              range={changingPage ? 'Loading sources…' : `${page * PAGE_SIZE + 1}–${page * PAGE_SIZE + list.data.data.length} of ${list.data.total}`} />
           )}
         </>
       )}
@@ -151,25 +167,27 @@ export function PlaidSourceList({ accountID, transactionID }: { accountID: numbe
   )
 }
 
-function PlaidSourceRecord({ accountID, sourceID }: { accountID: number; sourceID: number }) {
-  const [record, setRecord] = useState<Load<PlaidSourceDetail>>({ kind: 'loading' })
+function OriginalRecord({ accountID, recordID }: { accountID: number; recordID: number }) {
+  const [record, setRecord] = useState<Load<SourceRecordDetail>>({ kind: 'loading' })
   useEffect(() => {
     const controller = new AbortController()
-    void getPlaidSource(accountID, sourceID, controller.signal).then(
+    void getSourceRecord(accountID, recordID, controller.signal).then(
       (data) => { if (!controller.signal.aborted) setRecord({ kind: 'ready', data }) },
       () => { if (!controller.signal.aborted) setRecord({ kind: 'error' }) },
     )
     return () => controller.abort()
-  }, [accountID, sourceID])
+  }, [accountID, recordID])
 
   if (record.kind === 'loading') return <p role="status">Loading the original record…</p>
   if (record.kind === 'error') return <p role="alert">Could not load the original record. Close it and try again.</p>
   const row = record.data
   return (
     <div className="mt-3 min-w-0 space-y-2">
-      <p className="text-gray-600">First received <time dateTime={row.first_seen_at}>{new Date(row.first_seen_at).toLocaleString()}</time>.
-        {row.last_seen_at !== row.first_seen_at && <> Last received <time dateTime={row.last_seen_at}>{new Date(row.last_seen_at).toLocaleString()}</time>.</>}
-      </p>
+      {row.first_seen_at && (
+        <p className="text-gray-600">First received <time dateTime={row.first_seen_at}>{new Date(row.first_seen_at).toLocaleString()}</time>.
+          {row.last_seen_at && row.last_seen_at !== row.first_seen_at && <> Last received <time dateTime={row.last_seen_at}>{new Date(row.last_seen_at).toLocaleString()}</time>.</>}
+        </p>
+      )}
       {row.supplemental_description && (
         <div>
           <p className="text-gray-600">Bank description received later on{' '}
@@ -185,7 +203,7 @@ function PlaidSourceRecord({ accountID, sourceID }: { accountID: number; sourceI
           ))}
         </ul>
       )}
-      <pre aria-label="Original Plaid transaction" className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{row.payload}</pre>
+      <pre aria-label="Original record" className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{row.payload}</pre>
       {row.security && <details>
         <summary className="cursor-pointer text-indigo-700">Original security</summary>
         <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-gray-100 p-2 text-xs">{row.security}</pre>

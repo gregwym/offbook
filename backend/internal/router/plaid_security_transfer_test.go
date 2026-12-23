@@ -19,10 +19,11 @@ import (
 	"github.com/gregwym/offbook/backend/internal/config"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
@@ -139,20 +140,20 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	const expectedCurrent = "50"
 	assertLedger := func(wantCurrent string, adjustmentCount int64) model.Transaction {
 		t.Helper()
-		readEntry := func(name string, assetID int64, kind, amount string) model.Transaction {
+		readEntry := func(which, name string, assetID int64, kind, amount string) model.Transaction {
 			t.Helper()
 			var tx model.Transaction
-			check(db.First(&tx, "user_id = ? AND account_id = ? AND plaid_transaction_id = ?", user.ID, account.ID, prefix+"-"+name).Error)
+			check(db.First(&tx, "user_id = ? AND account_id = ? AND "+which, user.ID, account.ID, prefix+"-"+name).Error)
 			if tx.AssetID != assetID || tx.Kind != kind || tx.Amount.String() != amount {
 				t.Fatalf("%s: got asset %d kind %s amount %s, want asset %d kind %s amount %s",
 					name, tx.AssetID, tx.Kind, tx.Amount, assetID, kind, amount)
 			}
 			return tx
 		}
-		debit := readEntry("debit", stable.ID, model.KindFlow, "-80")
-		readEntry("credit", stable.ID, model.KindFlow, "10")
-		readEntry("fiat-transfer", account.PrimaryQuoteAssetID, model.KindFlow, "-7")
-		readEntry("buy:cash", account.PrimaryQuoteAssetID, model.KindTradeLeg, "-20")
+		debit := readEntry(testutil.BankID, "debit", stable.ID, model.KindFlow, "-80")
+		readEntry(testutil.BankID, "credit", stable.ID, model.KindFlow, "10")
+		readEntry(testutil.BankID, "fiat-transfer", account.PrimaryQuoteAssetID, model.KindFlow, "-7")
+		readEntry(testutil.BankCash, "buy", account.PrimaryQuoteAssetID, model.KindTradeLeg, "-20")
 		var count int64
 		entries := func() *gorm.DB {
 			return db.Model(&model.Transaction{}).Where("user_id = ? AND account_id = ?", user.ID, account.ID)
@@ -198,11 +199,11 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		t.Fatalf("cash flow did not value the unit's movements or counted the trade cash leg: %s", beforeReport)
 	}
 
-	sourcePath := fmt.Sprintf("/accounts/%d/plaid-sources", account.ID)
-	getSources := func() []plaidsource.Row {
+	sourcePath := fmt.Sprintf("/accounts/%d/source-records", account.ID)
+	getSources := func() []model.SourceRecord {
 		t.Helper()
 		var out struct {
-			Data []plaidsource.Row `json:"data"`
+			Data []model.SourceRecord `json:"data"`
 		}
 		check(json.Unmarshal(request("GET", sourcePath, "", 200).Body.Bytes(), &out))
 		if len(out.Data) != 9 {
@@ -215,14 +216,14 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	archivedSecurities := make(map[string]json.RawMessage)
 	for _, source := range archive {
 		var out struct {
-			Data plaidsource.Detail `json:"data"`
+			Data sources.Detail `json:"data"`
 		}
 		check(json.Unmarshal(request("GET", fmt.Sprintf("%s/%d", sourcePath, source.ID), "", 200).Body.Bytes(), &out))
 		archivedRows = append(archivedRows, json.RawMessage(out.Data.Payload))
 		if out.Data.Security != "" {
 			archivedSecurities[out.Data.Security] = json.RawMessage(out.Data.Security)
 		}
-		if source.ProviderID == prefix+"-debit" && (len(out.Data.Entries) != 1 || !strings.Contains(out.Data.Payload, "0.123456789012345678")) {
+		if source.SourceKey == prefix+"-debit" && (len(out.Data.Entries) != 1 || !strings.Contains(out.Data.Payload, "0.123456789012345678")) {
 			t.Fatal("the original debit lost precision or its single linked ledger entry")
 		}
 		if source.BookedDate == day(25) && (source.Outcome != "skipped" || source.Reason == "") {
@@ -239,9 +240,13 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		t.Fatal("sync rewrote an existing ledger entry")
 	}
 	request("DELETE", fmt.Sprintf("/transactions/%d", debit.ID), "", 204)
-	request("POST", syncPath, "", 204)
+	for range 3 {
+		request("POST", syncPath, "", 204)
+	}
+	var again int64
+	check(db.Model(&model.Transaction{}).Where("user_id = ? AND "+testutil.BankID, user.ID, prefix+"-debit").Count(&again).Error)
 	check(db.Unscoped().First(&debit, debit.ID).Error)
-	if !debit.DeletedAt.Valid || debit.DeletedBy == nil || *debit.DeletedBy != model.DeletedByUser {
+	if again != 0 || !debit.DeletedAt.Valid || debit.DeletedBy == nil || *debit.DeletedBy != model.DeletedByUser {
 		t.Fatal("a sync restored a user-deleted entry")
 	}
 
@@ -250,6 +255,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	for _, derived := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}, &model.Position{}} {
 		check(db.Unscoped().Where("user_id = ? AND account_id = ?", user.ID, account.ID).Delete(derived).Error)
 	}
+	check(db.Model(&model.SourceRecord{}).Where("user_id = ?", user.ID).Updates(map[string]any{"current": false, "outcome": model.SourceSkipped}).Error)
 	mu.Lock()
 	rows = archivedRows
 	var catalog []json.RawMessage
@@ -267,7 +273,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	}
 	replayed := getSources()
 	for i, source := range archive {
-		if replayed[i].ID != source.ID || replayed[i].PayloadDigest != source.PayloadDigest {
+		if replayed[i].ID != source.ID {
 			t.Fatal("rebuilding the fixture did not keep the same archived sources")
 		}
 	}
@@ -378,7 +384,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	check(json.Unmarshal(request("GET", evidencePath, "", 200).Body.Bytes(), &candidates))
 	var decisions []service.EvidenceChoice
 	for _, e := range candidates.Data {
-		if e.Source != "plaid" || e.Decision != "review" {
+		if e.Source != "plaid" || e.Outcome != model.SourceReview {
 			continue
 		}
 		if len(e.Candidates) != 1 || e.Candidates[0].ID != original.ID || e.Original.Cash == nil || e.Original.Cash.String() != "-30" {
@@ -416,7 +422,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 			if leg.TransferPairID == nil || *leg.TransferPairID != fill.ID || leg.AssetID != account.PrimaryQuoteAssetID || leg.Amount.String() != "-30" || leg.Source != fill.Source {
 				t.Fatal("invalid cash leg", leg)
 			}
-			if fill.Source == "plaid" && (fill.PlaidTransactionID == nil || leg.PlaidTransactionID == nil || *leg.PlaidTransactionID != *fill.PlaidTransactionID+":cash") {
+			if fill.Source == "plaid" && (testutil.BankIDOf(t, db, fill.ID) == "" || testutil.BankIDOf(t, db, leg.ID) != testutil.BankIDOf(t, db, fill.ID)) {
 				t.Fatal("missing provider identity on trade")
 			}
 		}
@@ -434,7 +440,7 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	request("POST", syncPath, "", 204)
 	request("GET", sourcePath, "", 404)
 	var retained int64
-	check(db.Model(&plaidsource.Row{}).Where("user_id = ? AND account_id = ?", user.ID, account.ID).Count(&retained).Error)
+	check(db.Model(&model.SourceRecord{}).Where("user_id = ? AND account_id = ? AND source = 'plaid'", user.ID, account.ID).Count(&retained).Error)
 	if retained != int64(totalRows) {
 		t.Fatalf("account deletion removed the retained evidence: %d", retained)
 	}

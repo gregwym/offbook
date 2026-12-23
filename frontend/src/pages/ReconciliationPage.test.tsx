@@ -61,11 +61,11 @@ describe('ReconciliationPage', () => {
     stubWidth(false)
     const path = '/api/v1/accounts/1/transactions/evidence'
     const posted: unknown[] = []
-    const evidence = { source: 'plaid', posted: '2026-03-04', amount: '3', asset_id: 1, version: 'visible' }
+    const evidence = { source: 'plaid', booked_date: '2026-03-04', amount: '3', asset_id: 1, version: 'visible' }
     server.use(
       http.get(path, () => HttpResponse.json({ data: [
-        { ...evidence, id: 91, decision: 'review', original: { description: 'Second fill', cash: '-30' } },
-        { ...evidence, id: 92, decision: 'conflict', original: { description: 'Revised amount' } },
+        { ...evidence, id: 91, outcome: 'pending_review', reason: 'possible_overlap', original: { description: 'Second fill', cash: '-30' } },
+        { ...evidence, id: 92, outcome: 'pending_review', reason: 'conflict', original: { description: 'Revised amount' } },
       ] })),
       http.post(path, async ({ request }) => {
         posted.push(await request.json())

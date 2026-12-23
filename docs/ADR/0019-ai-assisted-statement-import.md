@@ -135,7 +135,7 @@ SignCheck ignores duplicates, invalid rows and money in that already has a categ
 
 ## Consequences
 
-- The `ingestion` package stays the neutral row shape; a new `extractor` concern sits beside it. The import service method `ImportCSV` is generalized to `ImportStatement(..., source)` so `source` ∈ {`csv`, `pdf`} (and the AI path tags provenance) is set correctly. `external_id` prefixing stays per-source for idempotent re-import.
+- The `ingestion` package stays the neutral row shape; a new `extractor` concern sits beside it. The import service method `ImportCSV` is generalized to `ImportStatement(..., source)` so `source` ∈ {`csv`, `pdf`} (and the AI path tags provenance) is set correctly. A line of the same file is recognized again by its source record ([ADR 0049](0049-source-records.md)).
 - Two provider implementations must now support a second capability (extraction/vision). Providers that can't (no vision model configured) are simply unavailable for image import, surfaced in settings — mirroring how chat providers are hidden when unconfigured.
 - A statement upload to a cloud provider is a genuine privacy event. It is gated behind explicit per-import consent and an audit record; the default-deny posture of the rest of the app is preserved by making the egress opt-in at the moment of import.
 - Reconciliation needs a detected document total to be meaningful; when none is found, the batch falls back to per-row confidence + mandatory review rather than a hard total check.

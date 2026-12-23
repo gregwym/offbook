@@ -16,10 +16,10 @@ GET /api/v1/accounts
 GET /api/v1/accounts/:id
 GET /api/v1/accounts/:id/identity
 GET /api/v1/accounts/:id/imports
-GET /api/v1/accounts/:id/plaid-sources
-GET /api/v1/accounts/:id/plaid-sources/:source_id
 GET /api/v1/accounts/:id/reconciliation
 GET /api/v1/accounts/:id/shares
+GET /api/v1/accounts/:id/source-records
+GET /api/v1/accounts/:id/source-records/:record_id
 GET /api/v1/accounts/:id/transactions/evidence
 GET /api/v1/ai/connections/:id/models
 GET /api/v1/ai/settings

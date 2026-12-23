@@ -61,13 +61,13 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	entry := func(id int64, qty int64, day time.Time) {
 		row := model.Transaction{UserID: user.ID, AccountID: acct.ID, AssetID: id, Amount: decimal.NewFromInt(qty), TransactionDate: day, Source: "manual"}
 		if id == ada {
-			sec, ref := "history:sec", "history"
 			row.Kind = model.KindTradeLeg
 			row.Source = "plaid"
-			row.ExternalID = &sec
-			row.PlaidTransactionID = &ref
 		}
 		check(db.Create(&row).Error)
+		if id == ada {
+			testutil.SeedBankRecord(t, db, &row, "history")
+		}
 	}
 	entry(btc, 2, start)
 	entry(ada, -1, start)

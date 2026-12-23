@@ -13,6 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // A rule acts on an entry once. The bank sends its own merchant name with
@@ -62,7 +63,7 @@ func TestPlaidSync_RuleActionsAcrossUpdates(t *testing.T) {
 			t.Fatal(err)
 		}
 		var row model.Transaction
-		if err := g.Where("user_id = ? AND plaid_transaction_id = ?", uid, bankID).First(&row).Error; err != nil {
+		if err := g.Where("user_id = ? AND "+testutil.BankID, uid, bankID).First(&row).Error; err != nil {
 			t.Fatal(err)
 		}
 		if !row.Amount.Equal(decimal.RequireFromString(wantAmount)) {

@@ -27,7 +27,7 @@ type PriorImport struct {
 
 // DuplicateStatementError is returned by the AI extract path, before any
 // provider egress, when the same document was already committed. Row-level
-// external_id dedup remains the backstop if the caller overrides it.
+// dedup remains the backstop if the caller overrides it.
 type DuplicateStatementError struct{ Prior PriorImport }
 
 func (e *DuplicateStatementError) Error() string {

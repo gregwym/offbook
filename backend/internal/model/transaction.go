@@ -57,8 +57,6 @@ type Transaction struct {
 	TransactionDate      time.Time       `gorm:"type:date;not null" json:"transaction_date"`
 	PostedDate           *time.Time      `gorm:"type:date" json:"posted_date,omitempty"`
 	Source               string          `gorm:"not null" json:"source"`
-	ExternalID           *string         `gorm:"column:external_id" json:"external_id,omitempty"`
-	PlaidTransactionID   *string         `gorm:"column:plaid_transaction_id" json:"plaid_transaction_id,omitempty"`
 	CategorizationMethod *string         `json:"categorization_method,omitempty"`
 	CategorizationRuleID *int64          `json:"categorization_rule_id,omitempty"`
 	TransferPairID       *int64          `json:"transfer_pair_id,omitempty"`

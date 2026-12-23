@@ -64,6 +64,9 @@ func (s *Service) drainBank(ctx context.Context, item *model.PlaidItem, daysRequ
 		diagnostic.observe(page)
 		d.status, d.end = page.UpdateStatus, page.NextCursor
 		if !page.HasMore {
+			for _, source := range d.sources {
+				source.row.UserID, source.row.PlaidItemID = item.UserID, &item.ID
+			}
 			return d, nil
 		}
 	}
@@ -116,9 +119,9 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if (current.Cursor == nil && drain.start != "") || (current.Cursor != nil && *current.Cursor != drain.start) {
 			// Another sync moved the position since this one started reading.
 			for _, source := range drain.sources {
-				source.outcome("ignored", "cursor_already_advanced")
+				source.outcome(model.SourceIgnored, "cursor_already_advanced")
 			}
-			return persistSourceCaptures(ctx, tx, item, drain.sources)
+			return persistSourceCaptures(ctx, tx, drain.sources)
 		}
 		accounts, err := loadItemAccounts(tx, item)
 		if err != nil {
@@ -135,7 +138,7 @@ func (s *Service) syncTransactions(ctx context.Context, userID int64, plaidItemI
 		if err := b.reconcile(drain, reportedCash); err != nil {
 			return err
 		}
-		if err := persistSourceCaptures(ctx, tx, item, drain.sources); err != nil {
+		if err := persistSourceCaptures(ctx, tx, drain.sources); err != nil {
 			return err
 		}
 		result = b.result

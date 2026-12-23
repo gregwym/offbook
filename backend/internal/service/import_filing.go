@@ -25,7 +25,7 @@ type CardCreditInfo struct {
 
 // cardCreditRowKey identifies the exact original source row. Page and line
 // alone are not enough when a document has multiple pages or repeated rows.
-func cardCreditRowKey(row ingestion.ParsedRow, externalID string) string {
+func cardCreditRowKey(row ingestion.ParsedRow) string {
 	parts := []string{
 		fmt.Sprint(row.Page),
 		fmt.Sprint(row.Line),
@@ -36,7 +36,6 @@ func cardCreditRowKey(row ingestion.ParsedRow, externalID string) string {
 		row.Symbol,
 		row.Currency,
 		row.Reference,
-		externalID,
 	}
 	sum := sha256.Sum256([]byte(strings.Join(parts, "\x00")))
 	return hex.EncodeToString(sum[:16])
@@ -62,7 +61,7 @@ func (s *TransactionService) fileImport(ctx context.Context, a *model.Account, l
 		}
 		filer.File(&l.tx, repository.BankCategory{})
 		if model.IsLiabilityAccountType(a.AccountType) && l.row.Symbol == "" && l.row.Amount.IsPositive() {
-			credits[cardCreditRowKey(l.row, l.result.ExternalID)] = l
+			credits[cardCreditRowKey(l.row)] = l
 		}
 	}
 	for key, id := range choices {

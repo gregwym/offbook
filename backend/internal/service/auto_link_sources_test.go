@@ -2,6 +2,8 @@ package service_test
 
 import (
 	"context"
+	"encoding/json"
+	"fmt"
 	"testing"
 	"time"
 
@@ -10,6 +12,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
@@ -26,22 +29,39 @@ func deliverPlaid(t *testing.T, g *gorm.DB, uid, aid int64, id, description, amo
 	if err != nil {
 		t.Fatal(err)
 	}
-	ptxID, desc := id, description
+	item := model.PlaidItem{UserID: uid, PlaidItemID: fmt.Sprintf("auto-link-%d", aid), AccessTokenEnc: []byte("x"), Status: "active", LastSyncStatus: "ok"}
+	if err := g.Where("plaid_item_id = ?", item.PlaidItemID).FirstOrCreate(&item).Error; err != nil {
+		t.Fatal(err)
+	}
+	desc := description
 	row := model.Transaction{
 		UserID: uid, AccountID: aid, AssetID: account.PrimaryQuoteAssetID, Kind: model.KindFlow,
 		Amount: decimal.RequireFromString(amount), Description: &desc, TransactionDate: stamp,
-		Source: "plaid", PlaidTransactionID: &ptxID,
+		Source: "plaid",
 	}
-	held, err := service.ReviewProviderActivity(context.Background(), g, &row, nil, nil)
+	now := time.Now().UTC()
+	rec := model.SourceRecord{
+		UserID: uid, AccountID: &aid, PlaidItemID: &item.ID, Source: model.SourcePlaid, SourceKey: id, Digest: description,
+		Product: "bank", Event: "added", BookedDate: day, FirstSeenAt: now, LastSeenAt: now,
+	}
+	held, err := service.ReviewProviderActivity(t.Context(), g, &rec, &row, nil, nil)
 	if err != nil {
 		t.Fatalf("review provider activity: %v", err)
 	}
-	if !held {
+	if held == nil {
 		if err := g.Create(&row).Error; err != nil {
 			t.Fatalf("insert provider row: %v", err)
 		}
+		rec.Current, rec.Outcome, rec.TransactionID = true, model.SourceBooked, &row.ID
 	}
-	return held
+	original, err := json.Marshal(held)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sources.New(g).Save(t.Context(), &rec, sources.Saved{Original: string(original)}); err != nil {
+		t.Fatal(err)
+	}
+	return held != nil
 }
 
 func autoLinkFlows(t *testing.T, g *gorm.DB, aid int64) int64 {
@@ -115,8 +135,8 @@ func TestAutoLinkSources(t *testing.T) {
 		}
 		checkEvidence := func() {
 			t.Helper()
-			var links []service.ActivityEvidence
-			if err := g.Where("account_id=? AND withdrawn_at IS NULL", aid).Find(&links).Error; err != nil {
+			var links []model.SourceRecord
+			if err := g.Where("account_id=? AND current", aid).Find(&links).Error; err != nil {
 				t.Fatal(err)
 			}
 			plaidLinked := 0
@@ -125,8 +145,8 @@ func TestAutoLinkSources(t *testing.T) {
 					t.Fatalf("active evidence without transaction: %+v", e)
 				}
 				if e.Source == "plaid" {
-					if e.Decision != "linked" {
-						t.Fatalf("provider evidence decision = %q, want linked", e.Decision)
+					if e.Outcome != model.SourceLinked {
+						t.Fatalf("provider evidence decision = %q, want linked", e.Outcome)
 					}
 					plaidLinked++
 				}
@@ -293,8 +313,8 @@ func TestAutoLinkSources(t *testing.T) {
 				t.Fatalf("flows after review deferral = %d, want 3", got)
 			}
 			var deferred int64
-			if err := g.Model(&service.ActivityEvidence{}).
-				Where("account_id=? AND source='csv' AND decision='review' AND withdrawn_at IS NULL AND transaction_id IS NULL", aid).
+			if err := g.Model(&model.SourceRecord{}).
+				Where("account_id=? AND source='csv' AND outcome='pending_review' AND current AND transaction_id IS NULL", aid).
 				Count(&deferred).Error; err != nil {
 				t.Fatal(err)
 			}
@@ -345,8 +365,8 @@ func TestAutoLinkSources(t *testing.T) {
 				t.Fatalf("provider row %s was not linked", p.id)
 			}
 		}
-		var before service.ActivityEvidence
-		if err := g.Where("account_id=? AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", aid, "fixture-0").Take(&before).Error; err != nil {
+		var before model.SourceRecord
+		if err := g.Where("account_id=? AND source='plaid' AND source_key=? AND current", aid, "fixture-0").Take(&before).Error; err != nil {
 			t.Fatal(err)
 		}
 		if before.TransactionID == nil {
@@ -359,19 +379,19 @@ func TestAutoLinkSources(t *testing.T) {
 			t.Fatalf("flows after rename = %d, want 3", got)
 		}
 		var conflicts int64
-		if err := g.Model(&service.ActivityEvidence{}).
-			Where("account_id=? AND source='plaid' AND decision='conflict' AND withdrawn_at IS NULL", aid).
+		if err := g.Model(&model.SourceRecord{}).
+			Where("account_id=? AND source='plaid' AND reason='conflict' AND current", aid).
 			Count(&conflicts).Error; err != nil {
 			t.Fatal(err)
 		}
 		if conflicts != 0 {
 			t.Fatalf("renamed auto-linked row produced %d conflicts", conflicts)
 		}
-		var after service.ActivityEvidence
-		if err := g.Where("account_id=? AND source='plaid' AND source_key=? AND withdrawn_at IS NULL", aid, "fixture-0").Take(&after).Error; err != nil {
+		var after model.SourceRecord
+		if err := g.Where("account_id=? AND source='plaid' AND source_key=? AND current", aid, "fixture-0").Take(&after).Error; err != nil {
 			t.Fatal(err)
 		}
-		if after.Decision != "linked" || after.TransactionID == nil || *after.TransactionID != *before.TransactionID {
+		if after.Outcome != model.SourceLinked || after.TransactionID == nil || *after.TransactionID != *before.TransactionID {
 			t.Fatalf("renamed evidence = %+v, want linked to %d", after, *before.TransactionID)
 		}
 	})

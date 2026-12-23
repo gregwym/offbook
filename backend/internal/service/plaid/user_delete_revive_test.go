@@ -14,6 +14,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 // #696: a bank-synced row the user deleted must not silently reappear. Policy
@@ -114,7 +115,7 @@ func TestService_SyncTransactions_UserDeletedRowReturnsUnreviewed(t *testing.T) 
 				t.Fatalf("sync #1: %v", err)
 			}
 			var first model.Transaction
-			if err := g.Where("user_id = ? AND plaid_transaction_id = ?", userID, "ptx-a").First(&first).Error; err != nil {
+			if err := g.Where("user_id = ? AND "+testutil.BankID, userID, "ptx-a").First(&first).Error; err != nil {
 				t.Fatalf("fetch: %v", err)
 			}
 			var chosen model.Category
@@ -152,8 +153,8 @@ func TestService_SyncTransactions_UserDeletedRowReturnsUnreviewed(t *testing.T) 
 			if got.ID != first.ID {
 				t.Errorf("row id = %d, want the user-deleted row %d revived (no duplicate)", got.ID, first.ID)
 			}
-			if got.PlaidTransactionID == nil || *got.PlaidTransactionID != tc.wantPTID {
-				t.Errorf("plaid_transaction_id = %v, want %s", got.PlaidTransactionID, tc.wantPTID)
+			if testutil.BankIDOf(t, g, got.ID) != tc.wantPTID {
+				t.Errorf("bank ID = %v, want %s", testutil.BankIDOf(t, g, got.ID), tc.wantPTID)
 			}
 			if got.CategoryID == nil || *got.CategoryID != chosen.ID || !got.Unsettled() {
 				t.Errorf("category %v by %v, want the chosen one as a guess", got.CategoryID, got.CategorizationMethod)

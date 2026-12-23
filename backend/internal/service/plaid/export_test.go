@@ -2,13 +2,51 @@ package plaid
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"slices"
+	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 )
+
+// WithOriginals gives the rows of a fake client what the real one keeps of
+// each answer.
+func WithOriginals(page SyncTransactionsPage) SyncTransactionsPage {
+	fake := func(event, account, id, date string, row any) *sourceCapture {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			panic(err)
+		}
+		return newSourceCapture("bank", event, account, id, date, "request", time.Now().UTC(), raw)
+	}
+	page.Added, page.Modified, page.Removed = slices.Clone(page.Added), slices.Clone(page.Modified), slices.Clone(page.Removed)
+	for i, row := range page.Added {
+		page.Added[i].source = fake("added", row.PlaidAccountID, row.PlaidTransactionID, row.Date, row)
+	}
+	for i, row := range page.Modified {
+		page.Modified[i].source = fake("modified", row.PlaidAccountID, row.PlaidTransactionID, row.Date, row)
+	}
+	for i, row := range page.Removed {
+		page.Removed[i].source = fake("removed", row.PlaidAccountID, row.PlaidTransactionID, "", row)
+	}
+	return page
+}
+
+func WithInvestmentOriginals(result InvestmentTransactionsResult) InvestmentTransactionsResult {
+	result.Transactions = slices.Clone(result.Transactions)
+	for i, row := range result.Transactions {
+		raw, err := json.Marshal(row)
+		if err != nil {
+			panic(err)
+		}
+		result.Transactions[i].source = newSourceCapture("investment", "investment", row.PlaidAccountID, row.PlaidTransactionID, row.Date, "request", time.Now().UTC(), raw)
+	}
+	return result
+}
 
 // The steps of a sync, for tests that check one of them at a time.
 

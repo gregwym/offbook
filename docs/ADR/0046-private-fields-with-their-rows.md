@@ -12,7 +12,7 @@ Meanwhile the table had filled with something else. Bank records and imported st
 
 ## Decision
 
-**A value is stored with the row it describes.** A bank record keeps its text in `plaid_source_rows`, and an imported line keeps its original in `activity_evidence`.
+**A value is stored with the row it describes.** A bank record and an imported line keep their original in `source_records` ([ADR 0049](0049-source-records.md)).
 
 **Who an account belongs to has a typed table**, `account_identities`: holder, account number, routing number and address, one row per account. It is separate from `accounts` because account rows are listed, reported, copied into correction receipts and shown over MCP. Reading an account never brings these along.
 

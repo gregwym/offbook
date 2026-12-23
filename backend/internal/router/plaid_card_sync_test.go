@@ -22,11 +22,11 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/router"
 	"github.com/gregwym/offbook/backend/internal/service/auth"
 	"github.com/gregwym/offbook/backend/internal/service/notify"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
@@ -266,7 +266,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			}
 			if tc.row == "source_retry" {
 				if err := g.Exec(`ALTER TABLE transactions ADD CONSTRAINT card_source_retry_fixture
-					CHECK (plaid_transaction_id <> 'PRIVATE_CARD_FIXTURE_transaction') NOT VALID`).Error; err != nil {
+					CHECK (description <> 'PRIVATE_CARD_FIXTURE_description') NOT VALID`).Error; err != nil {
 					t.Fatal(err)
 				}
 				defer g.Exec("ALTER TABLE transactions DROP CONSTRAINT IF EXISTS card_source_retry_fixture")
@@ -323,7 +323,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				}
 				request(http.MethodPost, fmt.Sprintf("/plaid/errors/%d/retry", failure.ID), "", 422)
 				var count int64
-				if err := g.Model(&model.Transaction{}).Where("user_id = ? AND plaid_transaction_id = ?", user.ID, postedID+"-too-small").Count(&count).Error; err != nil || count != 0 {
+				if err := g.Model(&model.Transaction{}).Where("user_id = ? AND "+testutil.BankID, user.ID, postedID+"-too-small").Count(&count).Error; err != nil || count != 0 {
 					t.Fatal("an invalid amount reached the ledger on retry", err)
 				}
 			}
@@ -341,10 +341,10 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 			if err := g.Where("user_id = ? AND plaid_account_id = ?", user.ID, accountID).Take(&account).Error; err != nil {
 				t.Fatal(err)
 			}
-			sourcePath := fmt.Sprintf("/accounts/%d/plaid-sources", account.ID)
-			listSources := func(filter string) []plaidsource.Row {
+			sourcePath := fmt.Sprintf("/accounts/%d/source-records", account.ID)
+			listSources := func(filter string) []model.SourceRecord {
 				t.Helper()
-				var list struct{ Data []plaidsource.Row }
+				var list struct{ Data []model.SourceRecord }
 				if err := json.Unmarshal(request(http.MethodGet, sourcePath+filter, "", 200).Body.Bytes(), &list); err != nil {
 					t.Fatal(err)
 				}
@@ -363,21 +363,21 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 					t.Fatal(err)
 				}
 				retryPath := fmt.Sprintf("/plaid/errors/%d/retry", failure.ID)
-				if err := g.Exec(`ALTER TABLE plaid_source_rows ADD CONSTRAINT card_source_link_fixture
-					CHECK (provider_id <> 'PRIVATE_CARD_FIXTURE_transaction' OR reason <> 'retried') NOT VALID`).Error; err != nil {
+				if err := g.Exec(`ALTER TABLE source_records ADD CONSTRAINT card_source_link_fixture
+					CHECK (source_key <> 'PRIVATE_CARD_FIXTURE_transaction' OR reason <> 'retried') NOT VALID`).Error; err != nil {
 					t.Fatal(err)
 				}
-				defer g.Exec("ALTER TABLE plaid_source_rows DROP CONSTRAINT IF EXISTS card_source_link_fixture")
-				request(http.MethodPost, retryPath, "", 502)
+				defer g.Exec("ALTER TABLE source_records DROP CONSTRAINT IF EXISTS card_source_link_fixture")
+				request(http.MethodPost, retryPath, "", 422)
 				if rows := request(http.MethodGet, "/transactions?search="+private+"_description", "", 200); !strings.Contains(rows.Body.String(), `"total":0`) {
 					t.Fatal("the ledger write survived a failed archive link")
 				}
-				if err := g.Exec("ALTER TABLE plaid_source_rows DROP CONSTRAINT card_source_link_fixture").Error; err != nil {
+				if err := g.Exec("ALTER TABLE source_records DROP CONSTRAINT card_source_link_fixture").Error; err != nil {
 					t.Fatal(err)
 				}
 				request(http.MethodPost, retryPath, "", 204)
 				var entry model.Transaction
-				if err := g.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, postedID).Take(&entry).Error; err != nil {
+				if err := g.Where("user_id = ? AND "+testutil.BankID, user.ID, postedID).Take(&entry).Error; err != nil {
 					t.Fatal(err)
 				}
 				after := listSources(fmt.Sprintf("?transaction_id=%d", entry.ID))
@@ -388,7 +388,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				return
 			}
 			var entry model.Transaction
-			if err := g.Where("user_id = ? AND plaid_transaction_id = ?", user.ID, postedID).Take(&entry).Error; err != nil {
+			if err := g.Where("user_id = ? AND "+testutil.BankID, user.ID, postedID).Take(&entry).Error; err != nil {
 				t.Fatal(err)
 			}
 			filter := fmt.Sprintf("?transaction_id=%d", entry.ID)
@@ -397,7 +397,7 @@ func TestCardSyncFromSettingsAndSchedule(t *testing.T) {
 				linked := listSources(filter)
 				found := false
 				for _, row := range linked {
-					found = found || (row.Event == "removed" && row.ProviderID == pendingID && row.Outcome == "removed")
+					found = found || (row.Event == "removed" && row.SourceKey == pendingID && row.Outcome == "removed")
 				}
 				if len(linked) != want || !found || len(listSources("")) != want {
 					t.Fatalf("missing the pending removal from the account or posted entry: %+v", linked)

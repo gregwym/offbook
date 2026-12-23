@@ -112,8 +112,7 @@ func extendInvestmentOpenings(
 	}
 	rowEligible := func(key observedPositionKey, row model.Transaction, state *investmentOpeningState) (bool, error) {
 		if !confirmed[key.accountID] || row.ID == 0 || row.UserID != userID || row.AccountID != key.accountID ||
-			row.AssetID != key.assetID || row.Source != "plaid" || row.PlaidTransactionID == nil ||
-			*row.PlaidTransactionID == "" || row.Pending || row.DeletedAt.Valid ||
+			row.AssetID != key.assetID || row.Source != "plaid" || row.Pending || row.DeletedAt.Valid ||
 			(row.Kind != model.KindTradeLeg && row.Kind != model.KindFlow) {
 			return false, nil
 		}
@@ -130,8 +129,7 @@ func extendInvestmentOpenings(
 		partner, ok := freshByID[*row.TransferPairID]
 		if !ok || partner.ID != *row.TransferPairID || partner.UserID != userID ||
 			partner.AccountID != row.AccountID || partner.AssetID == row.AssetID ||
-			partner.Source != "plaid" || partner.PlaidTransactionID == nil || *partner.PlaidTransactionID == "" ||
-			partner.Pending || partner.DeletedAt.Valid || partner.Kind != model.KindTradeLeg ||
+			partner.Source != "plaid" || partner.Pending || partner.DeletedAt.Valid || partner.Kind != model.KindTradeLeg ||
 			partner.TransferPairID == nil || *partner.TransferPairID != row.ID ||
 			partner.TransactionDate.UTC().Format(time.DateOnly) != row.TransactionDate.UTC().Format(time.DateOnly) {
 			return false, nil
@@ -344,8 +342,7 @@ func loadInvestmentOpeningState(
 		if err := tx.WithContext(ctx).Raw(`SELECT EXISTS(
 			SELECT 1 FROM transactions t
 			WHERE t.user_id = ? AND t.account_id = ? AND t.asset_id = ?
-			  AND t.source = 'plaid' AND t.plaid_transaction_id IS NOT NULL
-			  AND t.kind IN ('flow', 'trade_leg') AND t.id < ?)`,
+			  AND t.source = 'plaid' AND t.kind IN ('flow', 'trade_leg') AND t.id < ?)`,
 			userID, accountID, assetID, opening.ID).Scan(&prior).Error; err != nil {
 			return nil, err
 		}

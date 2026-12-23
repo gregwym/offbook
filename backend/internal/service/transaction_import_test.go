@@ -25,7 +25,8 @@ func newImportSvc(t *testing.T) (svc *service.TransactionService, userID, accoun
 	accRepo := repository.NewAccountRepository(g)
 	catRepo := repository.NewCategoryRepository(g)
 	svc = service.NewTransactionService(txRepo, accRepo, catRepo).
-		WithJobRepo(repository.NewIngestionJobRepository(g))
+		WithJobRepo(repository.NewIngestionJobRepository(g)).
+		WithStatementPositions(g, repository.NewAssetRepository(g))
 
 	userID = seedTestUser(t, g)
 	usdID := testutil.LookupUSDAssetID(t, g)
@@ -182,8 +183,8 @@ func TestImportStatement_KnownNameKeepsItsEntry(t *testing.T) {
 func TestImportStatement_IdenticalRowsInFileBothSurvive(t *testing.T) {
 	svc, userID, accountID, g := newImportSvc(t)
 	ctx := context.Background()
-	// Two genuinely identical lines (e.g. two $4.50 coffees same day) must both
-	// import — the per-file occurrence index disambiguates their external_ids.
+	// Two genuinely identical lines (e.g. two $4.50 coffees same day) both
+	// import.
 	csv := "Date,Description,Amount\n2026-05-15,Coffee,-4.50\n2026-05-15,Coffee,-4.50\n"
 
 	res, err := svc.ImportStatement(ctx, userID, accountID, mustExtract(t, csv), true)

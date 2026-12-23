@@ -4,7 +4,7 @@ import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
 import { EditDetailsModal } from './EditDetailsModal'
-import type { PlaidSource } from '../types/plaidSource'
+import type { SourceRecord } from '../types/sourceRecord'
 
 const tx = { ...fx.transaction1, source: 'plaid' as const, merchant_name: 'SQ *BLUE BOTTLE', notes: null }
 
@@ -27,21 +27,25 @@ function capturePatch() {
 }
 
 describe('EditDetailsModal (#569)', () => {
-  it('opens the exact Plaid original by the selected ledger transaction', async () => {
+  it('lists every source of the entry and opens the exact original', async () => {
     const selected = {
-      id: 81, provider_id: 'fixture', product: 'bank', event: 'added', booked_date: '2026-05-11',
-      request_id: 'fixture-response', first_seen_at: '2026-05-11T10:00:00Z', last_seen_at: '2026-05-12T10:00:00Z',
+      id: 81, source: 'plaid', source_key: 'fixture', origin: 'Example Bank', current: true, event: 'added', booked_date: '2026-05-11',
+      first_seen_at: '2026-05-11T10:00:00Z', last_seen_at: '2026-05-12T10:00:00Z',
       outcome: 'booked', transaction_id: tx.id,
-    } satisfies PlaidSource
+    } satisfies SourceRecord
+    const line = {
+      id: 82, source: 'csv', source_key: 'fixture-line', origin: 'statement.csv', description: 'COFFEE', current: true, line: 4,
+      booked_date: '2026-05-11', outcome: 'linked', transaction_id: tx.id,
+    } satisfies SourceRecord
     const raw = '{"amount":0.123456789012345678,"new_field":"synthetic"}'
     const requests: string[] = []
     server.use(
-      http.get('/api/v1/accounts/:id/plaid-sources', ({ request, params }) => {
+      http.get('/api/v1/accounts/:id/source-records', ({ request, params }) => {
         requests.push(new URL(request.url).searchParams.get('transaction_id') ?? '')
         expect(params.id).toBe(String(tx.account_id))
-        return HttpResponse.json({ data: [selected], total: 1 })
+        return HttpResponse.json({ data: [selected, line], total: 2 })
       }),
-      http.get('/api/v1/accounts/:id/plaid-sources/81', () => HttpResponse.json({
+      http.get('/api/v1/accounts/:id/source-records/81', () => HttpResponse.json({
         data: { ...selected, payload: raw,
           supplemental_description: { text: 'ORIGINAL BANK MEMO', received_at: '2026-06-03T07:00:00Z' },
           entries: [{ id: 22, symbol: 'USD', amount: '-7', date: '2026-05-11', kind: 'flow', deleted: false }] },
@@ -49,9 +53,10 @@ describe('EditDetailsModal (#569)', () => {
     )
     setup()
     expect(requests).toEqual([])
-    fireEvent.click(screen.getByRole('button', { name: 'Plaid source' }))
-    fireEvent.click(await screen.findByRole('button', { name: /Booked/ }))
-    expect((await screen.findByLabelText('Original Plaid transaction')).textContent).toBe(raw)
+    fireEvent.click(screen.getByText('Sources'))
+    fireEvent.click(await screen.findByRole('button', { name: /Example Bank Booked/ }))
+    expect(screen.getByRole('button', { name: /statement.csv Same as your entry/ })).toBeInTheDocument()
+    expect((await screen.findByLabelText('Original record')).textContent).toBe(raw)
     expect(screen.getByText('ORIGINAL BANK MEMO')).toBeInTheDocument()
     expect(screen.getByText(/Bank description received later/).querySelector('time')).toHaveAttribute('datetime', '2026-06-03T07:00:00Z')
     expect(screen.getByRole('list', { name: 'Associated ledger entries' })).toBeInTheDocument()

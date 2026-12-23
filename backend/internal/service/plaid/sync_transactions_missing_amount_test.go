@@ -13,6 +13,7 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func TestSyncItemMissingBankAmount(t *testing.T) {
@@ -22,7 +23,7 @@ func TestSyncItemMissingBankAmount(t *testing.T) {
 	itemID := fmt.Sprintf("missing-amount-item-%d", time.Now().UnixNano())
 	t.Cleanup(func() {
 		db.Exec("DELETE FROM plaid_sync_errors WHERE user_id = ?", userID)
-		db.Exec("DELETE FROM plaid_source_rows WHERE user_id = ?", userID)
+		db.Exec("DELETE FROM source_records WHERE user_id = ?", userID)
 		db.Exec("DELETE FROM plaid_account_links WHERE user_id = ?", userID)
 		db.Exec("DELETE FROM transaction_splits WHERE user_id = ?", userID)
 	})
@@ -143,7 +144,7 @@ func TestSyncItemMissingBankAmount(t *testing.T) {
 	row := func(plaidID string) (model.Transaction, bool) {
 		t.Helper()
 		var found model.Transaction
-		err := db.Where("user_id = ? AND source = 'plaid' AND plaid_transaction_id = ?", userID, plaidID).First(&found).Error
+		err := db.Where("user_id = ? AND source = 'plaid' AND "+testutil.BankID, userID, plaidID).First(&found).Error
 		if err == gorm.ErrRecordNotFound {
 			return model.Transaction{}, false
 		}
@@ -290,18 +291,16 @@ func TestSyncItemMissingBankAmount(t *testing.T) {
 		t.Fatalf("bank A plaid rows = %d, want 2 (no duplicates)", len(rowsA))
 	}
 	var allRows []model.Transaction
-	if err := db.Where("user_id = ? AND source = 'plaid'", userID).Order("plaid_transaction_id").Find(&allRows).Error; err != nil {
+	if err := db.Where("user_id = ? AND source = 'plaid'", userID).Find(&allRows).Error; err != nil {
 		t.Fatal(err)
 	}
 	seen := map[string]bool{}
 	for _, row := range allRows {
-		if row.PlaidTransactionID == nil {
-			t.Fatalf("plaid row without provider id: %+v", row)
+		id := testutil.BankIDOf(t, db, row.ID)
+		if id == "" || seen[id] {
+			t.Fatalf("entry %d has the bank ID %q", row.ID, id)
 		}
-		if seen[*row.PlaidTransactionID] {
-			t.Fatalf("duplicate plaid row for %s", *row.PlaidTransactionID)
-		}
-		seen[*row.PlaidTransactionID] = true
+		seen[id] = true
 	}
 	if len(allRows) != 8 {
 		t.Fatalf("plaid rows = %d, want 8: %+v", len(allRows), seen)

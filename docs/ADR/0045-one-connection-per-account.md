@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted. Replaces what [ADR 0036](0036-transfers-by-category.md) and [ADR 0039](0039-reconciliation-unmatched-transfers.md) kept about linked transfers, and the connection parts of [ADR 0025](0025-unified-mcp.md) that [ADR 0042](0042-one-change-path.md) had left in the sync code. Partial success ([ADR 0011](0011-plaid-sync-partial-success.md)), hourly polling ([ADR 0033](0033-hourly-plaid-sync.md)) and openings ([ADR 0023](0023-confirm-reconciliation-differences.md)) are unchanged.
+Accepted. Where records and IDs are stored is now in [ADR 0049](0049-source-records.md). Replaces what [ADR 0036](0036-transfers-by-category.md) and [ADR 0039](0039-reconciliation-unmatched-transfers.md) kept about linked transfers, and the connection parts of [ADR 0025](0025-unified-mcp.md) that [ADR 0042](0042-one-change-path.md) had left in the sync code. Partial success ([ADR 0011](0011-plaid-sync-partial-success.md)), hourly polling ([ADR 0033](0033-hourly-plaid-sync.md)) and openings ([ADR 0023](0023-confirm-reconciliation-differences.md)) are unchanged.
 
 ## Context
 
@@ -12,15 +12,15 @@ Moving money between accounts had the same shape. Reports had stopped looking at
 
 ## Decision
 
-**One connection holds an account** (`accounts.plaid_item_id`, `accounts.plaid_account_id`), and the entries in the book carry that connection's IDs. There is no alias table.
+**One connection holds an account** (`accounts.plaid_item_id`, `accounts.plaid_account_id`), and that connection's IDs find the entries in the book. There is no alias table.
 
-**A newer connection takes over by itself.** When one reports an account that Offbook recognizes by mask, name and type, it becomes the holder. Its sync position is cleared, so the bank sends the whole history again, and each row is matched one to one with an entry already in the book: the same asset and amount, on the same day, preferring the same wording. What is left pairs up within five days, as many as possible. A match gives the entry its new ID and keeps everything the owner did to it. A row without a match is booked as new. An older connection stands by: Offbook keeps what it sends and books nothing. Disconnecting the newer one lets the older one take the account back in the same way.
+**A newer connection takes over by itself.** When one reports an account that Offbook recognizes by mask, name and type, it becomes the holder. Its sync position is cleared, so the bank sends the whole history again, and each row is matched one to one with an entry already in the book: the same asset and amount, on the same day, preferring the same wording. What is left pairs up within five days, as many as possible. A match puts the new record behind the entry and keeps everything the owner did to it. A row without a match is booked as new. An older connection stands by: Offbook keeps what it sends and books nothing. Disconnecting the newer one lets the older one take the account back in the same way.
 
 **Offbook asks one question**, and only when it cannot tell which account it is looking at, for example because the last digits are missing or the name differs: is this one you already have, or a separate one? Other accounts on the connection sync meanwhile.
 
 **Repair is reading again.** `refresh` over MCP clears the position and syncs. Reading a history twice changes nothing: the same IDs find the same entries, and what the owner deleted stays deleted. Everything else about an entry is an ordinary correction with an ordinary undo.
 
-**What the bank sent is kept** as it arrived (`plaid_source_rows`), with what became of it. It explains an entry. It is not a second way to write one.
+**What the bank sent is kept** as it arrived (`source_records`), with what became of it. It explains an entry. It is not a second way to write one.
 
 **A transfer is a category.** Rows are never linked as a pair and carry no flag. `transfer_pair_id` only joins a trade with the cash that paid for it.
 

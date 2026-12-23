@@ -40,7 +40,7 @@ func (f *fakePlaidClient) SyncTransactions(context.Context, string, string, int)
 	return plaidsvc.SyncTransactionsPage{}, fmt.Errorf("not used in test")
 }
 func (f *fakePlaidClient) FetchInvestmentTransactions(context.Context, string, []string, time.Time, time.Time) (plaidsvc.InvestmentTransactionsResult, error) {
-	return f.invTxns, nil
+	return plaidsvc.WithInvestmentOriginals(f.invTxns), nil
 }
 func (f *fakePlaidClient) FetchHoldings(context.Context, string) (plaidsvc.HoldingsResult, error) {
 	return f.holdings, nil

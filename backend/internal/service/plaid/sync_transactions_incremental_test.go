@@ -102,44 +102,39 @@ func TestService_SyncTransactions_IncrementalAddedModifiedRemoved(t *testing.T) 
 	categoryID := cat.ID
 	priorNotes := "User note that must survive"
 	modified := &model.Transaction{
-		UserID:             userID,
-		AccountID:          acct.ID,
-		AssetID:            usdID,
-		Amount:             priorAmount,
-		Description:        ptr("Pending charge"),
-		TransactionDate:    mustDate("2026-05-10"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-to-modify"),
-		ExternalID:         ptr("ptx-to-modify"),
-		CategoryID:         &categoryID,
-		Notes:              &priorNotes,
+		UserID:          userID,
+		AccountID:       acct.ID,
+		AssetID:         usdID,
+		Amount:          priorAmount,
+		Description:     ptr("Pending charge"),
+		TransactionDate: mustDate("2026-05-10"),
+		Source:          "plaid",
+		CategoryID:      &categoryID,
+		Notes:           &priorNotes,
 	}
 	removed := &model.Transaction{
-		UserID:             userID,
-		AccountID:          acct.ID,
-		AssetID:            usdID,
-		Amount:             decimal.NewFromFloat(-10.00),
-		Description:        ptr("Will be removed"),
-		TransactionDate:    mustDate("2026-05-09"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-to-remove"),
-		ExternalID:         ptr("ptx-to-remove"),
+		UserID:          userID,
+		AccountID:       acct.ID,
+		AssetID:         usdID,
+		Amount:          decimal.NewFromFloat(-10.00),
+		Description:     ptr("Will be removed"),
+		TransactionDate: mustDate("2026-05-09"),
+		Source:          "plaid",
 	}
 	untouched := &model.Transaction{
-		UserID:             userID,
-		AccountID:          acct.ID,
-		AssetID:            usdID,
-		Amount:             decimal.NewFromFloat(-1.00),
-		Description:        ptr("Survives"),
-		TransactionDate:    mustDate("2026-05-08"),
-		Source:             "plaid",
-		PlaidTransactionID: ptr("ptx-untouched"),
-		ExternalID:         ptr("ptx-untouched"),
+		UserID:          userID,
+		AccountID:       acct.ID,
+		AssetID:         usdID,
+		Amount:          decimal.NewFromFloat(-1.00),
+		Description:     ptr("Survives"),
+		TransactionDate: mustDate("2026-05-08"),
+		Source:          "plaid",
 	}
-	for _, row := range []*model.Transaction{modified, removed, untouched} {
+	for id, row := range map[string]*model.Transaction{"ptx-to-modify": modified, "ptx-to-remove": removed, "ptx-untouched": untouched} {
 		if err := g.Create(row).Error; err != nil {
 			t.Fatalf("seed tx: %v", err)
 		}
+		testutil.SeedBankRecord(t, g, row, id)
 	}
 	t.Cleanup(func() {
 		g.Unscoped().Where("user_id = ?", userID).Delete(&model.Transaction{})
@@ -179,7 +174,7 @@ func TestService_SyncTransactions_IncrementalAddedModifiedRemoved(t *testing.T) 
 
 	// Added: brand-new row exists.
 	var added model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-new-1").First(&added).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-new-1").First(&added).Error; err != nil {
 		t.Fatalf("fetch added: %v", err)
 	}
 	if !added.Amount.Equal(decimal.NewFromFloat(-7.77)) {
@@ -188,7 +183,7 @@ func TestService_SyncTransactions_IncrementalAddedModifiedRemoved(t *testing.T) 
 
 	// Modified: amount updated; user-set category_id + notes preserved.
 	var afterMod model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-to-modify").First(&afterMod).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-to-modify").First(&afterMod).Error; err != nil {
 		t.Fatalf("fetch modified: %v", err)
 	}
 	if !afterMod.Amount.Equal(decimal.NewFromFloat(-55.55)) {
@@ -207,7 +202,7 @@ func TestService_SyncTransactions_IncrementalAddedModifiedRemoved(t *testing.T) 
 	// Removed: soft-deleted, not gone from the table.
 	var rmCount int64
 	if err := g.Unscoped().Model(&model.Transaction{}).
-		Where("plaid_transaction_id = ?", "ptx-to-remove").Count(&rmCount).Error; err != nil {
+		Where(testutil.BankID, "ptx-to-remove").Count(&rmCount).Error; err != nil {
 		t.Fatalf("count removed: %v", err)
 	}
 	if rmCount != 1 {
@@ -216,7 +211,7 @@ func TestService_SyncTransactions_IncrementalAddedModifiedRemoved(t *testing.T) 
 	// And the scoped query excludes it.
 	var scoped int64
 	if err := g.Model(&model.Transaction{}).
-		Where("plaid_transaction_id = ?", "ptx-to-remove").Count(&scoped).Error; err != nil {
+		Where(testutil.BankID, "ptx-to-remove").Count(&scoped).Error; err != nil {
 		t.Fatalf("scoped count: %v", err)
 	}
 	if scoped != 0 {
@@ -225,7 +220,7 @@ func TestService_SyncTransactions_IncrementalAddedModifiedRemoved(t *testing.T) 
 
 	// Untouched: still there, unchanged.
 	var u model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-untouched").First(&u).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-untouched").First(&u).Error; err != nil {
 		t.Fatalf("fetch untouched: %v", err)
 	}
 	if !u.Amount.Equal(decimal.NewFromFloat(-1)) {
@@ -265,11 +260,12 @@ func TestService_SyncTransactions_TenantIsolation(t *testing.T) {
 		UserID: userB, AccountID: acctB.ID,
 		Amount:      decimal.NewFromFloat(-99),
 		Description: ptr("B's private tx"), TransactionDate: mustDate("2026-05-01"),
-		Source: "plaid", PlaidTransactionID: ptr("ptx-B-only"), ExternalID: ptr("ptx-B-only"),
+		Source: "plaid",
 	}
 	if err := g.Create(bTxn).Error; err != nil {
 		t.Fatalf("seed B tx: %v", err)
 	}
+	testutil.SeedBankRecord(t, g, bTxn, "ptx-B-only")
 	bItemCursor := "B-cursor-untouched"
 	bItem := &model.PlaidItem{UserID: userB, PlaidItemID: "item-B", AccessTokenEnc: []byte("dummy-not-used"), Status: "active", Cursor: &bItemCursor}
 	if err := g.Create(bItem).Error; err != nil {
@@ -332,7 +328,7 @@ func TestService_SyncTransactions_TenantIsolation(t *testing.T) {
 
 	// User B's transaction must still be there and unchanged.
 	var bAfter model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-B-only").First(&bAfter).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-B-only").First(&bAfter).Error; err != nil {
 		t.Fatalf("B tx after A sync: %v", err)
 	}
 	if bAfter.UserID != userB {
@@ -350,7 +346,7 @@ func TestService_SyncTransactions_TenantIsolation(t *testing.T) {
 
 	// A's new transaction did land.
 	var aTx model.Transaction
-	if err := g.Where("plaid_transaction_id = ?", "ptx-A-1").First(&aTx).Error; err != nil {
+	if err := g.Where(testutil.BankID, "ptx-A-1").First(&aTx).Error; err != nil {
 		t.Fatalf("A tx not inserted: %v", err)
 	}
 	if aTx.UserID != userA {

@@ -118,7 +118,7 @@ func (s *TransactionService) withdraw(ctx context.Context, a *model.Account, job
 			return ErrDifferenceChanged
 		}
 		now := time.Now().UTC()
-		if err := ts.db.Model(&ActivityEvidence{}).Where("user_id=? AND account_id=? AND job_id=? AND withdrawn_at IS NULL", uid, aid, jobID).Update("withdrawn_at", now).Error; err != nil {
+		if err := ts.db.Model(&model.SourceRecord{}).Where("user_id=? AND account_id=? AND job_id=?", uid, aid, jobID).Update("current", false).Error; err != nil {
 			return err
 		}
 		if len(receipt.Removed) > 0 {
@@ -197,7 +197,7 @@ func (b accountBook) reverseChanges(receipt ImportReceipt, removed map[int64]boo
 				}
 			}
 			for _, e := range b.Links {
-				if e.AssetID == o.AssetID && e.Decision == "report" && e.JobID != nil && *e.JobID != job.ID && e.Posted.Equal(c.Start) && e.Amount.Equal(c.After) {
+				if e.AssetID == o.AssetID && e.Outcome == model.SourceReport && e.JobID != nil && *e.JobID != job.ID && e.BookedDate == c.Start.Format(time.DateOnly) && e.Amount.Equal(c.After) {
 					return nil, ErrDifferenceChanged
 				}
 			}

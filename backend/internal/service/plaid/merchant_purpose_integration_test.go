@@ -16,8 +16,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
+	"github.com/gregwym/offbook/backend/internal/repository/sources"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
 func seedPlaidPurposeHistory(t *testing.T, g *gorm.DB, uid, acctID, assetID int64, name, detailed string, category int64) *model.Transaction {
@@ -38,12 +39,12 @@ func seedPlaidPurposeHistory(t *testing.T, g *gorm.DB, uid, acctID, assetID int6
 		t.Fatalf("seed history item: %v", err)
 	}
 	raw := fmt.Sprintf(`{"personal_finance_category":{"primary":"GENERAL_MERCHANDISE","detailed":"%s","confidence_level":"LOW"}}`, detailed)
-	source := plaidsource.Row{
-		UserID: uid, PlaidItemID: item.ID, TransactionID: &row.ID, Product: "bank",
-		Event: "added", ProviderID: providerID, Outcome: "booked",
+	source := model.SourceRecord{
+		Source: model.SourcePlaid, UserID: uid, PlaidItemID: &item.ID, TransactionID: &row.ID, Product: "bank",
+		Event: "added", SourceKey: providerID, Outcome: "booked",
 		FirstSeenAt: now, LastSeenAt: now, AccountID: &acctID,
 	}
-	if err := plaidsource.New(g).Save(t.Context(), source, raw, ""); err != nil {
+	if err := sources.New(g).Save(t.Context(), &source, sources.Saved{Payload: raw}); err != nil {
 		t.Fatalf("seed history source: %v", err)
 	}
 	t.Cleanup(func() {
@@ -160,7 +161,7 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	byPlaidID := func(id string) *model.Transaction {
 		t.Helper()
 		var row model.Transaction
-		if err := g.Where("user_id = ? AND plaid_transaction_id = ?", uid, id).First(&row).Error; err != nil {
+		if err := g.Where("user_id = ? AND "+testutil.BankID, uid, id).First(&row).Error; err != nil {
 			t.Fatalf("load %s: %v", id, err)
 		}
 		return &row
@@ -168,7 +169,7 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	liveForItem := func() int64 {
 		t.Helper()
 		var n int64
-		if err := g.Model(&model.Transaction{}).Where("user_id = ? AND plaid_transaction_id IN ?", uid,
+		if err := g.Model(&model.Transaction{}).Where("user_id = ? AND "+testutil.BankID, uid,
 			[]string{"ptx-mp-fresh", "ptx-mp-hold", "ptx-mp-posted"}).Count(&n).Error; err != nil {
 			t.Fatal(err)
 		}
