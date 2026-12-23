@@ -1,6 +1,6 @@
 // SetPriceModal is the Tier-1 manual price-entry affordance (#373,
 // ADR-0013 §5): the always-available pricing floor for an asset no
-// provider covers and no trade has priced yet. Surfaced inline wherever a
+// provider covers. Surfaced inline wherever a
 // partial valuation is flagged (Insights net worth + allocation,
 // Accounts balance). Asset resolution mirrors TradeFormModal — pick a
 // known symbol or type a new one; on submit we ensure (find-or-create)

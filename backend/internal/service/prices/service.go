@@ -19,9 +19,7 @@ import (
 
 // SourceManual tags price observations the user typed directly through the
 // "set price" affordance (#373, ADR-0013 §5 Tier 1) — the always-available
-// pricing floor for an asset no provider covers and no trade has priced yet.
-// Distinct from 'trade' (price implied by a recorded trade, #352) so
-// provenance stays inspectable.
+// pricing floor for an asset no provider covers.
 const SourceManual = "manual"
 
 // Domain errors for the manual price-entry surface.
@@ -229,10 +227,10 @@ type SetManualPriceInput struct {
 
 // SetManualPrice appends a user-entered price observation with
 // source='manual'. It participates in valuation
-// exactly like provider/trade observations — precedence across sources is
+// exactly like provider observations — precedence across sources is
 // recency only (valuation.lookupRate takes the latest as_of regardless of
 // source), so a manual entry is a gap-filler, not a guaranteed override: a
-// newer provider or trade price for the same asset still supersedes it.
+// newer provider price for the same asset still supersedes it.
 func (s *Service) SetManualPrice(ctx context.Context, userID int64, in SetManualPriceInput) (*model.Price, error) {
 	if !in.Price.IsPositive() {
 		return nil, ErrInvalidManualPrice

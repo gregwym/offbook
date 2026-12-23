@@ -111,54 +111,48 @@ func TestTradeService_Record_Buy_WritesPairAndPositions(t *testing.T) {
 	}
 }
 
-// TestTradeService_Record_WritesTradePriceForValuation is the #352
-// regression: a manually recorded equity trade must write its user-entered
-// price as a Tier-1 `prices` row (source='trade') so the position values at
-// last-trade price instead of being permanently $0/partial (there is no
-// equity price provider — ADR-0014 ships only crypto + FX).
-func TestTradeService_Record_WritesTradePriceForValuation(t *testing.T) {
+// What was paid gives the cost. What a holding is worth comes from the daily
+// prices only, so a mistyped or old purchase price never moves net worth.
+func TestTradePriceIsCostNotWorth(t *testing.T) {
 	svc, userID, accountID, aapl, g := seedTradeFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	usdID := testutil.LookupUSDAssetID(t, g)
-	tradeDate := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	prices := repository.NewPriceRepository(g)
+	t.Cleanup(func() { g.Where("asset_id = ?", aapl).Delete(&model.Price{}) })
+	val := valuation.NewService(repository.NewPositionRepository(g), prices, repository.NewAssetRepository(g), repository.NewAccountRepository(g))
+	day := time.Date(2026, 5, 1, 0, 0, 0, 0, time.UTC)
+	buy := func(price int64) *model.Position {
+		t.Helper()
+		rec, err := svc.Record(ctx, userID, accountID, service.RecordTradeInput{
+			Kind: "buy", AssetID: aapl, Quantity: decimal.NewFromInt(10), Price: decimal.NewFromInt(price), TradeDate: day,
+		})
+		if err != nil {
+			t.Fatalf("record: %v", err)
+		}
+		return rec.SecurityPosition
+	}
 
-	rec, err := svc.Record(ctx, userID, accountID, service.RecordTradeInput{
-		Kind: "buy", AssetID: aapl,
-		Quantity: decimal.NewFromInt(10), Price: decimal.NewFromInt(150),
-		TradeDate: tradeDate,
-	})
+	bought := buy(150)
+	if bought.CostBasis == nil || !bought.CostBasis.Equal(decimal.NewFromInt(1500)) {
+		t.Errorf("cost = %v, want 1500", bought.CostBasis)
+	}
+	if _, err := val.Value(ctx, *bought, day, usdID); !errors.Is(err, valuation.ErrNoPrice) {
+		t.Errorf("value without a daily price: err = %v, want ErrNoPrice", err)
+	}
+
+	if err := prices.Insert(ctx, &model.Price{AssetID: aapl, QuoteAssetID: usdID, AsOf: day, Price: decimal.NewFromInt(160), Source: "plaid"}); err != nil {
+		t.Fatal(err)
+	}
+	bought = buy(500)
+	if bought.CostBasis == nil || !bought.CostBasis.Equal(decimal.NewFromInt(6500)) {
+		t.Errorf("cost = %v, want 6500", bought.CostBasis)
+	}
+	got, err := val.Value(ctx, *bought, day.AddDate(0, 0, 1), usdID)
 	if err != nil {
-		t.Fatalf("record: %v", err)
+		t.Fatalf("value: %v", err)
 	}
-
-	// A Tier-1 price observation is written for the security quoted in the
-	// account's cash sleeve.
-	var p model.Price
-	if err := g.Where("asset_id = ? AND quote_asset_id = ? AND source = ?", aapl, usdID, "trade").
-		First(&p).Error; err != nil {
-		t.Fatalf("expected a source='trade' price row: %v", err)
-	}
-	if !p.Price.Equal(decimal.NewFromInt(150)) {
-		t.Errorf("trade price = %s, want 150", p.Price)
-	}
-	if !p.AsOf.Equal(tradeDate) {
-		t.Errorf("trade price as_of = %s, want %s", p.AsOf, tradeDate)
-	}
-
-	// Valuation now prices the equity position fresh at the trade price —
-	// never silently $0 for a fully-described manual holding.
-	val := valuation.NewService(
-		repository.NewPositionRepository(g),
-		repository.NewPriceRepository(g),
-		repository.NewAssetRepository(g),
-		repository.NewAccountRepository(g),
-	)
-	got, err := val.Value(ctx, *rec.SecurityPosition, tradeDate, usdID)
-	if err != nil {
-		t.Fatalf("value security position: %v", err)
-	}
-	if !got.Value.Equal(decimal.NewFromInt(1500)) {
-		t.Errorf("security value = %s, want 1500", got.Value)
+	if !got.Value.Equal(decimal.NewFromInt(3200)) {
+		t.Errorf("value = %s, want 20 × 160 = 3200", got.Value)
 	}
 }
 

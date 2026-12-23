@@ -81,6 +81,8 @@ test.describe('acceptance month fixture', () => {
     await api(cookie, `/accounts/${acct.brokerage}/trades`, {
       kind: 'buy', asset_id: asset, quantity: '4', price: '251.37', trade_date: date(today),
     })
+    // The day's price, which is what the shares are worth.
+    await api(cookie, `/assets/${asset}/prices`, { price: '251.37', as_of: date(today) })
 
     // Expected figures, in integer cents, straight from the fixture.
     const spend: Record<string, number> = {}
@@ -94,7 +96,7 @@ test.describe('acceptance month fixture', () => {
         spend[part.slug] = (spend[part.slug] ?? 0) - part.cents
       }
     }
-    // Trade legs net to zero at the trade price (cash -1,005.48, shares +1,005.48).
+    // Bought at the day's price, so both sides net to zero (cash -1,005.48, shares +1,005.48).
     const netWorth = balances
     const spending = Object.values(spend).reduce((a, b) => a + b, 0)
     for (const v of Object.values(spend)) expect(v, 'every category is net spend').toBeGreaterThan(0)

@@ -201,3 +201,19 @@ schema completion to keep PR size manageable.
   **Implementation update ([#806](https://github.com/gregwym/offbook/pull/806)).** A Plaid cash holding with ticker `USD` or `CUR:USD` uses the same asset as deposits and trade cash when its ISO currency matches the account's fiat quote. The same rule applies to other matching currencies. A cash-equivalent flag alone does not qualify a holding. USDC stays separate.
 
   If the account has live transactions under the old `CUR:` symbol, moving its next report to the quote asset could create a second opening balance. Sync keeps the observation on the old asset and counts its value once when checking the portfolio total. A complete report covers both cash identifiers, so unrelated sold securities can still clear. Correcting historical account entries is a separate operation.
+
+## Addendum (2026-12-23): what was paid and what it is worth are separate
+
+A recorded trade used to save its price in `prices` as well, because stocks had
+no quote source then. A mistyped purchase price then valued the holding, and
+stayed after the trade was deleted.
+
+- **What was paid** is the pair of ledger entries: the security and the cash. It
+  gives the cost, and nothing else.
+- **What a holding is worth** comes from `prices`: the bank connection, a
+  [price source](0014-pluggable-price-providers.md) or a price the owner sets.
+
+A trade never writes to `prices`, and a price never changes a cost. The one thing
+cost reads from `prices` is the exchange rate of the trade date. A holding that
+never had a daily price is marked as needing one, also right after a purchase.
+See `TestTradePriceIsCostNotWorth`.
