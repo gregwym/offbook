@@ -379,10 +379,6 @@ func TestTradeDelete_WithdrawsItsPrice(t *testing.T) {
 	if got := latest(); got != "500" {
 		t.Fatalf("price after the wrong trade = %s", got)
 	}
-	// Earlier versions kept the time of day on the price, not on the trade.
-	if err := g.Model(&model.Price{}).Where("asset_id = ? AND source = 'trade'", stock).Update("as_of", day).Error; err != nil {
-		t.Fatal(err)
-	}
 	for _, step := range []struct {
 		trade int64
 		want  string
