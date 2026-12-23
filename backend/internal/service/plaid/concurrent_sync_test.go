@@ -187,7 +187,7 @@ func TestService_SyncTransactions_ConcurrentTwoUsersIsolated(t *testing.T) {
 	}
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	type outcome struct {
 		res plaidsvc.SyncTransactionsResult
@@ -456,7 +456,7 @@ func TestSyncScheduler_RunOnce_ConcurrentExistingErrorAndReauthWithNormalUser(t 
 			t.Fatalf("seed item %s: %v", it.PlaidItemID, err)
 		}
 	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())

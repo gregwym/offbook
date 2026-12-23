@@ -178,7 +178,7 @@ func TestService_SyncAccounts_HolderNamesAndIdempotency(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	// First sync: 2 accounts created.
 	r1, err := svc.SyncAccounts(context.Background(), userID, "item-fake-sync-1")
@@ -258,7 +258,7 @@ func TestService_SyncAccounts_ItemNotFound(t *testing.T) {
 	box, _ := crypto.NewSecretBox(newTestKey())
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	_, err := svc.SyncAccounts(context.Background(), userID, "nonexistent-item")
 	if err != plaidsvc.ErrItemNotFound {
@@ -337,7 +337,7 @@ func TestService_SyncAccounts_LiabilitySignConvention(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
 	if _, err := svc.SyncAccounts(context.Background(), userID, plaidItemID); err != nil {
 		t.Fatalf("SyncAccounts #1: %v", err)
@@ -363,7 +363,7 @@ func TestService_SyncAccounts_LiabilitySignConvention(t *testing.T) {
 	// re-derive the negated quantity, not just carry the old sign forward.
 	srv2 := fakeLiabilityAccountsServer(t, 300.00, plaidAcctID, plaidItemID)
 	client2, _ := plaidsvc.NewSDKClient(plaidsvc.Config{ClientID: "cid", Secret: "csec", Env: srv2.URL})
-	svc2 := plaidsvc.NewService(client2, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc2 := plaidsvc.NewService(client2, box, itemRepo, acctRepo, repository.NewTransactionRepository(g), repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	if _, err := svc2.SyncAccounts(context.Background(), userID, plaidItemID); err != nil {
 		t.Fatalf("SyncAccounts #2: %v", err)
 	}

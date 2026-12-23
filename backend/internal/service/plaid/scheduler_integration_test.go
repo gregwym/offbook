@@ -220,7 +220,7 @@ func TestSyncScheduler_RunOnce_SyncsMultipleItemsAcrossUsers(t *testing.T) {
 		t.Fatalf("seed item B: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
@@ -300,7 +300,7 @@ func TestSyncScheduler_RunOnce_SkipsSyncingAndReauthItems(t *testing.T) {
 		}
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())
@@ -367,7 +367,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 		w.WriteHeader(http.StatusNoContent)
 	}))
 	t.Cleanup(receiver.Close)
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g).
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g).
 		WithNotifier(notify.WebhookNotifier{URL: receiver.URL})
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
@@ -431,7 +431,7 @@ func TestSyncScheduler_RunOnce_IsolatesPerItemFailure(t *testing.T) {
 func TestSyncScheduler_RunOnce_RespectsContextCancellation(t *testing.T) {
 	g := openPlaidTestDB(t)
 	itemRepo := repository.NewPlaidItemRepository(g)
-	svc := plaidsvc.NewService(nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	svc := plaidsvc.NewService(nil, nil, nil, nil, nil, nil, nil, nil, nil)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -573,7 +573,7 @@ func TestSyncScheduler_RunOnce_SyncsHoldingsForInvestmentAccounts(t *testing.T) 
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), nil, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	scheduler := plaidsvc.NewSyncScheduler(svc, itemRepo, acctRepo).WithPause(0)
 
 	res := scheduler.RunOnce(context.Background())

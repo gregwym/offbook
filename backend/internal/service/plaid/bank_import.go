@@ -16,21 +16,19 @@ import (
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/repository/plaidsource"
 	"github.com/gregwym/offbook/backend/internal/service"
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 )
 
 // bankImport books bank and card records inside one database transaction. A
 // sync and the retry of a failed record both go through it.
 type bankImport struct {
-	s         *Service
-	ctx       context.Context
-	tx        *gorm.DB
-	item      *model.PlaidItem
-	accounts  itemAccounts
-	rules     []categorization.CompiledRule
-	organizer service.Organizer
-	log       *transactionSyncLog
-	rows      repository.TransactionRepository
+	s        *Service
+	ctx      context.Context
+	tx       *gorm.DB
+	item     *model.PlaidItem
+	accounts itemAccounts
+	filer    *service.Filer
+	log      *transactionSyncLog
+	rows     repository.TransactionRepository
 
 	// replay: the bank is sending the whole history from the start.
 	replay bool
@@ -43,12 +41,16 @@ type bankImport struct {
 	result         SyncTransactionsResult
 }
 
-func (s *Service) newBankImport(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, accounts itemAccounts, rules []categorization.CompiledRule, log *transactionSyncLog) *bankImport {
-	return &bankImport{
-		s: s, ctx: ctx, tx: tx, item: item, accounts: accounts, rules: rules, log: log,
-		organizer: service.ImportOrganizer(ctx, tx, item.UserID), rows: repository.NewTransactionRepository(tx),
-		taken: map[string]bool{}, refs: map[string]accountRef{}, pendingCleared: map[int64]bool{}, fresh: map[int64][]string{},
+func (s *Service) newBankImport(ctx context.Context, tx *gorm.DB, item *model.PlaidItem, accounts itemAccounts, log *transactionSyncLog) (*bankImport, error) {
+	filer, err := service.LoadFiler(ctx, tx, item.UserID)
+	if err != nil {
+		return nil, err
 	}
+	return &bankImport{
+		s: s, ctx: ctx, tx: tx, item: item, accounts: accounts, log: log,
+		filer: filer, rows: repository.NewTransactionRepository(tx),
+		taken: map[string]bool{}, refs: map[string]accountRef{}, pendingCleared: map[int64]bool{}, fresh: map[int64][]string{},
+	}, nil
 }
 
 func (b *bankImport) run(d bankDrain) error {
@@ -256,7 +258,7 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 			return err
 		}
 	}
-	row, err := MapPlaidTransaction(pt, b.item.UserID, ref.ID, ref.AssetID, b.s.catMapper, b.rules)
+	row, err := MapPlaidTransaction(pt, b.item.UserID, ref.ID, ref.AssetID)
 	if err != nil {
 		return err
 	}
@@ -266,7 +268,7 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 		pt.source.outcome("pending_review", "possible_overlap")
 		return nil
 	}
-	b.organizer.FinishBankImport(&row, pt.PFCPrimary, pt.PFCDetailed, pt.PFCConfidence)
+	b.filer.File(&row, pt.bank())
 	n, err := b.rows.CreateBatch(b.ctx, []model.Transaction{row})
 	if err != nil {
 		return err
@@ -287,7 +289,7 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 // settle turns a pending entry into the posted one, which has another ID, so
 // that what the owner did to it stays (#690, #696).
 func (b *bankImport) settle(pending model.Transaction, pt PlaidTransaction, ref accountRef) error {
-	merged, err := b.s.mergeSynced(b.tx, pending, pt, ref, b.rules, b.organizer)
+	merged, err := b.merge(pending, pt, ref)
 	if err != nil {
 		return err
 	}
@@ -311,7 +313,7 @@ func (b *bankImport) settle(pending model.Transaction, pt PlaidTransaction, ref 
 }
 
 func (b *bankImport) correct(entry model.Transaction, pt PlaidTransaction, ref accountRef) error {
-	merged, err := b.s.mergeSynced(b.tx, entry, pt, ref, b.rules, b.organizer)
+	merged, err := b.merge(entry, pt, ref)
 	if err != nil {
 		return err
 	}
@@ -342,7 +344,7 @@ func (b *bankImport) revive(entry model.Transaction, pt PlaidTransaction, ref ac
 		pt.source.outcome("ignored", "linked_ledger_entry_deleted")
 		return nil
 	}
-	merged, err := b.s.mergeSynced(b.tx, entry, pt, ref, b.rules, b.organizer)
+	merged, err := b.merge(entry, pt, ref)
 	if err != nil {
 		return err
 	}

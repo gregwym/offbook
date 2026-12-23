@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
-	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // Investment activity is filed as it arrives: trades and dividends in their
@@ -94,7 +94,7 @@ func TestSyncItem_FilesInvestmentActivity(t *testing.T) {
 	}
 
 	sync()
-	bank := plaidsvc.CategorizationMethodPlaidDefault
+	bank := service.MethodBank
 	filed("buy", model.InvestmentBuysCategorySlug, bank)
 	filed("buy:cash", model.InvestmentBuysCategorySlug, bank)
 	filed("sell", model.InvestmentSellsCategorySlug, bank)

@@ -477,10 +477,19 @@ func (s *TransactionService) ChooseEvidence(ctx context.Context, uid, aid int64,
 						return ErrDifferenceChanged
 					}
 				}
-				t := buildImportTxn(uid, a, e.Source, e.Original, "review:"+checksum(e.SourceKey), nil, e.JobID)
+				t := buildImportTxn(uid, a, e.Source, e.Original, "review:"+checksum(e.SourceKey), e.JobID)
 				t.AssetID = e.AssetID
 				if e.Source == "plaid" {
 					t.PlaidTransactionID = &e.SourceKey
+				}
+				filer, err := ts.filer(ctx, uid)
+				if err != nil {
+					return err
+				}
+				if e.Original.Cash == nil {
+					filer.File(&t, repository.BankCategory{})
+				} else {
+					filer.Rule(&t).SetActions(&t)
 				}
 				entries, err := ts.createActivity(ctx, a.PrimaryQuoteAssetID, &t, e.Original.Cash)
 				if err != nil {

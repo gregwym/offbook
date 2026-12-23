@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
 	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/shopspring/decimal"
@@ -50,13 +51,8 @@ func fitsLedgerAmount(v decimal.Decimal) bool {
 // transaction inherits it. Trade-pair ingestion (#238) will override per
 // leg.
 //
-// The mapper is optional (nil = no Plaid-PFC fallback). User rules win
-// over Plaid defaults: if any compiled rule matches, CategoryID gets the
-// rule's category, CategorizationMethod is "rule", and CategorizationRuleID
-// records which rule fired. Otherwise we fall through to the Plaid PFC
-// mapper (CategorizationMethod="plaid_default"). User-edited values always
-// win on subsequent updates — see MergePlaidUpdate.
-func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, mapper *CategoryMapper, rules []categorization.CompiledRule) (model.Transaction, error) {
+// service.Filer gives the entry its category.
+func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64) (model.Transaction, error) {
 	if p.PlaidTransactionID == "" {
 		return model.Transaction{}, invalidBankRow{fmt.Errorf("plaid: transaction_id empty")}
 	}
@@ -111,15 +107,6 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, m
 	}
 
 	out.FillDescriptionClean()
-	// Rules first — a matching rule overrides the Plaid PFC default. A
-	// matched rule without a category (#553) keeps the PFC default.
-	if d, applied := categorization.Apply(&out, rules); !applied || !d.SetsCategory() {
-		if catID, ok := mapper.MapPlaidCategory(p.PFCPrimary, p.PFCDetailed); ok && (p.PFCPrimary != "INCOME" || !out.Amount.IsNegative()) {
-			out.CategoryID = &catID
-			method := CategorizationMethodPlaidDefault
-			out.CategorizationMethod = &method
-		}
-	}
 	return out, nil
 }
 
@@ -136,8 +123,8 @@ func MapPlaidTransaction(p PlaidTransaction, userID, accountID, assetID int64, m
 // The function is pure — it returns the merged row without writing. Caller
 // passes the result to the repo's update method. accountID is supplied
 // (rather than re-derived) so the merge stays independent of repo state.
-func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, accountID, assetID int64, mapper *CategoryMapper, rules []categorization.CompiledRule) (model.Transaction, error) {
-	mapped, err := MapPlaidTransaction(incoming, existing.UserID, accountID, assetID, mapper, rules)
+func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, accountID, assetID int64) (model.Transaction, error) {
+	mapped, err := MapPlaidTransaction(incoming, existing.UserID, accountID, assetID)
 	if err != nil {
 		return model.Transaction{}, err
 	}
@@ -154,15 +141,6 @@ func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, acc
 	merged.TransactionDate = mapped.TransactionDate
 	merged.PostedDate = mapped.PostedDate
 	merged.Pending = mapped.Pending
-	// Category: a non-null existing CategoryID is sacred — that's either
-	// the user's manual pick, a previously-fired rule, or a prior
-	// plaid_default that the user has implicitly accepted. Only fill from
-	// the rule engine / mapper when the row has no category yet.
-	if existing.CategoryID == nil && existing.CategorizationMethod == nil && mapped.CategoryID != nil {
-		merged.CategoryID = mapped.CategoryID
-		merged.CategorizationMethod = mapped.CategorizationMethod
-		merged.CategorizationRuleID = mapped.CategorizationRuleID
-	}
 	// User-edited fields — preserve. Intentionally not enumerated as
 	// "deny-list overlay" because the safer default for unknown future
 	// fields is "leave it alone".
@@ -171,39 +149,51 @@ func MergePlaidUpdate(existing model.Transaction, incoming PlaidTransaction, acc
 	return merged, nil
 }
 
-// A hold may first qualify for a rule at its final amount. A later replay
-// of the same posting must not reapply a tag the owner removed.
-func (s *Service) mergeSynced(tx *gorm.DB, old model.Transaction, pt PlaidTransaction, ref accountRef, rules []categorization.CompiledRule, organizer service.Organizer) (model.Transaction, error) {
-	next, err := MergePlaidUpdate(old, pt, ref.ID, ref.AssetID, s.catMapper, rules)
-	if err != nil || !old.Pending || next.Pending {
+// merge updates an entry with what the bank reports now. An entry without a
+// category is filed again. When a hold settles, a rule that fits only the
+// final charge applies too. Nothing the owner took off comes back.
+func (b *bankImport) merge(old model.Transaction, pt PlaidTransaction, ref accountRef) (model.Transaction, error) {
+	next, err := MergePlaidUpdate(old, pt, ref.ID, ref.AssetID)
+	if err != nil {
 		return next, err
 	}
-	if (old.CategorizationMethod != nil && *old.CategorizationMethod == "manual") ||
-		(old.CategoryID != nil && old.CategorizationMethod == nil) {
+	rule := b.filer.Rule(&next)
+	// The bank sends its own name again, so the owner's name for it does too.
+	categorization.Decision{RenameMerchant: rule.RenameMerchant}.SetActions(&next)
+	posted := old.Pending && !next.Pending
+	if service.OwnerCategorized(&old) || old.CategoryID != nil && !posted ||
+		old.TransferPairID != nil || old.RestoredAfterUserDeleteAt != nil ||
+		(old.DeletedBy != nil && *old.DeletedBy == model.DeletedByUser) {
 		return next, nil
 	}
 	var split bool
-	if err := tx.Raw("SELECT EXISTS (SELECT 1 FROM transaction_splits WHERE transaction_id = ? AND user_id = ?)", old.ID, old.UserID).Scan(&split).Error; err != nil {
-		return model.Transaction{}, err
+	if err := b.tx.Raw("SELECT EXISTS (SELECT 1 FROM transaction_splits WHERE transaction_id = ? AND user_id = ?)", old.ID, old.UserID).Scan(&split).Error; err != nil || split {
+		return next, err
 	}
-	if split || old.TransferPairID != nil || old.RestoredAfterUserDeleteAt != nil ||
-		(old.DeletedBy != nil && *old.DeletedBy == model.DeletedByUser) {
-		next.CategoryID, next.CategorizationMethod, next.CategorizationRuleID = old.CategoryID, old.CategorizationMethod, old.CategorizationRuleID
-		return next, nil
+	refile := old.CategoryID == nil
+	if posted {
+		next.DescriptionClean = nil
+		next.FillDescriptionClean()
+		if now := b.filer.Rule(&next); now.RuleID != b.filer.Rule(&old).RuleID {
+			rule = now
+			now.Hide, now.RenameMerchant = false, nil
+			now.SetActions(&next)
+			refile = refile || now.SetsCategory()
+		}
 	}
-	before, _ := categorization.Match(rules, &old)
-	next.DescriptionClean = nil
-	next.FillDescriptionClean()
-	posted, matched := categorization.Match(rules, &next)
-	newRule := matched && posted.RuleID != before.RuleID
-	if newRule {
-		posted.Hide, posted.RenameMerchant = false, nil
-		posted.SetActions(&next)
-	}
-	if old.CategoryID == nil || (newRule && posted.SetsCategory()) {
-		organizer.FinishBankImport(&next, pt.PFCPrimary, pt.PFCDetailed, pt.PFCConfidence)
+	if refile {
+		filing := b.filer.Decide(&next, pt.bank(), rule)
+		if !posted {
+			filing.Tags = nil
+		}
+		filing.Settle(&next)
 	}
 	return next, nil
+}
+
+// bank is what the bank says this transaction was for.
+func (p PlaidTransaction) bank() repository.BankCategory {
+	return repository.BankCategory{Primary: p.PFCPrimary, Detailed: p.PFCDetailed, Confidence: p.PFCConfidence}
 }
 
 // ReviveSoftDeleted prepares merged (built by MergePlaidUpdate from the

@@ -21,6 +21,7 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	sure, unsure, creates, known := w.spend("Sure", "-1"), w.spend("Unsure", "-2"), w.spend("Creates", "-3"), w.spend("Known", "-4")
 	moved := w.spend("Moved", "-7")
 	bank := w.bank(w.spend("Bank", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
+	guess := w.bank(w.spend("Guess", "-8"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "LOW"))
 	old := w.spend("Sure", "-6", onDay(1))
 	w.model.verdicts["SURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.9}
 	w.model.verdicts["UNSURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.3}
@@ -34,7 +35,10 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	if row := w.read(known.ID); value(row.CategorizationMethod) != fromHistory {
 		t.Errorf("known: %+v", row)
 	}
-	for _, txn := range []*model.Transaction{unsure, creates, moved, bank, old} {
+	if row := w.read(bank.ID); value(row.CategoryID) != w.category("groceries") || value(row.CategorizationMethod) != service.MethodBank {
+		t.Errorf("bank: %+v", row)
+	}
+	for _, txn := range []*model.Transaction{unsure, creates, moved, guess, old} {
 		if row := w.read(txn.ID); row.CategoryID != nil || row.ReviewedAt != nil {
 			t.Errorf("%s was filed: %+v", *txn.MerchantName, row)
 		}

@@ -88,10 +88,6 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 	if err := json.Unmarshal(row.RawPayload, &payload); err != nil {
 		return fmt.Errorf("%w: bad raw_payload: %v", ErrSyncErrorReplay, err)
 	}
-	rules, err := s.loadUserRules(ctx, userID)
-	if err != nil {
-		return err
-	}
 	return s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := repository.LockLedger(ctx, tx, userID); err != nil {
 			return err
@@ -124,7 +120,10 @@ func (s *Service) RetrySyncError(ctx context.Context, userID, errorID int64) err
 		if err != nil {
 			return err
 		}
-		b := s.newBankImport(ctx, tx, item, accounts, rules, &transactionSyncLog{})
+		b, err := s.newBankImport(ctx, tx, item, accounts, &transactionSyncLog{})
+		if err != nil {
+			return err
+		}
 		if err := b.book(pt, correction); err != nil {
 			return fmt.Errorf("%w: %v", ErrSyncErrorReplay, err)
 		}

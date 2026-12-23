@@ -13,7 +13,7 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
-	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
@@ -112,10 +112,14 @@ func TestCategoryRenameReporting(t *testing.T) {
 	const pfcPrimary, pfcDetailed = "RENAMETEST_PRIMARY", "RENAMETEST_PRIMARY_DETAIL"
 	check(g.Exec(`INSERT INTO plaid_category_map (plaid_primary, plaid_detailed, category_id) VALUES (?, ?, ?)`,
 		pfcPrimary, pfcDetailed, gym.ID).Error)
-	mapper, err := plaidsvc.NewCategoryMapper(ctx, repository.NewPlaidCategoryMapRepository(g))
-	check(err)
-	if got, ok := mapper.MapPlaidCategory(pfcPrimary, pfcDetailed); !ok || got != gym.ID {
-		t.Fatalf("mapper before rename=%d ok=%v want %d", got, ok, gym.ID)
+	bankCategory := func(primary, detailed string) int64 {
+		t.Helper()
+		filer, err := service.LoadFiler(ctx, g, member)
+		check(err)
+		return filer.Decide(&model.Transaction{Amount: decimal.NewFromInt(-5)}, repository.BankCategory{Primary: primary, Detailed: detailed}, categorization.Decision{}).Category
+	}
+	if got := bankCategory(pfcPrimary, pfcDetailed); got != gym.ID {
+		t.Fatalf("bank category before rename=%d want %d", got, gym.ID)
 	}
 
 	now := time.Date(2026, 5, 15, 12, 0, 0, 0, time.UTC)
@@ -260,16 +264,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if mapped != target.ID {
 		t.Fatalf("merged plaid map=%d want %d", mapped, target.ID)
 	}
-	if got, ok := mapper.MapPlaidCategory(pfcPrimary, pfcDetailed); !ok || got != target.ID {
-		t.Fatalf("mapper after merge=%d ok=%v want %d", got, ok, target.ID)
-	}
-	amount := decimal.NewFromInt(5)
-	plaidTx, err := plaidsvc.MapPlaidTransaction(plaidsvc.PlaidTransaction{
-		PlaidTransactionID: "merged-sync", PlaidAccountID: "acct", Amount: &amount, Date: "2026-05-10",
-		PFCPrimary: pfcPrimary, PFCDetailed: pfcDetailed,
-	}, member, acct.ID, usd, mapper, nil)
-	if err != nil || plaidTx.CategoryID == nil || *plaidTx.CategoryID != target.ID || plaidTx.CategorizationMethod == nil || *plaidTx.CategorizationMethod != plaidsvc.CategorizationMethodPlaidDefault {
-		t.Fatalf("new sync mapping=%+v err=%v", plaidTx, err)
+	if got := bankCategory(pfcPrimary, pfcDetailed); got != target.ID {
+		t.Fatalf("bank category after merge=%d want %d", got, target.ID)
 	}
 	var changed model.RuleApplyChange
 	check(g.Where("run_id = ? AND transaction_id = ?", run2.ID, txMergeUndo.ID).First(&changed).Error)
@@ -332,10 +328,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	answer("gone", delFrom.ID)
 	const delPrimary, delDetailed = "DELETETEST_PRIMARY", "DELETETEST_PRIMARY_DETAIL"
 	check(g.Exec(`INSERT INTO plaid_category_map (plaid_primary, plaid_detailed, category_id) VALUES (?, ?, ?)`, delPrimary, delDetailed, delFrom.ID).Error)
-	mapperDel, err := plaidsvc.NewCategoryMapper(ctx, repository.NewPlaidCategoryMapRepository(g))
-	check(err)
-	if got, ok := mapperDel.MapPlaidCategory(delPrimary, delDetailed); !ok || got != delFrom.ID {
-		t.Fatalf("mapper before delete=%d ok=%v", got, ok)
+	if got := bankCategory(delPrimary, delDetailed); got != delFrom.ID {
+		t.Fatalf("bank category before delete=%d want %d", got, delFrom.ID)
 	}
 	delRun := model.RuleApplyRun{UserID: member, Scope: repository.ApplyScopeOrganize, CreatedCategories: pq.Int64Array{delFrom.ID}}
 	check(g.Create(&delRun).Error)
@@ -377,8 +371,8 @@ func TestCategoryRenameReporting(t *testing.T) {
 	if delMappings != 0 {
 		t.Fatalf("deleted category plaid mappings=%d", delMappings)
 	}
-	if _, ok := mapperDel.MapPlaidCategory(delPrimary, delDetailed); ok {
-		t.Fatal("mapper still resolves deleted category")
+	if got := bankCategory(delPrimary, delDetailed); got != 0 {
+		t.Fatalf("bank category after delete=%d", got)
 	}
 	changed = model.RuleApplyChange{}
 	check(g.Where("run_id = ? AND transaction_id = ?", delRun.ID, targetTx.ID).First(&changed).Error)

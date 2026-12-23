@@ -122,8 +122,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	assets := repository.NewAssetRepository(db)
 	txs := repository.NewTransactionRepository(db)
 	svc := plaidsvc.NewService(client, box, items, accounts, txs,
-		repository.NewPlaidSyncErrorRepository(db), assets, positions,
-		nil, db)
+		repository.NewPlaidSyncErrorRepository(db), assets, positions, db)
 
 	handler.NewPlaidHandler(svc, "sandbox").Register(a.api)
 

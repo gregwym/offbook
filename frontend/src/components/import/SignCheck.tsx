@@ -2,18 +2,6 @@ import { AmountDisplay } from '../AmountDisplay'
 import { absDecimal, addDecimal } from '../../lib/decimal'
 import type { ImportResult } from '../../types/transaction'
 
-// A row the server identified as a non-purchase credit (repayment, refund,
-// cashback/reward/statement credit/tax refund, or a chosen real category) is
-// not evidence that purchases were exported backwards. Generic ambiguous
-// positive rows stay in the warning count so reversed spending is still caught.
-function isIdentifiedCredit(row: ImportResult['rows'][number]): boolean {
-  const credit = row.card_credit
-  if (!credit) return false
-  if (credit.category_id != null) return true
-  if (credit.treatment === 'transfer' || credit.treatment === 'refund') return true
-  return ['repayment', 'refund', 'cashback', 'rewards', 'statement_credit', 'tax_refund'].includes(credit.nature)
-}
-
 // SignCheck shows a CSV preview's money in / money out totals and lets the
 // user flip every amount's sign (#542). Some card exports list purchases as
 // positive; imported as-is they'd count as income. On a credit card or loan,
@@ -47,7 +35,9 @@ export function SignCheck({
     if (row.status !== 'new' || row.symbol || !row.amount.trim()) continue
     if (['opening', 'closing', 'position'].includes(row.activity ?? '')) continue
     const negative = row.amount.trim().startsWith('-')
-    const identified = isIdentifiedCredit(row)
+    // Money in that already has a category is a known repayment, refund or
+    // reward, not a purchase exported backwards.
+    const identified = row.card_credit?.category_id != null
     if (negative) {
       moneyOut = addDecimal(moneyOut, absDecimal(row.amount))
       outCount++

@@ -8,10 +8,13 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/shopspring/decimal"
+
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
 	"github.com/gregwym/offbook/backend/internal/service"
+	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
 )
 
@@ -121,23 +124,14 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
 
-	// Real mapper loaded from the seeded plaid_category_map table.
-	mapper, err := plaidsvc.NewCategoryMapper(context.Background(),
-		repository.NewPlaidCategoryMapRepository(g))
-	if err != nil {
-		t.Fatalf("NewCategoryMapper: %v", err)
-	}
-
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-pfc", AccessTokenEnc: enc, Status: "active"}
 	if err := itemRepo.Create(context.Background(), item); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), mapper, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 
-	rules := repository.NewCategorizationRuleRepository(g)
-	svc.WithRuleRepo(rules)
 	rule := model.CategorizationRule{UserID: userID, Pattern: "Whole Foods", MatchType: "exact", AddTags: model.Tags{"work"}, IsActive: true}
 	if err := g.Create(&rule).Error; err != nil {
 		t.Fatal(err)
@@ -175,7 +169,7 @@ func TestPlaidSync_CategoryMappingFirstPass_AndPreservesUserChoiceOnReSync(t *te
 	if err := g.Model(&rule).Updates(map[string]any{"category_id": shopping.ID, "add_tags": model.Tags{"home"}}).Error; err != nil {
 		t.Fatal(err)
 	}
-	rulesSvc := service.NewCategorizationRuleService(rules, repository.NewCategoryRepository(g)).WithBulkApply(txRepo, g)
+	rulesSvc := service.NewCategorizationRuleService(repository.NewCategorizationRuleRepository(g), repository.NewCategoryRepository(g)).WithBulkApply(txRepo, g)
 	for _, want := range []int{1, 0} {
 		res, err := rulesSvc.Apply(ctx, userID, "all")
 		if err != nil || res.Updated != want {
@@ -286,7 +280,6 @@ func TestPlaidSync_NoMappingLeavesCategoryNull(t *testing.T) {
 	itemRepo := repository.NewPlaidItemRepository(g)
 	acctRepo := repository.NewAccountRepository(g)
 	txRepo := repository.NewTransactionRepository(g)
-	mapper, _ := plaidsvc.NewCategoryMapper(context.Background(), repository.NewPlaidCategoryMapRepository(g))
 
 	enc, _ := box.Encrypt([]byte("access-sandbox-fake"))
 	item := &model.PlaidItem{UserID: userID, PlaidItemID: "item-no-pfc", AccessTokenEnc: enc, Status: "active"}
@@ -294,7 +287,7 @@ func TestPlaidSync_NoMappingLeavesCategoryNull(t *testing.T) {
 		t.Fatalf("seed item: %v", err)
 	}
 
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), mapper, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	if _, err := svc.SyncTransactions(context.Background(), userID, "item-no-pfc"); err != nil {
 		t.Fatalf("sync: %v", err)
 	}
@@ -311,17 +304,16 @@ func TestPlaidSync_NoMappingLeavesCategoryNull(t *testing.T) {
 	}
 }
 
-// TestCategoryMapper_SandboxHoldouts_195: three PFC pairs a fresh Plaid
+// TestFiler_SandboxHoldouts_195: three PFC pairs a fresh Plaid
 // sandbox sync returns (SparkFun gift purchases, a credit-card payment, and
 // an "other" loan payment) were absent from the 000005 seed, leaving 9/42
 // sandbox transactions uncategorized (78.6%, below the #181 >=80% bar).
 // Asserts migration 000028 closes all three against the real seeded table.
-func TestCategoryMapper_SandboxHoldouts_195(t *testing.T) {
+func TestFiler_SandboxHoldouts_195(t *testing.T) {
 	g := openPlaidTestDB(t)
-	mapper, err := plaidsvc.NewCategoryMapper(context.Background(),
-		repository.NewPlaidCategoryMapRepository(g))
+	filer, err := service.LoadFiler(t.Context(), g, seedPlaidTestUser(t, g))
 	if err != nil {
-		t.Fatalf("NewCategoryMapper: %v", err)
+		t.Fatal(err)
 	}
 
 	cases := []struct {
@@ -339,10 +331,7 @@ func TestCategoryMapper_SandboxHoldouts_195(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			gotID, ok := mapper.MapPlaidCategory(tc.primary, tc.detailed)
-			if !ok {
-				t.Fatalf("(%q,%q) unmapped, want %q", tc.primary, tc.detailed, tc.wantSlug)
-			}
+			gotID := filer.Decide(&model.Transaction{Amount: decimal.NewFromInt(1)}, repository.BankCategory{Primary: tc.primary, Detailed: tc.detailed}, categorization.Decision{}).Category
 			var want model.Category
 			if err := g.Where("slug = ?", tc.wantSlug).First(&want).Error; err != nil {
 				t.Fatalf("lookup want category %q: %v", tc.wantSlug, err)

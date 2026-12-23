@@ -14,7 +14,6 @@ import (
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service/categorization"
 	"github.com/gregwym/offbook/backend/internal/service/ingestion"
 )
 
@@ -62,12 +61,8 @@ type ImportRowResult struct {
 	SourceText    string    `json:"source_text,omitempty"`
 	SourceLocator string    `json:"source_locator,omitempty"`
 	MemoLines     []string  `json:"memo_lines,omitempty"`
-	// Optional credit-card credit explanation and effective category for new
-	// positive cash flows. Other accounts and rows leave these empty.
-	CategoryID   *int64          `json:"category_id,omitempty"`
-	CategoryName string          `json:"category_name,omitempty"`
-	CategorySlug string          `json:"category_slug,omitempty"`
-	CardCredit   *CardCreditInfo `json:"card_credit,omitempty"`
+	// CardCredit is set for new money in on a card or loan.
+	CardCredit *CardCreditInfo `json:"card_credit,omitempty"`
 }
 
 // ImportResult summarizes a statement import attempt. On a preview run nothing
@@ -116,13 +111,12 @@ type ImportResult struct {
 }
 
 type importLine struct {
-	row        ingestion.ParsedRow
-	result     ImportRowResult
-	asset      int64
-	tx         model.Transaction
-	evidence   ActivityEvidence
-	repeat     bool
-	cardCredit bool
+	row      ingestion.ParsedRow
+	result   ImportRowResult
+	asset    int64
+	tx       model.Transaction
+	evidence ActivityEvidence
+	repeat   bool
 }
 
 func (s *TransactionService) ImportStatement(ctx context.Context, userID, accountID int64, ext *ingestion.Extraction, commit bool) (*ImportResult, error) {
@@ -143,7 +137,7 @@ func (s *TransactionService) ImportStatement(ctx context.Context, userID, accoun
 	return res, err
 }
 
-func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, eid string, compiled []categorization.CompiledRule, jobID *int64) model.Transaction {
+func buildImportTxn(userID int64, account *model.Account, source string, row ingestion.ParsedRow, eid string, jobID *int64) model.Transaction {
 	eidCopy := eid
 	t := model.Transaction{
 		UserID:          userID,
@@ -159,12 +153,6 @@ func buildImportTxn(userID int64, account *model.Account, source string, row ing
 	if desc := strings.TrimSpace(row.Description); desc != "" {
 		t.Description = &desc
 	}
-	// No user-picked category on import — let rules categorize. Apply is a
-	// no-op when compiled is empty, leaving the row uncategorized.
-	if row.Cash == nil {
-		t.FillDescriptionClean()
-	}
-	categorization.Apply(&t, compiled)
 	return t
 }
 
@@ -207,14 +195,6 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	r.Version = checksum(uid, aid, s.documentHash, source, ext.Rows, ext.Positions, ext.ClosingBalance, ext.ClosingBalanceAt, opt, b)
 	if commit && s.review.Version != "" && r.Version != s.review.Version {
 		return nil, ErrDifferenceChanged
-	}
-	var rules []categorization.CompiledRule
-	if s.ruleRepo != nil {
-		raw, err := s.ruleRepo.List(ctx, uid)
-		if err != nil {
-			return nil, err
-		}
-		rules = categorization.Compile(raw)
 	}
 	if ext.ClosingBalance != nil && s.assetRepo != nil {
 		portfolio, err := s.statementMayIncludeSecurities(ctx, a, ext)
@@ -321,7 +301,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 		if row.Symbol == "" && l.asset != a.PrimaryQuoteAssetID {
 			l.result.Currency = strings.ToUpper(row.Currency)
 		}
-		l.tx = buildImportTxn(uid, a, source, row, eid, rules, jobID)
+		l.tx = buildImportTxn(uid, a, source, row, eid, jobID)
 		l.tx.AssetID = l.asset
 		l.evidence = ActivityEvidence{UserID: uid, AccountID: aid, Source: source, SourceKey: checksum(s.documentHash, row.Line), Digest: checksum(row), JobID: jobID, Line: row.Line, AssetID: l.asset, Amount: row.Amount, Posted: row.Date}
 	}
@@ -513,7 +493,7 @@ func (s *TransactionService) importStatement(ctx context.Context, uid, aid int64
 	for i := range lines {
 		lines[i].result = legs[i].result
 	}
-	if err = s.classifyCardCredits(ctx, a, uid, lines, choices); err != nil {
+	if err = s.fileImport(ctx, a, lines, choices); err != nil {
 		return nil, err
 	}
 	if commit && (len(r.Changes) > 0 || len(opt.Matches) > 0 || len(opt.Excluded) > 0) && s.review.Version == "" {
@@ -628,7 +608,6 @@ func (s *TransactionService) createActivity(ctx context.Context, quote int64, t 
 }
 
 func (s *TransactionService) postImport(ctx context.Context, a *model.Account, lines []importLine, r *ImportResult) error {
-	organizer := ImportOrganizer(ctx, s.db, a.UserID)
 	touched := map[int64]bool{}
 	for i := range lines {
 		l := &lines[i]
@@ -639,9 +618,6 @@ func (s *TransactionService) postImport(ctx context.Context, a *model.Account, l
 		switch l.result.Status {
 		case ImportNew:
 			t := &l.tx
-			if l.row.Cash == nil && !l.cardCredit {
-				organizer.FinishImport(t)
-			}
 			entries, err := s.createActivity(ctx, a.PrimaryQuoteAssetID, t, l.row.Cash)
 			if err != nil {
 				return err

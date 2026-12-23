@@ -140,11 +140,9 @@ func CheckTotals(ext *Extraction) (checked bool, notices []StatementIssue) {
 }
 
 func holdsSecurities(accountType string, positions []ParsedPosition) bool {
-	switch strings.ToLower(strings.TrimSpace(accountType)) {
-	case "brokerage", "investment", "crypto":
-		return true
-	}
-	return len(positions) > 0
+	// "brokerage" is what a statement calls its own account.
+	kind := strings.ToLower(strings.TrimSpace(accountType))
+	return kind == "brokerage" || model.IsPortfolioAccountType(kind) || len(positions) > 0
 }
 
 func printedAmount(s string) (decimal.Decimal, bool) {

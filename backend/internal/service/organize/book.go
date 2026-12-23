@@ -108,9 +108,7 @@ type book struct {
 
 	cats    categories
 	options []categorization.CategoryOption
-	mapped  map[string]int64
-	rules   []categorization.CompiledRule
-	choices service.Organizer
+	filer   *service.Filer
 	splits  map[int64]bool
 	answers map[string]model.ClassificationAnswer
 	groups  []*group
@@ -121,7 +119,7 @@ type book struct {
 // transactions for an automatic run; nil loads everything the owner can
 // decide.
 func (s *Service) load(ctx context.Context, uid int64, run *model.ClassificationRun, rows []model.Transaction) (*book, error) {
-	b := &book{uid: uid, run: run, auto: rows != nil, mapped: map[string]int64{}}
+	b := &book{uid: uid, run: run, auto: rows != nil}
 	var err error
 	if b.target, err = s.target(ctx); err != nil {
 		return nil, err
@@ -146,19 +144,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		return nil, err
 	}
 	b.cats = newCategories(cats)
-	mappings, err := repository.NewPlaidCategoryMapRepository(s.db).LoadAll(ctx)
-	if err != nil {
-		return nil, err
-	}
-	for _, m := range mappings {
-		b.mapped[m.PlaidPrimary+"|"+m.PlaidDetailed] = m.CategoryID
-	}
-	stored, err := repository.NewCategorizationRuleRepository(s.db).List(ctx, uid)
-	if err != nil {
-		return nil, err
-	}
-	b.rules = categorization.Compile(stored)
-	if b.choices, err = service.LoadOrganizer(ctx, s.db, uid); err != nil {
+	if b.filer, err = service.LoadFiler(ctx, s.db, uid); err != nil {
 		return nil, err
 	}
 	if b.splits, err = repository.SplitTransactionIDs(ctx, s.db, uid); err != nil {
@@ -185,6 +171,7 @@ func (s *Service) load(ctx context.Context, uid int64, run *model.Classification
 		key := digest(g.question, g.from, g.markOnly, g.local.source, g.local.category, g.ask, g.unsure)
 		if prior := byKey[key]; prior != nil {
 			prior.rows = append(prior.rows, *r)
+			prior.local.sure = prior.local.sure && g.local.sure
 			continue
 		}
 		g.rows = []row{*r}

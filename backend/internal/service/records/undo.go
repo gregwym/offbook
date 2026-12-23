@@ -37,19 +37,25 @@ func (s *session) reverse(receiptID int64) error {
 		return err
 	}
 	var positions []changeRow
-	categories := false
+	categories := slices.ContainsFunc(rows, func(r changeRow) bool { return r.TableName == "categories" })
+	if categories {
+		// The list is shared, so this can reach into everyone's records.
+		if ok, err := repository.NewCategoryRepository(s.tx).IsAdmin(s.ctx, s.userID); err != nil {
+			return err
+		} else if !ok {
+			return service.ErrCategoryAdminRequired
+		}
+	}
 	for _, r := range rows {
 		// Positions follow from the ledger and are worked out at the end.
 		if r.TableName == "positions" {
 			positions = append(positions, r)
 			continue
 		}
-		if r.TableName == "categories" && !categories {
-			categories = true
-			if ok, err := repository.NewCategoryRepository(s.tx).IsAdmin(s.ctx, s.userID); err != nil {
+		if !categories && (r.TableName == "budgets" || r.TableName == "savings_goals") {
+			// Who may change a shared plan can be different by now.
+			if _, err := s.plan(r.TableName, r.RowID); err != nil {
 				return err
-			} else if !ok {
-				return service.ErrCategoryAdminRequired
 			}
 		}
 		if err := s.reverseRow(r); err != nil {
@@ -64,9 +70,6 @@ func (s *session) reverse(receiptID int64) error {
 		if err := s.reversePosition(r); err != nil {
 			return err
 		}
-	}
-	if categories {
-		repository.BumpCategoryCatalogGeneration()
 	}
 	return nil
 }

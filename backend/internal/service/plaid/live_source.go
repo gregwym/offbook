@@ -99,7 +99,7 @@ func (s *Service) ReadLive(ctx context.Context, userID int64, in LiveQuery) (Liv
 	}
 	switch in.View {
 	case "bank_transactions":
-		if !supportsBankTransactions(account.AccountType) {
+		if !model.IsBankAccountType(account.AccountType) {
 			return out, ErrSourceProduct
 		}
 	case "investment_transactions":

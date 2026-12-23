@@ -183,7 +183,6 @@ func (s *CategoryService) Delete(ctx context.Context, actorID, id int64, replace
 	if err != nil {
 		return repository.CategoryUsage{}, err
 	}
-	repository.BumpCategoryCatalogGeneration()
 	return moved, nil
 }
 

@@ -73,9 +73,15 @@ var (
 	errPreview         = errors.New("records: preview")
 )
 
-type Service struct{ db *gorm.DB }
+type Service struct {
+	db        *gorm.DB
+	household service.BookOf
+}
 
-func New(db *gorm.DB) *Service { return &Service{db: db} }
+// New needs household to find the budgets and goals a member shares.
+func New(db *gorm.DB, household service.BookOf) *Service {
+	return &Service{db: db, household: household}
+}
 
 // receiptRow is the stored receipt. Its changes are in record_changes.
 type receiptRow struct {
@@ -161,6 +167,7 @@ func (s *Service) run(ctx context.Context, userID int64, row receiptRow, in Requ
 			return err
 		}
 		ses := newSession(ctx, tx, userID, row.ID)
+		ses.household = s.household
 		if err := work(ses); err != nil {
 			return err
 		}

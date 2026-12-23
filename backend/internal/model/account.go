@@ -49,4 +49,10 @@ func IsLiabilityAccountType(accountType string) bool {
 	return accountType == "credit_card" || accountType == "loan"
 }
 
+// IsBankAccountType reports whether a bank reports transactions for an account
+// of this type.
+func IsBankAccountType(accountType string) bool {
+	return accountType == "checking" || accountType == "savings" || IsLiabilityAccountType(accountType)
+}
+
 func (Account) TableName() string { return "accounts" }

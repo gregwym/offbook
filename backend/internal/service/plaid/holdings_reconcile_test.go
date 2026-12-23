@@ -152,8 +152,7 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 		repository.NewTransactionRepository(g),
 		repository.NewPlaidSyncErrorRepository(g),
 		repository.NewAssetRepository(g),
-		repository.NewPositionRepository(g),
-		nil, // catMapper unused
+		repository.NewPositionRepository(g), // catMapper unused
 		g,
 	)
 	return svc, userID, accountID, aaplID, item

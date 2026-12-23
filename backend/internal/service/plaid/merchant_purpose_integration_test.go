@@ -154,11 +154,7 @@ func TestPlaidSyncMerchantPurpose(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("seed item: %v", err)
 	}
-	mapper, err := plaidsvc.NewCategoryMapper(context.Background(), repository.NewPlaidCategoryMapRepository(g))
-	if err != nil {
-		t.Fatalf("mapper: %v", err)
-	}
-	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), mapper, g)
+	svc := plaidsvc.NewService(client, box, itemRepo, acctRepo, txRepo, repository.NewPlaidSyncErrorRepository(g), repository.NewAssetRepository(g), repository.NewPositionRepository(g), g)
 	ctx := t.Context()
 
 	byPlaidID := func(id string) *model.Transaction {
