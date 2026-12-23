@@ -41,10 +41,7 @@ type Config struct {
 	PlaidRedirectURIOverride string
 	PlaidTokenKey            []byte // 32 raw bytes (decoded from PLAID_TOKEN_KEY hex)
 
-	// AlphaVantageAPIKey (#372, ADR-0014 equity addendum) enables the keyed
-	// equity/ETF price provider as a reliability fallback behind the keyless
-	// Stooq default. Optional — absent means the fallback is simply unused;
-	// Stooq alone still covers the default path.
+	// AlphaVantageAPIKey turns on stock, ETF and fund quotes (ADR-0014).
 	AlphaVantageAPIKey string
 
 	// Monitoring & alerting (#360). All optional; when neither notifier URL

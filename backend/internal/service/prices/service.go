@@ -5,6 +5,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -31,8 +33,7 @@ var (
 )
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
-// held symbols no provider could quote — surfaced, not silent (#282 spirit):
-// those assets keep their last known price.
+// held symbols that got no new price this time; they keep their last known one.
 type RefreshResult struct {
 	Refreshed         int       `json:"refreshed"`
 	Historical        int64     `json:"historical"`
@@ -118,6 +119,13 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 		}
 		held = append(held, a)
 	}
+	// Oldest price first: a provider with a daily limit then rotates through
+	// the whole portfolio instead of repeating its first symbols.
+	latest, err := s.prices.LatestDates(ctx, slices.Collect(maps.Keys(seen)))
+	if err != nil {
+		return nil, fmt.Errorf("prices: latest dates: %w", err)
+	}
+	slices.SortStableFunc(held, func(a, b model.Asset) int { return latest[a.ID].Compare(latest[b.ID]) })
 
 	result := &RefreshResult{Skipped: []string{}, AsOf: s.now().UTC()}
 	remaining := held
@@ -135,15 +143,12 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 		if len(supported) == 0 {
 			continue
 		}
+		// A failing or exhausted feed must not take down the rest of the
+		// refresh (#372): keep what it returned and offer the others to the
+		// next provider. Uncovered assets keep their last known price.
 		quotes, err := provider.Fetch(ctx, supported, quote)
 		if err != nil {
-			// A dead/rate-limited feed must never take down the rest of the
-			// refresh (#372): log it, leave its assets in the pool for a
-			// later provider (or ultimately Skipped), and keep going. Those
-			// assets simply keep their last known price.
 			s.logf("prices: provider %s: %v", provider.Name(), err)
-			remaining = append(remaining, supported...)
-			continue
 		}
 		quoted := map[int64]bool{}
 		for _, q := range quotes {
