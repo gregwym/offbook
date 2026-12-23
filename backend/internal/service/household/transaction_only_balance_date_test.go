@@ -26,7 +26,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	db := a.db
 	owner := seedUser(t, db, "review739-owner")
 	reader := seedUser(t, db, "review739-reader")
-	family := a.family(t, owner, reader)
+	a.family(t, owner, reader)
 
 	usd := testutil.LookupUSDAssetID(t, db)
 	const itemID = "review-only-transactions"
@@ -51,7 +51,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 			t.Fatal(err)
 		}
 		hold(t, db, account, usd, "200")
-		a.share(t, account, family.ID, model.VisibilityBalanceOnly)
+		a.share(t, account, model.VisibilityBalanceOnly)
 	}
 	t.Cleanup(func() {
 		for _, record := range []any{&model.Transaction{}, &model.AccountBalanceObservation{}, &model.PlaidItem{}} {
@@ -163,7 +163,7 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 			t.Fatalf("reconciled account %d: %s, err %v", acct.ID, fold, err)
 		}
 	}
-	a.share(t, checked, family.ID, model.VisibilityPrivate)
+	a.share(t, checked, model.VisibilityPrivate)
 	delete(want, checked.ID)
 	if after := read(); !reflect.DeepEqual(after, want) {
 		t.Fatalf("after removing share: got %+v, want %+v", after, want)

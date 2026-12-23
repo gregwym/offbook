@@ -75,5 +75,5 @@ export const handlers = [
   // Plaid (Settings — Linked Institutions)
   http.get(`${API}/plaid/items`, () => list(fx.plaidItems)),
 
-  http.get(`${API}/households/:id`, () => item(fx.householdDetail)),
+  http.get(`${API}/household`, () => item(fx.householdDetail)),
 ]

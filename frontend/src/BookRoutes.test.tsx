@@ -323,7 +323,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Settings', level: 1 })).toBeInTheDocument()
     expectPersonalNav('/settings', 'Settings')
     expect(path()).toBe('/settings')
-    expect(requested('GET', '/households/10')).toBe(false)
+    expect(requested('GET', '/household')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
     third.unmount()
 
@@ -333,7 +333,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Household settings' })).toBeInTheDocument()
     expectHouseholdNav('/h/settings', 'Settings')
     expect(path()).toBe('/h/settings')
-    expect(requested('GET', '/households/10')).toBe(true)
+    expect(requested('GET', '/household')).toBe(true)
     expect(requested('GET', '/me/settings')).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
   })
@@ -474,7 +474,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('button', { name: 'New budget' })).toBeInTheDocument()
     expectPersonalNav('/budgets', 'Budgets')
     expect(requested('GET', '/budgets?scope=household')).toBe(false)
-    expect(requested('GET', '/households/10')).toBe(false)
+    expect(requested('GET', '/household')).toBe(false)
     expect(requested('GET', '/budgets/spend?scope=household')).toBe(false)
     expect(requestedAnyHouseholdData()).toBe(false)
     expect(countRequested('PATCH', '/me/scope')).toBe(0)
@@ -584,7 +584,7 @@ describe('book routes', () => {
     installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
     server.use(
       http.get(`${API}/me/scope`, () => item(scopeView)),
-      http.post(`${API}/households`, () => {
+      http.post(`${API}/household`, () => {
         scopeView = { active: 'household', available: ['personal', 'household'], household_id: 10 }
         return item(fx.householdDetail.household)
       }),
@@ -605,7 +605,7 @@ describe('book routes', () => {
     expectHouseholdNav('/h/insights', 'Insights')
     expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(countRequested('POST', '/households')).toBe(1)
+    expect(countRequested('POST', '/household')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(2)
     expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
     expect(patchedPaths()).toEqual([])
@@ -643,7 +643,7 @@ describe('book routes', () => {
     installBookHandlers({ active: 'personal', available: ['personal'], householdId: null })
     server.use(
       http.get(`${API}/me/scope`, () => item(scopeView)),
-      http.post(`${API}/households`, () => {
+      http.post(`${API}/household`, () => {
         if (mode === 'fail') {
           return HttpResponse.json({ error: 'could not create household' }, { status: 400 })
         }
@@ -668,12 +668,12 @@ describe('book routes', () => {
     expect(within(failedDialog).getByRole('textbox')).toHaveValue('Test House')
     expect(screen.queryByRole('navigation', { name: /Members/i })).toBeNull()
     expect(requestedAnyHouseholdData()).toBe(false)
-    expect(countRequested('POST', '/households')).toBe(1)
+    expect(countRequested('POST', '/household')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(1)
 
     mode = 'unconfirmed'
     fireEvent.click(within(failedDialog).getByRole('button', { name: 'Create household' }))
-    await waitFor(() => expect(countRequested('POST', '/households')).toBe(2))
+    await waitFor(() => expect(countRequested('POST', '/household')).toBe(2))
     expect(await within(failedDialog).findByRole('alert')).toHaveTextContent(/couldn't refresh your books/i)
     expect(within(failedDialog).getByRole('button', { name: 'Retry' })).toBeInTheDocument()
     expect(within(failedDialog).queryByRole('button', { name: 'Create household' })).toBeNull()
@@ -690,7 +690,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     expectHouseholdNav('/h/insights', 'Insights')
     expect(screen.queryByRole('dialog')).toBeNull()
-    expect(countRequested('POST', '/households')).toBe(2)
+    expect(countRequested('POST', '/household')).toBe(2)
     expect(patchedPaths()).toEqual([])
   })
 
@@ -747,7 +747,7 @@ describe('book routes', () => {
 
 function requestedAnyHouseholdData(): boolean {
   return requests.some((r) => {
-    const pathPart = r.split(' ')[1] ?? ''
-    return pathPart.includes('/households/') || pathPart.startsWith(`${API}/h/`)
+    const [method, pathPart = ''] = r.split(' ')
+    return (method === 'GET' && /\/household(\/|$)/.test(pathPart)) || pathPart.startsWith(`${API}/h/`)
   })
 }

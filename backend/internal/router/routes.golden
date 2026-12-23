@@ -3,9 +3,9 @@ DELETE /api/v1/ai/connections/:id
 DELETE /api/v1/budgets/:id
 DELETE /api/v1/categories/:id
 DELETE /api/v1/categorization-rules/:id
-DELETE /api/v1/households/:id
-DELETE /api/v1/households/:id/members/:userID
-DELETE /api/v1/households/:id/members/me
+DELETE /api/v1/household
+DELETE /api/v1/household/members/:userID
+DELETE /api/v1/household/members/me
 DELETE /api/v1/mcp
 DELETE /api/v1/me/mcp-key
 DELETE /api/v1/organize/run
@@ -40,7 +40,7 @@ GET /api/v1/dashboard/spend-by-category
 GET /api/v1/dashboard/summary
 GET /api/v1/dashboard/top-merchants
 GET /api/v1/health
-GET /api/v1/households/:id
+GET /api/v1/household
 GET /api/v1/imports
 GET /api/v1/imports/:id
 GET /api/v1/mcp
@@ -64,8 +64,8 @@ PATCH /api/v1/ai/connections/:id
 PATCH /api/v1/budgets/:id
 PATCH /api/v1/categories/:id
 PATCH /api/v1/categorization-rules/:id
-PATCH /api/v1/households/:id
-PATCH /api/v1/households/:id/members/:userID
+PATCH /api/v1/household
+PATCH /api/v1/household/members/:userID
 PATCH /api/v1/me/scope
 PATCH /api/v1/me/settings
 PATCH /api/v1/savings-goals/:id
@@ -92,9 +92,9 @@ POST /api/v1/categorization-rules/apply
 POST /api/v1/categorization-rules/preview
 POST /api/v1/categorization-rules/reorder
 POST /api/v1/changes/:id/undo
-POST /api/v1/households
-POST /api/v1/households/:id/invites
-POST /api/v1/households/:id/transfer-owner
+POST /api/v1/household
+POST /api/v1/household/invites
+POST /api/v1/household/transfer-owner
 POST /api/v1/imports
 POST /api/v1/imports/:id/commit
 POST /api/v1/imports/:id/discard
@@ -119,7 +119,7 @@ POST /api/v1/setup/admin
 POST /api/v1/transactions
 POST /api/v1/transactions/bulk-edit
 PUT /api/v1/accounts/:id/holding-choice
-PUT /api/v1/accounts/:id/shares/:householdID
+PUT /api/v1/accounts/:id/shares
 PUT /api/v1/ai/use-cases/:key
 PUT /api/v1/me/mcp-key
 PUT /api/v1/transactions/:id/splits

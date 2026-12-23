@@ -2,12 +2,10 @@ package household
 
 import (
 	"context"
-	"errors"
 	"fmt"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-	"github.com/gregwym/offbook/backend/internal/service"
 )
 
 // Book is what the user's household shares: the balances of every shared
@@ -16,10 +14,7 @@ import (
 // of another's accounts.
 func (s *Service) Book(ctx context.Context, userID int64) (repository.Book, error) {
 	st := s.read()
-	me, err := st.MemberByUser(ctx, userID)
-	if errors.Is(err, repository.ErrNotFound) {
-		return repository.Book{}, service.ErrNoHousehold
-	}
+	me, err := st.member(ctx, userID)
 	if err != nil {
 		return repository.Book{}, err
 	}

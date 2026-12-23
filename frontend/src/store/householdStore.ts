@@ -8,10 +8,10 @@ type State = {
   loading: boolean
   error: string | null
 
-  load: (id: number) => Promise<void>
+  load: () => Promise<void>
   // refresh keeps the shown detail while it loads, for use after a change.
-  refresh: (id: number) => Promise<void>
-  rename: (id: number, name: string) => Promise<void>
+  refresh: () => Promise<void>
+  rename: (name: string) => Promise<void>
   leave: (id: number) => Promise<void>
   remove: (id: number) => Promise<void>
   clearError: () => void
@@ -35,23 +35,23 @@ export const useHouseholdStore = create<State>((set, get) => {
     loading: false,
     error: null,
 
-    load: async (id) => {
+    load: async () => {
       set({ loading: true, error: null, detail: null })
-      await get().refresh(id)
+      await get().refresh()
       set({ loading: false })
     },
 
-    refresh: async (id) => {
+    refresh: async () => {
       try {
-        set({ detail: await getHousehold(id) })
+        set({ detail: await getHousehold() })
       } catch (err) {
         set({ error: errMsg(err) })
       }
     },
 
-    rename: async (id, name) => {
-      await write(renameHousehold(id, name))
-      await get().refresh(id)
+    rename: async (name) => {
+      await write(renameHousehold(name))
+      await get().refresh()
     },
 
     leave: async (id) => {

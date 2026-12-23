@@ -15,12 +15,12 @@ func TestHouseholdSharedBalanceDate(t *testing.T) {
 	db := a.db
 	owner := seedUser(t, db, "dated-owner")
 	reader := seedUser(t, db, "dated-reader")
-	family := a.family(t, owner, reader)
+	a.family(t, owner, reader)
 
 	account := seedAccount(t, db, owner, "Shared savings")
 	usd := testutil.LookupUSDAssetID(t, db)
 	hold(t, db, account, usd, "200")
-	a.share(t, account, family.ID, model.VisibilityBalanceOnly)
+	a.share(t, account, model.VisibilityBalanceOnly)
 	observe := func(asset int64, day int, quantity int64, source string) {
 		t.Helper()
 		row := model.AccountBalanceObservation{
@@ -61,7 +61,7 @@ func TestHouseholdSharedBalanceDate(t *testing.T) {
 	observe(usd, 5, 200, "statement")
 	checkDate("2026-11-05")
 
-	a.share(t, account, family.ID, model.VisibilityPrivate)
+	a.share(t, account, model.VisibilityPrivate)
 	if rows := read(); len(rows) != 0 {
 		t.Fatalf("account is now private, got %+v", rows)
 	}

@@ -57,6 +57,7 @@ func newApp(t *testing.T) *app {
 	handler.NewDashboardHandler(a.reports, books).Register(a.api)
 	handler.NewBudgetHandler(a.budgets, books).Register(a.api)
 	handler.NewSavingsGoalHandler(a.goals, books).Register(a.api)
+	handler.NewHouseholdHandler(a.households).Register(a.api)
 	return a
 }
 
@@ -87,14 +88,14 @@ func (a *app) family(t *testing.T, owner int64, contributors ...int64) *model.Ho
 		t.Fatal(err)
 	}
 	for _, userID := range contributors {
-		a.join(t, h.ID, owner, userID, model.RoleContributor)
+		a.join(t, owner, userID, model.RoleContributor)
 	}
 	return h
 }
 
-func (a *app) join(t *testing.T, householdID, owner, userID int64, role string) {
+func (a *app) join(t *testing.T, owner, userID int64, role string) {
 	t.Helper()
-	invite, err := a.households.CreateInvite(t.Context(), owner, householdID, role)
+	invite, err := a.households.CreateInvite(t.Context(), owner, role)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -103,9 +104,13 @@ func (a *app) join(t *testing.T, householdID, owner, userID int64, role string) 
 	}
 }
 
-func (a *app) share(t *testing.T, acct *model.Account, householdID int64, visibility string) {
+func (a *app) share(t *testing.T, acct *model.Account, visibility string) {
 	t.Helper()
-	if _, err := a.households.SetShare(t.Context(), acct.UserID, acct.ID, householdID, visibility); err != nil {
+	home, err := a.households.Get(t.Context(), acct.UserID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.households.SetShare(t.Context(), acct.UserID, acct.ID, home.Household.ID, visibility); err != nil {
 		t.Fatal(err)
 	}
 }

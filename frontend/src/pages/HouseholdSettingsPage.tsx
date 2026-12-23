@@ -22,7 +22,7 @@ export function HouseholdSettingsPage() {
   const [transferError, setTransferError] = useState<string | null>(null)
 
   useEffect(() => {
-    if (householdId != null) void load(householdId)
+    if (householdId != null) void load()
   }, [householdId, load])
 
   if (householdId == null) {
@@ -56,7 +56,7 @@ export function HouseholdSettingsPage() {
   const save = async () => {
     setSaving(true)
     try {
-      await rename(householdId, name.trim())
+      await rename(name.trim())
       setNameEdit(null)
     } catch {
       // shown above
@@ -74,7 +74,7 @@ export function HouseholdSettingsPage() {
     if (!window.confirm(question)) return
     setLeaving(true)
     try {
-      await (isOwner ? remove : leave)(householdId)
+      await (isOwner ? remove : leave)(detail.household.id)
       await hydrateScope()
       navigate('/insights', { replace: true })
     } catch {
@@ -165,7 +165,7 @@ export function HouseholdSettingsPage() {
                     type="button"
                     disabled={transferring || transferTarget === ''}
                     onClick={async () => {
-                      if (transferTarget === '' || householdId == null) return
+                      if (transferTarget === '') return
                       if (
                         !window.confirm(
                           `Transfer ownership to user #${transferTarget}? You become a contributor; ` +
@@ -176,9 +176,9 @@ export function HouseholdSettingsPage() {
                       setTransferring(true)
                       setTransferError(null)
                       try {
-                        await transferOwner(householdId, transferTarget)
+                        await transferOwner(transferTarget)
                         // The page follows the new role: no owner controls.
-                        await refresh(householdId)
+                        await refresh()
                         setTransferTarget('')
                       } catch (e) {
                         setTransferError(errMsg(e))
