@@ -31,7 +31,7 @@ function explain(err: unknown, task: string): string {
 
 export const active = (run?: OrganizeRun | null) => run?.state === 'running' || run?.state === 'paused'
 
-export type Saved = { runId: number | null, count: number, skipped: number, left: number, more: boolean, refused: { merchant: string, reason: string }[] }
+export type Saved = { runId: number | null, count: number, skipped: number, refused: { merchant: string, reason: string }[] }
 
 // useOrganize holds everything behind the Organize dialog: what the server
 // suggests, what the owner decided so far and the analysis in progress.
@@ -154,12 +154,14 @@ export function useOrganize(userId: number, onChange: () => void) {
     const rest = forget(draft, done)
     change(rest)
     onChange()
+    setView(undefined)
     setSaved({
       runId: result.run_id, count: done.filter(t => !skipped.has(t.id)).length, skipped: skipped.size,
-      left: Math.max(0, view!.inbox - done.filter(t => t.unreviewed).length),
-      more: view!.groups.flatMap(g => g.transactions).length > done.length,
       refused: rows.filter(r => refused.has(r.key)).map(r => ({ merchant: r.group.merchant, reason: refused.get(r.key)! })),
     })
+    // Transactions may have changed meanwhile, so the server says what is left.
+    // Trying this again does not save again.
+    await attempt('Checking what is left…', 'load your transactions', load)
   })
 
   const undo = (runId: number) => attempt('', 'undo the last run', async () => {
@@ -191,14 +193,12 @@ export function useOrganize(userId: number, onChange: () => void) {
   return {
     open, view, run, draft, change, busy, message, failure, saved, estimate,
     start, close, analyze, offer, cancelOffer: () => setEstimate(undefined), pause, discard, apply, undo, accept,
-    reviewRest: () => {
-      setSaved(undefined)
-      void attempt('Checking transactions and building choices…', 'load your transactions', load)
-    },
+    reviewRest: () => setSaved(undefined),
   }
 }
 
-export const savedText = ({ count, skipped, left }: Saved) =>
+// left is how many transactions still need review, once known.
+export const savedText = ({ count, skipped }: Saved, left?: number) =>
   (count ? `Saved ${transactions(count)}.` : 'Nothing was saved.') +
   (skipped ? ` ${transactions(skipped)} ${skipped === 1 ? 'was' : 'were'} removed or split in the meantime, so the category was not changed.` : '') +
-  (left ? ` ${transactions(left)} still ${left === 1 ? 'needs' : 'need'} review.` : ' Nothing left to review.')
+  (left === undefined ? '' : left ? ` ${transactions(left)} still ${left === 1 ? 'needs' : 'need'} review.` : ' Nothing left to review.')
