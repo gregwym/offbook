@@ -35,6 +35,8 @@ type bankImport struct {
 	// taken holds IDs that now belong to entries of an earlier connection.
 	taken map[string]bool
 
+	// waiting holds the records of this sync that come after the current one.
+	waiting        []PlaidTransaction
 	refs           map[string]accountRef
 	pendingCleared map[int64]bool     // accounts that had a pending entry settle
 	fresh          map[int64][]string // new posted entries, by account
@@ -70,13 +72,10 @@ func (b *bankImport) run(d bankDrain) error {
 	modified = slices.DeleteFunc(modified, undone.ignore)
 	// A pending entry has to exist before the posting that settles it.
 	slices.SortStableFunc(added, func(x, y PlaidTransaction) int { return cmp.Compare(settled(x), settled(y)) })
-	for _, pt := range added {
-		if err := b.try(pt, false); err != nil {
-			return err
-		}
-	}
-	for _, pt := range modified {
-		if err := b.try(pt, true); err != nil {
+	records := slices.Concat(added, modified)
+	for i, pt := range records {
+		b.waiting = records[i+1:]
+		if err := b.try(pt, i >= len(added)); err != nil {
 			return err
 		}
 	}
@@ -262,7 +261,7 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 	if err != nil {
 		return err
 	}
-	if held, err := service.ReviewProviderActivity(b.ctx, b.tx, &row, nil); err != nil {
+	if held, err := service.ReviewProviderActivity(b.ctx, b.tx, &row, nil, b.lookalikes(pt)); err != nil {
 		return err
 	} else if held {
 		pt.source.outcome("pending_review", "possible_overlap")
@@ -284,6 +283,22 @@ func (b *bankImport) bookNew(pt PlaidTransaction, ref accountRef) error {
 	}
 	b.booked(pt, "")
 	return nil
+}
+
+// lookalikes are the records still to come that could be the same statement
+// line as this one.
+func (b *bankImport) lookalikes(pt PlaidTransaction) []service.Arrival {
+	var out []service.Arrival
+	seen := map[string]bool{pt.PlaidTransactionID: true}
+	for _, next := range b.waiting {
+		if next.Pending || seen[next.PlaidTransactionID] || next.PlaidAccountID != pt.PlaidAccountID || next.Date != pt.Date ||
+			next.Amount == nil || !next.Amount.Equal(*pt.Amount) {
+			continue
+		}
+		seen[next.PlaidTransactionID] = true
+		out = append(out, service.Arrival{ID: next.PlaidTransactionID, PendingID: next.PendingTransactionID, Description: next.Name})
+	}
+	return out
 }
 
 // settle turns a pending entry into the posted one, which has another ID, so

@@ -32,7 +32,7 @@ func deliverPlaid(t *testing.T, g *gorm.DB, uid, aid int64, id, description, amo
 		Amount: decimal.RequireFromString(amount), Description: &desc, TransactionDate: stamp,
 		Source: "plaid", PlaidTransactionID: &ptxID,
 	}
-	held, err := service.ReviewProviderActivity(context.Background(), g, &row, nil)
+	held, err := service.ReviewProviderActivity(context.Background(), g, &row, nil, nil)
 	if err != nil {
 		t.Fatalf("review provider activity: %v", err)
 	}

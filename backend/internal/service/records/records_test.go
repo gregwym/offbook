@@ -390,13 +390,24 @@ func TestChange_Trades(t *testing.T) {
 	bought := b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "buy", "asset_id": stock.ID, "quantity": "2.5", "price": "100", "trade_date": "2026-03-01"}))
 	b.holds(account, stock.ID, "2.5")
 	b.holds(account, usd, "750")
+	priced := func(want int64) {
+		t.Helper()
+		var got int64
+		b.ok(b.db.Model(&model.Price{}).Where("asset_id = ? AND price = 100", stock.ID).Count(&got).Error)
+		if got != want {
+			t.Errorf("%d trade prices, want %d", got, want)
+		}
+	}
+	priced(1)
 
 	// Deleting one side takes the other with it, as a trade or as an entry.
 	for _, kind := range []string{"trades", "transactions"} {
 		sold := b.change(edit(kind, "delete", bought.IDs[0], nil))
 		b.holds(account, stock.ID, "0")
 		b.holds(account, usd, "1000")
+		priced(0)
 		b.undo(sold)
+		priced(1)
 		b.holds(account, stock.ID, "2.5")
 		b.holds(account, usd, "750")
 	}

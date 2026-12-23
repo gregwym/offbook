@@ -303,9 +303,38 @@ func (b accountBook) reference(uid, aid int64, ref string) (int64, bool) {
 	return id, known
 }
 
+// Arrival is a provider record of the same day and amount that the same sync
+// still has to book.
+type Arrival struct {
+	ID          string
+	PendingID   string
+	Description string
+}
+
+// unbooked drops the arrivals that already have an entry or a link. They do
+// not look for one again.
+func unbooked(db *gorm.DB, uid, aid int64, arrivals []Arrival) ([]Arrival, error) {
+	if len(arrivals) == 0 {
+		return nil, nil
+	}
+	var ids, known []string
+	for _, a := range arrivals {
+		ids = append(ids, a.ID, a.PendingID)
+	}
+	if err := db.Raw(`SELECT plaid_transaction_id FROM transactions WHERE user_id = @uid AND account_id = @aid AND plaid_transaction_id IN @ids
+		UNION SELECT source_key FROM activity_evidence WHERE user_id = @uid AND account_id = @aid AND source = 'plaid' AND withdrawn_at IS NULL AND source_key IN @ids`,
+		map[string]any{"uid": uid, "aid": aid, "ids": ids}).Scan(&known).Error; err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(slices.Clone(arrivals), func(a Arrival) bool {
+		return slices.Contains(known, a.ID) || a.PendingID != "" && slices.Contains(known, a.PendingID)
+	}), nil
+}
+
 // Provider rows still use their native archive. Only collisions require an
-// owner decision. Different IDs from the same provider remain separate.
-func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transaction, cash *model.Transaction) (bool, error) {
+// owner decision. Different IDs from the same provider remain separate. An
+// entry whose name is closer to one of the waiting arrivals is left for it.
+func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transaction, cash *model.Transaction, waiting []Arrival) (bool, error) {
 	if row == nil || row.PlaidTransactionID == nil {
 		return false, nil
 	}
@@ -378,7 +407,18 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transac
 				}
 				available = append(available, Candidate{ID: c.ID, Source: c.Source, Description: c.Description, Pending: c.Pending})
 			}
-			id := pairByName([]string{input.Description}, [][]Candidate{available})[0]
+			if len(available) == 0 {
+				return false, nil
+			}
+			waiting, err := unbooked(q, uid, aid, waiting)
+			if err != nil {
+				return false, err
+			}
+			names, lists := []string{input.Description}, [][]Candidate{available}
+			for _, a := range waiting {
+				names, lists = append(names, a.Description), append(lists, available)
+			}
+			id := pairByName(names, lists)[0]
 			if id == 0 {
 				return false, nil
 			}

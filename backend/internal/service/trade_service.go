@@ -94,6 +94,9 @@ func (s *TradeService) Record(ctx context.Context, userID, accountID int64, in R
 		return nil, ErrMissingDate
 	}
 
+	// A trade has a date, not a time. Its price carries the same one.
+	in.TradeDate = time.Date(in.TradeDate.Year(), in.TradeDate.Month(), in.TradeDate.Day(), 0, 0, 0, 0, time.UTC)
+
 	acct, err := s.accounts.GetByID(ctx, userID, accountID)
 	if err != nil {
 		if errors.Is(err, repository.ErrNotFound) {
@@ -241,12 +244,44 @@ func deleteTrade(ctx context.Context, tx *gorm.DB, leg *model.Transaction) error
 			return fmt.Errorf("trade: delete: %w", err)
 		}
 	}
+	if len(legs) == 2 && leg.Source == "manual" {
+		if err := withdrawTradePrice(ctx, tx, legs[0], legs[1]); err != nil {
+			return err
+		}
+	}
 	for _, t := range legs {
 		if _, err := refreshTraded(ctx, tx, t.UserID, t.AccountID, t.AssetID); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// withdrawTradePrice takes back the price that a deleted trade recorded. If
+// another recorded trade of that day remains, its price applies instead.
+func withdrawTradePrice(ctx context.Context, tx *gorm.DB, security, cash *model.Transaction) error {
+	tx = tx.WithContext(ctx)
+	var quote int64
+	if err := tx.Unscoped().Model(&model.Account{}).Where("id = ?", security.AccountID).Pluck("primary_quote_asset_id", &quote).Error; err != nil {
+		return fmt.Errorf("trade: load account currency: %w", err)
+	}
+	if security.AssetID == quote {
+		security, cash = cash, security
+	}
+	price := model.Price{AssetID: security.AssetID, QuoteAssetID: cash.AssetID, AsOf: security.TransactionDate, Source: priceSourceTrade}
+	var left []decimal.Decimal
+	if err := tx.Raw(`SELECT abs(c.amount) / abs(s.amount) FROM transactions s JOIN transactions c ON c.id = s.transfer_pair_id
+		WHERE s.kind = 'trade_leg' AND s.source = 'manual' AND s.asset_id = ? AND c.asset_id = ? AND s.transaction_date = ?
+		  AND s.deleted_at IS NULL AND c.deleted_at IS NULL ORDER BY s.id DESC LIMIT 1`,
+		price.AssetID, price.QuoteAssetID, price.AsOf).Scan(&left).Error; err != nil {
+		return fmt.Errorf("trade: find another price: %w", err)
+	}
+	if len(left) > 0 {
+		price.Price = left[0]
+		return repository.NewPriceRepository(tx).Insert(ctx, &price)
+	}
+	return tx.Where("asset_id = ? AND quote_asset_id = ? AND as_of = ? AND source = ?", price.AssetID, price.QuoteAssetID, price.AsOf, price.Source).
+		Delete(&model.Price{}).Error
 }
 
 // refreshTraded works the quantity and cost out from the whole history rather

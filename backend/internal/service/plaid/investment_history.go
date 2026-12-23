@@ -404,7 +404,7 @@ func applyInvestmentHistory(
 		} else {
 			cashLeg = plan.Cash
 		}
-		if held, err := service.ReviewProviderActivity(ctx, tx, primary, cashLeg); err != nil {
+		if held, err := service.ReviewProviderActivity(ctx, tx, primary, cashLeg, nil); err != nil {
 			return result, err
 		} else if held {
 			row.source.outcome("pending_review", "possible_overlap")

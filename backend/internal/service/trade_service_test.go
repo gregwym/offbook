@@ -348,3 +348,46 @@ func TestTransactionDelete_RemovesBothSidesOfTrade(t *testing.T) {
 		})
 	}
 }
+
+// A deleted trade takes its price with it. The price of another trade of that
+// day comes back, and other quotes stay.
+func TestTradeDelete_WithdrawsItsPrice(t *testing.T) {
+	svc, uid, account, stock, g := seedTradeFixture(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	day := time.Date(2026, 5, 4, 15, 30, 0, 0, time.UTC)
+	prices := repository.NewPriceRepository(g)
+	if err := prices.Insert(t.Context(), &model.Price{AssetID: stock, QuoteAssetID: usd, AsOf: day.AddDate(0, 0, -3), Price: decimal.NewFromInt(50), Source: "alphavantage"}); err != nil {
+		t.Fatal(err)
+	}
+	latest := func() string {
+		t.Helper()
+		p, err := prices.LatestPriceAt(t.Context(), stock, usd, day)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return p.Price.String()
+	}
+	record := func(price int64) int64 {
+		t.Helper()
+		trade, err := svc.Record(t.Context(), uid, account, service.RecordTradeInput{Kind: "buy", AssetID: stock, Quantity: decimal.NewFromInt(3), Price: decimal.NewFromInt(price), TradeDate: day})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return trade.CashLeg.ID
+	}
+	right, wrong := record(52), record(500)
+	if got := latest(); got != "500" {
+		t.Fatalf("price after the wrong trade = %s", got)
+	}
+	for _, step := range []struct {
+		trade int64
+		want  string
+	}{{wrong, "52"}, {right, "50"}} {
+		if err := svc.Delete(t.Context(), uid, step.trade); err != nil {
+			t.Fatal(err)
+		}
+		if got := latest(); got != step.want {
+			t.Errorf("price = %s, want %s", got, step.want)
+		}
+	}
+}
