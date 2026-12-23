@@ -154,17 +154,22 @@ func (f *Filer) Decide(t *model.Transaction, bank repository.BankCategory, rule 
 		return Filing{Category: *rule.CategoryID, Method: categorization.MethodRule, Rule: rule.RuleID, Sure: true}
 	}
 	debit, investment := t.Amount.IsNegative(), bank.Product == "investment"
+	cardReward := !investment && !debit && t.TransferPairID == nil &&
+		cardRewardWords.MatchString(value(t.MerchantName)+" "+value(t.Description))
 	mapped := f.mapped[bank.Primary+"|"+bank.Detailed]
 	if investment {
 		mapped = f.slugs[investmentCategory(t, bank)]
+	} else if cardReward {
+		mapped = f.slugs[model.RewardsCategorySlug]
 	} else if !f.uncounted(mapped) && bankTransfer(bank) {
 		mapped = f.slugs[model.TransferCategorySlug]
 	}
 	if _, ok := f.categories[mapped]; !ok || bank.Primary == "INCOME" && debit {
 		mapped = 0
 	}
-	// What an institution files about its own investment account is a fact.
-	trusted := investment || bank.Confidence == "HIGH" || bank.Confidence == "VERY_HIGH"
+	// What an institution files about its own investment account is a fact, and
+	// so is a card reward it names.
+	trusted := investment || cardReward || bank.Confidence == "HIGH" || bank.Confidence == "VERY_HIGH"
 	if f.uncounted(mapped) {
 		return Filing{Category: mapped, Method: MethodBank, Sure: trusted}
 	}
@@ -257,6 +262,9 @@ var (
 	dividendWords = regexp.MustCompile(`(?i)\b(dividends?|div)\b|\brec [0-9/]+ pay [0-9/]+`)
 	interestWords = regexp.MustCompile(`(?i)\binterest\b`)
 	rewardWords   = regexp.MustCompile(`(?i)\b(rewards?|rebates?|cash ?back)\b`)
+	// At a bank "reward" alone can be the name of an account or a shop, so only
+	// whole phrases say that a card paid its reward.
+	cardRewardWords = regexp.MustCompile(`(?i)\bcash ?back (rewards?|bonus|credit|redemption)\b|\b(cash|rewards?) redemption\b|\brewards? credit\b`)
 )
 
 func incomeNamed(name string) string {
