@@ -47,6 +47,7 @@ See [ADR 0038](../ADR/0038-shared-category-catalog.md), `CategoryPicker.test.tsx
 - **Review.** Rows with the same merchant and the same result form one group across accounts, directions and spellings. Different results stay apart. Groups that need a choice come first and start unselected, ready ones start selected. A group shows its current and suggested category, accounts, count, total and reason, and expands to the same columns as Transactions, where single rows can be left out.
 - **Categories.** The analysis can propose a new category when none fits. An administrator confirms each once, renames it, picks an existing one or declines. Others choose from the existing list. Nothing is created before **Apply changes**.
 - **Analysis.** Opening the page only previews. **Analyze new merchants** and **Re-analyze all merchants** ask the model, the latter after showing its size. They run on the server, so the page can be closed, and can be paused, continued or discarded. Discarding drops only that round's suggestions. A suggestion about a category the owner set starts unselected.
+- **Preferences.** The owner can say in their own words how things are sorted, such as "Costco is always Groceries". It is saved once, comes before the general rules, and automatic classification follows it too. The panel shows everything else the AI is told.
 - **Undo.** The latest applied run can be undone. Rows changed since then keep their new values.
 
 See [ADR 0043](../ADR/0043-one-classification-flow.md) and `acceptance/transactions/organize.spec.ts`.

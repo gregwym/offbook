@@ -19,11 +19,14 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	w.automatic()
 	w.spend("Known", "-1", filed(w.category("groceries"), "manual"), reviewed)
 	sure, unsure, creates, known := w.spend("Sure", "-1"), w.spend("Unsure", "-2"), w.spend("Creates", "-3"), w.spend("Known", "-4")
+	moved := w.spend("Moved", "-7")
 	bank := w.bank(w.spend("Bank", "-5"), "bank", says("FOOD_AND_DRINK", "FOOD_AND_DRINK_GROCERIES", "VERY_HIGH"))
 	old := w.spend("Sure", "-6", onDay(1))
 	w.model.verdicts["SURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.9}
 	w.model.verdicts["UNSURE"] = categorization.Verdict{CategorySlug: "shopping", Confidence: 0.3}
 	w.model.verdicts["CREATES"] = categorization.Verdict{NewName: "Hobbies", Confidence: 0.9}
+	// Leaving income and spending is for the owner to confirm.
+	w.model.verdicts["MOVED"] = categorization.Verdict{CategorySlug: "transfer", Confidence: 0.95}
 	w.pass()
 	if row := w.read(sure.ID); value(row.CategoryID) != w.category("shopping") || value(row.CategorizationMethod) != fromAI || row.ReviewedAt == nil {
 		t.Errorf("sure: %+v", row)
@@ -31,7 +34,7 @@ func TestAutomaticRunsFileOnlyWhatIsSure(t *testing.T) {
 	if row := w.read(known.ID); value(row.CategorizationMethod) != fromHistory {
 		t.Errorf("known: %+v", row)
 	}
-	for _, txn := range []*model.Transaction{unsure, creates, bank, old} {
+	for _, txn := range []*model.Transaction{unsure, creates, moved, bank, old} {
 		if row := w.read(txn.ID); row.CategoryID != nil || row.ReviewedAt != nil {
 			t.Errorf("%s was filed: %+v", *txn.MerchantName, row)
 		}
