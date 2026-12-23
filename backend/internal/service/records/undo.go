@@ -37,8 +37,7 @@ func (s *session) reverse(receiptID int64) error {
 		return err
 	}
 	var positions []changeRow
-	categories := slices.ContainsFunc(rows, func(r changeRow) bool { return r.TableName == "categories" })
-	if categories {
+	if slices.ContainsFunc(rows, func(r changeRow) bool { return r.TableName == "categories" }) {
 		// The list is shared, so this can reach into everyone's records.
 		if ok, err := repository.NewCategoryRepository(s.tx).IsAdmin(s.ctx, s.userID); err != nil {
 			return err
@@ -53,15 +52,9 @@ func (s *session) reverse(receiptID int64) error {
 			continue
 		}
 		if r.TableName == "budgets" || r.TableName == "savings_goals" {
-			// Who may change a shared plan can be different by now. Merging
-			// categories also moves the budgets of other households, and the
-			// administrator who did that can put them back.
-			_, err := s.plan(r.TableName, r.RowID)
-			if merged := categories && r.TableName == "budgets"; merged && errors.Is(err, ErrRecordNotFound) {
-				err = nil
-			}
-			if err != nil {
-				return err
+			// Who may change a shared plan can be different by now.
+			if _, err := s.plan(r.TableName, r.RowID); err != nil {
+				return fmt.Errorf("%s %d: %w", r.TableName, r.RowID, err)
 			}
 		}
 		if err := s.reverseRow(r); err != nil {
