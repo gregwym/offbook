@@ -191,6 +191,11 @@ daily allowance is used, keeping the quotes it already has. A book with more
 than 25 such holdings is updated over several days. See
 `TestRefreshForUser_DailyLimitRotatesOldestFirst`.
 
+A quote names no currency, so only US listings are asked for. A symbol with an
+exchange after the dot (`TSCO.LON`) or a holding recorded in another currency
+keeps its last known price. A foreign stock saved under a bare ticker with no
+currency still reads as the US listing of that ticker, as it did with Stooq.
+
 Rejected: Yahoo has no public API and blocks automated clients. Stooq removed
 its endpoint. Tiingo, Twelve Data and EODHD cost money for this use or restrict
 display on their free tiers.

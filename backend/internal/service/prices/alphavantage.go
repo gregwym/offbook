@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 
@@ -61,8 +62,12 @@ func (a *AlphaVantage) WithPause(d time.Duration) *AlphaVantage {
 
 func (a *AlphaVantage) Name() string { return "alphavantage" }
 
+// Supports leaves out listings outside the US. The answer names no currency,
+// and Alpha Vantage marks them with an exchange after the dot: TSCO.LON,
+// 300135.SHZ. One letter there is a US share class, such as BRK.B.
 func (a *AlphaVantage) Supports(asset model.Asset) bool {
-	return asset.Kind == model.AssetKindEquity || asset.Kind == model.AssetKindFund
+	_, suffix, _ := strings.Cut(asset.Symbol, ".")
+	return (asset.Kind == model.AssetKindEquity || asset.Kind == model.AssetKindFund) && len(suffix) <= 1
 }
 
 // Fetch asks for one symbol at a time and stops at the first failure, returning
@@ -72,6 +77,9 @@ func (a *AlphaVantage) Fetch(ctx context.Context, assets []model.Asset, quote mo
 	if quote.Kind != model.AssetKindFiat || !strings.EqualFold(quote.Symbol, "USD") {
 		return nil, nil
 	}
+	assets = slices.DeleteFunc(slices.Clone(assets), func(asset model.Asset) bool {
+		return asset.QuoteCurrencyAssetID != nil && *asset.QuoteCurrencyAssetID != quote.ID
+	})
 	out := make([]Quote, 0, len(assets))
 	for i, asset := range assets {
 		if i > 0 {

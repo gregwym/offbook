@@ -22,6 +22,9 @@ func TestAlphaVantage_Supports(t *testing.T) {
 	}{
 		{"equity", equityAsset(1, "AAPL"), true},
 		{"fund", fundAsset(1, "VTSAX"), true},
+		{"share class", equityAsset(1, "BRK.B"), true},
+		{"Shenzhen listing", equityAsset(1, "300135.SHZ"), false},
+		{"London listing", fundAsset(1, "TSCO.LON"), false},
 		{"crypto", cryptoAsset(1, "BTC"), false},
 		{"fiat", fiatAsset(1, "USD"), false},
 	}
@@ -110,6 +113,25 @@ func TestAlphaVantage_Fetch_StopsAtDailyLimit(t *testing.T) {
 		if len(quotes) != 1 || calls != 2 {
 			t.Errorf("%s: %d quotes in %d calls, want 1 in 2", field, len(quotes), calls)
 		}
+	}
+}
+
+// A holding known to trade in another currency is never asked for: the answer
+// would be saved as US dollars.
+func TestAlphaVantage_Fetch_SkipsOtherCurrencies(t *testing.T) {
+	var asked []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		asked = append(asked, r.URL.Query().Get("symbol"))
+		fmt.Fprint(w, `{"Global Quote":{"05. price":"10","07. latest trading day":"2026-06-09"}}`)
+	}))
+	defer srv.Close()
+	usd, cny := int64(9), int64(8)
+	foreign, domestic := equityAsset(1, "AAA"), equityAsset(2, "BBB")
+	foreign.QuoteCurrencyAssetID, domestic.QuoteCurrencyAssetID = &cny, &usd
+	quotes, err := NewAlphaVantage("test-key").WithBaseURL(srv.URL).WithPause(0).
+		Fetch(context.Background(), []model.Asset{foreign, domestic}, fiatAsset(usd, "USD"))
+	if err != nil || len(quotes) != 1 || quotes[0].AssetID != 2 || len(asked) != 1 {
+		t.Errorf("quotes = %+v, asked = %v, err = %v; want only BBB", quotes, asked, err)
 	}
 }
 
