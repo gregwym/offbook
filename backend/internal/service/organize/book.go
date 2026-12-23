@@ -44,7 +44,7 @@ func (c categories) isTransfer(id int64) bool {
 
 func (c categories) canParent(id int64) bool {
 	v, ok := c.byID[id]
-	return ok && v.ParentID == nil && v.Slug != model.TransferCategorySlug
+	return ok && v.ParentID == nil
 }
 
 // nameKey compares category names. A trailing s does not make another

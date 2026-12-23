@@ -120,6 +120,19 @@ describe('ReconciliationPage', () => {
     expect(screen.queryByText(/balances match|transactions matched|Preview adjustment|Confirm adjustment/i)).toBeNull()
   })
 
+  it('lets the owner settle a balance they entered for a linked card', async () => {
+    const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified' }
+    const report = { ...reconciliationReport, statement_status: 'unverified', needs_attention: true,
+      checkpoints: [{ ...flagged.checkpoints[1], source: 'manual', kind: undefined, transaction_id: null, latest: true, can_confirm: true, difference: '-25' }] }
+    server.use(
+      http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })),
+      http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })),
+    )
+    renderReconciliation()
+    expect(await screen.findByText(/difference · -25/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Preview adjustment' })).toBeVisible()
+  })
+
   it.each(['opening', 'adjustment'])('confirms the chosen statement action only after preview (%s)', async action => {
     const requests: unknown[] = []
     const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified', balance: '-38',

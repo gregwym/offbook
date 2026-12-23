@@ -106,9 +106,6 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 			}
 			return err
 		}
-		if statementStatus(account) != "" {
-			return ErrDifferenceChanged
-		}
 		rows := repository.NewTransactionRepository(tx)
 		current, err := rows.FoldQuantity(ctx, userID, accountID, in.AssetID)
 		if err != nil {
@@ -118,10 +115,18 @@ func (s *AccountService) ConfirmDifference(ctx context.Context, userID, accountI
 		if err != nil {
 			return err
 		}
-		if len(reports) == 0 || reports[0].ID != in.ObservationID || in.Current == nil || !in.Current.Equal(current) {
+		var settledIDs []int64
+		if err := tx.Model(&model.Transaction{}).Where("user_id=? AND account_id=? AND asset_id=? AND caused_by_observation_id IS NOT NULL", userID, accountID, in.AssetID).Pluck("caused_by_observation_id", &settledIDs).Error; err != nil {
+			return err
+		}
+		settled := make(map[int64]bool, len(settledIDs))
+		for _, id := range settledIDs {
+			settled[id] = true
+		}
+		latest := comparedReport(account, reports, settled)
+		if latest == nil || latest.ID != in.ObservationID || in.Current == nil || !in.Current.Equal(current) {
 			return ErrDifferenceChanged
 		}
-		latest := reports[0]
 		now := time.Now().UTC()
 		fold, err := rows.FoldQuantityThrough(ctx, userID, accountID, in.AssetID, latest.AsOf)
 		if err != nil {

@@ -9,6 +9,7 @@ import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { reportedSubject, sourceLabel } from '../lib/balanceSource'
 import { TimeAgo } from '../components/TimeAgo'
 import { useMinWidth } from '../hooks/useMinWidth'
+import { isBrokerage } from '../lib/accountActions'
 import type { ReconciliationCheckpoint, ReconciliationReport } from '../types/reconciliation'
 
 import type { Account } from '../types/account'
@@ -132,7 +133,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
       <ActivityEvidence key={accountId} accountId={accountId} unit={symbol} changed={refresh} />
       {notice && <p role="status" className="mb-2 text-sm">{notice}</p>}
       {!unverified && account.balance_unconfirmed && <p className="mb-3 rounded-md bg-amber-50 p-3 text-sm">
-        {account.account_type === 'investment' || account.account_type === 'crypto'
+        {isBrokerage(account)
           ? 'Some holdings have no reported quantity. Their ledger values are unverified.'
           : 'Opening balance unconfirmed. This total shows recorded transactions only. Check again after history loads and pending transactions settle.'}
       </p>}

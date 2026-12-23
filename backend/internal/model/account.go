@@ -43,4 +43,10 @@ func IsPortfolioAccountType(accountType string) bool {
 	return accountType == "investment" || accountType == "crypto"
 }
 
+// IsLiabilityAccountType reports whether an account holds money owed. Its
+// balance is negative here, while banks report it as a positive amount.
+func IsLiabilityAccountType(accountType string) bool {
+	return accountType == "credit_card" || accountType == "loan"
+}
+
 func (Account) TableName() string { return "accounts" }

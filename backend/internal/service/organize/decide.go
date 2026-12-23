@@ -147,6 +147,6 @@ func (b *book) suggest(threshold float64) {
 			continue
 		}
 		g.suggested = ai
-		g.suggested.ready = confident && !g.unsure && !g.first().trade() && !b.cats.isTransfer(ai.category)
+		g.suggested.ready = confident && !g.unsure && !g.first().trade() && !b.cats.isTransfer(ai.category) && !b.cats.isTransfer(ai.parent)
 	}
 }

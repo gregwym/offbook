@@ -91,7 +91,8 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 		t.Fatalf("confirmed: %+v", r)
 	}
 
-	// A preview made before a card was linked cannot be posted afterwards.
+	// The bank's live figure for a linked card is history only, so a preview
+	// of it cannot be posted.
 	call("POST", path+"/balance", `{"balance":"1215"}`, 200)
 	cp := report().Checkpoints[0]
 	next, err := json.Marshal(service.DifferencePreview{AssetID: cp.AssetID, ObservationID: cp.ObservationID, Current: &cp.Current, Difference: &cp.Difference})
@@ -101,6 +102,9 @@ func TestReconciliationOwnerConfirmation(t *testing.T) {
 	if err := db.Model(&model.Account{}).Where("id = ?", acct.Data.ID).Updates(map[string]any{
 		"account_type": "credit_card", "plaid_item_id": "fixture-linked", "plaid_account_id": "fixture-card",
 	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Model(&model.AccountBalanceObservation{}).Where("id = ?", cp.ObservationID).Update("source", "plaid").Error; err != nil {
 		t.Fatal(err)
 	}
 	r = report()

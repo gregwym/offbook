@@ -261,6 +261,71 @@ func TestAccountService_UpdateBalance(t *testing.T) {
 		}
 	})
 
+	// A linked card's own live figure proves nothing, but the owner's does.
+	t.Run("linked card takes the owner's balance", func(t *testing.T) {
+		a := newAcct(t, 17, "-100")
+		if err := g.Model(&model.Account{}).Where("id = ?", a.ID).Updates(map[string]any{"account_type": "credit_card", "plaid_account_id": "plaid-acct-" + tcSuffix(17)}).Error; err != nil {
+			t.Fatal(err)
+		}
+		obsRepo := repository.NewBalanceObservationRepository(g)
+		view := service.NewReconciliationService(repository.NewTransactionRepository(g), obsRepo, repository.NewAccountRepository(g), 0)
+		// open lists what waits for the owner, on the page and in the summary.
+		open := func(want string) *service.ReconciliationCheckpoint {
+			t.Helper()
+			report, err := view.Report(ctx, userID, a.ID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var found *service.ReconciliationCheckpoint
+			got := ""
+			for i, cp := range report.Checkpoints {
+				if cp.Latest && !cp.Difference.IsZero() {
+					found, got = &report.Checkpoints[i], cp.Difference.String()
+				}
+			}
+			summaries, err := view.AttentionSummaries(ctx, userID)
+			if err != nil {
+				t.Fatal(err)
+			}
+			summary := ""
+			if s, ok := summaries[a.ID]; ok {
+				summary = s.Delta.String()
+			}
+			if got != want || summary != want || report.NeedsAttention != (want != "") {
+				t.Fatalf("difference %q, summary %q, want %q", got, summary, want)
+			}
+			return found
+		}
+		bank := func(balance string) {
+			t.Helper()
+			if err := obsRepo.Insert(ctx, &model.AccountBalanceObservation{UserID: userID, AccountID: a.ID, AssetID: a.PrimaryQuoteAssetID,
+				ObservedQuantity: d(balance), AsOf: time.Now().UTC(), Source: "plaid"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		bank("-110")
+		open("")
+		if _, err := svc.UpdateBalance(ctx, userID, a.ID, service.UpdateBalanceInput{Balance: d("-125")}); err != nil {
+			t.Fatal(err)
+		}
+		// The next sync does not take the owner's report away.
+		bank("-111")
+		cp := open("-25")
+		if !cp.CanConfirm {
+			t.Fatal("the difference cannot be confirmed")
+		}
+		if _, err := svc.ConfirmDifference(ctx, userID, a.ID, service.DifferencePreview{AssetID: cp.AssetID, ObservationID: cp.ObservationID, Difference: &cp.Difference, Current: &cp.Current}); err != nil {
+			t.Fatalf("confirm: %v", err)
+		}
+		res, err := svc.GetResponse(ctx, userID, a.ID)
+		if err != nil || !res.Balance.Equal(d("-125")) {
+			t.Errorf("balance %v, %v", res.Balance, err)
+		}
+		// A purchase that arrives later is not a reason to ask again.
+		flow(t, a, "-3")
+		open("")
+	})
+
 	t.Run("another user's account is not found", func(t *testing.T) {
 		a := newAcct(t, 16, "5")
 		other := seedTestUser(t, g)

@@ -12,8 +12,8 @@ export function assetTransactionsHref(accountID: number, assetID: number): strin
   return `${accountHoldingsHref(accountID)}/${assetID}`
 }
 
-// isBrokerage mirrors backend service.brokerageAccountTypes — only these
-// account shapes accept trades.
+// isBrokerage mirrors model.IsPortfolioAccountType: these accounts hold
+// securities and take trades.
 export function isBrokerage(a: Account): boolean {
   return a.account_type === 'investment' || a.account_type === 'crypto'
 }

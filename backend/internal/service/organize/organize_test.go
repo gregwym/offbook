@@ -280,6 +280,34 @@ func TestUndoKeepsACategoryTheFamilyUses(t *testing.T) {
 	}
 }
 
+// Transactions that are gone by now leave no category behind.
+func TestNoCategoryForNothing(t *testing.T) {
+	w := newWorld(t)
+	gone := w.spend("Gone", "-5")
+	w.ok(w.db.Delete(&gone).Error)
+	out := w.apply(Decision{Key: "gone", TransactionIDs: []int64{gone.ID}, New: &NewCategory{Name: "Ghost Trains", ParentName: "Ghosts"}})
+	if out.RunID != nil || !slices.Equal(out.Skipped, []int64{gone.ID}) {
+		t.Errorf("got %+v", out)
+	}
+	if slices.ContainsFunc(w.view().Options, func(o Option) bool { return strings.HasPrefix(o.Name, "Ghost") }) {
+		t.Error("an empty category was left behind")
+	}
+}
+
+// Transfer takes subcategories here as it does in Settings.
+func TestTransferSubcategory(t *testing.T) {
+	w := newWorld(t)
+	transfer := w.category(model.TransferCategorySlug)
+	if !slices.ContainsFunc(w.view().Options, func(o Option) bool { return o.ID == transfer && o.CanParent }) {
+		t.Error("Transfer is not offered as a parent")
+	}
+	out := w.apply(Decision{Key: "x", TransactionIDs: []int64{w.spend("Rent share", "-5").ID}, New: &NewCategory{Name: "Family Money", ParentID: &transfer}})
+	if out.Updated != 1 || w.category("family-money") == 0 {
+		t.Errorf("got %+v", out)
+	}
+	w.undo(out.RunID)
+}
+
 // Categories are shared, so only an administrator adds one. The rest of the
 // submission is saved.
 // Leaving something uncategorized settles it, also when it was reviewed before.

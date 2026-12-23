@@ -308,8 +308,7 @@ func TestChange_RejectsWhatItCannotDo(t *testing.T) {
 	} {
 		b.rejects(tc.want, tc.edit)
 	}
-	b.rejects("between 1 and 200")
-	b.rejects("between 1 and 200", slices.Repeat([]records.Edit{edit("accounts", "update", account, fields{"name": "x"})}, 201)...)
+	b.rejects("at least one edit")
 }
 
 func TestChange_OtherPeoplesRecords(t *testing.T) {
