@@ -109,7 +109,9 @@ export function PreviewSummary({
                       </div>
                     )}
                     {row.status === 'new' && row.card_credit && (
-                      <div className="mt-1.5 space-y-1 rounded-md border border-indigo-100 bg-indigo-50/60 px-2 py-1.5 text-xs text-indigo-950">
+                      // The picker takes the width the column has; it must not
+                      // push Amount and Status out of view on a phone.
+                      <div className="mt-1.5 space-y-1 rounded-md border border-indigo-100 contain-inline-size bg-indigo-50/60 px-2 py-1.5 text-xs text-indigo-950">
                         <p>{row.card_credit.detail}</p>
                         <CategoryPicker
                           label={`Category for ${row.description || 'card credit'} (line ${row.line})`}
