@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
@@ -138,25 +139,42 @@ func TestImportStatement_CommitThenReimportIsIdempotent(t *testing.T) {
 	}
 }
 
-// Two purchases of one amount on one day, one of them known. The one that goes
-// by the known name is the duplicate, whatever the order in the file.
+// Several purchases of one amount on one day, some of them known. The line
+// closest in name is the known one, whatever the order in the file.
 func TestImportStatement_KnownNameKeepsItsEntry(t *testing.T) {
-	for _, order := range [][]string{{"Pharmacy", "Coffee Bar"}, {"Coffee Bar", "Pharmacy"}} {
+	for _, tc := range []struct {
+		known, lines []string
+		added        string
+	}{
+		{[]string{"Coffee"}, []string{"Pharmacy", "Coffee Bar"}, "Pharmacy"},
+		{[]string{"Coffee"}, []string{"Coffee Bar", "Pharmacy"}, "Pharmacy"},
+		{[]string{"Coffee Bar"}, []string{"Coffee Shop", "Coffee Bar"}, "Coffee Shop"},
+		{[]string{"Coffee"}, []string{"Coffee Bar", "Coffee"}, "Coffee Bar"},
+		{[]string{"Coffee Bar", "Coffee Bar"}, []string{"Coffee Shop", "Pharmacy", "Coffee Bar"}, "Pharmacy"},
+		// Sources word one purchase differently.
+		{[]string{"SQ *BEANS"}, []string{"Coffee"}, ""},
+	} {
 		svc, userID, accountID, g := newAtomicImportSvc(t)
-		known := mkTxn(t, g, userID, accountID, withDescription("Coffee"), func(tx *model.Transaction) {
-			tx.Amount, tx.AssetID = decimal.RequireFromString("-4.50"), testutil.LookupUSDAssetID(t, g)
-		})
-		csv := "Date,Description,Amount\n2026-05-15," + order[0] + ",-4.50\n2026-05-15," + order[1] + ",-4.50\n"
+		known := []int64{0}
+		for _, name := range tc.known {
+			known = append(known, mkTxn(t, g, userID, accountID, withDescription(name), func(tx *model.Transaction) {
+				tx.Amount, tx.AssetID = decimal.RequireFromString("-4.50"), testutil.LookupUSDAssetID(t, g)
+			}).ID)
+		}
+		csv := "Date,Description,Amount\n"
+		for _, name := range tc.lines {
+			csv += "2026-05-15," + name + ",-4.50\n"
+		}
 		res, err := svc.ImportStatement(t.Context(), userID, accountID, mustExtract(t, csv), true)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if res.InsertedCount != 1 || res.DuplicateCount != 1 {
-			t.Errorf("%v: inserted %d, known %d", order, res.InsertedCount, res.DuplicateCount)
+		var added []string
+		if err := g.Model(&model.Transaction{}).Where("account_id = ? AND id NOT IN ?", accountID, known).Order("id").Pluck("description", &added).Error; err != nil {
+			t.Fatal(err)
 		}
-		var added model.Transaction
-		if err := g.Where("account_id = ? AND id <> ?", accountID, known.ID).First(&added).Error; err != nil || added.Description == nil || *added.Description != "Pharmacy" {
-			t.Errorf("%v: added %+v, %v", order, added, err)
+		if got := strings.Join(added, ","); got != tc.added || res.DuplicateCount != len(tc.known) {
+			t.Errorf("%v in %v: added %q, known %d", tc.known, tc.lines, got, res.DuplicateCount)
 		}
 	}
 }

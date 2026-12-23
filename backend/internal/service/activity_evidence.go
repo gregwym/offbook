@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/json"
@@ -113,41 +114,52 @@ func descriptionTokens(description string) map[string]struct{} {
 	return out
 }
 
-// sharedWords counts the words two descriptions have in common.
-func sharedWords(a, b string) (n int) {
-	words := descriptionTokens(a)
-	for word := range descriptionTokens(b) {
-		if _, ok := words[word]; ok {
-			n++
+// likeness compares two descriptions: 2 for the same text, up to 1 for shared
+// words and 0 for none.
+func likeness(a, b string) float64 {
+	if strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b)) {
+		return 2
+	}
+	left, right := descriptionTokens(a), descriptionTokens(b)
+	shared := 0
+	for word := range right {
+		if _, ok := left[word]; ok {
+			shared++
 		}
 	}
-	return n
+	if shared == 0 {
+		return 0
+	}
+	return 2 * float64(shared) / float64(len(left)+len(right))
 }
 
-// pickCandidate chooses the closest description among already eligible
-// occurrences, falling back to the oldest row when descriptions do not share
-// a word. An entry in named goes by the name of another incoming row, so
-// without a shared word it is not this one.
-func pickCandidate(description string, candidates []Candidate, named map[int64]bool) int64 {
-	var best int64
-	bestScore := -1
-	for _, c := range candidates {
-		if c.Pending {
-			continue
-		}
-		candidate := ""
-		if c.Description != nil {
-			candidate = *c.Description
-		}
-		score := sharedWords(description, candidate)
-		if score == 0 && named[c.ID] {
-			continue
-		}
-		if score > bestScore || (score == bestScore && (best == 0 || c.ID < best)) {
-			best, bestScore = c.ID, score
+// pairByName gives each description at most one of its candidates, and each
+// candidate to one description. The closest names go first, whatever their
+// order. What is left still pairs up, oldest first, because sources word one
+// purchase differently. An id is 0 where nothing is left.
+func pairByName(descriptions []string, candidates [][]Candidate) []int64 {
+	type pair struct {
+		line  int
+		id    int64
+		score float64
+	}
+	var pairs []pair
+	for i, list := range candidates {
+		for _, c := range list {
+			pairs = append(pairs, pair{i, c.ID, likeness(descriptions[i], value(c.Description))})
 		}
 	}
-	return best
+	slices.SortFunc(pairs, func(a, b pair) int {
+		return cmp.Or(cmp.Compare(b.score, a.score), cmp.Compare(a.line, b.line), cmp.Compare(a.id, b.id))
+	})
+	out := make([]int64, len(descriptions))
+	taken := map[int64]bool{}
+	for _, p := range pairs {
+		if out[p.line] == 0 && !taken[p.id] {
+			out[p.line], taken[p.id] = p.id, true
+		}
+	}
+	return out
 }
 
 func (e *ActivityEvidence) save(ctx context.Context, db *gorm.DB, row ingestion.ParsedRow) error {
@@ -366,7 +378,7 @@ func ReviewProviderActivity(ctx context.Context, tx *gorm.DB, row *model.Transac
 				}
 				available = append(available, Candidate{ID: c.ID, Source: c.Source, Description: c.Description, Pending: c.Pending})
 			}
-			id := pickCandidate(input.Description, available, nil)
+			id := pairByName([]string{input.Description}, [][]Candidate{available})[0]
 			if id == 0 {
 				return false, nil
 			}
