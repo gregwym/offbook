@@ -1,45 +1,18 @@
 import { Link } from 'react-router-dom'
-import { AlertTriangle } from 'lucide-react'
+import { TriangleAlert } from 'lucide-react'
+import { accountReconciliationHref } from '../lib/accountActions'
+import type { Account } from '../types/account'
 import { AmountDisplay } from './AmountDisplay'
 
-type Props = {
-  accountID: number
-  currency: string
-  // attention_count / attention_amount from the account response (#697).
-  count?: number
-  amount?: string | null
-}
-
-// AttentionLink is the Accounts-list "needs attention" affordance (#697).
-// The reason is visible text (not a hover-only title, which touch devices
-// never show), the destination is part of the link's own name, and the hit
-// area is ≥40px on phones; desktop keeps it to one compact line.
-export function AttentionLink({ accountID, currency, count, amount }: Props) {
+// AttentionLink says why an account needs a look and opens the place to settle
+// it (#697). The reason is visible text, since touch screens show no tooltip.
+export function AttentionLink({ account: a }: { account: Account }) {
   return (
-    <Link
-      to={`/accounts/${accountID}/reconciliation`}
-      className="mt-1 flex min-h-10 w-fit max-w-full items-center gap-1.5 rounded-lg border border-warn/30 bg-warn-wash px-2 py-1 text-xs font-normal text-warn hover:bg-warn-wash md:min-h-0 md:py-0.5"
-    >
-      <AlertTriangle size={14} aria-hidden="true" className="shrink-0" />
-      <span>
-        <span className="font-semibold">needs attention</span>
-        <span aria-hidden="true"> · </span>
-        <AttentionReason currency={currency} count={count} amount={amount} />
-        {' — '}
-        <span className="underline underline-offset-2">review in Reconciliation</span>
-      </span>
+    <Link to={accountReconciliationHref(a.id)} className="badge badge-warn min-h-8 hover:underline pointer-coarse:min-h-10">
+      <TriangleAlert size={13} aria-hidden="true" className="shrink-0" />
+      {a.attention_count === 1 && a.attention_amount
+        ? <span>Difference of <AmountDisplay amount={a.attention_amount} currency={a.currency} /></span>
+        : a.attention_count && a.attention_count > 1 ? `${a.attention_count} balances differ` : 'Review the reported balance'}
     </Link>
   )
-}
-
-function AttentionReason({ currency, count, amount }: Omit<Props, 'accountID'>) {
-  if (count === 1 && amount) {
-    return (
-      <>
-        Difference of <AmountDisplay amount={amount} currency={currency} />
-      </>
-    )
-  }
-  if (count && count > 1) return <>{count} balances differ</>
-  return <>Review the reported balance</>
 }

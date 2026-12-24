@@ -29,7 +29,7 @@ import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
 import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
-import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
+import { isBrokerage } from '../lib/accountActions'
 import { mapByID, tradePartners, tradeSides, transactionCount, uncounted } from '../lib/transactionRows'
 import { txDisplayName } from '../lib/txName'
 import { useAccountsStore } from '../store/accountsStore'
@@ -42,11 +42,12 @@ import type { CreateRuleInput } from '../types/categorizationRule'
 import type { Category } from '../types/category'
 import type { TagCount, Transaction } from '../types/transaction'
 
-type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
+// `version` goes up when the account page changed something in the list.
+type Scope = { account: Account; assetId?: number; version: number; refreshAccount: () => void }
 
 // One dialog is open at a time.
 type Dialog =
-  | { kind: 'add' | 'import' | 'sources' }
+  | { kind: 'add' | 'import' }
   | { kind: 'balance'; account: Account }
   | { kind: 'split' | 'delete' | 'details' | 'records' | 'rule'; tx: Transaction }
   | { kind: 'category'; name: string; apply: (category: Category) => void }
@@ -84,6 +85,9 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
 
   const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, categories, remembered: filter, apply: setFilter })
   const { focusID } = filters
+  const version = scope?.version ?? 0
+  const [loadedVersion] = useState(version)
+  useEffect(() => { if (version > loadedVersion) void fetch() }, [version, loadedVersion, fetch])
   const actions = useTransactionActions(store)
   // The drawer that is open under any dialog: a transaction, a trade, or one
   // side of that trade.
@@ -205,12 +209,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
               }}
             />
           )}
-          {scopedAccount?.plaid_item_id && <button type="button" onClick={() => setDialog({ kind: 'sources' })} className="btn">Sources</button>}
-          {scopedAccount && canUpdateBalance(scopedAccount) && (
-            <button type="button" onClick={() => setDialog({ kind: 'balance', account: scopedAccount })} className="btn">Update balance</button>
-          )}
-          <button type="button" onClick={() => setDialog({ kind: 'import' })} className="btn"><Upload size={16} /> Import</button>
-          <button type="button" onClick={() => setDialog({ kind: 'add' })} aria-label="Add transaction" className="btn btn-primary">
+          {organizes && <button type="button" onClick={() => setDialog({ kind: 'import' })} className="btn"><Upload size={16} /> Import</button>}
+          <button type="button" onClick={() => setDialog({ kind: 'add' })} aria-label="Add transaction" className={`btn ${organizes ? 'btn-primary' : ''}`}>
             <Plus size={16} /> Add<span className="max-md:hidden"> transaction</span>
           </button>
         </>
@@ -329,8 +329,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           accounts={accounts}
           initialAccountID={filters.account?.id}
           onClose={close}
-          onImported={reloadWithAccount}
-          onUndone={reloadWithAccount}
+          onImported={reload}
+          onUndone={reload}
         />
       )}
       {dialog?.kind === 'balance' && (
@@ -338,8 +338,8 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           account={dialog.account}
           onClose={close}
           onUpdated={() => {
-            if (!scope) void fetchAccounts()
-            reloadWithAccount()
+            void fetchAccounts()
+            reload()
           }}
         />
       )}
@@ -390,7 +390,6 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {dialog?.kind === 'category' && (
         <NewCategoryDialog initialName={dialog.name} onCreated={(c) => { close(); dialog.apply(c) }} onCancel={close} />
       )}
-      {dialog?.kind === 'sources' && scopedAccount && <SourceRecordsModal title="Sources" accountID={scopedAccount.id} onClose={close} />}
       {dialog?.kind === 'records' && (
         <SourceRecordsModal
           title="Original records"

@@ -238,7 +238,6 @@ describe('SettingsPage smoke', () => {
   })
 
   it('says when a newer connection took over, and lets the owner disconnect the old one', async () => {
-    const confirmation = vi.spyOn(window, 'confirm').mockReturnValue(true)
     const connection = { user_id: 1, status: 'active', last_sync_status: 'ok', institution_name: 'Example Bank' }
     const current = { ...connection, id: 2, plaid_item_id: 'new', created_at: '2026-02-01T00:00:00Z' }
     let rows = [{ ...connection, id: 1, plaid_item_id: 'old', created_at: '2026-01-01T00:00:00Z', replaced: true }, current]
@@ -249,16 +248,13 @@ describe('SettingsPage smoke', () => {
         return new HttpResponse(null, { status: 204 })
       }),
     )
-    try {
-      renderPage(<SettingsPage />)
-      const note = await screen.findByText(/newer connection now updates these accounts/)
-      const [old] = screen.getAllByRole('button', { name: /^Disconnect Example Bank, connected/ })
-      fireEvent.click(old)
-      await waitFor(() => expect(note).not.toBeInTheDocument())
-      expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
-    } finally {
-      confirmation.mockRestore()
-    }
+    renderPage(<SettingsPage />)
+    const note = await screen.findByText(/newer connection now updates these accounts/)
+    const [old] = screen.getAllByRole('button', { name: /^Disconnect Example Bank, connected/ })
+    fireEvent.click(old)
+    fireEvent.click(within(screen.getByRole('dialog', { name: 'Disconnect Example Bank?' })).getByRole('button', { name: 'Disconnect' }))
+    await waitFor(() => expect(note).not.toBeInTheDocument())
+    expect(screen.getByRole('button', { name: 'Disconnect Example Bank' })).toBeEnabled()
   })
 })
 

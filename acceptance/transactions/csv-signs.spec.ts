@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for CSV amount signs (#542). A card export that lists purchases as
 // positive is called out in the preview and imports as money out after "Flip
@@ -119,7 +120,7 @@ async function amounts(cookie: string, accountID: number) {
 }
 
 async function openImport(page: Page, account: string) {
-  await page.getByRole('button', { name: 'Import transactions' }).first().click()
+  await accountAction(page, 'Import transactions')
   await page.locator('select').first().selectOption({ label: account })
 }
 

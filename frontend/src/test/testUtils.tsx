@@ -2,7 +2,7 @@
 // are module-level singletons, so without an explicit reset, state leaks
 // between tests in the same file (and across files sharing a worker).
 import type { ReactElement } from 'react'
-import { render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router-dom'
 import { expect } from 'vitest'
 import { useAccountsStore } from '../store/accountsStore'
@@ -20,6 +20,12 @@ import { SCOPE_PERSONAL } from '../types/scope'
 // full app shell/sidebar.
 export function renderPage(ui: ReactElement, initialEntry = '/') {
   return render(<MemoryRouter initialEntries={[initialEntry]}>{ui}</MemoryRouter>)
+}
+
+// chooseAccountAction picks from the menu on an account's row or page.
+export function chooseAccountAction(account: string, action: string) {
+  fireEvent.click(screen.getByRole('button', { name: `Manage ${account}` }))
+  fireEvent.click(within(screen.getByRole('menu')).getByRole('menuitem', { name: action }))
 }
 
 // resetStores restores every zustand store's data fields to its initial

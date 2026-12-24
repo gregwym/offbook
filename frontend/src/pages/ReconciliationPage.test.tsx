@@ -95,9 +95,9 @@ describe('ReconciliationPage', () => {
     }
     server.use(http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })))
     renderReconciliation()
-    expect(await screen.findByText('Pending -4')).toBeVisible()
-    expect(screen.getByText('Posted after close 25')).toBeVisible()
-    expect(screen.getByText(/Statement · 2026-04-30/)).toHaveTextContent('Gap -5')
+    const figures = await screen.findByLabelText('USD ledger and report')
+    expect(figures).toHaveTextContent('Posted ledger$125.00Pending−$4.00Latest report$121.00DifferenceNone')
+    expect(screen.getByText(/Statement · 2026-04-30/).closest('dl')).toHaveTextContent('$95.00Ledger at close$100.00Difference−$5.00Posted after close$25.00')
     expect(screen.queryByText(/Reported balances match/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Import statement' }))
     expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible()
@@ -129,7 +129,7 @@ describe('ReconciliationPage', () => {
       http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })),
     )
     renderReconciliation()
-    expect(await screen.findByText(/difference · -25/)).toBeVisible()
+    expect(await screen.findByText('−$25.00')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Preview adjustment' })).toBeVisible()
   })
 
@@ -146,7 +146,7 @@ describe('ReconciliationPage', () => {
       }),
     )
     renderReconciliation()
-    expect(await screen.findByLabelText('Account balance')).toHaveTextContent(/Posted.*30.*Pending.*8.*Including pending.*38/)
+    expect(await screen.findByLabelText('Account balance')).toHaveTextContent(/30.*Posted.*Pending.*8.*Including pending.*38/)
     fireEvent.change(await screen.findByLabelText('Closing date'), { target: { value: '2026-01-31' } })
     fireEvent.change(screen.getByLabelText(/Amount owed/), { target: { value: '40' } })
     fireEvent.click(screen.getByText('Preview statement'))
@@ -178,7 +178,8 @@ describe('ReconciliationPage', () => {
     expect(screen.getByText(/Sample fee/)).toBeVisible()
     expect(screen.queryByText('Confirm adjustment')).toBeNull()
     fireEvent.click(screen.getByText('Preview adjustment'))
-    expect(screen.getByText(/from 110 to 100/)).toBeVisible()
+    expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('Post −$10.00')
+    expect(screen.getByText(/Today’s ledger will change/)).toHaveTextContent('from $110.00 to $100.00')
     fireEvent.click(screen.getByText('Cancel'))
     expect(posted).toHaveLength(0)
     fireEvent.click(screen.getByText('Preview adjustment'))
@@ -231,8 +232,7 @@ describe('ReconciliationPage', () => {
     expect(screen.getByText('These may explain the difference. Nothing is changed.')).toBeVisible()
     const link = screen.getByRole('link', { name: /Move to external/ })
     expect(link).toHaveAttribute('href', '/accounts/1?transaction=42')
-    expect(link).toHaveTextContent('2026-05-01')
-    expect(link).toHaveTextContent('-250.00')
+    expect(link.closest('li')).toHaveTextContent('2026-05-01−$250.00')
   })
 
   it('shows no unmatched transfer section when the mismatched checkpoint has none', async () => {

@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 import { closeTx, openTx, txRow } from '../fixtures/transactionRow.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Cleaned merchant names (#588). A statement CSV lists one café under two
 // store numbers. After import both rows lead with the same readable name
@@ -29,7 +30,7 @@ test.describe('cleaned merchant names', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/accounts')
-    await page.getByRole('button', { name: 'Import transactions' }).first().click()
+    await accountAction(page, 'Import transactions')
     await page.locator('select').first().selectOption({ label: 'Clean Checking' })
     await page.locator('input[type=file]').setInputFiles({ name: 'cafe.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
     await page.getByRole('button', { name: 'Preview' }).click()

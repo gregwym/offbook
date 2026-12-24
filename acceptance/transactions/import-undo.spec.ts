@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, withQAClient } from '../fixtures/state.mjs'
 import { txAction } from '../fixtures/transactionRow.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Journey for Undo Import (IMP-01 / #477): a committed CSV import appears in the
 // account's import history, can be undone after an explicit confirmation, its
@@ -31,7 +32,7 @@ test.describe('undo statement import', () => {
     for (const d of ['Undo Coffee', 'Undo Grocer', 'Undo Payroll']) await expect(page.getByText(d)).toBeVisible()
 
     await page.goto('/accounts')
-    await page.getByRole('button', { name: 'Import transactions' }).first().click()
+    await accountAction(page, 'Import transactions')
     const history = page.getByRole('region', { name: 'Import history' })
     await expect(history).toContainText('3 imported')
     await expectNoOverflow(page)
@@ -101,7 +102,7 @@ test.describe('undo statement import', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/accounts')
-    await page.getByRole('button', { name: 'Import transactions' }).first().click()
+    await accountAction(page, 'Import transactions')
     const history = page.getByRole('region', { name: 'Import history' })
     // Match on the entry's own file-name heading: the blocked note in May's
     // entry also mentions june-statement.csv.
@@ -150,7 +151,7 @@ test.describe('undo statement import', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/accounts')
-    await page.getByRole('button', { name: 'Import transactions' }).first().click()
+    await accountAction(page, 'Import transactions')
     const history = page.getByRole('region', { name: 'Import history' })
     const entry = (name: string) =>
       history.getByRole('listitem').filter({ has: page.getByText(name, { exact: true }) })

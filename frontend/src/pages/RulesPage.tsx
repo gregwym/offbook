@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { ArrowDown, ArrowLeft, ArrowUp, History, Plus, Repeat2, Undo2 } from 'lucide-react'
-import { Link } from 'react-router-dom'
+import { ArrowDown, ArrowUp, History, Plus, Repeat2, Undo2 } from 'lucide-react'
 import { getRuns, undoChange } from '../api/changes'
 import { AmountDisplay } from '../components/AmountDisplay'
+import { BackLink } from '../components/BackLink'
 import { CategoryIcon } from '../components/CategoryIcon'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DateDisplay } from '../components/DateDisplay'
@@ -77,7 +77,7 @@ export function RulesPage() {
 
   return (
     <div>
-      <Link to="/transactions" className="link mb-2 inline-flex min-h-8 items-center gap-1.5 text-[0.8125rem]"><ArrowLeft size={15} /> Transactions</Link>
+      <BackLink to="/transactions" label="Transactions" />
       <PageHeader title="Rules" sub="Rules run top to bottom; the first match wins. Manual picks always win.">
         {runs.length > 0 && <button type="button" onClick={() => { setUndoError(null); setDialog({ kind: 'runs' }) }} className="btn"><History size={16} /> Runs</button>}
         {rules.length > 0 && <button type="button" onClick={() => setDialog({ kind: 'reapply' })} className="btn"><Repeat2 size={16} /> Re-apply</button>}

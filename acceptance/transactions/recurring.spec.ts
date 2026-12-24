@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Recurring charges you can trust (#653). A statement CSV holds three
 // subscriptions: one whose price went up halfway through, one still
@@ -29,7 +30,7 @@ test.describe('recurring charges', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/accounts')
-    await page.getByRole('button', { name: 'Import transactions' }).first().click()
+    await accountAction(page, 'Import transactions')
     await page.locator('select').first().selectOption({ label: 'Subs Checking' })
     await page.locator('input[type=file]').setInputFiles({ name: 'subs.csv', mimeType: 'text/csv', buffer: Buffer.from(csv) })
     await page.getByRole('button', { name: 'Preview' }).click()

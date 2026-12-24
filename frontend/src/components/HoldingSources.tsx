@@ -3,6 +3,10 @@ import { chooseHolding } from '../api/accounts'
 import { addDecimal, subDecimal } from '../lib/decimal'
 import { useAssetsStore } from '../store/assetsStore'
 import type { Account, HoldingSource } from '../types/account'
+import { DateDisplay } from './DateDisplay'
+import { DetailLine } from './DetailLine'
+import { ModalShell } from './ModalShell'
+import { RowLink } from './RowLink'
 
 type Props = { account: Account; refreshAccount: () => void }
 const reasons = { duplicate: 'Duplicate, excluded', total: 'Total', included: 'Included in total' }
@@ -14,30 +18,79 @@ function total(sources: HoldingSource[]) {
     sum === null || s.quantity === null ? null : addDecimal(sum, s.quantity), '0')
 }
 
-export function HoldingSources({ account, refreshAccount, label, sources }: Props & { label: string; sources: HoldingSource[] }) {
-  const reported = total(sources)
-  const ledger = sources.find((s) => !s.activity_only)?.ledger ?? null
-  const diff = reported !== null && ledger !== null && sources[0].target_id !== null ? subDecimal(reported, ledger) : null
+// ReportedHoldings lists what the bank says is held, next to the ledger, and
+// lets the owner say which asset each report is. With `assetId` it is about
+// that asset only.
+export function ReportedHoldings({ account, assetId, refreshAccount }: Props & { assetId?: number }) {
+  const [open, setOpen] = useState<{ target: number | null } | null>(null)
+  const sources = (account.holding_sources ?? []).filter((s) => assetId === undefined || s.target_id === assetId)
+  if (sources.length === 0) return null
+  const groups = Array.from(new Set(sources.map((s) => s.target_id)), (target) => {
+    const members = sources.filter((s) => s.target_id === target)
+    const label = target === null
+      ? 'Unconfirmed'
+      : account.positions?.find((p) => p.asset_id === target)?.symbol ?? members.map((s) => s.symbol).join(' + ')
+    const reported = total(members)
+    const ledger = members.find((s) => !s.activity_only)?.ledger ?? null
+    const difference = reported !== null && ledger !== null && target !== null ? subDecimal(reported, ledger) : '0'
+    return { target, label, members, reported, ledger, difference }
+  })
+  const shown = open && groups.find((g) => g.target === open.target)
   return (
-    <details className="wrap-anywhere px-3 pb-2 text-sm sm:px-4">
-      <summary className="cursor-pointer py-1 text-accent">
-        {label} · {sources.every((s) => s.activity_only) ? 'Historical activity' : 'Plaid details'}
-        {diff && diff !== '0' && <span className="text-warn"> · Difference to review: {diff}</span>}
-      </summary>
-      {diff && diff !== '0' && <p>Plaid {reported} · Ledger {ledger}</p>}
-      {sources.map((source) => (
-        <section key={source.id} className="note mt-2">
-          <p className="font-medium">{source.symbol}{source.security_name && source.security_name !== source.symbol && ' · ' + source.security_name} · {source.activity_only ? 'Ledger ' + source.activity_units + ' · No current report' : source.quantity ?? 'Quantity unconfirmed'} · {
-            source.chosen_asset_id ? 'Chosen by you' : source.target_id ? 'Automatic' : 'Needs a match'
-          }</p>
-          <p className="text-xs text-sub">{source.activity_only ? 'Last activity update' : 'Source #' + source.id + ' · Reported'} {new Date(source.as_of).toLocaleString()}</p>
-          <ul className="list-inside list-disc tabular-nums">
-            {source.parts.map((part, i) => <li key={i}>{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}</li>)}
-          </ul>
-          <Match account={account} source={source} refreshAccount={refreshAccount} />
-        </section>
-      ))}
-    </details>
+    <section aria-label="Reported holdings" className="card">
+      <h2 className="card-title px-3.5 py-3.5 md:px-5">Reported holdings</h2>
+      <ul>
+        {groups.map((g) => (
+          <li key={g.target ?? 'unconfirmed'} className="relative flex items-center gap-3 border-t border-line px-3.5 py-3 hover:bg-canvas md:px-5">
+            <div className="min-w-0 flex-1">
+              <div className="font-semibold text-ink wrap-anywhere">{g.label}</div>
+              <div className="text-xs text-sub">
+                {g.members.every((s) => s.activity_only)
+                  ? 'Historical activity'
+                  : <>Plaid · <DateDisplay value={g.members.reduce((last, s) => s.as_of > last ? s.as_of : last, '')} /></>}
+              </div>
+              {g.difference !== '0' && <span className="badge badge-warn mt-1 whitespace-normal">Difference to review: {g.difference}</span>}
+            </div>
+            {g.reported !== null && <span className="text-right text-body wrap-anywhere">{g.reported} units</span>}
+            <RowLink wide onOpen={() => setOpen({ target: g.target })} label={`Reported ${g.label}`} />
+          </li>
+        ))}
+      </ul>
+      {shown && (
+        <ModalShell title={shown.label} sub="Reported holding" dismissable onClose={() => setOpen(null)}>
+          <div className="sheet-body space-y-4 wrap-anywhere">
+            <dl className="divide-y divide-line">
+              {shown.reported !== null && <DetailLine label="Plaid">{shown.reported}</DetailLine>}
+              {shown.ledger !== null && <DetailLine label="Ledger">{shown.ledger}</DetailLine>}
+              {shown.difference !== '0' && <DetailLine label="Difference"><span className="text-warn">{shown.difference}</span></DetailLine>}
+            </dl>
+            {shown.members.map((source) => <Source key={source.id} account={account} source={source} refreshAccount={refreshAccount} />)}
+          </div>
+        </ModalShell>
+      )}
+    </section>
+  )
+}
+
+function Source({ account, source, refreshAccount }: Props & { source: HoldingSource }) {
+  return (
+    <section className="inset space-y-2">
+      <div className="flex items-start justify-between gap-3">
+        <h3 className="font-semibold text-ink">
+          {source.symbol}
+          {source.security_name && source.security_name !== source.symbol && <span className="block text-xs font-normal text-sub">{source.security_name}</span>}
+        </h3>
+        <span className="badge bg-surface">{source.chosen_asset_id ? 'Chosen by you' : source.target_id ? 'Automatic' : 'Needs a match'}</span>
+      </div>
+      <p>{source.activity_only ? `Ledger ${source.activity_units} · No current report` : source.quantity ?? 'Quantity unconfirmed'}</p>
+      <p className="text-xs text-sub">{source.activity_only ? 'Last activity update' : 'Reported'} {new Date(source.as_of).toLocaleString()}</p>
+      {source.parts.length > 0 && (
+        <ul className="list-inside list-disc text-[0.8125rem]">
+          {source.parts.map((part, i) => <li key={i}>{part.quantity ?? 'Unavailable'}{part.reason && ' · ' + reasons[part.reason]}</li>)}
+        </ul>
+      )}
+      <Match account={account} source={source} refreshAccount={refreshAccount} />
+    </section>
   )
 }
 
@@ -49,7 +102,7 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
   const current = source.chosen_asset_id ?? 0
   if (choice === null) {
     return (
-      <button aria-label={`Change match for ${source.symbol}`} className="link py-2" onClick={() => { void fetch(); setChoice(current) }}>
+      <button type="button" aria-label={`Change match for ${source.symbol}`} className="btn btn-sm" onClick={() => { void fetch(); setChoice(current) }}>
         Change match
       </button>
     )
@@ -75,23 +128,25 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
     }
   }
   return (
-    <fieldset className="mt-2 space-y-2" disabled={saving}>
-      <label>
+    <fieldset className="space-y-3 border-t border-line pt-3" disabled={saving}>
+      <label className="field-label">
         Match {source.symbol} to
-        <select className="input block w-full" value={choice} onChange={(e) => setChoice(Number(e.target.value))}>
+        <select className="input mt-1.5 block w-full" value={choice} onChange={(e) => setChoice(Number(e.target.value))}>
           <option value={0}>Automatic</option>
           {assets.filter((a) => a.kind !== 'fiat' && (!source.activity_only || account.holding_sources?.some((s) => !s.activity_only && s.target_id === a.id && s.quantity != null))).map((a) => (
             <option key={a.id} value={a.id}>{a.symbol} · {a.display_name ?? a.kind} ({a.kind})</option>
           ))}
         </select>
       </label>
-      {error ? <p role="alert">Could not load assets.</p> : (
-        <p>{target ? `After saving: ${asset?.symbol ?? source.symbol} · ${preview ?? 'Quantity unconfirmed'}` : 'Automatic match unresolved.'} {source.activity_only ? "Past totals and income use this asset's price for the historical units. The current holding is counted once." : 'Only current holdings change.'} Transactions stay as recorded.</p>
+      {error ? <p role="alert" className="text-loss">Could not load assets.</p> : (
+        <p className="text-[0.8125rem]">{target ? `After saving: ${asset?.symbol ?? source.symbol} · ${preview ?? 'Quantity unconfirmed'}` : 'Automatic match unresolved.'} {source.activity_only ? "Past totals and income use this asset's price for the historical units. The current holding is counted once." : 'Only current holdings change.'} Transactions stay as recorded.</p>
       )}
-      {projected != null && preview != null && <p>Ledger {projected} · Difference {subDecimal(preview, projected)}</p>}
-      {failed && <p role="alert">Could not save. Refresh and review the latest quantities.</p>}
-      <button className="btn btn-primary" disabled={current === choice || (!!target && !asset)} onClick={save}>Save match</button>
-      <button className="ml-3 py-2" onClick={() => { setChoice(null); setFailed(false) }}>Cancel</button>
+      {projected != null && preview != null && <p className="text-[0.8125rem]">Ledger {projected} · Difference {subDecimal(preview, projected)}</p>}
+      {failed && <p role="alert" className="text-loss">Could not save. Refresh and review the latest quantities.</p>}
+      <div className="flex gap-2">
+        <button type="button" className="btn btn-sm btn-primary" disabled={current === choice || (!!target && !asset)} onClick={() => void save()}>Save match</button>
+        <button type="button" className="btn btn-sm" onClick={() => { setChoice(null); setFailed(false) }}>Cancel</button>
+      </div>
     </fieldset>
   )
 }

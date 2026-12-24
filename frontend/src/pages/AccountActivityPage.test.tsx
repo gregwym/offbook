@@ -23,11 +23,11 @@ function openAccount(path: string) {
 
 it('shows the bank balance without declaring a linked card matched', async () => {
   const card = { ...account1, account_type: 'credit_card', statement_status: 'unverified',
-    card_balance: { posted: '-105', pending: '0' }, last_observed_balance: '-105', last_observed_at: '2026-01-10T12:00:00Z' }
+    card_balance: { posted: '-105', pending: '0' }, last_observed_balance: '-105', last_observed_at: '2026-01-10T12:00:00Z', last_observed_source: 'plaid' }
   server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })))
   openAccount('/accounts/1')
   expect(await screen.findByText('Statement not verified')).toBeVisible()
-  expect(screen.getByText(/Bank reported/)).toHaveTextContent(/Bank reported −\$105\.00/)
+  expect(screen.getByText(/bank reported/i)).toHaveTextContent('−$105.00')
   expect(screen.queryByText(/Matched|Review differences/)).toBeNull()
 })
 
@@ -123,11 +123,11 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
   openAccount('/accounts/1/holdings')
   const linked = await screen.findByRole('link', { name: /SYN.*transactions/ })
   expect(linked).toHaveAttribute('href', '/accounts/1/holdings/24')
-  expect(linked.closest('tr')).toHaveTextContent('Unverified')
+  expect(linked.closest('[role=row]')).toHaveTextContent('Unverified')
   expect(screen.getAllByText(/Unverified · no opening/)).toHaveLength(missingCash ? 3 : 2)
-  expect(screen.getByText('SOLD').closest('tr')).toHaveTextContent('Quantity unverified')
+  expect(screen.getByText('SOLD').closest('[role=row]')).toHaveTextContent('Quantity unverified')
   expect(screen.getByRole('link', { name: /USD.*transactions/ })).toHaveAttribute('href', '/accounts/1/holdings/1')
-  expect(screen.getByText('No price yet').closest('tr')).not.toHaveTextContent('Unverified')
+  expect(screen.getByText('No price yet').closest('[role=row]')).not.toHaveTextContent('Unverified')
 })
 
 it('keeps reported zeros separate from missing quantities and from other assets', async () => {
@@ -145,10 +145,11 @@ it('keeps reported zeros separate from missing quantities and from other assets'
     ],
   } })))
   openAccount('/accounts/1/holdings')
-  fireEvent.click(await screen.findByText('SYN · Plaid details'))
-  expect(screen.getByText('Plaid 0 · Ledger 10')).toBeVisible()
-  expect(screen.getByText('OTHER · Plaid details')).toHaveTextContent('Difference to review: -2')
-  expect(screen.getByText('Unconfirmed · Plaid details')).not.toHaveTextContent('Difference to review')
+  const row = (name: string) => screen.getByRole('button', { name: `Reported ${name}` }).closest('li')
+  fireEvent.click(await screen.findByRole('button', { name: 'Reported SYN' }))
+  expect(screen.getByRole('dialog', { name: 'SYN' })).toHaveTextContent('Plaid0Ledger10Difference-10')
+  expect(row('OTHER')).toHaveTextContent('Difference to review: -2')
+  expect(row('Unconfirmed')).not.toHaveTextContent('Difference to review')
 })
 
 it('expands Plaid quantities, previews a cross-symbol match and restores automatic matching', async () => {
@@ -182,7 +183,7 @@ it('expands Plaid quantities, previews a cross-symbol match and restores automat
     }),
   )
   openAccount('/accounts/1/holdings')
-  fireEvent.click(await screen.findByText('SYN2 · Plaid details'))
+  fireEvent.click(await screen.findByRole('button', { name: 'Reported SYN2' }))
   expect(screen.getByText(/Difference to review: 2.000000000000000001/)).toBeVisible()
   expect(screen.getByText(/Duplicate, excluded/)).toBeVisible()
   fireEvent.click(screen.getByRole('button', { name: 'Change match for SYN2' }))
@@ -191,9 +192,10 @@ it('expands Plaid quantities, previews a cross-symbol match and restores automat
   expect(screen.getByText(/After saving: SYN · 10.000000000000000001/)).toBeVisible()
   expect(writes).toEqual([])
   fireEvent.click(screen.getByRole('button', { name: 'Save match' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   await screen.findByRole('cell', { name: '10.000000000000000001' })
   expect(screen.queryByRole('link', { name: /SYN2.*transactions/ })).toBeNull()
-  fireEvent.click(screen.getByText('SYN · Plaid details'))
+  fireEvent.click(screen.getByRole('button', { name: 'Reported SYN' }))
   fireEvent.click(screen.getByRole('button', { name: 'Change match for SYN2' }))
   fireEvent.change(screen.getByRole('combobox'), { target: { value: '0' } })
   fireEvent.click(screen.getByRole('button', { name: 'Save match' }))

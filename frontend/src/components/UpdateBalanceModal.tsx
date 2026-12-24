@@ -105,6 +105,7 @@ export function UpdateBalanceModal({ account, onClose, onUpdated }: Props) {
             )}
             <Link
               to={`/accounts/${account.id}/reconciliation`}
+              onClick={onClose}
               className="link inline-block"
             >
               View reconciliation

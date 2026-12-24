@@ -20,6 +20,7 @@ import {
   type PendingPlaidLink,
 } from '../lib/plaidOAuth'
 import { errMsg } from '../lib/errors'
+import { PageHeader } from '../components/PageHeader'
 
 type Step =
   | 'opening_link'
@@ -163,56 +164,30 @@ export function PlaidOAuthReturnPage() {
 
   return (
     <div className="max-w-xl">
-      <h1 className="text-2xl font-semibold text-ink">
-        {mode === 'update' ? 'Reauthorizing your connection' : 'Connecting your bank'}
-      </h1>
-      <div className="card card-pad mt-6">
-        <div className="flex items-start gap-3">
-          <div className="note note-info">
-            <Landmark className="h-5 w-5" aria-hidden="true" />
+      <PageHeader title={mode === 'update' ? 'Reauthorizing your connection' : 'Connecting your bank'} />
+      <div className="card card-pad flex items-start gap-4">
+        <span aria-hidden="true" className="grid size-12 shrink-0 place-items-center rounded-lg bg-tint text-accent"><Landmark size={22} /></span>
+        {busy ? (
+          <div role="status" aria-live="polite" className="flex min-h-12 items-center gap-2.5">
+            <span aria-hidden="true" className="size-4 animate-spin rounded-full border-2 border-accent/35 border-t-accent" />
+            {stepLabel(step)}
           </div>
-          <div className="flex-1">
-            {busy ? (
-              <div role="status" aria-live="polite" className="flex items-center gap-2 text-sm text-body">
-                <span
-                  aria-hidden="true"
-                  className="inline-block h-4 w-4 animate-spin rounded-full border-2 border-accent/35 border-t-accent"
-                />
-                {stepLabel(step)}
-              </div>
-            ) : (
-              <div className="note note-error">
-                <div role="alert" className="font-medium">
-                  {loadFailed ? 'Plaid couldn’t load' : problemTitle(step, itemId)}
-                </div>
-                <p className="mt-1 whitespace-pre-wrap">{loadFailed ? 'Return and try again.' : error ?? problemHint(step)}</p>
-                <div className="mt-3 flex flex-wrap items-center gap-3">
-                  {step === 'failed' && itemId ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => void runSyncs(itemId)}
-                        className="btn btn-sm btn-danger"
-                      >
-                        Retry import
-                      </button>
-                      <Link to="/accounts" className="text-xs font-medium text-loss underline">
-                        Go to accounts
-                      </Link>
-                    </>
-                  ) : (
-                    <Link
-                      to={backTo}
-                      className="btn btn-sm btn-danger"
-                    >
-                      {backLabel}
-                    </Link>
-                  )}
-                </div>
-              </div>
-            )}
+        ) : (
+          <div className="min-w-0 flex-1">
+            <h2 role="alert" className="card-title">{loadFailed ? 'Plaid couldn’t load' : problemTitle(step, itemId)}</h2>
+            <p className="mt-1 whitespace-pre-wrap text-[0.8125rem] text-sub">{loadFailed ? 'Return and try again.' : error ?? problemHint(step)}</p>
+            <div className="mt-4 flex flex-wrap items-center gap-2">
+              {step === 'failed' && itemId ? (
+                <>
+                  <button type="button" onClick={() => void runSyncs(itemId)} className="btn btn-primary">Retry import</button>
+                  <Link to="/accounts" className="btn">Go to accounts</Link>
+                </>
+              ) : (
+                <Link to={backTo} className="btn btn-primary">{backLabel}</Link>
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   )

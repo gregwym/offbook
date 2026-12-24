@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
 import { getSourceRecord, listSourceRecords } from '../api/sourceRecords'
 import type { SourceRecord, SourceRecordDetail } from '../types/sourceRecord'
 import { AmountDisplay } from './AmountDisplay'
@@ -115,11 +116,11 @@ export function SourceRecordList({ accountID, transactionID }: { accountID: numb
     <div className="space-y-3 text-sm">
       {transactionID === undefined && (
         <div className="flex flex-wrap items-end gap-3">
-          <label className="grid gap-1">From
-            <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); resetView() }} className="input" />
+          <label className="field-label min-w-36 flex-1">From
+            <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); resetView() }} className="input mt-1 block w-full" />
           </label>
-          <label className="grid gap-1">To
-            <input type="date" value={to} onChange={(e) => { setTo(e.target.value); resetView() }} className="input" />
+          <label className="field-label min-w-36 flex-1">To
+            <input type="date" value={to} onChange={(e) => { setTo(e.target.value); resetView() }} className="input mt-1 block w-full" />
           </label>
           <label className="inline-flex min-h-10 items-center gap-2">
             <input type="checkbox" checked={unbooked} onChange={(e) => { setUnbooked(e.target.checked); resetView() }} />
@@ -142,16 +143,25 @@ export function SourceRecordList({ accountID, transactionID }: { accountID: numb
               : 'Nothing has been synced or imported here yet.'}</p>
           )}
           {list.kind === 'ready' && list.data.data.length > 0 && (
-            <ul inert={changingPage} className="divide-y divide-line rounded border border-line inert:opacity-50">
+            <ul inert={changingPage} className="divide-y divide-line rounded-lg border border-line inert:opacity-50">
               {list.data.data.map((row) => (
-                <li key={row.id} className="p-3">
-                  <button type="button" aria-expanded={selected === row.id} onClick={() => setSelected(selected === row.id ? undefined : row.id)}
-                    className="link w-full text-left">
-                    {row.booked_date && <><DateDisplay value={row.booked_date} /> · </>}{row.origin || row.source.toUpperCase()}
-                    {' '}<span className="ml-2 font-normal text-sub">{labels(row)}</span>
+                <li key={row.id}>
+                  <button
+                    type="button"
+                    aria-expanded={selected === row.id}
+                    onClick={() => setSelected(selected === row.id ? undefined : row.id)}
+                    className="flex w-full items-start gap-3 px-3.5 py-3 text-left hover:bg-canvas"
+                  >
+                    <span className="min-w-0 flex-1 wrap-anywhere">
+                      {row.description && <span className="block font-medium text-ink">{row.description}</span>}
+                      <span className="block text-xs text-sub">
+                        {row.booked_date && <><DateDisplay value={row.booked_date} /> · </>}{row.origin || row.source.toUpperCase()}
+                      </span>
+                      {row.reason && row.outcome !== 'booked' && <span className="mt-0.5 block text-xs text-sub">{REASONS[row.reason] ?? row.reason.replaceAll('_', ' ')}</span>}
+                    </span>
+                    <span className={`badge ${row.outcome === 'failed' || row.outcome === 'pending_review' ? 'badge-warn' : ''}`}>{labels(row)}</span>
+                    <ChevronDown size={16} aria-hidden="true" className={`mt-0.5 shrink-0 text-sub ${selected === row.id ? 'rotate-180' : ''}`} />
                   </button>
-                  {row.description && <p className="break-words">{row.description}</p>}
-                  {row.reason && row.outcome !== 'booked' && <p className="text-sub">{REASONS[row.reason] ?? row.reason.replaceAll('_', ' ')}</p>}
                   {selected === row.id && <OriginalRecord accountID={accountID} recordID={row.id} />}
                 </li>
               ))}
@@ -178,11 +188,11 @@ function OriginalRecord({ accountID, recordID }: { accountID: number; recordID: 
     return () => controller.abort()
   }, [accountID, recordID])
 
-  if (record.kind === 'loading') return <p role="status">Loading the original record…</p>
-  if (record.kind === 'error') return <p role="alert">Could not load the original record. Close it and try again.</p>
+  if (record.kind === 'loading') return <p role="status" className="px-3.5 pb-3.5 text-sub">Loading the original record…</p>
+  if (record.kind === 'error') return <p role="alert" className="px-3.5 pb-3.5 text-loss">Could not load the original record. Close it and try again.</p>
   const row = record.data
   return (
-    <div className="mt-3 min-w-0 space-y-2">
+    <div className="min-w-0 space-y-2 px-3.5 pb-3.5 text-[0.8125rem]">
       {row.first_seen_at && (
         <p className="text-sub">First received <time dateTime={row.first_seen_at}>{new Date(row.first_seen_at).toLocaleString()}</time>.
           {row.last_seen_at && row.last_seen_at !== row.first_seen_at && <> Last received <time dateTime={row.last_seen_at}>{new Date(row.last_seen_at).toLocaleString()}</time>.</>}
@@ -203,10 +213,10 @@ function OriginalRecord({ accountID, recordID }: { accountID: number; recordID: 
           ))}
         </ul>
       )}
-      <pre aria-label="Original record" className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{row.payload}</pre>
+      <pre aria-label="Original record" className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{row.payload}</pre>
       {row.security && <details>
         <summary className="cursor-pointer text-accent">Original security</summary>
-        <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded bg-muted p-2 text-xs">{row.security}</pre>
+        <pre className="max-h-52 overflow-auto whitespace-pre-wrap break-all rounded-md bg-muted p-3 text-xs">{row.security}</pre>
       </details>}
     </div>
   )

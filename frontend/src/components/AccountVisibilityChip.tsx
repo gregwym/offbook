@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { ChevronDown, Eye, EyeOff, Lock } from 'lucide-react'
 import {
   listAccountShares,
   setAccountShare,
   type AccountShareVisibility,
 } from '../api/accountShares'
+import { Menu } from './Menu'
 
 type Props = {
   accountID: number
@@ -33,20 +34,18 @@ const OPTIONS: Array<{ value: AccountShareVisibility; label: string; description
 ]
 
 const STYLES: Record<AccountShareVisibility, string> = {
-  private: 'text-body',
-  balance_only: 'badge-warn',
+  private: '',
+  balance_only: 'badge-accent',
   balance_and_txns: 'badge-gain',
 }
 
 // AccountVisibilityChip shows what the household sees of an account
-// and lets its owner change it via a click-to-open dropdown.
+// and lets its owner change it.
 // Read happens lazily on mount; PUT is optimistic with rollback on error.
 export function AccountVisibilityChip({ accountID, householdID }: Props) {
   const [visibility, setVisibility] = useState<AccountShareVisibility>('private')
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [open, setOpen] = useState(false)
-  const rootRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     // A user is in one household at most, so an account has one share or none.
@@ -58,18 +57,7 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
       .finally(() => setLoading(false))
   }, [accountID])
 
-  // Close the dropdown when the user clicks outside.
-  useEffect(() => {
-    if (!open) return
-    const handler = (e: MouseEvent) => {
-      if (rootRef.current && !rootRef.current.contains(e.target as Node)) setOpen(false)
-    }
-    document.addEventListener('mousedown', handler)
-    return () => document.removeEventListener('mousedown', handler)
-  }, [open])
-
   const choose = async (next: AccountShareVisibility) => {
-    setOpen(false)
     if (next === visibility) return
     const prev = visibility
     setVisibility(next)
@@ -86,54 +74,26 @@ export function AccountVisibilityChip({ accountID, householdID }: Props) {
   const current = OPTIONS.find((o) => o.value === visibility) ?? OPTIONS[0]
   const Icon = current.icon
 
+  if (loading || saving) return <span className="badge opacity-60"><Icon size={12} /> {loading ? '…' : current.label}</span>
   return (
-    <div ref={rootRef} className="relative inline-block">
-      <button
-        type="button"
-        disabled={loading || saving}
-        onClick={() => setOpen((o) => !o)}
-        title={current.description}
-        className={[
-          'inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-medium transition disabled:opacity-50',
-          STYLES[visibility],
-        ].join(' ')}
-        aria-haspopup="listbox"
-        aria-expanded={open}
-      >
-        <Icon size={12} />
-        {loading ? '…' : current.label}
-        <ChevronDown size={12} className="opacity-70" />
-      </button>
-      {open && (
-        <div
-          role="listbox"
-          className="absolute right-0 z-10 mt-1 w-64 rounded-lg border border-line bg-surface p-1 shadow-float"
-        >
-          {OPTIONS.map((opt) => {
-            const Opt = opt.icon
-            const active = opt.value === visibility
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                role="option"
-                aria-selected={active}
-                onClick={() => void choose(opt.value)}
-                className={[
-                  'flex w-full items-start gap-2 rounded px-2 py-2 text-left text-xs',
-                  active ? 'bg-tint' : 'hover:bg-muted',
-                ].join(' ')}
-              >
-                <Opt size={14} />
-                <div className="min-w-0">
-                  <div className="font-medium text-ink">{opt.label}</div>
-                  <div className="text-[11px] text-sub">{opt.description}</div>
-                </div>
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </div>
+    <Menu
+      label="Household visibility"
+      triggerLabel={`Household visibility: ${current.label}`}
+      title={current.description}
+      triggerClassName={`badge ${STYLES[visibility]}`}
+      trigger={<><Icon size={12} /> {current.label} <ChevronDown size={12} className="opacity-70" /></>}
+      items={OPTIONS.map(({ value, label, description, icon: Option }) => ({
+        key: value,
+        checked: value === visibility,
+        ariaLabel: label,
+        label: (
+          <span className="flex max-w-64 items-start gap-2.5 py-1.5">
+            <span className="mt-0.5"><Option size={15} /></span>
+            <span><span className="block font-medium text-ink">{label}</span><span className="block text-xs text-sub">{description}</span></span>
+          </span>
+        ),
+        onSelect: () => void choose(value),
+      }))}
+    />
   )
 }

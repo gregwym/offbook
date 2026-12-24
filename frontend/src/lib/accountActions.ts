@@ -8,6 +8,10 @@ export function accountHoldingsHref(id: number): string {
   return `${accountTransactionsHref(id)}/holdings`
 }
 
+export function accountReconciliationHref(id: number): string {
+  return `${accountTransactionsHref(id)}/reconciliation`
+}
+
 export function assetTransactionsHref(accountID: number, assetID: number): string {
   return `${accountHoldingsHref(accountID)}/${assetID}`
 }

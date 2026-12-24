@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { createThrowawayUser, request, signin } from '../fixtures/state.mjs'
 import { txAction, txRow } from '../fixtures/transactionRow.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 test('account and transaction rows share document scroll and fit on a phone', async ({ page }, testInfo) => {
   process.env.OFFBOOK_ROLE ??= 'qa'
@@ -49,8 +50,8 @@ test('account and transaction rows share document scroll and fit on a phone', as
   const main = page.getByRole('main')
   const accountLink = main.getByRole('link', { name: accountName })
   await expect(accountLink).toBeVisible()
-  await expectPageScroll(page, main, 'Accounts', main.getByRole('row').last(), mobile)
-  await main.getByRole('button', { name: `Edit ${accountName}` }).click()
+  await expectPageScroll(page, main, 'Accounts', main.getByRole('row').last())
+  await accountAction(page, 'Edit account', accountName)
   const accountDialog = page.getByRole('dialog', { name: `Edit "${accountName}"` })
   await expect(accountDialog.getByRole('textbox', { name: 'Name' })).toHaveValue(accountName)
   expect(await accountDialog.evaluate((el) => el.scrollWidth - el.clientWidth)).toBe(0)
@@ -63,7 +64,7 @@ test('account and transaction rows share document scroll and fit on a phone', as
   await expect(firstRow).toBeVisible()
   await expect(firstRow).toContainText(longMerchant)
   await expect(firstRow).toContainText('12.50')
-  await expectPageScroll(page, main, 'Transactions', next, mobile)
+  await expectPageScroll(page, main, 'Transactions', next)
 
   await main.getByRole('checkbox', { name: 'Select all transactions on this page' }).check()
   await page.evaluate(() => window.scrollBy(0, 600))
@@ -114,13 +115,12 @@ async function scrollMetrics(main: Locator) {
       mainTop: el.scrollTop,
       tableX: table.scrollWidth - table.clientWidth,
       tableY: table.scrollHeight - table.clientHeight,
-      tableLeft: table.scrollLeft,
     }
   })
 }
 
 async function expectPageScroll(
-  page: Page, main: Locator, name: string, end: Locator, mobile: boolean,
+  page: Page, main: Locator, name: string, end: Locator,
 ) {
   const heading = main.getByRole('heading', { name, exact: true })
   await expect(heading).toBeInViewport()
@@ -131,15 +131,7 @@ async function expectPageScroll(
   expect.soft(initial.documentY, `${name} can scroll through the document`).toBeGreaterThan(0)
   expect.soft(initial.mainY, `${name} main grows with its content`).toBe(0)
   expect.soft(initial.tableY, `${name} table grows with its rows`).toBe(0)
-  if (mobile || name === 'Transactions') {
-    expect.soft(initial.tableX, `${name} table fits its card`).toBe(0)
-  } else {
-    expect(initial.tableX, `${name} wide columns scroll inside the table`).toBeGreaterThan(0)
-    const table = main.getByRole('table')
-    await table.evaluate((el) => el.parentElement?.scrollBy(500, 0))
-    expect((await scrollMetrics(main)).tableLeft).toBeGreaterThan(0)
-    await table.evaluate((el) => el.parentElement?.scrollTo(0, 0))
-  }
+  expect.soft(initial.tableX, `${name} table fits its card`).toBe(0)
 
   const viewport = page.viewportSize()
   if (!viewport) throw new Error('Expected a browser viewport')

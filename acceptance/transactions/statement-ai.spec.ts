@@ -3,6 +3,7 @@ import pg from 'pg'
 import { acceptanceAPIURL, acceptanceBaseURL, qaDatabaseURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, deleteThrowawayUsers, signin, withQAClient } from '../fixtures/state.mjs'
 import { syntheticHybridPDF, syntheticPhoto } from '../fixtures/synthetic-statement.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 const mockURL = process.env.QA_AI_MOCK_URL ?? 'http://localhost:18001'
 
@@ -55,7 +56,7 @@ async function openImport(page: Page, entry: Entry, accountID: number, accountNa
   }
   if (entry === 'accounts') {
     await page.goto('/accounts')
-    await page.locator(`button[aria-label="Import transactions into ${accountName}"]:visible`).first().click()
+    await accountAction(page, 'Import transactions', accountName)
   } else {
     await page.goto(`/accounts/${accountID}/reconciliation`)
     await page.getByRole('button', { name: 'Import statement' }).click()

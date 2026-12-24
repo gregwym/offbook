@@ -1,9 +1,13 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // Initial reports can establish an opening. Later reports require the owner
 // to confirm a preview before a difference can affect the ledger.
+// The link on an account whose reports and ledger differ.
+const ATTENTION = /Difference of|balances differ|Review the reported balance/
+
 test.describe('update manual account balance', () => {
   test('report, preview, cancel, then confirm', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
@@ -27,15 +31,17 @@ test.describe('update manual account balance', () => {
     // #511: the balance, its action, sync state and row actions are on
     // screen at every width, not behind a sideways scroll of the table.
     await expectInViewport(page, row.getByText('$1,100.00', { exact: true }))
-    await expectInViewport(page, row.getByRole('button', { name: 'Update balance for Balance Checking' }))
-    await expectInViewport(page, row.getByRole('button', { name: /Import transactions/ }))
-    await expectInViewport(page, row.getByRole('button', { name: /^Edit/ }))
-    // #657: Delete sits in the edit dialog, never inline beside Edit.
-    await expect(row.getByRole('button', { name: /^Delete/ })).toHaveCount(0)
+    const menu = row.getByRole('button', { name: 'Manage Balance Checking' })
+    await expectInViewport(page, menu)
+    // #657: Delete sits in the edit dialog, never beside the other actions.
+    await menu.click()
+    await expect(page.getByRole('menuitem')).toHaveText(['Update balance', 'Import transactions', 'Reconciliation', 'Edit account'])
+    for (const item of await page.getByRole('menuitem').all()) await expectInViewport(page, item)
+    await page.keyboard.press('Escape')
     await testInfo.attach('accounts-list', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // First update: no anchor yet, so the difference becomes the opening balance.
-    await row.getByRole('button', { name: 'Update balance for Balance Checking' }).click()
+    await accountAction(page, 'Update balance', 'Balance Checking')
     const dialog = page.getByRole('dialog', { name: /Update balance/ })
     const input = dialog.getByLabel('Balance (USD)')
     await expect(input).toHaveValue('1100')
@@ -57,18 +63,18 @@ test.describe('update manual account balance', () => {
     // the user's words rather than the stored source (#665).
     await expect(row).toContainText(/Reported (just now|\dm ago) by you/)
     await expect(row).not.toContainText('via manual')
-    await expect(row.getByText('needs attention')).toHaveCount(0)
+    await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
 
     // Second update: a 150.00 shortfall stays outside the ledger.
-    await row.getByRole('button', { name: 'Update balance for Balance Checking' }).click()
+    await accountAction(page, 'Update balance', 'Balance Checking')
     await input.fill('2350.00')
     await dialog.getByRole('button', { name: 'Save balance' }).click()
     await expect(dialog.getByRole('status')).toContainText('Report saved. Review any difference')
     await dialog.getByRole('button', { name: 'Done' }).click()
     await expect(row).toContainText('2,500.00')
-    // #697: the reason is visible text naming the amount, the link's name
-    // carries the reason and destination, and phones get a ≥40px target.
-    const attention = row.getByRole('link', { name: /needs attention.*Difference of \$150\.00.*review in Reconciliation/ })
+    // #697: the reason is visible text naming the amount, and phones get a
+    // ≥40px target.
+    const attention = row.getByRole('link', { name: 'Difference of $150.00' })
     await expect(attention).toBeVisible()
     expect(await attention.getAttribute('title')).toBeNull()
     const box = await attention.boundingBox()
@@ -77,7 +83,7 @@ test.describe('update manual account balance', () => {
     // The reason must not widen the name column and push the balance or its
     // action off a phone screen (#511).
     await expectInViewport(page, row.getByText('$2,500.00', { exact: true }))
-    await expectInViewport(page, row.getByRole('button', { name: 'Update balance for Balance Checking' }))
+    await expectInViewport(page, menu)
     await testInfo.attach('accounts-needs-attention', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // Adjustments and opening balances are not spending.
@@ -93,12 +99,12 @@ test.describe('update manual account balance', () => {
     await insightsAttention.click()
     await expect(page).toHaveURL(new RegExp(`/accounts/${accountID}/reconciliation$`))
     await expectCheckingReconciliation(page, accountID, 'Balance Checking')
-    await expect(page.getByText(/Your ledger on that date shows 2500/)).toBeVisible()
-    await page.getByText(/Related transactions/).click()
-    await expect(page.getByRole('link', { name: 'Open transactions' })).toBeVisible()
+    await expect(page.getByLabel(/^USD difference on /)).toContainText('Your ledger showed$2,500.00')
+    // Nothing arrived since the last report, so there is nothing to list.
+    await expect(page.getByText(/Related transactions/)).toHaveCount(0)
     const preview = page.getByRole('button', { name: 'Preview adjustment' })
     await preview.click()
-    await expect(page.getByText(/from 2500 to 2350/)).toBeVisible()
+    await expect(page.getByText(/from \$2,500\.00 to \$2,350\.00/)).toBeVisible()
     await page.getByRole('button', { name: 'Cancel' }).click()
     await expect(page.getByRole('button', { name: 'Confirm adjustment' })).toHaveCount(0)
     await preview.click()
@@ -118,7 +124,7 @@ test.describe('update manual account balance', () => {
 
     await page.goto('/accounts')
     await expect(row).toContainText('2,350.00')
-    await expect(row.getByText('needs attention')).toHaveCount(0)
+    await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
     await page.reload()
     await expect(row).toContainText('2,350.00')
   })
@@ -142,7 +148,7 @@ test.describe('update manual account balance', () => {
     const row = page.getByRole('row').filter({ hasText: 'Start Checking' })
     await expect(row).toContainText('3,200.00')
     await expect(row).toContainText(/Reported (just now|\dm ago) by you/)
-    await expect(row.getByText('needs attention')).toHaveCount(0)
+    await expect(row.getByRole('link', { name: ATTENTION })).toHaveCount(0)
 
     // The starting balance is the first checkpoint, recorded as the opening balance.
     const cookie = await apiSignin(user.email, user.password)
@@ -163,7 +169,7 @@ test.describe('update manual account balance', () => {
 
     // The later report leaves the original balance intact.
     await page.goto('/accounts')
-    await row.getByRole('button', { name: 'Update balance for Start Checking' }).click()
+    await accountAction(page, 'Update balance', 'Start Checking')
     const dialog = page.getByRole('dialog', { name: /Update balance/ })
     await dialog.getByLabel('Balance (USD)').fill('3150.00')
     await dialog.getByRole('button', { name: 'Save balance' }).click()
@@ -199,7 +205,7 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('900.00')
 
     const open = async () => {
-      await row.getByRole('button', { name: 'Update balance for Past Checking' }).click()
+      await accountAction(page, 'Update balance', 'Past Checking')
       return page.getByRole('dialog', { name: /Update balance/ })
     }
     // The correct balance on that day: recorded, nothing adjusted.

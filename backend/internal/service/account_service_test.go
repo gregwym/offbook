@@ -526,6 +526,9 @@ func TestListResponse_UnpricedAssets(t *testing.T) {
 			} else if stock.Value == nil || stock.Value.String() != tc.wantValue {
 				t.Errorf("stock value = %v, want %s", stock.Value, tc.wantValue)
 			}
+			if cash.Price != nil || (stock.Price == nil) != (stock.Value == nil) || (stock.Price != nil && !stock.Price.Mul(stock.Quantity).Equal(*stock.Value)) {
+				t.Errorf("price = %v (cash %v), want the value of one share (cash nil)", stock.Price, cash.Price)
+			}
 		})
 	}
 }

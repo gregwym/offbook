@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { errMsg } from '../lib/errors'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { usePlaidLink } from 'react-plaid-link'
-import { ArrowLeft, Landmark, PenLine } from 'lucide-react'
+import { Landmark, PenLine } from 'lucide-react'
 import { useAccountsStore } from '../store/accountsStore'
 import {
   createLinkToken,
@@ -13,6 +13,8 @@ import {
 import { RECONNECT_PATH } from '../lib/plaidReconnect'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import { ledgerFromEntry } from '../lib/liabilityEntry'
+import { BackLink } from '../components/BackLink'
+import { PageHeader } from '../components/PageHeader'
 import { LiabilityReading } from '../components/LiabilityReading'
 import {
   ACCOUNT_TYPES,
@@ -22,6 +24,7 @@ import {
   type CreateAccountInput,
 } from '../types/account'
 import { Field } from '../components/Field'
+import { inputClass } from '../components/fieldStyles'
 
 type Mode = 'picker' | 'manual' | 'dismissed'
 
@@ -126,22 +129,12 @@ export function AccountsAddPage() {
   const plaidBusy = plaidStep !== 'idle' && plaidStep !== 'done'
 
   return (
-    <div className="max-w-3xl">
-      <div className="flex items-center gap-3">
-        <Link
-          to="/accounts"
-          className="inline-flex items-center gap-1 text-sm text-sub hover:text-body"
-        >
-          <ArrowLeft size={14} /> Back to accounts
-        </Link>
-      </div>
-      <h1 className="mt-2 text-2xl font-semibold text-ink">Add an account</h1>
-      <p className="mt-1 text-sm text-sub">
-        Connect your bank, credit card, or brokerage through Plaid, or add an account manually.
-      </p>
+    <div className="max-w-4xl">
+      <BackLink to="/accounts" label="Accounts" />
+      <PageHeader title="Add an account" sub="Connect a bank, credit card or brokerage through Plaid, or enter an account yourself." />
 
       {mode === 'picker' && (
-        <div className="mt-6 grid grid-cols-1 gap-4 md:grid-cols-2">
+        <div className="grid gap-4 md:grid-cols-2">
           <Tile
             icon={<Landmark size={22} />}
             title="Connect an institution"
@@ -165,7 +158,7 @@ export function AccountsAddPage() {
       )}
 
       {linkToken && <NewLink token={linkToken} onSuccess={runExchangeAndSync} onExit={onExit} />}
-      {notice && <p role="status" className="mt-3 text-sm text-warn">{notice}</p>}
+      {notice && <p role="status" className="note note-warn mt-4">{notice}</p>}
 
       {mode !== 'picker' && (
         <ManualAccountForm
@@ -215,60 +208,31 @@ function Tile({
   linked,
   onInvestments,
 }: TileProps) {
-  const ring = primary ? 'border-accent/35 hover:border-accent' : 'border-line hover:border-stroke'
   return (
-    <div className={`rounded-lg border bg-surface p-5 ${ring}`}>
-      <div className="flex items-start gap-3">
-        <div className="note note-info">{icon}</div>
-        <div className="min-w-0 flex-1">
-          <div className="text-base font-medium text-ink">{title}</div>
-          <p className="mt-1 text-sm text-sub">{description}</p>
-          {error ? (
-            <div className="note note-error mt-3">
-              <div role="alert" className="font-medium">
-                {linked ? 'Connected, but the import didn’t finish' : 'Couldn’t connect through Plaid'}
-              </div>
-              <div className="mt-1 whitespace-pre-wrap">{error}</div>
-              <div className="mt-2 flex flex-wrap items-center gap-3">
-                {onRetry && (
-                  <button
-                    type="button"
-                    onClick={onRetry}
-                    className="btn btn-sm btn-danger"
-                  >
-                    {linked ? 'Retry import' : 'Retry'}
-                  </button>
-                )}
-                {onInvestments && (
-                  <button type="button" className="underline" onClick={onInvestments}>Retry with investments only</button>
-                )}
-                {linked && (
-                  <Link to="/accounts" className="text-xs font-medium text-loss underline">
-                    Go to accounts
-                  </Link>
-                )}
-              </div>
-            </div>
-          ) : busyLabel ? (
-            <p role="status" className="mt-3 text-sm text-body">{busyLabel}</p>
-          ) : linked ? null : (
-            <button
-              type="button"
-              onClick={onClick}
-              disabled={disabled}
-              className={[
-                'mt-4 inline-flex items-center gap-2 rounded-md px-4 py-2 text-sm font-medium',
-                primary
-                  ? 'bg-accent text-white hover:bg-accent-hover disabled:opacity-60'
-                  : 'border border-stroke bg-surface text-body hover:bg-muted',
-              ].join(' ')}
-            >
-              {title}
-            </button>
-          )}
-        </div>
+    <section className="card card-pad flex flex-col items-start gap-4">
+      <span aria-hidden="true" className="grid size-12 place-items-center rounded-lg bg-tint text-accent">{icon}</span>
+      <div>
+        <h2 className="card-title">{title}</h2>
+        <p className="mt-1 text-[0.8125rem] text-sub">{description}</p>
       </div>
-    </div>
+      {error ? (
+        <div className="note note-error w-full">
+          <div role="alert" className="font-semibold">
+            {linked ? 'Connected, but the import didn’t finish' : 'Couldn’t connect through Plaid'}
+          </div>
+          <div className="mt-1 whitespace-pre-wrap">{error}</div>
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {onRetry && <button type="button" onClick={onRetry} className="btn btn-sm">{linked ? 'Retry import' : 'Retry'}</button>}
+            {onInvestments && <button type="button" className="btn btn-sm" onClick={onInvestments}>Retry with investments only</button>}
+            {linked && <Link to="/accounts" className="btn btn-sm">Go to accounts</Link>}
+          </div>
+        </div>
+      ) : busyLabel ? (
+        <p role="status" className="mt-auto flex min-h-10 items-center">{busyLabel}</p>
+      ) : linked ? null : (
+        <button type="button" onClick={onClick} disabled={disabled} className={`btn mt-auto ${primary ? 'btn-primary' : ''}`}>{title}</button>
+      )}
+    </section>
   )
 }
 
@@ -365,22 +329,22 @@ function ManualAccountForm({
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} noValidate className="card card-pad mt-6 max-w-lg">
+    <form onSubmit={(e) => void submit(e)} noValidate className="card card-pad max-w-xl">
       {dismissed && (
         <div className="note note-warn mb-4">
           Plaid was dismissed. You can finish adding the account manually here.
-          <div className="mt-2 flex flex-wrap gap-3">
-            <button type="button" onClick={onRetry} className="underline">Try Plaid again</button>
-            <button type="button" onClick={onInvestments} className="underline">Retry with investments only</button>
+          <div className="mt-3 flex flex-wrap gap-2">
+            <button type="button" onClick={onRetry} className="btn btn-sm">Try Plaid again</button>
+            <button type="button" onClick={onInvestments} className="btn btn-sm">Retry with investments only</button>
           </div>
         </div>
       )}
-      <h2 className="text-base font-medium text-ink">Add an account manually</h2>
-      <p className="mt-1 text-sm text-sub">
+      <h2 className="card-title">Add an account manually</h2>
+      <p className="mt-1 text-[0.8125rem] text-sub">
         You can add the holder name and full account number later from Accounts.
       </p>
 
-      <div className="mt-4 space-y-3">
+      <div className="mt-5 space-y-4">
         {error && (
           <div role="alert" className="note note-error">
             {error}
@@ -440,7 +404,7 @@ function ManualAccountForm({
             <LiabilityReading id="manual-balance-hint" entered={balance} currency={currency.trim().toUpperCase() || 'USD'} />
           </div>
         ) : (
-          <p id="manual-balance-hint" className="-mt-2 text-[11px] text-sub">
+          <p id="manual-balance-hint" className="-mt-2 text-xs text-sub">
             What the bank shows today. You can update it later.
           </p>
         )}
@@ -465,8 +429,6 @@ function ManualAccountForm({
     </form>
   )
 }
-
-const inputClass = 'input w-full'
 
 function plaidLabel(s: PlaidStep): string | undefined {
   switch (s) {

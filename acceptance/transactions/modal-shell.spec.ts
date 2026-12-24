@@ -1,6 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { accountAction } from '../fixtures/accountRow.mjs'
 
 // #548: every form modal sits above the mobile top bar (sticky, z-30) and is
 // capped to the viewport, so its title is never hidden and its action button
@@ -22,18 +23,18 @@ test.describe('modals stay above the app bar and reachable', () => {
     if (mobile) await page.setViewportSize({ width: 390, height: 560 })
 
     // New accounts go through the /accounts/add page, so the account cases
-    // use the row's Edit and Update balance modals.
-    const cases: { path: string; open: (p: Page) => Locator; dialog: RegExp; title: RegExp; primary: RegExp | null }[] = [
-      { path: '/accounts', open: (p) => p.getByRole('button', { name: /^Edit( Modal Checking)?$/ }).first(), dialog: /^Edit "Modal Checking"$/, title: /^Edit "Modal Checking"$/, primary: /^Save$/ },
-      { path: '/accounts', open: (p) => p.getByRole('button', { name: 'Update balance for Modal Checking' }), dialog: /^Update balance: Modal Checking$/, title: /^Update balance: Modal Checking$/, primary: /^Save balance$/ },
-      { path: '/transactions', open: (p) => p.getByRole('button', { name: /^Add transaction$/ }), dialog: /^Add transaction$/, title: /^Add transaction$/, primary: /^Create$/ },
-      { path: '/transactions', open: (p) => p.getByRole('button', { name: /^Import$/ }), dialog: /^Import transactions$/, title: /^Import transactions$/, primary: null },
-      { path: '/budgets', open: (p) => p.getByRole('button', { name: /^New budget$/ }).first(), dialog: /^New budget$/, title: /^New budget$/, primary: /^Create$/ },
-      { path: '/savings-goals', open: (p) => p.getByRole('button', { name: /^New goal$/ }).first(), dialog: /^New goal$/, title: /^New goal$/, primary: /^Create$/ },
+    // use the Edit and Update balance modals from the row's menu.
+    const cases: { path: string; open: (p: Page) => Promise<void>; dialog: RegExp; title: RegExp; primary: RegExp | null }[] = [
+      { path: '/accounts', open: (p) => accountAction(p, 'Edit account', 'Modal Checking'), dialog: /^Edit "Modal Checking"$/, title: /^Edit "Modal Checking"$/, primary: /^Save$/ },
+      { path: '/accounts', open: (p) => accountAction(p, 'Update balance', 'Modal Checking'), dialog: /^Update balance: Modal Checking$/, title: /^Update balance: Modal Checking$/, primary: /^Save balance$/ },
+      { path: '/transactions', open: (p) => p.getByRole('button', { name: /^Add transaction$/ }).click(), dialog: /^Add transaction$/, title: /^Add transaction$/, primary: /^Create$/ },
+      { path: '/transactions', open: (p) => p.getByRole('button', { name: /^Import$/ }).click(), dialog: /^Import transactions$/, title: /^Import transactions$/, primary: null },
+      { path: '/budgets', open: (p) => p.getByRole('button', { name: /^New budget$/ }).first().click(), dialog: /^New budget$/, title: /^New budget$/, primary: /^Create$/ },
+      { path: '/savings-goals', open: (p) => p.getByRole('button', { name: /^New goal$/ }).first().click(), dialog: /^New goal$/, title: /^New goal$/, primary: /^Create$/ },
     ]
     for (const c of cases) {
       await page.goto(c.path)
-      await c.open(page).click()
+      await c.open(page)
       const dialog = page.getByRole('dialog', { name: c.dialog })
       await expect(dialog).toBeVisible()
       await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
