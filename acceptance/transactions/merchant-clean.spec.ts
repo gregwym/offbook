@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, openTx, txRow } from '../fixtures/transactionRow.mjs'
 
 // Cleaned merchant names (#588). A statement CSV lists one café under two
 // store numbers. After import both rows lead with the same readable name
@@ -35,16 +36,15 @@ test.describe('cleaned merchant names', () => {
     await page.getByRole('button', { name: 'Import 3 new' }).click()
     await expect(page.getByText('Import transactions', { exact: true })).toBeHidden()
 
-    // The list leads with the cleaned name; the raw bank string is still on
-    // screen (Bank description column on desktop, meta line on a phone).
+    // The list leads with the cleaned name; opening a row shows the raw bank
+    // string.
     await page.goto('/transactions')
     for (const raw of ['SQ *BLUE BTL 0412', 'SQ *BLUE BTL 0415']) {
-      const row = page.locator('tbody tr').filter({ hasText: raw })
-      await expect(row.locator('td:nth-child(3) span.font-medium').first()).toHaveText('Blue Btl')
-      await expect(row.getByText(raw, { exact: true }).locator('visible=true').first()).toBeVisible()
+      await expect(txRow(page, raw).getByText('Blue Btl', { exact: true })).toBeVisible()
+      await expect((await openTx(page, raw)).getByText(raw, { exact: true })).toBeVisible()
+      await closeTx(page)
     }
-    await expect(page.locator('tbody tr').filter({ hasText: "TST* JOE'S PIZZA #22" })
-      .locator('td:nth-child(3) span.font-medium').first()).toHaveText("Joe's Pizza")
+    await expect(txRow(page, "TST* JOE'S PIZZA #22").getByText("Joe's Pizza", { exact: true })).toBeVisible()
     await testInfo.attach(`${testInfo.project.name}-cleaned-list`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
     await expectNoOverflow(page)
 

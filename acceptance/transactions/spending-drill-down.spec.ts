@@ -2,6 +2,7 @@ import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { txRow } from '../fixtures/transactionRow.mjs'
 
 // Spending drill-down (#571): a category, merchant or budget figure opens
 // exactly the transactions behind it, and the banner total equals the
@@ -60,9 +61,8 @@ test.describe('spending drill-down', () => {
     await expect(banner).toContainText('Groceries')
     await expect(banner).toContainText('3 transactions')
     await expect(banner.getByTestId('spend-total')).toContainText('120.00')
-    // Rows render a phone and a desktop layout; only the visible one counts.
     for (const d of ['Drill Grocer refund', 'Drill Superstore']) {
-      await expect(page.getByText(d).filter({ visible: true }).first()).toBeVisible()
+      await expect(txRow(page, d)).toBeVisible()
     }
     await expect(page.getByText('Drill Reimbursed lunch')).toHaveCount(0)
     await expect(page.getByText('Drill Salary')).toHaveCount(0)

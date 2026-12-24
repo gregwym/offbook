@@ -1,97 +1,107 @@
 import { useState } from 'react'
-import { SlidersHorizontal, X } from 'lucide-react'
+import { ListChecks, Search, SlidersHorizontal, X } from 'lucide-react'
+import { Link } from 'react-router-dom'
 import type { TransactionFilters } from '../../hooks/useTransactionFilters'
+import { transactionCount } from '../../lib/transactionRows'
 import type { Account } from '../../types/account'
 import type { Category } from '../../types/category'
 import type { TagCount } from '../../types/transaction'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
+import { ModalShell } from '../ModalShell'
 
-// TransactionFilterBar narrows the list. A phone shows only the search and one
-// chip for each filter in use; the other fields open on request, so that the
-// list starts on the first screen. `scoped` is a list of one account or asset.
-export function TransactionFilterBar({ filters, scoped, accounts, categories, tags }: {
+// TransactionFilterBar narrows the list: the search and one chip for each
+// filter in use. The other fields open on request. `scoped` is a list of one
+// account or asset.
+export function TransactionFilterBar({ filters, scoped, total, accounts, categories, tags }: {
   filters: TransactionFilters
   scoped: boolean
+  total: number
   accounts: Account[]
   categories: Category[]
   tags: TagCount[]
 }) {
   const [open, setOpen] = useState(false)
   const { chips, tag } = filters
-  const fieldClass = open ? 'block' : 'hidden md:block'
   return (
-    <>
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-        aria-controls="transaction-filters"
-        className={`mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium md:hidden ${chips.length > 0 ? 'border-accent/35 bg-tint text-accent' : 'border-stroke bg-surface text-body hover:bg-muted'}`}
-      >
-        <SlidersHorizontal size={12} />
-        Filters
-        {chips.length > 0 && <span className="text-accent">· {chips.length}</span>}
-      </button>
-
-      {chips.length > 0 && !open && (
-        <ul aria-label="Active filters" className="mt-2 flex flex-wrap gap-1.5 md:hidden">
-          {chips.map((chip) => (
-            <li key={chip.key} className="max-w-full">
-              <button
-                type="button"
-                onClick={chip.clear}
-                aria-label={`Remove filter ${chip.text}`}
-                className="btn btn-sm btn-tint max-w-full"
-              >
-                <span className="truncate">{chip.text}</span>
-                <X size={12} className="shrink-0" aria-hidden="true" />
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-
-      <div id="transaction-filters" className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-4 xl:grid-cols-7">
-        {!scoped && (
-          <Field label="Account" className={fieldClass}>
-            <select className={inputClass} value={filters.accountID} onChange={(e) => filters.setAccountID(e.target.value)}>
-              <option value="">All</option>
-              {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
-            </select>
-          </Field>
-        )}
-        <Field label="Category" className={fieldClass}>
-          <select className={inputClass} value={filters.categoryID} onChange={(e) => filters.setCategoryID(e.target.value)}>
-            <option value="">All</option>
-            <option value="null">Uncategorized</option>
-            {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-          </select>
-        </Field>
-        <Field label="From" className={fieldClass}>
-          <input type="date" className={inputClass} value={filters.from} onChange={(e) => filters.setFrom(e.target.value)} />
-        </Field>
-        <Field label="To" className={fieldClass}>
-          <input type="date" className={inputClass} value={filters.to} onChange={(e) => filters.setTo(e.target.value)} />
-        </Field>
-        <Field label="Tag" className={fieldClass}>
-          <select className={inputClass} value={tag} onChange={(e) => filters.setTag(e.target.value)}>
-            <option value="">All</option>
-            {/* A tag picked from a row works before the list of tags loads. */}
-            {tag !== '' && !tags.some((o) => o.name === tag) && <option value={tag}>{tag}</option>}
-            {tags.map((o) => <option key={o.name} value={o.name}>{scoped ? o.name : `${o.name} (${o.count})`}</option>)}
-          </select>
-        </Field>
-        {/* Two columns, so that the placeholder fits. */}
-        <Field label="Search" className="block md:col-span-2">
+    <div className="space-y-3 p-3.5 md:px-5 md:py-4">
+      <div className="flex items-center gap-2">
+        <div className="relative min-w-0 flex-1">
+          <Search size={17} aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-soft" />
           <input
-            className={inputClass}
-            placeholder="description or merchant"
+            type="search"
+            aria-label="Search"
+            placeholder="Description or merchant"
             value={filters.searchInput}
             onChange={(e) => filters.setSearchInput(e.target.value)}
+            className="input w-full pl-9.5 placeholder:text-sm"
           />
-        </Field>
+        </div>
+        <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-label={`Filters${chips.length > 0 ? ` · ${chips.length}` : ''}`} className={`btn min-h-10.75 ${chips.length > 0 ? 'btn-tint' : ''}`}>
+          <SlidersHorizontal size={16} /><span className="max-sm:hidden">Filters</span>{chips.length > 0 && <span className="badge badge-accent">{chips.length}</span>}
+        </button>
+        {!scoped && (
+          <Link to="/rules" className="btn min-h-10.75" aria-label="Rules"><ListChecks size={16} /><span className="max-md:hidden">Rules</span></Link>
+        )}
       </div>
-    </>
+
+      {chips.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <ul aria-label="Active filters" className="contents">
+            {chips.map((chip) => (
+              <li key={chip.key} className="max-w-full">
+                <button type="button" onClick={chip.clear} aria-label={`Remove filter ${chip.text}`} className="btn btn-sm btn-tint max-w-full">
+                  <span className="truncate">{chip.text}</span>
+                  <X size={13} className="shrink-0" aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <button type="button" onClick={filters.clear} className="link min-h-8 px-2 text-xs">Clear all</button>
+        </div>
+      )}
+
+      {open && (
+        <ModalShell title="Filters" dismissable onClose={() => setOpen(false)}>
+          <div className="sheet-body space-y-4">
+            {!scoped && (
+              <Field label="Account">
+                <select className={inputClass} value={filters.accountID} onChange={(e) => filters.setAccountID(e.target.value)}>
+                  <option value="">All</option>
+                  {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
+                </select>
+              </Field>
+            )}
+            <Field label="Category">
+              <select className={inputClass} value={filters.categoryID} onChange={(e) => filters.setCategoryID(e.target.value)}>
+                <option value="">All</option>
+                <option value="null">Uncategorized</option>
+                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+              </select>
+            </Field>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="From" className="block min-w-0">
+                <input type="date" className={inputClass} value={filters.from} onChange={(e) => filters.setFrom(e.target.value)} />
+              </Field>
+              <Field label="To" className="block min-w-0">
+                <input type="date" className={inputClass} value={filters.to} onChange={(e) => filters.setTo(e.target.value)} />
+              </Field>
+            </div>
+            <Field label="Tag">
+              <select className={inputClass} value={tag} onChange={(e) => filters.setTag(e.target.value)}>
+                <option value="">All</option>
+                {/* A tag picked from a row works before the list of tags loads. */}
+                {tag !== '' && !tags.some((o) => o.name === tag) && <option value={tag}>{tag}</option>}
+                {tags.map((o) => <option key={o.name} value={o.name}>{scoped ? o.name : `${o.name} (${o.count})`}</option>)}
+              </select>
+            </Field>
+          </div>
+          <div className="sheet-foot">
+            <button type="button" onClick={filters.clear} disabled={!filters.active} className="btn">Clear</button>
+            <button type="button" onClick={() => setOpen(false)} className="btn btn-primary">Show {transactionCount(total)}</button>
+          </div>
+        </ModalShell>
+      )}
+    </div>
   )
 }

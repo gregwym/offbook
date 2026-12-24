@@ -77,7 +77,7 @@ describe('New category from the transaction row picker (#581)', () => {
       { name: 'Pets', parent_id: FOOD.id },
     ])
     expect(screen.queryByRole('dialog', { name: 'New category' })).toBeNull()
-    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Category for VET CLINIC 22' })[0]).toHaveTextContent('Food / Pets'))
+    await waitFor(() => expect(screen.getAllByRole('button', { name: 'Category for VET CLINIC 22' })[0]).toHaveAttribute('title', 'Food / Pets'))
     expect(trigger).toHaveFocus()
   })
 

@@ -12,36 +12,20 @@ export function SpendingBanner({ filters, total, spendTotal }: {
 }) {
   const { from, to, spendingLabel, exitSpending } = filters
   return (
-    <section
-      aria-label="Spending drill-down"
-      className="note note-info mt-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2"
-    >
+    <section aria-label="Spending drill-down" className="mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-3 rounded-xl bg-tint px-4 py-3.5 md:px-5">
       <div className="min-w-0">
-        <div className="font-medium">
-          Spending · <span className="break-words">{spendingLabel}</span>
+        <div className="text-xs text-body">
+          Spending · <span className="wrap-anywhere">{spendingLabel}</span>
+          {(from || to) && <> · <DateDisplay value={from || null} /> – <DateDisplay value={to || null} /></>}
         </div>
-        <div className="text-accent">
-          {(from || to) && <><DateDisplay value={from || null} /> – <DateDisplay value={to || null} /> ·{' '}</>}
-          {transactionCount(total)}
-          {spendTotal !== null && (
-            <>
-              {' · '}
-              <span data-testid="spend-total" className="font-medium"><AmountDisplay amount={spendTotal} /></span>
-            </>
-          )}
-        </div>
-        <div className="mt-0.5 text-xs text-accent">
-          Only what counts as spending: transfers and hidden rows are left out, refunds are subtracted, and a split
-          row counts its part in this category.
-        </div>
+        {spendTotal !== null && (
+          <div data-testid="spend-total" className="mt-0.5 text-2xl font-semibold leading-tight tracking-[-0.035em] text-ink"><AmountDisplay amount={spendTotal} /></div>
+        )}
+        <p className="mt-1 text-xs text-sub">
+          {transactionCount(total)}. Transfers and hidden rows are left out, refunds are subtracted, and a split row counts its part in this category.
+        </p>
       </div>
-      <button
-        type="button"
-        onClick={exitSpending}
-        className="btn btn-sm btn-tint shrink-0"
-      >
-        Show all transactions
-      </button>
+      <button type="button" onClick={exitSpending} className="btn btn-sm shrink-0">Show all transactions</button>
     </section>
   )
 }

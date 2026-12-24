@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, openTx, txRow } from '../fixtures/transactionRow.mjs'
 
 // TX-03 (#513): a transaction the bank hasn't posted yet is marked "pending"
 // in the list, and the user is told their edits carry over when it posts.
@@ -28,18 +29,16 @@ test.describe('pending transactions', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
-    const row = page.getByRole('row').filter({ hasText: 'QAPEND Corner Cafe' })
-    const posted = page.getByRole('row').filter({ hasText: 'QAPEND Posted Grocer' })
+    const row = txRow(page, 'QAPEND Corner Cafe')
+    const posted = txRow(page, 'QAPEND Posted Grocer')
     await expect(row).toBeVisible()
-    const chip = row.getByText('pending', { exact: true })
+    const chip = row.getByText('Pending', { exact: true })
     await expect(chip).toBeVisible()
-    await expect(chip).toHaveAttribute('title', /Your edits will carry over when it posts/)
-    await expect(posted.getByText('pending', { exact: true })).toHaveCount(0)
+    await expect(posted.getByText('Pending', { exact: true })).toHaveCount(0)
     await expectInViewport(page, chip)
-    if (page.viewportSize()!.width < 768) {
-      // Touch screens have no hover: the explanation is printed on the row.
-      await expectInViewport(page, row.getByText(/Your edits will carry over when it posts/))
-    }
+    const drawer = await openTx(page, 'QAPEND Corner Cafe')
+    await expectInViewport(page, drawer.getByText(/Your edits will carry over when it posts/))
+    await closeTx(page)
     await expectNoOverflow(page)
     await testInfo.attach('pending-row', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 

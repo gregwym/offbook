@@ -2,6 +2,7 @@ import { fireEvent, render, screen } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { describe, expect, it } from 'vitest'
 import { server } from '../test/server'
+import type { SourceRecord } from '../types/sourceRecord'
 import { SourceRecordList } from './SourceRecordList'
 
 describe('SourceRecordList', () => {
@@ -45,5 +46,39 @@ describe('SourceRecordList', () => {
     await screen.findByText('No sources match these filters.')
     expect(calls.at(-1)?.get('offset')).toBe('0')
     expect(screen.queryByRole('navigation')).not.toBeInTheDocument()
+  })
+
+  it('lists every source of a transaction and opens the exact original', async () => {
+    const selected = {
+      id: 81, source: 'plaid', source_key: 'fixture', origin: 'Example Bank', current: true, event: 'added', booked_date: '2026-05-11',
+      first_seen_at: '2026-05-11T10:00:00Z', last_seen_at: '2026-05-12T10:00:00Z',
+      outcome: 'booked', transaction_id: 17,
+    } satisfies SourceRecord
+    const line = {
+      id: 82, source: 'csv', source_key: 'fixture-line', origin: 'statement.csv', description: 'COFFEE', current: true, line: 4,
+      booked_date: '2026-05-11', outcome: 'linked', transaction_id: 17,
+    } satisfies SourceRecord
+    const raw = '{"amount":0.123456789012345678,"new_field":"synthetic"}'
+    const requests: string[] = []
+    server.use(
+      http.get('/api/v1/accounts/:id/source-records', ({ request, params }) => {
+        requests.push(new URL(request.url).searchParams.get('transaction_id') ?? '')
+        expect(params.id).toBe('5')
+        return HttpResponse.json({ data: [selected, line], total: 2 })
+      }),
+      http.get('/api/v1/accounts/:id/source-records/81', () => HttpResponse.json({
+        data: { ...selected, payload: raw,
+          supplemental_description: { text: 'ORIGINAL BANK MEMO', received_at: '2026-06-03T07:00:00Z' },
+          entries: [{ id: 22, symbol: 'USD', amount: '-7', date: '2026-05-11', kind: 'flow', deleted: false }] },
+      })),
+    )
+    render(<SourceRecordList accountID={5} transactionID={17} />)
+    fireEvent.click(await screen.findByRole('button', { name: /Example Bank Booked/ }))
+    expect(screen.getByRole('button', { name: /statement.csv Same as your entry/ })).toBeInTheDocument()
+    expect((await screen.findByLabelText('Original record')).textContent).toBe(raw)
+    expect(screen.getByText('ORIGINAL BANK MEMO')).toBeInTheDocument()
+    expect(screen.getByText(/Bank description received later/).querySelector('time')).toHaveAttribute('datetime', '2026-06-03T07:00:00Z')
+    expect(screen.getByRole('list', { name: 'Associated ledger entries' })).toBeInTheDocument()
+    expect(requests).toEqual(['17'])
   })
 })

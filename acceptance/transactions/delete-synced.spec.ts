@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // #696: deleting a bank-synced row opens the shared dialog (not a native
 // confirm), says the bank may send it again and offers Hide instead; a manual
@@ -33,7 +34,7 @@ test.describe('delete a bank-synced transaction', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
-    const rowOf = (name: string) => page.getByRole('row').filter({ hasText: name })
+    const rowOf = (name: string) => txRow(page, name)
     await expect(rowOf('QADEL Streaming')).toBeVisible()
 
     // A row the bank sent back after the user deleted it says so, in text.
@@ -41,7 +42,7 @@ test.describe('delete a bank-synced transaction', () => {
     await expectInViewport(page, note)
 
     // Synced + pending: warning, Hide instead keeps the row in the list.
-    await rowAction(page, 'QADEL Coffee Pending', 'Delete QADEL Coffee Pending')
+    await txAction(page, 'QADEL Coffee Pending', 'Delete QADEL Coffee Pending')
     let dialog = page.getByRole('dialog', { name: 'Delete this bank transaction?' })
     await expect(dialog).toBeVisible()
     await expect(dialog).toContainText('when this pending charge posts')
@@ -56,21 +57,22 @@ test.describe('delete a bank-synced transaction', () => {
     await testInfo.attach('delete-synced-dialog', { body: await page.screenshot(), contentType: 'image/png' })
     await dialog.getByRole('button', { name: 'Hide instead' }).click()
     await expect(dialog).toBeHidden()
-    await expect(rowOf('QADEL Coffee Pending').getByText('hidden', { exact: true })).toBeVisible()
+    await closeTx(page)
+    await expect(rowOf('QADEL Coffee Pending').getByText('Hidden', { exact: true })).toBeVisible()
 
     // Synced, posted: Delete removes it.
-    await rowAction(page, 'QADEL Streaming', 'Delete QADEL Streaming')
+    await txAction(page, 'QADEL Streaming', 'Delete QADEL Streaming')
     dialog = page.getByRole('dialog', { name: 'Delete this bank transaction?' })
     await expect(dialog).toContainText('on a later sync')
     await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
     await expect(dialog).toBeHidden()
     await expect(rowOf('QADEL Streaming')).toHaveCount(0)
-    await expect(page.getByText('3 total', { exact: true })).toBeVisible()
+    await expect(page.getByText('3 transactions', { exact: true })).toBeVisible()
     // Organize asks about the two that still count; the hidden one is settled.
     await expect(page.getByRole('button', { name: 'Organize transactions · 2' })).toBeVisible()
 
     // Manual row: plain confirm, no sync warning, Cancel keeps it.
-    await rowAction(page, 'QADEL Cash Gift', 'Delete QADEL Cash Gift')
+    await txAction(page, 'QADEL Cash Gift', 'Delete QADEL Cash Gift')
     dialog = page.getByRole('dialog', { name: 'Delete this transaction?' })
     await expect(dialog).toBeVisible()
     await expect(dialog).not.toContainText('bank')
@@ -78,6 +80,7 @@ test.describe('delete a bank-synced transaction', () => {
     await testInfo.attach('delete-manual-dialog', { body: await page.screenshot(), contentType: 'image/png' })
     await page.keyboard.press('Escape')
     await expect(dialog).toBeHidden()
+    await closeTx(page)
     await expect(rowOf('QADEL Cash Gift')).toBeVisible()
     await testInfo.attach('after-delete', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
@@ -98,12 +101,6 @@ function markSynced(id: number, pending: boolean, restored = false) {
   const sql = `UPDATE transactions SET source = 'plaid', pending = ${pending}` +
     (restored ? ', restored_after_user_delete_at = NOW()' : '') + ` WHERE id = ${n}`
   execFileSync('psql', [url, '-v', 'ON_ERROR_STOP=1', '-qc', sql])
-}
-
-// A row's secondary actions sit behind "More actions" at every width.
-async function rowAction(page: Page, label: string, name: string) {
-  await page.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-  await page.getByRole('menu').getByRole('menuitem', { name, exact: true }).click()
 }
 
 async function apiSignin(email: string, password: string) {

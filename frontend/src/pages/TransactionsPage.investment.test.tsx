@@ -15,6 +15,12 @@ import { TransactionsPage } from './TransactionsPage'
 
 beforeEach(resetStores)
 
+// legsOf opens a trade's drawer and reads its two sides.
+function legsOf(row: HTMLElement) {
+  fireEvent.click(within(row).getByRole('button', { name: /^Open/ }))
+  return within(screen.getByRole('list', { name: 'Trade legs' })).getAllByRole('listitem').map((leg) => leg.textContent)
+}
+
 it('shows a brokerage purchase and sale as activities with inspectable ledger legs', async () => {
   const portfolio: Account = {
     ...fx.account1, id: 2, name: 'Fixture portfolio', account_type: 'investment',
@@ -78,42 +84,33 @@ it('shows a brokerage purchase and sale as activities with inspectable ledger le
   expect(sell).toHaveTextContent('+$12.50')
   expect(screen.getByText('Cash withdrawal')).toBeVisible()
   expect(screen.getByText('Brokerage fee')).toBeVisible()
-  expect(screen.getByRole('link', { name: 'adjustment' })).toBeVisible()
+  expect(screen.getByRole('row', { name: /Reconciliation adjustment/ })).toHaveTextContent('Adjustment')
   await waitFor(() => expect(accountQueries.some((params) => params.get('group_trades') === 'true')).toBe(true))
-  expect(screen.getByText('5 total')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Transactions 5' })).toBeVisible()
 
-  fireEvent.click(within(buy).getByRole('button', { name: 'Expand trade' }))
-  const executionRows = screen.getAllByRole('row', { name: /DEBIT/ })
-  expect(executionRows).toHaveLength(2)
-  const [securityRow, cashRow] = executionRows
-  expect(within(securityRow).getByText('SIM in')).toBeVisible()
-  expect(within(cashRow).getByText('USD out')).toBeVisible()
-  expect(within(securityRow).getAllByText('+0.0001255 SIM')).toHaveLength(2)
-  expect(within(cashRow).getAllByText('−$25.00')).toHaveLength(2)
-  for (const row of executionRows) {
-    expect(within(row).getAllByTitle('DEBIT')).toHaveLength(2)
-    expect(within(row).getAllByRole('button', { name: 'Category for DEBIT' }).length).toBeGreaterThan(0)
-  }
-  fireEvent.click(screen.getByRole('button', { name: 'Note: Keep this note. Edit details for DEBIT' }))
+  // The trade's drawer has both sides, and each side opens on its own.
+  expect(legsOf(buy)).toEqual([expect.stringMatching(/SIM in.*\+0\.0001255 SIM/), expect.stringMatching(/USD out.*−\$25\.00/)])
+  fireEvent.click(screen.getByRole('button', { name: 'Open SIM in' }))
+  const side = screen.getByRole('dialog', { name: 'Transaction DEBIT' })
+  expect(side).toHaveTextContent('Bank descriptionDEBIT')
+  expect(within(side).getByRole('button', { name: 'Category for DEBIT' })).toBeVisible()
+  expect(within(side).getByText('Keep this note')).toBeVisible()
+  fireEvent.click(within(side).getByRole('button', { name: 'Edit details for DEBIT' }))
   expect(screen.getByRole('textbox', { name: 'Notes' })).toHaveValue('Keep this note')
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  fireEvent.click(within(side).getByRole('button', { name: 'Close' }))
+  expect(screen.getByRole('button', { name: 'Open USD out' })).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 
-  fireEvent.click(within(sell).getByRole('button', { name: 'Expand trade' }))
-  const sold = screen.getByRole('row', { name: /SIM out/ })
-  const received = screen.getByRole('row', { name: /USD in/ })
-  expect(within(sold).getAllByText('−0.125 SIM')).toHaveLength(2)
-  expect(within(received).getAllByText('+$12.50')).toHaveLength(2)
-  for (const row of [sold, received]) {
-    expect(within(row).getAllByTitle('CREDIT')).toHaveLength(2)
-  }
+  expect(legsOf(sell)).toEqual([expect.stringMatching(/SIM out.*−0\.125 SIM/), expect.stringMatching(/USD in.*\+\$12\.50/)])
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 
   fireEvent.click(screen.getByRole('link', { name: 'Holdings' }))
   fireEvent.click(await screen.findByRole('link', { name: /SIM.*Stocks.*transactions/ }))
   const assetBuy = await screen.findByRole('row', { name: /Buy SIM/ })
   expect(assetBuy).toHaveTextContent('−$25.00')
-  fireEvent.click(within(assetBuy).getByRole('button', { name: 'Expand trade' }))
-  expect(screen.getByRole('row', { name: /SIM in/ })).toHaveTextContent('+0.0001255 SIM')
-  expect(screen.getByRole('row', { name: /USD out/ })).toHaveTextContent('−$25.00')
+  expect(legsOf(assetBuy)).toEqual([expect.stringContaining('+0.0001255 SIM'), expect.stringContaining('−$25.00')])
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(screen.queryByRole('row', { name: /Sell SIM/ })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Last page' }))
   expect(await screen.findByRole('row', { name: /Sell SIM/ })).toHaveTextContent('+$12.50')
@@ -292,20 +289,21 @@ it('shows two securities with their own effective precision, keeps cash and pair
   const buy = screen.getByRole('row', { name: /Buy SIM/ })
   expect(buy).toHaveTextContent('+0.0001255 SIM')
   expect(buy).toHaveTextContent('−$25.00')
-  fireEvent.click(within(buy).getByRole('button', { name: 'Expand trade' }))
-  const securityLeg = screen.getByRole('row', { name: /SIM in/ })
-  const cashLeg = screen.getByRole('row', { name: /USD out/ })
-  expect(within(securityLeg).getAllByText('+0.0001255 SIM')).toHaveLength(2)
-  expect(within(cashLeg).getAllByText('−$25.00')).toHaveLength(2)
+  expect(legsOf(buy)).toEqual([expect.stringContaining('+0.0001255 SIM'), expect.stringContaining('−$25.00')])
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   expect(counts.assets).toBe(1)
 
+  fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
   fireEvent.change(screen.getByLabelText('Account'), { target: { value: String(fx.account1.id) } })
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('row', { name: /Opening DEMO/ })).not.toBeInTheDocument())
   expect(screen.getByRole('row', { name: /Coffee cash/ })).toHaveTextContent('−$12.50')
   expect(screen.getByRole('row', { name: /Cash opening/ })).toHaveTextContent('$25.50')
   expect(screen.queryByRole('row', { name: /Opening SIM/ })).not.toBeInTheDocument()
 
+  fireEvent.click(screen.getByRole('button', { name: /^Filters/ }))
   fireEvent.change(screen.getByLabelText('Account'), { target: { value: String(portfolio.id) } })
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }))
   await waitFor(() => expect(screen.queryByRole('row', { name: /Coffee cash/ })).not.toBeInTheDocument())
   const scopedDemo = screen.getByRole('row', { name: /Opening DEMO/ })
   expect(within(scopedDemo).getAllByText('12.349 DEMO').length).toBeGreaterThan(0)

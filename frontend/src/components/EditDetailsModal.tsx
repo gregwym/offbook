@@ -2,13 +2,16 @@ import { useState } from 'react'
 import { updateTransaction } from '../api/transactions'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
-import type { Transaction, UpdateTransactionInput } from '../types/transaction'
+import { mergeTags } from '../lib/tags'
+import type { TagCount, Transaction, UpdateTransactionInput } from '../types/transaction'
 import { ModalShell } from './ModalShell'
-import { SourceRecordList } from './SourceRecordList'
+import { TagsField } from './transactions/TagsField'
 
 type Props = {
   tx: Transaction
   currency: string
+  // The user's tags, to pick from.
+  suggestions: TagCount[]
   onClose: () => void
   onSaved: () => void
 }
@@ -16,24 +19,41 @@ type Props = {
 const MAX_MERCHANT_LENGTH = 200
 const MAX_NOTES_LENGTH = 1000
 
-// EditDetailsModal fixes one transaction's merchant name and note (#569). A
+// EditDetailsModal edits what the user adds to a transaction: its merchant
+// name, a note (#569) and tags (#544). A
 // merchant the user types is kept when the bank syncs again or a rule renames
 // (the backend pins it); a blank merchant hands the name back to the bank.
 // Amount, date and category are not edited here — money never changes.
-export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
+export function EditDetailsModal({ tx, currency, suggestions, onClose, onSaved }: Props) {
   const [merchant, setMerchant] = useState(tx.merchant_name ?? '')
   const [notes, setNotes] = useState(tx.notes ?? '')
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [showSources, setShowSources] = useState(false)
+  const [tags, setTags] = useState(tx.tags ?? [])
+  const [draft, setDraft] = useState('')
   const fromBank = tx.source === 'plaid' || tx.source === 'csv' || tx.source === 'pdf'
 
+  // addTags takes one or more comma-separated tags. It returns the new list, or
+  // null when one can't be added.
+  const addTags = (text: string): string[] | null => {
+    const { next, error: problem } = mergeTags(tags, text, suggestions)
+    setError(problem)
+    if (!next) return null
+    setTags(next)
+    setDraft('')
+    return next
+  }
+
   const save = async () => {
+    // A tag that was typed but not added counts, so "type, then Save" works.
+    const nextTags = draft.trim() === '' ? tags : addTags(draft)
+    if (!nextTags) return
     // Send only what changed: re-sending an untouched bank merchant would pin
     // it. Blank (not null — null means "leave alone") clears a field.
     const patch: UpdateTransactionInput = {}
     if (merchant.trim() !== (tx.merchant_name ?? '').trim()) patch.merchant_name = merchant.trim()
     if (notes.trim() !== (tx.notes ?? '').trim()) patch.notes = notes.trim()
+    if (nextTags.join('\n') !== (tx.tags ?? []).join('\n')) patch.tags = nextTags
     if (Object.keys(patch).length === 0) {
       onClose()
       return
@@ -63,16 +83,12 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
         <div className="sheet-body space-y-5">
           {tx.description && (
             <div>
-              <div className="text-xs font-medium text-sub">{fromBank ? 'Bank description' : 'Description'}</div>
-              <div className="break-words font-mono text-sm text-ink">{tx.description}</div>
+              <div className="field-label">{fromBank ? 'Bank description' : 'Description'}</div>
+              <div className="mt-0.5 wrap-anywhere text-sub">{tx.description}</div>
             </div>
           )}
-          <details onToggle={(e) => setShowSources(e.currentTarget.open)}>
-            <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-accent hover:underline">Sources</summary>
-            {showSources && <SourceRecordList accountID={tx.account_id} transactionID={tx.id} />}
-          </details>
           <div>
-            <label htmlFor="edit-details-merchant" className="text-sm font-medium text-body">Merchant</label>
+            <label htmlFor="edit-details-merchant" className="field-label">Merchant</label>
             <input
               id="edit-details-merchant"
               aria-describedby="edit-details-merchant-hint"
@@ -89,7 +105,7 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
             </p>
           </div>
           <div>
-            <label htmlFor="edit-details-notes" className="text-sm font-medium text-body">Notes</label>
+            <label htmlFor="edit-details-notes" className="field-label">Notes</label>
             <textarea
               id="edit-details-notes"
               value={notes}
@@ -100,6 +116,16 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
               className="input mt-1 block w-full"
             />
           </div>
+          {tx.kind !== 'trade_leg' && (
+            <TagsField
+              tags={tags}
+              draft={draft}
+              suggestions={suggestions}
+              onRemove={(tag) => setTags((all) => all.filter((t) => t !== tag))}
+              onDraft={setDraft}
+              onAdd={addTags}
+            />
+          )}
           {error && <div role="alert" className="note note-error">{error}</div>}
         </div>
         <div className="sheet-foot">

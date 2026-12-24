@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { Trash2 } from 'lucide-react'
 import { listAccounts } from '../api/accounts'
 import { previewDraftRule } from '../api/categorizationRules'
 import { listTransactionTags } from '../api/transactions'
@@ -53,10 +54,11 @@ type Props = {
   rule?: CategorizationRule
   defaults?: RuleFormDefaults
   onClose: () => void
+  onDelete?: () => void
   onSubmit: (input: CreateRuleInput | UpdateRuleInput) => Promise<void>
 }
 
-export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSubmit }: Props) {
+export function RuleFormModal({ mode, categories, rule, defaults, onClose, onDelete, onSubmit }: Props) {
   const [pattern, setPattern] = useState(rule?.pattern ?? defaults?.pattern ?? '')
   const [matchType, setMatchType] = useState<MatchType>(
     rule?.match_type ?? defaults?.match_type ?? 'contains',
@@ -296,8 +298,9 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             onCancel={() => setCreatingCategory(null)}
           />
         )}
-        <fieldset className="rounded-lg border border-line px-3 pb-3 pt-1">
-          <legend className="px-1 text-xs font-medium text-sub">Only when (optional)</legend>
+        <fieldset className="inset">
+          <legend className="sr-only">Only when (optional)</legend>
+          <p aria-hidden="true" className="mb-2 font-semibold text-ink">Only when (optional)</p>
           <Field label="Account">
             <select
               className={inputClass}
@@ -313,8 +316,8 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
               )}
             </select>
           </Field>
-          <div className="mt-2">
-            <span id="rule-amount-label" className="mb-1 block text-xs font-medium text-sub">Amount between</span>
+          <div className="mt-3">
+            <span id="rule-amount-label" className="field-label mb-1 block">Amount between</span>
             <div className="flex items-center gap-2" role="group" aria-labelledby="rule-amount-label">
               <input
                 className={inputClass}
@@ -325,7 +328,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
                 aria-label="Lowest amount"
                 aria-invalid={amountError ? true : undefined}
               />
-              <span className="text-xs text-sub">and</span>
+              <span className="shrink-0 text-xs text-sub">and</span>
               <input
                 className={inputClass}
                 inputMode="decimal"
@@ -363,7 +366,7 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
           </p>
         </div>
         <div>
-          <label htmlFor="rule-add-tags" className="mb-1 block text-xs font-medium text-sub">Also add tags (optional)</label>
+          <label htmlFor="rule-add-tags" className="field-label mb-1 block">Also add tags (optional)</label>
           <input
             id="rule-add-tags"
             className={inputClass}
@@ -421,6 +424,9 @@ export function RuleFormModal({ mode, categories, rule, defaults, onClose, onSub
             'Fill in pattern and category to see how many transactions this would affect.'
           )}
         </div>
+        {onDelete && (
+          <button type="button" onClick={onDelete} className="btn btn-ghost btn-quiet-danger -ml-2"><Trash2 size={16} /> Delete rule</button>
+        )}
       </div>
       <div className="sheet-foot">
         <button type="button" onClick={onClose} className="btn">Cancel</button>

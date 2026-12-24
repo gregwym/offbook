@@ -7,10 +7,10 @@ import { EditDetailsModal } from '../components/EditDetailsModal'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { NewCategoryDialog } from '../components/NewCategoryDialog'
 import { OrganizeTransactions } from '../components/organize/OrganizeTransactions'
+import { PageHeader } from '../components/PageHeader'
 import { Pagination } from '../components/Pagination'
 import { RuleFormModal } from '../components/RuleFormModal'
 import { SplitTransactionModal } from '../components/SplitTransactionModal'
-import { TagEditorModal } from '../components/TagEditorModal'
 import { AccountHeader } from '../components/transactions/AccountHeader'
 import { AddTransactionModal } from '../components/transactions/AddTransactionModal'
 import { BulkActionsBar } from '../components/transactions/BulkActionsBar'
@@ -20,6 +20,8 @@ import { SourceRecordsModal } from '../components/transactions/SourceRecordsModa
 import { RuleCreatedToast } from '../components/transactions/RuleCreatedToast'
 import { SpendingBanner } from '../components/transactions/SpendingBanner'
 import { Toast } from '../components/transactions/Toast'
+import { TradeDrawer } from '../components/transactions/TradeDrawer'
+import { TransactionDrawer } from '../components/transactions/TransactionDrawer'
 import { TransactionFilterBar } from '../components/transactions/TransactionFilterBar'
 import { TransactionRow } from '../components/transactions/TransactionRow'
 import { TransactionTable } from '../components/transactions/TransactionTable'
@@ -28,7 +30,8 @@ import { useKnownAssets } from '../hooks/useKnownAssets'
 import { useTransactionActions } from '../hooks/useTransactionActions'
 import { useTransactionFilters } from '../hooks/useTransactionFilters'
 import { canUpdateBalance, isBrokerage } from '../lib/accountActions'
-import { mapByID, tradePartners, uncounted } from '../lib/transactionRows'
+import { mapByID, tradePartners, tradeSides, transactionCount, uncounted } from '../lib/transactionRows'
+import { txDisplayName } from '../lib/txName'
 import { useAccountsStore } from '../store/accountsStore'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
@@ -45,7 +48,7 @@ type Scope = { account: Account; assetId?: number; refreshAccount: () => void }
 type Dialog =
   | { kind: 'add' | 'import' | 'sources' }
   | { kind: 'balance'; account: Account }
-  | { kind: 'split' | 'tags' | 'delete' | 'details' | 'rule'; tx: Transaction }
+  | { kind: 'split' | 'delete' | 'details' | 'records' | 'rule'; tx: Transaction }
   | { kind: 'category'; name: string; apply: (category: Category) => void }
 
 // TransactionsPage lists every transaction, or those of one account or asset
@@ -82,6 +85,9 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   const filters = useTransactionFilters({ scoped: scope !== undefined, accounts, categories, remembered: filter, apply: setFilter })
   const { focusID } = filters
   const actions = useTransactionActions(store)
+  // The drawer that is open under any dialog: a transaction, a trade, or one
+  // side of that trade.
+  const [open, setOpen] = useState<{ trade?: number; tx?: number }>({})
   const [dialog, setDialog] = useState<Dialog | null>(null)
   const [newRule, setNewRule] = useState<string | null>(null)
   const close = useCallback(() => setDialog(null), [])
@@ -123,30 +129,44 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
   const pages = Math.max(1, Math.ceil(total / pageSize))
   const showAccount = !scope && !filters.accountID
 
+  const find = (id?: number) => id === undefined ? undefined
+    : transactions.find((t) => t.id === id) ?? [...partners.values()].find((t) => t.id === id)
+  const tradeOf = (t?: Transaction) => {
+    const partner = t && partners.get(t.id)
+    return partner && tradeSides(t, partner, accountByID.get(t.account_id))
+  }
+  // Every row and drawer edits the category the same way. The store shows a
+  // failure. A trade's other side from another page is not in the store, so
+  // the list loads again to show its change.
+  const categoryEdits = (t: Transaction) => ({
+    category: categoryByID.get(t.category_id ?? 0),
+    categories,
+    onCategoryChange: (categoryID: number | null) => {
+      void setCategory(t.id, categoryID).then(() => { if (!transactions.some((other) => other.id === t.id)) reload() }, () => {})
+    },
+    onNewCategory: newCategory && ((name: string) => newCategory(name, (c) => { void setCategory(t.id, c.id) })),
+  })
+  const filterByTag = (tag: string) => {
+    filters.setTag(tag)
+    setOpen({})
+  }
+
   const renderRow = (t: Transaction) => {
     const account = accountByID.get(t.account_id)
-    const partner = partners.get(t.id)
-    if (partner) {
+    const trade = tradeOf(t)
+    if (trade) {
+      const partner = partners.get(t.id)!
       // The pair is shown once, where its newer side is.
       if (partner.id > t.id && partners.has(partner.id)) return null
       return (
         <PairedTradeRow
           key={t.id}
-          legA={t}
-          legB={partner}
+          trade={trade}
           account={account}
           showAccount={showAccount}
           assetByID={assetByID}
-          categories={categories}
           categoryByID={categoryByID}
-          onCategoryChange={(id, categoryID) => {
-            // The store shows a failure. A partner from another page is not in
-            // the store, so load the list again to show its change.
-            void setCategory(id, categoryID).then(() => { if (t.trade_partner) reload() }, () => {})
-          }}
-          onCreateRule={(tx) => setDialog({ kind: 'rule', tx })}
-          onEditDetails={(tx) => setDialog({ kind: 'details', tx })}
-          onDelete={(tx) => setDialog({ kind: 'delete', tx })}
+          onOpen={() => setOpen({ trade: t.id })}
         />
       )
     }
@@ -157,76 +177,55 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         account={account}
         showAccount={showAccount}
         asset={assetByID.get(t.asset_id)}
-        categories={categories}
-        currentCategory={categoryByID.get(t.category_id ?? 0)}
+        {...categoryEdits(t)}
         selected={actions.selected.has(t.id)}
         focused={focusID === t.id}
         onSelect={() => actions.toggle(t.id)}
-        onCategoryChange={(categoryID) => { void setCategory(t.id, categoryID) }}
-        onNewCategory={newCategory && ((name) => newCategory(name, (c) => { void setCategory(t.id, c.id) }))}
-        onToggleHidden={() => { void update(t.id, { hidden: t.hidden_at == null }) }}
-        onTagClick={filters.setTag}
-        onCreateRule={() => setDialog({ kind: 'rule', tx: t })}
+        onTagClick={filterByTag}
         onSplit={() => setDialog({ kind: 'split', tx: t })}
-        onEditTags={() => setDialog({ kind: 'tags', tx: t })}
-        onEditDetails={() => setDialog({ kind: 'details', tx: t })}
-        onDelete={() => setDialog({ kind: 'delete', tx: t })}
+        onOpen={() => setOpen({ tx: t.id })}
       />
     )
   }
+  const shownTrade = tradeOf(find(open.trade))
+  const shown = find(open.tx)
+  const pageActions = (
+        <>
+          {organizes && (
+            <OrganizeTransactions
+              unsettled={unsettled}
+              accountName={(id) => accountByID.get(id)?.name}
+              onChange={() => {
+                useCategoriesStore.setState({ loaded: false })
+                void fetchCategories()
+                actions.select([])
+                actions.dismiss()
+                reload()
+                refreshTags()
+              }}
+            />
+          )}
+          {scopedAccount?.plaid_item_id && <button type="button" onClick={() => setDialog({ kind: 'sources' })} className="btn">Sources</button>}
+          {scopedAccount && canUpdateBalance(scopedAccount) && (
+            <button type="button" onClick={() => setDialog({ kind: 'balance', account: scopedAccount })} className="btn">Update balance</button>
+          )}
+          <button type="button" onClick={() => setDialog({ kind: 'import' })} className="btn"><Upload size={16} /> Import</button>
+          <button type="button" onClick={() => setDialog({ kind: 'add' })} aria-label="Add transaction" className="btn btn-primary">
+            <Plus size={16} /> Add<span className="max-md:hidden"> transaction</span>
+          </button>
+        </>
+  )
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          {scope
-            ? <h2 className="font-semibold text-ink">Transactions</h2>
-            : <h1 className="text-2xl font-semibold text-ink">Transactions</h1>}
-          <p className="mt-1 text-sm text-sub">{total} total</p>
+      {scope ? (
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+          <h2 className="card-title">Transactions <span className="ml-1 text-sm font-normal text-sub">{total}</span></h2>
+          {scope.assetId === undefined && <div className="flex flex-wrap items-center gap-2">{pageActions}</div>}
         </div>
-        {scope?.assetId === undefined && (
-          <div className="flex flex-wrap items-center gap-2">
-            {organizes && (
-              <OrganizeTransactions
-                unsettled={unsettled}
-                accountName={(id) => accountByID.get(id)?.name}
-                onChange={() => {
-                  useCategoriesStore.setState({ loaded: false })
-                  void fetchCategories()
-                  actions.select([])
-                  actions.dismiss()
-                  reload()
-                  refreshTags()
-                }}
-              />
-            )}
-            {scopedAccount?.plaid_item_id && (
-              <button type="button" onClick={() => setDialog({ kind: 'sources' })} className="link min-h-10 px-2 text-sm">
-                Sources
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => setDialog({ kind: 'import' })}
-              className="btn"
-            >
-              <Upload size={16} /> Import
-            </button>
-            <button
-              type="button"
-              onClick={() => setDialog({ kind: 'add' })}
-              className="btn btn-primary"
-            >
-              <Plus size={16} /> Add transaction
-            </button>
-            {scopedAccount && canUpdateBalance(scopedAccount) && (
-              <button type="button" onClick={() => setDialog({ kind: 'balance', account: scopedAccount })} className="link min-h-10 text-sm">
-                Update balance
-              </button>
-            )}
-          </div>
-        )}
-      </div>
+      ) : (
+        <PageHeader title="Transactions" sub={transactionCount(total)}>{pageActions}</PageHeader>
+      )}
 
       {filters.account && (
         <AccountHeader
@@ -236,54 +235,82 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
         />
       )}
       {error && (
-        <div role="alert" className="note note-error mt-4">
+        <div role="alert" className="note note-error mb-4">
           {error}{scope && <> <button type="button" className="min-h-10 font-medium underline" onClick={reload}>Try again</button></>}
         </div>
       )}
       {filters.spending && <SpendingBanner filters={filters} total={total} spendTotal={spendTotal} />}
       {focusID != null && (
-        <div className="note note-info mt-4 flex flex-wrap items-center gap-2">
+        <div className="note note-info mb-4 flex flex-wrap items-center gap-2">
           <span>Showing transaction #{focusID}.</span>
           <button type="button" onClick={filters.clearFocus} className="font-medium underline hover:text-accent-hover">Show all transactions</button>
         </div>
       )}
 
-      <TransactionFilterBar filters={filters} scoped={scope !== undefined} accounts={accounts} categories={categories} tags={tags} />
+      <section aria-label="Transaction list" className="card">
+        <TransactionFilterBar filters={filters} scoped={scope !== undefined} total={total} accounts={accounts} categories={categories} tags={tags} />
+        {selectedRows.length > 0 && (
+          <BulkActionsBar
+            rows={selectedRows}
+            actions={actions}
+            categories={categories}
+            categoryByID={categoryByID}
+            onNewCategory={newCategory}
+          />
+        )}
+        {transactions.length > 0 ? (
+          <TransactionTable
+            showAccount={showAccount}
+            allSelected={allSelected}
+            onSelectAll={selectable.length > 0 ? () => actions.select(allSelected ? [] : selectable.map((t) => t.id)) : undefined}
+          >
+            {transactions.map(renderRow)}
+          </TransactionTable>
+        ) : loading ? (
+          <div className="empty border-t border-line">Loading…</div>
+        ) : !(error && total === 0) && (
+          <div className="empty border-t border-line">
+            <EmptyTransactions
+              filters={filters}
+              total={total}
+              scope={scope && (scope.assetId === undefined ? 'account' : 'asset')}
+              hasAccounts={accounts.length > 0}
+              onShowPage={() => setPage(Math.min(page, pages - 1))}
+            />
+          </div>
+        )}
+        {(pages > 1 || page > 0) && (
+          <div className="border-t border-line px-3.5 py-3 md:px-5"><Pagination page={page} pages={pages} onPage={setPage} loading={loading} /></div>
+        )}
+      </section>
 
-      {selectedRows.length > 0 && (
-        <BulkActionsBar
-          rows={selectedRows}
-          actions={actions}
-          categories={categories}
+      {shownTrade && (
+        <TradeDrawer
+          trade={shownTrade}
+          account={accountByID.get(shownTrade.security.account_id)}
+          assetByID={assetByID}
           categoryByID={categoryByID}
-          onNewCategory={newCategory}
+          onOpen={(leg) => setOpen({ trade: open.trade, tx: leg.id })}
+          onClose={() => setOpen({})}
         />
       )}
-
-      <TransactionTable
-        showAccount={showAccount}
-        allSelected={allSelected}
-        onSelectAll={selectable.length > 0 ? () => actions.select(allSelected ? [] : selectable.map((t) => t.id)) : undefined}
-      >
-        {transactions.map(renderRow)}
-        {transactions.length === 0 && loading && (
-          <tr><td colSpan={8} className="px-4 py-6 text-center text-soft">Loading…</td></tr>
-        )}
-        {transactions.length === 0 && !loading && !(error && total === 0) && (
-          <tr>
-            <td colSpan={8} className="px-4 py-10 text-center text-sub">
-              <EmptyTransactions
-                filters={filters}
-                total={total}
-                scope={scope && (scope.assetId === undefined ? 'account' : 'asset')}
-                hasAccounts={accounts.length > 0}
-                onShowPage={() => setPage(Math.min(page, pages - 1))}
-              />
-            </td>
-          </tr>
-        )}
-      </TransactionTable>
-      <Pagination page={page} pages={pages} onPage={setPage} loading={loading} />
+      {shown && (
+        <TransactionDrawer
+          tx={shown}
+          account={accountByID.get(shown.account_id)}
+          asset={assetByID.get(shown.asset_id)}
+          {...categoryEdits(shown)}
+          categoryByID={categoryByID}
+          onSplit={() => setDialog({ kind: 'split', tx: shown })}
+          onEdit={() => setDialog({ kind: 'details', tx: shown })}
+          onRecords={() => setDialog({ kind: 'records', tx: shown })}
+          onCreateRule={() => setDialog({ kind: 'rule', tx: shown })}
+          onToggleHidden={() => { void update(shown.id, { hidden: shown.hidden_at == null }) }}
+          onTagClick={filterByTag}
+          onDelete={() => setDialog({ kind: 'delete', tx: shown })}
+          onClose={() => setOpen({ trade: open.trade })}
+        />
+      )}
 
       {dialog?.kind === 'add' && (
         <AddTransactionModal
@@ -319,11 +346,14 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {dialog?.kind === 'split' && (
         <SplitTransactionModal tx={dialog.tx} currency={currencyOf(dialog.tx)} categories={categories} onClose={close} onSaved={reload} />
       )}
-      {dialog?.kind === 'tags' && (
-        <TagEditorModal tx={dialog.tx} suggestions={tags} onClose={close} onSaved={() => { refreshTags(); reload() }} />
-      )}
       {dialog?.kind === 'details' && (
-        <EditDetailsModal tx={dialog.tx} currency={currencyOf(dialog.tx)} onClose={close} onSaved={reload} />
+        <EditDetailsModal
+          tx={dialog.tx}
+          currency={currencyOf(dialog.tx)}
+          suggestions={tags}
+          onClose={close}
+          onSaved={() => { refreshTags(); reload() }}
+        />
       )}
       {dialog?.kind === 'delete' && (
         <DeleteTransactionDialog
@@ -342,7 +372,7 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
           mode="create"
           categories={categories}
           defaults={{
-            pattern: [dialog.tx.merchant_name, dialog.tx.description_clean, dialog.tx.description].map((s) => s?.trim()).find(Boolean) ?? '',
+            pattern: txDisplayName(dialog.tx),
             match_type: 'contains',
             category_id: dialog.tx.category_id ?? undefined,
             // A new rule comes before the existing ones.
@@ -360,7 +390,16 @@ export function TransactionsPage({ scope }: { scope?: Scope }) {
       {dialog?.kind === 'category' && (
         <NewCategoryDialog initialName={dialog.name} onCreated={(c) => { close(); dialog.apply(c) }} onCancel={close} />
       )}
-      {dialog?.kind === 'sources' && scopedAccount && <SourceRecordsModal accountID={scopedAccount.id} onClose={close} />}
+      {dialog?.kind === 'sources' && scopedAccount && <SourceRecordsModal title="Sources" accountID={scopedAccount.id} onClose={close} />}
+      {dialog?.kind === 'records' && (
+        <SourceRecordsModal
+          title="Original records"
+          sub={txDisplayName(dialog.tx)}
+          accountID={dialog.tx.account_id}
+          transactionID={dialog.tx.id}
+          onClose={close}
+        />
+      )}
 
       {actions.outcome && (
         <Toast

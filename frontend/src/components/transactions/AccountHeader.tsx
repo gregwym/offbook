@@ -15,7 +15,7 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
   return (
     <section
       aria-label={`Account ${account.name}`}
-      className="card mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
+      className="card mb-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 card-pad"
     >
       <div className="min-w-0">
         <h2 className="break-words text-base font-semibold text-ink">{account.name}</h2>
@@ -48,7 +48,7 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
           <button
             type="button"
             onClick={onShowAll}
-            className="inline-flex min-h-10 items-center text-sub hover:text-ink"
+            className="btn btn-sm"
           >
             All accounts
           </button>

@@ -3,6 +3,7 @@ import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { txRow } from '../fixtures/transactionRow.mjs'
 
 // Journey for bulk edit (#567): filter to one merchant's rows, select them,
 // set one category, undo, then hide and unhide them, with the server state
@@ -32,7 +33,7 @@ test.describe('transaction bulk edit', () => {
     await page.goto('/transactions')
     await page.getByLabel('Search').fill('Corner Shop')
     await expect(page.getByText('Salary Deposit')).toHaveCount(0)
-    for (const d of shop) await expect(page.getByText(d).locator('visible=true').first()).toBeVisible()
+    for (const d of shop) await expect(txRow(page, d)).toBeVisible()
 
     // Select the filtered page and set one category.
     await page.getByLabel('Select all transactions on this page').check()
@@ -63,7 +64,7 @@ test.describe('transaction bulk edit', () => {
     await expect(page.getByRole('status').filter({ hasText: 'hidden' })).toContainText('2 transactions hidden from spending and budgets.')
     rows = await listShop(cookie)
     expect(rows.map((t) => t.hidden_at != null)).toEqual([true, true, false])
-    await expect(page.locator('span:visible', { hasText: /^hidden$/ })).toHaveCount(2)
+    await expect(page.locator('span:visible', { hasText: /^Hidden$/ })).toHaveCount(2)
     await page.screenshot({ path: testInfo.outputPath('bulk-hidden.png') })
 
     await page.getByLabel('Select Corner Shop 1').check()

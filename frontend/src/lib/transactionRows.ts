@@ -47,6 +47,21 @@ export function tradePartners(transactions: Transaction[]): Map<number, Transact
   return partners
 }
 
+// Trade is a pair with its two sides told apart.
+export type Trade = { security: Transaction; cash: Transaction }
+
+export function tradeSides(a: Transaction, b: Transaction, account?: Account): Trade {
+  const cashID = account?.primary_quote_asset_id
+  return a.asset_id === cashID && b.asset_id !== cashID ? { security: b, cash: a } : { security: a, cash: b }
+}
+
+// tradeTitle names a trade after its security. Two securities, or none, make
+// it just a trade.
+export function tradeTitle({ security }: Trade, asset: Asset | undefined): string {
+  if (!asset || asset.kind === 'fiat' || !/[1-9]/.test(security.amount)) return 'Trade'
+  return `${security.amount.trim().startsWith('-') ? 'Sell' : 'Buy'} ${asset.symbol}`
+}
+
 const uncountedSlugs = new Set(['transfer', 'investments', 'investment-buys', 'investment-sells'])
 
 // uncounted: an unsplit row filed as a transfer or a trade (#461) is already

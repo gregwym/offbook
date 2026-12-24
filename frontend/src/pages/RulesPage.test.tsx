@@ -13,6 +13,14 @@ function pickCategory(name: string) {
   fireEvent.click(screen.getByRole('option', { name }))
 }
 
+// The way to what a run did, and to its undo.
+async function openRuns() {
+  fireEvent.click(await screen.findByRole('button', { name: 'Runs' }))
+  return within(screen.getByRole('dialog', { name: 'Runs' }))
+}
+
+const editRule = (pattern: string) => fireEvent.click(screen.getByRole('button', { name: `Edit "${pattern}"` }))
+
 describe('RulesPage smoke', () => {
   beforeEach(() => {
     resetStores()
@@ -35,16 +43,16 @@ describe('RulesPage smoke', () => {
       }),
     )
     renderPage(<RulesPage />)
-    fireEvent.click(await screen.findByRole('button', { name: 'Preview changes' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-apply' }))
     // A rename-and-tag rule reads as such, not as "re-categorized" (#552).
     expect(await screen.findByText(/^7 transactions: 7 would be renamed, 3 tagged; 2 manual picks stay as they are\./)).toBeTruthy()
     expect(screen.queryByText(/re-categorized|change category/)).toBeNull()
     expect(bodies).toEqual([{ dry_run: true }])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Apply now' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }))
     await waitFor(() => expect(screen.getByText('Updated 7 transactions: 7 renamed, 3 tagged; 2 manual picks stayed as they were.')).toBeTruthy())
     expect(bodies[1]).toEqual({})
-    expect(screen.queryByRole('button', { name: 'Apply now' })).toBeNull()
+    expect(screen.queryByRole('dialog')).toBeNull()
   })
 
   // #565: a committed re-apply offers Undo; undoing reports what came back
@@ -57,10 +65,11 @@ describe('RulesPage smoke', () => {
         const list = applied && undone.length === 0 ? [{ id: 31, origin: 'rules', changed: 12, created_at: '2026-10-21T12:00:00Z' }] : []
         return HttpResponse.json({ data: list, total: list.length })
       }),
-      http.post(`${API}/categorization-rules/apply`, () => {
-        applied = true
+      http.post(`${API}/categorization-rules/apply`, async ({ request }) => {
+        const { dry_run } = (await request.json()) as { dry_run?: boolean }
+        applied = !dry_run
         return HttpResponse.json({
-          data: { scanned: 40, updated: 12, skipped_manual: 0, recategorized: 12, renamed: 0, hidden: 0, tagged: 0, dry_run: false, receipt_id: 31 },
+          data: { scanned: 40, updated: 12, skipped_manual: 0, recategorized: 12, renamed: 0, hidden: 0, tagged: 0, dry_run: !!dry_run, receipt_id: dry_run ? undefined : 31 },
         })
       }),
       http.post(`${API}/changes/:id/undo`, ({ params }) => {
@@ -71,16 +80,18 @@ describe('RulesPage smoke', () => {
       }),
     )
     renderPage(<RulesPage />)
-    expect(screen.queryByRole('button', { name: 'Undo re-apply' })).toBeNull()
-    fireEvent.click(await screen.findByRole('button', { name: 'Re-apply to all transactions' }))
-    expect(await screen.findByText(/Last re-apply changed 12 transactions\./)).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Undo re-apply' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-apply' }))
+    expect(screen.queryByRole('button', { name: 'Runs' })).toBeNull()
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
+    fireEvent.click(screen.getByRole('button', { name: 'Apply changes' }))
+    const runs = await openRuns()
+    expect(runs.getByText('Last re-apply changed 12 transactions.')).toBeTruthy()
+    fireEvent.click(runs.getByRole('button', { name: 'Undo re-apply' }))
     expect(
       await screen.findByText('Undone: 11 transactions are back as they were; 1 transaction changed since then stays as it is.'),
     ).toBeTruthy()
     expect(undone).toEqual(['31'])
-    expect(screen.queryByRole('button', { name: 'Undo re-apply' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Runs' })).toBeNull()
   })
 
   it('offers undo for the last re-apply after a reload, and keeps the offer when it fails', async () => {
@@ -91,7 +102,7 @@ describe('RulesPage smoke', () => {
       http.post(`${API}/changes/:id/undo`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })),
     )
     renderPage(<RulesPage />)
-    expect(await screen.findByText(/Last re-apply changed 1 transaction\./)).toBeTruthy()
+    expect((await openRuns()).getByText('Last re-apply changed 1 transaction.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo re-apply' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not undo that run. Nothing was changed; try again.')
     expect(screen.getByRole('button', { name: 'Undo re-apply' })).toBeTruthy()
@@ -109,10 +120,10 @@ describe('RulesPage smoke', () => {
       }),
     )
     renderPage(<RulesPage />)
-    expect(await screen.findByText('Last bulk edit changed 3 transactions.')).toBeTruthy()
+    expect((await openRuns()).getByText('Last bulk edit changed 3 transactions.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo bulk edit' }))
     expect(await screen.findByText('Undone: 3 transactions are back as they were.')).toBeTruthy()
-    expect(screen.queryByRole('button', { name: 'Undo bulk edit' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Runs' })).toBeNull()
   })
 
   it('shows the draft rule impact in the form before saving', async () => {
@@ -186,8 +197,7 @@ describe('RulesPage smoke', () => {
     expect(await screen.findByText('Renames to Amazon')).toBeTruthy()
     expect(creates[0]).toMatchObject({ pattern: 'AMZN', rename_merchant: 'Amazon', priority: 10 })
 
-    const row = screen.getByText('Renames to Amazon').closest('tr')!
-    fireEvent.click(within(row).getByRole('button', { name: /edit/i }))
+    editRule('AMZN')
     const input = screen.getByLabelText(/Rename merchant to/) as HTMLInputElement
     expect(input.value).toBe('Amazon')
     fireEvent.change(input, { target: { value: '' } })
@@ -242,8 +252,7 @@ describe('RulesPage smoke', () => {
     expect(await screen.findByText('Hides matches')).toBeTruthy()
     expect(creates[0]).toMatchObject({ pattern: 'SWEEP', hide_matches: true })
 
-    const row = screen.getByText('Hides matches').closest('tr')!
-    fireEvent.click(within(row).getByRole('button', { name: /edit/i }))
+    editRule('SWEEP')
     const box = screen.getByLabelText(/Also hide matching transactions/) as HTMLInputElement
     expect(box.checked).toBe(true)
     fireEvent.click(box)
@@ -258,7 +267,7 @@ describe('RulesPage smoke', () => {
     const amazon = { ...fx.rules[0], id: 11, pattern: 'AMAZON', priority: 20 }
     const prime = { ...fx.rules[0], id: 12, pattern: 'AMAZON PRIME', priority: 10 }
     const order = () =>
-      screen.getAllByRole('row').slice(1).map((row) => within(row).getAllByRole('cell')[1].textContent)
+      screen.getAllByRole('button', { name: /^Edit / }).map((b) => b.getAttribute('aria-label')!.slice(6, -1))
 
     it('moves a rule up and saves the whole order', async () => {
       const bodies: unknown[] = []
@@ -344,8 +353,7 @@ describe('RulesPage smoke', () => {
     expect(await screen.findByText('Adds tags: Work trip, reimbursable, vacation')).toBeTruthy()
     expect(creates[0]).toMatchObject({ pattern: 'UBER', add_tags: ['Work trip', 'reimbursable', 'vacation'] })
 
-    const row = screen.getByText(/Adds tags:/).closest('tr')!
-    fireEvent.click(within(row).getByRole('button', { name: /edit/i }))
+    editRule('UBER')
     const input = screen.getByLabelText(/Also add tags/) as HTMLInputElement
     expect(input.value).toBe('Work trip, reimbursable, vacation')
     fireEvent.change(input, { target: { value: '' } })
@@ -402,21 +410,20 @@ describe('RulesPage smoke', () => {
     expect(previews.at(-1)).not.toHaveProperty('category_id')
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
-    const row = (await screen.findByText('Adds tags: reimbursable')).closest('tr')!
-    expect(within(row).getByText('Category unchanged')).toBeTruthy()
+    const row = (await screen.findByText('Adds tags: reimbursable')).closest('li')!
+    expect(within(row).getByText(/Category unchanged/)).toBeTruthy()
     expect(creates[0]).toMatchObject({ pattern: 'UBER', add_tags: ['reimbursable'] })
     expect(creates[0]).not.toHaveProperty('category_id')
 
     // Editing a categorizing rule to keep the category sends clear_category_id.
-    const first = screen.getByText(fx.rule1.pattern).closest('tr')!
-    fireEvent.click(within(first).getByRole('button', { name: /edit/i }))
+    editRule(fx.rule1.pattern)
     pickCategory('Keep current category')
     fireEvent.click(screen.getByLabelText(/Also hide matching transactions/))
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patches).toHaveLength(1))
     expect(patches[0]).toMatchObject({ clear_category_id: true, hide_matches: true })
     expect(patches[0]).not.toHaveProperty('category_id')
-    await waitFor(() => expect(within(screen.getByText(fx.rule1.pattern).closest('tr')!).getByText('Category unchanged')).toBeTruthy())
+    await waitFor(() => expect(within(screen.getByText(fx.rule1.pattern).closest('li')!).getByText(/Category unchanged/)).toBeTruthy())
   })
 
   it('blocks saving a rule tag that is too long', async () => {
@@ -477,18 +484,64 @@ describe('RulesPage smoke', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(await screen.findByText(`Only in ${fx.account1.name}`)).toBeTruthy()
-    expect(screen.getByText(`Only in ${fx.account1.name}`).closest('td')!.textContent).toMatch(/Amount \$10\.00 to \$20\.00/)
+    expect(screen.getByText(`Only in ${fx.account1.name}`).closest('li')!.textContent).toMatch(/Amount \$10\.00 to \$20\.00/)
     expect(creates[0]).toMatchObject({ account_id: fx.account1.id, amount_min: '10', amount_max: '20' })
 
-    const row = screen.getByText(`Only in ${fx.account1.name}`).closest('tr')!
-    fireEvent.click(within(row).getByRole('button', { name: /edit/i }))
+    editRule('AMZN')
     const low = screen.getByLabelText('Lowest amount') as HTMLInputElement
     expect(low.value).toBe('10')
     fireEvent.change(low, { target: { value: '' } })
     fireEvent.change(screen.getByLabelText('Highest amount'), { target: { value: '' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
-    await waitFor(() => expect(screen.getByText(`Only in ${fx.account1.name}`).closest('td')!.textContent).not.toMatch(/Amount/))
+    await waitFor(() => expect(screen.getByText(`Only in ${fx.account1.name}`).closest('li')!.textContent).not.toMatch(/Amount/))
     expect(patches[0]).toMatchObject({ account_id: fx.account1.id, clear_amount_min: true, clear_amount_max: true })
+  })
+})
+
+describe('RulesPage changing a rule', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  it('turns a rule off and on from the list', async () => {
+    let rule = { ...fx.rule1 }
+    server.use(
+      http.get(`${API}/categorization-rules`, () => HttpResponse.json({ data: [rule], total: 1 })),
+      http.patch(`${API}/categorization-rules/:id`, async ({ request }) => {
+        rule = { ...rule, ...((await request.json()) as object) }
+        return HttpResponse.json({ data: rule })
+      }),
+    )
+    renderPage(<RulesPage />)
+    const toggle = await screen.findByRole('button', { name: `"${fx.rule1.pattern}" enabled` })
+    expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    fireEvent.click(toggle)
+    await waitFor(() => expect(toggle).toHaveAttribute('aria-pressed', 'false'))
+    expect(toggle).toHaveTextContent('Disabled')
+    expect(screen.getByText('0 enabled')).toBeTruthy()
+  })
+
+  it('deletes a rule after asking, and says why when it cannot', async () => {
+    let tries = 0
+    server.use(
+      http.delete(`${API}/categorization-rules/:id`, () => {
+        tries++
+        return tries === 1
+          ? HttpResponse.json({ error: 'the database is away', code: 'INTERNAL' }, { status: 500 })
+          : new HttpResponse(null, { status: 204 })
+      }),
+    )
+    renderPage(<RulesPage />)
+    await screen.findByText(fx.rule1.pattern)
+    editRule(fx.rule1.pattern)
+    fireEvent.click(screen.getByRole('button', { name: 'Delete rule' }))
+    expect(tries).toBe(0)
+    const ask = within(screen.getByRole('dialog', { name: 'Delete this rule?' }))
+    fireEvent.click(ask.getByRole('button', { name: 'Delete' }))
+    expect(await ask.findByRole('alert')).toHaveTextContent('the database is away')
+    fireEvent.click(ask.getByRole('button', { name: 'Delete' }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    expect(screen.queryByText(fx.rule1.pattern)).toBeNull()
   })
 })
 
@@ -501,8 +554,7 @@ describe('RulesPage empty state (#627)', () => {
     server.use(http.get(`${API}/categorization-rules`, () => HttpResponse.json({ data: [], total: 0 })))
     renderPage(<RulesPage />)
     fireEvent.click(await screen.findByRole('button', { name: 'Create your first rule' }))
-    expect(screen.queryByRole('button', { name: 'Preview changes' })).toBeNull()
-    expect(screen.queryByRole('button', { name: /re-apply to all transactions/i })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Re-apply' })).toBeNull()
     expect(await screen.findByRole('dialog', { name: 'New rule' })).toBeTruthy()
   })
   it('offers undo for the last automatic run and the owner’s own run', async () => {
@@ -521,12 +573,13 @@ describe('RulesPage empty state (#627)', () => {
       }),
     )
     renderPage(<RulesPage />)
-    expect(await screen.findByText(/Last automatic classification changed 2 transactions\./)).toBeTruthy()
+    expect((await openRuns()).getByText('Last automatic classification changed 2 transactions.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo automatic changes' }))
     await waitFor(() => expect(undone).toEqual(['44']))
     expect(await screen.findByText(/Undone: 2 transactions are back as they were/)).toBeTruthy()
-    expect(screen.queryByText(/Last automatic classification/)).toBeNull()
-    expect(screen.getByText('Last Organize run changed 5 transactions.')).toBeTruthy()
+    const left = await openRuns()
+    expect(left.queryByText(/Last automatic classification/)).toBeNull()
+    expect(left.getByText('Last Organize run changed 5 transactions.')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Undo Organize' }))
     await waitFor(() => expect(undone).toEqual(['44', '43']))
   })

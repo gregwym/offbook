@@ -1,4 +1,5 @@
 import { Fragment, useState } from 'react'
+import { ChevronRight } from 'lucide-react'
 import { useMinWidth } from '../../hooks/useMinWidth'
 import {
   categoryPath, choose, draftTarget, KEEP, number, pick, targetPath, totals, transactions,
@@ -159,7 +160,7 @@ function PickBox({ row, draft, busy, onChange }: Line) {
 
 function Opener({ row, open, toggle }: Line) {
   return <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} transactions for ${row.group.merchant}`}
-    className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-sub hover:text-ink">{open ? '▾' : '▸'}</button>
+    className="icon-btn -mx-1.5 shrink-0"><ChevronRight size={16} className={open ? 'rotate-90' : ''} /></button>
 }
 
 function Merchant({ row, toggle }: Line) {

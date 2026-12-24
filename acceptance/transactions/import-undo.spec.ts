@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser, withQAClient } from '../fixtures/state.mjs'
+import { txAction } from '../fixtures/transactionRow.mjs'
 
 // Journey for Undo Import (IMP-01 / #477): a committed CSV import appears in the
 // account's import history, can be undone after an explicit confirmation, its
@@ -62,10 +63,8 @@ test.describe('undo statement import', () => {
     const later = await importCSV(cookie, accountID, 'september.csv', csv + '\n2026-09-04,Undo Bakery,-3.00')
     expect(later.data.inserted_count).toBe(1)
     await page.reload()
-    await page.getByRole('button', { name: 'More actions for Undo Coffee' }).locator('visible=true').click()
-    await page.getByRole('menuitem', { name: 'Edit details for Undo Coffee' }).click()
-    const details = page.getByRole('dialog', { name: 'Edit details' })
-    await details.getByText('Sources').click()
+    await txAction(page, 'Undo Coffee', 'Original records for Undo Coffee')
+    const details = page.getByRole('dialog', { name: 'Original records' })
     await expect(details.getByRole('button', { name: /september\.csv/ })).toContainText('Same as your entry')
     const source = details.getByRole('button', { name: /Booked$/ })
     await expect(source).toHaveCount(1)

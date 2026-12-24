@@ -33,59 +33,44 @@ test.describe('transactions filters journey', () => {
     await expect(cafe).toBeVisible()
     await expect(page.getByPlaceholder('description or merchant')).toBeVisible()
 
+    // The first transaction is inside the first screen, without scrolling.
     const vp = page.viewportSize()!
-    const toggle = page.getByRole('button', { name: /^Filters/ })
-    const fromInput = page.getByLabel('From', { exact: true })
-    const accountSelect = page.getByRole('combobox', { name: /^Account/ })
-
-    if (vp.width < 768) {
-      // First transaction is inside the first screen, without scrolling.
-      const box = (await cafe.boundingBox())!
-      expect(box.y + box.height, 'first transaction inside the first viewport').toBeLessThanOrEqual(vp.height)
-      await expect(fromInput).toBeHidden()
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      await testInfo.attach(`${testInfo.project.name}-filters-collapsed`, { body: await page.screenshot(), contentType: 'image/png' })
-
-      await toggle.click()
-      await expect(toggle).toHaveAttribute('aria-expanded', 'true')
-      await expect(fromInput).toBeVisible()
-    } else {
-      await expect(toggle).toBeHidden()
-      await expect(fromInput).toBeVisible()
-      // #702: Search spans two columns so its placeholder isn't clipped.
-      const search = page.getByPlaceholder('description or merchant')
-      const fits = await search.evaluate((el) => {
-        const input = el as HTMLInputElement
-        const ctx = document.createElement('canvas').getContext('2d')!
-        const cs = getComputedStyle(input)
-        ctx.font = `${cs.fontSize} ${cs.fontFamily}`
-        const pad = parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight)
-        return ctx.measureText(input.placeholder).width + pad <= input.clientWidth
-      })
-      expect(fits, 'search placeholder fits its input').toBe(true)
-    }
+    const box = (await cafe.boundingBox())!
+    expect(box.y + box.height, 'first transaction inside the first viewport').toBeLessThanOrEqual(vp.height)
+    // #702: the search placeholder isn't clipped.
+    const search = page.getByPlaceholder('description or merchant')
+    const fits = await search.evaluate((el) => {
+      const input = el as HTMLInputElement
+      const ctx = document.createElement('canvas').getContext('2d')!
+      const hint = getComputedStyle(input, '::placeholder')
+      ctx.font = `${hint.fontSize} ${hint.fontFamily}`
+      const cs = getComputedStyle(input)
+      return ctx.measureText(input.placeholder).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) <= input.clientWidth
+    })
+    expect(fits, 'search placeholder fits its input').toBe(true)
     // #702: two rows fit on one page, so there is no pager.
     await expect(page.getByRole('navigation', { name: 'Pagination' })).toHaveCount(0)
 
-    // The revealed filters work: narrowing to one account hides the other's row.
-    await accountSelect.selectOption({ label: 'Filter Savings' })
+    // The other filters are one press away and apply at once.
+    await page.getByRole('button', { name: 'Filters', exact: true }).click()
+    const filters = page.getByRole('dialog', { name: 'Filters' })
+    await expect(filters.getByLabel('From')).toBeVisible()
+    await filters.getByLabel('Account').selectOption({ label: 'Filter Savings' })
+    await testInfo.attach(`${testInfo.project.name}-filters-open`, { body: await page.screenshot(), contentType: 'image/png' })
+    await filters.getByRole('button', { name: 'Show 1 transaction', exact: true }).click()
+    await expect(filters).toBeHidden()
     await expect(interest).toBeVisible()
     await expect(page.getByText('QAFILT Corner Cafe').locator('visible=true')).toHaveCount(0)
-    if (vp.width < 768) {
-      await expect(toggle).toContainText('· 1')
-      // #554: folding the panel leaves a removable chip for the live filter,
-      // and the filtered list starts on the first screen.
-      await toggle.click()
-      await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-      await expect(page.getByRole('button', { name: 'Remove filter Account: Filter Savings' })).toBeVisible()
-      const box = (await interest.boundingBox())!
-      expect(box.y + box.height, 'filtered row inside the first viewport').toBeLessThanOrEqual(vp.height)
-      await testInfo.attach(`${testInfo.project.name}-filter-chip`, { body: await page.screenshot(), contentType: 'image/png' })
-    }
+    // #554: a removable chip shows the live filter, and the filtered list
+    // starts on the first screen.
+    await expect(page.getByRole('button', { name: 'Filters · 1' })).toBeVisible()
+    await expect(page.getByRole('button', { name: 'Remove filter Account: Filter Savings' })).toBeVisible()
+    const filtered = (await interest.boundingBox())!
+    expect(filtered.y + filtered.height, 'filtered row inside the first viewport').toBeLessThanOrEqual(vp.height)
     await testInfo.attach(`${testInfo.project.name}-filters-applied`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // Search stays up front and combines with the account filter.
-    await page.getByPlaceholder('description or merchant').fill('nomatch-zzz')
+    await search.fill('nomatch-zzz')
     await expect(page.getByText('No transactions match these filters.')).toBeVisible()
     // #702: an empty result has no Prev/Next noise under it.
     await expect(page.getByRole('navigation', { name: 'Pagination' })).toHaveCount(0)

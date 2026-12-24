@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
+import { closeTx, txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // Daily review (#569): a user fixes a statement row's merchant and adds a
 // note from the row menu. The fixed name shows in the list and Top merchants,
@@ -31,12 +32,9 @@ test.describe('edit details journey', () => {
     await signIn(page, user.email, user.password)
     await page.goto('/transactions')
     const label = 'QAEDIT SQ *BLUE BTL 0412'
-    await expect(page.getByText(label).locator('visible=true').first()).toBeVisible()
+    await expect(txRow(page, label)).toBeVisible()
 
-    await page.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-    const menu = page.getByRole('menu', { name: `Actions for ${label}` })
-    await expect(menu.getByRole('menuitem').first()).toHaveText('Edit details')
-    await menu.getByRole('menuitem', { name: `Edit details for ${label}` }).click()
+    await txAction(page, label, `Edit details for ${label}`)
 
     const dlg = page.getByRole('dialog', { name: 'Edit details' })
     await expect(dlg).toBeVisible()
@@ -53,45 +51,36 @@ test.describe('edit details journey', () => {
     await save.click()
     await expect(dlg).toBeHidden()
 
-    // The list leads with the fixed merchant (#579): it is the row's bold
-    // name, and the bank string is still on screen (Bank description column on
-    // desktop, the meta line on a phone).
-    const row = page.locator('tbody tr').filter({ hasText: label })
-    await expect(row.locator('td:nth-child(3) span.font-medium')).toHaveText('Blue Bottle Coffee')
-    await expect(row.getByText(label, { exact: true }).locator('visible=true').first()).toBeVisible()
+    // Saving returns to the transaction: its name is the fixed merchant (#579),
+    // with the note and the bank's own words below.
+    const drawer = page.getByRole('dialog', { name: `Transaction ${label}` })
+    await expect(drawer.getByRole('heading', { name: 'Blue Bottle Coffee' })).toBeVisible()
+    await expect(drawer.getByText(label, { exact: true })).toBeVisible()
+    await expect(drawer.getByText('Coffee with Sam — expense it')).toBeVisible()
+    await testInfo.attach(`${testInfo.project.name}-drawer-with-note`, { body: await page.screenshot(), contentType: 'image/png' })
+    await closeTx(page)
+    const row = txRow(page, label)
+    await expect(row.getByText('Blue Bottle Coffee', { exact: true })).toBeVisible()
+    await expect(row.getByText('Note: Coffee with Sam — expense it')).toHaveCount(1)
     // The category picker ends in an ellipsis inside its own box rather than
     // being cut under the chevron, and doesn't push the row wider (#579).
     const picker = row.getByRole('button', { name: `Category for ${label}` }).locator('visible=true')
     const fit = await picker.evaluate((el) => {
       const text = el.querySelector('span.truncate')!
       const cs = getComputedStyle(text)
-      const cell = el.closest('td')!.getBoundingClientRect()
+      const cell = el.closest('[role=cell]')!.getBoundingClientRect()
       const box = el.getBoundingClientRect()
-      return { overflow: cs.textOverflow, inside: box.right <= cell.right + 1 && box.left >= cell.left - 1 }
+      return { overflow: cs.textOverflow, inside: box.right <= cell.right + 1 && text.getBoundingClientRect().left >= cell.left }
     })
     expect(fit.overflow, 'category picker truncates with an ellipsis').toBe('ellipsis')
     expect(fit.inside, 'category picker stays inside its cell').toBe(true)
     // …but only names longer than the row: a phone reads the whole category
     // without opening the picker (#590).
     await expectPickerReadable(page, label, 'Uncategorized')
-    const vp = page.viewportSize()!
-    let chip
-    if (vp.width < 768) {
-      // No hover on a phone: the note is written out under the row and is
-      // itself the tap target; the row stays compact.
-      chip = row.getByRole('button', { name: 'Coffee with Sam — expense it' })
-      await expect(chip).toBeVisible()
-      const box = (await row.boundingBox())!
-      expect(box.height, 'row with a note on a phone').toBeLessThanOrEqual(150)
-    } else {
-      chip = row.getByRole('button', { name: /^Note: Coffee with Sam/ })
-      await expect(chip).toBeVisible()
-      await expect(chip).toHaveAttribute('title', 'Coffee with Sam — expense it')
-    }
+    expect((await row.boundingBox())!.height, 'row with a note').toBeLessThanOrEqual(120)
     await testInfo.attach(`${testInfo.project.name}-row-with-note`, { body: await page.screenshot(), contentType: 'image/png' })
     await expectNoOverflow(page)
-    await chip.click()
-    await expect(dlg).toBeVisible()
+    await txAction(page, label, `Edit details for ${label}`)
     await expect(dlg.getByLabel('Merchant')).toHaveValue('Blue Bottle Coffee')
     await dlg.getByRole('button', { name: 'Cancel' }).click()
     await expect(dlg).toBeHidden()
@@ -112,8 +101,7 @@ test.describe('edit details journey', () => {
     await expectPickerReadable(page, label, 'Food & Dining')
     await expectPickerReadable(page, 'QAEDIT SQ *BLUE BTL 0415', 'Food & Dining')
     await testInfo.attach(`${testInfo.project.name}-categorised-rows`, { body: await page.screenshot(), contentType: 'image/png' })
-    await page.getByRole('button', { name: `More actions for ${label}` }).locator('visible=true').click()
-    await page.getByRole('menu').getByRole('menuitem', { name: `Edit details for ${label}` }).click()
+    await txAction(page, label, `Edit details for ${label}`)
     await dlg.getByLabel('Merchant').fill('')
     await dlg.getByRole('button', { name: 'Save' }).click()
     await expect(dlg).toBeHidden()
@@ -125,21 +113,15 @@ test.describe('edit details journey', () => {
 })
 
 // expectPickerReadable: the row's category picker shows its whole name (no
-// ellipsis), and on a phone the More actions button beside it stays
-// on screen and at least 40px (#590).
+// ellipsis), and the arrow that opens the row stays on screen (#590).
 async function expectPickerReadable(page: Page, label: string, category: string) {
-  const row = page.locator('tbody tr').filter({ hasText: label })
+  const row = txRow(page, label)
   const picker = row.getByRole('button', { name: `Category for ${label}` }).locator('visible=true')
   await expect(picker.locator('span.truncate')).toHaveText(category)
   await expect(picker).toHaveAttribute('title', category)
   const fits = await picker.locator('span.truncate').evaluate((el) => el.scrollWidth <= el.clientWidth)
   expect(fits, `"${category}" fits its picker`).toBe(true)
-  const vp = page.viewportSize()!
-  if (vp.width >= 768) return
-  const more = row.getByRole('button', { name: /^More actions for / }).locator('visible=true')
-  await expect(more).toBeInViewport({ ratio: 1 })
-  const box = (await more.boundingBox())!
-  expect(Math.min(box.width, box.height), 'More actions target size').toBeGreaterThanOrEqual(40)
+  await expect(row.getByRole('button', { name: `Open ${label}` })).toBeInViewport({ ratio: 1 })
 }
 
 async function spending(cookie: string) {
