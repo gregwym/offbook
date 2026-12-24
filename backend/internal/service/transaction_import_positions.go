@@ -129,7 +129,7 @@ func (s *TransactionService) statementMayIncludeSecurities(ctx context.Context, 
 
 // readPosition finds the asset a reported holding names. A holding that could
 // not be read or matched carries the reason in Error.
-func (s *TransactionService) readPosition(ctx context.Context, p ingestion.ParsedPosition) (*model.Asset, PositionPreview, error) {
+func (s *TransactionService) readPosition(ctx context.Context, account *model.Account, p ingestion.ParsedPosition) (*model.Asset, PositionPreview, error) {
 	pv := PositionPreview{
 		Line: p.Line, Symbol: p.Symbol, Name: p.Name, AssetKind: p.AssetKind,
 		Quantity: p.Quantity, Price: p.Price, Value: p.Value, AsOf: p.AsOf,
@@ -144,6 +144,14 @@ func (s *TransactionService) readPosition(ctx context.Context, p ingestion.Parse
 	} else if err != nil {
 		return nil, pv, fmt.Errorf("resolve asset %s: %w", p.Symbol, err)
 	}
+	if asset != nil {
+		pv.AssetKind = asset.Kind
+	} else if pv.AssetKind == "" {
+		pv.AssetKind = model.AssetKindEquity
+		if account.AccountType == "crypto" {
+			pv.AssetKind = model.AssetKindCrypto
+		}
+	}
 	return asset, pv, nil
 }
 
@@ -153,7 +161,7 @@ func (s *TransactionService) previewPositions(ctx context.Context, userID int64,
 		return nil
 	}
 	for _, p := range ext.Positions {
-		asset, pv, err := s.readPosition(ctx, p)
+		asset, pv, err := s.readPosition(ctx, account, p)
 		if err != nil {
 			return err
 		}
@@ -215,7 +223,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 	}
 	var targets []target
 	for _, p := range ext.Positions {
-		asset, pv, err := s.readPosition(ctx, p)
+		asset, pv, err := s.readPosition(ctx, account, p)
 		if err != nil {
 			return err
 		}
@@ -228,7 +236,7 @@ func (s *TransactionService) commitPositions(ctx context.Context, userID int64, 
 			if display == "" {
 				display = p.Symbol
 			}
-			if asset, err = s.assetRepo.EnsureBySymbolKind(ctx, p.Symbol, p.AssetKind, display); err != nil {
+			if asset, err = s.assetRepo.EnsureBySymbolKind(ctx, p.Symbol, pv.AssetKind, display); err != nil {
 				return fmt.Errorf("ensure asset %s: %w", p.Symbol, err)
 			}
 		}

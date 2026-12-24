@@ -422,12 +422,7 @@ func (r *DashboardRepository) Accounts(ctx context.Context, accounts AccountSet)
 		LEFT JOIN LATERAL (
 		       SELECT (o.as_of AT TIME ZONE 'UTC')::date AS checked_on
 		       FROM account_balance_observations o
-		       JOIN assets held ON held.id = o.asset_id
 		       WHERE o.account_id = a.id AND o.asset_id = p.asset_id AND o.user_id = a.user_id
-		         -- A Plaid transaction drain also records cached cash as 'plaid'.
-		         -- Only its non-fiat quantities identify a holdings snapshot unambiguously.
-		         AND (o.source IN ('manual', 'statement', 'csv', 'pdf', 'photo')
-		              OR (o.source = 'plaid' AND held.kind <> 'fiat'))
 		       ORDER BY o.as_of DESC LIMIT 1
 		   ) seen ON TRUE
 		WHERE a.deleted_at IS NULL AND `+condition+`

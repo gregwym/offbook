@@ -33,7 +33,7 @@ export function StatementHoldings({ result, currency }: { result: ImportResult; 
   if (positions.length === 0 && !balance) return null
   return (
     <section aria-label="Statement holdings" className="space-y-2 rounded-lg border border-line p-3">
-      <h3 className="text-sm font-medium text-ink">Holdings &amp; balance from this statement</h3>
+      <h3 className="text-sm font-medium text-ink">Holdings &amp; balance from this {result.source === 'csv' ? 'file' : 'statement'}</h3>
       {balance && (
         <p className="text-sm text-body">
           Closing balance <AmountDisplay amount={balance.reported} currency={currency} signed /> as of{' '}

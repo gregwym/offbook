@@ -58,7 +58,7 @@ func TestHouseholdSharedBalanceDate(t *testing.T) {
 	checkDate("")
 	observe(stock, 5, 9, "plaid")
 	checkDate("")
-	observe(usd, 5, 200, "statement")
+	observe(usd, 5, 200, "plaid")
 	checkDate("2026-11-05")
 
 	a.share(t, account, model.VisibilityPrivate)

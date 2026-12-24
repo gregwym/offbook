@@ -348,3 +348,60 @@ func TestImportStatement_LiabilityClosingBalanceSigned(t *testing.T) {
 		})
 	}
 }
+
+// A holdings export states units and cash. Importing it adds reports to compare
+// with and no money movement, and Undo takes them back (#720).
+func TestImportHoldingsExport(t *testing.T) {
+	svc, userID, accountID, db := newAtomicImportSvc(t)
+	if err := db.Model(&model.Account{}).Where("id = ?", accountID).Update("account_type", "crypto").Error; err != nil {
+		t.Fatal(err)
+	}
+	symbol := "H" + time.Now().Format("150405000000")
+	t.Cleanup(func() { db.Unscoped().Where("symbol = ?", symbol).Delete(&model.Asset{}) })
+	t.Cleanup(func() { db.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}) })
+	t.Cleanup(func() { db.Where("account_id = ?", accountID).Delete(&model.AccountBalanceObservation{}) })
+
+	file := "Symbol,Quantity,Price,Market Value,As Of\n" + symbol + ",10,100,1000,2026-05-31\nCash,,,25.50,2026-05-31\n"
+	doc := ingestion.Document{Filename: "positions.csv", MIME: "text/csv", Data: []byte(file)}
+	ext, err := ingestion.CSVExtractor{}.Extract(t.Context(), doc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	preview, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p := preview.Positions; len(p) != 1 || p[0].AssetKind != model.AssetKindCrypto || p[0].Effect == nil || preview.NewCount != 0 {
+		t.Fatalf("preview = %+v", preview)
+	}
+	if _, err := svc.ImportDocument(t.Context(), userID, accountID, doc, ext, true); err != nil {
+		t.Fatal(err)
+	}
+	reports := func() string {
+		var rows []model.AccountBalanceObservation
+		if err := db.Where("account_id = ?", accountID).Order("report_kind DESC").Find(&rows).Error; err != nil {
+			t.Fatal(err)
+		}
+		out := ""
+		for _, r := range rows {
+			out += fmt.Sprintf("%s %s %s;", r.ReportKind, r.ObservedQuantity, r.AsOf.UTC().Format(time.DateOnly))
+		}
+		return out
+	}
+	if got, want := reports(), "position 10 2026-05-31;closing 25.5 2026-05-31;"; got != want {
+		t.Fatalf("reports = %s, want %s", got, want)
+	}
+	if n := liveTxnCount(t, db, accountID); n != 0 {
+		t.Fatalf("a snapshot posted %d entries", n)
+	}
+	history, err := svc.ListImportHistory(t.Context(), userID, accountID)
+	if err != nil || len(history) != 1 || !history[0].CanUndo {
+		t.Fatalf("history = %+v, err %v", history, err)
+	}
+	if _, err := svc.UndoImport(t.Context(), userID, history[0].JobID); err != nil {
+		t.Fatal(err)
+	}
+	if got := reports(); got != "" {
+		t.Fatalf("after undo: %s", got)
+	}
+}

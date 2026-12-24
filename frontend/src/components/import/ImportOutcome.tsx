@@ -7,7 +7,7 @@ export function ImportOutcome({ result }: { result: ImportResult }) {
   const rows = result.rows.filter(isUnread)
   const positions = (result.positions ?? []).filter(isUnread)
   const count = result.inserted_count
-  const saved = count > 0 ? `Imported ${count} transaction${count === 1 ? '' : 's'}.` : 'Statement saved.'
+  const saved = count > 0 ? `Imported ${count} transaction${count === 1 ? '' : 's'}.` : result.source === 'csv' ? 'Holdings saved.' : 'Statement saved.'
   return (
     <section aria-label="Import result" className="space-y-2 text-sm">
       <p role="status" className="note note-ok">

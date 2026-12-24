@@ -217,6 +217,31 @@ describe('ReconciliationPage', () => {
     }
   })
 
+  it.each([
+    ['all', 2, '2 adjustments recorded. The ledger has been updated.'],
+    ['the first only', 1, '1 of 2 adjustments recorded. Check the updated report before confirming the rest.'],
+  ])('settles several differences in one step (%s)', async (_, accepted, notice) => {
+    const posted: number[] = []
+    const at = (id: number, difference: string) => ({
+      ...flagged.checkpoints[1], observation_id: id, latest: true, ledger: '0', observed_quantity: difference, difference,
+      current: '0', after: difference, can_confirm: true, kind: undefined, transaction_id: null,
+    })
+    server.use(
+      http.get('/api/v1/accounts/:id/reconciliation', () => HttpResponse.json({ data: { ...reconciliationReport, checkpoints: [at(7, '10'), at(8, '25')] } })),
+      http.post('/api/v1/accounts/:id/reconciliation/adjustment', async ({ request }) => {
+        posted.push(((await request.json()) as { observation_id: number }).observation_id)
+        return HttpResponse.json({}, { status: posted.length > accepted ? 409 : 201 })
+      }),
+    )
+    renderReconciliation()
+    fireEvent.click(await screen.findByRole('button', { name: 'Preview all adjustments' }))
+    expect(screen.getByRole('region', { name: '2 differences' })).toHaveTextContent('Today $0.00 → $25.00')
+    expect(posted).toEqual([])
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm 2 adjustments' }))
+    expect(await screen.findByText(notice)).toBeVisible()
+    expect(posted).toEqual([7, 8])
+  })
+
   it('lists unmatched transfers under a mismatched checkpoint and links each row to the transaction', async () => {
     const report = {
       ...reconciliationReport,

@@ -25,7 +25,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   const symbol = (id: number) => id === account.primary_quote_asset_id ? account.currency
     : account.positions?.find((p) => p.asset_id === id)?.symbol ?? assets.find((a) => a.id === id)?.symbol ?? `Asset #${id}`
   const [importing, setImporting] = useState(false)
-  const [preview, setPreview] = useState<number | null>(null)
+  const [preview, setPreview] = useState<number | 'all' | null>(null)
   const [posting, setPosting] = useState(false)
   const [notice, setNotice] = useState('')
   const [report, setReport] = useState<ReconciliationReport | null>(null)
@@ -65,15 +65,21 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
     }
   }
 
-  const confirm = async (cp: ReconciliationCheckpoint) => {
+  const confirm = async (cps: ReconciliationCheckpoint[]) => {
     if (posting) return
     setPosting(true)
     setNotice('')
+    let done = 0
     try {
-      await confirmDifference(accountId, cp)
-      setNotice('Adjustment recorded. The ledger has been updated.')
+      for (const cp of cps) {
+        await confirmDifference(accountId, cp)
+        done++
+      }
+      setNotice(done === 1 ? 'Adjustment recorded. The ledger has been updated.' : `${done} adjustments recorded. The ledger has been updated.`)
     } catch {
-      setNotice('Could not confirm this difference. Check the updated report before trying again.')
+      setNotice(done === 0
+        ? 'Could not confirm this difference. Check the updated report before trying again.'
+        : `${done} of ${cps.length} adjustments recorded. Check the updated report before confirming the rest.`)
     } finally {
       setPreview(null)
       setReport(null)
@@ -84,6 +90,8 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
   }
   const unverified = report?.statement_status === 'unverified'
   const differences = report?.checkpoints.filter((cp) => cp.latest && !cp.cutoff_uncertain && cp.difference && cp.difference !== '0') ?? []
+
+  const confirmable = differences.filter((cp) => cp.can_confirm)
 
   const refresh = () => {
     setPreview(null)
@@ -145,7 +153,17 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
         </p>
       )}
 
-      {differences.map((cp) => (
+      {confirmable.length > 1 && (
+        <AllDifferences
+          differences={confirmable}
+          symbol={symbol}
+          posting={posting}
+          previewing={preview === 'all'}
+          onPreview={(open) => setPreview(open ? 'all' : null)}
+          onConfirm={() => void confirm(confirmable)}
+        />
+      )}
+      {preview !== 'all' && differences.map((cp) => (
         <Difference
           key={cp.observation_id}
           cp={cp}
@@ -155,7 +173,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
           posting={posting}
           previewing={preview === cp.observation_id}
           onPreview={(open) => setPreview(open ? cp.observation_id : null)}
-          onConfirm={() => void confirm(cp)}
+          onConfirm={() => void confirm([cp])}
         />
       ))}
 
@@ -266,6 +284,53 @@ function Standing({ total, unit, named, checkpoints }: {
 function Gap({ value, unit }: { value: string | undefined; unit: string }) {
   if (value === '0') return <span className="text-gain">None</span>
   return <span className="text-warn"><Quantity value={value} unit={unit} /></span>
+}
+
+// AllDifferences settles every reported balance the ledger does not reach in
+// one step, such as the holdings of a newly imported file.
+function AllDifferences({ differences, symbol, posting, previewing, onPreview, onConfirm }: {
+  differences: ReconciliationCheckpoint[]
+  symbol: (id: number) => string
+  posting: boolean
+  previewing: boolean
+  onPreview: (open: boolean) => void
+  onConfirm: () => void
+}) {
+  const count = differences.length
+  return (
+    <section className="card overflow-clip" aria-labelledby="all-differences">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-3 md:px-5">
+        <h2 id="all-differences" className="card-title">{count} differences</h2>
+        {!previewing && <button type="button" disabled={posting} onClick={() => onPreview(true)} className="btn btn-sm">Preview all adjustments</button>}
+      </div>
+      {previewing && <>
+        <ul className="border-t border-line">
+          {differences.map((cp) => {
+            const unit = symbol(cp.asset_id)
+            return (
+              <li key={cp.observation_id} className="flex items-baseline justify-between gap-3 border-b border-line px-3.5 py-2.5 md:px-5">
+                <span className="min-w-0 wrap-anywhere">
+                  <span className="font-medium text-ink">{unit}</span>
+                  <span className="block text-xs text-sub">{cp.as_of.slice(0, 10)}</span>
+                </span>
+                <span className="text-right">
+                  <Quantity value={cp.difference} unit={unit} />
+                  <span className="block text-xs text-sub">Today <Quantity value={cp.current} unit={unit} /> → <Quantity value={cp.after} unit={unit} /></span>
+                </span>
+              </li>
+            )
+          })}
+        </ul>
+        <div className="space-y-3 px-3.5 py-3 md:px-5">
+          <p className="text-[0.8125rem] text-sub">Each is posted on the day of its report. This affects net worth from that date, not income or spending.</p>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={posting} onClick={onConfirm} className="btn btn-primary">{posting ? 'Recording…' : `Confirm ${count} adjustments`}</button>
+            <button type="button" disabled={posting} onClick={() => onPreview(false)} className="btn">Cancel</button>
+          </div>
+        </div>
+      </>}
+    </section>
+  )
 }
 
 // Difference is a reported balance the ledger does not reach: what may explain

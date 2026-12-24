@@ -57,6 +57,7 @@ func importAccount(c *gin.Context) (int64, bool) {
 //
 // The registry selects an extractor by the upload's MIME type (CSV-only in
 // phase 1). Omitted *_col fields are auto-detected from common header aliases.
+// A file that lists holdings instead is recognized when no column is named.
 // The response is an ImportResult: per-row new/duplicate/error classification
 // plus totals. A preview run writes nothing.
 func (h *TransactionHandler) Import(c *gin.Context) {

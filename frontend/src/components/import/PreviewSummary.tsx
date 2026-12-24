@@ -43,9 +43,9 @@ export function PreviewSummary({
 
   return (
     <div className="space-y-3">
-      <div className="flex flex-wrap gap-2 text-xs">
-        <Pill className="border-gain/30 bg-gain-wash text-gain">{result.new_count} new</Pill>
-        <Pill className="border-stroke bg-muted text-sub">{result.duplicate_count} duplicate</Pill>
+      <div className="flex flex-wrap gap-2 text-xs empty:hidden">
+        {rows.length > 0 && <Pill className="border-gain/30 bg-gain-wash text-gain">{result.new_count} new</Pill>}
+        {rows.length > 0 && <Pill className="border-stroke bg-muted text-sub">{result.duplicate_count} duplicate</Pill>}
         {result.error_count > 0 && (
           <Pill className="border-loss/30 bg-loss-wash text-loss">{result.error_count} skipped</Pill>
         )}
@@ -67,7 +67,7 @@ export function PreviewSummary({
       <StatementHoldings result={result} currency={currency} />
 
       {/* Nothing here clips, so a list opened from the last row stays whole. */}
-      <div className="border-b border-line">
+      {rows.length > 0 && <div className="border-b border-line">
         <table className="w-full text-left text-sm">
           <thead className="table-head">
             <tr>
@@ -153,7 +153,7 @@ export function PreviewSummary({
             })}
           </tbody>
         </table>
-      </div>
+      </div>}
       {rows.length > sample.length && (
         <p className="text-xs text-sub">Showing {sample.length} of {rows.length} rows.</p>
       )}

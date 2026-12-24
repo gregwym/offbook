@@ -71,14 +71,14 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 	}
 
 	var transactionRequests atomic.Int32
+	var reported atomic.Value // the balance the bank reports for the unchecked account, if any
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		if r.URL.Path == "/accounts/get" {
-			// The bank reports the accounts without a balance.
 			accounts := []map[string]any{}
-			for _, id := range []string{checkedPlaidID, uncheckedPlaidID} {
+			for id, balance := range map[string]any{checkedPlaidID: nil, uncheckedPlaidID: reported.Load()} {
 				accounts = append(accounts, map[string]any{"account_id": id, "name": id, "type": "depository", "subtype": "checking",
-					"balances": map[string]any{"current": nil, "iso_currency_code": "USD"}})
+					"balances": map[string]any{"current": balance, "iso_currency_code": "USD"}})
 			}
 			_ = json.NewEncoder(w).Encode(map[string]any{"accounts": accounts, "request_id": "synthetic-provider",
 				"item": map[string]any{"item_id": itemID, "products": []string{"transactions"}, "consented_products": []string{"transactions"}}})
@@ -162,6 +162,13 @@ func TestHouseholdSharedBalanceDate_TransactionOnlySync(t *testing.T) {
 		if err != nil || !fold.Equal(decimal.RequireFromString(want[acct.ID].Balance)) {
 			t.Fatalf("reconciled account %d: %s, err %v", acct.ID, fold, err)
 		}
+	}
+	// A balance the bank does report dates that account, zero included (#740).
+	reported.Store(0.0)
+	a.send(t, owner, http.MethodPost, "/plaid/items/"+itemID+"/sync", "")
+	want[unchecked.ID] = summary{unchecked.ID, "0", time.Now().UTC().Format(time.DateOnly)}
+	if after := read(); !reflect.DeepEqual(after, want) {
+		t.Fatalf("after a reported balance: got %+v, want %+v", after, want)
 	}
 	a.share(t, checked, model.VisibilityPrivate)
 	delete(want, checked.ID)

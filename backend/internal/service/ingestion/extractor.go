@@ -60,8 +60,8 @@ type Extraction struct {
 	// balance or "total debits") used to reconcile the row sum (ADR-0019 §3).
 	// Empty for CSV, which carries no document-level total. decimal strings.
 	DocTotals []string `json:"doc_totals,omitempty"`
-	// Positions are brokerage holdings read from the statement (#375); empty
-	// for CSV and bank statements. Re-validated like Rows.
+	// Positions are holdings read from a brokerage statement (#375) or a
+	// holdings export (#720). Re-validated like Rows.
 	Positions []ParsedPosition `json:"positions,omitempty"`
 	// ClosingBalance is the statement's reported account balance (signed
 	// account value: negative for amounts owed, positive for a liability in
@@ -174,9 +174,15 @@ func (CSVExtractor) Handles(mime string) bool {
 	}
 }
 
-// Extract parses the document bytes as CSV. doc.CSVMapping (when non-empty)
-// overrides column auto-detection.
+// Extract parses the document bytes as CSV: a list of holdings, or else
+// transactions. doc.CSVMapping (when non-empty) names the columns of the latter.
 func (CSVExtractor) Extract(_ context.Context, doc Document) (*Extraction, error) {
+	if doc.CSVMapping == (ColumnMapping{}) {
+		year, month, day := time.Now().Date()
+		if ext, ok, err := readHoldings(doc.Data, time.Date(year, month, day, 0, 0, 0, 0, time.UTC)); ok {
+			return ext, err
+		}
+	}
 	res, err := Parse(bytes.NewReader(doc.Data), doc.CSVMapping)
 	if err != nil {
 		return nil, err
