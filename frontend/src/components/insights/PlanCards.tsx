@@ -6,6 +6,7 @@ import { AmountDisplay } from '../AmountDisplay'
 import { CardFoot, CardHeader } from '../CardHeader'
 import { CategoryIcon } from '../CategoryIcon'
 import { DateDisplay } from '../DateDisplay'
+import { LoadFailed } from '../LoadFailed'
 import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
 
@@ -22,13 +23,15 @@ function useFirst<T>(items: T[]) {
   return { shown: all ? items : items.slice(0, LIMIT), more }
 }
 
-export function BudgetsCard({ data }: { data: InsightsData }) {
+export function BudgetsCard({ data, retry }: { data: InsightsData; retry: () => void }) {
   const over = data.budgets.filter((b) => b.pct > 1).length
   const { shown, more } = useFirst(data.budgets)
   return (
     <section aria-label="Budgets" className="card card-pad flex flex-col">
       <CardHeader title="Budgets" detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
-      {data.budgets.length === 0 ? (
+      {data.failed.has('budgets') ? (
+        <LoadFailed what="budgets" retry={retry} />
+      ) : data.budgets.length === 0 ? (
         <p className="empty">No active budgets — create one to start tracking spend.</p>
       ) : (
         <ul className="@container mt-3 space-y-3.5">

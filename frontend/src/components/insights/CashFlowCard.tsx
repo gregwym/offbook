@@ -40,7 +40,7 @@ function Flow({ data, view }: { data: InsightsData; view: MonthView }) {
   const periods = byMonth(activeMonths(view.flow))
   // The way back to this month stays in every state of the card.
   const back = (at: string) => view.month && <ThisMonth onChange={view.setMonth} className={at} />
-  if (view.failed) return <><MonthFailed view={view} what="cash flow" />{back('self-center')}</>
+  if (view.failed('cash_flow')) return <><MonthFailed view={view} what="cash flow" />{back('self-center')}</>
   if (view.waiting('cash_flow')) return <><p className="empty" role="status">Loading…</p>{back('self-center')}</>
   if (periods.length === 0) return <><p className="empty">Not enough history yet.</p>{back('self-center')}</>
   const on = reading.at == null ? undefined : periods[reading.at]

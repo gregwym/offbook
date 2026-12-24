@@ -76,13 +76,14 @@ export type InsightsData = {
   goals: SavingsGoal[]
   accounts: InsightsAccountRow[]
   pending: ReadonlySet<DepthKey>
+  // Parts that could not be read. Their rows are empty without meaning none.
+  failed: ReadonlySet<DepthKey | 'budgets'>
 } & Depth
 
-// Spending depth (#367) — each fetched on its own so a failure degrades just
-// that band instead of blanking the page (empty array = no data or the fetch
-// failed), and arriving after the page is shown (#814): these are the slowest
-// reads, so the page doesn't wait for them. A key in `pending` is still on
-// its way.
+// Spending depth (#367) — each fetched on its own so a failure stays in its
+// own card instead of blanking the page, and arriving after the page is shown
+// (#814): these are the slowest reads, so the page doesn't wait for them. A
+// key in `pending` is still on its way.
 type Depth = {
   // Positive spend per category (income excluded, negative = net refund);
   // the summary's by_category is the signed ledger sum.
@@ -96,13 +97,12 @@ export type DepthKey = keyof Depth
 
 const NO_DEPTH: Depth = { by_category: [], category_trend: [], top_merchants: [], cash_flow: [], recurring: [] }
 
-// A failed depth read shows as that band's empty state (#266 pattern).
 const depthOf: { [K in DepthKey]: (scope: Scope) => Promise<Depth[K]> } = {
-  by_category: (scope) => getSpendByCategory(scope).catch(() => []),
-  category_trend: (scope) => getCategoryTrend(scope, 6).catch(() => []),
-  top_merchants: (scope) => getTopMerchants(scope, 10).catch(() => []),
-  cash_flow: (scope) => getCashFlow(scope, 6).catch(() => []),
-  recurring: (scope) => getRecurring(scope).catch(() => []),
+  by_category: (scope) => getSpendByCategory(scope),
+  category_trend: (scope) => getCategoryTrend(scope, 6),
+  top_merchants: (scope) => getTopMerchants(scope, 10),
+  cash_flow: (scope) => getCashFlow(scope, 6),
+  recurring: (scope) => getRecurring(scope),
 }
 const DEPTH_KEYS = Object.keys(depthOf) as DepthKey[]
 
@@ -186,7 +186,7 @@ export function useScopedInsights(): Result & { reload: () => void; householdMis
     let cancelled = false
     // Everything starts now; nothing waits on an unrelated request (#814).
     const core = loadCore(scope, monthsRef.current)
-    const depth = DEPTH_KEYS.map((key) => ({ key, rows: depthOf[key](scope) }))
+    const depth = DEPTH_KEYS.map((key) => ({ key, rows: depthOf[key](scope).catch(() => null) }))
     core.then(
       (data) => {
         if (cancelled) return
@@ -194,7 +194,10 @@ export function useScopedInsights(): Result & { reload: () => void; householdMis
         for (const { key, rows } of depth) {
           void rows.then((value) => {
             if (cancelled) return
-            patch(({ pending }) => ({ [key]: value, pending: new Set([...pending].filter((k) => k !== key)) }))
+            patch(({ pending, failed }) => ({
+              ...(value ? { [key]: value } : { failed: new Set([...failed, key]) }),
+              pending: new Set([...pending].filter((k) => k !== key)),
+            }))
           })
         }
       },
@@ -215,7 +218,7 @@ async function loadCore(scope: Scope, trendMonths: number): Promise<InsightsData
     getDashboardSummary(scope, 'current_month'),
     loadTrend(scope, trendMonths),
     getAllocation(scope),
-    listBudgetSpend(scope).catch(() => []),
+    listBudgetSpend(scope).catch(() => null),
     listGoals(scope),
     listCategories(),
     scope === SCOPE_HOUSEHOLD ? householdAccounts(scope) : ownAccounts(),
@@ -234,13 +237,14 @@ async function loadCore(scope: Scope, trendMonths: number): Promise<InsightsData
     ...trend,
     allocation,
     categories: byID,
-    budgets: budgets
+    budgets: (budgets ?? [])
       .filter((b) => b.is_active)
       .map((b) => ({ ...b, category_name: byID.get(b.category_id)?.name ?? '—' })),
     goals,
     accounts,
     ...NO_DEPTH,
     pending: new Set(DEPTH_KEYS),
+    failed: new Set(budgets ? [] : ['budgets']),
   }
 }
 
