@@ -25,13 +25,17 @@ const ActivityAssetsSQL = `SELECT t.user_id,t.account_id,t.asset_id,MAX(t.update
  GROUP BY t.user_id,t.account_id,t.asset_id,asset.symbol,c.chosen_asset_id
  HAVING bool_or(t.kind IN ('flow','trade_leg'))`
 
+// AssetMatchesSQL is where the owner said a code in one account belongs, such as
+// a coin's old name. A fresh report of the code itself takes precedence.
+const AssetMatchesSQL = `SELECT c.account_id,c.asset_id,c.chosen_asset_id FROM activity_asset_choices c
+ WHERE c.chosen_asset_id IS NOT NULL AND NOT EXISTS (
+ SELECT 1 FROM (` + HoldingLinksSQL + `) h WHERE h.account_id=c.account_id AND h.source_asset_id=c.asset_id)`
+
 // Replace a mapped position once. A normal single report still follows
 // the ledger. A manual move consumes its original position too.
 // A known zero must still replace the ledger row before display filters it.
 const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
- historical AS (SELECT c.account_id,c.asset_id,c.chosen_asset_id FROM activity_asset_choices c
- WHERE c.chosen_asset_id IS NOT NULL AND NOT EXISTS (
- SELECT 1 FROM sources h WHERE h.account_id=c.account_id AND h.source_asset_id=c.asset_id)),
+ historical AS (` + AssetMatchesSQL + `),
  mapped AS (
    SELECT user_id,account_id,target_id AS asset_id,SUM(quantity) AS quantity,
           MAX(as_of) AS updated_at, MIN(id) AS link_id
@@ -63,11 +67,13 @@ const currentPositionsSQL = `(WITH ` + mappedHoldingsSQL + `
 
 const currentUnconfirmedSQL = "(NOT p.mapped AND " + positionBalanceUnconfirmedSQL + ")"
 
-// Closed months always use the original fold. The open month overlays just the
-// mapped positions of the same accounts.
+// Closed months always use the original fold, with matched codes counted as the
+// asset they belong to. The open month overlays just the mapped positions of the
+// same accounts.
 func trendPositions(asOf time.Time, accounts AccountSet, args *[]any) string {
 	if asOf.Before(time.Now()) {
-		return "SELECT *,false AS mapped FROM balances"
+		return `SELECT b.user_id,b.account_id,COALESCE(m.chosen_asset_id,b.asset_id) AS asset_id,b.quantity,false AS mapped
+ FROM balances b LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id=b.account_id AND m.asset_id=b.asset_id`
 	}
 	condition, value := accounts.where("user_id", "account_id")
 	*args = append(*args, value)

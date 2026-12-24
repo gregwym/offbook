@@ -20,4 +20,4 @@ Aggregate by destination after deduplication. A confirmed zero replaces the matc
 
 See `TestGroupHoldings`, `TestHoldingIdentity`, `TestPlaidInvestmentHistory_CombinedAndScheduledSync`, `TestPlaidInvestmentHistory_FirstOpening` and `AccountActivityPage.test.tsx`. Production details require a subsequent routine report. The earlier image ignores the new table.
 
-[ADR 0032](0032-activity-evidence.md) supersedes this decision for the handling of ledger-only symbols.
+[ADR 0032](0032-activity-evidence.md) supersedes this decision for the handling of ledger-only symbols, which since 2026-12-24 also value closed months.
