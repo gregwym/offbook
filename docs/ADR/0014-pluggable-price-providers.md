@@ -181,6 +181,9 @@ partial. See `TestValue_OldPriceStillCounts`.
 
 ## Addendum (2026-12-22): stock quotes come from Alpha Vantage
 
+Since 2026-12-23 it only fills in what [Yahoo](#addendum-2026-12-23-yahoo-first-alpha-vantage-second)
+did not return.
+
 Quotes do not depend on where a holding came from: a bank connection that needs
 signing in again stops new quantities, not new prices.
 [AlphaVantage](../../backend/internal/service/prices/alphavantage.go) quotes US
@@ -201,3 +204,21 @@ currency still reads as the US listing of that ticker, as it did with Stooq.
 Rejected: Yahoo has no public API and blocks automated clients. Stooq removed
 its endpoint. Tiingo, Twelve Data and EODHD cost money for this use or restrict
 display on their free tiers.
+
+## Addendum (2026-12-23): Yahoo first, Alpha Vantage second
+
+The owner chose Yahoo Finance as the first source for US stocks, ETFs and funds.
+It needs no key and has no fixed daily allowance, so one refresh covers every
+holding instead of rotating over days. This replaces its rejection above, which
+overstated the problem: 36 common symbols came back in 20 seconds, each equal to
+a second public source.
+
+[Yahoo](../../backend/internal/service/prices/yahoo.go) reads the endpoint behind
+Yahoo's own site. It is not a published API: it can limit requests or change, and
+Yahoo's terms do not allow automated collection without permission. The owner
+was shown both and chose it for this one household. It takes the place of the old
+source in the refreshes that already exist: the daily one, the **Refresh prices**
+button and the assistant's refresh. When Yahoo refuses, the
+refresh keeps the quotes it has and offers the rest to Alpha Vantage, if its key
+is set. What neither returns keeps its last known price. The answer names its
+currency, and anything but USD is ignored. See `yahoo_test.go`.

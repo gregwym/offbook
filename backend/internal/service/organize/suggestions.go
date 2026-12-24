@@ -148,6 +148,12 @@ func (s *Service) suggestions(ctx context.Context, uid int64, run *model.Classif
 	return out, nil
 }
 
+// Dismiss drops the change suggested for a category from the owner's run. A new
+// analysis may suggest one again.
+func (s *Service) Dismiss(ctx context.Context, uid, categoryID int64) error {
+	return s.runs.DropSuggestion(ctx, uid, categoryID)
+}
+
 // settle works out what accepting the suggestion changes. It reports false
 // when that is nothing, or would not save.
 func (v *CategorySuggestion) settle(all service.CategoryCatalog, f categorization.CategoryReviewSuggestion, bySlug map[string]int64) bool {

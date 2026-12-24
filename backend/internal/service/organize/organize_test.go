@@ -232,6 +232,42 @@ func TestAskingAboutEverything(t *testing.T) {
 	}
 }
 
+// A dismissed change is gone from the analysis for good, while the others stay.
+func TestDismissedCategoryChangeIsGone(t *testing.T) {
+	w := newWorld(t)
+	groceries, shopping := w.category("groceries"), w.category("shopping")
+	w.spend("Market", "-1", filed(groceries, "manual"))
+	w.spend("Mall", "-2", filed(shopping, "manual"))
+	w.model.review = []categorization.CategoryReviewSuggestion{
+		{Action: "rename", CategorySlug: "groceries", NewName: "Food at home", Confidence: 0.9},
+		{Action: "move", CategorySlug: "groceries", NewParentSlug: "shopping", Confidence: 0.9},
+		{Action: "rename", CategorySlug: "shopping", NewName: "Shops", Confidence: 0.9},
+	}
+	w.run(true)
+	expect := func(when string, want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, s := range w.view().Suggestions {
+			got = append(got, s.CategoryID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: suggestions for %v, want %v", when, got, want)
+		}
+	}
+	expect("analyzed", groceries, shopping)
+	before := w.view().Run.UpdatedAt
+	w.ok(w.svc.Dismiss(t.Context(), w.user, groceries))
+	expect("dismissed", shopping)
+	w.ok(w.svc.Dismiss(t.Context(), w.user, groceries))
+	w.ok(w.svc.Dismiss(t.Context(), w.user, shopping))
+	expect("dismissed all")
+	if !w.view().Run.UpdatedAt.Equal(before) {
+		t.Error("dismissing moved the time of the analysis")
+	}
+	w.run(false)
+	expect("continued")
+}
+
 func TestApplyIsFinal(t *testing.T) {
 	w := newWorld(t)
 	groceries, shopping := w.category("groceries"), w.category("shopping")

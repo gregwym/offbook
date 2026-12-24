@@ -1,5 +1,5 @@
 import { apiClient, type ApiItem } from './client'
-import type { OrganizeApplied, OrganizeDecision, OrganizeEstimate, OrganizeRun, OrganizeView } from '../types/organize'
+import type { CategorySuggestion, OrganizeApplied, OrganizeDecision, OrganizeEstimate, OrganizeRun, OrganizeView } from '../types/organize'
 
 export async function getOrganize(): Promise<OrganizeView> {
   const res = await apiClient.get<ApiItem<OrganizeView>>('/organize')
@@ -31,6 +31,11 @@ export async function pauseOrganizeRun(): Promise<OrganizeRun | null> {
 
 export async function discardOrganizeRun(): Promise<void> {
   await apiClient.delete('/organize/run')
+}
+
+// Takes the change suggested for a category out of the analysis.
+export async function dismissSuggestion(s: CategorySuggestion): Promise<void> {
+  await apiClient.post('/organize/suggestions/dismiss', { category_id: s.category_id })
 }
 
 export async function applyOrganize(decisions: OrganizeDecision[]): Promise<OrganizeApplied> {

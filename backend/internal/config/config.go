@@ -41,7 +41,7 @@ type Config struct {
 	PlaidRedirectURIOverride string
 	PlaidTokenKey            []byte // 32 raw bytes (decoded from PLAID_TOKEN_KEY hex)
 
-	// AlphaVantageAPIKey turns on stock, ETF and fund quotes (ADR-0014).
+	// AlphaVantageAPIKey turns on the second source of stock quotes (ADR-0014).
 	AlphaVantageAPIKey string
 
 	// Monitoring & alerting (#360). All optional; when neither notifier URL

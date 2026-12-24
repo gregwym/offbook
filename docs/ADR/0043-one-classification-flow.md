@@ -31,7 +31,7 @@ Classification had grown two engines: a queue for new transactions and a job for
 
 Transfer is among the categories the model may choose, but such a suggestion waits for the owner, because it takes money out of income and spending, unless the bank says the same or the money is in an investment account. Investment buys and sells are not: those file themselves.
 
-**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories; each is an ordinary category edit.
+**Categories.** The model may name a category that is missing. Equal names become one proposal, and an administrator confirms it before it is created. A full analysis also suggests renaming, moving or merging existing categories; each is an ordinary category edit. Dismissing one takes it out of the run, so it does not come back until the owner starts a new analysis, which may suggest it again (`TestDismissedCategoryChangeIsGone`).
 
 ## Alternatives
 

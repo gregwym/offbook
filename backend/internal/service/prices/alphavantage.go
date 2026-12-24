@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"slices"
 	"strings"
 	"time"
 
@@ -27,9 +26,9 @@ const marketClose = 21 * time.Hour
 // it is never passed on.
 var ErrQuotaReached = errors.New("alphavantage: daily request limit reached or key refused")
 
-// AlphaVantage quotes US-listed stocks, ETFs and funds (ADR-0014). The free
-// key allows 25 symbols a day, one per call; the caller passes the oldest
-// prices first, so a larger portfolio rotates across days.
+// AlphaVantage quotes the US-listed stocks, ETFs and funds Yahoo left out
+// (ADR-0014). The free key allows 25 symbols a day, one per call; the caller
+// passes the oldest prices first, so a larger portfolio rotates across days.
 type AlphaVantage struct {
 	baseURL string
 	apiKey  string
@@ -62,43 +61,10 @@ func (a *AlphaVantage) WithPause(d time.Duration) *AlphaVantage {
 
 func (a *AlphaVantage) Name() string { return "alphavantage" }
 
-// Supports leaves out listings outside the US. The answer names no currency,
-// and Alpha Vantage marks them with an exchange after the dot: TSCO.LON,
-// 300135.SHZ. One letter there is a US share class, such as BRK.B.
-func (a *AlphaVantage) Supports(asset model.Asset) bool {
-	_, suffix, _ := strings.Cut(asset.Symbol, ".")
-	return (asset.Kind == model.AssetKindEquity || asset.Kind == model.AssetKindFund) && len(suffix) <= 1
-}
+func (a *AlphaVantage) Supports(asset model.Asset) bool { return usListing(asset) }
 
-// Fetch asks for one symbol at a time and stops at the first failure, returning
-// the quotes it already has.
 func (a *AlphaVantage) Fetch(ctx context.Context, assets []model.Asset, quote model.Asset) ([]Quote, error) {
-	// US listings are quoted in USD.
-	if quote.Kind != model.AssetKindFiat || !strings.EqualFold(quote.Symbol, "USD") {
-		return nil, nil
-	}
-	assets = slices.DeleteFunc(slices.Clone(assets), func(asset model.Asset) bool {
-		return asset.QuoteCurrencyAssetID != nil && *asset.QuoteCurrencyAssetID != quote.ID
-	})
-	out := make([]Quote, 0, len(assets))
-	for i, asset := range assets {
-		if i > 0 {
-			select {
-			case <-ctx.Done():
-				return out, ctx.Err()
-			case <-time.After(a.pause):
-			}
-		}
-		q, ok, err := a.fetchOne(ctx, asset.Symbol)
-		if err != nil {
-			return out, err
-		}
-		if ok {
-			q.AssetID, q.QuoteAssetID = asset.ID, quote.ID
-			out = append(out, q)
-		}
-	}
-	return out, nil
+	return fetchEach(ctx, assets, quote, a.pause, a.fetchOne)
 }
 
 // fetchOne returns ok=false for a symbol Alpha Vantage doesn't know.

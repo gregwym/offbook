@@ -66,6 +66,16 @@ func (r ClassificationRepository) UpdateRun(ctx context.Context, id int64, state
 	return res.RowsAffected == 1, res.Error
 }
 
+// DropSuggestion takes the changes suggested for a category out of the owner's
+// run, in one statement so two tabs cannot undo each other.
+func (r ClassificationRepository) DropSuggestion(ctx context.Context, uid, categoryID int64) error {
+	return r.db.WithContext(ctx).Exec(`UPDATE classification_runs SET suggestions = (
+			SELECT COALESCE(jsonb_agg(s ORDER BY n), '[]') FROM jsonb_array_elements(suggestions) WITH ORDINALITY AS kept (s, n)
+			WHERE s->>'category_slug' <> (SELECT slug FROM categories WHERE id = ?))
+		WHERE user_id = ? AND trigger = ? AND jsonb_typeof(suggestions) = 'array'
+			AND EXISTS (SELECT 1 FROM categories WHERE id = ?)`, categoryID, uid, model.ClassifyOwner, categoryID).Error
+}
+
 // DeleteOwnerRun discards the owner's run together with its answers.
 func (r ClassificationRepository) DeleteOwnerRun(ctx context.Context, uid int64) error {
 	return r.db.WithContext(ctx).Where("user_id = ? AND trigger = ?", uid, model.ClassifyOwner).

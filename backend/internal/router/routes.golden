@@ -106,6 +106,7 @@ POST /api/v1/organize/apply
 POST /api/v1/organize/estimate
 POST /api/v1/organize/run
 POST /api/v1/organize/run/pause
+POST /api/v1/organize/suggestions/dismiss
 POST /api/v1/plaid/errors/:error_id/dismiss
 POST /api/v1/plaid/errors/:error_id/retry
 POST /api/v1/plaid/items/:item_id/relink

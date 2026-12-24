@@ -4,7 +4,7 @@ import { deleteCategory, updateCategory } from '../../api/categories'
 import { undoChange } from '../../api/changes'
 import { updateUserSettings } from '../../api/userSettings'
 import {
-  applyOrganize, discardOrganizeRun, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun, startOrganizeRun,
+  applyOrganize, discardOrganizeRun, dismissSuggestion, estimateOrganizeRun, getOrganize, getOrganizeRun, pauseOrganizeRun, startOrganizeRun,
 } from '../../api/organize'
 import { decisions, emptyDraft, forget, hasDecisions, leftText, mergeCategory, transactions, type OrganizeDraft, type OrganizeRow } from '../../lib/organize'
 import { clearOrganizeDraft, loadOrganizeDraft, saveOrganizeDraft } from '../../lib/organizeDraft'
@@ -209,9 +209,19 @@ export function useOrganize(userId: number, onChange: () => void) {
     return ''
   }
 
+  async function dismiss(s: CategorySuggestion): Promise<string> {
+    try {
+      await dismissSuggestion(s)
+    } catch (err) {
+      return explain(err, 'dismiss this suggestion')
+    }
+    setView(v => v && { ...v, suggestions: v.suggestions?.filter(other => other !== s) })
+    return ''
+  }
+
   return {
     open, view, run, draft, change, busy, message, failure, saved, estimate, editing,
-    start, close, analyze, offer, edit: () => setEditing(true), closePanel, savePreferences, pause, discard, apply, undo, accept,
+    start, close, analyze, offer, edit: () => setEditing(true), closePanel, savePreferences, pause, discard, apply, undo, accept, dismiss,
     reviewRest: () => setSaved(undefined),
   }
 }
