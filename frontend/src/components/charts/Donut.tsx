@@ -8,10 +8,10 @@ import { useParts } from './useParts'
 // Donut shows parts of a whole next to their list. Pointing at or tapping a
 // part, in the ring or in the list, reads it in the middle.
 export function Donut({ slices, total, totalLabel, currency }: { slices: Slice[]; total: string; totalLabel: string; currency?: string }) {
-  const { parts, sum, on, pick } = useParts(slices)
+  const { parts, sum, on, pick, area } = useParts(slices)
   const drawn = parts.filter((p) => p.value > 0)
   return (
-    <div className="@container mt-4">
+    <div {...area} className="@container mt-4">
       <div className="grid items-center gap-x-2 gap-y-4 md:@min-[20rem]:@max-md:grid-cols-[8rem_minmax(0,1fr)] @md:gap-x-8 @md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
         {sum > 0 && (
           <div className="relative mx-auto w-full max-w-52">
@@ -30,9 +30,9 @@ export function Donut({ slices, total, totalLabel, currency }: { slices: Slice[]
                     paddingAngle={drawn.length > 1 ? 1.5 : 0}
                     cornerRadius={3}
                     stroke="none"
-                    onMouseEnter={(_, i) => pick.hover(drawn[i]?.key ?? null)}
+                    onMouseEnter={(_, i) => pick.hover(drawn[i].key)}
                     onMouseLeave={() => pick.hover(null)}
-                    onClick={(_, i) => pick.pin(drawn[i]?.key === pick.pinned ? null : drawn[i]?.key ?? null)}
+                    onClick={(_, i) => pick.toggle(drawn[i].key)}
                   >
                     {drawn.map((p) => <Cell key={p.key} fill={p.color} fillOpacity={on && on !== p ? 0.35 : 1} />)}
                   </Pie>

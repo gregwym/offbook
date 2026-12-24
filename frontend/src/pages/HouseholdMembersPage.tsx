@@ -54,7 +54,7 @@ export function HouseholdMembersPage() {
   }
 
   return (
-    <div>
+    <div className="max-w-3xl">
       <PageHeader title="Members" sub={detail.household.name}>
         {isOwner && (
           <button type="button" onClick={() => setInviting(true)} className="btn btn-primary">
@@ -70,7 +70,7 @@ export function HouseholdMembersPage() {
         </div>
       )}
 
-      <ul aria-label="Members" className="card max-w-3xl">
+      <ul aria-label="Members" className="card">
         {detail.members.map((m) => (
           <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line px-3.5 py-3 first:border-t-0 md:px-5">
             <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-tint text-accent"><UserRound size={18} /></span>

@@ -6,9 +6,9 @@ import { useParts } from './useParts'
 // ShareBar shows parts of a whole as one divided bar over their list. The
 // headline is the total, or the part being read.
 export function ShareBar({ slices, total, totalLabel, currency }: { slices: Slice[]; total: string; totalLabel: string; currency?: string }) {
-  const { parts, sum, on, pick } = useParts(slices)
+  const { parts, sum, on, pick, area } = useParts(slices)
   return (
-    <div className="mt-3">
+    <div {...area} className="mt-3">
       <div className="text-xs text-sub">{on ? `${on.name} · ${share(on.value, sum)}` : totalLabel}</div>
       <div className="text-[1.375rem] font-semibold leading-tight tracking-[-0.035em] text-ink"><AmountDisplay amount={on ? on.amount : total} currency={currency} headline /></div>
       <div aria-hidden="true" className="my-4 flex h-2.5 gap-0.5">
@@ -17,7 +17,7 @@ export function ShareBar({ slices, total, totalLabel, currency }: { slices: Slic
             key={p.key}
             onMouseEnter={() => pick.hover(p.key)}
             onMouseLeave={() => pick.hover(null)}
-            onClick={() => pick.pin(pick.pinned === p.key ? null : p.key)}
+            onClick={() => pick.toggle(p.key)}
             // The pressed area is taller than the bar.
             className="relative min-w-1 rounded-[3px] transition-opacity after:absolute after:-inset-y-3 after:inset-x-0"
             style={{ flexGrow: p.value, flexBasis: 0, background: p.color, opacity: on && on !== p ? 0.35 : 1 }}

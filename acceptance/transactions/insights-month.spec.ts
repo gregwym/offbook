@@ -114,6 +114,22 @@ test.describe('insights spending month', () => {
     await expect(row(groceries.name)).toContainText('130.00')
     await expect(row('Income')).toHaveCount(0)
     await expect(stepper.getByRole('button', { name: 'Next month' })).toBeEnabled()
+    // Tapping a part of the ring reads it in the middle, a second tap lets go.
+    const middle = band.getByText('Total spent')
+    await expect(middle).toBeVisible()
+    const ring = (await band.locator('.recharts-surface').boundingBox())!
+    const press = async () => {
+      const [x, y] = [ring.x + ring.width / 2 + Math.min(ring.width, ring.height) * 0.42, ring.y + ring.height / 2]
+      if (testInfo.project.use.hasTouch) await page.touchscreen.tap(x, y)
+      else await page.mouse.click(x, y)
+    }
+    await press()
+    await expect(middle).toHaveCount(0)
+    await expect(band.getByText(travel.name, { exact: true })).toHaveCount(2)
+    await press()
+    if (!testInfo.project.use.hasTouch) await page.mouse.move(0, 0)
+    await expect(middle).toBeVisible()
+    await expect(page).toHaveURL(/\/insights$/)
     // Last month's totals: salary in, 410.25 + 130.00 out, the rest kept.
     await expect(totals(-1)).toContainText('Income$3,200.00')
     await expect(totals(-1)).toContainText('Spending$540.25')

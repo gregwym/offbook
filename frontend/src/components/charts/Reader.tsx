@@ -1,5 +1,5 @@
-import { type PointerEvent, type ReactNode, useEffect, useRef } from 'react'
-import type { Reading } from './useReading'
+import { type PointerEvent, type ReactNode, useRef } from 'react'
+import { type Reading, useLetGo } from './useReading'
 
 const bound = (v: number, max: number) => Math.max(0, Math.min(max, v))
 
@@ -22,14 +22,7 @@ export function Reader({ reading, count, bands = false, label, valueText, inset,
   const last = count - 1
   const { at, pinned, hover, pin } = reading
 
-  useEffect(() => {
-    if (pinned == null) return
-    const outside = (e: globalThis.PointerEvent) => {
-      if (!area.current?.closest('section, [role=dialog]')?.contains(e.target as Node)) pin(null)
-    }
-    document.addEventListener('pointerdown', outside)
-    return () => document.removeEventListener('pointerdown', outside)
-  }, [pinned, pin])
+  useLetGo(area, pinned, pin)
 
   const pointAt = (e: PointerEvent) => {
     const box = area.current!.getBoundingClientRect()

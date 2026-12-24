@@ -17,8 +17,10 @@ const SOURCES: Record<Transaction['source'], string> = { manual: 'Added by hand'
 
 // TransactionDrawer is everything about one transaction, and what can be done
 // with it.
-export function TransactionDrawer({ tx, account, asset, categories, category, categoryByID, onCategoryChange, onNewCategory, onSplit, onEdit, onRecords, onCreateRule, onToggleHidden, onTagClick, onDelete, onClose }: {
+export function TransactionDrawer({ tx, error, account, asset, categories, category, categoryByID, onCategoryChange, onNewCategory, onSplit, onEdit, onRecords, onCreateRule, onToggleHidden, onTagClick, onDelete, onClose }: {
   tx: Transaction
+  // Why the last change here was not saved.
+  error: string | null
   account?: Account
   asset?: Asset
   categories: Category[]
@@ -47,6 +49,7 @@ export function TransactionDrawer({ tx, account, asset, categories, category, ca
       onClose={onClose}
     >
       <div className="sheet-body">
+        {error && <p role="alert" className="note note-error mb-4">{error}</p>}
         <div className="text-[1.75rem] font-semibold leading-tight tracking-[-0.04em] text-ink">{view.amount}</div>
         <div className="mt-1 text-sub"><DateDisplay value={tx.transaction_date} />{view.flow && !tx.pending && ' · Posted'}</div>
         {(view.flags.length > 0 || view.restored) && (

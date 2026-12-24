@@ -368,6 +368,21 @@ describe('TransactionsPage drawer', () => {
     fireEvent.click(within(drawer).getByRole('option', { name: 'Groceries' }))
     await waitFor(() => expect(within(rowFor('DESK CAFE')).getByRole('button', { name: 'Category for DESK CAFE' })).toHaveTextContent('Groceries'))
   })
+
+  it('says in the drawer what could not be saved from it', async () => {
+    const row = { ...bankRow, id: 53, description: 'DESK CAFE' }
+    server.use(
+      http.get(`${API}/transactions`, () => HttpResponse.json({ data: [row], total: 1 })),
+      http.patch(`${API}/transactions/53`, () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })),
+    )
+    renderPage(<TransactionsPage />)
+    await screen.findByText('DESK CAFE')
+    const drawer = openRow('DESK CAFE')
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Hide DESK CAFE' }))
+    expect(await within(drawer).findByRole('alert')).toHaveTextContent('boom')
+    fireEvent.click(within(drawer).getByRole('button', { name: 'Close' }))
+    expect(screen.getByRole('alert')).toHaveTextContent('boom')
+  })
 })
 
 function rowFor(label: string) {

@@ -18,9 +18,9 @@ export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; s
           <button
             type="button"
             aria-pressed={pick.pinned === p.key}
-            onClick={() => pick.pin(pick.pinned === p.key ? null : p.key)}
-            onPointerEnter={(e) => { if (e.pointerType === 'mouse') pick.hover(p.key) }}
-            onPointerLeave={() => pick.hover(null)}
+            onClick={() => pick.toggle(p.key)}
+            onMouseEnter={() => pick.hover(p.key)}
+            onMouseLeave={() => pick.hover(null)}
             className={`-ml-2 flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[0.8125rem] pointer-coarse:min-h-11 ${on === p ? 'bg-tint' : ''}`}
           >
             <span className="dot" style={{ background: p.color }} />
@@ -38,4 +38,4 @@ export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; s
   )
 }
 
-export type Pick = { pinned: string | null; hover: (key: string | null) => void; pin: (key: string | null) => void }
+export type Pick = { pinned: string | null; hover: (key: string | null) => void; toggle: (key: string) => void }

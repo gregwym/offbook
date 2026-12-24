@@ -113,8 +113,8 @@ describe('ReconciliationPage', () => {
       http.get('/api/v1/accounts/1/reconciliation', () => HttpResponse.json({ data: report })),
     )
     renderReconciliation()
-    expect(await screen.findByText(/Statement not verified/)).toBeVisible()
-    expect(screen.getByLabelText(/Amount owed/)).toHaveValue('')
+    expect(await screen.findByLabelText(/Amount owed/)).toHaveValue('')
+    expect(screen.getAllByText(/Statement not verified/)[0]).toBeVisible()
     expect(screen.getByLabelText('Closing date')).toHaveValue('')
     fireEvent.click(screen.getByText(/Balance history/))
     expect(screen.queryByText(/balances match|transactions matched|Preview adjustment|Confirm adjustment/i)).toBeNull()

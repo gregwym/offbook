@@ -16,7 +16,7 @@ import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
 import { DetailTable } from './DetailTable'
 import { FlowTotals } from './FlowTotals'
-import { MonthFailed } from './MonthFailed'
+import { LoadFailed, MonthFailed } from './MonthFailed'
 import type { MonthView } from './useMonthView'
 
 export function CashFlowCard({ data, view, onOpen }: { data: InsightsData; view: MonthView; onOpen: () => void }) {
@@ -58,6 +58,7 @@ const RANGES = [{ value: 6, label: '6M' }, { value: 12, label: '1Y' }, { value: 
 export function CashFlowDetail({ data, view, onClose }: { data: InsightsData; view: MonthView; onClose: () => void }) {
   const [range, setRange] = useState<number>(12)
   const [loaded, setLoaded] = useState<{ range: number; months: CashFlowMonth[] | null } | null>(null)
+  const [attempt, setAttempt] = useState(0)
   const reading = useReading()
   const { scope } = data
   const { month } = view
@@ -67,7 +68,7 @@ export function CashFlowDetail({ data, view, onClose }: { data: InsightsData; vi
       if (!cancelled) setLoaded({ range, months })
     })
     return () => { cancelled = true }
-  }, [scope, range, month])
+  }, [scope, range, month, attempt])
   const months = activeMonths(loaded?.months ?? [])
   const currency = data.net_worth_currency
   // Three years of months are too thin to read, so they stand in quarters.
@@ -80,7 +81,7 @@ export function CashFlowDetail({ data, view, onClose }: { data: InsightsData; vi
         {!loaded ? (
           <p className="empty" role="status">Loading…</p>
         ) : loaded.months == null ? (
-          <p className="note note-warn mt-4" role="alert">Couldn’t load cash flow. Choose a range to try again.</p>
+          <LoadFailed what="cash flow" retry={() => setAttempt((n) => n + 1)} />
         ) : months.length === 0 ? (
           <p className="empty">Not enough history yet.</p>
         ) : (
