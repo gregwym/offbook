@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
-import { Plus, Target } from 'lucide-react'
+import { PieChart, Plus } from 'lucide-react'
+import { CardHeader } from '../components/CardHeader'
 import { MonthStepper } from '../components/MonthStepper'
+import { NoHousehold } from '../components/NoHousehold'
+import { PageHeader } from '../components/PageHeader'
 import { monthLabel } from '../lib/month'
 import { type BudgetRow, useScopedBudgets } from '../hooks/useScopedBudgets'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import { spendingHref } from '../lib/spendingLink'
-import { errMsg } from '../lib/errors'
 import { MonthTotals } from '../components/budgets/MonthTotals'
-import { BudgetCard } from '../components/budgets/BudgetCard'
+import { BudgetDrawer } from '../components/budgets/BudgetDrawer'
+import { BudgetLine } from '../components/budgets/BudgetLine'
 import { BudgetFormModal } from '../components/budgets/BudgetFormModal'
 
 export function BudgetsPage() {
@@ -32,7 +35,7 @@ export function BudgetsPage() {
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const [adding, setAdding] = useState(false)
   const [editing, setEditing] = useState<BudgetRow | null>(null)
-  const [rowError, setRowError] = useState<string | null>(null)
+  const [openID, setOpenID] = useState<number | null>(null)
 
   useEffect(() => {
     void fetchCategories()
@@ -44,17 +47,7 @@ export function BudgetsPage() {
     return m
   }, [categories])
 
-  if (householdMissing) {
-    return (
-      <div className="card p-8 text-center">
-        <Target size={28} className="mx-auto text-soft mb-2" />
-        <h1 className="text-base font-medium text-ink">No household yet</h1>
-        <p className="text-sm text-sub mt-1">
-          Use the scope switcher in the sidebar to create or join a household.
-        </p>
-      </div>
-    )
-  }
+  if (householdMissing) return <NoHousehold />
 
   const isHousehold = scope === 'household'
   // A past month (#577) shows active monthly budgets only: a weekly or annual
@@ -63,151 +56,120 @@ export function BudgetsPage() {
   const shown = month ? rows.filter((r) => r.period === 'monthly' && r.is_active) : rows
   const notShown = rows.length - shown.length
   // This month (#589): weekly and annual budgets run on their own dates, so
-  // they sit apart from the month's cards and totals.
-  const monthCards = shown.filter((r) => r.period === 'monthly')
-  const otherCards = shown.filter((r) => r.period !== 'monthly')
-  const renderCard = (b: BudgetRow) => {
-    const subcategoryIDs = b.spend?.category_ids.filter((id) => id !== b.category_id) ?? []
-    return (
-      <BudgetCard
-        key={b.id}
-        row={b}
-        currency={b.spend?.currency ?? summary?.currency ?? ''}
-        category={categoriesById.get(b.category_id)}
-        includes={subcategoryIDs.map((id) => categoriesById.get(id)?.name ?? `#${id}`)}
-        canMutate={canMutate}
-        drillHref={
-          // Personal only (#571): a household budget sums members'
-          // books, which have no shared transaction list.
-          !isHousehold && b.spend
-            ? spendingHref({ start: b.spend.period_start, end: b.spend.period_end, categoryID: b.category_id, subcategoryIDs })
-            : undefined
-        }
-        onEdit={() => setEditing(b)}
-        onDelete={async () => {
-          if (!window.confirm('Delete this budget?')) return
-          try {
-            await remove(b.id)
-          } catch (e) {
-            setRowError(errMsg(e))
-          }
-        }}
-      />
-    )
-  }
+  // they sit apart from the month's budgets and totals.
+  const monthly = shown.filter((r) => r.period === 'monthly')
+  const other = shown.filter((r) => r.period !== 'monthly')
+  const over = monthly.filter((r) => (r.spend?.pct ?? 0) > 1).length
+  const opened = rows.find((r) => r.id === openID)
+
+  // Subcategories a group budget also counts (#596).
+  const subcategories = (b: BudgetRow) => b.spend?.category_ids.filter((id) => id !== b.category_id) ?? []
+  const view = (b: BudgetRow) => ({
+    row: b,
+    currency: b.spend?.currency ?? 'USD',
+    category: categoriesById.get(b.category_id),
+    includes: subcategories(b).map((id) => categoriesById.get(id)?.name ?? `#${id}`),
+  })
+  const list = (budgets: BudgetRow[]) => (
+    <ul className="grid gap-x-10 lg:grid-cols-2">
+      {budgets.map((b) => <BudgetLine key={b.id} {...view(b)} onOpen={() => setOpenID(b.id)} />)}
+    </ul>
+  )
 
   return (
     <div>
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-ink">
-            {isHousehold ? 'Shared budgets' : 'Budgets'}
-          </h1>
-        </div>
+      <PageHeader title={isHousehold ? 'Shared budgets' : 'Budgets'}>
+        {(rows.length > 0 || month) && <MonthStepper month={month} onChange={setMonth} label="Budget month" />}
         {canMutate && (
-          <button
-            type="button"
-            onClick={() => setAdding(true)}
-            className="btn btn-primary shrink-0"
-          >
+          <button type="button" onClick={() => setAdding(true)} className="btn btn-primary">
             <Plus size={16} /> {isHousehold ? 'New shared budget' : 'New budget'}
           </button>
         )}
-      </div>
+      </PageHeader>
 
-      {(rows.length > 0 || month) && (
-        <MonthStepper month={month} onChange={setMonth} label="Budget month" />
-      )}
-      {/* Each past month shows the limit that applied then (#580). */}
-      {month && rows.length > 0 && notShown > 0 && (
-        <p className="mt-2 text-xs text-sub">
-          {`${notShown} weekly, annual or paused ${notShown === 1 ? 'budget is' : 'budgets are'} only shown for the current period.`}
-        </p>
-      )}
-
-      {summary && (summary.budget_count > 0 || Number(summary.total_spending) !== 0 || summary.spending_complete === false) && (
-        <MonthTotals
-          summary={summary}
-          label={monthLabel(summary.month)}
-          categoriesById={categoriesById}
-          otherPeriod={new Map(rows.filter((r) => r.is_active && r.period !== 'monthly').map((r) => [r.category_id, r.period]))}
-          drill={!isHousehold}
-          busy={loading}
-        />
-      )}
-      {summaryFailed && !loading && (
-        <p className="mt-4 text-sm text-sub">
-          The month’s totals didn’t load.{' '}
-          <button type="button" onClick={() => void reload()} className="link">
-            Try again
-          </button>
-        </p>
-      )}
-
-      {(error || rowError) && (
-        <div className="note note-error mt-4 flex items-start justify-between">
-          <span>{error ?? rowError}</span>
-          <button
-            type="button"
-            onClick={() => {
-              clearError()
-              setRowError(null)
-            }}
-            className="ml-3 text-loss hover:text-loss"
-          >
-            ×
-          </button>
-        </div>
-      )}
-
-      <div
-        aria-busy={loading}
-        className={['mt-6 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3', loading && rows.length > 0 ? 'opacity-60' : ''].join(' ')}
-      >
-        {loading && rows.length === 0 && (
-          <div className="card px-4 py-6 text-center text-soft">Loading…</div>
-        )}
-        {!loading && month && rows.length > 0 && shown.length === 0 && (
-          <div className="rounded-lg border border-dashed border-stroke bg-surface px-4 py-6 text-center text-sub">
-            No monthly budgets to show for {monthLabel(month)}.
+      <div className="space-y-4">
+        {error && (
+          <div role="alert" className="note note-error flex items-start justify-between gap-3">
+            <span>{error}</span>
+            <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
           </div>
         )}
-        {!loading && rows.length === 0 && (
-          <div className="rounded-lg border border-dashed border-stroke bg-surface px-4 py-6 text-center text-sub">
-            <Target size={24} className="mx-auto mb-1 text-soft" />
-            {isHousehold
-              ? canMutate
-                ? 'No shared budgets yet — create one to start tracking household spending.'
-                : 'No shared budgets yet. Ask an owner or contributor to create one.'
-              : 'No budgets yet — set a monthly limit for a category to see how your spending tracks against it.'}
-            {canMutate && (
-              <div>
-                <button
-                  type="button"
-                  onClick={() => setAdding(true)}
-                  className="btn btn-primary mt-3"
-                >
-                  <Plus size={16} /> {isHousehold ? 'Create the first shared budget' : 'Create your first budget'}
-                </button>
-              </div>
+        {summary && (summary.budget_count > 0 || Number(summary.total_spending) !== 0 || summary.spending_complete === false) && (
+          <MonthTotals
+            summary={summary}
+            label={monthLabel(summary.month)}
+            categoriesById={categoriesById}
+            otherPeriod={new Map(rows.filter((r) => r.is_active && r.period !== 'monthly').map((r) => [r.category_id, r.period]))}
+            drill={!isHousehold}
+            busy={loading}
+          />
+        )}
+        {summaryFailed && !loading && (
+          <p className="note">
+            The month’s totals didn’t load.{' '}
+            <button type="button" onClick={() => void reload()} className="font-medium underline">Try again</button>
+          </p>
+        )}
+
+        {rows.length === 0 ? (
+          <div className="card empty">
+            {loading ? 'Loading…' : (
+              <>
+                <PieChart size={24} className="mx-auto mb-2 text-soft" aria-hidden="true" />
+                <p>
+                  {!isHousehold
+                    ? 'No budgets yet. Set a monthly limit for a category to see how your spending tracks against it.'
+                    : canMutate
+                      ? 'No shared budgets yet. Create one to start tracking household spending.'
+                      : 'No shared budgets yet. Ask an owner or contributor to create one.'}
+                </p>
+                {canMutate && (
+                  <button type="button" onClick={() => setAdding(true)} className="btn btn-primary mt-4">
+                    <Plus size={16} /> {isHousehold ? 'Create the first shared budget' : 'Create your first budget'}
+                  </button>
+                )}
+              </>
             )}
           </div>
+        ) : (
+          <section aria-label="Monthly budgets" aria-busy={loading} className={`card card-pad ${loading ? 'opacity-60' : ''}`}>
+            <CardHeader title="By category" beside={over > 0 && <span className="badge badge-loss">{over} over budget</span>} />
+            {monthly.length > 0 ? list(monthly) : (
+              <p className="empty">{month ? `No monthly budgets to show for ${monthLabel(month)}.` : 'No monthly budgets.'}</p>
+            )}
+            {/* Each past month shows the limit that applied then (#580). */}
+            {month && notShown > 0 && (
+              <p className="mt-3 text-xs text-sub">
+                {`${notShown} weekly, annual or paused ${notShown === 1 ? 'budget is' : 'budgets are'} only shown for the current period.`}
+              </p>
+            )}
+          </section>
         )}
-        {monthCards.map(renderCard)}
+
+        {other.length > 0 && (
+          <section aria-label="Other periods" className="card card-pad">
+            <CardHeader title="Other periods" />
+            <p className="mb-1 text-xs text-sub">
+              Weekly and annual budgets run on their own dates, so they aren’t part of this month’s totals.
+            </p>
+            {list(other)}
+          </section>
+        )}
       </div>
 
-      {otherCards.length > 0 && (
-        <section aria-labelledby="other-periods" className="mt-8">
-          <h2 id="other-periods" className="text-sm font-semibold text-ink">Other periods</h2>
-          <p className="mt-0.5 text-xs text-sub">
-            Weekly and annual budgets run on their own dates, so they aren’t part of this month’s totals.
-          </p>
-          <div className="mt-3 grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {otherCards.map(renderCard)}
-          </div>
-        </section>
+      {opened && (
+        <BudgetDrawer
+          {...view(opened)}
+          // Personal only (#571): a household budget sums members' books, which
+          // have no shared transaction list.
+          transactions={!isHousehold && opened.spend
+            ? spendingHref({ start: opened.spend.period_start, end: opened.spend.period_end, categoryID: opened.category_id, subcategoryIDs: subcategories(opened) })
+            : undefined}
+          onEdit={canMutate ? () => { setOpenID(null); setEditing(opened) } : undefined}
+          onDelete={canMutate ? () => remove(opened.id) : undefined}
+          onClose={() => setOpenID(null)}
+        />
       )}
-
       {adding && (
         <BudgetFormModal
           mode="create"

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Layers } from 'lucide-react'
 import { chooseNew, draftProblem, number, proposals, rowsFor, transactions } from '../../lib/organize'
 import { useAuthStore } from '../../store/authStore'
+import { ConfirmDialog } from '../ConfirmDialog'
 import { ModalShell } from '../ModalShell'
 import { NewCategoryDialog } from '../NewCategoryDialog'
 import { AnalysisStatus, PreferencesPanel } from './Analysis'
@@ -35,6 +36,7 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   const [step, setStep] = useState(0)
   // The row a new category is being added for.
   const [adding, setAdding] = useState<{ key: string, name: string }>()
+  const [discarding, setDiscarding] = useState(false)
   const { view, run, draft, busy, saved } = o
 
   const suggested = view && isAdmin ? proposals(view, draft) : []
@@ -89,7 +91,7 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
           </div>
         </>}
         {!saved && run && opening && <AnalysisStatus run={run} busy={!!busy} onPause={() => void o.pause()}
-          onContinue={() => void o.analyze()} onDiscard={o.discard} />}
+          onContinue={() => void o.analyze()} onDiscard={() => o.decided ? setDiscarding(true) : void o.discard()} />}
         {(o.estimate || o.editing) && view && <PreferencesPanel model={model} estimate={o.estimate} preferences={view.preferences} rules={view.rules}
           busy={!!busy} onSave={text => void o.savePreferences(text)} onCancel={o.closePanel} />}
         {working && opening && view.model && <section aria-label="Analysis" className={bar}>
@@ -130,6 +132,9 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
         </div>
       </footer>}
     </ModalShell>}
+    {discarding && <ConfirmDialog title="Discard this analysis?" action="Discard" onConfirm={o.discard} onClose={() => setDiscarding(false)}>
+      The choices you made go away with it. Your transactions stay as they are.
+    </ConfirmDialog>}
     {addingRow && view && <NewCategoryDialog initialName={adding.name} onCancel={() => setAdding(undefined)} stage={{
       parents: view.options.filter(option => option.can_parent),
       submit: (name, parent) => {

@@ -31,32 +31,33 @@ test.describe('custom categories', () => {
     const token = Math.random().toString(36).slice(2, 8)
     const coffee = `Coffee ${token}`
     const renamed = `Coffee shops ${token}`
-    await page.goto('/settings')
+    await page.goto('/settings/categories')
     const section = page.getByRole('region', { name: 'Categories' })
-    await expect(section.getByLabel('New category')).toBeVisible()
-    await expect(section.locator('ul[aria-label="Categories"]')).toBeVisible()
-    await section.getByLabel('New category').fill(coffee)
-    await section.getByLabel('Group under (optional)').selectOption({ label: 'Food & Dining' })
-    const add = section.getByRole('button', { name: /Add category/ })
+    await expect(section.getByRole('list', { name: 'Categories' })).toBeVisible()
+    await section.getByRole('button', { name: 'New category' }).click()
+    const adding = page.getByRole('dialog', { name: 'New category' })
+    await adding.getByLabel('Name').fill(coffee)
+    await adding.getByLabel('Group under (optional)').selectOption({ label: 'Food & Dining' })
+    const add = adding.getByRole('button', { name: 'Create' })
     expect((await add.boundingBox())!.height, 'Add target height').toBeGreaterThanOrEqual(40)
     await add.click()
     await expect(section.getByRole('status')).toContainText(`Added “${coffee}”`)
-    await expect(section.getByRole('listitem').filter({ hasText: coffee })).toContainText('in Food & Dining')
+    const food = section.getByRole('list', { name: 'Food & Dining' })
+    await expect(food.getByRole('listitem').filter({ hasText: coffee })).toBeVisible()
     await expectNoClipping(page, 'settings categories')
     await testInfo.attach(`${testInfo.project.name}-category-added`, {
       body: await section.screenshot(), contentType: 'image/png',
     })
 
     // A name that already exists (any case, built-in included) is refused inline.
-    await section.getByLabel('New category').fill('groceries')
+    await section.getByRole('button', { name: 'New category' }).click()
+    await adding.getByLabel('Name').fill('groceries')
     await add.click()
-    await expect(section.getByRole('alert')).toContainText('“groceries” already exists. Pick a different name.')
-    await expect(section.getByRole('status')).toHaveCount(0)
-    await expect(section.getByLabel('New category')).toHaveValue('groceries')
+    await expect(adding.getByRole('alert')).toContainText('“groceries” already exists. Pick a different name.')
+    await expect(adding.getByLabel('Name')).toHaveValue('groceries')
     await testInfo.attach(`${testInfo.project.name}-category-duplicate`, {
-      body: await section.screenshot(), contentType: 'image/png',
+      body: await page.screenshot(), contentType: 'image/png',
     })
-    await section.getByLabel('New category').fill('')
 
     // The new category is in the Transactions picker straight away.
     await page.goto('/transactions')
@@ -74,13 +75,14 @@ test.describe('custom categories', () => {
 
     // Rename keeps the category and its transactions. Settings opens with
     // groups collapsed, so expand its parent first.
-    await page.goto('/settings')
+    await page.goto('/settings/categories')
     await section.getByRole('button', { name: 'Expand Food & Dining' }).click()
-    await section.getByRole('button', { name: `Rename ${coffee}` }).click()
-    await section.getByLabel(`New name for ${coffee}`).fill(renamed)
-    await section.getByRole('button', { name: 'Save' }).click()
+    await food.getByRole('button', { name: `Edit ${coffee}`, exact: true }).click()
+    const editing = page.getByRole('dialog', { name: `Edit ${coffee}` })
+    await editing.getByLabel('Name').fill(renamed)
+    await editing.getByRole('button', { name: 'Save' }).click()
     await expect(section.getByRole('status')).toContainText(`Renamed to “${renamed}”`)
-    await expect(section.getByRole('listitem').filter({ hasText: renamed })).toBeVisible()
+    await expect(food.getByRole('listitem').filter({ hasText: renamed })).toBeVisible()
     await expectNoClipping(page, 'settings categories after rename')
     await testInfo.attach(`${testInfo.project.name}-category-renamed`, {
       body: await section.screenshot(), contentType: 'image/png',

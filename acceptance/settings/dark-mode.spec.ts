@@ -19,8 +19,9 @@ const PAGES = [
   { slug: 'transactions', path: '/transactions', heading: 'Transactions' },
   { slug: 'rules', path: '/rules', heading: 'Rules' },
   { slug: 'budgets', path: '/budgets', heading: 'Budgets' },
-  { slug: 'savings-goals', path: '/savings-goals', heading: 'Savings goals' },
-  { slug: 'settings', path: '/settings', heading: 'Settings' },
+  { slug: 'savings-goals', path: '/savings-goals', heading: 'Goals' },
+  { slug: 'settings', path: '/settings/categories', heading: 'Categories' },
+  { slug: 'settings-ai', path: '/settings/ai', heading: 'AI settings' },
   { slug: 'h-settings', path: '/h/settings', heading: 'Household settings' },
 ] as const
 
@@ -126,7 +127,7 @@ test.describe('dark mode appearance', () => {
     await page.evaluate(() => window.localStorage.clear())
     await signInUI(page, user.email, user.password)
     await page.goto('/settings')
-    const appearance = page.locator('section#appearance')
+    const appearance = page.getByRole('region', { name: 'Appearance' })
     await expect(appearance.getByRole('heading', { name: 'Appearance' })).toBeVisible()
     await expect(appearance.getByRole('radio', { name: 'System' })).toBeChecked()
 
@@ -150,7 +151,7 @@ test.describe('dark mode appearance', () => {
     await expectDarkPage(page)
     await expect.poll(() => page.evaluate(() => window.localStorage.getItem('offbook.theme'))).toBe('dark')
     await page.reload()
-    await expect(page.locator('#appearance').getByRole('radio', { name: 'Dark' })).toBeChecked()
+    await expect(appearance.getByRole('radio', { name: 'Dark' })).toBeChecked()
     await expectDarkPage(page)
 
     // Dark pass: same pages, one screenshot each, no bright slabs, no new
@@ -171,13 +172,13 @@ test.describe('dark mode appearance', () => {
 
     // Appearance -> Light applies immediately, is written, and survives reload.
     await page.goto('/settings')
-    await page.locator('#appearance').getByRole('radio', { name: 'Light' }).check()
+    await appearance.getByRole('radio', { name: 'Light' }).check()
     await expect(page.locator('html')).not.toHaveClass(/\bdark\b/)
     await expect.poll(() => page.evaluate(() => window.localStorage.getItem('offbook.theme'))).toBe('light')
     await page.reload()
-    await expect(page.locator('#appearance').getByRole('radio', { name: 'Light' })).toBeChecked()
+    await expect(appearance.getByRole('radio', { name: 'Light' })).toBeChecked()
     await expectLightTokens(page, '/settings')
-    await page.locator('#appearance').getByRole('radio', { name: 'Dark' }).check()
+    await appearance.getByRole('radio', { name: 'Dark' }).check()
     await expectDarkPage(page)
 
     // Narrow 390px Transactions with the book menu open.
@@ -206,6 +207,7 @@ test.describe('dark mode appearance', () => {
       'insights.png',
       'rules.png',
       'savings-goals.png',
+      'settings-ai.png',
       'settings.png',
       'signin.png',
       'transactions-390-menu.png',

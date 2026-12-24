@@ -57,7 +57,7 @@ describe('ReconnectBanner', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Last synced 3h ago. Balances and transactions from it stop updating until you reauthorize.',
     )
-    expect(screen.getByRole('link', { name: 'Reauthorize' })).toHaveAttribute('href', '/settings#linked-institutions')
+    expect(screen.getByRole('link', { name: 'Reauthorize' })).toHaveAttribute('href', '/settings/institutions')
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
   })
 
@@ -71,7 +71,7 @@ describe('ReconnectBanner', () => {
 
   it('stays out of Settings, which hosts the Reauthorize button itself', () => {
     const calls = serveItems([item(1, 'Chase', 'reauth_required')])
-    const { container } = renderPage(<ReconnectBanner />, '/settings')
+    const { container } = renderPage(<ReconnectBanner />, '/settings/institutions')
     expect(container).toBeEmptyDOMElement()
     expect(calls()).toBe(0)
   })

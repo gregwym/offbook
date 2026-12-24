@@ -59,7 +59,7 @@ test.describe('new category from a picker', () => {
     await expect(dlg).toBeInViewport()
     await expect(dlg.getByLabel('Name')).toBeFocused()
     await expect(dlg.getByLabel('Name')).toHaveValue('Pet')
-    await expect(dlg.getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings#categories')
+    await expect(dlg.getByRole('link', { name: 'Manage categories' })).toHaveAttribute('href', '/settings/categories')
     // The row didn't jump to a placeholder while the dialog is open.
     await expect(picker).toContainText('Uncategorized')
 

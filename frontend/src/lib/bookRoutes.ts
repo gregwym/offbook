@@ -36,7 +36,7 @@ const PERSONAL_TO_HOUSEHOLD: Record<string, string> = {
 
 export function pathForBookSwitch(target: Scope, pathname: string): string {
   if (target === SCOPE_HOUSEHOLD) {
-    return PERSONAL_TO_HOUSEHOLD[pathname] ?? '/h/insights'
+    return PERSONAL_TO_HOUSEHOLD[pathname.startsWith('/settings/') ? '/settings' : pathname] ?? '/h/insights'
   }
   if (bookForPath(pathname) === SCOPE_HOUSEHOLD) {
     return personalPathForHouseholdPath(pathname)

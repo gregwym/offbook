@@ -6,6 +6,7 @@ import { BUDGET_PERIODS, type BudgetPeriod } from '../../types/budget'
 import { CategoryPicker } from '../CategoryPicker'
 import { ModalShell } from '../ModalShell'
 import { NewCategoryDialog } from '../NewCategoryDialog'
+import { subDecimal } from '../../lib/decimal'
 import { describeError } from '../../lib/errors'
 import { Field } from '../Field'
 import { inputClass } from '../fieldStyles'
@@ -22,9 +23,9 @@ type FormProps = {
 export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose, onSubmit }: FormProps) {
   const [categoryID, setCategoryID] = useState<number | ''>(budget?.category_id ?? '')
   const [period, setPeriod] = useState<BudgetPeriod>(budget?.period ?? 'monthly')
-  const [amount, setAmount] = useState<string>(budget?.amount ?? '0')
+  const [amount, setAmount] = useState<string>(budget ? subDecimal(budget.amount, '0') : '')
   const [rollover, setRollover] = useState<boolean>(budget?.rollover ?? false)
-  const [rolloverStart, setRolloverStart] = useState<string>(trimZeros(budget?.rollover_start ?? '0'))
+  const [rolloverStart, setRolloverStart] = useState<string>(subDecimal(budget?.rollover_start ?? '0', '0'))
   const [startError, setStartError] = useState<string | null>(null)
   const [isActive, setIsActive] = useState<boolean>(budget?.is_active ?? true)
   const [submitting, setSubmitting] = useState(false)
@@ -32,7 +33,6 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
   const [categoryError, setCategoryError] = useState<string | null>(null)
   const [creatingCategory, setCreatingCategory] = useState<string | null>(null)
   const canManageCategories = useAuthStore((s) => s.user?.is_admin === true)
-  const pickerCategories = categories
   const [amountError, setAmountError] = useState<string | null>(null)
 
   const submit = async () => {
@@ -92,7 +92,7 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
             label="Category"
             value={categoryID === '' ? '' : String(categoryID)}
             placeholder="— pick one —"
-            categories={pickerCategories}
+            categories={categories}
             extras={[{ value: '', label: '— pick one —' }]}
             onChange={(value) => setCategoryID(value === '' ? '' : Number(value))}
             // Shared budgets can use the whole instance-wide catalog,
@@ -111,11 +111,11 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
         <div className="grid grid-cols-2 gap-3">
           <Field label="Period">
             <select className={inputClass} value={period} onChange={(e) => setPeriod(e.target.value as BudgetPeriod)}>
-              {BUDGET_PERIODS.map((p) => <option key={p} value={p}>{p}</option>)}
+              {BUDGET_PERIODS.map((p) => <option key={p} value={p}>{p[0].toUpperCase() + p.slice(1)}</option>)}
             </select>
           </Field>
           <Field label="Amount (USD)" error={amountError}>
-            <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
+            <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" placeholder="500.00" />
           </Field>
         </div>
         <label className="flex items-start gap-2 text-sm text-body">
@@ -162,10 +162,4 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
       </div>
     </ModalShell>
   )
-}
-
-// trimZeros renders a NUMERIC(30,18) string ("40.000000000000000000") as a
-// short editable value ("40"), without float conversion.
-function trimZeros(v: string): string {
-  return v.includes('.') ? v.replace(/0+$/, '').replace(/\.$/, '') : v
 }

@@ -167,7 +167,7 @@ export function AppShell() {
     {
       key: 'appearance',
       label: <><Palette size={17} aria-hidden="true" />Appearance</>,
-      onSelect: () => navigate('/settings#appearance'),
+      onSelect: () => navigate('/settings/appearance'),
     },
     {
       key: 'signout',

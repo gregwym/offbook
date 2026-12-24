@@ -180,7 +180,10 @@ beforeEach(() => {
 
 describe('book routes', () => {
   // The routes load their pages lazily; a cold import can outlast findBy.
-  beforeAll(() => Promise.all([import('./pages/AccountsPage'), import('./pages/InsightsPage')]))
+  beforeAll(() => Promise.all([
+    import('./pages/AccountsPage'), import('./pages/BudgetsPage'), import('./pages/HouseholdMembersPage'), import('./pages/HouseholdSettingsPage'),
+    import('./pages/InsightsPage'), import('./pages/SavingsGoalsPage'), import('./pages/SettingsPage'),
+  ]), 30_000)
 
   it('HouseholdDeepLinks: opens and refreshes /h/budgets in the household book without personal requests', async () => {
     installBookHandlers({ active: 'personal' })
@@ -290,7 +293,7 @@ describe('book routes', () => {
     requests = []
     resetForRouteTest()
     renderAt('/savings-goals')
-    expect(await screen.findByRole('heading', { name: 'Savings goals' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Goals' })).toBeInTheDocument()
     expect(await screen.findByText('Emergency fund')).toBeInTheDocument()
     expect(screen.queryByText('Kitchen renovation')).toBeNull()
     expect(await screen.findByRole('button', { name: 'New goal' })).toBeInTheDocument()
@@ -382,7 +385,7 @@ describe('book routes', () => {
   it('SwitchAndBack: pairs budgets, goals, insights and settings, and falls back to Insights when the target has no matching page', async () => {
     installBookHandlers({ active: 'personal' })
     const goals = renderAt('/savings-goals')
-    expect(await screen.findByRole('heading', { name: 'Savings goals' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Goals' })).toBeInTheDocument()
     clickScope('Household')
     await waitFor(() => expect(path()).toBe('/h/goals'))
     expect(await screen.findByRole('heading', { name: 'Shared goals' })).toBeInTheDocument()
@@ -413,7 +416,7 @@ describe('book routes', () => {
     requests = []
     resetForRouteTest()
     renderAt('/h/members')
-    expect(await screen.findByRole('heading', { name: 'The Test House', level: 1 })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Members', level: 1 })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: /Invite member/ })).toBeInTheDocument()
     clickScope('Personal')
     await waitFor(() => expect(path()).toBe('/insights'))
@@ -492,7 +495,7 @@ describe('book routes', () => {
     resetForRouteTest()
     renderAt('/h/goals')
     await waitFor(() => expect(path()).toBe('/savings-goals'))
-    expect(await screen.findByRole('heading', { name: 'Savings goals' })).toBeInTheDocument()
+    expect(await screen.findByRole('heading', { name: 'Goals' })).toBeInTheDocument()
     expect(await screen.findByText('Emergency fund')).toBeInTheDocument()
     expectPersonalNav('/savings-goals', 'Goals')
     expect(requestedAnyHouseholdData()).toBe(false)

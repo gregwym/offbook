@@ -1,9 +1,9 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test, type Locator, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // #682: a goal's contribution history. Log a contribution and a withdrawal
-// through the UI, open History, and see each one with its date, signed
+// through the UI and see each one with its date, signed
 // amount and the total after it, newest first. The list refreshes after a
 // new contribution and survives reload. Throwaway user; desktop + mobile.
 
@@ -16,36 +16,39 @@ test.describe('goal contribution history', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/savings-goals')
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Emergency fund', exact: true }) }).last()
+    const card = page.getByRole('region', { name: 'Emergency fund', exact: true })
     await expect(card).toBeVisible()
 
-    // #686: the card's actions name their goal and are thumb-sized on phones.
+    // #686: the actions name their goal and are thumb-sized on phones.
     const minTarget = testInfo.project.name.includes('mobile') ? 40 : 32
-    for (const action of ['Edit', 'Delete']) {
-      const btn = card.getByRole('button', { name: `${action} Emergency fund goal`, exact: true })
+    const expectThumbSized = async (btn: Locator, what: string) => {
       const box = await btn.boundingBox()
-      expect(box, `${action} is rendered`).not.toBeNull()
-      expect(box!.width, `${action} hit area width`).toBeGreaterThanOrEqual(minTarget)
-      expect(box!.height, `${action} hit area height`).toBeGreaterThanOrEqual(minTarget)
+      expect(box, `${what} is rendered`).not.toBeNull()
+      expect(box!.width, `${what} hit area width`).toBeGreaterThanOrEqual(minTarget)
+      expect(box!.height, `${what} hit area height`).toBeGreaterThanOrEqual(minTarget)
+    }
+    await expectThumbSized(card.getByRole('button', { name: 'Contribute to Emergency fund', exact: true }), 'Contribute')
+    const open = card.getByRole('button', { name: 'Open Emergency fund goal', exact: true })
+    await open.click()
+    const drawer = page.getByRole('dialog', { name: 'Emergency fund goal', exact: true })
+    for (const action of ['Edit', 'Delete']) {
+      await expectThumbSized(drawer.getByRole('button', { name: `${action} Emergency fund goal`, exact: true }), action)
     }
 
     // Empty state before anything is logged.
-    const toggle = card.getByRole('button', { name: /^History/ })
-    await expect(toggle).toHaveAttribute('aria-expanded', 'false')
-    await toggle.click()
-    await expect(card.getByText(/No contributions yet/)).toBeVisible()
+    await expect(drawer.getByText(/No contributions yet/)).toBeVisible()
     await testInfo.attach('goal-history-empty', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     const log = async (amount: string) => {
-      await card.getByRole('button', { name: /Log contribution/ }).click()
-      const dialog = page.getByRole('dialog')
+      await drawer.getByRole('button', { name: 'Contribute to Emergency fund' }).click()
+      const dialog = page.getByRole('dialog', { name: 'Contribute to Emergency fund' })
       await dialog.getByLabel(/Amount/).fill(amount)
-      await dialog.getByRole('button', { name: 'Log', exact: true }).click()
+      await dialog.getByRole('button', { name: 'Save contribution', exact: true }).click()
       await expect(dialog).toBeHidden()
     }
     await log('250.25')
-    // The open history reloads after a contribution.
-    const list = card.getByRole('list', { name: 'Contribution history for Emergency fund' })
+    // The history reloads after a contribution.
+    const list = drawer.getByRole('list', { name: 'Contribution history for Emergency fund' })
     await expect(list.getByRole('listitem')).toHaveCount(1)
     await log('-100.50')
     await expect(list.getByRole('listitem')).toHaveCount(2)
@@ -57,20 +60,19 @@ test.describe('goal contribution history', () => {
     await expect(items.nth(1)).toContainText('Contribution')
     await expect(items.nth(1)).toContainText('+$250.25')
     await expect(items.nth(1)).toContainText('Total $250.25')
-    // The card's headline total matches the newest running total.
+    // The goal's total matches the newest running total, in both places.
+    await expect(drawer).toContainText('$149.75')
     await expect(card).toContainText('149.75')
     await expectNoOverflow(page)
     await testInfo.attach('goal-history-open', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     // Persisted: reload and reopen.
     await page.reload()
-    await card.getByRole('button', { name: /^History/ }).click()
+    await open.click()
     await expect(list.getByRole('listitem')).toHaveCount(2)
     await expect(list.getByRole('listitem').nth(0)).toContainText('Total $149.75')
     await expectNoOverflow(page)
     await testInfo.attach('goal-history-reloaded-open', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-    await card.getByRole('button', { name: /Hide history/ }).click()
-    await expect(list).toBeHidden()
   })
 })
 

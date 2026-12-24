@@ -74,7 +74,7 @@ async function mockAPI(page: Page) {
 async function expectNoOverflow(page: Page) {
   const result = await page.evaluate(() => {
     const root = document.documentElement
-    const section = document.querySelector('section[aria-labelledby="ai-settings-heading"]')
+    const section = document.querySelector('[role="dialog"], section[aria-label="AI settings"]')
     const list = document.querySelector('[role="listbox"][aria-label="Models"]')
     const vw = window.innerWidth
     const rect = list?.getBoundingClientRect()
@@ -94,21 +94,23 @@ async function runFlow(page: Page) {
   })
   page.on('pageerror', (error) => errors.push(String(error)))
   const { writes } = await mockAPI(page)
-  await page.goto('/settings')
+  await page.goto('/settings/ai')
   await expect(page.getByRole('heading', { name: 'AI settings' })).toBeVisible()
-  const section = page.locator('section[aria-labelledby="ai-settings-heading"]')
+  const section = page.getByRole('region', { name: 'AI settings' })
+  const drawer = page.getByRole('dialog')
+  const row = (name: string) => section.getByRole('listitem').filter({ has: page.getByRole('button', { name: `Edit ${name}` }) })
 
   const openStatement = async () => {
-    await section.getByRole('button', { name: /Statement extraction.*Edit/ }).click()
-    await expect(section.getByRole('textbox', { name: 'Model', exact: true })).toBeVisible()
+    await section.getByRole('button', { name: 'Edit Statement extraction' }).click()
+    await expect(drawer.getByRole('textbox', { name: 'Model', exact: true })).toBeVisible()
   }
-  const effort = () => section.getByRole('combobox', { name: 'Reasoning effort', exact: true })
+  const effort = () => drawer.getByRole('combobox', { name: 'Reasoning effort', exact: true })
   const optionValues = async () => effort().locator('option').evaluateAll((options) => options.map((o) => (o as HTMLOptionElement).value))
 
   // Open a populated saved row: the saved level is visible with the server's
   // options before any change.
   await openStatement()
-  const modelInput = section.getByRole('textbox', { name: 'Model', exact: true })
+  const modelInput = drawer.getByRole('textbox', { name: 'Model', exact: true })
   await expect(modelInput).toHaveValue('model-alpha')
   await expect(effort()).toBeEnabled()
   await expect(effort()).toHaveValue('low')
@@ -117,25 +119,25 @@ async function runFlow(page: Page) {
 
   // Pick a listed model from the visible picker, see its matching server
   // levels immediately, choose one, save and reopen it.
-  await section.getByRole('button', { name: 'Browse models' }).click()
-  const list = section.getByRole('listbox', { name: 'Models' })
+  await drawer.getByRole('button', { name: 'Browse models' }).click()
+  const list = drawer.getByRole('listbox', { name: 'Models' })
   await expect(list).toBeVisible()
   await expectNoOverflow(page)
   await list.getByRole('option', { name: 'model-future', exact: true }).click()
   await expect(modelInput).toHaveValue('model-future')
   await expect.poll(optionValues).toEqual(['', 'minimal', 'xhigh', 'max', 'future-level'])
   await effort().selectOption('future-level')
-  await section.getByRole('button', { name: 'Save for everyone' }).click()
+  await drawer.getByRole('button', { name: 'Save for everyone' }).click()
   await expect.poll(() => writes.length).toBe(1)
   expect(writes[0]).toEqual({
     connection_id: 1, model: 'model-future', effort: 'future-level',
   })
   await expect(section.getByText(/Statement extraction saved for everyone/)).toBeVisible()
-  await expect(section.getByRole('button', { name: /Statement extraction.*model-future.*future-level/ })).toBeVisible()
+  await expect(row('Statement extraction')).toContainText(/model-future.*future-level/)
 
   // Reopen persisted model/effort after saving.
   await openStatement()
-  await expect(section.getByRole('textbox', { name: 'Model', exact: true })).toHaveValue('model-future')
+  await expect(drawer.getByRole('textbox', { name: 'Model', exact: true })).toHaveValue('model-future')
   await expect(effort()).toHaveValue('future-level')
 
   // Typing a different listed model shows that model's options immediately,
@@ -143,27 +145,27 @@ async function runFlow(page: Page) {
   await modelInput.fill('sol-6-2')
   await expect.poll(optionValues).toEqual(['', 'low', 'medium', 'high', 'xhigh', 'max'])
   await expect(effort()).toHaveValue('')
-  await expect(section.getByText(/does not accept future-level, so it now uses the model default/)).toBeVisible()
-  await section.getByRole('button', { name: 'Cancel' }).click()
-  await expect(section.getByRole('button', { name: /Statement extraction.*model-future.*future-level/ })).toBeVisible()
+  await expect(drawer.getByText(/does not accept future-level, so it now uses the model default/)).toBeVisible()
+  await drawer.getByRole('button', { name: 'Cancel' }).click()
+  await expect(row('Statement extraction')).toContainText(/model-future.*future-level/)
 
   // A model without reported levels offers the usual ones; a model that
   // reports none offers only its default.
   await openStatement()
-  await section.getByRole('button', { name: 'Browse models' }).click()
+  await drawer.getByRole('button', { name: 'Browse models' }).click()
   await list.getByRole('option', { name: 'model-unknown', exact: true }).click()
   await expect(effort()).toBeEnabled()
   await expect.poll(optionValues).toContain('medium')
-  await expect(section.getByText(/does not say which levels the model accepts/)).toBeVisible()
-  await section.getByRole('button', { name: 'Browse models' }).click()
+  await expect(drawer.getByText(/does not say which levels the model accepts/)).toBeVisible()
+  await drawer.getByRole('button', { name: 'Browse models' }).click()
   await list.getByRole('option', { name: 'model-off', exact: true }).click()
   await expect(effort()).toBeDisabled()
-  await expect(section.getByText(/does not support reasoning effort/)).toBeVisible()
-  await section.getByRole('button', { name: 'Browse models' }).click()
+  await expect(drawer.getByText(/does not support reasoning effort/)).toBeVisible()
+  await drawer.getByRole('button', { name: 'Browse models' }).click()
   await list.getByRole('option', { name: 'model-future', exact: true }).click()
   await expect(effort()).toBeEnabled()
   await effort().selectOption('minimal')
-  await section.getByRole('button', { name: 'Save for everyone' }).click()
+  await drawer.getByRole('button', { name: 'Save for everyone' }).click()
   await expect.poll(() => writes.length).toBe(2)
   expect(writes[1]).toMatchObject({ model: 'model-future', effort: 'minimal' })
   await expect(section.getByText(/Statement extraction saved for everyone/)).toBeVisible()

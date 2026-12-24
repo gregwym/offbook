@@ -1,86 +1,61 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Bot, Check } from 'lucide-react'
 import { getGlobalAISettings } from '../api/aiSettings'
 import type { GlobalAISettings } from '../types/aiSettings'
 import { ClassificationSample } from './ai-settings/ClassificationSample'
-import { ConnectionsPanel, type RunSave } from './ai-settings/ConnectionsPanel'
+import { ConnectionsPanel } from './ai-settings/ConnectionsPanel'
 import { UseCasesPanel } from './ai-settings/UseCasesPanel'
-import { USE_CASE_DATA, USE_CASE_LABELS, effortLabel, errorMessage } from './ai-settings/labels'
+import { USE_CASE_DATA, USE_CASE_LABELS, effortLabel, errorMessage, type RunSave } from './ai-settings/labels'
 import { useModelCatalogs } from './ai-settings/useModelCatalogs'
+import { SettingsCard } from './settings/SettingsCard'
 
 // Administrators manage the instance's AI connections here; everyone else sees
 // which services are used and what they receive.
 export function GlobalAISettingsSection() {
   const [settings, setSettings] = useState<GlobalAISettings | null>(null)
-  const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [notice, setNotice] = useState<string | null>(null)
   const { catalogs, load } = useModelCatalogs()
 
-  const refresh = useCallback(() => getGlobalAISettings().then(setSettings).catch((e: unknown) => setError(errorMessage(e))), [])
+  const refresh = useCallback(() => getGlobalAISettings()
+    .then((s) => { setSettings(s); setError(null) })
+    .catch((e: unknown) => setError(errorMessage(e))), [])
   useEffect(() => { void refresh() }, [refresh])
 
   const run: RunSave = async (save, done) => {
-    setBusy(true)
-    setError(null)
-    try {
-      await save()
-      await refresh()
-      setNotice(done)
-      window.setTimeout(() => setNotice(null), 3500)
-      return true
-    } catch (err) {
-      setError(errorMessage(err))
-      return false
-    } finally {
-      setBusy(false)
-    }
+    await save()
+    await refresh()
+    setNotice(done)
+    window.setTimeout(() => setNotice(null), 3500)
   }
 
   return (
-    <section aria-labelledby="ai-settings-heading" className="card">
-      <div className="flex flex-wrap items-start justify-between gap-2 border-b border-line px-5 py-3">
-        <div className="flex items-center gap-2">
-          <Bot size={16} className="text-sub" />
-          <div>
-            <h2 id="ai-settings-heading" className="text-base font-medium text-ink">AI settings</h2>
-            <p className="text-xs text-sub">Applies to everyone on this Offbook instance.</p>
-          </div>
-        </div>
-        {notice && (
-          <span role="status" className="inline-flex items-center gap-1 text-xs text-gain">
-            <Check size={14} /> {notice}
-          </span>
-        )}
-      </div>
-
-      {error && (
-        <div role="alert" className="note note-error mx-5 mt-3">{error}</div>
-      )}
-
+    <SettingsCard title="AI settings" sub="Applies to everyone on this Offbook instance." saved={notice}>
+      {error && <div role="alert" className="note note-error mb-4">{error}</div>}
       {!settings ? (
-        !error && <p className="px-5 py-6 text-sm text-soft">Loading AI settings…</p>
+        !error && <p className="text-soft">Loading AI settings…</p>
       ) : settings.can_manage ? (
-        <div className="space-y-6 px-5 py-4">
-          <ConnectionsPanel connections={settings.connections ?? []} busy={busy} run={run} onChanged={(id) => void load(id)} />
-          <UseCasesPanel connections={settings.connections ?? []} useCases={settings.use_cases} catalogs={catalogs} busy={busy} run={run} loadModels={(id) => void load(id)} />
+        <div className="space-y-6">
+          <ConnectionsPanel connections={settings.connections ?? []} run={run} onChanged={(id) => void load(id)} />
+          <UseCasesPanel connections={settings.connections ?? []} useCases={settings.use_cases} catalogs={catalogs} run={run} loadModels={(id) => void load(id)} />
           <ClassificationSample key={settings.version} saved={settings.use_cases.find((uc) => uc.key === 'categorization')} />
         </div>
       ) : (
-        <div className="space-y-3 px-5 py-4 text-sm">
+        <>
           <p className="text-sub">An instance administrator manages these AI services.</p>
-          {settings.use_cases.length === 0 && <p className="text-body">AI features are off. CSV imports and your ledger work without them.</p>}
-          {settings.use_cases.map((uc) => (
-            <div key={uc.key} className="rounded-lg border border-line px-3 py-2">
-              <p className="font-medium text-ink">{USE_CASE_LABELS[uc.key]}</p>
-              <p className="mt-0.5 text-body">
-                {uc.connection_name || 'Configured service'} · {uc.model || 'Model default'} · {effortLabel(uc.effort)}{uc.host ? ` · ${uc.host}` : ''}
-              </p>
-              <p className="mt-1 text-xs text-sub">{USE_CASE_DATA[uc.key]}</p>
-            </div>
-          ))}
-        </div>
+          {settings.use_cases.length === 0 && <p className="mt-2">AI features are off. CSV imports and your ledger work without them.</p>}
+          <ul className="mt-2">
+            {settings.use_cases.map((uc) => (
+              <li key={uc.key} className="border-t border-line py-3 first:border-t-0">
+                <p className="font-semibold text-ink">{USE_CASE_LABELS[uc.key]}</p>
+                <p className="mt-0.5">
+                  {uc.connection_name || 'Configured service'} · {uc.model || 'Model default'} · {effortLabel(uc.effort)}{uc.host ? ` · ${uc.host}` : ''}
+                </p>
+                <p className="mt-1 text-xs text-sub">{USE_CASE_DATA[uc.key]}</p>
+              </li>
+            ))}
+          </ul>
+        </>
       )}
-    </section>
+    </SettingsCard>
   )
 }

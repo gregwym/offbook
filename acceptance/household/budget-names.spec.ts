@@ -39,7 +39,7 @@ test.describe('household budget names', () => {
     await testInfo.attach('h-insights-budget-names', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     await page.goto('/h/budgets')
-    await expect(page.getByRole('heading', { name: catName })).toBeVisible()
+    await expect(page.getByRole('heading', { name: catName, exact: true })).toBeVisible()
     await expectNoOverflow(page)
     await testInfo.attach('h-budgets-budget-names', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })

@@ -12,6 +12,12 @@ const personalRoutes = [
   '/savings-goals',
   '/investments',
   '/settings',
+  '/settings/categories',
+  '/settings/institutions',
+  '/settings/prices',
+  '/settings/ai',
+  '/settings/mcp',
+  '/settings/about',
 ]
 const householdRoutes = ['/h/insights', '/h/budgets', '/h/goals', '/h/members', '/h/ai', '/h/settings']
 

@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { budgetRow } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Delete or merge your own category (#575): "Coffee" (2 transactions, a
@@ -40,17 +41,21 @@ test.describe('delete and merge categories', () => {
     await api(cookie, 'POST', '/budgets', { category_id: cafes, period: 'monthly', amount: '30.00' })
 
     await signIn(page, user.email, user.password)
-    await page.goto('/settings')
+    await page.goto('/settings/categories')
     const section = page.getByRole('region', { name: 'Categories' })
-    await section.getByRole('button', { name: `Delete or merge ${coffeeName}` }).click()
-    const panel = section.getByRole('form', { name: `Delete “${coffeeName}”` })
+    const openDelete = async (name: string) => {
+      await section.getByRole('button', { name: `Edit ${name}`, exact: true }).click()
+      await page.getByRole('button', { name: `Delete or merge ${name}` }).click()
+      return page.getByRole('dialog', { name: `Delete “${name}”` })
+    }
+    const panel = await openDelete(coffeeName)
     await expect(panel).toContainText('Used by 2 transactions, 1 rule and 1 budget.')
 
     // No destination yet: nothing happens but an inline prompt.
     await panel.getByRole('button', { name: `Delete “${coffeeName}”` }).click()
     await expect(panel.getByRole('alert')).toContainText('Choose where to move what uses this category.')
     await testInfo.attach(`${testInfo.project.name}-delete-needs-destination`, {
-      body: await section.screenshot(), contentType: 'image/png',
+      body: await page.screenshot(), contentType: 'image/png',
     })
 
     await panel.getByLabel('Move everything to').selectOption({ label: cafesName })
@@ -60,11 +65,11 @@ test.describe('delete and merge categories', () => {
     expect((await merge.boundingBox())!.height, 'Merge target height').toBeGreaterThanOrEqual(40)
     await expectNoClipping(page, 'settings delete category panel')
     await testInfo.attach(`${testInfo.project.name}-merge-confirm`, {
-      body: await section.screenshot(), contentType: 'image/png',
+      body: await page.screenshot(), contentType: 'image/png',
     })
     await merge.click()
     await expect(section.getByRole('status')).toContainText(`Merged “${coffeeName}” into “${cafesName}”`)
-    await expect(section.getByRole('button', { name: `Delete or merge ${coffeeName}` })).toHaveCount(0)
+    await expect(section.getByRole('button', { name: `Edit ${coffeeName}` })).toHaveCount(0)
     await expect(section.getByRole('listitem').filter({ hasText: cafesName })).toBeVisible()
     await testInfo.attach(`${testInfo.project.name}-merged`, {
       body: await section.screenshot(), contentType: 'image/png',
@@ -78,7 +83,7 @@ test.describe('delete and merge categories', () => {
 
     // Budgets: Coffee's 50.00 folded into Cafes' 30.00.
     await page.goto('/budgets')
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: cafesName, exact: true }) }).last()
+    const card = budgetRow(page, cafesName)
     await expect(card).toContainText('27.50')
     await expect(card).toContainText('80.00')
     await expect(page.getByRole('heading', { name: coffeeName, exact: true })).toHaveCount(0)
@@ -93,15 +98,14 @@ test.describe('delete and merge categories', () => {
     expect(cats.data.some((c: { id: number }) => c.id === coffee)).toBe(false)
 
     // Delete Cafes to Uncategorized.
-    await page.goto('/settings')
-    await section.getByRole('button', { name: `Delete or merge ${cafesName}` }).click()
-    const panel2 = section.getByRole('form', { name: `Delete “${cafesName}”` })
+    await page.goto('/settings/categories')
+    const panel2 = await openDelete(cafesName)
     await expect(panel2).toContainText('Used by 3 transactions, 1 rule and 1 budget.')
     await panel2.getByLabel('Move everything to').selectOption({ label: 'Uncategorized' })
     await expect(panel2).toContainText(`Budgets for “${cafesName}” are removed.`)
     await panel2.getByRole('button', { name: `Delete “${cafesName}”` }).click()
     await expect(section.getByRole('status')).toContainText(`Deleted “${cafesName}” and moved 3 transactions`)
-    await expect(section.getByRole('button', { name: `Delete or merge ${cafesName}` })).toHaveCount(0)
+    await expect(section.getByRole('button', { name: `Edit ${cafesName}` })).toHaveCount(0)
     await expect(section.getByRole('listitem').filter({ hasText: cafesName })).toHaveCount(0)
     await expectNoClipping(page, 'settings categories after delete')
     await testInfo.attach(`${testInfo.project.name}-deleted`, {

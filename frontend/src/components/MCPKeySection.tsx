@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react'
 import { getMCPKeyStatus, issueMCPKey, mcpEndpoint, revokeMCPKey } from '../api/mcpKey'
-
-const button = 'btn'
+import { SettingsCard } from './settings/SettingsCard'
 
 function NewKey({ value, onDone }: { value: string; onDone: () => void }) {
   const [visible, setVisible] = useState(false)
 
-  return <div className="note space-y-2">
-    <label className="block">New key
+  return <div className="inset mt-4 space-y-2.5">
+    <label className="block font-medium text-ink">New key
       <input type={visible ? 'text' : 'password'} autoComplete="off" spellCheck={false} readOnly value={value}
-        onFocus={(e) => e.target.select()} className="input input-sm mt-1 w-full font-mono" />
+        onFocus={(e) => e.target.select()} className="input input-sm mt-1 w-full bg-surface font-mono" />
     </label>
     <p>This is the only time you can copy this key.</p>
     <div className="flex flex-wrap gap-2">
-      <button type="button" className={button} onClick={() => setVisible(!visible)}>{visible ? 'Hide key' : 'Show key'}</button>
-      <button type="button" className={button} onClick={onDone}>Done</button>
+      <button type="button" className="btn" onClick={() => setVisible(!visible)}>{visible ? 'Hide key' : 'Show key'}</button>
+      <button type="button" className="btn" onClick={onDone}>Done</button>
     </div>
   </div>
 }
@@ -54,24 +53,31 @@ export function MCPKeySection() {
     }
   }
 
-  return <section aria-labelledby="mcp-heading" className="space-y-3">
-    <h2 id="mcp-heading" className="text-lg font-semibold text-ink">AI assistant access (MCP)</h2>
-    <div className="card card-pad space-y-3">
-      <p className="text-sm text-sub">An assistant with this key can read and change your records. Each change can be undone.</p>
-      {active !== null && <>
-        <p aria-live="polite" className="text-sm">{active ? 'Key active.' : 'No active key.'}</p>
-        {active && <p className="text-sm">
-          Endpoint: <code className="break-all">{mcpEndpoint()}</code>.
-          {' '}Set the HTTP header <code>Authorization: Bearer &lt;key&gt;</code> in your MCP client.
-        </p>}
-        <div className="flex flex-wrap gap-2">
-          <button type="button" className={button} disabled={busy} onClick={() => void change('issue')}>{active ? 'Replace key' : 'Create key'}</button>
-          {active && <button type="button" className={button} disabled={busy} onClick={() => void change('revoke')}>Revoke key</button>}
+  return (
+    <SettingsCard title="AI assistant access (MCP)" sub="An assistant with this key can read and change your records. Each change can be undone.">
+      {active !== null && (
+        <>
+          <p aria-live="polite" className={active ? 'font-medium text-gain' : 'text-sub'}>{active ? 'Key active.' : 'No active key.'}</p>
+          {active && (
+            <p className="mt-1">
+              Endpoint: <code className="break-all">{mcpEndpoint()}</code>.
+              {' '}Set the HTTP header <code>Authorization: Bearer &lt;key&gt;</code> in your MCP client.
+            </p>
+          )}
+          <div className="mt-4 flex flex-wrap gap-2">
+            <button type="button" className={active ? 'btn' : 'btn btn-primary'} disabled={busy} onClick={() => void change('issue')}>{active ? 'Replace key' : 'Create key'}</button>
+            {active && <button type="button" className="btn btn-ghost btn-quiet-danger" disabled={busy} onClick={() => void change('revoke')}>Revoke key</button>}
+          </div>
+          {key && <NewKey value={key} onDone={() => setKey('')} />}
+        </>
+      )}
+      {active === null && !error && <p aria-live="polite" className="text-soft">Checking access…</p>}
+      {error && (
+        <div role="alert" className="note note-error flex flex-wrap items-center justify-between gap-2">
+          {error}
+          <button type="button" className="btn btn-sm" onClick={() => { setError(''); setAttempt(attempt + 1) }}>Check again</button>
         </div>
-        {key && <NewKey value={key} onDone={() => setKey('')} />}
-      </>}
-      {active === null && !error && <p aria-live="polite">Checking access…</p>}
-      {error && <div role="alert" className="text-sm text-loss">{error} <button type="button" className={button} onClick={() => { setError(''); setAttempt(attempt + 1) }}>Check again</button></div>}
-    </div>
-  </section>
+      )}
+    </SettingsCard>
+  )
 }

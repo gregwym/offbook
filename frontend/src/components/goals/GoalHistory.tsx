@@ -1,10 +1,10 @@
 // GoalHistory — a goal's contribution history (#682): date, signed amount
 // and the goal's total after each entry, newest first. Loads when mounted;
-// the card re-mounts it after a contribution so it never shows a stale list.
+// the drawer re-mounts it after a contribution so it never shows a stale list.
 import { useEffect, useState } from 'react'
-import type { GoalContribution } from '../types/savingsGoal'
-import { goalHistoryRows } from '../lib/goalHistory'
-import { AmountDisplay } from './AmountDisplay'
+import type { GoalContribution } from '../../types/savingsGoal'
+import { goalHistoryRows } from '../../lib/goalHistory'
+import { AmountDisplay } from '../AmountDisplay'
 
 type Props = {
   goalName: string
@@ -31,7 +31,7 @@ export function GoalHistory({ goalName, currentAmount, load }: Props) {
   }, [load, attempt])
 
   if (state.status === 'loading') {
-    return <p className="mt-2 text-xs text-sub" role="status">Loading history…</p>
+    return <p className="mt-2 text-sub" role="status">Loading history…</p>
   }
   if (state.status === 'error') {
     return (
@@ -53,19 +53,19 @@ export function GoalHistory({ goalName, currentAmount, load }: Props) {
 
   const rows = goalHistoryRows(state.items, currentAmount)
   if (rows.length === 0) {
-    return <p className="mt-2 text-xs text-sub">No contributions yet.</p>
+    return <p className="mt-2 text-sub">No contributions yet.</p>
   }
   return (
-    <ol aria-label={`Contribution history for ${goalName}`} className="mt-2 divide-y divide-line border-t border-line text-sm">
+    <ol aria-label={`Contribution history for ${goalName}`} className="mt-2 divide-y divide-line text-sm">
       {rows.map((r) =>
         r.kind === 'entry' ? (
-          <li key={r.id} className="flex items-baseline justify-between gap-3 py-1.5">
+          <li key={r.id} className="flex items-baseline justify-between gap-3 py-2.5">
             <span className="min-w-0">
               <span className="block text-body">{r.amount.startsWith('-') ? 'Withdrawal' : 'Contribution'}</span>
               <span className="block text-xs text-sub">{formatDay(r.at)}</span>
             </span>
             <span className="shrink-0 text-right">
-              <span className={['block font-medium', r.amount.startsWith('-') ? 'text-loss' : 'text-gain'].join(' ')}>
+              <span className={`block font-medium ${r.amount.startsWith('-') ? 'text-ink' : 'text-gain'}`}>
                 {r.amount.startsWith('-') ? '−' : '+'}
                 <AmountDisplay amount={r.amount.replace(/^-/, '')} currency="USD" />
               </span>
@@ -75,7 +75,7 @@ export function GoalHistory({ goalName, currentAmount, load }: Props) {
             </span>
           </li>
         ) : (
-          <li key="before" className="flex items-baseline justify-between gap-3 py-1.5 text-sub">
+          <li key="before" className="flex items-baseline justify-between gap-3 py-2.5 text-sub">
             <span className="text-xs">Saved before history was kept</span>
             <span className="shrink-0 text-xs">
               Total <AmountDisplay amount={r.total} currency="USD" />

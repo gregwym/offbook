@@ -1,4 +1,5 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { budgetRow } from '../fixtures/budget.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { categoryTrigger, chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
@@ -152,7 +153,7 @@ test.describe('daily driver journey', () => {
     await chooseCategory(page.getByRole('dialog', { name: 'New budget' }), 'Category', 'Groceries')
     await page.getByLabel('Amount').fill('150.00')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Groceries', exact: true }) }).last()
+    const card = budgetRow(page, 'Groceries')
     await expect(card).toContainText('113.55')
     await expect(card).toContainText('150.00')
     await expect(card).toContainText('36.45')
@@ -163,9 +164,9 @@ test.describe('daily driver journey', () => {
     // Insights' budget band agrees with the Budgets card.
     await page.goto('/insights')
     const budgetBand = page.getByRole('region', { name: 'Budgets', exact: true })
-    const budgetRow = budgetBand.getByRole('listitem').filter({ hasText: 'Groceries' })
-    await expect(budgetRow).toContainText('113.55')
-    await expect(budgetRow).toContainText('150.00')
+    const inBand = budgetBand.getByRole('listitem').filter({ hasText: 'Groceries' })
+    await expect(inBand).toContainText('113.55')
+    await expect(inBand).toContainText('150.00')
 
     // 6. Net worth: opening balance + the month's net flow, exactly, and the
     // trend's latest point is the same figure.

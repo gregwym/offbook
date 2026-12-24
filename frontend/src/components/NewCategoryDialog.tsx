@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation } from 'react-router-dom'
 import { categoryErr } from '../lib/categoryErr'
 import { useCategoriesStore } from '../store/categoriesStore'
 import type { Category } from '../types/category'
 import { ModalShell } from './ModalShell'
+
+const CATEGORIES_PATH = '/settings/categories'
 
 // Staging keeps the category in the caller until it applies its changes
 // (#954): `submit` returns an error to show, or null once it took the name.
@@ -28,6 +30,7 @@ type Props = {
 // caller creates it later. The server still rejects non-administrator writes.
 export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialName = '', stage }: Props) {
   const { categories, create } = useCategoriesStore()
+  const { pathname } = useLocation()
   const [name, setName] = useState(initialName)
   const [parentID, setParentID] = useState('')
   const [saving, setSaving] = useState(false)
@@ -106,10 +109,12 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
             </select>
           </div>
           {error && <p id="new-category-error" role="alert" className="text-sm text-loss">{error}</p>}
-          <p className="text-xs text-sub">
-            Rename, merge or delete your categories in{' '}
-            <Link to="/settings#categories" className="link">Manage categories</Link>.
-          </p>
+          {pathname !== CATEGORIES_PATH && (
+            <p className="text-xs text-sub">
+              Rename, merge or delete your categories in{' '}
+              <Link to={CATEGORIES_PATH} className="link">Manage categories</Link>.
+            </p>
+          )}
         </div>
         <div className="sheet-foot">
           <button type="button" onClick={onCancel} className="btn">Cancel</button>

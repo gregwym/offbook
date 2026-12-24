@@ -97,7 +97,7 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <ModalShell title="Join a household" onClose={onClose} closeDisabled={submitting}>
+    <ModalShell title="Create or join a household" onClose={onClose} closeDisabled={submitting}>
         <div className="tabbar px-6">
           <button
             type="button"
@@ -120,7 +120,7 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
         <div className="sheet-body space-y-3">
           {mode === 'create' && (
             <label className="block text-sm">
-              <div className="font-medium text-body mb-1">Household name</div>
+              <div className="mb-1 field-label">Household name</div>
               <input
                 type="text"
                 value={name}
@@ -131,26 +131,25 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
                 autoFocus
               />
               <p className="mt-1 text-xs text-sub">
-                You become the owner. You can invite other members afterwards from{' '}
-                <code>/h/members</code>.
+                You become the owner. Invite others from Members afterwards.
               </p>
             </label>
           )}
 
           {mode === 'join' && (
             <label className="block text-sm">
-              <div className="font-medium text-body mb-1">Invite token</div>
+              <div className="mb-1 field-label">Invite token</div>
               <input
                 type="text"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 disabled={savedMode !== null}
-                placeholder="Paste the token your admin shared"
-                className="input input-sm w-full font-mono"
+                placeholder="Paste the token you were sent"
+                className="input w-full font-mono"
                 autoFocus
               />
               <p className="mt-1 text-xs text-sub">
-                Tokens expire after 7 days. If yours is expired, ask the owner to mint a new one.
+                Tokens expire after 7 days. If yours is expired, ask the owner for a new one.
               </p>
             </label>
           )}

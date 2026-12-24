@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
+import { budgetRow, openBudget } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Group budgets (#596). A budget on a category group counts the spending in
@@ -46,22 +47,21 @@ test.describe('group budgets', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/budgets')
-    const card = page.locator('.card', { has: page.getByRole('heading', { name: foodName, exact: true }) }).last()
+    const card = budgetRow(page, foodName)
     await expect(card).toContainText('52.50')
     await expect(card).toContainText('of $100.00')
     await expect(card.getByText(/^Includes /)).toHaveText(new RegExp(`Market Run ${token}`))
     await expect(card.getByText(/^Includes /)).toHaveText(new RegExp(`Takeout Night ${token}`))
     await expect(card.getByText(/^Includes /)).not.toHaveText(new RegExp(coffeeName))
-    const coffeeCard = page.locator('.card', { has: page.getByRole('heading', { name: coffeeName, exact: true }) }).last()
+    const coffeeCard = budgetRow(page, coffeeName)
     await expect(coffeeCard).toContainText('8.00')
-    await expect(page.getByTestId('total-spent')).toContainText('60.50')
-    await expect(page.getByTestId('total-unbudgeted')).toContainText('0.00')
+    await expect(page.getByLabel(/ figures$/)).toContainText(/Spent in budgets\$60\.50.*Not in a budget\$0\.00/)
     await expectNoClipping(page, 'group budget card')
     await testInfo.attach(`${testInfo.project.name}-group-budget`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',
     })
 
-    await card.getByRole('link', { name: /see transactions/i }).click()
+    await (await openBudget(page, foodName)).getByRole('button', { name: `${foodName} budget transactions` }).click()
     await expect(page).toHaveURL(/\/transactions\?.*subcategory_ids=/)
     const banner = page.getByRole('region', { name: 'Spending drill-down' })
     await expect(banner).toContainText(`${foodName} (incl.`)

@@ -51,7 +51,7 @@ test.describe('Plaid OAuth return', () => {
 
     // 2. Re-auth from Settings (update mode) → bank redirect → back to Settings, no exchange.
     calls.length = 0
-    await page.goto('/settings')
+    await page.goto('/settings/institutions')
     const bankReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus OAuth Bank' })
     const cardReauthorization = page.getByRole('button', { name: 'Reauthorize Platypus Mixed Connection' })
     const healthyReauthorization = page.getByRole('button', { name: 'Reauthorize Healthy Bank' })
@@ -68,23 +68,23 @@ test.describe('Plaid OAuth return', () => {
     await expectNoOverflow(page)
     calls.length = 0
     await bankReauthorization.click()
-    // The tab is already on /settings, so waitForURL alone returns before the
+    // The tab is already on this page, so waitForURL alone returns before the
     // redirect (#559). Wait for the round-trip's syncs, then for the way back.
     await expect.poll(() => calls).toEqual(['link-token:update:item-reauth', 'sync:item-reauth'])
-    await page.waitForURL(/\/settings$/)
+    await page.waitForURL(/\/settings\/institutions$/)
     await expect(page.getByText('Platypus OAuth Bank').first()).toBeVisible()
     await shot(page, testInfo, 'settings-after-reauth')
 
     calls.length = 0
     await cardReauthorization.click()
     await expect.poll(() => calls).toEqual(['link-token:update:item-card', 'sync:item-card'])
-    await page.waitForURL(/\/settings$/)
+    await page.waitForURL(/\/settings\/institutions$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
     calls.length = 0
     await healthyReauthorization.click()
     await expect.poll(() => calls).toEqual(['link-token:update:item-healthy', 'sync:item-healthy'])
-    await page.waitForURL(/\/settings$/)
+    await page.waitForURL(/\/settings\/institutions$/)
     expect(await page.evaluate(() => window.sessionStorage.length)).toBe(0)
 
     // 3. Return page re-inits Link with the stored token + receivedRedirectUri.

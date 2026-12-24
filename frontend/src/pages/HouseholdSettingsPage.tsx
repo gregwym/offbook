@@ -1,11 +1,17 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Building2, DoorOpen, Trash2, UserCog } from 'lucide-react'
+import { DoorOpen, Trash2 } from 'lucide-react'
+import { CardHeader } from '../components/CardHeader'
+import { ConfirmDialog } from '../components/ConfirmDialog'
+import { Field } from '../components/Field'
+import { NoHousehold } from '../components/NoHousehold'
+import { PageHeader } from '../components/PageHeader'
 import { transferOwner } from '../api/households'
 import { useAuthStore } from '../store/authStore'
 import { useHouseholdStore } from '../store/householdStore'
 import { useScopeStore } from '../store/scopeStore'
-import { errMsg } from '../lib/errors'
+
+const ROLES = { owner: 'the owner', contributor: 'a contributor', view_only: 'view-only' }
 
 export function HouseholdSettingsPage() {
   const { householdId } = useScopeStore()
@@ -16,34 +22,15 @@ export function HouseholdSettingsPage() {
   // null shows the saved name; typing overrides it until it is saved.
   const [nameEdit, setNameEdit] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
-  const [leaving, setLeaving] = useState(false)
+  const [asking, setAsking] = useState<'exit' | 'transfer' | null>(null)
   const [transferTarget, setTransferTarget] = useState<number | ''>('')
-  const [transferring, setTransferring] = useState(false)
-  const [transferError, setTransferError] = useState<string | null>(null)
 
   useEffect(() => {
     if (householdId != null) void load()
   }, [householdId, load])
 
-  if (householdId == null) {
-    return (
-      <div className="card p-8 text-center">
-        <Building2 size={28} className="mx-auto text-soft mb-2" />
-        <h1 className="text-base font-medium text-ink">No household yet</h1>
-        <p className="text-sm text-sub mt-1">
-          Use the scope switcher in the sidebar to create or join a household.
-        </p>
-      </div>
-    )
-  }
-
-  if (loading && !detail) {
-    return <div className="text-center text-sm text-soft py-6">Loading…</div>
-  }
-
-  if (!detail) {
-    return <div className="text-sm text-loss">{error || 'Household not found.'}</div>
-  }
+  if (householdId == null) return <NoHousehold />
+  if (!detail) return <p className={loading ? 'empty' : 'note note-error'}>{loading ? 'Loading…' : error || 'Household not found.'}</p>
 
   const isOwner = detail.role === 'owner'
   const ExitIcon = isOwner ? Trash2 : DoorOpen
@@ -67,167 +54,100 @@ export function HouseholdSettingsPage() {
 
   // Leaving and deleting both end this household for the user, so the page
   // goes back to their own books.
-  const handleExit = async () => {
-    const question = isOwner
-      ? `Delete "${detail.household.name}"? Its shared budgets and goals are deleted for everyone. Nobody's accounts or transactions change.`
-      : `Leave "${detail.household.name}"? Your accounts stop counting here, and coming back takes a new invite.`
-    if (!window.confirm(question)) return
-    setLeaving(true)
-    try {
-      await (isOwner ? remove : leave)(detail.household.id)
-      await hydrateScope()
-      navigate('/insights', { replace: true })
-    } catch {
-      // shown above
-    } finally {
-      setLeaving(false)
-    }
+  const exit = async () => {
+    await (isOwner ? remove : leave)(detail.household.id)
+    await hydrateScope()
+    navigate('/insights', { replace: true })
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-semibold text-ink">Household settings</h1>
-        <p className="mt-1 text-sm text-sub">
-          {detail.household.name} · you are <strong>{detail.role.replace('_', '-')}</strong>
-        </p>
-      </div>
+    <div>
+      <PageHeader title="Household settings" sub={`${detail.household.name} · You are ${ROLES[detail.role]}`} />
+      <div className="max-w-3xl space-y-4">
+        {error && !asking && (
+          <div role="alert" className="note note-error flex items-start justify-between gap-3">
+            <span>{error}</span>
+            <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
+          </div>
+        )}
 
-      {error && (
-        <div className="note note-error flex items-start justify-between">
-          <span>{error}</span>
-          <button type="button" onClick={clearError} className="ml-3 text-loss hover:text-loss">×</button>
-        </div>
-      )}
+        <section aria-label="Profile" className="card card-pad">
+          <CardHeader title="Profile" />
+          <form className="mt-3 flex flex-wrap items-end gap-2" onSubmit={(e) => { e.preventDefault(); void save() }}>
+            <Field label="Name" className="block min-w-48 flex-1">
+              <input type="text" disabled={!isOwner} value={name} onChange={(e) => setNameEdit(e.target.value)} className="input w-full" />
+            </Field>
+            {isOwner && <button type="submit" disabled={!dirty || saving} className="btn btn-primary">{saving ? 'Saving…' : 'Save changes'}</button>}
+          </form>
+        </section>
 
-      <section className="card">
-        <header className="flex items-center gap-2 border-b border-line px-5 py-3">
-          <Building2 size={16} className="text-sub" />
-          <h2 className="text-base font-medium text-ink">Profile</h2>
-        </header>
-        <div className="px-5 py-4 space-y-4">
-          <label className="block text-sm">
-            <div className="font-medium text-body mb-1">Name</div>
-            <input
-              type="text"
-              disabled={!isOwner}
-              value={name}
-              onChange={(e) => setNameEdit(e.target.value)}
-              className="input w-full max-w-md"
-            />
-          </label>
-          {isOwner && (
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={!dirty || saving}
-                onClick={() => void save()}
-                className="btn btn-primary"
-              >
-                {saving ? 'Saving…' : 'Save changes'}
-              </button>
-            </div>
-          )}
-        </div>
-      </section>
-
-      {isOwner && (
-        <section className="card">
-          <header className="flex items-center gap-2 border-b border-line px-5 py-3">
-            <UserCog size={16} className="text-sub" />
-            <h2 className="text-base font-medium text-ink">Ownership</h2>
-          </header>
-          <div className="px-5 py-4 space-y-2">
+        {isOwner && (
+          <section aria-label="Ownership" className="card card-pad">
+            <CardHeader title="Ownership" />
             {others.length === 0 ? (
-              <p className="text-xs text-sub">
-                Transfer ownership requires at least one other member. Invite someone first
-                from the Members page.
-              </p>
+              <p className="mt-1 text-sub">To hand the household over, invite someone from Members first.</p>
             ) : (
               <>
-                <div className="flex flex-col items-start gap-2 sm:flex-row sm:items-center">
+                <p className="mt-1 text-[0.8125rem] text-sub">The new owner invites and removes members and can rename the household. You stay as a contributor.</p>
+                <div className="mt-3 flex flex-wrap gap-2">
                   <select
-                    value={transferTarget === '' ? '' : String(transferTarget)}
-                    onChange={(e) =>
-                      setTransferTarget(e.target.value === '' ? '' : Number.parseInt(e.target.value, 10))
-                    }
-                    disabled={transferring}
-                    className="input w-full min-w-0 max-w-xs sm:flex-1"
+                    aria-label="New owner"
+                    value={transferTarget}
+                    onChange={(e) => setTransferTarget(e.target.value === '' ? '' : Number(e.target.value))}
+                    className="input min-w-48 flex-1"
                   >
                     <option value="">Transfer ownership to…</option>
-                    {others.map((m) => (
-                      <option key={m.user_id} value={m.user_id}>
-                        User #{m.user_id} · {m.role}
-                      </option>
-                    ))}
+                    {others.map((m) => <option key={m.user_id} value={m.user_id}>User #{m.user_id}</option>)}
                   </select>
-                  <button
-                    type="button"
-                    disabled={transferring || transferTarget === ''}
-                    onClick={async () => {
-                      if (transferTarget === '') return
-                      if (
-                        !window.confirm(
-                          `Transfer ownership to user #${transferTarget}? You become a contributor; ` +
-                            `they become owner immediately.`,
-                        )
-                      )
-                        return
-                      setTransferring(true)
-                      setTransferError(null)
-                      try {
-                        await transferOwner(transferTarget)
-                        // The page follows the new role: no owner controls.
-                        await refresh()
-                        setTransferTarget('')
-                      } catch (e) {
-                        setTransferError(errMsg(e))
-                      } finally {
-                        setTransferring(false)
-                      }
-                    }}
-                    className="btn btn-primary"
-                  >
-                    {transferring ? 'Transferring…' : 'Transfer'}
-                  </button>
+                  <button type="button" disabled={transferTarget === ''} onClick={() => setAsking('transfer')} className="btn">Transfer</button>
                 </div>
-                {transferError && (
-                  <div className="note note-error">
-                    {transferError}
-                  </div>
-                )}
-                <p className="text-xs text-sub">
-                  The new owner can invite and remove members and rename the household; you keep
-                  contributor access until you leave or are removed.
-                </p>
               </>
             )}
-          </div>
-        </section>
-      )}
+          </section>
+        )}
 
-      <section className="rounded-lg border border-loss/30 bg-surface">
-        <header className="flex items-center gap-2 border-b border-loss/30 px-5 py-3">
-          <ExitIcon size={16} className="text-loss" />
-          <h2 className="text-base font-medium text-loss">{exitLabel}</h2>
-        </header>
-        <div className="px-5 py-4">
-          <p className="text-sm text-sub">
+        <section aria-label={exitLabel} className="card card-pad">
+          <CardHeader title={exitLabel} />
+          <p className="mt-1 text-[0.8125rem] text-sub">
             {isOwner
               ? 'Shared budgets and goals are deleted for everyone; accounts and transactions stay with the person who owns them. To leave without deleting it, transfer ownership first.'
               : 'Your accounts stop counting in household totals right away. Everything in your own books stays.'}
           </p>
-          <button
-            type="button"
-            onClick={() => void handleExit()}
-            disabled={leaving}
-            className="btn btn-quiet-danger mt-3"
-          >
-            <ExitIcon size={14} />
-            {leaving ? 'Working…' : exitLabel}
+          <button type="button" onClick={() => setAsking('exit')} className="btn btn-quiet-danger mt-4">
+            <ExitIcon size={15} /> {exitLabel}
           </button>
-        </div>
-      </section>
+        </section>
+      </div>
+
+      {asking === 'exit' && (
+        <ConfirmDialog
+          title={isOwner ? 'Delete this household?' : 'Leave this household?'}
+          sub={detail.household.name}
+          action={exitLabel}
+          onConfirm={exit}
+          onClose={() => setAsking(null)}
+        >
+          {isOwner
+            ? 'Its shared budgets and goals are deleted for everyone. Nobody’s accounts or transactions change.'
+            : 'Your accounts stop counting here, and coming back takes a new invite.'}
+        </ConfirmDialog>
+      )}
+      {asking === 'transfer' && transferTarget !== '' && (
+        <ConfirmDialog
+          title="Transfer ownership?"
+          sub={detail.household.name}
+          action="Transfer"
+          onConfirm={async () => {
+            await transferOwner(transferTarget)
+            // The page follows the new role: no owner controls.
+            await refresh()
+            setTransferTarget('')
+          }}
+          onClose={() => setAsking(null)}
+        >
+          User #{transferTarget} becomes the owner right away, and you become a contributor.
+        </ConfirmDialog>
+      )}
     </div>
   )
 }

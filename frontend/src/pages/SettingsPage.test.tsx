@@ -1,5 +1,6 @@
 import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
+import { Route, Routes } from 'react-router-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { server } from '../test/server'
 import { expectHealthySmoke, renderPage, resetStores } from '../test/testUtils'
@@ -24,6 +25,16 @@ vi.mock('react-plaid-link', () => ({
 
 const API = '/api/v1'
 
+function addCategory(name: string, group = '') {
+  fireEvent.click(screen.getByRole('button', { name: 'New category' }))
+  fireEvent.change(screen.getByLabelText('Name'), { target: { value: name } })
+  fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: group } })
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }))
+}
+const useCaseRow = (label: string) => screen.getByRole('button', { name: `Edit ${label}` }).closest('li')!
+const renderSettings = (section = '') => renderPage(
+  <Routes><Route path="/settings/:section?" element={<SettingsPage />} /></Routes>, `/settings/${section}`)
+
 describe('SettingsPage smoke', () => {
   beforeEach(() => {
     resetStores()
@@ -31,9 +42,21 @@ describe('SettingsPage smoke', () => {
     plaid.open.mockClear()
   })
 
-  it('renders AI, price, and linked-institution sections without a stuck loading state or error banner', async () => {
-    renderPage(<SettingsPage />)
-    await expectHealthySmoke()
+  it.each(['', 'appearance', 'categories', 'institutions', 'prices', 'ai', 'mcp', 'about'])(
+    'renders /settings/%s without a stuck loading state or error banner', async (section) => {
+      renderSettings(section)
+      expect(screen.getByRole('heading', { level: 1, name: 'Settings' })).toBeInTheDocument()
+      await expectHealthySmoke()
+    })
+
+  it('gives every section its own address, and an unknown one falls back to the first', async () => {
+    renderSettings('nothing')
+    const nav = within(screen.getByRole('navigation', { name: 'Settings sections' }))
+    expect(screen.getByRole('region', { name: 'Appearance' })).toBeVisible()
+    fireEvent.click(nav.getByRole('link', { name: 'Categories' }))
+    expect(await screen.findByRole('region', { name: 'Categories' })).toBeVisible()
+    expect(nav.getByRole('link', { name: 'Categories' })).toHaveAttribute('aria-current', 'page')
+    expect(screen.queryByRole('region', { name: 'Appearance' })).not.toBeInTheDocument()
   })
 
   it('distinguishes a holdings notice from actual import errors', async () => {
@@ -44,7 +67,7 @@ describe('SettingsPage smoke', () => {
         { ...common, id: 2, plaid_item_id: 'bank', institution_name: 'Bank', last_sync_error: '1 row failed to import', unresolved_sync_errors: 1 },
       ], total: 2,
     })))
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     expect(await screen.findByText('Some holdings were not updated.')).toBeVisible()
     expect(screen.getAllByText(/with errors/)).toHaveLength(1)
     expect(screen.getByText(/1 row failed to import/)).toBeVisible()
@@ -78,7 +101,7 @@ describe('SettingsPage smoke', () => {
         return new HttpResponse(null, { status: 204 })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     fireEvent.click(await screen.findByRole('button', { name: 'Review connection for Test Bank' }))
     expect(await screen.findByRole('dialog', { name: 'Review Plaid connection' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Confirm' })).toBeDisabled()
@@ -114,13 +137,12 @@ describe('SettingsPage smoke', () => {
       ),
     )
 
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
 
     expect(await screen.findByRole('button', { name: 'Reauthorize Test Bank' })).toBeInTheDocument()
     expect(screen.getByText(/needs you to sign in again/)).toBeInTheDocument()
     // #641: the raw Plaid code tells the user nothing they can act on.
     expect(screen.queryByText(/ITEM_LOGIN_REQUIRED/)).not.toBeInTheDocument()
-    expect(document.getElementById('linked-institutions')).not.toBeNull()
     await expectHealthySmoke()
   })
 
@@ -144,7 +166,7 @@ describe('SettingsPage smoke', () => {
         HttpResponse.json({ error: 'Plaid is not configured on this instance. Ask the admin to set PLAID_CLIENT_ID and PLAID_SECRET.', code: 'PLAID_NOT_CONFIGURED' }, { status: 503 }),
       ),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
 
     fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Test Bank' }))
     expect(await screen.findByRole('alert')).toHaveTextContent(
@@ -177,7 +199,7 @@ describe('SettingsPage smoke', () => {
       }),
     )
 
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Mixed Institution' }))
     expect(screen.getByRole('button', { name: 'Reauthorize Healthy Bank' })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Sync Healthy Bank' })).toBeInTheDocument()
@@ -198,7 +220,7 @@ describe('SettingsPage smoke', () => {
         total: 1,
       })),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     expect(await screen.findByText(/Waiting for the bank's first transactions/)).toBeVisible()
     expect(screen.queryByText(/Reauthorize to share/)).not.toBeInTheDocument()
   })
@@ -215,7 +237,7 @@ describe('SettingsPage smoke', () => {
         expiration: new Date(Date.now() + 60_000).toISOString(),
       } })),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     fireEvent.click(await screen.findByRole('button', { name: 'Reauthorize Exit Bank' }))
     await waitFor(() => expect(plaid.open).toHaveBeenCalledOnce())
     act(() => plaid.onExit?.({ error_code: 'INSTITUTION_DOWN', display_message: 'Bank offline' }))
@@ -232,7 +254,7 @@ describe('SettingsPage smoke', () => {
         total: 1,
       })),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     expect(await screen.findByRole('button', { name: 'Reauthorize Consented Bank' })).toBeInTheDocument()
     expect(screen.queryByText(/Reauthorize to share/)).not.toBeInTheDocument()
   })
@@ -248,7 +270,7 @@ describe('SettingsPage smoke', () => {
         return new HttpResponse(null, { status: 204 })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('institutions')
     const note = await screen.findByText(/newer connection now updates these accounts/)
     const [old] = screen.getAllByRole('button', { name: /^Disconnect Example Bank, connected/ })
     fireEvent.click(old)
@@ -281,19 +303,18 @@ describe('SettingsPage categories', () => {
         return HttpResponse.json({ data: { ...created, name: body.name } })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
 
-    await screen.findByLabelText('New category')
-    fireEvent.change(screen.getByLabelText('New category'), { target: { value: 'Coffee' } })
-    fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: '1' } })
-    fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
+    await screen.findByRole('list', { name: 'Categories' })
+    addCategory('Coffee', '1')
 
-    expect(await screen.findByText('in Groceries')).toBeInTheDocument()
+    const group = await screen.findByRole('list', { name: 'Groceries' })
+    expect(within(group).getByText('Coffee')).toBeInTheDocument()
     expect(posted).toEqual({ name: 'Coffee', parent_id: 1 })
     expect(useCategoriesStore.getState().categories.map((c) => c.name)).toContain('Coffee')
 
-    fireEvent.click(screen.getByRole('button', { name: 'Rename Coffee' }))
-    fireEvent.change(screen.getByLabelText('New name for Coffee'), { target: { value: 'Coffee shops' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Coffee shops' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     expect(await screen.findByText('Coffee shops')).toBeInTheDocument()
     expect(screen.getByRole('status')).toHaveTextContent('Renamed to “Coffee shops”')
@@ -309,18 +330,17 @@ describe('SettingsPage categories', () => {
         ),
       ),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
 
-    fireEvent.change(screen.getByLabelText('New category'), { target: { value: 'groceries' } })
-    fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
+    addCategory('groceries')
 
     expect(await screen.findByRole('alert')).toHaveTextContent('“groceries” already exists. Pick a different name.')
-    expect(screen.getByLabelText('New category')).toHaveValue('groceries')
+    expect(screen.getByLabelText('Name')).toHaveValue('groceries')
   })
 
   it('asks for a name instead of posting a blank one', async () => {
-    renderPage(<SettingsPage />)
-    fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
+    renderSettings('categories')
+    addCategory('')
     expect(await screen.findByRole('alert')).toHaveTextContent('Enter a name for the category.')
   })
 
@@ -346,9 +366,10 @@ describe('SettingsPage categories', () => {
           return HttpResponse.json({ data: usage })
         }),
       )
-      renderPage(<SettingsPage />)
+      renderSettings('categories')
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Delete or merge Coffee' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Coffee' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Coffee' }))
       expect(await screen.findByText('Used by 3 transactions, 1 split line, 1 rule and 1 budget.')).toBeInTheDocument()
       fireEvent.click(screen.getByRole('button', { name: 'Delete “Coffee”' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('Choose where to move what uses this category.')
@@ -361,7 +382,8 @@ describe('SettingsPage categories', () => {
       await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Merged “Coffee” into “Cafes”'))
       expect(deleted).toBe('99')
       expect(useCategoriesStore.getState().categories.map((c) => c.name)).toEqual(['Cafes'])
-      expect(screen.queryByRole('button', { name: 'Delete or merge Coffee' })).not.toBeInTheDocument()
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(screen.queryByRole('button', { name: 'Edit Coffee' })).not.toBeInTheDocument()
       await expectHealthySmoke()
     })
 
@@ -375,9 +397,10 @@ describe('SettingsPage categories', () => {
           return HttpResponse.json({ data: usage })
         }),
       )
-      renderPage(<SettingsPage />)
+      renderSettings('categories')
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Delete or merge Coffee' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Coffee' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Coffee' }))
       fireEvent.change(await screen.findByLabelText('Move everything to'), { target: { value: 'none' } })
       expect(screen.getByText(/become uncategorized/)).toHaveTextContent('Budgets for “Coffee” are removed.')
       fireEvent.click(screen.getByRole('button', { name: 'Delete “Coffee”' }))
@@ -393,9 +416,10 @@ describe('SettingsPage categories', () => {
         http.delete(`${API}/categories/98`, () =>
           HttpResponse.json({ error: 'pick another', code: 'INVALID_REPLACEMENT' }, { status: 400 })),
       )
-      renderPage(<SettingsPage />)
+      renderSettings('categories')
 
-      fireEvent.click(await screen.findByRole('button', { name: 'Delete or merge Coffee' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Edit Coffee' }))
+      fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Coffee' }))
       fireEvent.change(await screen.findByLabelText('Move everything to'), { target: { value: '99' } })
       fireEvent.click(screen.getByRole('button', { name: 'Merge into “Cafes”' }))
       expect(await screen.findByRole('alert')).toHaveTextContent('That category is no longer available. Pick another one.')
@@ -428,12 +452,12 @@ describe('SettingsPage grouped category list', () => {
     mk(6, 'Coffee', null, 1),
     mk(61, 'Stray', 999, 1),
   ]
-  const section = () => document.getElementById('categories') as HTMLElement
+  const section = () => screen.getByRole('region', { name: 'Categories' })
   const rowIDs = () => Array.from(section().querySelectorAll<HTMLElement>('[data-category-id]'))
     .map((el) => Number(el.dataset.categoryId))
   const row = (id: number) => section().querySelector<HTMLElement>(`[data-category-id="${id}"]`)
   const childIDs = (id: number) => Array.from(
-    section().querySelectorAll<HTMLElement>(`[data-category-id][data-parent-id="${id}"]`),
+    section().querySelectorAll<HTMLElement>(`#category-group-${id} [data-category-id]`),
   ).map((el) => Number(el.dataset.categoryId))
 
   function installGrouped() {
@@ -466,15 +490,15 @@ describe('SettingsPage grouped category list', () => {
 
   it('starts at the top level, expands in place and shows every ID exactly once', async () => {
     installGrouped()
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
     await waitFor(() => expect(rowIDs()).toHaveLength(7))
 
     expect(rowIDs()).toEqual([1, 2, 3, 4, 5, 6, 61])
     for (const id of [11, 12, 21, 22, 23, 41, 42]) expect(row(id)).toBeNull()
     expect(within(row(1)!).getByText('Food')).toBeVisible()
-    expect(within(row(1)!).getByText('(2)')).toBeVisible()
-    expect(within(row(2)!).getByText('(3)')).toBeVisible()
-    expect(within(row(4)!).getByText('(2)')).toBeVisible()
+    expect(within(row(1)!).getByText('2')).toBeVisible()
+    expect(within(row(2)!).getByText('3')).toBeVisible()
+    expect(within(row(4)!).getByText('2')).toBeVisible()
 
     for (const id of [3, 5, 6, 61]) {
       expect(within(row(id)!).queryByRole('button', { name: /^(Expand|Collapse)/ })).toBeNull()
@@ -484,12 +508,9 @@ describe('SettingsPage grouped category list', () => {
     expect(foodToggle).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: 'Expand Transport' })).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('button', { name: 'Expand Hobbies' })).toHaveAttribute('aria-expanded', 'false')
-    expect(within(row(1)!).getByRole('button', { name: 'Rename Food' })).toBeVisible()
-    expect(within(row(1)!).getByRole('button', { name: 'Delete or merge Food' })).toBeVisible()
-    expect(within(row(3)!).getByRole('button', { name: 'Rename Bills' })).toBeVisible()
-    expect(within(row(5)!).getByRole('button', { name: 'Rename Other' })).toBeVisible()
-    expect(within(row(6)!).getByRole('button', { name: 'Delete or merge Coffee' })).toBeVisible()
-    expect(within(row(61)!).getByRole('button', { name: 'Rename Stray' })).toBeVisible()
+    for (const [id, name] of [[3, 'Bills'], [5, 'Other'], [6, 'Coffee'], [61, 'Stray']] as const) {
+      expect(within(row(id)!).getByRole('button', { name: `Edit ${name}` })).toBeVisible()
+    }
 
     foodToggle.focus()
     expect(foodToggle).toHaveFocus()
@@ -497,20 +518,12 @@ describe('SettingsPage grouped category list', () => {
 
     const collapseFood = screen.getByRole('button', { name: 'Collapse Food' })
     expect(collapseFood).toHaveAttribute('aria-expanded', 'true')
-    const controlledIDs = collapseFood.getAttribute('aria-controls')!.split(' ')
-    expect(controlledIDs).toEqual(['category-row-11', 'category-row-12'])
-    for (const controlledID of controlledIDs) expect(document.getElementById(controlledID)).toBeVisible()
+    expect(document.getElementById(collapseFood.getAttribute('aria-controls')!)).toBe(screen.getByRole('list', { name: 'Food' }))
     expect(rowIDs()).toEqual([1, 11, 12, 2, 3, 4, 5, 6, 61])
-    expect(within(row(1)!.closest('li')!).queryByText('Coffee')).toBeNull()
     expect(childIDs(1)).toEqual([11, 12])
-    expect(row(11)!.dataset.depth).toBe('1')
-    expect(row(12)!.dataset.depth).toBe('1')
-    expect(within(row(12)!).getByText('in Food')).toBeVisible()
-    expect(within(row(11)!).getByRole('button', { name: 'Rename Restaurants' })).toBeVisible()
-    expect(within(row(12)!).getByRole('button', { name: 'Rename Coffee' })).toBeVisible()
-    expect(within(row(12)!).getByRole('button', { name: 'Delete or merge Coffee' })).toBeVisible()
-    expect(within(row(4)!).getByRole('button', { name: 'Rename Hobbies' })).toBeVisible()
-    expect(within(row(4)!).getByRole('button', { name: 'Delete or merge Hobbies' })).toBeVisible()
+    // An open group offers itself for editing first, then what is in it.
+    expect(within(row(1)!).getAllByRole('button').map((b) => b.getAttribute('aria-label')))
+      .toEqual(['Collapse Food', 'Edit Food', 'Edit Restaurants', 'Edit Coffee'])
 
     fireEvent.click(screen.getByRole('button', { name: 'Expand Transport' }))
     fireEvent.click(screen.getByRole('button', { name: 'Expand Hobbies' }))
@@ -522,9 +535,6 @@ describe('SettingsPage grouped category list', () => {
     expect(childIDs(2)).toEqual([21, 22, 23])
     expect(childIDs(4)).toEqual([41, 42])
     expect(childIDs(61)).toEqual([])
-    expect(within(row(41)!).getByText('in Hobbies')).toBeVisible()
-    expect(within(row(61)!).getByText('Stray')).toBeVisible()
-    expect(within(row(61)!).getByRole('button', { name: 'Rename Stray' })).toBeVisible()
 
     fireEvent.click(screen.getByRole('button', { name: 'Collapse Food' }))
     expect(screen.getByRole('button', { name: 'Expand Food' })).toHaveAttribute('aria-expanded', 'false')
@@ -535,7 +545,7 @@ describe('SettingsPage grouped category list', () => {
 
   it('searches matching child paths temporarily and restores the earlier expanded state', async () => {
     const { writes, reads } = installGrouped()
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
     await waitFor(() => expect(rowIDs()).toHaveLength(7))
     const search = screen.getByRole('searchbox', { name: 'Search categories' })
 
@@ -548,8 +558,6 @@ describe('SettingsPage grouped category list', () => {
     expect(childIDs(1)).toEqual([12])
     expect(childIDs(2)).toEqual([22])
     expect(childIDs(4)).toEqual([41])
-    expect(within(row(12)!).getByText('in Food')).toBeVisible()
-    expect(within(row(41)!).getByText('in Hobbies')).toBeVisible()
     expect(screen.getByRole('button', { name: 'Collapse Food' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('button', { name: 'Collapse Transport' })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByRole('button', { name: 'Collapse Hobbies' })).toHaveAttribute('aria-expanded', 'true')
@@ -574,11 +582,11 @@ describe('SettingsPage grouped category list', () => {
   it('shows the shared catalog read-only to an ordinary member', async () => {
     const { writes } = installGrouped()
     useAuthStore.setState({ user: { id: 2, is_admin: false } })
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
     await waitFor(() => expect(rowIDs()).toHaveLength(7))
-    expect(screen.queryByLabelText('New category')).toBeNull()
-    expect(within(section()).queryByRole('button', { name: /Rename|Delete/ })).toBeNull()
-    expect(screen.getByText(/administrator manages its names and hierarchy/)).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Food' }))
+    expect(within(section()).queryByRole('button', { name: /^(New|Edit|Delete)/ })).toBeNull()
+    expect(screen.getByText(/administrator manages their names and groups/)).toBeVisible()
     expect(writes).toEqual([])
   })
 
@@ -593,13 +601,12 @@ describe('SettingsPage grouped category list', () => {
         return HttpResponse.json({ data: { ...base, parent_id: body.parent_id ?? null } })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
     await waitFor(() => expect(rowIDs()).toHaveLength(7))
     fireEvent.click(screen.getByRole('button', { name: 'Expand Transport' }))
-    const coffeeRow = row(22)!
-    fireEvent.click(within(coffeeRow).getByRole('button', { name: 'Rename Coffee' }))
-    fireEvent.change(within(row(22)!).getByLabelText('Group for Coffee'), { target: { value: '4' } })
-    fireEvent.click(within(row(22)!).getByRole('button', { name: 'Save' }))
+    fireEvent.click(within(row(22)!).getByRole('button', { name: 'Edit Coffee' }))
+    fireEvent.change(screen.getByLabelText('Group under'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(patches).toEqual([{ parent_id: 4 }]))
     expect(await screen.findByRole('status')).toHaveTextContent('Moved “Coffee”')
     await expectHealthySmoke()
@@ -613,24 +620,20 @@ describe('SettingsPage grouped category list', () => {
       writes.push('POST')
       return HttpResponse.json({ data: created }, { status: 201 })
     }))
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
     await waitFor(() => expect(rowIDs()).toHaveLength(7))
     const search = screen.getByRole('searchbox', { name: 'Search categories' })
 
     fireEvent.change(search, { target: { value: 'zzz' } })
     expect(rowIDs()).toEqual([])
-    fireEvent.change(screen.getByLabelText('New category'), { target: { value: 'Tea' } })
-    fireEvent.change(screen.getByLabelText('Group under (optional)'), { target: { value: '1' } })
-    fireEvent.click(screen.getByRole('button', { name: /Add category/ }))
+    addCategory('Tea', '1')
 
     await waitFor(() => expect(row(99)).not.toBeNull())
     expect(search).toHaveValue('')
     expect(screen.getByRole('button', { name: 'Collapse Food' })).toHaveAttribute('aria-expanded', 'true')
     expect(childIDs(1)).toHaveLength(3)
     expect(childIDs(1)).toEqual(expect.arrayContaining([11, 12, 99]))
-    expect(row(99)!.dataset.depth).toBe('1')
-    expect(within(row(99)!).getByText('in Food')).toBeVisible()
-    expect(within(row(99)!).getByRole('button', { name: 'Rename Tea' })).toBeVisible()
+    expect(within(row(99)!).getByRole('button', { name: 'Edit Tea' })).toBeVisible()
     expect(screen.getByRole('status')).toHaveTextContent('Added “Tea”')
     expect(writes).toEqual(['POST'])
   })
@@ -656,18 +659,19 @@ describe('SettingsPage grouped category list', () => {
         return HttpResponse.json({ data: usage })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('categories')
     await waitFor(() => expect(rowIDs()).toHaveLength(7))
     fireEvent.click(screen.getByRole('button', { name: 'Expand Food' }))
 
-    fireEvent.click(within(row(12)!).getByRole('button', { name: 'Rename Coffee' }))
-    fireEvent.change(screen.getByLabelText('New name for Coffee'), { target: { value: 'Flat white' } })
+    fireEvent.click(within(row(12)!).getByRole('button', { name: 'Edit Coffee' }))
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Flat white' } })
     fireEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(within(row(12)!).getByText('Flat white')).toBeVisible())
     expect(patched).toEqual({ name: 'Flat white' })
     expect(screen.getByRole('status')).toHaveTextContent('Renamed to “Flat white”')
 
-    fireEvent.click(within(row(12)!).getByRole('button', { name: 'Delete or merge Flat white' }))
+    fireEvent.click(within(row(12)!).getByRole('button', { name: 'Edit Flat white' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Delete or merge Flat white' }))
     expect(await screen.findByText('Used by 2 transactions.')).toBeVisible()
     fireEvent.change(screen.getByLabelText('Move everything to'), { target: { value: '5' } })
     fireEvent.click(screen.getByRole('button', { name: 'Merge into “Other”' }))
@@ -691,10 +695,10 @@ describe('SettingsPage global AI settings', () => {
         return HttpResponse.json({ data: { ...(await import('../test/fixtures')).globalAISettings } })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('ai')
     expect(await screen.findByText('Applies to everyone on this Offbook instance.')).toBeVisible()
     expect(screen.getByText(/API key|Key configured/)).toBeInTheDocument()
-    fireEvent.click(screen.getByRole('button', { name: /Categorization.*Edit/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Categorization' }))
     fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: '1' } })
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'gpt-6-luna' } })
     await waitFor(() => expect(screen.getByLabelText('Reasoning effort')).toBeEnabled())
@@ -711,11 +715,11 @@ describe('SettingsPage global AI settings', () => {
         { key: 'statement_extraction', enabled: true, connection_id: 1, connection_name: 'OpenAI primary', protocol: 'openai', host: 'api.openai.com', model: 'gpt-6-luna', effort: null },
       ],
     } })))
-    renderPage(<SettingsPage />)
+    renderSettings('ai')
     expect(await screen.findByText(/Only after you click Send & preview/)).toBeVisible()
     expect(screen.getByText(/OpenAI primary/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Add connection/ })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: /^Edit$/ })).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Edit/ })).not.toBeInTheDocument()
     expect(screen.queryByText(/Connections$/)).not.toBeInTheDocument()
   })
 
@@ -735,13 +739,13 @@ describe('SettingsPage global AI settings', () => {
         return HttpResponse.json({ data: { category_slug: 'coffee', category_name: 'Coffee', confidence: 0.97, reason: 'A coffee shop' } })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('ai')
     expect(await screen.findByRole('button', { name: 'Test classification' })).toBeDisabled()
     expect(screen.getByText('Turn on Categorization first.')).toBeVisible()
     cleanup()
 
     server.use(http.get(`${API}/ai/settings`, () => HttpResponse.json({ data: settings(true) })))
-    renderPage(<SettingsPage />)
+    renderSettings('ai')
     expect(await screen.findByText(/“Example Coffee”, to Local models · any-model · High/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Test classification' }))
     expect(await screen.findByRole('alert')).toHaveTextContent('The model did not answer with one category')
@@ -814,8 +818,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: settings })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
 
     // The saved ID shows as-is from the first render; no retyping is needed.
     const input = await screen.findByLabelText('Model') as HTMLInputElement
@@ -850,8 +854,8 @@ describe('SettingsPage model picker', () => {
 
     // Canceling the use-case edit discards the draft; reopening shows the saved model.
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
-    expect(screen.getByRole('button', { name: /Statement extraction.*gpt-5\.6-sol/ })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(useCaseRow('Statement extraction')).toHaveTextContent(/gpt-5\.6-sol/)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
     expect(screen.getByLabelText('Model')).toHaveValue('gpt-5.6-sol')
     expect(writes).toHaveLength(0)
   })
@@ -879,8 +883,8 @@ describe('SettingsPage model picker', () => {
         },
       })),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     const input = await screen.findByLabelText('Model') as HTMLInputElement
     const browse = screen.getByRole('button', { name: 'Browse models' })
     const effort = () => screen.getByLabelText('Reasoning effort') as HTMLSelectElement
@@ -988,8 +992,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: current })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     const input = await screen.findByLabelText('Model') as HTMLInputElement
     expect(input).toHaveValue('gpt-6-luna')
 
@@ -1007,8 +1011,8 @@ describe('SettingsPage model picker', () => {
       connection_id: 1, model: 'acme-new-model-9', effort: null,
     })
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
-    expect(screen.getByRole('button', { name: /Statement extraction.*acme-new-model-9/ })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(useCaseRow('Statement extraction')).toHaveTextContent(/acme-new-model-9/)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
     expect(screen.getByLabelText('Model')).toHaveValue('acme-new-model-9')
 
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'org/private-model:v7' } })
@@ -1019,8 +1023,8 @@ describe('SettingsPage model picker', () => {
       connection_id: 1, model: 'org/private-model:v7', effort: null,
     })
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
-    expect(screen.getByRole('button', { name: /Statement extraction.*org\/private-model:v7/ })).toBeVisible()
-    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    expect(useCaseRow('Statement extraction')).toHaveTextContent(/org\/private-model:v7/)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
     expect(screen.getByLabelText('Model')).toHaveValue('org/private-model:v7')
   })
 
@@ -1043,9 +1047,9 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: settings })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('ai')
     for (const label of ['Categorization', 'Statement extraction']) {
-      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${label}.*Edit`) }))
+      fireEvent.click(await screen.findByRole('button', { name: `Edit ${label}` }))
       const input = await screen.findByLabelText('Model') as HTMLInputElement
       expect(input).toHaveValue('gpt-6-luna')
       fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
@@ -1077,8 +1081,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: { category_slug: 'coffee', category_name: 'Coffee', confidence: 0.9 } })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Categorization.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Categorization' }))
     fireEvent.change(await screen.findByLabelText('Connection'), { target: { value: '1' } })
     const input = await screen.findByLabelText('Model')
     fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
@@ -1106,8 +1110,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: { models: ['loaded-first', 'loaded-last'] } })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     const input = await screen.findByLabelText('Model') as HTMLInputElement
     expect(input).toHaveValue('gpt-6-luna')
     expect(screen.getByText('Loading models from this connection…')).toBeVisible()
@@ -1132,8 +1136,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: { models: attempts === 1 ? [] : ['recovered-first', 'recovered-last'] } })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     const input = await screen.findByLabelText('Model') as HTMLInputElement
     expect(input).toHaveValue('gpt-6-luna')
     expect(await screen.findByText('This connection returned no models. Type a model ID.')).toBeVisible()
@@ -1167,8 +1171,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: { models: ['gpt-6-luna', 'recovered-after-error'] } })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     const input = await screen.findByLabelText('Model') as HTMLInputElement
     expect(input).toHaveValue('gpt-6-luna')
     expect(await screen.findByText(/Could not load the model list\. Type a model ID/)).toBeVisible()
@@ -1207,8 +1211,8 @@ describe('SettingsPage model picker', () => {
         return HttpResponse.json({ data: settings })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Categorization.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Categorization' }))
     const connSelect = screen.getByLabelText('Connection')
     fireEvent.change(connSelect, { target: { value: '1' } })
     await waitFor(() => expect(pending['1']).toHaveLength(1))
@@ -1247,20 +1251,22 @@ describe('SettingsPage model picker', () => {
         data: connection(),
       })),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     const input = await screen.findByLabelText('Model') as HTMLInputElement
     expect(input).toHaveValue('gpt-6-luna')
     fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
     expect(await findOption('old-first')).toBeVisible()
-    fireEvent.keyDown(screen.getByRole('combobox', { name: 'Search models' }), { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
-    fireEvent.click(screen.getByRole('button', { name: /^Edit$/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit OpenAI primary' }))
     fireEvent.change(screen.getByLabelText('Replace API key'), { target: { value: 'sk-replacement' } })
     expect(screen.getByText('Replacing this key affects: Statement extraction.')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Save changes' }))
     await waitFor(() => expect(attempts).toBe(2))
-    expect(input).toHaveValue('gpt-6-luna')
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
+    expect(screen.getByLabelText('Model')).toHaveValue('gpt-6-luna')
     expect(screen.getByText('2 models available. Pick one or type an ID.')).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Browse models' }))
     expect(await findOption('new-last')).toBeVisible()
@@ -1334,8 +1340,8 @@ describe('SettingsPage reasoning effort capabilities', () => {
         return HttpResponse.json({ data: current })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     await waitFor(() => expect(effortSelect()).toBeEnabled())
     expect(effortSelect()).toHaveValue('low')
     expect(effortOptions()).toEqual(['', 'low', 'high'])
@@ -1353,10 +1359,10 @@ describe('SettingsPage reasoning effort capabilities', () => {
       connection_id: 1, model: 'new-future-model', effort: 'future-level',
     })
     await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent('Statement extraction saved for everyone'))
-    expect(screen.getByRole('button', { name: /Statement extraction.*new-future-model.*future-level/ })).toBeVisible()
+    expect(useCaseRow('Statement extraction')).toHaveTextContent(/new-future-model.*future-level/)
 
     // Reopen shows the saved explicit level; choosing Model default saves null.
-    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
     await waitFor(() => expect(effortSelect()).toBeEnabled())
     expect(effortSelect()).toHaveValue('future-level')
     expect(effortOptions()).toContain('future-level')
@@ -1393,9 +1399,9 @@ describe('SettingsPage reasoning effort capabilities', () => {
         return HttpResponse.json({ data: settings })
       }),
     )
-    renderPage(<SettingsPage />)
+    renderSettings('ai')
     for (const label of ['Categorization', 'Statement extraction']) {
-      fireEvent.click(await screen.findByRole('button', { name: new RegExp(`${label}.*Edit`) }))
+      fireEvent.click(await screen.findByRole('button', { name: `Edit ${label}` }))
       await waitFor(() => expect(effortSelect()).toBeEnabled())
       expect(effortSelect()).toHaveValue('xhigh')
       expect(effortOptions()).toEqual(['', 'minimal', 'xhigh', 'future-level'])
@@ -1433,8 +1439,8 @@ describe('SettingsPage reasoning effort capabilities', () => {
         return HttpResponse.json({ data: current })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     await waitFor(() => expect(effortSelect()).toBeEnabled())
     expect(effortSelect()).toHaveValue('none')
     expect(effortOptions()).toEqual(['', 'none', 'low', 'xhigh'])
@@ -1447,9 +1453,9 @@ describe('SettingsPage reasoning effort capabilities', () => {
     expect(screen.getByText(/does not accept None \(explicitly off\), so it now uses the model default/)).toBeVisible()
     fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
     expect(saved).toHaveLength(0)
-    expect(screen.getByRole('button', { name: /Statement extraction.*supported-a.*None \(explicitly off\)/ })).toBeVisible()
+    expect(useCaseRow('Statement extraction')).toHaveTextContent(/supported-a.*None \(explicitly off\)/)
 
-    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
     await waitFor(() => expect(effortSelect()).toBeEnabled())
     expect(effortSelect()).toHaveValue('none')
     fireEvent.change(screen.getByLabelText('Model'), { target: { value: 'off-model' } })
@@ -1495,8 +1501,8 @@ describe('SettingsPage reasoning effort capabilities', () => {
         return HttpResponse.json({ data: current })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     expect(await screen.findByText(/Could not load the model list/)).toBeVisible()
     expect(effortSelect()).toBeEnabled()
     expect(effortSelect()).toHaveValue('xhigh')
@@ -1506,7 +1512,7 @@ describe('SettingsPage reasoning effort capabilities', () => {
     await waitFor(() => expect(saved).toHaveLength(1))
     expect(saved[0]).toMatchObject({ model: 'saved-model', effort: 'xhigh' })
 
-    fireEvent.click(screen.getByRole('button', { name: /Statement extraction.*Edit/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Statement extraction' }))
     expect(attempts).toBe(1)
     fireEvent.click(screen.getByRole('button', { name: 'Retry loading models' }))
     await waitFor(() => expect(attempts).toBe(2))
@@ -1539,8 +1545,8 @@ describe('SettingsPage reasoning effort capabilities', () => {
         return HttpResponse.json({ data: settings })
       }),
     )
-    renderPage(<SettingsPage />)
-    fireEvent.click(await screen.findByRole('button', { name: /Statement extraction.*Edit/ }))
+    renderSettings('ai')
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit Statement extraction' }))
     await waitFor(() => expect(effortSelect()).toBeEnabled())
     expect(effortLabels()).toEqual(['Model default', 'Thinking off', 'Thinking on'])
     expect(effortOptions()).toEqual(['', 'bool:false', 'bool:true'])

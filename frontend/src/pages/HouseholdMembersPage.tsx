@@ -1,7 +1,10 @@
 import { useEffect, useState } from 'react'
-import { Check, Copy, Mail, Trash2, Users } from 'lucide-react'
+import { Check, Copy, UserPlus, UserRound, X } from 'lucide-react'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DateDisplay } from '../components/DateDisplay'
 import { ModalShell } from '../components/ModalShell'
+import { NoHousehold } from '../components/NoHousehold'
+import { PageHeader } from '../components/PageHeader'
 import { TimeAgo } from '../components/TimeAgo'
 import { createInvite, removeMember, updateMemberRole } from '../api/households'
 import { useAuthStore } from '../store/authStore'
@@ -9,17 +12,13 @@ import { useHouseholdStore } from '../store/householdStore'
 import { useScopeStore } from '../store/scopeStore'
 import type { CreateInviteResult, HouseholdMember, HouseholdRole } from '../types/household'
 import { errMsg } from '../lib/errors'
+import { Field } from '../components/Field'
+import { inputClass } from '../components/fieldStyles'
 
 const ROLE_LABELS: Record<HouseholdRole, string> = {
   owner: 'Owner',
   contributor: 'Contributor',
-  view_only: 'View-only',
-}
-
-const ROLE_STYLES: Record<HouseholdRole, string> = {
-  owner: 'badge-accent',
-  contributor: 'badge-gain',
-  view_only: 'text-body',
+  view_only: 'View only',
 }
 
 export function HouseholdMembersPage() {
@@ -28,51 +27,24 @@ export function HouseholdMembersPage() {
   const { detail, loading, error, load, refresh, clearError } = useHouseholdStore()
   const [changeError, setChangeError] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
-  const [lastInvite, setLastInvite] = useState<CreateInviteResult | null>(null)
+  const [removing, setRemoving] = useState<HouseholdMember | null>(null)
   const [busyUserID, setBusyUserID] = useState<number | null>(null)
 
   useEffect(() => {
     if (householdId != null) void load()
   }, [householdId, load])
 
-  if (householdId == null) {
-    return (
-      <Section>
-        <div className="text-center py-8">
-          <Users size={28} className="mx-auto text-soft mb-2" />
-          <h1 className="text-base font-medium text-ink">No household yet</h1>
-          <p className="text-sm text-sub mt-1">
-            Use the scope switcher in the sidebar to create or join a household.
-          </p>
-        </div>
-      </Section>
-    )
-  }
-
-  if (loading && !detail) {
-    return <Section><div className="text-center text-sm text-soft py-6">Loading…</div></Section>
-  }
-
-  if (!detail) {
-    return (
-      <Section>
-        <div className="text-sm text-loss px-5 py-3">{error || 'Household not found.'}</div>
-      </Section>
-    )
-  }
+  if (householdId == null) return <NoHousehold />
+  if (!detail) return <p className={loading ? 'empty' : 'note note-error'}>{loading ? 'Loading…' : error || 'Household not found.'}</p>
 
   const isOwner = detail.role === 'owner'
-  const { members } = detail
 
-  const handleMintInvite = async (role: HouseholdRole) => {
-    setLastInvite(await createInvite(role))
-  }
-
-  const change = async (member: HouseholdMember, write: () => Promise<unknown>) => {
+  const changeRole = async (member: HouseholdMember, role: HouseholdRole) => {
+    if (role === member.role) return
     setBusyUserID(member.user_id)
     setChangeError(null)
     try {
-      await write()
+      await updateMemberRole(member.user_id, role)
       await refresh()
     } catch (e) {
       setChangeError(errMsg(e))
@@ -81,184 +53,89 @@ export function HouseholdMembersPage() {
     }
   }
 
-  const handleRoleChange = async (member: HouseholdMember, role: HouseholdRole) => {
-    if (role !== member.role) await change(member, () => updateMemberRole(member.user_id, role))
-  }
-
-  const handleRemove = async (member: HouseholdMember) => {
-    if (!window.confirm(`Remove member #${member.user_id}? Their accounts stop counting here.`)) return
-    await change(member, () => removeMember(member.user_id))
-  }
-
   return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-semibold text-ink">{detail.household.name}</h1>
-          <p className="mt-1 text-sm text-sub">
-            {members.length} member{members.length === 1 ? '' : 's'}
-          </p>
-        </div>
+    <div>
+      <PageHeader title="Members" sub={detail.household.name}>
         {isOwner && (
-          <button
-            type="button"
-            onClick={() => {
-              setInviting(true)
-              setLastInvite(null)
-            }}
-            className="btn btn-primary"
-          >
-            <Mail size={16} /> Invite member
+          <button type="button" onClick={() => setInviting(true)} className="btn btn-primary">
+            <UserPlus size={16} /> Invite member
           </button>
         )}
-      </div>
+      </PageHeader>
 
       {(error || changeError) && (
-        <div className="note note-error flex items-start justify-between">
+        <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
           <span>{changeError || error}</span>
-          <button
-            type="button"
-            onClick={() => {
-              setChangeError(null)
-              clearError()
-            }}
-            className="ml-3 text-loss hover:text-loss"
-          >
-            ×
-          </button>
+          <button type="button" onClick={() => { setChangeError(null); clearError() }} className="font-medium underline">Dismiss</button>
         </div>
       )}
 
-      <Section title="Members">
-        <div className="divide-y divide-line">
-          {members.map((m) => (
-            <MemberRow
-              key={m.id}
-              member={m}
-              isMe={m.user_id === meID}
-              isOwnerOfHousehold={isOwner}
-              busy={busyUserID === m.user_id}
-              onRoleChange={handleRoleChange}
-              onRemove={handleRemove}
-            />
-          ))}
-        </div>
-      </Section>
+      <ul aria-label="Members" className="card max-w-3xl">
+        {detail.members.map((m) => (
+          <li key={m.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 border-t border-line px-3.5 py-3 first:border-t-0 md:px-5">
+            <span aria-hidden="true" className="grid size-10 shrink-0 place-items-center rounded-full bg-tint text-accent"><UserRound size={18} /></span>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2">
+                <span className="truncate font-semibold text-ink">User #{m.user_id}</span>
+                {m.user_id === meID && <span className="badge">You</span>}
+              </div>
+              <div className="text-xs text-sub">Joined <DateDisplay value={m.joined_at} /></div>
+            </div>
+            {/* The API refuses changes to one's own membership. */}
+            {isOwner && m.user_id !== meID ? (
+              <div className="flex items-center gap-1">
+                <select
+                  aria-label={`Role of User #${m.user_id}`}
+                  value={m.role}
+                  disabled={busyUserID === m.user_id}
+                  onChange={(e) => void changeRole(m, e.target.value as HouseholdRole)}
+                  className="input input-sm"
+                >
+                  <option value="contributor">{ROLE_LABELS.contributor}</option>
+                  <option value="view_only">{ROLE_LABELS.view_only}</option>
+                </select>
+                <button type="button" onClick={() => setRemoving(m)} disabled={busyUserID === m.user_id} aria-label={`Remove User #${m.user_id}`} title="Remove" className="icon-btn hover:text-loss!">
+                  <X size={17} />
+                </button>
+              </div>
+            ) : (
+              <span className={`badge ${m.role === 'owner' ? 'badge-accent' : ''}`}>{ROLE_LABELS[m.role]}</span>
+            )}
+          </li>
+        ))}
+      </ul>
 
-      {inviting && (
-        <InviteModal
-          onClose={() => {
-            setInviting(false)
-            setLastInvite(null)
+      {removing && (
+        <ConfirmDialog
+          title="Remove this member?"
+          sub={`User #${removing.user_id}`}
+          action="Remove"
+          onConfirm={async () => {
+            await removeMember(removing.user_id)
+            await refresh()
           }}
-          onMint={handleMintInvite}
-          lastInvite={lastInvite}
-        />
+          onClose={() => setRemoving(null)}
+        >
+          Their accounts stop counting here. Coming back takes a new invite.
+        </ConfirmDialog>
       )}
+      {inviting && <InviteModal onClose={() => setInviting(false)} />}
     </div>
   )
 }
 
-function MemberRow({
-  member,
-  isMe,
-  isOwnerOfHousehold,
-  busy,
-  onRoleChange,
-  onRemove,
-}: {
-  member: HouseholdMember
-  isMe: boolean
-  isOwnerOfHousehold: boolean
-  busy: boolean
-  onRoleChange: (m: HouseholdMember, role: HouseholdRole) => Promise<void>
-  onRemove: (m: HouseholdMember) => Promise<void>
-}) {
-  // Owner controls only appear for non-self rows. The backend rejects
-  // self-modification on these endpoints with `CANNOT_MODIFY_SELF`.
-  const showControls = isOwnerOfHousehold && !isMe
-
-  return (
-    <div className="flex items-center justify-between px-5 py-3">
-      <div className="min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="font-medium text-ink truncate">User #{member.user_id}</span>
-          {isMe && (
-            <span className="badge">you</span>
-          )}
-        </div>
-        <div className="mt-0.5 text-xs text-sub">
-          Joined <DateDisplay value={member.joined_at.slice(0, 10)} />
-        </div>
-      </div>
-      {showControls ? (
-        <div className="flex items-center gap-2">
-          <select
-            value={member.role}
-            disabled={busy}
-            onChange={(e) => void onRoleChange(member, e.target.value as HouseholdRole)}
-            className="input input-sm"
-          >
-            <option value="contributor">Contributor</option>
-            <option value="view_only">View-only</option>
-          </select>
-          <button
-            type="button"
-            onClick={() => void onRemove(member)}
-            disabled={busy}
-            aria-label="Remove member"
-            className="btn btn-sm"
-          >
-            <Trash2 size={14} />
-          </button>
-        </div>
-      ) : (
-        <RoleChip role={member.role} />
-      )}
-    </div>
-  )
-}
-
-function Section({ title, children }: { title?: string; children: React.ReactNode }) {
-  return (
-    <section className="card">
-      {title && (
-        <header className="eyebrow border-b border-line px-5 py-2">
-          {title}
-        </header>
-      )}
-      {children}
-    </section>
-  )
-}
-
-function RoleChip({ role }: { role: HouseholdRole }) {
-  return (
-    <span className={['rounded-full px-2.5 py-1 text-xs font-medium', ROLE_STYLES[role]].join(' ')}>
-      {ROLE_LABELS[role]}
-    </span>
-  )
-}
-
-function InviteModal({
-  onClose,
-  onMint,
-  lastInvite,
-}: {
-  onClose: () => void
-  onMint: (role: HouseholdRole) => Promise<void>
-  lastInvite: CreateInviteResult | null
-}) {
+function InviteModal({ onClose }: { onClose: () => void }) {
   const [role, setRole] = useState<HouseholdRole>('contributor')
+  const [invite, setInvite] = useState<CreateInviteResult | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
-  const mint = async () => {
+  const create = async () => {
     setSubmitting(true)
     setError(null)
     try {
-      await onMint(role)
+      setInvite(await createInvite(role))
     } catch (e) {
       setError(errMsg(e))
     } finally {
@@ -266,10 +143,10 @@ function InviteModal({
     }
   }
 
-  const copyToken = async () => {
-    if (!lastInvite?.token) return
+  const copy = async () => {
+    if (!invite) return
     try {
-      await navigator.clipboard.writeText(lastInvite.token)
+      await navigator.clipboard.writeText(invite.token)
       setCopied(true)
       window.setTimeout(() => setCopied(false), 1500)
     } catch {
@@ -279,75 +156,37 @@ function InviteModal({
 
   return (
     <ModalShell title="Invite a member" onClose={onClose} closeDisabled={submitting}>
-        <div className="sheet-body space-y-4">
-          {!lastInvite && (
-            <>
-              <label className="block text-sm">
-                <div className="font-medium text-body mb-1">Role</div>
-                <select
-                  value={role}
-                  onChange={(e) => setRole(e.target.value as HouseholdRole)}
-                  className="input w-full"
-                >
-                  <option value="contributor">Contributor (can add shared budgets/goals)</option>
-                  <option value="view_only">View-only (read-only access)</option>
-                </select>
-              </label>
-              <p className="text-xs text-sub">
-                Mints a one-time token. Share it with the invitee — they accept on /signup (invite-only
-                instances) or via the household-join modal in the scope picker.
-              </p>
-              {error && (
-                <div className="note note-error">{error}</div>
-              )}
-            </>
-          )}
-
-          {lastInvite && (
-            <div className="space-y-2">
-              <div className="text-sm font-medium text-ink">Invite created!</div>
-              <p className="text-xs text-sub">
-                Share this token. Brand-new users sign up at /signup with it; existing users can
-                accept via the household-join modal in the scope picker.
-              </p>
+      <div className="sheet-body space-y-4">
+        {invite ? (
+          <>
+            <Field label="Invite token" plain>
               <div className="flex items-center gap-2">
-                <code className="flex-1 rounded bg-muted px-2 py-1.5 font-mono text-xs text-ink break-all">
-                  {lastInvite.token}
-                </code>
-                <button
-                  type="button"
-                  onClick={() => void copyToken()}
-                  className="btn btn-sm"
-                >
-                  {copied ? <Check size={14} /> : <Copy size={14} />}
-                  {copied ? 'Copied' : 'Copy'}
+                <code className="inset min-w-0 flex-1 font-mono text-xs text-ink break-all">{invite.token}</code>
+                <button type="button" onClick={() => void copy()} className="btn">
+                  {copied ? <Check size={15} /> : <Copy size={15} />} {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
-              <div className="text-[11px] text-soft">
-                Expires <TimeAgo when={lastInvite.invite.expires_at} />.
-              </div>
-            </div>
-          )}
-        </div>
-        <div className="sheet-foot">
-          {!lastInvite && (
-            <button
-              type="button"
-              onClick={() => void mint()}
-              disabled={submitting}
-              className="btn btn-primary"
-            >
-              {submitting ? 'Minting…' : 'Mint invite'}
-            </button>
-          )}
-          <button
-            type="button"
-            onClick={onClose}
-            className="btn"
-          >
-            {lastInvite ? 'Done' : 'Cancel'}
-          </button>
-        </div>
+            </Field>
+            <p className="text-sub">
+              Send it to the person you’re inviting. Someone new enters it when they sign up; someone who already
+              uses Offbook picks “Create or join a household” in the book switcher. It works once and expires{' '}
+              <TimeAgo when={invite.invite.expires_at} />.
+            </p>
+          </>
+        ) : (
+          <Field label="Role">
+            <select value={role} onChange={(e) => setRole(e.target.value as HouseholdRole)} className={inputClass}>
+              <option value="contributor">Contributor: can add shared budgets and goals</option>
+              <option value="view_only">View only: can look but not change</option>
+            </select>
+          </Field>
+        )}
+        {error && <p role="alert" className="note note-error">{error}</p>}
+      </div>
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} disabled={submitting} className="btn">{invite ? 'Done' : 'Cancel'}</button>
+        {!invite && <button type="button" onClick={() => void create()} disabled={submitting} className="btn btn-primary">{submitting ? 'Creating…' : 'Create invite'}</button>}
+      </div>
     </ModalShell>
   )
 }

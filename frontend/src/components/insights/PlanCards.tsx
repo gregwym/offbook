@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
+import { goalPercent } from '../../lib/money'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
@@ -82,14 +83,14 @@ export function GoalsCard({ data }: { data: InsightsData }) {
       ) : (
         <ul className="mt-3 space-y-4">
           {shown.map((g) => {
-            const pct = Math.min(Math.max(g.progress_pct, 0), 1) * 100
+            const saved = Math.min(Math.max(g.progress_pct, 0), 1)
             return (
               <li key={g.id} className="text-[0.8125rem]">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="min-w-0 truncate font-medium text-ink">{g.name}</span>
-                  <span className="text-xs font-semibold text-gain">{Math.floor(pct)}%</span>
+                  <span className="text-xs font-semibold text-gain">{goalPercent(saved)}%</span>
                 </div>
-                <div className="meter mt-1.5"><span className="bg-income" style={{ width: `${pct}%` }} /></div>
+                <div className="meter mt-1.5"><span className="bg-income" style={{ width: `${saved * 100}%` }} /></div>
                 <div className="mt-1.5 flex flex-wrap justify-between gap-x-3 text-xs text-sub">
                   <span><AmountDisplay amount={g.current_amount} /> of <AmountDisplay amount={g.target_amount} /></span>
                   {g.target_date && <span>by <DateDisplay value={g.target_date} /></span>}

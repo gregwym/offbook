@@ -20,7 +20,7 @@ export function OriginalDocument({ source, url, error, onChoose }: {
             Open original {source === 'pdf' ? 'page 1' : 'photo'}
           </a>
         ) : (
-          <label className="cursor-pointer rounded border border-stroke bg-muted px-2 py-0.5 font-medium text-body">
+          <label className="btn btn-sm cursor-pointer has-focus-visible:outline-3 has-focus-visible:outline-accent/60">
             Choose local original to view (not sent)
             <input
               type="file"
