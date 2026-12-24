@@ -58,7 +58,7 @@ export function resetStores() {
     page: 0,
     pageSize: 50,
   })
-  useHouseholdStore.setState({ detail: null, loading: false, error: null })
+  useHouseholdStore.setState({ detail: null, error: null })
 }
 
 // setHouseholdScope switches the shared scope store into household scope

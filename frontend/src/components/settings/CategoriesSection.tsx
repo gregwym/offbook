@@ -6,6 +6,7 @@ import { buildCategoryTree } from '../../lib/categoryTree'
 import type { Category } from '../../types/category'
 import { categoryPath, plural } from './categoryText'
 import { CategoryIcon } from '../CategoryIcon'
+import { LoadFailed } from '../LoadFailed'
 import { NewCategoryDialog } from '../NewCategoryDialog'
 import { RowLink } from '../RowLink'
 import { CategoryDrawer } from './CategoryDrawer'
@@ -94,7 +95,7 @@ export function CategoriesSection() {
       action={canManage && <button type="button" onClick={() => setAdding(true)} className="btn btn-sm btn-primary shrink-0"><Plus size={15} /> New category</button>}
     >
       {!loaded && !loadError && <p className="text-soft">Loading categories…</p>}
-      {loadError && <p role="alert" className="note note-error">Couldn't load categories: {loadError}</p>}
+      {!loaded && loadError && <LoadFailed what="your categories" retry={() => void fetch()} />}
       {loaded && categories.length === 0 && <p className="text-sub">No categories yet.</p>}
       {categories.length > 0 && (
         <>

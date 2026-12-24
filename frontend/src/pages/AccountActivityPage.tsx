@@ -63,7 +63,8 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
     let active = true
     getAccount(accountId)
       .then((account) => { if (active) setLoad({ status: 'ready', account }) })
-      .catch(() => { if (active) setLoad({ status: 'error' }) })
+      // An account already on screen stays there when a later read fails.
+      .catch(() => { if (active) setLoad((shown) => shown.status === 'ready' ? shown : { status: 'error' }) })
     return () => { active = false }
   }, [accountId, attempt])
 

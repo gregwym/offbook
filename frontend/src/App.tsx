@@ -101,6 +101,8 @@ export default function App() {
               bookmarks to household Settings rather than 404. */}
           <Route path="/h/ai"        element={<Navigate to="/h/settings" replace />} />
           <Route path="/h/settings"  element={<LazyRoute><HouseholdSettingsPage /></LazyRoute>} />
+          {/* An address nothing answers to would be an empty page. */}
+          <Route path="*" element={<Navigate to="/insights" replace />} />
         </Route>
       </Route>
     </Routes>

@@ -240,13 +240,14 @@ function ReapplyDialog({ apply, onClose, onApplied }: {
   const [preview, setPreview] = useState<ApplyResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   // The dialog opens on the preview; its owner stays the same while it is open.
   const [check] = useState(() => apply)
   useEffect(() => {
     let live = true
     check(true).then((r) => { if (live) setPreview(r) }, () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [check])
+  }, [check, attempt])
 
   const start = async () => {
     setBusy(true)
@@ -262,7 +263,9 @@ function ReapplyDialog({ apply, onClose, onApplied }: {
   return (
     <ModalShell look="dialog" title="Re-apply rules" sub="To the transactions you already have" onClose={onClose} closeDisabled={busy}>
       <div className="sheet-body">
-        {failed && <p role="alert" className="note note-error">Could not run the rules. Nothing was changed; try again.</p>}
+        {failed && (preview
+          ? <p role="alert" className="note note-error">Could not run the rules. Nothing was changed; try again.</p>
+          : <LoadFailed what="what would change" retry={() => { setFailed(false); setAttempt((n) => n + 1) }} />)}
         {preview ? <p role="status">{formatApplyResult(preview)}</p> : !failed && <p role="status" className="text-sub">Checking what would change…</p>}
       </div>
       <div className="sheet-foot">

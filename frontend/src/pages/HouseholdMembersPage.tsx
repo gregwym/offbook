@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { Check, Copy, UserPlus, UserRound, X } from 'lucide-react'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DateDisplay } from '../components/DateDisplay'
+import { LoadFailed } from '../components/LoadFailed'
 import { ModalShell } from '../components/ModalShell'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
@@ -24,7 +25,7 @@ const ROLE_LABELS: Record<HouseholdRole, string> = {
 export function HouseholdMembersPage() {
   const { householdId } = useScopeStore()
   const meID = useAuthStore((s) => s.user?.id ?? null)
-  const { detail, loading, error, load, refresh, clearError } = useHouseholdStore()
+  const { detail, error, load, refresh, clearError } = useHouseholdStore()
   const [changeError, setChangeError] = useState<string | null>(null)
   const [inviting, setInviting] = useState(false)
   const [removing, setRemoving] = useState<HouseholdMember | null>(null)
@@ -35,7 +36,7 @@ export function HouseholdMembersPage() {
   }, [householdId, load])
 
   if (householdId == null) return <NoHousehold />
-  if (!detail) return <p className={loading ? 'empty' : 'note note-error'}>{loading ? 'Loading…' : error || 'Household not found.'}</p>
+  if (!detail) return error ? <LoadFailed what="your household" retry={() => void load()} /> : <p className="empty">Loading…</p>
 
   const isOwner = detail.role === 'owner'
 

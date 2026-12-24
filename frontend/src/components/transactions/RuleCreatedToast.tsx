@@ -20,7 +20,7 @@ export function RuleCreatedToast({ pattern, onApplied, onDismiss }: {
       setMessage(formatApplyResult(await applyRules()))
       onApplied()
     } catch {
-      // The rules store shows the error.
+      setMessage(`Rule "${pattern}" created, but applying it failed. Nothing was changed; try again.`)
     } finally {
       setBusy(false)
     }

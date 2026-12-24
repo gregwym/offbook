@@ -55,6 +55,25 @@ describe('RulesPage smoke', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('checks again when the preview could not be read', async () => {
+    let reads = 0
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, () => {
+        reads++
+        if (reads === 1) return HttpResponse.json({ error: 'internal error', code: 'INTERNAL' }, { status: 500 })
+        return HttpResponse.json({
+          data: { scanned: 4, updated: 2, skipped_manual: 0, recategorized: 2, renamed: 0, hidden: 0, tagged: 0, dry_run: true },
+        })
+      }),
+    )
+    renderPage(<RulesPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-apply' }))
+    expect(await screen.findByText('Couldn’t load what would change.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   // #565: a committed re-apply offers Undo; undoing reports what came back
   // and what was kept, and the offer goes away.
   it('undoes a re-apply and says what was restored and kept', async () => {

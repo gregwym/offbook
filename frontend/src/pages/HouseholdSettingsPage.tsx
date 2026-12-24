@@ -4,6 +4,7 @@ import { DoorOpen, Trash2 } from 'lucide-react'
 import { CardHeader } from '../components/CardHeader'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { Field } from '../components/Field'
+import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
 import { transferOwner } from '../api/households'
@@ -17,7 +18,7 @@ export function HouseholdSettingsPage() {
   const { householdId } = useScopeStore()
   const hydrateScope = useScopeStore((s) => s.hydrate)
   const meID = useAuthStore((s) => s.user?.id ?? null)
-  const { detail, loading, error, load, refresh, rename, leave, remove, clearError } = useHouseholdStore()
+  const { detail, error, load, refresh, rename, leave, remove, clearError } = useHouseholdStore()
   const navigate = useNavigate()
   // null shows the saved name; typing overrides it until it is saved.
   const [nameEdit, setNameEdit] = useState<string | null>(null)
@@ -30,7 +31,7 @@ export function HouseholdSettingsPage() {
   }, [householdId, load])
 
   if (householdId == null) return <NoHousehold />
-  if (!detail) return <p className={loading ? 'empty' : 'note note-error'}>{loading ? 'Loading…' : error || 'Household not found.'}</p>
+  if (!detail) return error ? <LoadFailed what="your household" retry={() => void load()} /> : <p className="empty">Loading…</p>
 
   const isOwner = detail.role === 'owner'
   const ExitIcon = isOwner ? Trash2 : DoorOpen

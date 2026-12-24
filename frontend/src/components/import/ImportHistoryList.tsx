@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react'
 import { undoImport } from '../../api/imports'
 import type { ImportHistoryEntry, ImportJob } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
+import { LoadFailed } from '../LoadFailed'
 import { TimeAgo } from '../TimeAgo'
 import { OpeningEffects } from '../ImportDecisions'
 import { isNotUndoable, undoErrMsg } from './importFile'
@@ -16,7 +17,7 @@ export function ImportHistoryList({
   failed,
   currency,
   onUndone,
-  onRefused,
+  onRefresh,
   onResume,
   busy,
 }: {
@@ -25,7 +26,7 @@ export function ImportHistoryList({
   failed: boolean
   currency?: string
   onUndone: (entry: ImportHistoryEntry) => void
-  onRefused: () => void
+  onRefresh: () => void
   onResume: (job: ImportJob) => void
   busy: boolean
 }) {
@@ -51,7 +52,7 @@ export function ImportHistoryList({
       setUndoError({ jobID, message: undoErrMsg(err) })
       if (isNotUndoable(err)) {
         setConfirming(null)
-        onRefused()
+        onRefresh()
       }
     } finally {
       setUndoing(null)
@@ -61,7 +62,7 @@ export function ImportHistoryList({
     return <p className="text-xs text-sub">Loading import history…</p>
   }
   if (failed) {
-    return <p className="text-xs text-loss">Couldn’t load import history.</p>
+    return <LoadFailed what="import history" retry={onRefresh} />
   }
   const activeJobs = active ?? []
   const history = entries ?? []

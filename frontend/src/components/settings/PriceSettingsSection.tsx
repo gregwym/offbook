@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { errMsg } from '../../lib/errors'
 import { getUserSettings, updateUserSettings } from '../../api/userSettings'
 import type { UserSettingsView } from '../../types/userSettings'
+import { LoadFailed } from '../LoadFailed'
 import { SettingsCard } from './SettingsCard'
 
 // PriceSettingsSection owns the scheduled price refresh opt-in (#338
@@ -10,14 +11,14 @@ import { SettingsCard } from './SettingsCard'
 export function PriceSettingsSection() {
   const [settings, setSettings] = useState<UserSettingsView | null>(null)
   const [saving, setSaving] = useState(false)
+  const [failed, setFailed] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [savedFlash, setSavedFlash] = useState(false)
 
-  useEffect(() => {
-    getUserSettings()
-      .then((v) => setSettings(v))
-      .catch((e: unknown) => setError(errMsg(e)))
-  }, [])
+  const load = useCallback(() => getUserSettings()
+    .then((v) => { setSettings(v); setFailed(false) })
+    .catch(() => setFailed(true)), [])
+  useEffect(() => { void load() }, [load])
 
   const toggle = async (enabled: boolean) => {
     setSaving(true)
@@ -37,7 +38,9 @@ export function PriceSettingsSection() {
   return (
     <SettingsCard title="Market prices" saved={savedFlash ? 'Saved' : null}>
       {error && <p role="alert" className="note note-error mb-4">{error}</p>}
-      {!settings && !error && <p className="text-soft">Loading price settings…</p>}
+      {!settings && (failed
+        ? <LoadFailed what="your price settings" retry={() => void load()} />
+        : <p className="text-soft">Loading price settings…</p>)}
       {settings && (
         <label className="flex items-start gap-3">
           <input

@@ -32,10 +32,11 @@ export function CategorySuggestions({ suggestions, onApply, onDismiss }: {
     <div className="divide-y divide-line">
       {suggestions.map(s => <article key={s.category_id} className="flex flex-wrap items-center gap-2 py-2">
         <div className="min-w-0 flex-1">
-          <p className="font-medium text-ink" title={s.reason}>
+          <p className="font-medium text-ink">
             {verbs[s.action]} {s.before} {joins[s.action]} {s.after} · {transactions(s.usage.transactions)}
             {!!s.examples?.length && <span className="font-normal text-sub"> · {s.examples.join(', ')}</span>}
           </p>
+          {s.reason && <p className="text-xs text-sub">{s.reason}</p>}
           {errors[s.category_id] && <p role="alert" className="text-xs text-loss">{errors[s.category_id]}</p>}
         </div>
         <div className="flex shrink-0 items-center gap-1.5">

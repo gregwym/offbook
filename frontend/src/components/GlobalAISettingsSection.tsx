@@ -6,6 +6,7 @@ import { ConnectionsPanel } from './ai-settings/ConnectionsPanel'
 import { UseCasesPanel } from './ai-settings/UseCasesPanel'
 import { USE_CASE_DATA, USE_CASE_LABELS, effortLabel, errorMessage, type RunSave } from './ai-settings/labels'
 import { useModelCatalogs } from './ai-settings/useModelCatalogs'
+import { LoadFailed } from './LoadFailed'
 import { SettingsCard } from './settings/SettingsCard'
 
 // Administrators manage the instance's AI connections here; everyone else sees
@@ -30,9 +31,9 @@ export function GlobalAISettingsSection() {
 
   return (
     <SettingsCard title="AI settings" sub="Applies to everyone on this Offbook instance." saved={notice}>
-      {error && <div role="alert" className="note note-error mb-4">{error}</div>}
+      {error && settings && <div role="alert" className="note note-error mb-4">{error}</div>}
       {!settings ? (
-        !error && <p className="text-soft">Loading AI settings…</p>
+        error ? <LoadFailed what="the AI settings" retry={() => void refresh()} /> : <p className="text-soft">Loading AI settings…</p>
       ) : settings.can_manage ? (
         <div className="space-y-6">
           <ConnectionsPanel connections={settings.connections ?? []} run={run} onChanged={(id) => void load(id)} />

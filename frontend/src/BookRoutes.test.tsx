@@ -317,6 +317,13 @@ describe('book routes', () => {
     expect(screen.getByRole('button', { name: 'More' })).not.toHaveClass('text-sub')
   })
 
+  it('PersonalDeepLinks: an address nothing answers to opens Insights', async () => {
+    installBookHandlers({ active: 'personal' })
+    renderAt('/accounts/1/no-such-page')
+    expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
+    expect(path()).toBe('/insights')
+  })
+
   it('PersonalDeepLinks: redirects both dashboard paths and shows both settings paths in their own books', async () => {
     installBookHandlers({ active: 'household' })
     const first = renderAt('/dashboard')

@@ -502,7 +502,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               failed={history?.failed ?? false}
               currency={account?.currency}
               onUndone={handleUndone}
-              onRefused={refreshHistory}
+              onRefresh={refreshHistory}
               onResume={resumeJob}
               busy={working || !!outcome}
             />

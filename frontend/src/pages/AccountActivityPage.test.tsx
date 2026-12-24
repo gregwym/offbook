@@ -109,6 +109,28 @@ it('shows an account error without querying transactions if account lookup fails
   expect(requests).toEqual([])
 })
 
+it('keeps the account on screen when reading it again after a change fails', async () => {
+  let reads = 0
+  let down = false
+  server.use(
+    http.get('/api/v1/accounts/:id', () => {
+      reads++
+      return down ? HttpResponse.json({ error: 'offline' }, { status: 502 }) : HttpResponse.json({ data: account1 })
+    }),
+    http.post('/api/v1/accounts/:id/balance', () => HttpResponse.json({ data: { account: account1, recorded: null } })),
+  )
+  openAccount('/accounts/1')
+  fireEvent.click(await screen.findByRole('button', { name: 'Update balance' }))
+  fireEvent.change(screen.getByLabelText('Balance (USD)'), { target: { value: '1300' } })
+  down = true
+  const before = reads
+  fireEvent.click(screen.getByRole('button', { name: 'Save balance' }))
+  expect(await screen.findByText(/Report saved/)).toBeVisible()
+  await waitFor(() => expect(reads).toBeGreaterThan(before))
+  await waitFor(() => expect(screen.getByText(/Report saved/)).toBeVisible())
+  expect(screen.queryByText(/Could not load this account/)).toBeNull()
+})
+
 it.each([true, false])('identifies each unverified holding and links its ledger (missing cash %s)', async (missingCash) => {
   const data = {
     ...account1, account_type: 'crypto', balance_unconfirmed: true, balance_complete: false,
