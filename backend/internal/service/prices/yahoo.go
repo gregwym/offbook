@@ -53,47 +53,111 @@ func (y *Yahoo) Fetch(ctx context.Context, assets []model.Asset, quote model.Ass
 // fetchOne returns ok=false for a symbol Yahoo doesn't know or doesn't quote
 // in USD.
 func (y *Yahoo) fetchOne(ctx context.Context, symbol string) (Quote, bool, error) {
+	c, err := y.chart(ctx, symbol, "range=1d")
+	if c == nil || !c.Meta.Price.IsPositive() || c.Meta.Time <= 0 {
+		return Quote{}, false, err
+	}
+	return Quote{Price: c.Meta.Price, AsOf: time.Unix(c.Meta.Time, 0).UTC()}, true, nil
+}
+
+// EveryDay is false: US markets close on weekends and holidays.
+func (y *Yahoo) EveryDay() bool { return false }
+
+// Closes returns prices as they were traded. Yahoo restates every past close
+// after a split, while the ledger keeps the shares held at the time.
+func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, error) {
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-time.After(y.pause):
+	}
+	// The range ends now, not at until: a later split restated these closes too.
+	c, err := y.chart(ctx, a.Symbol, fmt.Sprintf("period1=%d&period2=%d&events=split", from.Unix(), time.Now().Unix()))
+	if c == nil || len(c.Indicators.Quote) == 0 {
+		return nil, err
+	}
+	closes := c.Indicators.Quote[0].Close
+	if len(closes) != len(c.Timestamp) {
+		return nil, errors.New("yahoo: closes and days do not match")
+	}
+	out := make([]Close, 0, len(closes))
+	for i, at := range c.Timestamp {
+		if closes[i] == nil {
+			continue
+		}
+		price := *closes[i]
+		for _, split := range c.Events.Splits {
+			if split.Date > at && split.Numerator.IsPositive() && split.Denominator.IsPositive() {
+				price = price.Mul(split.Numerator).Div(split.Denominator)
+			}
+		}
+		// Yahoo sends 32-bit floats: 141.44000244140625. US prices are in cents,
+		// below a dollar in hundredths of a cent.
+		places := int32(2)
+		if price.LessThan(decimal.NewFromInt(1)) {
+			places = 4
+		}
+		out = append(out, Close{Day: time.Unix(at, 0).UTC().Truncate(day), Price: price.Round(places)})
+	}
+	return out, nil
+}
+
+type yahooChart struct {
+	Meta struct {
+		Currency string          `json:"currency"`
+		Price    decimal.Decimal `json:"regularMarketPrice"`
+		Time     int64           `json:"regularMarketTime"`
+	} `json:"meta"`
+	Timestamp []int64 `json:"timestamp"`
+	Events    struct {
+		Splits map[string]struct {
+			Date        int64           `json:"date"`
+			Numerator   decimal.Decimal `json:"numerator"`
+			Denominator decimal.Decimal `json:"denominator"`
+		} `json:"splits"`
+	} `json:"events"`
+	Indicators struct {
+		Quote []struct {
+			Close []*decimal.Decimal `json:"close"`
+		} `json:"quote"`
+	} `json:"indicators"`
+}
+
+// chart returns nil for a symbol Yahoo doesn't know or doesn't quote in USD.
+func (y *Yahoo) chart(ctx context.Context, symbol, query string) (*yahooChart, error) {
 	// Yahoo writes share classes with a dash: BRK-B.
 	symbol = strings.ReplaceAll(strings.ToUpper(symbol), ".", "-")
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet,
-		y.baseURL+"/v8/finance/chart/"+url.PathEscape(symbol)+"?range=1d&interval=1d", nil)
+		y.baseURL+"/v8/finance/chart/"+url.PathEscape(symbol)+"?interval=1d&"+query, nil)
 	if err != nil {
-		return Quote{}, false, fmt.Errorf("yahoo: build request: %w", err)
+		return nil, fmt.Errorf("yahoo: build request: %w", err)
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("User-Agent", "finance-client/1.0")
 	resp, err := y.client.Do(req)
 	if err != nil {
-		return Quote{}, false, fmt.Errorf("yahoo: %w", err)
+		return nil, fmt.Errorf("yahoo: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
-		return Quote{}, false, nil
+		return nil, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return Quote{}, false, fmt.Errorf("yahoo: unexpected status %d for %s", resp.StatusCode, symbol)
+		return nil, fmt.Errorf("yahoo: unexpected status %d for %s", resp.StatusCode, symbol)
 	}
-
 	var body struct {
 		Chart struct {
-			Result []struct {
-				Meta struct {
-					Currency string          `json:"currency"`
-					Price    decimal.Decimal `json:"regularMarketPrice"`
-					Time     int64           `json:"regularMarketTime"`
-				} `json:"meta"`
-			} `json:"result"`
+			Result []yahooChart `json:"result"`
 		} `json:"chart"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-		return Quote{}, false, fmt.Errorf("yahoo: decode response: %w", err)
+		return nil, fmt.Errorf("yahoo: decode response: %w", err)
 	}
 	if len(body.Chart.Result) == 0 {
-		return Quote{}, false, errors.New("yahoo: response without a result")
+		return nil, errors.New("yahoo: response without a result")
 	}
-	m := body.Chart.Result[0].Meta
-	if m.Currency != "USD" || !m.Price.IsPositive() || m.Time <= 0 {
-		return Quote{}, false, nil
+	if c := &body.Chart.Result[0]; c.Meta.Currency == "USD" {
+		return c, nil
 	}
-	return Quote{Price: m.Price, AsOf: time.Unix(m.Time, 0).UTC()}, true, nil
+	return nil, nil
 }

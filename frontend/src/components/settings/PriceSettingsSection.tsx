@@ -76,6 +76,10 @@ export function PriceSettingsSection() {
           <span>
             <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
+              Saves each day’s closing price overnight, from the day you first bought a holding. An older
+              purchase you add later gets its prices within minutes.
+            </span>
+            <span className="mt-0.5 block text-xs text-gray-500">
               Sends only symbols and dates to CoinGecko and Coinbase (crypto), Frankfurter
               (ECB exchange rates), Yahoo Finance (stocks and funds) and, when the server has a key,
               Alpha Vantage for what Yahoo leaves out.

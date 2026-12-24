@@ -18,7 +18,7 @@ type PositionRepository interface {
 	GetByID(ctx context.Context, userID, id int64) (*model.Position, error)
 	ListByAccountID(ctx context.Context, userID, accountID int64) ([]model.Position, error)
 	ListByUserID(ctx context.Context, userID int64) ([]model.Position, error)
-	HistoricalAssets(ctx context.Context, userID int64, from, until time.Time) ([]HistoricalAsset, error)
+	HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error)
 	// Upsert sets the position for (account_id, asset_id) to the provided
 	// quantity (replacement, not delta — caller owns delta math). When the
 	// row already exists, cost_basis is updated only if non-nil on `p`.
@@ -142,18 +142,26 @@ func (r *positionRepo) Upsert(ctx context.Context, p *model.Position) error {
 		Create(p).Error
 }
 
-type HistoricalAsset struct {
+// HeldAsset is an asset in the ledger, with the days of its first and last
+// entry. Held is false once everyone sold all of it.
+type HeldAsset struct {
 	AssetID       int64
 	PlaidSecurity bool
+	First         time.Time
+	Last          time.Time
+	Held          bool
 }
 
-// Include sold assets and positions carried in from before the chart window.
-func (r *positionRepo) HistoricalAssets(ctx context.Context, userID int64, from, until time.Time) ([]HistoricalAsset, error) {
-	var rows []HistoricalAsset
-	err := r.db.WithContext(ctx).Model(&model.Transaction{}).
-		Select(`asset_id, bool_or(source='plaid' AND kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=transactions.id AND s.current AND s.outcome='booked')) AS plaid_security`).
-		Where("user_id = ? AND transaction_date < ?", userID, until.Format(time.DateOnly)).
-		Group("asset_id").Having("MAX(transaction_date) >= ? OR SUM(amount) <> 0", from.Format(time.DateOnly)).
-		Order("asset_id").Scan(&rows).Error
+// HeldAssets lists everything these people hold or ever held.
+func (r *positionRepo) HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error) {
+	var rows []HeldAsset
+	err := r.db.WithContext(ctx).Raw(`
+		SELECT asset_id, bool_or(plaid_security) AS plaid_security, MIN(first) AS first, MAX(last) AS last, bool_or(held) AS held
+		FROM (?) AS each_person GROUP BY asset_id ORDER BY asset_id`,
+		r.db.Model(&model.Transaction{}).
+			Select(`asset_id, MIN(transaction_date) AS first, MAX(transaction_date) AS last, SUM(amount) <> 0 AS held,
+				bool_or(source='plaid' AND kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=transactions.id AND s.current AND s.outcome='booked')) AS plaid_security`).
+			Where("user_id IN ?", userIDs).Group("user_id, asset_id"),
+	).Scan(&rows).Error
 	return rows, err
 }

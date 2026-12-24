@@ -96,7 +96,7 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 
 	// Price refresh (ADR-0014): user-initiated, providers write into the
 	// prices time series the valuation layer already reads.
-	pricesSvc := prices.NewService(userRepo, positionRepo, assetRepo, priceRepo, prices.Providers(cfg.AlphaVantageAPIKey)...).WithCoinbaseHistory(service.MaxDashboardTrendMonths)
+	pricesSvc := prices.NewService(userRepo, positionRepo, assetRepo, priceRepo, prices.Providers(cfg.AlphaVantageAPIKey)...).WithHistory(prices.Histories()...)
 	priceHandler := handler.NewPriceHandler(pricesSvc)
 
 	budgetRepo := repository.NewBudgetRepository(gormDB)

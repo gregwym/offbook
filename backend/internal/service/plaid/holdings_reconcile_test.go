@@ -108,6 +108,7 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 					PlaidSecurityID:  plaidSecID,
 					Quantity:         snapshotQty,
 					InstitutionPrice: decimal.NewFromInt(195),
+					PriceDate:        "2026-01-02",
 					InstitutionValue: snapshotQty.Mul(decimal.NewFromInt(195)),
 					CostBasis:        decimal.Zero,
 					IsoCurrencyCode:  "USD",
@@ -235,11 +236,11 @@ func TestSyncHoldings_ReconcilesViaLedgerNotSyntheticTrades(t *testing.T) {
 		t.Errorf("invented %d trade/flow rows — ADR-0017 forbids synthesizing trades", tradeLegs)
 	}
 
-	// A price observation was written.
-	var priceCount int64
-	g.Model(&model.Price{}).Where("asset_id = ?", aaplID).Count(&priceCount)
-	if priceCount != 1 {
-		t.Errorf("price observations for asset %d = %d, want 1", aaplID, priceCount)
+	// The price belongs to the day Plaid gives, not to the time of the sync.
+	var observed []model.Price
+	g.Where("asset_id = ?", aaplID).Find(&observed)
+	if len(observed) != 1 || !observed[0].AsOf.Equal(time.Date(2026, 1, 2, 23, 59, 0, 0, time.UTC)) {
+		t.Errorf("prices = %+v, want one dated 2026-01-02", observed)
 	}
 }
 

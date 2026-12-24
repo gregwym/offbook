@@ -89,7 +89,7 @@ func main() {
 	notifier := notify.Build(cfg, log.Printf)
 	runner := jobs.NewRunner(log.Printf, notifier)
 
-	// price-refresh (#338 Phase 3): daily background pass over users who opted
+	// price-refresh (#338 Phase 3): background prices for users who opted
 	// in via Settings (ADR-0014 §3 — background egress needs stored consent).
 	settingsRepo := repository.NewUserSettingsRepository(gormDB)
 	priceScheduler := prices.NewScheduler(
@@ -99,13 +99,13 @@ func main() {
 			repository.NewAssetRepository(gormDB),
 			repository.NewPriceRepository(gormDB),
 			prices.Providers(cfg.AlphaVantageAPIKey)...,
-		).WithCoinbaseHistory(service.MaxDashboardTrendMonths),
+		).WithHistory(prices.Histories()...),
 		settingsRepo.ListAutoRefreshUserIDs,
 	)
 	runner.Register(jobs.Job{
 		Name:         "price-refresh",
-		Interval:     24 * time.Hour,
-		InitialDelay: time.Minute, // let boot settle before upstream calls
+		Interval:     10 * time.Minute, // refreshes once a day; else only fills days the ledger newly needs
+		InitialDelay: time.Minute,      // let boot settle before upstream calls
 		Run: func(ctx context.Context) (string, error) {
 			// RunOnce logs per-user detail and never aborts the pass on one
 			// user's provider failure; the pass itself has no fatal error.

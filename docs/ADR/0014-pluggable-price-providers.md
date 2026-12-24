@@ -141,6 +141,8 @@ latent gap in the orchestration the first flaky-by-design provider exposed.
 
 ## Addendum (2026-12-12) Historical USD crypto prices (#807)
 
+Replaced on 2026-12-23 by [daily closes for every holding](#addendum-2026-12-23-daily-closes-follow-the-ledger).
+
 This extends [refresh](#2-refresh-is-user-initiated-first-scheduled-later),
 [egress](#3-egress-and-privacy), provenance and mapping for historical prices only. Current quotes still
 use the existing providers, including CoinGecko. Their current observations
@@ -222,3 +224,39 @@ button and the assistant's refresh. When Yahoo refuses, the
 refresh keeps the quotes it has and offers the rest to Alpha Vantage, if its key
 is set. What neither returns keeps its last known price. The answer names its
 currency, and anything but USD is ignored. See `yahoo_test.go`.
+
+## Addendum (2026-12-23): daily closes follow the ledger
+
+The owner asked for the previous day's close to be saved every night, for every
+day since a holding was bought, and for the system to keep up whenever older
+trades are added. This replaces the crypto history of 2026-12-12, which covered
+only coins, only 36 months, and skipped each day that already had another quote.
+
+- **What is needed comes from the ledger.** An asset needs a close for every
+  trading day from its first entry until it was sold. [saveCloses](../../backend/internal/service/prices/history.go)
+  compares that with the saved prices and fetches from the first gap. Nothing
+  records progress, so an older trade added by any route brings its own days.
+- **When.** The background job runs every ten minutes. Once a day, from 09:00
+  UTC, it does the full refresh, and the previous day then counts as closed: US
+  funds have published and the UTC day of coins is over. Every other run only
+  reads the ledger and asks a source when a holding now reaches back further.
+  The Refresh button does both at once.
+- **Sources.** `prices.History` is a second small interface beside `Provider`:
+  Yahoo for US stocks, ETFs and funds, Coinbase for coins, in USD. One Yahoo
+  request returns the whole range of a symbol. A source gets the symbol and a
+  range that starts at a month, not at the trade date.
+- **As traded.** Yahoo restates past closes after a split, while the ledger keeps
+  the shares held at the time, so the close is multiplied back
+  (`TestYahoo_Closes`).
+- **Which price counts for a day.** A close is stamped 23:59:59 UTC, so it
+  outranks every quote seen during that day. A manual price for a day keeps that
+  day. A price from Plaid is dated by `institution_price_as_of`, not by the time
+  of the sync, so Friday's price repeated on Sunday stays Friday's.
+- **Failures.** One symbol a source fails on does not hold back the others. After
+  three failures the source is left alone until the next run. A day no source has
+  keeps the last close before it.
+
+See `TestScheduler_SavesClosesTheLedgerNeeds`.
+
+Rejected: fetching when a trade is written, because every import, sync and edit
+would need the call and a missed one would leave a silent gap.

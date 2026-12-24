@@ -137,6 +137,7 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 			Quantity *decimal.Decimal `json:"quantity"`
 			Value    *decimal.Decimal `json:"institution_value"`
 			Price    decimal.Decimal  `json:"institution_price"`
+			Date     string           `json:"institution_price_as_of"`
 			Cost     *decimal.Decimal `json:"cost_basis"`
 		} `json:"holdings"`
 	}
@@ -167,6 +168,7 @@ func (c *SDKClient) FetchHoldings(ctx context.Context, accessToken string) (Hold
 			PlaidAccountID:   h.GetAccountId(),
 			PlaidSecurityID:  h.GetSecurityId(),
 			InstitutionPrice: known.Price,
+			PriceDate:        known.Date,
 			MissingCost:      known.Cost == nil,
 			details:          string(details),
 			CostBasis:        costBasis,

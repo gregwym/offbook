@@ -36,7 +36,7 @@ export function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyInco
         type="button"
         onClick={() => void run()}
         disabled={busy}
-        title="Refresh current prices and fill gaps in crypto history. Coinbase receives USD pairs and date ranges. USDC is estimated locally at $1 for missing days."
+        title="Gets current prices and any missing daily closes since you first bought each holding. Only symbols and dates are sent."
         className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
       >
         <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />

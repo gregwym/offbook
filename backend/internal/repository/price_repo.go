@@ -35,7 +35,9 @@ type PriceRepository interface {
 	// The same (asset, quote, as_of) may still come from multiple sources —
 	// those don't conflict.
 	Insert(ctx context.Context, p *model.Price) error
-	InsertMissing(ctx context.Context, rows []model.Price) (int64, error)
+	// InsertCloses adds daily closes and returns how many were new. A day the
+	// owner priced keeps that price.
+	InsertCloses(ctx context.Context, rows []model.Price) (int64, error)
 }
 
 type priceRepo struct {
@@ -105,9 +107,7 @@ func (r *priceRepo) Insert(ctx context.Context, p *model.Price) error {
 		Create(p).Error
 }
 
-// Recheck each UTC day at insert time. A quote may have arrived while
-// the provider request was in flight, with a different timestamp or source.
-func (r *priceRepo) InsertMissing(ctx context.Context, rows []model.Price) (int64, error) {
+func (r *priceRepo) InsertCloses(ctx context.Context, rows []model.Price) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
@@ -124,7 +124,7 @@ func (r *priceRepo) InsertMissing(ctx context.Context, rows []model.Price) (int6
 			WHERE p.asset_id = c.asset_id AND p.quote_asset_id = c.quote_asset_id
 			  AND p.as_of >= date_trunc('day', c.as_of, 'UTC')
 			  AND p.as_of < date_trunc('day', c.as_of, 'UTC') + interval '24 hours'
-			  AND p.price > 0
+			  AND p.source = 'manual'
 		)
 		ON CONFLICT DO NOTHING`, string(batch))
 	return result.RowsAffected, result.Error

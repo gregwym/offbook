@@ -82,3 +82,37 @@ func TestProviders_Order(t *testing.T) {
 		}
 	}
 }
+
+// Yahoo restates past closes after a split. The ledger keeps the shares held at
+// the time, so each close is turned back into the price paid that day.
+func TestYahoo_Closes(t *testing.T) {
+	at := func(month, d int) int64 {
+		return time.Date(2024, time.Month(month), d, 14, 30, 0, 0, time.UTC).Unix()
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if q := r.URL.Query(); q.Get("period1") != "1717200000" || q.Get("events") != "split" || r.URL.Path != "/v8/finance/chart/NVDA" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		fmt.Fprintf(w, `{"chart":{"result":[{"meta":{"currency":"USD"},"timestamp":[%d,%d,%d,%d],
+			"events":{"splits":{"x":{"date":%d,"numerator":10.0,"denominator":1.0}}},
+			"indicators":{"quote":[{"close":[120.88800048828125,121.79000091552734,null,120.91000366210938]}]}}],"error":null}}`,
+			at(6, 7), at(6, 10), at(6, 11), at(6, 12), at(6, 10))
+	}))
+	t.Cleanup(srv.Close)
+	y := NewYahoo().WithBaseURL(srv.URL).WithPause(0)
+	closes, err := y.Closes(t.Context(), equityAsset(1, "NVDA"), time.Unix(1717200000, 0), time.Unix(at(7, 1), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range closes {
+		got = append(got, c.Day.Format(time.DateOnly)+" "+c.Price.String())
+	}
+	if want := []string{"2024-06-07 1208.88", "2024-06-10 121.79", "2024-06-12 120.91"}; !slices.Equal(got, want) {
+		t.Errorf("got %v, want %v", got, want)
+	}
+	if closes, err := y.Closes(t.Context(), equityAsset(1, "GONE"), time.Unix(1717200000, 0), time.Unix(at(7, 1), 0)); err != nil || closes != nil {
+		t.Errorf("unknown symbol: %v, %v", closes, err)
+	}
+}

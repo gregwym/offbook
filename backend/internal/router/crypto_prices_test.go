@@ -46,7 +46,8 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	check(db.Create(&user).Error)
 	acct := model.Account{UserID: user.ID, Name: "History", InstitutionSlug: "fixture", AccountType: "investment", Currency: "USD", PrimaryQuoteAssetID: usd, IsActive: true}
 	check(db.Create(&acct).Error)
-	today := time.Now().UTC().Truncate(24 * time.Hour)
+	// A day counts as closed at 09:00 UTC the next day.
+	today := time.Now().UTC().Add(-9 * time.Hour).Truncate(24 * time.Hour)
 	month := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC)
 	start := month.AddDate(0, -24, 0)
 	last := month.Add(-time.Second)
@@ -153,7 +154,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 		t.Fatal("missing independent ADA close after refresh")
 	}
 	unavailable = false
-	svc := prices.NewService(repository.NewUserRepository(db), repository.NewPositionRepository(db), repository.NewAssetRepository(db), repository.NewPriceRepository(db)).WithCoinbaseHistory(service.MaxDashboardTrendMonths)
+	svc := prices.NewService(repository.NewUserRepository(db), repository.NewPositionRepository(db), repository.NewAssetRepository(db), repository.NewPriceRepository(db)).WithHistory(prices.Histories()...)
 	settings := repository.NewUserSettingsRepository(db)
 	scheduler := prices.NewScheduler(svc, settings.ListAutoRefreshUserIDs)
 	check(db.Exec("CREATE TEMP TABLE user_settings (LIKE public.user_settings INCLUDING ALL) ON COMMIT DROP").Error)
@@ -186,7 +187,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 		t.Fatal("incomplete day written")
 	}
 	check(db.Model(&model.Price{}).Where("asset_id=? AND price=1 AND source='coinbase_usdc_par'", usdc).Count(&n).Error)
-	if want := int64(today.Sub(month.AddDate(0, -35, 0))/(24*time.Hour)) - 1; n != want {
+	if want := int64(today.Sub(start.AddDate(0, -1, 0))/(24*time.Hour)) - 1; n != want {
 		t.Fatalf("missing daily USDC estimates: %d", n)
 	}
 }

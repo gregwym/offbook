@@ -220,6 +220,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	type reportedPrice struct {
 		currency string
 		amount   decimal.Decimal
+		asOf     time.Time
 	}
 	type reportedPosition struct {
 		plaidAccountID      string
@@ -331,7 +332,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			if currency == "" {
 				currency = "USD"
 			}
-			position.prices = append(position.prices, reportedPrice{currency, h.InstitutionPrice})
+			position.prices = append(position.prices, reportedPrice{currency, h.InstitutionPrice, priceTime(h.PriceDate, asOf)})
 		}
 		positions[key] = position
 	}
@@ -430,6 +431,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 	type quoteKey struct {
 		assetID  int64
 		currency string
+		asOf     time.Time
 	}
 	prices := make(map[quoteKey]decimal.Decimal)
 	for key, reported := range positions {
@@ -459,7 +461,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 			result.reports = append(result.reports, p)
 		}
 		for _, quote := range reported.prices {
-			market := quoteKey{key.assetID, quote.currency}
+			market := quoteKey{key.assetID, quote.currency, quote.asOf}
 			if previous, found := prices[market]; found && !previous.Equal(quote.amount) {
 				// A shared market price cannot be chosen from conflicting quotes.
 				prices[market] = decimal.Zero
@@ -479,7 +481,7 @@ func (h holdingsImport) apply(ctx context.Context, tx *gorm.DB, item *model.Plai
 		if err := priceRepo.Insert(ctx, &model.Price{
 			AssetID:      key.assetID,
 			QuoteAssetID: quoteAsset.ID,
-			AsOf:         asOf,
+			AsOf:         key.asOf,
 			Price:        price,
 			Source:       "plaid",
 		}); err != nil {
@@ -524,6 +526,17 @@ func uniqueReportedHoldings(rows []PlaidHolding) []PlaidHolding {
 		}
 	}
 	return unique
+}
+
+// priceTime dates a price by the day Plaid gives for it: a bank can repeat
+// Friday's price all weekend. It stays just before that day's market close,
+// which outranks it.
+func priceTime(date string, asOf time.Time) time.Time {
+	d, err := time.Parse(time.DateOnly, date)
+	if end := d.Add(24*time.Hour - time.Minute); err == nil && end.Before(asOf) {
+		return end
+	}
+	return asOf
 }
 
 // A missing holding can establish zero only when the reported holdings
