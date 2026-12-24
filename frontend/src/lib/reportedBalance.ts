@@ -29,12 +29,21 @@ export function reportedLine(a: Fields, today: string = localToday()): ReportedL
 // "now". A past-dated report is pinned to midnight UTC of its day by the API
 // (#669); a report of today's balance carries the time it was made.
 export function reportedDay(at: string, today: string = localToday()): string | null {
+  const iso = pinnedDay(at)
+  return iso && iso < today ? iso : null
+}
+
+// pinnedDay is the calendar day of a time pinned to midnight UTC, which
+// stands for that whole day wherever it is read, or null for a real moment.
+export function pinnedDay(at: string): string | null {
   const d = new Date(at)
-  if (Number.isNaN(d.getTime())) return null
-  const pinned = d.getUTCHours() === 0 && d.getUTCMinutes() === 0 && d.getUTCSeconds() === 0 && d.getUTCMilliseconds() === 0
-  if (!pinned) return null
-  const iso = d.toISOString().slice(0, 10)
-  return iso < today ? iso : null
+  return d.getTime() % 86_400_000 === 0 ? d.toISOString().slice(0, 10) : null
+}
+
+// formatReportedAt renders a report's day, or its day and time when it has one.
+export function formatReportedAt(at: string): string {
+  const day = pinnedDay(at)
+  return day ? formatReportedDay(day) : new Date(at).toLocaleString()
 }
 
 // formatReportedDay renders a YYYY-MM-DD as "Aug 30", adding the year when it

@@ -1,3 +1,4 @@
+import { DateDisplay } from './DateDisplay'
 import type { Account } from '../types/account'
 import type { Candidate, ImportReview, ImportResult, OpeningChange } from '../types/transaction'
 
@@ -35,14 +36,14 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
       <p className="pb-2 text-xs">Rows left for review keep their evidence without posting. A match adds evidence to the existing entry.</p>
       <div className="max-h-72 divide-y divide-warn/30 overflow-auto">
         {rows.map((r) => <div key={r.line} className="space-y-1 py-2">
-          <p>Line {r.line} · {r.date.slice(0, 10)} · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
+          <p>Line {r.line} · <DateDisplay value={r.date} /> · {r.description} · <strong>{r.amount} {r.symbol ?? account?.currency}</strong></p>
           {!r.conflict && (r.candidates?.length || r.status === 'review' || review.matches?.[r.line]) ?
             <select aria-label={`Handle line ${r.line}`} className="input w-full"
               value={r.match ?? review.matches?.[r.line] ?? 0}
               onChange={(e) => revise({ ...review, matches: { ...review.matches, [r.line]: Number(e.target.value) } })}>
               <MatchOptions candidates={r.candidates} distinct />
             </select> : null}
-          {r.early && !r.match && <label className="block"><input type="checkbox" checked={!!review.not_covered?.includes(r.line)}
+          {r.early && !r.match && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.not_covered?.includes(r.line)}
             onChange={(e) => revise({ ...review, not_covered: include(review.not_covered, r.line, e.target.checked) })} /> This entry was missing from the opening. Let it change later balances.</label>}
           {r.error && <p className="text-warn">{r.error}</p>}
         </div>)}
@@ -55,9 +56,9 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
         onChange={(e) => revise({ ...review, absent_sold: e.target.checked })} /><span>The file lists everything this account holds, so {result.absent.length === 1 ? 'this was' : 'these were'} sold. Save {result.absent.length === 1 ? 'it' : 'them'} as 0.</span></label>
       {!review.absent_sold && <p className="text-xs text-sub">If the file is only part of the account, leave this unchecked and nothing changes for {result.absent.length === 1 ? 'it' : 'them'}.</p>}
     </section>}
-    {closing && !opening && <label className="block"><input type="checkbox" checked={!!review.derive}
+    {closing && !opening && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.derive}
       onChange={(e) => revise({ ...review, derive: e.target.checked })} /> Use the dated closing balance to check the opening</label>}
-    {(opening || review.derive) && <label className="block"><input type="checkbox" checked={!!review.complete}
+    {(opening || review.derive) && <label className="flex items-start gap-2"><input type="checkbox" className="mt-0.5" checked={!!review.complete}
       onChange={(e) => revise({ ...review, complete: e.target.checked })} /> I verified the entire period, including cutoff dates, with no missing or unresolved activity.</label>}
     <OpeningEffects changes={result.changes} account={account} review={review} revise={revise} />
   </fieldset>
@@ -66,11 +67,11 @@ export function ImportDecisions({ result, review, account, busy, revise }: Props
 export function OpeningEffects({ changes, account, review, revise }: { changes?: OpeningChange[] } & Partial<Pick<Props, 'account' | 'review' | 'revise'>>) {
   return changes?.map((v) => <section key={v.asset_id} className="note w-full space-y-2 tabular-nums">
     <h3 className="font-semibold">Opening · {account?.primary_quote_asset_id === v.asset_id ? account.currency : account?.positions?.find((p) => p.asset_id === v.asset_id)?.symbol ?? `Asset #${v.asset_id}`}</h3>
-    <p>{v.day.slice(0, 10)} · {v.before} → {v.start.slice(0, 10)} · {v.after}</p>
-    <p>{v.proof ?? `Already included before ${v.anchor.slice(0, 10)}. Missing months remain unverified.`}</p>
+    <p><DateDisplay value={v.day} /> · {v.before} → <DateDisplay value={v.start} /> · {v.after}</p>
+    <p>{v.proof ?? <>Already included before <DateDisplay value={v.anchor} />. Missing months remain unverified.</>}</p>
     {v.blocked && <p className="font-semibold text-warn">Preview only. No opening or adjustment will change. {v.blocked}.</p>}
     {v.adjustments?.map((a) => <div key={a.id}>
-      <p>{a.day.slice(0, 10)} · Adjustment #{a.id} · {a.before} → {a.after}{a.after === '0' && ' (withdrawn)'}</p>
+      <p><DateDisplay value={a.day} /> · Adjustment #{a.id} · {a.before} → {a.after}{a.after === '0' && ' (withdrawn)'}</p>
       <p className="text-xs">{a.reason}</p>
       {review && revise && a.reason !== 'Unchanged' && <select aria-label={`Adjustment #${a.id}`} className="input mt-1 w-full"
         value={review.related?.includes(a.id) ? 'related' : review.independent?.includes(a.id) ? 'independent' : ''}
@@ -81,7 +82,7 @@ export function OpeningEffects({ changes, account, review, revise }: { changes?:
       </select>}
     </div>)}
     <ul className="max-h-44 divide-y overflow-auto text-xs">
-      {v.effects?.map((p) => <li key={p.id} className="py-1">{p.day.slice(0, 10)} · Reported {p.reported} · Ledger {p.before} → {p.after} · Gap {p.before_difference} → {p.difference}{p.original && ` · Previously confirmed: ${p.original}`}</li>)}
+      {v.effects?.map((p) => <li key={p.id} className="py-1"><DateDisplay value={p.day} /> · Reported {p.reported} · Ledger {p.before} → {p.after} · Gap {p.before_difference} → {p.difference}{p.original && ` · Previously confirmed: ${p.original}`}</li>)}
     </ul>
     <p className="font-medium">Current ledger {v.current} → {v.proposed}</p>
   </section>)

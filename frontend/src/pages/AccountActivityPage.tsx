@@ -181,7 +181,7 @@ function Checked({ account: a }: { account: Account }) {
     return <span className="badge">{a.card_balance?.statement_day ? `Statement confirmed · ${a.card_balance.statement_day}` : 'Statement not verified'}</span>
   }
   if (!a.last_observed_at || a.holdings_notice) return null
-  return <span className="badge badge-gain">Matched · {a.last_observed_at.slice(0, 10)}</span>
+  return <span className="badge badge-gain">Matched · <DateDisplay value={a.last_observed_at} /></span>
 }
 
 function AssetActivity({ account, assetId, version, refreshAccount, children }: {

@@ -44,7 +44,7 @@ test('a holdings file becomes the holdings of an account', async ({ page }, test
   await page.getByRole('button', { name: 'Preview all adjustments' }).click()
   const all = page.getByRole('region', { name: '2 differences' })
   await expect(all).toContainText('QAHA')
-  await expect(all).toContainText('2026-06-30')
+  await expect(all.locator('time[datetime="2026-06-30"]').first()).toBeVisible()
   await expectNoOverflow(page)
   await all.getByRole('button', { name: 'Confirm 2 adjustments' }).click()
   await expect(page.getByText('2 adjustments recorded. The ledger has been updated.')).toBeVisible()
