@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"math/rand/v2"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -18,9 +17,9 @@ const day = 24 * time.Hour
 // after funds publish their price and after the UTC day that coins trade by.
 const closeDelay = 9 * time.Hour
 
-// One asset a source fails on does not hold back the others. A source that
-// keeps failing refuses us and is left alone until the next run.
-const maxFailures = 3
+// ErrRefused means a source did not answer or limits us, whatever the asset.
+// Nothing more is asked of it in this run.
+var ErrRefused = errors.New("refused")
 
 // openDay is the first day that has no close yet.
 func openDay(now time.Time) time.Time { return now.UTC().Add(-closeDelay).Truncate(day) }
@@ -71,10 +70,7 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 		return err
 	}
 	today := openDay(s.now())
-	// In a new order each time, so the same few failing assets cannot keep the
-	// others from being asked for.
-	rand.Shuffle(len(held), func(i, j int) { held[i], held[j] = held[j], held[i] })
-	failed := map[string]int{}
+	refused := map[string]bool{}
 	for _, span := range held {
 		a := assets[span.AssetID]
 		if a.ID == usd || (a.QuoteCurrencyAssetID != nil && *a.QuoteCurrencyAssetID != usd) {
@@ -95,7 +91,7 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 			continue
 		}
 		for _, source := range s.histories {
-			if !source.Supports(a) || failed[source.Name()] == maxFailures {
+			if !source.Supports(a) || refused[source.Name()] {
 				continue
 			}
 			n, err := s.saveAssetCloses(ctx, source, a, usd, days.first, until)
@@ -109,7 +105,7 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 			}
 			if err != nil {
 				s.logf("prices: %s closes for %s: %v", source.Name(), a.Symbol, err)
-				failed[source.Name()]++
+				refused[source.Name()] = errors.Is(err, ErrRefused)
 				result.HistoryIncomplete = true
 				continue
 			}
@@ -137,18 +133,10 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 			have[d] = true
 		}
 	}
-	start, missing := firstMissing(have, from, first, until, source.EveryDay())
-	if !missing {
+	if complete(have, from, first, until, source.EveryDay()) {
 		return 0, nil
 	}
-	// A market's holidays look like days it published late, so the week before is
-	// asked for again.
-	if !source.EveryDay() {
-		start = start.Add(-7 * day)
-	}
-	if start.After(from) {
-		from = start
-	}
+	// All of it again, which also fills a day the source left out before.
 	closes, fetchErr := source.Closes(ctx, a, from, until)
 	rows := make([]model.Price, 0, len(closes))
 	for _, c := range closes {
@@ -167,27 +155,26 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 	return n, fetchErr
 }
 
-// firstMissing returns the day from which closes must be fetched. Weekends and
-// holidays leave gaps of a few days, so only a longer gap counts for a market
-// that closes, or a weekday after the last close.
-func firstMissing(have map[time.Time]bool, from, first, until time.Time, everyDay bool) (time.Time, bool) {
-	last := first
-	for ; !have[last]; last = last.Add(-day) {
-		if last.Before(from) {
-			return from, true
+// complete reports whether the saved closes cover [first, until). A market has
+// no close on weekends and holidays, so there only the last weekday tells.
+func complete(have map[time.Time]bool, from, first, until time.Time, everyDay bool) bool {
+	for d := first; !have[d]; d = d.Add(-day) {
+		if d.Before(from) {
+			return false
 		}
 	}
-	for d := last.Add(day); d.Before(until); d = d.Add(day) {
-		if have[d] {
-			last = d
-		} else if everyDay || d.Sub(last) > 7*day {
-			return last.Add(day), true
+	if everyDay {
+		for d := first; d.Before(until); d = d.Add(day) {
+			if !have[d] {
+				return false
+			}
 		}
+		return true
 	}
-	for d := last.Add(day); d.Before(until); d = d.Add(day) {
+	for d := until.Add(-day); !have[d]; d = d.Add(-day) {
 		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday {
-			return last.Add(day), true
+			return false
 		}
 	}
-	return time.Time{}, false
+	return true
 }

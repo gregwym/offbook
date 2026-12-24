@@ -136,11 +136,14 @@ func (y *Yahoo) chart(ctx context.Context, symbol, query string) (*yahooChart, e
 	req.Header.Set("User-Agent", "finance-client/1.0")
 	resp, err := y.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("yahoo: %w", err)
+		return nil, fmt.Errorf("yahoo: %w: %w", ErrRefused, err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
 		return nil, nil
+	}
+	if resp.StatusCode == http.StatusTooManyRequests {
+		return nil, fmt.Errorf("yahoo: %w: too many requests", ErrRefused)
 	}
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("yahoo: unexpected status %d for %s", resp.StatusCode, symbol)
