@@ -1,6 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, withQAClient } from '../fixtures/state.mjs'
+import { createThrowawayUser, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { txAction } from '../fixtures/transactionRow.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
@@ -20,8 +22,8 @@ test.describe('undo statement import', () => {
   test('undo removes imported rows and allows re-import', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `undo-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await apiPost(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await post(cookie, '/accounts', {
       name: 'Undo Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
@@ -81,8 +83,8 @@ test.describe('undo statement import', () => {
   test('names the newer statement to undo first, then unblocks the older one', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `undo-order-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await apiPost(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await post(cookie, '/accounts', {
       name: 'Order Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
@@ -140,8 +142,8 @@ test.describe('undo statement import', () => {
   test('a newer import landing while the window is open is named after the refused undo', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `undo-race-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await apiPost(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await post(cookie, '/accounts', {
       name: 'Race Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = acct.data.id as number
@@ -205,42 +207,4 @@ async function importCSV(cookie: string, accountID: number, fileName = 'undo-sta
   })
   if (!res.ok) throw new Error(`import ${res.status} ${await res.text()}`)
   return res.json()
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function apiPost(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectInViewport(page: Page, locator: ReturnType<Page['locator']>) {
-  await locator.scrollIntoViewIfNeeded()
-  const box = await locator.boundingBox()
-  const width = page.viewportSize()!.width
-  expect(box, 'element rendered').not.toBeNull()
-  expect(box!.x, 'starts inside the viewport').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'ends inside the viewport').toBeLessThanOrEqual(width + 1)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

@@ -1,9 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { mkdir, stat } from 'node:fs/promises'
 import { join } from 'node:path'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { contrastViolations } from '../fixtures/layout.mjs'
-import { createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
 // #1030: Appearance (System / Light / Dark) on every page. A real QA persona
 // with a synthetic book opens each page in Light and Dark on the built app.
@@ -71,13 +71,13 @@ test.describe('dark mode appearance', () => {
     })
     const user = await createThrowawayUser({ suite: 'dark-mode-desktop', householdID, role: 'owner' })
     const cookie = await signin(user.email, user.password)
-    const categories = (await api(cookie, 'GET', '/categories')).data as Array<{ id: number; slug: string }>
+    const categories = (await call(cookie, 'GET', '/categories')).data as Array<{ id: number; slug: string }>
     const category = (slug: string) => {
       const found = categories.find((row) => row.slug === slug)
       if (!found) throw new Error(`category ${slug} missing`)
       return found.id
     }
-    const accountID = (await api(cookie, 'POST', '/accounts', {
+    const accountID = (await call(cookie, 'POST', '/accounts', {
       name: 'Dark Mode Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const now = new Date()
@@ -85,7 +85,7 @@ test.describe('dark mode appearance', () => {
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d)).toISOString().slice(0, 10)
     const thisMonth = (d: number) => ymd(0, Math.min(d, now.getUTCDate()))
     const tx = (amount: string, description: string, date: string, categoryID: number) =>
-      api(cookie, 'POST', '/transactions', {
+      call(cookie, 'POST', '/transactions', {
         account_id: accountID, amount, description, transaction_date: date, source: 'csv', category_id: categoryID,
       })
     // Last month's rows give the Insights net-worth line and trend chart two
@@ -98,9 +98,9 @@ test.describe('dark mode appearance', () => {
     await tx('-18.40', 'Dark Mode Cafe', thisMonth(3), category('groceries'))
     await tx('-36.00', 'Dark Mode Fuel', thisMonth(4), category('gas'))
     await tx('-120.00', 'Dark Mode Weekend', thisMonth(5), category('travel'))
-    await api(cookie, 'POST', '/budgets', { category_id: category('groceries'), period: 'monthly', amount: '250.00' })
-    await api(cookie, 'POST', '/budgets', { category_id: category('gas'), period: 'weekly', amount: '40.00' })
-    await api(cookie, 'POST', '/savings-goals', { name: 'Emergency fund', target_amount: '1000.00' })
+    await call(cookie, 'POST', '/budgets', { category_id: category('groceries'), period: 'monthly', amount: '250.00' })
+    await call(cookie, 'POST', '/budgets', { category_id: category('gas'), period: 'weekly', amount: '40.00' })
+    await call(cookie, 'POST', '/savings-goals', { name: 'Emergency fund', target_amount: '1000.00' })
 
     // Public sign-in page starts with this browser's clean profile.
     await page.goto('/signin')
@@ -125,7 +125,7 @@ test.describe('dark mode appearance', () => {
     // Fresh profile for the authenticated journey: System is the default.
     await context.clearCookies()
     await page.evaluate(() => window.localStorage.clear())
-    await signInUI(page, user.email, user.password)
+    await signIn(page, user.email, user.password)
     await page.goto('/settings')
     const appearance = page.getByRole('region', { name: 'Appearance' })
     await expect(appearance.getByRole('heading', { name: 'Appearance' })).toBeVisible()
@@ -215,24 +215,6 @@ test.describe('dark mode appearance', () => {
     ])
   })
 })
-
-async function api(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method,
-    headers: { cookie, 'content-type': 'application/json' },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${method} ${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signInUI(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
 
 async function gotoPage(page: Page, path: string, heading: string) {
   await page.goto(path)

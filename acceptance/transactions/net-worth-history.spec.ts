@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 
 // Daily Driver gate 1 / #374 journey: Insights shows an exact net-worth
 // headline for manual accounts with dated history, the range selector
@@ -14,9 +15,9 @@ test.describe('net worth history journey', () => {
   test('headline is exact and the range selector extends the trend', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `networth-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const mk = (name: string, balance: string) =>
-      apiPost(cookie, '/accounts', {
+      post(cookie, '/accounts', {
         name, institution_slug: 'manual', account_type: 'checking', currency: 'USD', balance,
       })
     const a = (await mk('NW Checking', '1000.10')).data.id as number
@@ -29,7 +30,7 @@ test.describe('net worth history journey', () => {
       return d.toISOString().slice(0, 10)
     }
     const tx = (account_id: number, amount: string, description: string, m: number) =>
-      apiPost(cookie, '/transactions', {
+      post(cookie, '/transactions', {
         account_id, amount, description, transaction_date: monthsAgo(m), source: 'csv',
       })
     await tx(a, '-120.25', 'NW Rent top-up', 2)
@@ -99,32 +100,3 @@ test.describe('net worth history journey', () => {
     await expect(page.getByRole('region', { name: 'Net worth', exact: true })).toContainText(expected)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function apiPost(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

@@ -1,8 +1,8 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { budgetRow } from '../fixtures/budget.mjs'
-import { createThrowawayUser, savePrice } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, get, post, savePrice, signin } from '../fixtures/state.mjs'
 
 // Daily Driver acceptance month (#526, gates 1/3/5): a seeded, deterministic
 // month across checking, savings, a credit card and a brokerage — 200+ rows
@@ -29,7 +29,7 @@ test.describe('acceptance month fixture', () => {
     test.setTimeout(180_000)
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `month-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const cats = (await get(cookie, '/categories')).data as { id: number; slug: string; name: string }[]
     const cat = (slug: string) => {
       const c = cats.find((x) => x.slug === slug)
@@ -47,7 +47,7 @@ test.describe('acceptance month fixture', () => {
     // Accounts. Opening balances are not income/spending.
     const opening = { checking: 2000000, savings: 200000 }
     const mk = (name: string, account_type: string, balance?: number) =>
-      api(cookie, '/accounts', {
+      post(cookie, '/accounts', {
         name, institution_slug: 'manual', account_type, currency: 'USD',
         ...(balance ? { balance: money(balance) } : {}),
       })
@@ -63,23 +63,23 @@ test.describe('acceptance month fixture', () => {
     for (let i = 0; i < rows.length; i += 10) {
       const batch = rows.slice(i, i + 10)
       const created = await Promise.all(batch.map((r) =>
-        api(cookie, '/transactions', {
+        post(cookie, '/transactions', {
           account_id: acct[r.account], amount: money(r.cents), description: r.description,
           transaction_date: date(r.day), source: 'csv', category_id: r.slug ? cat(r.slug).id : undefined,
         })))
       created.forEach((c, j) => { ids[i + j] = c.data.id })
     }
     for (const [i, r] of rows.entries()) {
-      if (r.hidden) await send(cookie, 'PATCH', `/transactions/${ids[i]}`, { hidden: true })
+      if (r.hidden) await call(cookie, 'PATCH', `/transactions/${ids[i]}`, { hidden: true })
       if (r.split) {
-        await send(cookie, 'PUT', `/transactions/${ids[i]}/splits`, {
+        await call(cookie, 'PUT', `/transactions/${ids[i]}/splits`, {
           splits: r.split.map((s) => ({ category_id: cat(s.slug).id, amount: money(s.cents) })),
         })
       }
     }
     // Buy 4 shares at 251.37 from the deposited cash (1,005.48 out of 1,200.00).
-    const asset = (await api(cookie, '/assets/ensure', { symbol: 'QAMVTI', kind: 'equity', display_name: 'QAM Total Market' })).data.id
-    await api(cookie, `/accounts/${acct.brokerage}/trades`, {
+    const asset = (await post(cookie, '/assets/ensure', { symbol: 'QAMVTI', kind: 'equity', display_name: 'QAM Total Market' })).data.id
+    await post(cookie, `/accounts/${acct.brokerage}/trades`, {
       kind: 'buy', asset_id: asset, quantity: '4', price: '251.37', trade_date: date(today),
     })
     // The day's price, which is what the shares are worth.
@@ -116,15 +116,15 @@ test.describe('acceptance month fixture', () => {
     // Budgets on three spending categories, sized so all stay under.
     const budgeted = ['groceries', 'food-and-dining', 'shopping']
     for (const slug of budgeted) {
-      await api(cookie, '/budgets', {
+      await post(cookie, '/budgets', {
         category_id: cat(slug).id, period: 'monthly', amount: money(spend[slug] + 50000),
       })
     }
 
     // A goal and a rule so their pages have rows to lay out. The rule is not
     // applied, so no seeded figure changes.
-    await api(cookie, '/savings-goals', { name: 'QAM Emergency fund with a fairly long goal name', target_amount: money(1000000), account_id: acct.savings })
-    await api(cookie, '/categorization-rules', {
+    await post(cookie, '/savings-goals', { name: 'QAM Emergency fund with a fairly long goal name', target_amount: money(1000000), account_id: acct.savings })
+    await post(cookie, '/categorization-rules', {
       pattern: 'QAM GROCER LONG MERCHANT NAME', match_type: 'contains', category_id: cat('groceries').id, priority: 0,
     })
 
@@ -326,38 +326,4 @@ function toCents(s: string | undefined) {
 
 async function snap(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(`${testInfo.project.name}-${name}`, { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  return send(cookie, 'POST', path, body)
-}
-
-async function send(cookie: string, method: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method, headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${method} ${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
 }

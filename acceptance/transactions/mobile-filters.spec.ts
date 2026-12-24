@@ -1,6 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 
 // #518: on a phone the Transactions filter stack used to fill the first
 // screen. Below md only Search and a "Filters" toggle show up front; the list
@@ -13,8 +14,8 @@ test.describe('transactions filters journey', () => {
   test('list stays above the fold; secondary filters reachable and working', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `txfilters-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const account = async (name: string) => (await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const account = async (name: string) => (await post(cookie, '/accounts', {
       name, institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const checking = await account('Filter Checking')
@@ -22,7 +23,7 @@ test.describe('transactions filters journey', () => {
     const now = new Date()
     const day = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
     const tx = (account_id: number, description: string, amount: string) =>
-      api(cookie, '/transactions', { account_id, amount, description, transaction_date: day, source: 'csv' })
+      post(cookie, '/transactions', { account_id, amount, description, transaction_date: day, source: 'csv' })
     await tx(checking, 'QAFILT Corner Cafe', '-4.50')
     await tx(savings, 'QAFILT Interest', '1.25')
 
@@ -82,32 +83,3 @@ test.describe('transactions filters journey', () => {
     await expectNoOverflow(page)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}

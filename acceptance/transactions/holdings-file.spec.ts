@@ -1,6 +1,8 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // A brokerage's positions export says what the account holds on one day (#720).
@@ -22,11 +24,7 @@ test('a holdings file becomes the holdings of an account', async ({ page }, test
   const cookie = await signin(user.email, user.password)
   await post(cookie, '/accounts', { name: 'QA Brokerage', institution_slug: 'manual', account_type: 'investment', currency: 'USD' })
 
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(user.email)
-  await page.getByLabel(/password/i).fill(user.password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/accounts/)
+  await signIn(page, user.email, user.password)
 
   await page.goto('/accounts')
   await preview(page, positions)
@@ -84,24 +82,4 @@ async function preview(page: Page, file: string) {
   await accountAction(page, 'Import transactions')
   await page.locator('input[type=file]').setInputFiles({ name: 'positions.csv', mimeType: 'text/csv', buffer: Buffer.from(file) })
   await page.getByRole('button', { name: 'Preview', exact: true }).click()
-}
-
-async function signin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function post(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-}
-
-async function expectNoOverflow(page: Page) {
-  const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(wide, 'no horizontal overflow').toBe(false)
 }

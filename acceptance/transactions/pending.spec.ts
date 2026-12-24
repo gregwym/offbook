@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process'
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectInViewport, expectNoOverflow } from '../fixtures/layout.mjs'
+import { createThrowawayUser, get, post, signin } from '../fixtures/state.mjs'
 import { closeTx, openTx, txRow } from '../fixtures/transactionRow.mjs'
 
 // TX-03 (#513): a transaction the bank hasn't posted yet is marked "pending"
@@ -15,14 +16,14 @@ test.describe('pending transactions', () => {
   test('pending chip renders, explains carry-over and fits on mobile', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `pending-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = (await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = (await post(cookie, '/accounts', {
       name: 'Pending Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id
     const now = new Date()
     const day = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
     const tx = (description: string, amount: string) =>
-      api(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: day, source: 'csv' })
+      post(cookie, '/transactions', { account_id: acct, amount, description, transaction_date: day, source: 'csv' })
     const pendingID = (await tx('QAPEND Corner Cafe', '-12.50')).data.id as number
     await tx('QAPEND Posted Grocer', '-40.00')
     markPending(pendingID)
@@ -55,48 +56,4 @@ test.describe('pending transactions', () => {
 function markPending(id: number) {
   const url = process.env.ACCEPTANCE_DATABASE_URL ?? 'postgres://offbook:offbook@localhost:15432/offbook_qa'
   execFileSync('psql', [url, '-v', 'ON_ERROR_STOP=1', '-qc', `UPDATE transactions SET pending = true WHERE id = ${Number(id)}`])
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function get(cookie: string, path: string) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, { headers: { cookie } })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
-}
-
-async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']>) {
-  await expect(loc).toBeVisible()
-  const box = await loc.boundingBox()
-  const vw = page.viewportSize()!.width
-  expect(box, 'element rendered').not.toBeNull()
-  expect(box!.x, 'left edge on screen').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'right edge on screen').toBeLessThanOrEqual(vw)
 }

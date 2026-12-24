@@ -1,7 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
-import { createThrowawayUser, withQAClient } from '../fixtures/state.mjs'
+import { createThrowawayUser, post, signin, withQAClient } from '../fixtures/state.mjs'
 import { randomBytes } from 'node:crypto'
 
 // Recovery journey (#641): a linked bank that needs re-auth must be visible
@@ -18,8 +18,8 @@ test.describe('reconnect a bank that needs re-auth', () => {
   test('banner on every page leads to the Settings reconnect action', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `reconnect-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = await post(cookie, '/accounts', {
       name: 'QA Linked Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const itemID = `qa-reauth-${randomBytes(6).toString('hex')}`
@@ -91,30 +91,6 @@ test.describe('reconnect a bank that needs re-auth', () => {
     await expect(banner).toContainText(BANK)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
 
 async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']>) {
   await expect(loc).toBeVisible()

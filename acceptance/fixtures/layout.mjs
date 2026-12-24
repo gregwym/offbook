@@ -1,5 +1,19 @@
 import { expect } from '@playwright/test'
 
+export async function expectNoOverflow(page) {
+  const wide = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
+  expect(wide, 'no horizontal overflow').toBe(false)
+}
+
+// expectInViewport checks that a control can be reached without scrolling sideways.
+export async function expectInViewport(page, locator) {
+  await locator.scrollIntoViewIfNeeded()
+  const box = await locator.boundingBox()
+  expect(box, 'control is rendered').not.toBeNull()
+  expect(box.x, 'control starts on screen').toBeGreaterThanOrEqual(0)
+  expect(box.x + box.width, 'control ends on screen').toBeLessThanOrEqual(page.viewportSize().width)
+}
+
 // clippedBoxes lists what the user can't see without a sideways scroll: the
 // page itself, plus any visible element that clips or side-scrolls its own
 // content (#561). A page-level scrollWidth check alone missed #470, #511,

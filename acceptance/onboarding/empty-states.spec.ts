@@ -1,4 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
+import { expectInViewport } from '../fixtures/layout.mjs'
+import { signIn } from '../fixtures/session.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
 import { openBudget } from '../fixtures/budget.mjs'
 import { createThrowawayUser } from '../fixtures/state.mjs'
@@ -115,14 +117,6 @@ test.describe('empty states', () => {
   })
 })
 
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
 // No error banner (the shared `.note-error` markup) and no
 // horizontal page scroll.
 async function expectHealthy(page: Page) {
@@ -138,13 +132,4 @@ async function expectOneLine(el: Locator) {
   const box = await el.boundingBox()
   expect(box, 'control is rendered').not.toBeNull()
   expect(box!.height, 'control stays on one line').toBeLessThan(48)
-}
-
-async function expectInViewport(page: Page, el: Locator) {
-  await el.scrollIntoViewIfNeeded()
-  const box = await el.boundingBox()
-  const width = page.viewportSize()!.width
-  expect(box, 'control is rendered').not.toBeNull()
-  expect(box!.x, 'control starts on screen').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'control ends on screen').toBeLessThanOrEqual(width)
 }

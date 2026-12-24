@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { budgetRow, openBudget } from '../fixtures/budget.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 
 // Group budgets (#596). A budget on a category group counts the spending in
 // its subcategories, except a subcategory with its own budget, which counts
@@ -14,7 +14,7 @@ test.describe('group budgets', () => {
   test('a group budget counts its subcategories and drills into all of them', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `budget-group-${testInfo.project.name}`, admin: true })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
     const token = Math.random().toString(36).slice(2, 8)
     const foodName = `Food Group ${token}`
     const coffeeName = `Coffee Stops ${token}`
@@ -74,29 +74,3 @@ test.describe('group budgets', () => {
     })
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function call(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method,
-    headers: { 'content-type': 'application/json', cookie },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${method} ${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}

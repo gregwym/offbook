@@ -1,24 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import pg from 'pg'
-import { acceptanceAPIURL, acceptanceBaseURL, qaDatabaseURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, deleteThrowawayUsers, signin, withQAClient } from '../fixtures/state.mjs'
+import { acceptanceBaseURL, qaDatabaseURL } from '../fixtures/env.mjs'
+import { call, createThrowawayUser, deleteThrowawayUsers, signin, withQAClient } from '../fixtures/state.mjs'
 import { syntheticHybridPDF, syntheticPhoto } from '../fixtures/synthetic-statement.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 const mockURL = process.env.QA_AI_MOCK_URL ?? 'http://localhost:18001'
-
-async function api(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method,
-    headers: { 'content-type': 'application/json', cookie },
-    body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  const text = await res.text()
-  let json: any = null
-  try { json = text ? JSON.parse(text) : null } catch { /* keep null */ }
-  if (!res.ok) throw new Error(`${method} ${path}: HTTP ${res.status} ${text}`)
-  return json
-}
 
 async function resetMock(delayMs = 0) {
   let res = await fetch(`${mockURL}/control/reset`, { method: 'POST' })
@@ -33,14 +21,6 @@ async function mockStats(): Promise<{ count: number; requests: any[] }> {
   const res = await fetch(`${mockURL}/control/stats`)
   if (!res.ok) throw new Error(`mock stats: HTTP ${res.status}`)
   return res.json() as Promise<{ count: number; requests: any[] }>
-}
-
-async function signInUI(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
 }
 
 type Entry = 'transactions' | 'accounts' | 'reconciliation'
@@ -95,18 +75,18 @@ test('global statement extraction works across entries, upload limits, resume an
       await client.query('DELETE FROM ai_connections')
     })
     const cookie = await signin(user.email, user.password)
-    const connReply = await api(cookie, 'POST', '/ai/connections', {
+    const connReply = await call(cookie, 'POST', '/ai/connections', {
       name: 'QA Synthetic Mock', protocol: 'openai', endpoint: 'http://ai-mock:8099/v1', api_key: 'qa-synthetic-key',
     })
     const connID = connReply.data.id
-    await api(cookie, 'PUT', '/ai/use-cases/statement_extraction', {
+    await call(cookie, 'PUT', '/ai/use-cases/statement_extraction', {
       connection_id: connID, model: 'gpt-6-luna', effort: 'high',
     })
-    const accountReply = await api(cookie, 'POST', '/accounts', {
+    const accountReply = await call(cookie, 'POST', '/accounts', {
       name: accountName, institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
     const accountID = accountReply.data.id
-    await signInUI(page, user.email, user.password)
+    await signIn(page, user.email, user.password)
 
     // 1. The same file flow works from Transactions, Accounts and Reconciliation.
     await resetMock()
@@ -171,7 +151,7 @@ test('global statement extraction works across entries, upload limits, resume an
     // 3. The same Nginx upload path rejects a whole request over 16 MiB with
     // 413 before reaching the model.
     await resetMock()
-    const settings = await api(cookie, 'GET', '/ai/settings')
+    const settings = await call(cookie, 'GET', '/ai/settings')
     const oversized = syntheticHybridPDF({ padBytes: 17 * 1024 * 1024 })
     const form = new FormData()
     form.append('file', new Blob([oversized], { type: 'application/pdf' }), 'oversized-synthetic.pdf')
@@ -204,7 +184,7 @@ test('global statement extraction works across entries, upload limits, resume an
     // The notice above informs; it does not hold the import back.
     await dialog.getByRole('button', { name: 'Import 1 new' }).click()
     await expect(page.getByRole('dialog')).toBeHidden()
-    const txns = await api(cookie, 'GET', '/transactions?limit=50')
+    const txns = await call(cookie, 'GET', '/transactions?limit=50')
     expect((txns.data as { description: string }[]).some((t) => t.description === 'Coffee')).toBe(true)
     expect((await mockStats()).count).toBe(1)
     await testInfo.attach(`statement-hybrid-${testInfo.project.name}`, {

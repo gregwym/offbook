@@ -1,7 +1,7 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 import { txAction, txRow } from '../fixtures/transactionRow.mjs'
 
 // New category from the nested picker (#581/#959): on an uncategorised row the
@@ -15,8 +15,8 @@ test.describe('new category from a picker', () => {
   test('create a category while categorising a transaction after its delayed save resolves', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `new-category-inline-${testInfo.project.name}`, admin: true })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = (await api(cookie, 'POST', '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = (await call(cookie, 'POST', '/accounts', {
       name: 'Pet Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const now = new Date()
@@ -24,7 +24,7 @@ test.describe('new category from a picker', () => {
     const token = Math.random().toString(36).slice(2, 8)
     const petName = `Pet care ${token}`
     const label = 'QAPET VET CLINIC 0921'
-    const createdTx = (await api(cookie, 'POST', '/transactions', {
+    const createdTx = (await call(cookie, 'POST', '/transactions', {
       account_id: acct, amount: '-45.00', description: label, transaction_date: day, source: 'csv',
     })).data as { id: number }
 
@@ -100,7 +100,7 @@ test.describe('new category from a picker', () => {
     await testInfo.attach(`${testInfo.project.name}-row-categorised`, {
       body: await page.screenshot(), contentType: 'image/png',
     })
-    const tx = (await api(cookie, 'GET', `/transactions?search=${encodeURIComponent('QAPET')}`)).data[0]
+    const tx = (await call(cookie, 'GET', `/transactions?search=${encodeURIComponent('QAPET')}`)).data[0]
     expect(tx.id).toBe(createdTx.id)
     expect(tx.categorization_method).toBe('manual')
 
@@ -143,15 +143,15 @@ test.describe('new category from a picker', () => {
   test('a failed transaction save is not treated as a saved category (#849)', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `new-category-inline-fail-${testInfo.project.name}`, admin: true })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = (await api(cookie, 'POST', '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = (await call(cookie, 'POST', '/accounts', {
       name: 'Pet Fail Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const now = new Date()
     const day = `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-01`
     const petFail = `Pet fail ${Math.random().toString(36).slice(2, 8)}`
     const label = 'QAPETFAIL CLINIC 0921'
-    const createdTx = (await api(cookie, 'POST', '/transactions', {
+    const createdTx = (await call(cookie, 'POST', '/transactions', {
       account_id: acct, amount: '-45.00', description: label, transaction_date: day, source: 'csv',
     })).data as { id: number }
 
@@ -181,7 +181,7 @@ test.describe('new category from a picker', () => {
     await expect(picker).toContainText('Uncategorized')
     await expect(page.getByText('Could not categorize that transaction.')).toBeVisible()
 
-    const tx = (await api(cookie, 'GET', `/transactions?search=${encodeURIComponent('QAPETFAIL')}`)).data[0]
+    const tx = (await call(cookie, 'GET', `/transactions?search=${encodeURIComponent('QAPETFAIL')}`)).data[0]
     expect(tx.id).toBe(createdTx.id)
     expect(tx.category_id ?? null).toBeNull()
     expect(tx.categorization_method ?? null).toBeNull()
@@ -190,27 +190,3 @@ test.describe('new category from a picker', () => {
     })
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method, headers: { 'content-type': 'application/json', cookie }, body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}

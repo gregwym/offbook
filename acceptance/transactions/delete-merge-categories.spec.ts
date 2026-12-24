@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { budgetRow } from '../fixtures/budget.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 
 // Delete or merge your own category (#575): "Coffee" (2 transactions, a
 // rule, a 50.00 budget) is merged into "Cafes" (1 transaction, a 30.00
@@ -16,15 +16,15 @@ test.describe('delete and merge categories', () => {
   test('merge Coffee into Cafes, then delete Cafes', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `delete-merge-categories-${testInfo.project.name}`, admin: true })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = (await api(cookie, 'POST', '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = (await call(cookie, 'POST', '/accounts', {
       name: 'Merge Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const token = Math.random().toString(36).slice(2, 8)
     const coffeeName = `Coffee ${token}`
     const cafesName = `Cafes ${token}`
-    const coffee = (await api(cookie, 'POST', '/categories', { name: coffeeName })).data.id as number
-    const cafes = (await api(cookie, 'POST', '/categories', { name: cafesName })).data.id as number
+    const coffee = (await call(cookie, 'POST', '/categories', { name: coffeeName })).data.id as number
+    const cafes = (await call(cookie, 'POST', '/categories', { name: cafesName })).data.id as number
     const now = new Date()
     const day = (n: number) =>
       `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`
@@ -32,13 +32,13 @@ test.describe('delete and merge categories', () => {
       ['Mergecafe Latte', '-4.50', coffee], ['Mergecafe Beans', '-18.00', coffee], ['Mergecafe Croissant', '-5.00', cafes],
     ]
     for (const [i, [description, amount, category_id]] of rows.entries()) {
-      await api(cookie, 'POST', '/transactions', {
+      await call(cookie, 'POST', '/transactions', {
         account_id: acct, amount, description, transaction_date: day(i + 1), source: 'csv', category_id,
       })
     }
-    await api(cookie, 'POST', '/categorization-rules', { pattern: 'MERGECAFE', match_type: 'contains', category_id: coffee })
-    await api(cookie, 'POST', '/budgets', { category_id: coffee, period: 'monthly', amount: '50.00' })
-    await api(cookie, 'POST', '/budgets', { category_id: cafes, period: 'monthly', amount: '30.00' })
+    await call(cookie, 'POST', '/categorization-rules', { pattern: 'MERGECAFE', match_type: 'contains', category_id: coffee })
+    await call(cookie, 'POST', '/budgets', { category_id: coffee, period: 'monthly', amount: '50.00' })
+    await call(cookie, 'POST', '/budgets', { category_id: cafes, period: 'monthly', amount: '30.00' })
 
     await signIn(page, user.email, user.password)
     await page.goto('/settings/categories')
@@ -92,9 +92,9 @@ test.describe('delete and merge categories', () => {
     })
 
     // The API agrees: the rule now sets Cafes, and Coffee is gone.
-    const rules = await api(cookie, 'GET', '/categorization-rules')
+    const rules = await call(cookie, 'GET', '/categorization-rules')
     expect(rules.data.map((r: { category_id: number }) => r.category_id)).toEqual([cafes])
-    const cats = await api(cookie, 'GET', '/categories')
+    const cats = await call(cookie, 'GET', '/categories')
     expect(cats.data.some((c: { id: number }) => c.id === coffee)).toBe(false)
 
     // Delete Cafes to Uncategorized.
@@ -112,31 +112,7 @@ test.describe('delete and merge categories', () => {
       body: await section.screenshot(), contentType: 'image/png',
     })
 
-    const uncategorized = await api(cookie, 'GET', '/transactions?category_id=null&search=Mergecafe')
+    const uncategorized = await call(cookie, 'GET', '/transactions?category_id=null&search=Mergecafe')
     expect(uncategorized.total).toBe(3)
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method, headers: { 'content-type': 'application/json', cookie }, body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}

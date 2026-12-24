@@ -1,6 +1,6 @@
 import { expect, test, type Locator, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { signIn } from '../fixtures/session.mjs'
+import { createThrowawayUser, post, signin } from '../fixtures/state.mjs'
 import { accountAction } from '../fixtures/accountRow.mjs'
 
 // #548: every form modal sits above the mobile top bar (sticky, z-30) and is
@@ -12,8 +12,8 @@ test.describe('modals stay above the app bar and reachable', () => {
   test('add/new modals on accounts, transactions, budgets, goals', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `modal-${testInfo.project.name}` })
-    const cookie = await apiSignin(user.email, user.password)
-    await api(cookie, '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    await post(cookie, '/accounts', {
       name: 'Modal Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })
 
@@ -75,28 +75,4 @@ async function expectOnTop(page: Page, loc: Locator, what: string) {
     return !!top && (el === top || el.contains(top))
   }, { x: box!.x + box!.width / 2, y: box!.y + box!.height / 2 })
   expect(hit, `${what} not covered`).toBe(true)
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, path: string, body: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method: 'POST', headers: { 'content-type': 'application/json', cookie }, body: JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
 }

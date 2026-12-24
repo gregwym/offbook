@@ -1,6 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
+import { expectNoOverflow } from '../fixtures/layout.mjs'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser, withQAClient } from '../fixtures/state.mjs'
+import { createThrowawayUser, signin, withQAClient } from '../fixtures/state.mjs'
 
 // Journey for the household Insights asset-class drill-in (#374 / #492): the
 // "By asset class" disclosure under the household net-worth band must show only
@@ -26,7 +28,7 @@ test.describe('household insights asset-class drill-in', () => {
       return Number(r.rows[0].id)
     })
     const user = await createThrowawayUser({ suite, householdID, role: 'owner' })
-    const cookie = await apiSignin(user.email, user.password)
+    const cookie = await signin(user.email, user.password)
 
     const shared = await createAccount(cookie, 'Shared Checking')
     const priv = await createAccount(cookie, 'Private Stash')
@@ -79,25 +81,4 @@ async function apiPut(cookie: string, path: string, body: unknown) {
     method: 'PUT', headers: { cookie, 'content-type': 'application/json' }, body: JSON.stringify(body),
   })
   if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-}
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
-
-async function expectNoOverflow(page: Page) {
-  const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
-  expect(o, 'no horizontal overflow').toBe(false)
 }

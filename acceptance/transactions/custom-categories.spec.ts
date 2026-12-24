@@ -1,8 +1,8 @@
-import { expect, test, type Page } from '@playwright/test'
-import { acceptanceAPIURL } from '../fixtures/env.mjs'
+import { expect, test } from '@playwright/test'
+import { signIn } from '../fixtures/session.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
 import { chooseCategory } from '../fixtures/categoryPicker.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { call, createThrowawayUser, signin } from '../fixtures/state.mjs'
 
 // Custom categories (#573): in Settings a user adds "Coffee" under Food &
 // Dining, sees a duplicate name refused inline, files two transactions under
@@ -14,15 +14,15 @@ test.describe('custom categories', () => {
   test('add, use and rename your own category', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const user = await createThrowawayUser({ suite: `custom-categories-${testInfo.project.name}`, admin: true })
-    const cookie = await apiSignin(user.email, user.password)
-    const acct = (await api(cookie, 'POST', '/accounts', {
+    const cookie = await signin(user.email, user.password)
+    const acct = (await call(cookie, 'POST', '/accounts', {
       name: 'Cat Checking', institution_slug: 'manual', account_type: 'checking', currency: 'USD',
     })).data.id as number
     const now = new Date()
     const day = (n: number) =>
       `${now.getUTCFullYear()}-${String(now.getUTCMonth() + 1).padStart(2, '0')}-${String(n).padStart(2, '0')}`
     for (const [i, [d, amt]] of [['Catcafe Latte', '-4.50'], ['Catcafe Beans', '-18.00']].entries()) {
-      await api(cookie, 'POST', '/transactions', {
+      await call(cookie, 'POST', '/transactions', {
         account_id: acct, amount: amt, description: d, transaction_date: day(i + 1), source: 'csv',
       })
     }
@@ -94,27 +94,3 @@ test.describe('custom categories', () => {
     })
   })
 })
-
-async function apiSignin(email: string, password: string) {
-  const res = await fetch(`${acceptanceAPIURL()}/auth/signin`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email, password }),
-  })
-  if (!res.ok) throw new Error(`signin ${res.status}`)
-  return res.headers.get('set-cookie')!.split(';')[0]
-}
-
-async function api(cookie: string, method: string, path: string, body?: unknown) {
-  const res = await fetch(`${acceptanceAPIURL()}${path}`, {
-    method, headers: { 'content-type': 'application/json', cookie }, body: body === undefined ? undefined : JSON.stringify(body),
-  })
-  if (!res.ok) throw new Error(`${path} ${res.status} ${await res.text()}`)
-  return res.json()
-}
-
-async function signIn(page: Page, email: string, password: string) {
-  await page.goto('/signin')
-  await page.getByLabel(/email/i).fill(email)
-  await page.getByLabel(/password/i).fill(password)
-  await page.getByRole('button', { name: /sign in/i }).click()
-  await page.waitForURL(/\/insights|\/h\/insights|\/accounts/)
-}
