@@ -18,7 +18,8 @@ export type GoalInput = {
 export type UseScopedGoals = {
   scope: Scope
   rows: SavingsGoal[]
-  loading: boolean
+  // The list was read at least once, so an empty one means no goals.
+  loaded: boolean
   error: string | null
   canMutate: boolean
   householdMissing: boolean
@@ -28,13 +29,15 @@ export type UseScopedGoals = {
   contribute: (id: number, amount: string) => Promise<void>
   // history lists a goal's recorded contributions, newest first (#682).
   history: (id: number) => Promise<GoalContribution[]>
+  reload: () => Promise<void>
   clearError: () => void
 }
 
+const NONE: SavingsGoal[] = []
+
 export function useScopedGoals(): UseScopedGoals {
   const { scope, ready, householdMissing, canMutate } = useBook()
-  const [rows, setRows] = useState<SavingsGoal[]>([])
-  const [loading, setLoading] = useState(true)
+  const [rows, setRows] = useState<SavingsGoal[] | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
@@ -49,37 +52,36 @@ export function useScopedGoals(): UseScopedGoals {
       .catch((e: unknown) => {
         if (!cancelled) setError(errMsg(e))
       })
-      .finally(() => {
-        if (!cancelled) setLoading(false)
-      })
     return () => {
       cancelled = true
     }
   }, [ready, scope])
 
+  const reload = useCallback(async () => {
+    setError(null)
+    try {
+      setRows(await listGoals(scope))
+    } catch (e) {
+      setError(errMsg(e))
+    }
+  }, [scope])
+
   const saved = useCallback(
     async (write: Promise<unknown>) => {
       await write
-      setLoading(true)
-      try {
-        setRows(await listGoals(scope))
-        setError(null)
-      } catch (e) {
-        setError(errMsg(e))
-      } finally {
-        setLoading(false)
-      }
+      await reload()
     },
-    [scope],
+    [reload],
   )
 
   return {
     scope,
-    rows,
-    loading,
+    rows: rows ?? NONE,
+    loaded: rows != null,
     error,
     canMutate,
     householdMissing,
+    reload,
     create: useCallback((input) => saved(createGoal(scope, input)), [saved, scope]),
     update: useCallback(
       (id, { target_date, account_id, ...rest }) =>

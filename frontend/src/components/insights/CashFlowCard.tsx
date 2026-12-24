@@ -16,7 +16,8 @@ import { RowLink } from '../RowLink'
 import { Segmented } from '../Segmented'
 import { DetailTable } from './DetailTable'
 import { FlowTotals } from './FlowTotals'
-import { LoadFailed, MonthFailed } from './MonthFailed'
+import { LoadFailed } from '../LoadFailed'
+import { MonthFailed } from './MonthFailed'
 import type { MonthView } from './useMonthView'
 
 export function CashFlowCard({ data, view, onOpen }: { data: InsightsData; view: MonthView; onOpen: () => void }) {

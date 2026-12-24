@@ -6,6 +6,7 @@ import { BackLink } from '../components/BackLink'
 import { CategoryIcon } from '../components/CategoryIcon'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DateDisplay } from '../components/DateDisplay'
+import { LoadFailed } from '../components/LoadFailed'
 import { ModalShell } from '../components/ModalShell'
 import { PageHeader } from '../components/PageHeader'
 import { RowLink } from '../components/RowLink'
@@ -23,7 +24,7 @@ type Dialog = { kind: 'new' | 'runs' | 'reapply' } | { kind: 'edit' | 'delete'; 
 
 // RulesPage lists the rules in the order they run.
 export function RulesPage() {
-  const { rules, loading, error, fetch, create, update, remove, move, apply, clearError } = useRulesStore()
+  const { rules, loaded, error, fetch, create, update, remove, move, apply, clearError } = useRulesStore()
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const { accounts, fetch: fetchAccounts } = useAccountsStore()
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -84,7 +85,7 @@ export function RulesPage() {
         <button type="button" onClick={() => setDialog({ kind: 'new' })} className="btn btn-primary"><Plus size={16} /> New rule</button>
       </PageHeader>
 
-      {error && (
+      {error && loaded && (
         <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
           <span>{error}</span>
           <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
@@ -97,9 +98,11 @@ export function RulesPage() {
           <h2 className="card-title">Match order</h2>
           {rules.length > 0 && <span className="badge badge-gain">{active} enabled</span>}
         </div>
-        {rules.length === 0 ? (
+        {error && !loaded ? (
+          <div className="px-3.5 pb-4 md:px-5"><LoadFailed what="your rules" retry={() => void fetch()} /></div>
+        ) : rules.length === 0 ? (
           <div className="empty">
-            {loading ? 'Loading…' : (
+            {!loaded ? 'Loading…' : (
               <>
                 <p className="font-semibold text-ink">No rules yet.</p>
                 <p className="mt-1">

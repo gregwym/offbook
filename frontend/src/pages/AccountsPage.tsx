@@ -11,6 +11,7 @@ import { ReportedProvenance } from '../components/accounts/ReportedProvenance'
 import { Subtotals } from '../components/accounts/Totals'
 import { AttentionLink } from '../components/AttentionLink'
 import { CardHeader } from '../components/CardHeader'
+import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
 import { PartialBadge } from '../components/PartialBadge'
 import { PriceDate } from '../components/PriceDate'
@@ -35,7 +36,7 @@ const ROW = 'grid grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-x-3 px-3.
 
 // AccountsPage lists every account by kind, with what each is worth.
 export function AccountsPage() {
-  const { accounts, loading, error, fetch } = useAccountsStore()
+  const { accounts, loaded, error, fetch } = useAccountsStore()
   // Without a household there is nobody to share with, so nothing about
   // sharing shows.
   const householdId = useScopeStore((s) => s.householdId)
@@ -74,7 +75,7 @@ export function AccountsPage() {
         <Link to="/accounts/add" className="btn btn-primary"><Plus size={16} /> Add account</Link>
       </PageHeader>
 
-      {error && <div role="alert" className="note note-error mb-4">{error}</div>}
+      {error && loaded && <div role="alert" className="note note-error mb-4">{error}</div>}
 
       {justCreated && (
         <div role="status" className="note note-ok mb-4 flex items-start gap-3">
@@ -95,9 +96,11 @@ export function AccountsPage() {
         </div>
       )}
 
-      {accounts.length === 0 ? (
+      {error && !loaded ? (
+        <LoadFailed what="your accounts" retry={() => void fetch()} />
+      ) : accounts.length === 0 ? (
         <div className="card empty">
-          {loading ? 'Loading…' : (
+          {!loaded ? 'Loading…' : (
             <>
               <p className="font-semibold text-ink">No accounts yet.</p>
               <p className="mt-1">Connect a bank or add one manually.</p>
