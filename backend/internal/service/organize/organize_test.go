@@ -232,6 +232,48 @@ func TestAskingAboutEverything(t *testing.T) {
 	}
 }
 
+// A change the owner said no to stays away, also when everything is analyzed
+// again; what is new still shows.
+func TestDismissedCategoryChangesStayAway(t *testing.T) {
+	w := newWorld(t)
+	groceries, shopping := w.category("groceries"), w.category("shopping")
+	w.spend("Market", "-1", filed(groceries, "manual"))
+	w.spend("Mall", "-2", filed(shopping, "manual"))
+	rename := func(slug, name string) categorization.CategoryReviewSuggestion {
+		return categorization.CategoryReviewSuggestion{Action: "rename", CategorySlug: slug, NewName: name, Confidence: 0.9}
+	}
+	expect := func(when string, want ...int64) {
+		t.Helper()
+		var got []int64
+		for _, s := range w.view().Suggestions {
+			got = append(got, s.CategoryID)
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("%s: suggestions for %v, want %v", when, got, want)
+		}
+	}
+	w.model.review = []categorization.CategoryReviewSuggestion{rename("groceries", "Food at home")}
+	w.run(true)
+	expect("analyzed", groceries)
+	before := w.view().Run.UpdatedAt
+	w.ok(w.svc.Dismiss(t.Context(), w.user, "rename", groceries))
+	expect("dismissed")
+	if after := w.view().Run.UpdatedAt; !after.Equal(before) {
+		t.Errorf("the analysis now reads as finished at %v, not %v", after, before)
+	}
+
+	w.model.review = []categorization.CategoryReviewSuggestion{rename("groceries", "Supermarkets"), rename("shopping", "Shops")}
+	w.run(true)
+	expect("analyzed again", shopping)
+	// Continuing the same run does not ask about the category list again.
+	w.ok(w.svc.Dismiss(t.Context(), w.user, "rename", shopping))
+	w.model.review = []categorization.CategoryReviewSuggestion{{Action: "move", CategorySlug: "shopping", NewParentSlug: "travel", Confidence: 0.9}}
+	w.run(false)
+	expect("continued")
+	w.run(true)
+	expect("another change to the same category", shopping)
+}
+
 func TestApplyIsFinal(t *testing.T) {
 	w := newWorld(t)
 	groceries, shopping := w.category("groceries"), w.category("shopping")

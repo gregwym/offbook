@@ -241,13 +241,50 @@ it('applies a category suggestion on its own and moves choices with a merge', as
     return new HttpResponse(null, { status: 204 })
   }))
   await open()
+  press('Continue')
   choose('Kiosk', 'Travel › Hotels')
+  press('Back')
   expect(screen.getByText(/Merge Hotels into Travel · 4 transactions/)).toBeVisible()
   press('Apply')
   await waitFor(() => expect(screen.queryByText(/Merge Hotels/)).toBeNull())
   expect(merges).toHaveLength(1)
   expect(row('Kiosk')).toHaveTextContent('Travel')
   expect(box('Kiosk')).toBeChecked()
+})
+
+it('asks about category changes on one page only, and keeps a dismissal', async () => {
+  const rename = (id: number, before: string, after: string) =>
+    ({ action: 'rename' as const, category_id: id, proposed_name: after, before, after, reason: '', usage: { transactions: 4 } })
+  const { state } = serve(view([kiosk], { pending: 1, suggestions: [rename(1, 'Dining', 'Food'), rename(2, 'Travel', 'Trips')] }))
+  const dismissals: unknown[] = []
+  const save = http.post(`${API}/organize/suggestions/dismiss`, async ({ request }) => {
+    dismissals.push(await request.json())
+    state.view = { ...state.view, suggestions: state.view.suggestions!.slice(1) }
+    return HttpResponse.json({ data: null })
+  })
+  server.use(http.post(`${API}/organize/suggestions/dismiss`, () => HttpResponse.json({ error: 'database is busy' }, { status: 503 }), { once: true }), save)
+  const page = await open()
+  const dismiss = () => fireEvent.click(screen.getAllByRole('button', { name: 'Dismiss' })[0])
+  dismiss()
+  expect(await screen.findByText('The server could not dismiss this suggestion. database is busy')).toBeVisible()
+  dismiss()
+  await waitFor(() => expect(screen.queryByText(/Rename Dining/)).toBeNull())
+  expect(dismissals).toEqual([{ action: 'rename', category_id: 1 }])
+
+  press('Continue')
+  expect(screen.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
+  expect(screen.queryByText(/Rename/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Analyze new merchants' })).toBeNull()
+  press('Back')
+  expect(screen.getByText(/Rename Travel/)).toBeVisible()
+  expect(screen.queryByText(/Rename Dining/)).toBeNull()
+
+  page.unmount()
+  await open()
+  expect(screen.queryByText(/Rename Dining/)).toBeNull()
+  dismiss()
+  // Nothing left to ask about categories, so the review comes up.
+  expect(await screen.findByRole('heading', { name: 'Review transactions' })).toBeVisible()
 })
 
 it('shows one merchant’s transactions, and lets one be left out', async () => {

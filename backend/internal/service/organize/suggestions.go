@@ -28,6 +28,37 @@ type CategorySuggestion struct {
 	Usage            repository.CategoryUsage `json:"usage"`
 }
 
+// savedSuggestion is how a run keeps a proposal. A dismissed one stays, so that
+// asking again about everything does not bring it back.
+type savedSuggestion struct {
+	categorization.CategoryReviewSuggestion
+	Dismissed bool `json:"dismissed,omitempty"`
+	// Carried marks a dismissal from the run before, until this run has asked
+	// about the category list itself.
+	Carried bool `json:"carried,omitempty"`
+}
+
+func savedSuggestions(run *model.ClassificationRun) (out []savedSuggestion) {
+	if run != nil && run.Suggestions != nil && json.Unmarshal([]byte(*run.Suggestions), &out) != nil {
+		return nil
+	}
+	return out
+}
+
+// dismissed returns what the owner said no to.
+func dismissed(all []savedSuggestion) (out []savedSuggestion) {
+	for _, f := range all {
+		if f.Dismissed {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+func (f savedSuggestion) sameChange(g savedSuggestion) bool {
+	return f.Action == g.Action && f.CategorySlug == g.CategorySlug
+}
+
 const (
 	maxOutcomes    = 120
 	maxSuggestions = 20
@@ -114,8 +145,9 @@ func (b *book) name(s suggestion) string {
 
 // suggestions reads the run's saved proposals against today's categories.
 func (s *Service) suggestions(ctx context.Context, uid int64, run *model.ClassificationRun) ([]CategorySuggestion, error) {
-	var found []categorization.CategoryReviewSuggestion
-	if run.Suggestions == nil || json.Unmarshal([]byte(*run.Suggestions), &found) != nil || len(found) == 0 {
+	found := savedSuggestions(run)
+	declined := dismissed(found)
+	if len(found) == len(declined) {
 		return nil, nil
 	}
 	list, err := repository.NewCategoryRepository(s.db).List(ctx, uid)
@@ -131,6 +163,9 @@ func (s *Service) suggestions(ctx context.Context, uid int64, run *model.Classif
 	seen := map[int64]bool{}
 	var out []CategorySuggestion
 	for _, f := range found {
+		if slices.ContainsFunc(declined, f.sameChange) {
+			continue
+		}
 		id := bySlug[f.CategorySlug]
 		u := use[id]
 		if id == 0 || seen[id] || f.Confidence < s.Threshold || u.CategoryUsage == (repository.CategoryUsage{}) || len(out) == maxSuggestions {
@@ -139,13 +174,37 @@ func (s *Service) suggestions(ctx context.Context, uid int64, run *model.Classif
 		v := CategorySuggestion{
 			Action: f.Action, CategoryID: id, Before: all.Path(all[id]), Reason: sanitizeReason(f.Reason), Examples: u.examples, Usage: u.CategoryUsage,
 		}
-		if !v.settle(all, f, bySlug) {
+		if !v.settle(all, f.CategoryReviewSuggestion, bySlug) {
 			continue
 		}
 		seen[id] = true
 		out = append(out, v)
 	}
 	return out, nil
+}
+
+// Dismiss drops a suggested change to a category for good: it does not return
+// on another page, on another device or after asking again about everything.
+func (s *Service) Dismiss(ctx context.Context, uid int64, action string, categoryID int64) error {
+	run, err := s.runs.OwnerRun(ctx, uid)
+	if err != nil || run == nil {
+		return err
+	}
+	list, err := repository.NewCategoryRepository(s.db).List(ctx, uid)
+	if err != nil {
+		return err
+	}
+	all := savedSuggestions(run)
+	for i := range all {
+		if all[i].Action == action && newCategories(list).bySlug[all[i].CategorySlug] == categoryID {
+			all[i].Dismissed = true
+		}
+	}
+	raw, err := json.Marshal(all)
+	if err != nil {
+		return err
+	}
+	return s.runs.SaveSuggestions(ctx, run.ID, string(raw))
 }
 
 // settle works out what accepting the suggestion changes. It reports false

@@ -77,7 +77,8 @@ export function PriceSettingsSection() {
             <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
             <span className="mt-0.5 block text-xs text-gray-500">
               Sends only symbols and dates to CoinGecko and Coinbase (crypto), Frankfurter
-              (ECB exchange rates) and, when the server has a key, Alpha Vantage (stocks and funds).
+              (ECB exchange rates), Yahoo Finance (stocks and funds) and, when the server has a key,
+              Alpha Vantage for what Yahoo leaves out.
             </span>
           </span>
         </label>

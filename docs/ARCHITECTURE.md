@@ -129,7 +129,7 @@ One backend image, one frontend image and PostgreSQL ([ADR 0041](ADR/0041-one-in
 | `PORT`, `MIGRATIONS_PATH` | no | `8000`, `migrations`. |
 | `BACKUP_DIR` | no | Where database dumps go. Empty turns them off. |
 | `PLAID_CLIENT_ID`, `PLAID_SECRET`, `PLAID_TOKEN_KEY`, `PLAID_ENV`, `PLAID_REDIRECT_URI` | for banks | See [Plaid in production](ops/plaid-production.md). |
-| `ALPHA_VANTAGE_API_KEY` | no | Stock, ETF and fund prices: a free key, 25 symbols a day. Without it they keep their last known price. |
+| `ALPHA_VANTAGE_API_KEY` | no | Fills in stock, ETF and fund prices Yahoo did not return: a free key, 25 symbols a day. |
 | `AI_CATEGORIZE_BATCH_SIZE`, `AI_CATEGORIZE_CONFIDENCE_THRESHOLD`, `AI_CATEGORIZE_DAILY_BUDGET` | no | Automatic classification: 20 questions a request, saved from 0.6 up, 200 requests a day. |
 | `NOTIFY_NTFY_URL`, `NOTIFY_WEBHOOK_URL`, `NOTIFY_THROTTLE_MINUTES`, `LOW_DISK_THRESHOLD_PCT`, `DISK_CHECK_PATH` | no | See [monitoring](ops/monitoring.md). |
 | `RECONCILIATION_FLAG_PERCENT_THRESHOLD` | no | How large an unexplained difference must be before an account asks for attention. `0.01` is 1%. |

@@ -11,9 +11,10 @@ import { ReviewTable } from './ReviewTable'
 import { active, savedText, useOrganize } from './useOrganize'
 
 // Opening the organizer only reads. The owner decides when the model is
-// asked. Then: new categories (only when suggested), one review list, apply.
+// asked. Then: categories (only when a change is suggested), one review list,
+// apply. Each question has one place.
 const steps = [
-  { name: 'New categories', title: 'Confirm new categories' },
+  { name: 'Categories', title: 'Confirm new categories' },
   { name: 'Review', title: 'Review transactions' },
   { name: 'Apply', title: 'Apply changes' },
 ]
@@ -36,15 +37,17 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
   const { view, run, draft, busy, saved } = o
 
   const suggested = view && isAdmin ? proposals(view, draft) : []
+  const changes = isAdmin && view?.suggestions || []
   const rows = view ? rowsFor(view, draft, isAdmin) : []
   const selected = rows.filter(r => r.selected.length)
   const count = selected.reduce((n, r) => n + r.selected.length, 0)
   const problem = view ? draftProblem(suggested, view.options) : ''
-  const first = suggested.length ? 0 : 1
+  const first = suggested.length || changes.length ? 0 : 1
   const current = Math.max(step, first)
   const model = view?.model?.split(' / ').pop() ?? ''
   const working = !!view && !saved && !active(run) && !o.estimate && !o.editing
   const reviewing = working && rows.length > 0
+  const opening = !reviewing || current === first
   const addingRow = adding && rows.find(r => r.key === adding.key)
 
   function open() {
@@ -90,11 +93,11 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
               onClick={() => { setStep(1); o.reviewRest() }}>Review the rest</button>}
           </div>
         </>}
-        {!saved && run && <AnalysisStatus run={run} busy={!!busy} onPause={() => void o.pause()}
+        {!saved && run && opening && <AnalysisStatus run={run} busy={!!busy} onPause={() => void o.pause()}
           onContinue={() => void o.analyze()} onDiscard={o.discard} />}
         {(o.estimate || o.editing) && view && <PreferencesPanel model={model} estimate={o.estimate} preferences={view.preferences} rules={view.rules}
           busy={!!busy} onSave={text => void o.savePreferences(text)} onCancel={o.closePanel} />}
-        {working && current < 2 && view.model && <section aria-label="Analysis" className={bar}>
+        {working && opening && view.model && <section aria-label="Analysis" className={bar}>
           <span className="text-gray-600">{view.pending
             ? `${number(view.pending)} ${view.pending === 1 ? 'merchant' : 'merchants'} not analyzed yet. Nothing is sent to ${model} until you choose.`
             : 'Changed models or categories?'}</span>
@@ -105,10 +108,10 @@ export function OrganizeTransactions({ unsettled = 0, onChange, accountName }: {
             <button type="button" disabled={!!busy} className={link} onClick={() => void o.offer()}>Re-analyze all merchants</button>
           </div>
         </section>}
-        {working && current < 2 && !!view.suggestions?.length && <CategorySuggestions suggestions={view.suggestions} canApply={isAdmin} onApply={o.accept} />}
-        {working && !rows.length && <p role="status">Nothing to organize.</p>}
+        {working && opening && changes.length > 0 && <CategorySuggestions suggestions={changes} onApply={o.accept} onDismiss={o.dismiss} />}
+        {working && !rows.length && !changes.length && <p role="status">Nothing to organize.</p>}
         {reviewing && <>
-          <h3 className="text-xl font-semibold text-gray-900">{steps[current].title}</h3>
+          {(current > 0 || suggested.length > 0) && <h3 className="text-xl font-semibold text-gray-900">{steps[current].title}</h3>}
           {current === 0 && suggested.map(p => <NewCategoryEditor key={p.key} proposal={p} options={view.options}
             onChange={next => o.change({ ...draft, created: { ...draft.created, [p.key]: next } })} />)}
           {current === 1 && <ReviewTable rows={rows} options={view.options} proposals={suggested} draft={draft} busy={!!busy} accountName={accountName}

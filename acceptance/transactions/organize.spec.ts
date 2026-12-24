@@ -32,6 +32,10 @@ async function serve(page: Page) {
     group('Grand Meridian International Hotel and Conference Center', [3], '-420', { source: 'ai', reason: 'AI did not suggest a category' }),
     group('Happy Paws', [4], '-65', { suggestion: { new: { name: 'Pets' } }, source: 'ai', confidence: .93, reason: 'A veterinary clinic', ready: true }),
   ]
+  let suggestions = [
+    { action: 'rename', category_id: 6, proposed_name: 'Trips', before: 'Travel', after: 'Trips', reason: 'Shorter', usage: { transactions: 12 } },
+    { action: 'rename', category_id: 5, proposed_name: 'Food', before: 'Dining', after: 'Food', reason: 'Shorter', usage: { transactions: 9 } },
+  ]
   const reply = (route: Route, data: unknown) => route.fulfill({ contentType: 'application/json', body: JSON.stringify(data) })
   await page.route('**/api/v1/**', async route => {
     const req = route.request()
@@ -48,9 +52,14 @@ async function serve(page: Page) {
     if (path in fixed) return reply(route, { data: fixed[path], total: 1 })
     if (path === '/organize') {
       return reply(route, { data: {
-        groups, unsettled: groups.flatMap(g => g.transactions).length, pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null,
+        groups, unsettled: groups.flatMap(g => g.transactions).length, pending: 0, model: 'openai / demo', preferences: '', rules: 'Sort these.', run: null, suggestions,
         options: categories.map(c => ({ id: c.id, name: c.name, parent_id: c.parent_id ?? undefined, can_parent: !c.parent_id, budget: '' })),
       } })
+    }
+    if (path === '/organize/suggestions/dismiss') {
+      const { category_id } = JSON.parse(req.postData()!) as { category_id: number }
+      suggestions = suggestions.filter(s => s.category_id !== category_id)
+      return reply(route, { data: null })
     }
     if (path === '/organize/apply') {
       const { decisions } = JSON.parse(req.postData()!) as { decisions: Decision[] }
@@ -88,7 +97,11 @@ test('choices survive a reload, everything possible is saved, and it can be undo
   await expect(dialog.getByText('Sort these.')).toBeVisible()
   await expectFits(page)
   await dialog.getByRole('button', { name: 'Cancel' }).click()
+  await dialog.getByRole('button', { name: 'Dismiss' }).first().click()
+  await expect(dialog.getByText(/Rename Travel/)).toHaveCount(0)
   await next.click()
+  await expect(dialog.getByRole('heading', { name: 'Review transactions' })).toBeVisible()
+  await expect(dialog.getByText(/Rename/)).toHaveCount(0)
   await expect(dialog.getByText('AI 93%')).toBeVisible()
   await hotel.click()
   await page.getByRole('listbox').getByRole('option', { name: /Hotels/ }).click()
@@ -99,6 +112,8 @@ test('choices survive a reload, everything possible is saved, and it can be undo
 
   await page.reload()
   await open()
+  await expect(dialog.getByText(/Rename Dining/)).toBeVisible()
+  await expect(dialog.getByText(/Rename Travel/)).toHaveCount(0)
   await next.click()
   await expect(hotel).toContainText('Hotels')
   await expect(dialog.getByText('3 merchants · 3 transactions selected')).toBeVisible()

@@ -66,6 +66,13 @@ func (r ClassificationRepository) UpdateRun(ctx context.Context, id int64, state
 	return res.RowsAffected == 1, res.Error
 }
 
+// SaveSuggestions keeps the owner's answers to a run's category suggestions.
+// The run itself, and when it finished, stay as they are.
+func (r ClassificationRepository) SaveSuggestions(ctx context.Context, id int64, suggestions string) error {
+	return r.db.WithContext(ctx).Model(&model.ClassificationRun{}).Where("id = ?", id).
+		UpdateColumn("suggestions", suggestions).Error
+}
+
 // DeleteOwnerRun discards the owner's run together with its answers.
 func (r ClassificationRepository) DeleteOwnerRun(ctx context.Context, uid int64) error {
 	return r.db.WithContext(ctx).Where("user_id = ? AND trigger = ?", uid, model.ClassifyOwner).
