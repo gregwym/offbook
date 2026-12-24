@@ -3,6 +3,7 @@ import { AlertTriangle } from 'lucide-react'
 import { undoImport } from '../../api/imports'
 import type { ImportHistoryEntry, ImportJob } from '../../types/transaction'
 import { AmountDisplay } from '../AmountDisplay'
+import { TimeAgo } from '../TimeAgo'
 import { OpeningEffects } from '../ImportDecisions'
 import { isNotUndoable, undoErrMsg } from './importFile'
 
@@ -103,21 +104,26 @@ export function ImportHistoryList({
           <li key={e.job_id} className="px-3 py-2">
             <div className="flex flex-wrap items-baseline justify-between gap-x-3">
               <span className="font-medium text-ink break-all">{e.file_name || `${e.source.toUpperCase()} import`}</span>
-              <span className="text-xs text-sub">{new Date(e.imported_at).toLocaleDateString()}</span>
+              <span className="text-xs text-sub"><TimeAgo when={e.imported_at} /></span>
             </div>
             <div className="mt-0.5 text-xs text-sub">
-              {e.rows_imported} imported · {e.rows_duplicate} duplicate
+              {e.rows_total === 0 ? 'Reported balances, no transactions' : `${e.rows_imported} imported · ${e.rows_duplicate} duplicate`}
               {e.rows_error > 0 && <span className="text-loss"> · {e.rows_error} error</span>}
             </div>
             {e.undone_at ? (
               <p className="mt-0.5 text-xs text-sub">
-                Undone {new Date(e.undone_at).toLocaleDateString()} — {e.rows_undone ?? 0} transaction{e.rows_undone === 1 ? '' : 's'} removed.
+                Undone <TimeAgo when={e.undone_at} />
+                {e.rows_total > 0 && <> — {e.rows_undone ?? 0} transaction{e.rows_undone === 1 ? '' : 's'} removed</>}.
                 You can import this statement again.
               </p>
             ) : e.can_undo ? (
               confirming === e.job_id ? (
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-body">Remove this file’s evidence and {impact?.rows_undone ?? (impact ? 0 : e.rows_imported)} transactions? {impact?.preserved ?? 0} edited or otherwise supported entries will stay.</span>
+                  <span className="text-body">
+                    {e.rows_total === 0
+                      ? 'Remove the balances this file reported?'
+                      : `Remove this file’s evidence and ${impact?.rows_undone ?? (impact ? 0 : e.rows_imported)} transactions? ${impact?.preserved ?? 0} edited or otherwise supported entries will stay.`}
+                  </span>
                   {impact && <OpeningEffects changes={impact.changes} />}
                   <button
                     type="button"
@@ -185,7 +191,7 @@ function BlockedUndoNote({ blocker }: { blocker?: ImportHistoryEntry }) {
     <p className="mt-0.5 text-xs text-sub">
       To undo this one, first undo{' '}
       <span className="font-medium text-ink break-words">{blocker ? `“${name}”` : name}</span>
-      {blocker && <> ({new Date(blocker.imported_at).toLocaleDateString()})</>} — it set this account’s balance
+      {blocker && <> (<TimeAgo when={blocker.imported_at} />)</>} — it set this account’s balance
       after this statement.
     </p>
   )

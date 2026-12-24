@@ -63,6 +63,21 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(screen.getByText(/9 imported · 1 duplicate/)).toBeInTheDocument()
   })
 
+  it('says a holdings file reported balances instead of counting no transactions', async () => {
+    const entry = {
+      job_id: 4, source: 'csv', file_name: 'positions.csv', imported_at: '2026-07-01T15:00:00Z',
+      rows_total: 0, rows_imported: 0, rows_duplicate: 0, rows_error: 0, reconciled: null, can_undo: true,
+    }
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ total: 1, data: [entry] })))
+    render(
+      <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    expect(await screen.findByText('Reported balances, no transactions')).toBeInTheDocument()
+    expect(screen.queryByText(/0 imported/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo import' }))
+    expect(screen.getByText('Remove the balances this file reported?')).toBeInTheDocument()
+  })
+
   it('explains why a pre-undo import has no Undo button', async () => {
     const entry = {
       job_id: 1, source: 'csv', file_name: 'old.csv', imported_at: '2026-07-01T00:00:00Z',
