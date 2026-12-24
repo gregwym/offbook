@@ -1,5 +1,5 @@
 import { Clock3, TrendingDown, TrendingUp } from 'lucide-react'
-import { type InsightsData, TREND_RANGES } from '../../hooks/useScopedInsights'
+import { DEFAULT_TREND_MONTHS, type InsightsData, TREND_RANGES } from '../../hooks/useScopedInsights'
 import { subDecimal } from '../../lib/decimal'
 import { num } from '../../lib/money'
 import { monthLabel, shortMonth } from '../../lib/month'
@@ -88,9 +88,8 @@ function OldestPrice({ data }: { data: InsightsData }) {
 }
 
 function RangePicker({ data, trendMonths, trendLoading, onTrendMonths, reading }: Props & { reading: Reading }) {
-  // A range can't change a single point (#629). Once one was picked, it stays
-  // so the user can always switch back.
-  if (data.net_worth_trend.length < 2 && trendMonths === 12) return null
+  // One month-end can still be many days, so a single point keeps the choice.
+  if (data.net_worth_trend.length === 0 && trendMonths === DEFAULT_TREND_MONTHS) return null
   return (
     <Segmented
       label="Net worth date range"
@@ -132,7 +131,7 @@ function Trend({ data, trendError, height, reading }: Props & { height: number; 
       ) : trend.length === 1 ? (
         // One known point is not a line (#618): the server leaves out the days
         // before any account data instead of plotting them as $0.
-        <p className="empty">History starts {monthLabel(trend[0].date.slice(0, 7))} — the trend appears once there is a second reading.</p>
+        <p className="empty">History starts {monthLabel(trend[0].date.slice(0, 7))}{data.trend_interval === 'day' ? ' — the trend appears once there is a second reading.' : '. Choose 3M to read it day by day.'}</p>
       ) : (
         <TrendChart label="Net worth" points={points} step={step} currency={data.net_worth_currency} height={height} reading={reading} />
       )}

@@ -168,15 +168,26 @@ describe('InsightsPage net-worth range selector', () => {
     resetStores()
   })
 
-  // #629: one month-end can't be re-ranged, so the selector waits for two.
-  it('hides the range selector while there is only one month-end', async () => {
+  // A book that starts this month has one month-end but several days.
+  it('reads the days of a first month from its one month-end', async () => {
+    const days = [{ date: '2026-10-29', total: '2500.00', complete: true }, { date: '2026-10-30', total: '2600.10', complete: true }]
     server.use(
-      http.get('*/dashboard/net-worth', () =>
-        HttpResponse.json({ data: [{ date: '2026-10-31', total: '2600.10', complete: true }], total: 1 }),
-      ),
+      http.get('*/dashboard/net-worth', ({ request }) => {
+        const data = new URL(request.url).searchParams.get('interval') === 'day' ? days : [{ ...days[1], date: '2026-10-31' }]
+        return HttpResponse.json({ data, total: data.length })
+      }),
     )
     renderPage(<InsightsPage />)
-    expect(await screen.findByText(/History starts October 2026/)).toBeInTheDocument()
+    const net = await card('Net worth')
+    expect(await within(net).findByText('History starts October 2026. Choose 3M to read it day by day.')).toBeInTheDocument()
+    fireEvent.click(within(net).getByRole('button', { name: '3M' }))
+    expect(await within(net).findByRole('slider', { name: 'Net worth' })).toHaveAttribute('aria-valuemax', '1')
+  })
+
+  it('leaves the range selector out while there is no reading at all', async () => {
+    server.use(http.get('*/dashboard/net-worth', () => HttpResponse.json({ data: [], total: 0 })))
+    renderPage(<InsightsPage />)
+    expect(await screen.findByText(/No trend data yet/)).toBeInTheDocument()
     expect(screen.queryByRole('group', { name: 'Net worth date range' })).toBeNull()
   })
 
@@ -542,6 +553,19 @@ describe('InsightsPage spending drill-down links', () => {
     )
     const budgets = within(await card('Budgets')).getAllByRole('link', { name: /budget transactions$/ })
     expect(budgets[0].getAttribute('href')).toMatch(/^\/transactions\?spending=1&category_id=1/)
+  })
+
+  it('opens the budgets past the first five in place', async () => {
+    const budgets = Array.from({ length: 7 }, (_, i) => ({ ...fx.budgetSpend1, budget_id: i + 1 }))
+    server.use(http.get('*/budgets/spend', () => HttpResponse.json({ data: budgets, total: 7 })))
+    renderPage(<InsightsPage />)
+    const band = within(await card('Budgets'))
+    const rows = () => band.getAllByRole('link', { name: 'Groceries budget transactions' })
+    expect(rows()).toHaveLength(5)
+    fireEvent.click(band.getByRole('button', { name: 'Show 2 more' }))
+    expect(rows()).toHaveLength(7)
+    fireEvent.click(band.getByRole('button', { name: 'Show fewer' }))
+    expect(rows()).toHaveLength(5)
   })
 
   it('renders household spending without drill-down links', async () => {

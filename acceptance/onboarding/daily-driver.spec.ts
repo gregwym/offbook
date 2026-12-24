@@ -134,11 +134,10 @@ test.describe('daily driver journey', () => {
     await expect(cashFlow.getByRole('slider')).toHaveAttribute('aria-valuemax', '0')
     await expect(cashFlow).toContainText('History starts')
     await expect(totals).toContainText('+$2,301.20')
-    // #629: a cash-only book has nothing to price, a single month-end can't
-    // be re-ranged, and one asset class is a line, not a donut — so the
-    // month's spending sits near the top, even on a phone.
+    // #629: a cash-only book has nothing to price and one asset class is a
+    // line, not a donut — so the month's spending sits near the top, even on
+    // a phone.
     await expect(page.getByRole('button', { name: 'Refresh prices' })).toHaveCount(0)
-    await expect(page.getByRole('group', { name: 'Net worth date range' })).toHaveCount(0)
     await expect(page.getByRole('region', { name: 'Asset allocation', exact: true })).toContainText('Cash · $4,301.20 · 100%')
     const heading = await cashFlow.getByRole('heading', { name: 'Cash flow' }).boundingBox()
     expect(heading?.y ?? Infinity).toBeLessThan(900)

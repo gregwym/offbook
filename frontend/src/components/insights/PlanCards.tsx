@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { spendingHref } from '../../lib/spendingLink'
 import { AmountDisplay } from '../AmountDisplay'
@@ -8,10 +9,21 @@ import { PartialSpendingNote } from '../PartialSpendingNote'
 import { RowLink } from '../RowLink'
 
 const LIMIT = 5
-const more = (n: number) => n > LIMIT && <p className="mt-3 text-xs text-sub">{n - LIMIT} more</p>
+
+// useFirst starts a long list at its first five and opens the rest in place.
+function useFirst<T>(items: T[]) {
+  const [all, setAll] = useState(false)
+  const more = items.length > LIMIT && (
+    <button type="button" aria-expanded={all} onClick={() => setAll(!all)} className="btn btn-sm btn-ghost mt-3">
+      {all ? 'Show fewer' : `Show ${items.length - LIMIT} more`}
+    </button>
+  )
+  return { shown: all ? items : items.slice(0, LIMIT), more }
+}
 
 export function BudgetsCard({ data }: { data: InsightsData }) {
   const over = data.budgets.filter((b) => b.pct > 1).length
+  const { shown, more } = useFirst(data.budgets)
   return (
     <section aria-label="Budgets" className="card card-pad">
       <CardHeader title="Budgets" beside={over > 0 && <span className="badge badge-loss">{over} over budget</span>} detail={{ label: 'All budgets', to: data.scope === 'household' ? '/h/budgets' : '/budgets' }} />
@@ -19,7 +31,7 @@ export function BudgetsCard({ data }: { data: InsightsData }) {
         <p className="empty">No active budgets — create one to start tracking spend.</p>
       ) : (
         <ul className="mt-3 space-y-3.5">
-          {data.budgets.slice(0, LIMIT).map((b) => {
+          {shown.map((b) => {
             const carried = Number(b.carryover) > 0
             return (
               <li key={b.budget_id} className="flex items-center gap-2.5 text-[0.8125rem]">
@@ -50,7 +62,7 @@ export function BudgetsCard({ data }: { data: InsightsData }) {
           })}
         </ul>
       )}
-      {more(data.budgets.length)}
+      {more}
     </section>
   )
 }
@@ -61,6 +73,7 @@ function barColor(pct: number): string {
 }
 
 export function GoalsCard({ data }: { data: InsightsData }) {
+  const { shown, more } = useFirst(data.goals)
   return (
     <section aria-label="Goals" className="card card-pad">
       <CardHeader title="Goals" detail={{ label: 'All goals', to: data.scope === 'household' ? '/h/goals' : '/savings-goals' }} />
@@ -68,7 +81,7 @@ export function GoalsCard({ data }: { data: InsightsData }) {
         <p className="empty">No goals yet — set a target to start tracking progress.</p>
       ) : (
         <ul className="mt-3 space-y-4">
-          {data.goals.slice(0, LIMIT).map((g) => {
+          {shown.map((g) => {
             const pct = Math.min(Math.max(g.progress_pct, 0), 1) * 100
             return (
               <li key={g.id} className="text-[0.8125rem]">
@@ -86,7 +99,7 @@ export function GoalsCard({ data }: { data: InsightsData }) {
           })}
         </ul>
       )}
-      {more(data.goals.length)}
+      {more}
     </section>
   )
 }
