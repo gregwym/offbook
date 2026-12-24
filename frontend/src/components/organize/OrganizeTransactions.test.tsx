@@ -269,7 +269,7 @@ it('asks about category changes on one page only, and keeps a dismissal', async 
   expect(await screen.findByText('The server could not dismiss this suggestion. database is busy')).toBeVisible()
   dismiss()
   await waitFor(() => expect(screen.queryByText(/Rename Dining/)).toBeNull())
-  expect(dismissals).toEqual([{ action: 'rename', category_id: 1 }])
+  expect(dismissals).toEqual([{ category_id: 1 }])
 
   press('Continue')
   expect(screen.getByRole('heading', { name: 'Review transactions' })).toBeVisible()

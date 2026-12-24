@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
-	"slices"
 	"time"
 
 	"github.com/gregwym/offbook/backend/internal/model"
@@ -37,18 +36,7 @@ func (s *Service) Start(ctx context.Context, uid int64, everything bool) (*model
 	}
 	switch {
 	case everything:
-		declined := dismissed(savedSuggestions(run))
 		run = s.everything(uid)
-		if len(declined) > 0 {
-			for i := range declined {
-				declined[i].Carried = true
-			}
-			raw, err := json.Marshal(declined)
-			if err != nil {
-				return nil, err
-			}
-			run.Suggestions = new(string(raw))
-		}
 		if err := s.runs.DeleteOwnerRun(ctx, uid); err != nil {
 			return nil, err
 		}
@@ -158,7 +146,7 @@ func (s *Service) Pass(ctx context.Context) error {
 
 func (s *Service) ownerRun(ctx context.Context, run *model.ClassificationRun) error {
 	err := s.askAll(ctx, run, func() (*book, error) { return s.load(ctx, run.UserID, run, nil) }, nil)
-	if err == nil && run.Since != nil && !reviewed(run) {
+	if err == nil && run.Since != nil && run.Suggestions == nil {
 		if err := s.review(ctx, run); err != nil {
 			// The transactions are done; suggestions for the category list
 			// itself are a bonus.
@@ -166,11 +154,6 @@ func (s *Service) ownerRun(ctx context.Context, run *model.ClassificationRun) er
 		}
 	}
 	return s.finish(ctx, run, err)
-}
-
-// reviewed reports whether the run already asked about the category list.
-func reviewed(run *model.ClassificationRun) bool {
-	return run.Suggestions != nil && !slices.ContainsFunc(savedSuggestions(run), func(f savedSuggestion) bool { return f.Carried })
 }
 
 func (s *Service) finish(ctx context.Context, run *model.ClassificationRun, err error) error {
@@ -427,14 +410,7 @@ func (s *Service) review(ctx context.Context, run *model.ClassificationRun) erro
 	}); err != nil {
 		return err
 	}
-	all := dismissed(savedSuggestions(run))
-	for i := range all {
-		all[i].Carried = false
-	}
-	for _, f := range found {
-		all = append(all, savedSuggestion{CategoryReviewSuggestion: f})
-	}
-	raw, err := json.Marshal(all)
+	raw, err := json.Marshal(found)
 	if err != nil {
 		return err
 	}

@@ -33,9 +33,9 @@ export async function discardOrganizeRun(): Promise<void> {
   await apiClient.delete('/organize/run')
 }
 
-// Says no to a suggested change to a category. It is not suggested again.
+// Takes the change suggested for a category out of the analysis.
 export async function dismissSuggestion(s: CategorySuggestion): Promise<void> {
-  await apiClient.post('/organize/suggestions/dismiss', { action: s.action, category_id: s.category_id })
+  await apiClient.post('/organize/suggestions/dismiss', { category_id: s.category_id })
 }
 
 export async function applyOrganize(decisions: OrganizeDecision[]): Promise<OrganizeApplied> {

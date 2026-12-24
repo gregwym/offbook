@@ -216,7 +216,9 @@ a second public source.
 [Yahoo](../../backend/internal/service/prices/yahoo.go) reads the endpoint behind
 Yahoo's own site. It is not a published API: it can limit requests or change, and
 Yahoo's terms do not allow automated collection without permission. The owner
-accepted that for one household and one pass a day. When Yahoo refuses, the
+was shown both and chose it for this one household. It takes the place of the old
+source in the refreshes that already exist: the daily one, the **Refresh prices**
+button and the assistant's refresh. When Yahoo refuses, the
 refresh keeps the quotes it has and offers the rest to Alpha Vantage, if its key
 is set. What neither returns keeps its last known price. The answer names its
 currency, and anything but USD is ignored. See `yahoo_test.go`.

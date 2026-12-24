@@ -44,11 +44,10 @@ func (h *OrganizeHandler) Register(g *gin.RouterGroup) {
 	})
 	g.POST("/organize/suggestions/dismiss", func(c *gin.Context) {
 		var in struct {
-			Action     string `json:"action" binding:"required"`
-			CategoryID int64  `json:"category_id" binding:"required"`
+			CategoryID int64 `json:"category_id" binding:"required"`
 		}
 		if h.bind(c, &in) {
-			h.reply(c)(nil, h.svc.Dismiss(c.Request.Context(), h.user(c), in.Action, in.CategoryID))
+			h.reply(c)(nil, h.svc.Dismiss(c.Request.Context(), h.user(c), in.CategoryID))
 		}
 	})
 	g.POST("/organize/apply", func(c *gin.Context) {
