@@ -99,7 +99,6 @@ describe('AccountsPage smoke', () => {
     const row = (await screen.findByText('Holdings unavailable.')).closest('tr')!
     expect(within(row).getByRole('link', { name: 'Brokerage' })).toHaveAttribute('href', '/accounts/1/holdings')
     expect(within(row).getByRole('link', { name: 'Check connection' })).toHaveAttribute('href', '/settings#linked-institutions')
-    expect(within(row).queryByRole('button', { name: 'Set price' })).toBeNull()
   })
 
   it('labels the subtotal when brokerage balances are unconfirmed', async () => {
@@ -110,7 +109,6 @@ describe('AccountsPage smoke', () => {
     const row = (await screen.findByRole('link', { name: 'Brokerage' })).closest('tr')!
     expect(within(row).getByText('balances unconfirmed')).toBeVisible()
     expect(row).toHaveTextContent('280.00')
-    expect(within(row).queryByRole('button', { name: 'Set price' })).toBeNull()
   })
 
   it('shows plain type labels instead of wire enums', async () => {
@@ -170,39 +168,17 @@ describe('AccountsPage smoke', () => {
     expect(await row('Card')).toHaveTextContent(/You reported -120\.00 USD just now/)
   })
 
-  // #530: a partial balance names the holding missing a price, and Set price
-  // opens pre-filled with it so the user only types the price.
-  it('names the unpriced holding and pre-fills Set price with it', async () => {
-    const vti = { id: 7, symbol: 'VTI', kind: 'equity' as const, display_name: null, quote_currency_asset_id: 1 }
-    let posted: { assetID: string; body: unknown } | null = null
-    server.use(
-      http.get('/api/v1/accounts', () =>
-        HttpResponse.json({
-          data: [{
-            ...fx.account1, id: 2, name: 'Brokerage', account_type: 'investment',
-            balance: '50.000000000000000000', balance_complete: false,
-            unpriced_assets: [{ asset_id: 7, symbol: 'VTI', kind: 'equity' }],
-          }],
-          total: 1,
-        })),
-      http.get('/api/v1/assets', () => HttpResponse.json({ data: [fx.assetUSD, vti], total: 2 })),
-      http.post('/api/v1/assets/:id/prices', async ({ params, request }) => {
-        posted = { assetID: String(params.id), body: await request.json() }
-        return HttpResponse.json({ data: { id: 1, asset_id: 7, quote_asset_id: 1, price: '250', as_of: '2026-10-20', source: 'manual' } }, { status: 201 })
-      }),
-    )
+  // #530: a partial balance names the holding without a price.
+  it('names the unpriced holding', async () => {
+    server.use(http.get('/api/v1/accounts', () => HttpResponse.json({
+      data: [{
+        ...fx.account1, id: 2, name: 'Brokerage', account_type: 'investment', balance: '50', balance_complete: false,
+        unpriced_assets: [{ asset_id: 7, symbol: 'VTI', kind: 'equity' }],
+      }],
+      total: 1,
+    })))
     renderPage(<AccountsPage />)
-    expect(await screen.findByText('Needs a price:')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Set price for VTI' }))
-
-    const dialog = await screen.findByRole('dialog', { name: 'Set price for VTI' })
-    expect(within(dialog).getByPlaceholderText('e.g. MYFUND')).toHaveValue('VTI')
-    const priceInput = within(dialog).getByPlaceholderText('100.00')
-    expect(priceInput).toHaveFocus()
-    fireEvent.change(priceInput, { target: { value: '250' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Set price' }))
-    await waitFor(() => expect(posted?.assetID).toBe('7'))
-    expect(posted!.body).toMatchObject({ price: '250' })
+    expect((await screen.findByRole('link', { name: 'Brokerage' })).closest('tr')!).toHaveTextContent('No price yet: VTI')
   })
 
   // #655: grouped by kind with exact subtotals and a net-worth summary;

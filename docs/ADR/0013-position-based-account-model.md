@@ -124,7 +124,7 @@ Why primary currency, not trade currency: it's what the user sees on the unreali
 
 ### 5. Prices: three tiers, build the first two now
 
-- **Tier 1 — manual entry.** User types prices on a position. Always available, offline, no API key.
+- **Tier 1 — manual entry.** User types prices on a position. Always available, offline, no API key. Removed on 2026-12-23, see [ADR-0014](0014-pluggable-price-providers.md#addendum-2026-12-23-no-entered-prices).
 - **Tier 2 — Plaid-fed.** Back-compute price from Plaid investment-holdings `(institution_price, quantity)` on each sync; persist into `prices`. Already implicit in `investments.market_value` today.
 - **Tier 3 — live feed.** Pluggable `PriceProvider` interface (Yahoo / Polygon / ECB / openexchangerates / CoinGecko). Deferred to a separate milestone.
 

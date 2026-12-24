@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -35,7 +34,8 @@ type PriceRepository interface {
 	// The same (asset, quote, as_of) may still come from multiple sources —
 	// those don't conflict.
 	Insert(ctx context.Context, p *model.Price) error
-	InsertMissing(ctx context.Context, rows []model.Price) (int64, error)
+	// InsertCloses adds daily closes and returns how many were new.
+	InsertCloses(ctx context.Context, rows []model.Price) (int64, error)
 }
 
 type priceRepo struct {
@@ -105,27 +105,10 @@ func (r *priceRepo) Insert(ctx context.Context, p *model.Price) error {
 		Create(p).Error
 }
 
-// Recheck each UTC day at insert time. A quote may have arrived while
-// the provider request was in flight, with a different timestamp or source.
-func (r *priceRepo) InsertMissing(ctx context.Context, rows []model.Price) (int64, error) {
+func (r *priceRepo) InsertCloses(ctx context.Context, rows []model.Price) (int64, error) {
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	batch, err := json.Marshal(rows)
-	if err != nil {
-		return 0, err
-	}
-	result := r.db.WithContext(ctx).Exec(`
-		INSERT INTO prices (asset_id, quote_asset_id, as_of, price, source)
-		SELECT c.asset_id, c.quote_asset_id, c.as_of, c.price, c.source
-		FROM jsonb_populate_recordset(NULL::prices, ?::jsonb) AS c
-		WHERE NOT EXISTS (
-			SELECT 1 FROM prices p
-			WHERE p.asset_id = c.asset_id AND p.quote_asset_id = c.quote_asset_id
-			  AND p.as_of >= date_trunc('day', c.as_of, 'UTC')
-			  AND p.as_of < date_trunc('day', c.as_of, 'UTC') + interval '24 hours'
-			  AND p.price > 0
-		)
-		ON CONFLICT DO NOTHING`, string(batch))
+	result := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 1000)
 	return result.RowsAffected, result.Error
 }

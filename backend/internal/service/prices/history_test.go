@@ -1,0 +1,175 @@
+package prices_test
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/shopspring/decimal"
+
+	"github.com/gregwym/offbook/backend/internal/model"
+	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service/prices"
+	"github.com/gregwym/offbook/backend/internal/testutil"
+)
+
+// fakeMarket has a close of 10 for every weekday, except holidays.
+type fakeMarket struct {
+	asked    []string
+	holidays []string
+	err      error
+	broken   map[int64]bool
+}
+
+func (m *fakeMarket) Name() string                { return "market" }
+func (m *fakeMarket) Supports(a model.Asset) bool { return a.Kind == model.AssetKindEquity }
+func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, error) {
+	m.asked = append(m.asked, from.Format(time.DateOnly)+" "+until.Format(time.DateOnly))
+	if m.err != nil {
+		return nil, m.err
+	}
+	if m.broken[a.ID] {
+		return nil, errors.New("broken")
+	}
+	var out []prices.Close
+	for d := from; d.Before(until); d = d.AddDate(0, 0, 1) {
+		if d.Weekday() != time.Saturday && d.Weekday() != time.Sunday && !slices.Contains(m.holidays, d.Format(time.DateOnly)) {
+			out = append(out, prices.Close{Day: d, Price: decimal.NewFromInt(10)})
+		}
+	}
+	return out, nil
+}
+
+// The ledger decides which closes are saved: every trading day from the first
+// entry until the asset is sold, whenever that entry is added.
+func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
+	g := openTestDB(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	user := seedUser(t, g)
+	account := seedAccount(t, g, user)
+	stock := seedEquityAsset(t, g, usd)
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", user).Delete(&model.Transaction{})
+		g.Where("asset_id = ?", stock).Delete(&model.Price{})
+	})
+	trade := func(date, shares string) {
+		t.Helper()
+		on, _ := time.Parse(time.DateOnly, date)
+		if err := g.Create(&model.Transaction{UserID: user, AccountID: account.ID, AssetID: stock, Amount: decimal.RequireFromString(shares),
+			TransactionDate: on, Kind: model.KindTradeLeg, Source: "manual"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	repo := repository.NewPriceRepository(g)
+	price := func(at time.Time, amount int64, source string) {
+		t.Helper()
+		if err := repo.Insert(t.Context(), &model.Price{AssetID: stock, QuoteAssetID: usd, AsOf: at, Price: decimal.NewFromInt(amount), Source: source}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	worth := func(date string) string {
+		t.Helper()
+		on, _ := time.Parse(time.DateOnly, date)
+		p, err := repo.LatestPriceAt(t.Context(), stock, usd, on.Add(24*time.Hour-time.Second))
+		if err != nil {
+			return "none"
+		}
+		return p.AsOf.UTC().Format(time.DateOnly) + " " + p.Price.String()
+	}
+
+	market := &fakeMarket{holidays: []string{"2026-12-08", "2026-12-09", "2026-12-25"}}
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo).WithHistory(market)
+	scheduler := prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{user}, nil })
+	run := func(now string, want ...string) {
+		t.Helper()
+		at, err := time.Parse("2006-01-02 15:04", now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		svc.SetClock(func() time.Time { return at })
+		market.asked = nil
+		scheduler.RunOnce(t.Context())
+		if !slices.Equal(market.asked, want) {
+			t.Fatalf("%s: asked for %v, want %v", now, market.asked, want)
+		}
+	}
+
+	trade("2026-12-13", "2") // A Sunday.
+	price(time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC), 7, "plaid")
+	run("2026-12-18 08:50", "2026-11-01 2026-12-17")
+	run("2026-12-18 08:55")
+	for date, want := range map[string]string{
+		"2026-12-13": "2026-12-11 10", // The last close before a weekend purchase.
+		"2026-12-15": "2026-12-15 10", // The close outranks the bank's price.
+	} {
+		if got := worth(date); got != want {
+			t.Errorf("%s: %s, want %s", date, got, want)
+		}
+	}
+
+	market.err = errors.New("limited")
+	run("2026-12-18 09:00", "2026-11-01 2026-12-18")
+	market.err = nil
+	run("2026-12-18 09:10", "2026-11-01 2026-12-18")
+
+	trade("2025-03-03", "1") // An older purchase added later.
+	run("2026-12-18 09:20", "2025-02-01 2026-12-18")
+	if got := worth("2025-03-03"); got != "2025-03-03 10" {
+		t.Errorf("older purchase: %s", got)
+	}
+
+	run("2026-12-26 09:00", "2025-02-01 2026-12-26")
+	run("2026-12-26 09:10")                                // Yesterday was a holiday. It is not asked again.
+	market.holidays = []string{"2026-12-09", "2026-12-25"} // The 8th was only published late.
+	run("2026-12-29 09:00", "2025-02-01 2026-12-29")
+	if got := worth("2026-12-08"); got != "2026-12-08 10" {
+		t.Errorf("late close: %s", got)
+	}
+	trade("2026-12-28", "-3")
+	run("2027-01-05 09:00", "2025-02-01 2027-01-01") // The whole month, not the day of the sale.
+	market.holidays = []string{"2026-12-25"}         // The 9th only after the sale.
+	run("2027-01-06 09:00", "2025-02-01 2027-01-01")
+	run("2027-01-06 09:10")
+	if got := worth("2026-12-09"); got != "2026-12-09 10" {
+		t.Errorf("late close of a sold stock: %s", got)
+	}
+}
+
+// Assets a source always fails on cannot keep the others from their prices.
+func TestScheduler_BrokenAssetsDoNotBlockTheRest(t *testing.T) {
+	g := openTestDB(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	user := seedUser(t, g)
+	account := seedAccount(t, g, user)
+	market := &fakeMarket{broken: map[int64]bool{}}
+	var stocks []int64
+	for i := range 5 {
+		stock := seedEquityAsset(t, g, usd)
+		stocks = append(stocks, stock)
+		market.broken[stock] = i < 4
+		if err := g.Create(&model.Transaction{UserID: user, AccountID: account.ID, AssetID: stock, Amount: decimal.NewFromInt(1),
+			TransactionDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Kind: model.KindTradeLeg, Source: "manual"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", user).Delete(&model.Transaction{})
+		g.Where("asset_id IN ?", stocks).Delete(&model.Price{})
+	})
+	repo := repository.NewPriceRepository(g)
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo).WithHistory(market)
+	svc.SetClock(func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) })
+	scheduler := prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{user}, nil })
+	market.err = prices.ErrRefused
+	scheduler.RunOnce(t.Context())
+	if len(market.asked) != 1 {
+		t.Errorf("asked a source that refuses us %d times, want once", len(market.asked))
+	}
+	market.err, market.asked = nil, nil
+	scheduler.RunOnce(t.Context())
+	if _, err := repo.LatestPriceAt(t.Context(), stocks[4], usd, time.Now().AddDate(1, 0, 0)); err != nil || len(market.asked) != 5 {
+		t.Errorf("asked %d times, want all 5; the last stock: %v", len(market.asked), err)
+	}
+}

@@ -10,7 +10,6 @@ import { AttentionLink } from '../components/AttentionLink'
 import { ImportTransactionsModal } from '../components/ImportTransactionsModal'
 import { PartialBadge } from '../components/PartialBadge'
 import { PriceDate } from '../components/PriceDate'
-import { SetPriceModal } from '../components/SetPriceModal'
 import { SyncStatusPill } from '../components/SyncStatusPill'
 import { TradeFormModal } from '../components/TradeFormModal'
 import { UpdateBalanceModal } from '../components/UpdateBalanceModal'
@@ -40,11 +39,6 @@ export function AccountsPage() {
   // Per-account CSV import (#330) — opens the shared modal preset to this
   // account, the v6 §03 "per-account add more" affordance.
   const [importingInto, setImportingInto] = useState<Account | null>(null)
-  // Tier-1 manual price entry (#373) — asset-agnostic, so a single modal
-  // instance serves every row's "partial" badge.
-  // settingPrice: null = closed; 'blank' = empty form; a symbol/kind pre-fills
-  // the holding the balance is missing a price for (#530).
-  const [settingPrice, setSettingPrice] = useState<{ symbol: string; kind: string } | 'blank' | null>(null)
   // Manual "what does the bank say?" balance (#504) — non-Plaid cash accounts.
   const [balancing, setBalancing] = useState<Account | null>(null)
   // A manual account just created on /accounts/add (#520): confirm it and
@@ -295,17 +289,7 @@ export function AccountsPage() {
                       <PartialBadge label={a.unpriced_assets?.length ? undefined : 'balances unconfirmed'} />
                       {(a.unpriced_assets ?? []).map((u) => (
                         <div key={u.asset_id} className="mt-0.5 text-xs text-amber-700">
-                          <span className="whitespace-nowrap">
-                            Needs a price: <span className="font-medium">{u.symbol}</span>
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setSettingPrice({ symbol: u.symbol, kind: u.kind })}
-                            aria-label={`Set price for ${u.symbol}`}
-                            className="ml-1.5 min-h-9 font-medium text-indigo-600 underline hover:text-indigo-800 md:min-h-0"
-                          >
-                            Set price
-                          </button>
+                          No price yet: <span className="font-medium">{u.symbol}</span>
                         </div>
                       ))}
                     </>
@@ -422,15 +406,6 @@ export function AccountsPage() {
         />
       )}
 
-      {settingPrice && (
-        <SetPriceModal
-          initial={settingPrice === 'blank' ? undefined : settingPrice}
-          onClose={() => setSettingPrice(null)}
-          onSet={() => {
-            void fetch()
-          }}
-        />
-      )}
     </div>
   )
 }

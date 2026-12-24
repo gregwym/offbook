@@ -113,7 +113,7 @@ One backend image, one frontend image and PostgreSQL ([ADR 0041](ADR/0041-one-in
 | A reason for a category | Add a step to `Filer.Decide` in `service/filing.go`. | Bank sync, imports, automatic and manual runs |
 | A file format | Implement the extractor in `service/ingestion` and register it. | Preview, matching, receipt and undo |
 | An AI provider | Add a connection in Settings. A new protocol goes in `service/ai`. | Classification and statement reading |
-| A price source | Implement `prices.Provider` and add it to `prices.Providers`. | Refresh, history and valuation |
+| A price source | Implement `prices.Provider` and add it to `prices.Providers`; for daily closes, `prices.History` and `prices.Histories`. | Refresh, history and valuation |
 | Something an assistant can read | Add a view to `mcptools`. | Its input type is its description |
 | Something an assistant can change | Add the table to `records/tables.go` and its trigger to a migration. | Preview, retry and undo |
 | Scheduled work | Register a `jobs.Job` in `cmd/server`. | Logs, alerts and no overlapping runs |

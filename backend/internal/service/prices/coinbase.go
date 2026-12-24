@@ -3,9 +3,9 @@ package prices
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -15,152 +15,87 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
-// WithCoinbaseHistory enables completed USD days for the same range as Insights.
-func (s *Service) WithCoinbaseHistory(months int) *Service {
-	s.historyMonths = months
-	return s
+// Coinbase gives the daily USD closes of coins, without a key. A coin it does
+// not list has none.
+type Coinbase struct{ client *http.Client }
+
+func NewCoinbase() *Coinbase {
+	return &Coinbase{&http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// coinbaseAsset reports whether Coinbase can be asked about the asset: any
-// coin under its ticker, including one an older bank record filed as a
-// currency under the coin's name. A real currency is named by its own code.
-func coinbaseAsset(a model.Asset, plaidSecurity bool) bool {
-	if strings.ContainsFunc(a.Symbol, func(r rune) bool { return !unicode.IsUpper(r) && !unicode.IsDigit(r) }) {
-		return false
-	}
-	return a.Kind == model.AssetKindCrypto ||
-		(a.Kind == model.AssetKindFiat && plaidSecurity && a.DisplayName != nil && *a.DisplayName != a.Symbol)
+func (c *Coinbase) Name() string { return "coinbase" }
+
+func (c *Coinbase) Supports(a model.Asset) bool {
+	return a.Kind == model.AssetKindCrypto &&
+		!strings.ContainsFunc(a.Symbol, func(r rune) bool { return !unicode.IsUpper(r) && !unicode.IsDigit(r) })
 }
 
-const day = time.Hour * 24
-
-// errNotListed means Coinbase does not trade the coin, so it has no history.
-var errNotListed = errors.New("not listed on Coinbase")
-
-func (s *Service) backfillUSD(ctx context.Context, userID int64, assets map[int64]model.Asset, usd int64, result *RefreshResult) error {
-	today := result.AsOf.Truncate(day)
-	first := time.Date(today.Year(), today.Month(), 1, 0, 0, 0, 0, time.UTC).AddDate(0, 1-s.historyMonths, 0)
-	history, err := s.positions.HistoricalAssets(ctx, userID, first, today)
-	if err != nil {
-		return err
-	}
-	client := &http.Client{Timeout: 15 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	for _, position := range history {
-		a := assets[position.AssetID]
-		if !coinbaseAsset(a, position.PlaidSecurity) {
-			continue
-		}
-		existing, err := s.prices.ListHistory(ctx, a.ID, usd, first, today)
-		if err != nil {
-			return err
-		}
-		covered := map[time.Time]bool{}
-		for _, p := range existing {
-			if p.Price.IsPositive() {
-				covered[p.AsOf.UTC().Truncate(day)] = true
-			}
-		}
-		// Coinbase permits 300 buckets and may include both endpoints. Use
-		// public calendar windows, never the user's transaction dates.
-		for end := today; end.After(first); end = end.Add(-299 * day) {
-			start := end.Add(-299 * day)
-			if start.Before(first) {
-				start = first
-			}
-			missing := 0
-			for d := start; d.Before(end); d = d.Add(day) {
-				if !covered[d] {
-					missing++
-				}
-			}
-			if missing == 0 {
-				continue
-			}
-			from := start
-			if missing == 1 && end.Equal(today) && !covered[today.Add(-day)] {
-				from = today.Add(-day)
-			}
-			rows, err := coinbaseCloses(ctx, client, a, usd, from, end, covered)
-			if errors.Is(err, errNotListed) {
-				break
-			}
-			if err != nil {
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				s.logf("prices: Coinbase %s: %v", a.Symbol, err)
-				result.HistoryIncomplete = true
-				break
-			}
-			if len(rows) < missing {
-				result.HistoryIncomplete = true
-			}
-			if len(rows) == 0 {
-				continue
-			}
-			n, err := s.prices.InsertMissing(ctx, rows)
-			if err != nil {
-				return err
-			}
-			result.Historical += n
-		}
-	}
-	return nil
-}
-
-func coinbaseCloses(ctx context.Context, client *http.Client, a model.Asset, usd int64, start, end time.Time, covered map[time.Time]bool) ([]model.Price, error) {
-	var rows []model.Price
-	add := func(d time.Time, p decimal.Decimal, source string) {
-		if d.Before(start) || !d.Before(end) || covered[d] || !p.IsPositive() {
-			return
-		}
-		covered[d] = true
-		rows = append(rows, model.Price{AssetID: a.ID, QuoteAssetID: usd, AsOf: d.Add(day - time.Second), Price: p, Source: source})
-	}
+func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, error) {
+	var out []Close
 	if a.Symbol == "USDC" {
-		for d := start; d.Before(end); d = d.Add(day) {
-			add(d, decimal.NewFromInt(1), "coinbase_usdc_par")
+		// A local estimate: USDC is redeemed at par, so nothing is asked.
+		for d := from; d.Before(until); d = d.Add(day) {
+			out = append(out, Close{Day: d, Price: decimal.NewFromInt(1), Source: "coinbase_usdc_par"})
 		}
-		return rows, nil
+		return out, nil
 	}
+	// One answer holds 300 days and may include both ends.
+	for start := from; start.Before(until); start = start.Add(299 * day) {
+		end := start.Add(299 * day)
+		if end.After(until) {
+			end = until
+		}
+		closes, listed, err := c.fetch(ctx, a.Symbol, start, end)
+		out = append(out, closes...)
+		if err != nil || !listed {
+			return out, err
+		}
+	}
+	return out, nil
+}
+
+// fetch returns the closes in [start, end), or listed=false for a coin Coinbase
+// does not trade.
+func (c *Coinbase) fetch(ctx context.Context, symbol string, start, end time.Time) (closes []Close, listed bool, err error) {
 	select {
 	case <-ctx.Done():
-		return nil, ctx.Err()
+		return nil, false, ctx.Err()
 	case <-time.After(time.Second / 10): // Public Exchange quota per IP.
 	}
-	url := fmt.Sprintf("https://api.exchange.coinbase.com/products/%s-USD/candles?start=%s&end=%s&granularity=86400", a.Symbol, start.Format(time.DateOnly), end.Format(time.DateOnly))
+	url := fmt.Sprintf("https://api.exchange.coinbase.com/products/%s-USD/candles?start=%s&end=%s&granularity=86400", symbol, start.Format(time.DateOnly), end.Format(time.DateOnly))
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	resp, err := client.Do(req)
+	resp, err := c.client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode == http.StatusNotFound {
-		return nil, errNotListed
+		return nil, false, nil
 	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("HTTP %d", resp.StatusCode)
+		return nil, false, fmt.Errorf("HTTP %d", resp.StatusCode)
 	}
 	var candles [][]json.Number
 	if err := json.NewDecoder(resp.Body).Decode(&candles); err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	for _, c := range candles {
-		if len(c) < 5 {
+	for _, candle := range candles {
+		if len(candle) < 5 {
 			continue
 		}
-		ts, err := c[0].Int64()
+		ts, err := candle[0].Int64()
 		if err != nil || ts%86400 != 0 {
 			continue
 		}
-		p, err := decimal.NewFromString(c[4].String())
+		price, err := decimal.NewFromString(candle[4].String())
 		if err != nil {
 			continue
 		}
-		add(time.Unix(ts, 0).UTC(), p, "coinbase")
+		closes = append(closes, Close{Day: time.Unix(ts, 0).UTC(), Price: price})
 	}
-	return rows, nil
+	slices.SortFunc(closes, func(a, b Close) int { return a.Day.Compare(b.Day) })
+	return closes, true, nil
 }

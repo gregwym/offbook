@@ -80,9 +80,6 @@ type UnpricedAsset struct {
 	Symbol  string `json:"symbol"`
 	Kind    string `json:"kind"`
 	Quote   string `json:"quote"`
-	// QuoteAssetID lets Set price write the pair the total reads, whatever
-	// the user's own primary currency is.
-	QuoteAssetID int64 `json:"quote_asset_id"`
 }
 
 type AccountPosition struct {

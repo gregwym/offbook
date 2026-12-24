@@ -6,7 +6,6 @@ import { PartialBadge } from '../PartialBadge'
 import { PriceDate } from '../PriceDate'
 import { DEFAULT_TREND_MONTHS, type InsightsData, TREND_RANGES } from '../../hooks/useScopedInsights'
 import { num } from './number'
-import type { SetPriceHandler } from './AllocationBand'
 import { KindBreakdown } from './KindBreakdown'
 
 // ───── Band 1: net worth headline + trend ─────
@@ -19,12 +18,11 @@ export type TrendRangeProps = {
 
 export function NetWorthBand({
   data,
-  onSetPrice,
   trendMonths,
   trendLoading,
   trendError,
   onTrendMonths,
-}: { data: InsightsData; onSetPrice: SetPriceHandler } & TrendRangeProps) {
+}: { data: InsightsData } & TrendRangeProps) {
   const trend = data.net_worth_trend
   const unpriced = data.net_worth_complete ? [] : (data.net_worth_unpriced ?? [])
   const hasPartialMonths = trend.some((p) => !p.complete)
@@ -50,19 +48,11 @@ export function NetWorthBand({
                 return (
                   <li key={`${u.asset_id}-${quote ?? ''}`}>
                     <span className="whitespace-nowrap">
-                      {fiat ? 'Needs an exchange rate: ' : 'Needs a price: '}
+                      {fiat ? 'No exchange rate yet: ' : 'No price yet: '}
                       <span className="font-medium">
                         {fiat && quote ? `${u.symbol} → ${quote}` : u.symbol}
                       </span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => onSetPrice({ symbol: u.symbol, kind: u.kind, quote, quoteAssetId: u.quote_asset_id })}
-                      aria-label={fiat ? `Set exchange rate for ${u.symbol}` : `Set price for ${u.symbol}`}
-                      className="ml-1.5 min-h-9 font-medium text-indigo-600 underline hover:text-indigo-800 md:min-h-0"
-                    >
-                      {fiat ? 'Set rate' : 'Set price'}
-                    </button>
                   </li>
                 )
               })}

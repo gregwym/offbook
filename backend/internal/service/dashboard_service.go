@@ -207,7 +207,7 @@ func (s *DashboardService) value(ctx context.Context, book repository.Book, hold
 			missing, visible := missingPrice(book, h, err)
 			if visible && !named[missing.AssetID] {
 				named[missing.AssetID] = true
-				missing.Quote, missing.QuoteAssetID = currency.Symbol, currency.ID
+				missing.Quote = currency.Symbol
 				out.unpriced = append(out.unpriced, missing)
 			}
 		}
@@ -222,7 +222,7 @@ func (s *DashboardService) value(ctx context.Context, book repository.Book, hold
 	return out, nil
 }
 
-// missingPrice names what the user can enter to complete a total. When only
+// missingPrice names what keeps a total from being complete. When only
 // the exchange rate of the account's own currency is missing, that currency is
 // named: the holding itself has a price. A holding of an account that shares
 // only its balance is not named at all.

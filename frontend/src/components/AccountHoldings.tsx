@@ -84,7 +84,7 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
                       <td className="px-3 py-2 text-right tabular-nums text-gray-900 sm:px-4">
                         {position.value === null
                           ? <span className="text-xs text-amber-700">
-                              {position.balance_unconfirmed ? 'Quantity unverified' : 'Needs a price'}
+                              {position.balance_unconfirmed ? 'Quantity unverified' : 'No price yet'}
                             </span>
                           : <AmountDisplay amount={position.value} currency={account.currency} className="!whitespace-normal" />}
                         <PriceDate value={position.price_as_of} label="Price from" />

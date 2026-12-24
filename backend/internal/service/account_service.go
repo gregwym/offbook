@@ -599,7 +599,7 @@ func (s *AccountService) unpricedAssets(ctx context.Context, r *AccountResponse,
 		if err != nil {
 			return nil, err
 		}
-		out = append(out, UnpricedAsset{AssetID: a.ID, Symbol: a.Symbol, Kind: a.Kind, Quote: quote.Symbol, QuoteAssetID: quote.ID})
+		out = append(out, UnpricedAsset{AssetID: a.ID, Symbol: a.Symbol, Kind: a.Kind, Quote: quote.Symbol})
 	}
 	return out, nil
 }

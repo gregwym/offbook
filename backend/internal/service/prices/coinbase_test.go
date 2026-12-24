@@ -6,24 +6,18 @@ import (
 	"github.com/gregwym/offbook/backend/internal/model"
 )
 
-func TestCoinbaseAssetIdentity(t *testing.T) {
-	coin, currency := "Cardano", "USD"
+func TestCoinbase_Supports(t *testing.T) {
 	for _, test := range []struct {
-		asset    model.Asset
-		security bool
-		want     bool
+		symbol, kind string
+		want         bool
 	}{
-		{model.Asset{Symbol: "BTC", Kind: model.AssetKindCrypto}, false, true},
-		{model.Asset{Symbol: "DOGE", Kind: model.AssetKindCrypto}, false, true},
-		{model.Asset{Symbol: "ADA", Kind: model.AssetKindFiat, DisplayName: &coin}, true, true},
-		{model.Asset{Symbol: "ADA", Kind: model.AssetKindFiat, DisplayName: &coin}, false, false},
-		{model.Asset{Symbol: "ADA", Kind: model.AssetKindEquity, DisplayName: &coin}, true, false},
-		{model.Asset{Symbol: "USD", Kind: model.AssetKindFiat, DisplayName: &currency}, true, false},
-		{model.Asset{Symbol: "USD", Kind: model.AssetKindFiat}, true, false},
-		{model.Asset{Symbol: "CUR:USD", Kind: model.AssetKindCrypto}, false, false},
+		{"BTC", model.AssetKindCrypto, true},
+		{"CUR:USD", model.AssetKindCrypto, false},
+		{"ADA", model.AssetKindEquity, false},
+		{"USD", model.AssetKindFiat, false},
 	} {
-		if got := coinbaseAsset(test.asset, test.security); got != test.want {
-			t.Errorf("%+v: %v", test.asset, got)
+		if got := NewCoinbase().Supports(model.Asset{Symbol: test.symbol, Kind: test.kind}); got != test.want {
+			t.Errorf("%s %s: %v", test.kind, test.symbol, got)
 		}
 	}
 }
