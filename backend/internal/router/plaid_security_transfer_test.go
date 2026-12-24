@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -316,6 +317,34 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 		return past, current, out.Data
 	}
 	past, current, _ := inspect()
+	// Without a price of its own the old code leaves the past incomplete.
+	check(db.Where("asset_id = ?", stable.ID).Delete(&model.Price{}).Error)
+	check(db.Create(&model.Price{AssetID: *current.TargetID, QuoteAssetID: account.PrimaryQuoteAssetID,
+		Price: decimal.NewFromInt(3), AsOf: parsed, Source: "fixture"}).Error)
+	complete := func(path string) bool {
+		t.Helper()
+		var out struct{ Data []struct{ Complete bool } }
+		check(json.Unmarshal(request("GET", path, "", 200).Body.Bytes(), &out))
+		return len(out.Data) > 1 && !slices.ContainsFunc(out.Data[:len(out.Data)-1], func(m struct{ Complete bool }) bool { return !m.Complete })
+	}
+	pastReports := []string{"/dashboard/cash-flow?months=4", "/dashboard/net-worth?months=4"}
+	for _, path := range pastReports {
+		if complete(path) {
+			t.Fatalf("%s valued a code without a price or match", path)
+		}
+	}
+	held := func() (ids []int64) {
+		t.Helper()
+		assets, err := repository.NewPositionRepository(db).HeldAssets(t.Context(), []int64{user.ID})
+		check(err)
+		for _, a := range assets {
+			ids = append(ids, a.AssetID)
+		}
+		return ids
+	}
+	if !slices.Contains(held(), stable.ID) {
+		t.Fatal("expected closes to be needed for the unmatched code")
+	}
 	choice := func(source service.HoldingSource, asset int64, status int) {
 		t.Helper()
 		body, err := json.Marshal(service.HoldingChoice{ID: source.ID, AsOf: source.AsOf, Previous: source.ChosenAssetID, AssetID: &asset})
@@ -328,6 +357,18 @@ func TestPlaidSecurityTransfers_ReplayFromRetainedSources(t *testing.T) {
 	chosen, reported, view := inspect()
 	if chosen.ChosenAssetID == nil || *chosen.ChosenAssetID != *current.TargetID || reported.Ledger == nil || !reported.Ledger.Equal(current.Ledger.Add(*past.ActivityUnits)) {
 		t.Fatal("activity choice lost on replay")
+	}
+	// The match values the past too: units, income and closes follow the coin.
+	for _, path := range pastReports {
+		if !complete(path) {
+			t.Fatalf("%s ignores the match: %s", path, request("GET", path, "", 200).Body)
+		}
+	}
+	if body := report(); !strings.Contains(body, `"outflow":"240"`) || !strings.Contains(body, `"inflow":"30"`) {
+		t.Fatalf("matched movements are not valued as the coin: %s", body)
+	}
+	if ids := held(); slices.Contains(ids, stable.ID) || !slices.Contains(ids, *current.TargetID) {
+		t.Fatalf("closes needed for %v", ids)
 	}
 	count := 0
 	for _, p := range *view.Positions {

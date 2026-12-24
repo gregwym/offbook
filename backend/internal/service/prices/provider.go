@@ -54,16 +54,6 @@ func Providers(alphaVantageKey string) []Provider {
 	return list
 }
 
-// coinSymbol is the symbol a coin is priced by. ETH2 is Coinbase's old name for
-// staked ETH: the same coin, which no market lists under that name.
-func coinSymbol(a model.Asset) string {
-	symbol := strings.ToUpper(a.Symbol)
-	if symbol == "ETH2" {
-		return "ETH"
-	}
-	return symbol
-}
-
 // usListing reports whether a stock, ETF or fund trades in the US. Symbols from
 // elsewhere carry an exchange after the dot: TSCO.LON, 300135.SHZ. One letter
 // there is a US share class, such as BRK.B.

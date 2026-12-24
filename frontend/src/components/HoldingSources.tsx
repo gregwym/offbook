@@ -86,7 +86,7 @@ function Match({ account, source, refreshAccount }: Props & { source: HoldingSou
         </select>
       </label>
       {error ? <p role="alert">Could not load assets.</p> : (
-        <p>{target ? `After saving: ${asset?.symbol ?? source.symbol} · ${preview ?? 'Quantity unconfirmed'}` : 'Automatic match unresolved.'} {source.activity_only ? 'Historical units count toward the ledger comparison only. The current holding is counted once.' : 'Only current holdings change.'} Transactions stay as recorded.</p>
+        <p>{target ? `After saving: ${asset?.symbol ?? source.symbol} · ${preview ?? 'Quantity unconfirmed'}` : 'Automatic match unresolved.'} {source.activity_only ? "Past totals and income use this asset's price for the historical units. The current holding is counted once." : 'Only current holdings change.'} Transactions stay as recorded.</p>
       )}
       {projected != null && preview != null && <p>Ledger {projected} · Difference {subDecimal(preview, projected)}</p>}
       {failed && <p role="alert">Could not save. Refresh and review the latest quantities.</p>}

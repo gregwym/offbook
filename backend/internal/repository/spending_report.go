@@ -14,11 +14,12 @@ func pricedSpendLines(db, reportingCurrency *gorm.DB) *gorm.DB {
 		Select(`l.*, COALESCE(NULLIF(tx.merchant_name, ''), NULLIF(tx.description_clean, ''), tx.description, 'Unknown') AS merchant,
             l.amount * CASE WHEN tx.asset_id = quote.id THEN 1 ELSE (
             SELECT p.price FROM prices p
-            WHERE p.asset_id = tx.asset_id AND p.quote_asset_id = quote.id AND p.price > 0
+            WHERE p.asset_id = COALESCE(m.chosen_asset_id, tx.asset_id) AND p.quote_asset_id = quote.id AND p.price > 0
               AND p.as_of <= (l.transaction_date::timestamp AT TIME ZONE 'UTC')
             ORDER BY p.as_of DESC, p.id LIMIT 1
         ) END AS reported_amount`).
 		Joins("JOIN transactions tx ON tx.id = l.id").
+		Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = tx.account_id AND m.asset_id = tx.asset_id").
 		Joins("CROSS JOIN (?) AS quote", reportingCurrency).
 		Where("l.deleted_at IS NULL AND l.kind = 'flow' AND NOT l.is_transfer")
 }

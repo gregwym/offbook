@@ -152,16 +152,18 @@ type HeldAsset struct {
 	Held          bool
 }
 
-// HeldAssets lists everything these people hold or ever held.
+// HeldAssets lists everything these people hold or ever held. A matched code
+// counts as the asset it belongs to.
 func (r *positionRepo) HeldAssets(ctx context.Context, userIDs []int64) ([]HeldAsset, error) {
 	var rows []HeldAsset
 	err := r.db.WithContext(ctx).Raw(`
 		SELECT asset_id, bool_or(plaid_security) AS plaid_security, MIN(first) AS first, MAX(last) AS last, bool_or(held) AS held
 		FROM (?) AS each_person GROUP BY asset_id ORDER BY asset_id`,
 		r.db.Model(&model.Transaction{}).
-			Select(`asset_id, MIN(transaction_date) AS first, MAX(transaction_date) AS last, SUM(amount) <> 0 AS held,
+			Select(`COALESCE(m.chosen_asset_id, transactions.asset_id) AS asset_id, MIN(transaction_date) AS first, MAX(transaction_date) AS last, SUM(amount) <> 0 AS held,
 				bool_or(source='plaid' AND kind='trade_leg' AND EXISTS (SELECT 1 FROM source_records s WHERE s.transaction_id=transactions.id AND s.current AND s.outcome='booked')) AS plaid_security`).
-			Where("user_id IN ?", userIDs).Group("user_id, asset_id"),
+			Joins("LEFT JOIN ("+AssetMatchesSQL+") m ON m.account_id = transactions.account_id AND m.asset_id = transactions.asset_id").
+			Where("transactions.user_id IN ?", userIDs).Group("transactions.user_id, COALESCE(m.chosen_asset_id, transactions.asset_id)"),
 	).Scan(&rows).Error
 	return rows, err
 }

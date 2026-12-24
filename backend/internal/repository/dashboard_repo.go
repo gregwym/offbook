@@ -199,10 +199,11 @@ func (r *DashboardRepository) TradeSummaryByKind(ctx context.Context, book Book,
 		       COALESCE(SUM(ABS(t.amount) * price.price), 0) AS gross_value
 		FROM transactions t
 		JOIN assets a ON a.id = t.asset_id
+		LEFT JOIN (`+AssetMatchesSQL+`) m ON m.account_id = t.account_id AND m.asset_id = t.asset_id
 		CROSS JOIN (?) quote
 		LEFT JOIN LATERAL (
 			SELECT p.price FROM prices p
-			WHERE p.asset_id = t.asset_id AND p.quote_asset_id = quote.id AND p.as_of <= NOW()
+			WHERE p.asset_id = COALESCE(m.chosen_asset_id, t.asset_id) AND p.quote_asset_id = quote.id AND p.as_of <= NOW()
 			ORDER BY p.as_of DESC LIMIT 1
 		) price ON TRUE
 		WHERE t.deleted_at IS NULL
