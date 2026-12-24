@@ -74,7 +74,7 @@ func (c *CoinGecko) Supports(a model.Asset) bool {
 	if a.Kind != model.AssetKindCrypto {
 		return false
 	}
-	_, ok := coingeckoIDBySymbol[strings.ToUpper(a.Symbol)]
+	_, ok := coingeckoIDBySymbol[coinSymbol(a)]
 	return ok
 }
 
@@ -90,14 +90,16 @@ func (c *CoinGecko) Fetch(ctx context.Context, assets []model.Asset, quote model
 	vs := strings.ToLower(quote.Symbol)
 
 	ids := make([]string, 0, len(assets))
-	assetByID := make(map[string]model.Asset, len(assets))
+	assetsByID := make(map[string][]model.Asset, len(assets))
 	for _, a := range assets {
-		id, ok := coingeckoIDBySymbol[strings.ToUpper(a.Symbol)]
+		id, ok := coingeckoIDBySymbol[coinSymbol(a)]
 		if !ok {
 			continue // Supports-filtered callers shouldn't hit this; stay safe
 		}
-		ids = append(ids, id)
-		assetByID[id] = a
+		if len(assetsByID[id]) == 0 {
+			ids = append(ids, id)
+		}
+		assetsByID[id] = append(assetsByID[id], a)
 	}
 	if len(ids) == 0 {
 		return nil, nil
@@ -131,7 +133,7 @@ func (c *CoinGecko) Fetch(ctx context.Context, assets []model.Asset, quote model
 	asOf := c.now().UTC()
 	out := make([]Quote, 0, len(body))
 	for id, byCurrency := range body {
-		a, ok := assetByID[id]
+		priced, ok := assetsByID[id]
 		if !ok {
 			continue
 		}
@@ -141,9 +143,11 @@ func (c *CoinGecko) Fetch(ctx context.Context, assets []model.Asset, quote model
 		}
 		p, err := decimal.NewFromString(raw.String())
 		if err != nil {
-			return nil, fmt.Errorf("coingecko: bad price %q for %s: %w", raw.String(), a.Symbol, err)
+			return nil, fmt.Errorf("coingecko: bad price %q for %s: %w", raw.String(), id, err)
 		}
-		out = append(out, Quote{AssetID: a.ID, QuoteAssetID: quote.ID, Price: p, AsOf: asOf})
+		for _, a := range priced {
+			out = append(out, Quote{AssetID: a.ID, QuoteAssetID: quote.ID, Price: p, AsOf: asOf})
+		}
 	}
 	return out, nil
 }

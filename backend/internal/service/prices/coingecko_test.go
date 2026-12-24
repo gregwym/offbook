@@ -119,3 +119,24 @@ func TestCoinGecko_Fetch_UpstreamErrorPropagates(t *testing.T) {
 		t.Fatal("Fetch: expected error on 429, got nil")
 	}
 }
+
+func TestCoinGecko_Fetch_ETH2IsPricedAsETH(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if ids := r.URL.Query().Get("ids"); ids != "ethereum" {
+			t.Errorf("ids = %q, want ethereum once", ids)
+		}
+		_, _ = w.Write([]byte(`{"ethereum": {"usd": 3000.5}}`))
+	}))
+	defer srv.Close()
+
+	assets := []model.Asset{cryptoAsset(12, "ETH"), cryptoAsset(13, "ETH2")}
+	quotes, err := NewCoinGecko().WithBaseURL(srv.URL).Fetch(context.Background(), assets, fiatAsset(1, "USD"))
+	if err != nil || len(quotes) != 2 {
+		t.Fatalf("quotes = %+v, err = %v; want one for each asset", quotes, err)
+	}
+	for i, q := range quotes {
+		if q.AssetID != assets[i].ID || q.Price.String() != "3000.5" {
+			t.Errorf("quote %d = %+v", i, q)
+		}
+	}
+}
