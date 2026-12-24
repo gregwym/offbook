@@ -1,7 +1,8 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Home, Mail, X } from 'lucide-react'
+import { Home, Mail } from 'lucide-react'
 import { acceptInvite, createHousehold } from '../api/households'
+import { ModalShell } from './ModalShell'
 import { useScopeStore } from '../store/scopeStore'
 import { SCOPE_HOUSEHOLD } from '../types/scope'
 import { errMsg } from '../lib/errors'
@@ -96,37 +97,13 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-lg bg-surface shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
-          <h3 className="text-base font-medium text-gray-900">Join a household</h3>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            className="rounded p-1 text-gray-400 hover:bg-gray-100 hover:text-gray-600"
-          >
-            <X size={16} />
-          </button>
-        </div>
-
-        <div className="flex border-b border-gray-200 text-sm">
+    <ModalShell title="Join a household" onClose={onClose} closeDisabled={submitting}>
+        <div className="tabbar px-6">
           <button
             type="button"
             onClick={() => setMode('create')}
             disabled={savedMode !== null}
-            className={[
-              'flex-1 flex items-center justify-center gap-2 py-2 font-medium disabled:opacity-60',
-              mode === 'create' ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-gray-500 hover:text-gray-700',
-            ].join(' ')}
+            aria-pressed={mode === 'create'}
           >
             <Home size={14} /> Create
           </button>
@@ -134,29 +111,26 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
             type="button"
             onClick={() => setMode('join')}
             disabled={savedMode !== null}
-            className={[
-              'flex-1 flex items-center justify-center gap-2 py-2 font-medium disabled:opacity-60',
-              mode === 'join' ? 'border-b-2 border-indigo-600 text-indigo-700' : 'text-gray-500 hover:text-gray-700',
-            ].join(' ')}
+            aria-pressed={mode === 'join'}
           >
             <Mail size={14} /> Accept invite
           </button>
         </div>
 
-        <div className="px-5 py-4 space-y-3">
+        <div className="sheet-body space-y-3">
           {mode === 'create' && (
             <label className="block text-sm">
-              <div className="font-medium text-gray-700 mb-1">Household name</div>
+              <div className="font-medium text-body mb-1">Household name</div>
               <input
                 type="text"
                 value={name}
                 onChange={(e) => setName(e.target.value)}
                 disabled={savedMode !== null}
                 placeholder="Smith Household"
-                className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-gray-50"
+                className="input w-full"
                 autoFocus
               />
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-sub">
                 You become the owner. You can invite other members afterwards from{' '}
                 <code>/h/members</code>.
               </p>
@@ -165,40 +139,40 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
 
           {mode === 'join' && (
             <label className="block text-sm">
-              <div className="font-medium text-gray-700 mb-1">Invite token</div>
+              <div className="font-medium text-body mb-1">Invite token</div>
               <input
                 type="text"
                 value={token}
                 onChange={(e) => setToken(e.target.value)}
                 disabled={savedMode !== null}
                 placeholder="Paste the token your admin shared"
-                className="w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none disabled:bg-gray-50"
+                className="input input-sm w-full font-mono"
                 autoFocus
               />
-              <p className="mt-1 text-xs text-gray-500">
+              <p className="mt-1 text-xs text-sub">
                 Tokens expire after 7 days. If yours is expired, ask the owner to mint a new one.
               </p>
             </label>
           )}
 
           {error && (
-            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div role="alert" className="note note-error">
               {error}
             </div>
           )}
 
           {refreshError && (
-            <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+            <div role="alert" className="note note-error">
               {refreshError}
             </div>
           )}
         </div>
 
-        <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
+        <div className="sheet-foot">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            className="btn"
           >
             Cancel
           </button>
@@ -207,7 +181,7 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
               type="button"
               onClick={() => void retryRefresh()}
               disabled={submitting}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+              className="btn btn-primary"
             >
               {submitting ? 'Joining…' : 'Retry'}
             </button>
@@ -216,13 +190,12 @@ export function HouseholdJoinModal({ onClose }: { onClose: () => void }) {
               type="button"
               onClick={() => void submit()}
               disabled={submitting || (mode === 'create' ? !name.trim() : !token.trim())}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+              className="btn btn-primary"
             >
               {submitting ? 'Joining…' : mode === 'create' ? 'Create household' : 'Accept invite'}
             </button>
           )}
         </div>
-      </div>
-    </div>
+    </ModalShell>
   )
 }

@@ -47,12 +47,6 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
     }
   }, [])
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onCancel() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onCancel])
-
   const submit = async (e: FormEvent) => {
     e.preventDefault()
     const trimmed = name.trim()
@@ -76,15 +70,16 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
   }
 
   return (
-    <ModalShell sheet size="md" aria-labelledby="new-category-title">
+    <ModalShell
+      title="New category"
+      sub={stage ? 'It is created when you apply these changes.' : 'It joins the shared catalog everywhere anyone picks a category.'}
+      onClose={onCancel}
+      closeDisabled={saving}
+    >
       <form className="contents" onSubmit={(e) => void submit(e)}>
-        <div className="border-b border-gray-200 px-5 py-3">
-          <div id="new-category-title" className="text-lg font-semibold text-gray-900">New category</div>
-          <div className="text-sm text-gray-600">{stage ? 'It is created when you apply these changes.' : 'It joins the shared catalog everywhere anyone picks a category.'}</div>
-        </div>
-        <div className="space-y-4 px-5 py-4">
+        <div className="sheet-body space-y-5">
           <div>
-            <label htmlFor="new-category-name" className="text-sm font-medium text-gray-700">Name</label>
+            <label htmlFor="new-category-name" className="text-sm font-medium text-body">Name</label>
             <input
               ref={nameInput}
               id="new-category-name"
@@ -95,33 +90,33 @@ export function NewCategoryDialog({ onCreated, onCancel, returnFocusTo, initialN
               placeholder="e.g. Pets"
               aria-invalid={error ? true : undefined}
               aria-describedby={error ? 'new-category-error' : undefined}
-              className="mt-1 block min-h-10 w-full rounded border border-gray-300 px-2 text-sm"
+              className="input mt-1 block w-full"
             />
           </div>
           <div>
-            <label htmlFor="new-category-parent" className="text-sm font-medium text-gray-700">Group under (optional)</label>
+            <label htmlFor="new-category-parent" className="text-sm font-medium text-body">Group under (optional)</label>
             <select
               id="new-category-parent"
               value={parentID}
               onChange={(e) => setParentID(e.target.value)}
-              className="mt-1 block min-h-10 w-full rounded border border-gray-300 bg-surface px-2 text-sm"
+              className="input mt-1 block w-full"
             >
               <option value="">None</option>
               {groups.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
             </select>
           </div>
-          {error && <p id="new-category-error" role="alert" className="text-sm text-red-700">{error}</p>}
-          <p className="text-xs text-gray-500">
+          {error && <p id="new-category-error" role="alert" className="text-sm text-loss">{error}</p>}
+          <p className="text-xs text-sub">
             Rename, merge or delete your categories in{' '}
-            <Link to="/settings#categories" className="text-indigo-700 underline">Manage categories</Link>.
+            <Link to="/settings#categories" className="link">Manage categories</Link>.
           </p>
         </div>
-        <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-5 py-3">
-          <button type="button" onClick={onCancel} className="min-h-10 rounded border border-gray-300 px-4 text-sm">Cancel</button>
+        <div className="sheet-foot">
+          <button type="button" onClick={onCancel} className="btn">Cancel</button>
           <button
             type="submit"
             disabled={saving}
-            className="min-h-10 rounded bg-indigo-600 px-4 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+            className="btn btn-primary"
           >
             {stage ? 'Add' : saving ? 'Creating…' : 'Create'}
           </button>

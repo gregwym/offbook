@@ -4,7 +4,8 @@
 // the remaining balance is exactly zero. In a new split the last part tracks
 // the remainder (#506) until the user types into it, so a two-way split needs
 // one number; saved splits are never rewritten on open.
-import { useEffect, useState } from 'react'
+import { X } from 'lucide-react'
+import { useState } from 'react'
 import { replaceTransactionSplits } from '../api/transactions'
 import { useAuthStore } from '../store/authStore'
 import { useCategoriesStore } from '../store/categoriesStore'
@@ -60,13 +61,6 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   const incomplete = balanced && !valid
   const label = tx.description ?? tx.merchant_name ?? 'transaction'
 
-  useEffect(() => {
-    if (adding) return
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose, adding])
-
   const update = (i: number, patch: Partial<Line>) => {
     const last = lines.length - 1
     if (i === last && patch.amount !== undefined) setAutoLast(false)
@@ -103,16 +97,16 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
   }
 
   return <>
-    <ModalShell sheet aria-label={`Split ${label}`}>
-      <div className="border-b border-gray-200 px-5 py-3">
-        <div className="text-lg font-semibold text-gray-900">Split transaction</div>
-        <div className="text-sm text-gray-600">
-          {label} · <AmountDisplay amount={tx.amount} currency={currency} signed />
-        </div>
-      </div>
-      <div className="space-y-3 px-5 py-4">
+    <ModalShell
+      title="Split transaction"
+      aria-label={`Split ${label}`}
+      sub={<>{label} · <AmountDisplay amount={tx.amount} currency={currency} inflow /></>}
+      onClose={onClose}
+      closeDisabled={saving}
+    >
+      <div className="sheet-body space-y-3">
         {tx.splits_need_attention && (
-          <p role="alert" className="rounded border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+          <p role="alert" className="note note-warn">
             The bank changed this amount, so your earlier split no longer adds up. Until you re-split it,
             reports count the full amount under the transaction&apos;s own category.
           </p>
@@ -136,7 +130,7 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
               inputMode="decimal"
               value={l.amount}
               onChange={(e) => update(i, { amount: e.target.value })}
-              className="min-h-10 w-28 rounded border border-gray-300 px-2 text-right text-sm"
+              className="input w-28 text-right"
               placeholder="0.00"
             />
             <button
@@ -144,20 +138,20 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
               aria-label={`Remove part ${i + 1}`}
               disabled={lines.length <= 2}
               onClick={() => { setAutoLast(false); setLines((ls) => ls.filter((_, j) => j !== i)) }}
-              className="min-h-10 min-w-10 rounded text-gray-500 hover:bg-gray-100 disabled:opacity-30"
+              className="icon-btn"
             >
-              ×
+              <X size={16} />
             </button>
           </div>
         ))}
         <button
           type="button"
           onClick={() => { setAutoLast(false); setLines((ls) => [...ls, { category: '', amount: remaining.startsWith('-') ? '' : remaining === '0' ? '' : asInput(remaining) }]) }}
-          className="min-h-9 text-sm text-indigo-700 underline"
+          className="link min-h-9 text-sm"
         >
           + Add part
         </button>
-        <div role="status" className={`rounded px-3 py-2 text-sm ${valid ? 'bg-emerald-50 text-emerald-800' : 'bg-amber-50 text-amber-800'}`}>
+        <div role="status" className={`note ${valid ? 'note-ok' : 'note-warn'}`}>
           {valid ? (
             'Fully allocated.'
           ) : incomplete ? (
@@ -168,20 +162,20 @@ export function SplitTransactionModal({ tx, currency, categories, onClose, onSav
             <><AmountDisplay amount={remaining} currency={currency} /> left to allocate.</>
           )}
         </div>
-        {error && <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+        {error && <div role="alert" className="note note-error">{error}</div>}
       </div>
-      <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-5 py-3">
+      <div className="sheet-foot">
         {tx.splits && tx.splits.length > 0 && (
-          <button type="button" disabled={saving} onClick={() => void save(true)} className="mr-auto min-h-10 text-sm text-red-700 underline">
+          <button type="button" disabled={saving} onClick={() => void save(true)} className="btn btn-ghost btn-quiet-danger mr-auto">
             Remove split
           </button>
         )}
-        <button type="button" onClick={onClose} className="min-h-10 rounded border border-gray-300 px-4 text-sm">Cancel</button>
+        <button type="button" onClick={onClose} className="btn">Cancel</button>
         <button
           type="button"
           disabled={!valid || saving}
           onClick={() => void save(false)}
-          className="min-h-10 rounded bg-indigo-600 px-4 text-sm font-medium text-white disabled:opacity-40"
+          className="btn btn-primary"
         >
           {saving ? 'Saving…' : 'Save split'}
         </button>

@@ -58,45 +58,45 @@ export function PairedTradeRow({
 
   return (
     <>
-      <tr className="hover:bg-gray-50">
+      <tr className="hover:bg-muted">
         <td className="px-2 py-2 md:px-3"></td>
-        <td className="hidden px-3 py-2 text-gray-700 md:table-cell">
+        <td className="hidden px-3 py-2 text-body md:table-cell">
           <DateDisplay value={securityLeg.transaction_date} />
         </td>
-        <td className="px-2 py-2 text-gray-900 md:px-3">
+        <td className="px-2 py-2 text-ink md:px-3">
           <button
             type="button"
             onClick={() => setExpanded((v) => !v)}
-            className="mr-1 inline-flex items-center text-gray-400 hover:text-gray-700"
+            className="mr-1 inline-flex items-center text-soft hover:text-body"
             aria-label={expanded ? 'Collapse trade' : 'Expand trade'}
             title={expanded ? 'Collapse legs' : 'Show both legs'}
           >
             {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
           </button>
           <span className="font-medium">{title}</span>
-          <div className="mt-1 text-xs text-gray-500 md:hidden">
+          <div className="mt-1 text-xs text-sub md:hidden">
             <DateDisplay value={securityLeg.transaction_date} />
             {showAccount && ` · ${account?.name ?? `#${securityLeg.account_id}`}`}
           </div>
           {/* No Amount column on a phone (#590): both legs under the name. */}
           <div className="mt-1 flex flex-wrap gap-2 text-xs tabular-nums md:hidden">
             {securityAmount}
-            <span className="text-gray-500">
+            <span className="text-sub">
               {cashAmount}
             </span>
           </div>
         </td>
-        <td className="hidden px-3 py-2 text-gray-400 md:table-cell">—</td>
+        <td className="hidden px-3 py-2 text-soft md:table-cell">—</td>
         <td className="hidden px-3 py-2 text-right md:table-cell">
           <div className="tabular-nums">
             {securityAmount}
           </div>
-          <div className="tabular-nums text-xs text-gray-500">
+          <div className="tabular-nums text-xs text-sub">
             {cashAmount}
           </div>
         </td>
-        {showAccount && <td className="hidden px-3 py-2 text-gray-700 md:table-cell">{account?.name ?? `#${securityLeg.account_id}`}</td>}
-        <td className="hidden px-3 py-2 text-gray-400 italic text-xs md:table-cell">expand to edit</td>
+        {showAccount && <td className="hidden px-3 py-2 text-body md:table-cell">{account?.name ?? `#${securityLeg.account_id}`}</td>}
+        <td className="hidden px-3 py-2 text-soft italic text-xs md:table-cell">expand to edit</td>
         <td className="hidden px-3 py-2 md:table-cell"></td>
       </tr>
       {expanded && (

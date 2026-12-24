@@ -46,7 +46,7 @@ test.describe('split and hide journey', () => {
     await expect(dlg).toBeVisible()
     // Over-allocating shows a formatted amount (#506).
     await dlg.getByLabel('Amount for part 2').fill('130.00')
-    await expect(dlg.getByRole('status')).toHaveText('Over-allocated by 130.00 USD.')
+    await expect(dlg.getByRole('status')).toHaveText('Over-allocated by $130.00.')
     await dlg.getByLabel('Amount for part 2').fill('')
     await expect(dlg.getByRole('status')).toContainText('every part needs a non-zero amount')
     await page.keyboard.press('Escape')

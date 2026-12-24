@@ -32,7 +32,7 @@ test.describe('household budget names', () => {
 
     await signIn(page, owner.email, owner.password)
     await page.goto('/h/insights')
-    await expect(page.getByText(/budgets · this period/i)).toBeVisible()
+    await expect(page.getByRole('region', { name: 'Budgets', exact: true })).toBeVisible()
     await expect(page.getByText(catName, { exact: true }).first()).toBeVisible()
     await expect(page.locator('body')).not.toContainText(`Category #${cat.id}`)
     await expectNoOverflow(page)

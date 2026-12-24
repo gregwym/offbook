@@ -47,25 +47,25 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
   }
 
   return (
-    <div className="rounded-md border border-gray-200">
+    <div className="rounded-lg border border-line">
       <button
         type="button"
         onClick={() => void toggle()}
         aria-expanded={expanded}
-        className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-gray-700 hover:bg-gray-50"
+        className="flex w-full items-center justify-between px-4 py-3 text-sm font-medium text-body hover:bg-muted"
       >
         <span>Holder and account numbers</span>
-        <span className="text-xs text-gray-500">{expanded ? 'Hide' : 'Show'}</span>
+        <span className="text-xs text-sub">{expanded ? 'Hide' : 'Show'}</span>
       </button>
       {expanded && (
-        <div className="space-y-3 border-t border-gray-200 px-4 py-3">
-          {!saved && !error && <div className="text-sm text-gray-500">Loading…</div>}
-          {error && <div role="alert" className="text-sm text-red-700">{error}</div>}
+        <div className="space-y-3 border-t border-line px-4 py-3">
+          {!saved && !error && <div className="text-sm text-sub">Loading…</div>}
+          {error && <div role="alert" className="text-sm text-loss">{error}</div>}
           {saved && (
             <>
               {FIELDS.map(([field, label]) => (
                 <div key={field}>
-                  <label htmlFor={`identity-${field}`} className="mb-1 block text-xs font-medium text-gray-600">
+                  <label htmlFor={`identity-${field}`} className="mb-1 block text-xs font-medium text-sub">
                     {label}
                   </label>
                   <div className="flex items-stretch gap-2">
@@ -75,12 +75,12 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
                       value={edits[field] ?? saved[field]}
                       onChange={(e) => setEdits({ ...edits, [field]: e.target.value })}
                       autoComplete="off"
-                      className="min-w-0 flex-1 rounded border border-gray-300 px-2 py-1 text-sm"
+                      className="input input-sm min-w-0 flex-1"
                     />
                     <button
                       type="button"
                       onClick={() => setRevealed({ ...revealed, [field]: !revealed[field] })}
-                      className="rounded border border-gray-300 px-2 text-gray-600 hover:bg-gray-100"
+                      className="btn"
                       aria-label={`${revealed[field] ? 'Hide' : 'Reveal'} ${label.toLowerCase()}`}
                     >
                       {revealed[field] ? <EyeOff size={14} /> : <Eye size={14} />}
@@ -93,7 +93,7 @@ export function AccountIdentityPanel({ accountID }: { accountID: number }) {
                   type="button"
                   onClick={() => void save()}
                   disabled={saving || Object.keys(edits).length === 0}
-                  className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+                  className="btn btn-primary"
                 >
                   {saving ? 'Saving…' : 'Save details'}
                 </button>

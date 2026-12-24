@@ -114,7 +114,7 @@ function LazyRoute({ children }: { children: React.ReactNode }) {
   return (
     <Suspense
       fallback={
-        <div className="flex h-full min-h-[60vh] items-center justify-center text-sm text-gray-400">
+        <div className="flex h-full min-h-[60vh] items-center justify-center text-sm text-soft">
           Loading…
         </div>
       }
@@ -134,7 +134,7 @@ function RequireAuth() {
 
   if (!hydrated) {
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-gray-50 text-sm text-gray-400">
+      <div className="flex h-screen w-screen items-center justify-center bg-muted text-sm text-soft">
         Loading…
       </div>
     )

@@ -29,7 +29,7 @@ test.describe('budget history', () => {
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, d)).toISOString().slice(0, 10)
     const label = (monthOffset: number) =>
       new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + monthOffset, 1))
-        .toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+        .toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
     const tx = (amount: string, description: string, date: string, category_id: number) =>
       call(cookie, 'POST', '/transactions', {
         account_id: acct, amount, description, transaction_date: date, source: 'csv', category_id,
@@ -47,7 +47,7 @@ test.describe('budget history', () => {
     await page.goto('/budgets')
     const stepper = page.getByRole('navigation', { name: 'Budget month' })
     const card = (name: string) =>
-      page.locator('div.rounded-lg', { has: page.getByRole('heading', { name, exact: true }) }).last()
+      page.locator('.card', { has: page.getByRole('heading', { name, exact: true }) }).last()
     await expect(stepper).toContainText(label(0))
     await expect(stepper.getByRole('button', { name: 'Next month' })).toBeDisabled()
     await expect(card(groceries.name)).toContainText('40.00')
@@ -59,17 +59,17 @@ test.describe('budget history', () => {
     await editor.getByLabel('Amount').fill('300.00')
     await editor.getByRole('button', { name: 'Save' }).click()
     await expect(editor).toBeHidden()
-    await expect(card(groceries.name)).toContainText('of 300.00')
-    await expect(card(groceries.name)).toContainText('260.00 USD remaining')
+    await expect(card(groceries.name)).toContainText('of $300.00')
+    await expect(card(groceries.name)).toContainText('$260.00 remaining')
 
     await stepper.getByRole('button', { name: 'Previous month' }).click()
     await expect(stepper).toContainText(label(-1))
     const g = card(groceries.name)
     await expect(g).toContainText('130.00')
     // Last month still reads against the 200 limit it had, not today's 300.
-    await expect(g).toContainText('of 200.00')
+    await expect(g).toContainText('of $200.00')
     await expect(g).toContainText('65%')
-    await expect(g).toContainText('70.00 USD remaining')
+    await expect(g).toContainText('$70.00 remaining')
     // The period reads as the month's first and last day, in words (#630).
     const day = (iso: string, year: boolean) =>
       new Date(`${iso}T00:00:00Z`).toLocaleString('en-US', { month: 'short', day: 'numeric', ...(year ? { year: 'numeric' } : {}), timeZone: 'UTC' })
@@ -97,8 +97,8 @@ test.describe('budget history', () => {
     await stepper.getByRole('button', { name: 'Previous month' }).click()
     await stepper.getByRole('button', { name: 'Previous month' }).click()
     await expect(stepper).toContainText(label(-2))
-    await expect(card(groceries.name)).toContainText('0.00 USD')
-    await expect(card(groceries.name)).toContainText('200.00 USD remaining')
+    await expect(card(groceries.name)).toContainText('$0.00')
+    await expect(card(groceries.name)).toContainText('$200.00 remaining')
     // The old "measured against the current limit" disclaimer is gone.
     await expect(page.getByText(/current limit/)).toHaveCount(0)
     await stepper.getByRole('button', { name: 'This month' }).click()

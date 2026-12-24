@@ -104,8 +104,8 @@ export function RulesPage() {
           into a column (#630), so they sit in a row under it at every width. */}
       <div className="flex flex-col gap-3">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">Rules</h1>
-          <p className="mt-1 text-sm text-gray-500">
+          <h1 className="text-2xl font-semibold text-ink">Rules</h1>
+          <p className="mt-1 text-sm text-sub">
             Rules run top to bottom; the first match wins. Manual picks always win.
           </p>
         </div>
@@ -117,7 +117,7 @@ export function RulesPage() {
                 type="button"
                 onClick={() => runApply(true)}
                 disabled={applying || rules.length === 0}
-                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                className="btn shrink-0"
               >
                 Preview changes
               </button>
@@ -125,7 +125,7 @@ export function RulesPage() {
                 type="button"
                 onClick={() => runApply(false)}
                 disabled={applying || rules.length === 0}
-                className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                className="btn shrink-0"
               >
                 <RefreshCw size={16} className={applying ? 'animate-spin' : ''} />
                 {applying ? 'Applying…' : 'Re-apply to all transactions'}
@@ -135,7 +135,7 @@ export function RulesPage() {
           <button
             type="button"
             onClick={() => setAdding(true)}
-            className="inline-flex shrink-0 whitespace-nowrap items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            className="btn btn-primary shrink-0"
           >
             <Plus size={16} /> New rule
           </button>
@@ -143,13 +143,13 @@ export function RulesPage() {
       </div>
 
       {error && (
-        <div className="mt-4 flex items-start justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error mt-4 flex items-start justify-between">
           <span>{error}</span>
-          <button type="button" onClick={clearError} className="ml-3 text-red-600 hover:text-red-800">×</button>
+          <button type="button" onClick={clearError} className="ml-3 text-loss hover:text-loss">×</button>
         </div>
       )}
       {applyMsg && (
-        <div className="mt-4 flex items-start justify-between rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-700">
+        <div className="note note-ok mt-4 flex items-start justify-between">
           <span>
             {applyMsg}
             {previewed && (
@@ -157,23 +157,23 @@ export function RulesPage() {
                 type="button"
                 onClick={() => runApply(false)}
                 disabled={applying}
-                className="ml-3 font-medium underline hover:text-emerald-900 disabled:opacity-50"
+                className="ml-3 font-medium underline hover:text-gain disabled:opacity-50"
               >
                 Apply now
               </button>
             )}
           </span>
-          <button type="button" aria-label="Dismiss" onClick={() => { setApplyMsg(null); setPreviewed(false) }} className="ml-3 text-emerald-700 hover:text-emerald-900">×</button>
+          <button type="button" aria-label="Dismiss" onClick={() => { setApplyMsg(null); setPreviewed(false) }} className="ml-3 text-gain hover:text-gain">×</button>
         </div>
       )}
       {undoError && (
-        <div role="alert" className="mt-4 flex items-start justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div role="alert" className="note note-error mt-4 flex items-start justify-between">
           <span>{undoError}</span>
-          <button type="button" aria-label="Dismiss" onClick={() => setUndoError(null)} className="ml-3 text-red-600 hover:text-red-800">×</button>
+          <button type="button" aria-label="Dismiss" onClick={() => setUndoError(null)} className="ml-3 text-loss hover:text-loss">×</button>
         </div>
       )}
       {runs.map(run => (
-        <div key={run.id} className="mt-4 flex flex-col gap-2 rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-700 sm:flex-row sm:items-center sm:justify-between">
+        <div key={run.id} className="note mt-4 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
           <span>
             {describeRun(run)}
           </span>
@@ -181,7 +181,7 @@ export function RulesPage() {
             type="button"
             onClick={() => runUndo(run.id)}
             disabled={undoing !== undefined || applying}
-            className="inline-flex shrink-0 items-center justify-center gap-2 self-start rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50 sm:self-auto"
+            className="btn shrink-0 self-start sm:self-auto"
           >
             <Undo2 size={16} />
             {undoing === run.id ? 'Undoing…' : runWords[run.origin].undo}
@@ -189,9 +189,9 @@ export function RulesPage() {
         </div>
       ))}
 
-      <div className="table-scroll mt-6 rounded-lg border border-gray-200 bg-surface">
-        <table className="min-w-full divide-y divide-gray-200 text-sm">
-          <thead className="bg-gray-50 text-xs font-medium uppercase tracking-wider text-gray-500">
+      <div className="card table-scroll mt-6">
+        <table className="min-w-full divide-y divide-line text-sm">
+          <thead className="table-head">
             <tr>
               <th className="px-2 py-2 text-left sm:px-4">
                 <span aria-hidden="true">#</span>
@@ -204,39 +204,39 @@ export function RulesPage() {
               <th className="px-2 py-2 sm:px-4"></th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-100">
+          <tbody className="divide-y divide-line">
             {loading && rules.length === 0 && (
-              <tr><td colSpan={6} className="px-4 py-6 text-center text-gray-400">Loading…</td></tr>
+              <tr><td colSpan={6} className="px-4 py-6 text-center text-soft">Loading…</td></tr>
             )}
             {!loading && rules.length === 0 && (
               <tr><td colSpan={6} className="px-4 py-8 text-center">
-                <div className="text-gray-700">No rules yet.</div>
-                <div className="mt-1 text-sm text-gray-500">
+                <div className="text-body">No rules yet.</div>
+                <div className="mt-1 text-sm text-sub">
                   A rule categorizes matching transactions for you on every import. You can also make one from any
                   transaction’s “Create rule” action.
                 </div>
                 <button
                   type="button"
                   onClick={() => setAdding(true)}
-                  className="mt-3 inline-flex min-h-9 items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+                  className="btn btn-primary mt-3"
                 >
                   <Plus size={16} /> Create your first rule
                 </button>
               </td></tr>
             )}
             {rules.map((r, i) => (
-              <tr key={r.id} className="hover:bg-gray-50">
-                <td className="px-2 py-2 font-mono text-gray-700 sm:px-4">{i + 1}</td>
-                <td className="px-2 py-2 sm:px-4 font-mono text-gray-900">
+              <tr key={r.id} className="hover:bg-muted">
+                <td className="px-2 py-2 font-mono text-body sm:px-4">{i + 1}</td>
+                <td className="px-2 py-2 sm:px-4 font-mono text-ink">
                   {r.pattern}
-                  {!r.is_active && <span className="ml-2 text-xs text-gray-400 sm:hidden">(inactive)</span>}
+                  {!r.is_active && <span className="ml-2 text-xs text-soft sm:hidden">(inactive)</span>}
                   {r.account_id && (
-                    <span className="block font-sans text-xs text-gray-500">
+                    <span className="block font-sans text-xs text-sub">
                       Only in {accountsById.get(r.account_id)?.name ?? 'a deleted account'}
                     </span>
                   )}
                   {(r.amount_min || r.amount_max) && (
-                    <span className="block font-sans text-xs text-gray-500">
+                    <span className="block font-sans text-xs text-sub">
                       <RuleAmountCondition
                         min={r.amount_min}
                         max={r.amount_max}
@@ -245,25 +245,25 @@ export function RulesPage() {
                     </span>
                   )}
                   {r.rename_merchant && (
-                    <span className="block font-sans text-xs text-gray-500">Renames to {r.rename_merchant}</span>
+                    <span className="block font-sans text-xs text-sub">Renames to {r.rename_merchant}</span>
                   )}
                   {r.hide_matches && (
-                    <span className="block font-sans text-xs text-gray-500">Hides matches</span>
+                    <span className="block font-sans text-xs text-sub">Hides matches</span>
                   )}
                   {r.add_tags && r.add_tags.length > 0 && (
-                    <span className="block font-sans text-xs text-gray-500">Adds tags: {r.add_tags.join(', ')}</span>
+                    <span className="block font-sans text-xs text-sub">Adds tags: {r.add_tags.join(', ')}</span>
                   )}
                 </td>
-                <td className="hidden px-4 py-2 text-gray-700 sm:table-cell">{r.match_type}</td>
-                <td className="px-2 py-2 text-gray-700 sm:px-4">
+                <td className="hidden px-4 py-2 text-body sm:table-cell">{r.match_type}</td>
+                <td className="px-2 py-2 text-body sm:px-4">
                   {r.category_id == null ? (
-                    <span className="text-gray-500">Category unchanged</span>
+                    <span className="text-sub">Category unchanged</span>
                   ) : (
                     (categoriesById.get(r.category_id)?.name ?? `#${r.category_id}`)
                   )}
                 </td>
                 <td className="hidden px-4 py-2 text-center sm:table-cell">
-                  <span className={r.is_active ? 'text-emerald-700' : 'text-gray-400'}>
+                  <span className={r.is_active ? 'text-gain' : 'text-soft'}>
                     {r.is_active ? 'yes' : 'no'}
                   </span>
                 </td>
@@ -272,7 +272,7 @@ export function RulesPage() {
                     type="button"
                     onClick={() => runMove(r.id, -1)}
                     disabled={moving || i === 0}
-                    className="p-1 text-gray-500 hover:text-gray-900 disabled:opacity-30"
+                    className="icon-btn"
                     aria-label={`Move "${r.pattern || `rule ${i + 1}`}" up`}
                     title="Run earlier"
                   >
@@ -282,7 +282,7 @@ export function RulesPage() {
                     type="button"
                     onClick={() => runMove(r.id, 1)}
                     disabled={moving || i === rules.length - 1}
-                    className="p-1 text-gray-500 hover:text-gray-900 disabled:opacity-30 sm:mr-1"
+                    className="icon-btn sm:mr-1"
                     aria-label={`Move "${r.pattern || `rule ${i + 1}`}" down`}
                     title="Run later"
                   >
@@ -291,7 +291,7 @@ export function RulesPage() {
                   <button
                     type="button"
                     onClick={() => setEditing(r)}
-                    className="p-1 text-gray-500 hover:text-gray-900"
+                    className="icon-btn"
                     aria-label="Edit"
                   >
                     <Pencil size={16} />
@@ -303,7 +303,7 @@ export function RulesPage() {
                         await remove(r.id)
                       }
                     }}
-                    className="p-1 text-gray-500 hover:text-red-700"
+                    className="icon-btn hover:text-loss"
                     aria-label="Delete"
                   >
                     <Trash2 size={16} />

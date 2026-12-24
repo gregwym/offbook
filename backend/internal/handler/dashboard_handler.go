@@ -199,7 +199,8 @@ func (h *DashboardHandler) CashFlow(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"data": items, "total": int64(len(items))})
 }
 
-// NetWorth handles ?months=12 (same cap as CashFlow).
+// NetWorth handles ?months=12&interval=month (same cap as CashFlow). The
+// interval is day, week or month.
 func (h *DashboardHandler) NetWorth(c *gin.Context) {
 	book, ok := h.books.read(c)
 	if !ok {
@@ -209,7 +210,11 @@ func (h *DashboardHandler) NetWorth(c *gin.Context) {
 	if months < 0 {
 		return
 	}
-	items, err := h.svc.NetWorth(c.Request.Context(), book, months)
+	items, err := h.svc.NetWorth(c.Request.Context(), book, months, c.DefaultQuery("interval", service.EveryMonth))
+	if invalid, ok := errors.AsType[*service.InputError](err); ok {
+		c.JSON(http.StatusBadRequest, gin.H{"error": invalid.Error(), "code": "INVALID_REQUEST"})
+		return
+	}
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error(), "code": "INTERNAL"})
 		return

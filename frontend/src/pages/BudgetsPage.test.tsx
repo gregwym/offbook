@@ -26,9 +26,9 @@ describe('BudgetsPage smoke', () => {
       })),
     )
     renderPage(<BudgetsPage />)
-    expect(await screen.findAllByText('2,800 JPY')).toHaveLength(2)
-    expect(screen.getAllByText('7,200 JPY')).toHaveLength(2)
-    expect(screen.getAllByText('10,000 JPY')).toHaveLength(2)
+    expect(await screen.findAllByText('¥2,800')).toHaveLength(2)
+    expect(screen.getAllByText('¥7,200')).toHaveLength(2)
+    expect(screen.getAllByText('¥10,000')).toHaveLength(2)
     expect(screen.getByText('28% used')).toBeTruthy()
     expect(screen.getAllByText(/transactions without an exchange rate/i)).toHaveLength(2)
   })
@@ -65,7 +65,7 @@ describe('BudgetsPage smoke', () => {
     )
     renderPage(<BudgetsPage />)
     expect(await screen.findByText('Includes Produce')).toBeTruthy()
-    const card = screen.getByText('Includes Produce').closest('div.rounded-lg') as HTMLElement
+    const card = screen.getByText('Includes Produce').closest('li, article, .card') as HTMLElement
     const link = within(card).getByRole('link', { name: /see transactions/i })
     expect(link.getAttribute('href')).toContain('category_id=1&subcategory_ids=7')
   })
@@ -192,13 +192,13 @@ describe('BudgetsPage smoke', () => {
     const prev = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1))
     const prevMonth = prev.toISOString().slice(0, 7)
     const lastDay = new Date(Date.UTC(prev.getUTCFullYear(), prev.getUTCMonth() + 1, 0)).toISOString().slice(0, 10)
-    const label = prev.toLocaleString('en-US', { month: 'long', year: 'numeric', timeZone: 'UTC' })
+    const label = prev.toLocaleString('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
 
     fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
     expect(await screen.findByText(label)).toBeTruthy()
     await waitFor(() => expect(ons).toContain(lastDay))
     expect(lastDay.startsWith(prevMonth)).toBe(true)
-    expect(await screen.findByText(/77\.00 USD/)).toBeTruthy()
+    expect(await screen.findByText(/\$77\.00/)).toBeTruthy()
     // The weekly budget is left out of a past month, and the note says so.
     expect(screen.getByText(/1 weekly, annual or paused budget is only shown for the current period/)).toBeTruthy()
     expect((screen.getByRole('button', { name: 'Next month' }) as HTMLButtonElement).disabled).toBe(false)
@@ -212,11 +212,11 @@ describe('BudgetsPage smoke', () => {
     renderPage(<BudgetsPage />)
     const strip = await screen.findByRole('region', { name: 'July 2026 totals' })
     const stat = (id: string) => within(strip).getByTestId(id).textContent
-    expect(stat('total-budgeted')).toContain('500.00 USD')
-    expect(stat('total-spent')).toContain('120.00 USD')
-    expect(stat('total-remaining')).toMatch(/Remaining.*380\.00 USD/)
-    expect(stat('total-unbudgeted')).toContain('83.50 USD')
-    expect(within(strip).getByText(/All spending in July 2026/).textContent).toContain('203.50 USD')
+    expect(stat('total-budgeted')).toContain('$500.00')
+    expect(stat('total-spent')).toContain('$120.00')
+    expect(stat('total-remaining')).toMatch(/Remaining.*\$380\.00/)
+    expect(stat('total-unbudgeted')).toContain('$83.50')
+    expect(within(strip).getByText(/All spending in July 2026/).textContent).toContain('$203.50')
 
     fireEvent.click(within(strip).getByText('Where the spending outside budgets went'))
     const items = within(strip).getAllByRole('listitem')
@@ -236,7 +236,7 @@ describe('BudgetsPage smoke', () => {
     )
     renderPage(<BudgetsPage />)
     const strip = await screen.findByRole('region', { name: 'July 2026 totals' })
-    expect(within(strip).getByTestId('total-remaining').textContent).toMatch(/Over budget.*120\.00 USD/)
+    expect(within(strip).getByTestId('total-remaining').textContent).toMatch(/Over budget.*\$120\.00/)
     expect(months).toEqual([null])
     fireEvent.click(screen.getByRole('button', { name: 'Previous month' }))
     const now = new Date()

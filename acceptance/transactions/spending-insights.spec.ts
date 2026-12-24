@@ -41,7 +41,7 @@ test.describe('insights spending band', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
+    const band = page.getByRole('region', { name: 'Spending', exact: true })
     await expect(band).toBeVisible()
     // Groceries 100 - 30 refund = 70; Gas = 60. Neither is a "net refund".
     const groceries = band.getByRole('listitem').filter({ hasText: 'Groceries' }).first()
@@ -49,19 +49,23 @@ test.describe('insights spending band', () => {
     await expect(groceries).toContainText('70.00')
     await expect(gas).toContainText('60.00')
     await expect(band.getByText('net refund')).toHaveCount(0)
-    await expect(band).not.toContainText('-70.00')
+    await expect(band).not.toContainText('−$70.00')
     // Spending bars render with a non-zero width.
-    const bar = groceries.locator('div.bg-indigo-400')
+    await band.getByRole('button', { name: 'Spending details' }).click()
+    const details = page.getByRole('dialog', { name: 'Spending' })
+    const bar = details.getByRole('listitem').filter({ hasText: 'Groceries' }).locator('.meter > span')
     const w = await bar.evaluate((el) => (el as HTMLElement).getBoundingClientRect().width)
     expect(w, 'groceries bar has width').toBeGreaterThan(0)
+    await details.getByRole('button', { name: 'Close' }).click()
     // The 500 move filed under Transfer is not spending.
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending130.00')
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).not.toContainText('Spending630.00')
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending$130.00')
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).not.toContainText('Spending$630.00')
 
     // Top merchants nets the refund (100 - 30 = 70, two rows) and lists
     // neither the salary nor the transfer legs, so its rows add up to the
     // same 130.00 spending as the headline.
-    const merchants = band.locator('div', { has: page.getByRole('heading', { name: 'Top merchants' }) }).last()
+    await page.getByRole('button', { name: 'Merchants', exact: true }).click()
+    const merchants = page.getByRole('list', { name: 'Top merchants' })
     const grocer = merchants.getByRole('listitem').filter({ hasText: 'QA Grocer' })
     await expect(grocer).toHaveCount(1)
     await expect(grocer).toContainText('×2')

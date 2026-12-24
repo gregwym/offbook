@@ -49,25 +49,21 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
   }
 
   return (
-    <ModalShell aria-label="Review Plaid connection" sheet>
-      <div className="space-y-4 p-5">
-        <header>
-          <h3 className="text-lg font-medium text-gray-900">Review connection</h3>
-          <p className="text-sm text-gray-500">{item.institution_name}</p>
-        </header>
-        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
+    <ModalShell title="Review connection" aria-label="Review Plaid connection" sub={item.institution_name} onClose={onClose} closeDisabled={loading}>
+      <div className="sheet-body space-y-4">
+        {error && <p role="alert" className="text-sm text-loss">{error}</p>}
         {review ? (
           <>
-            <p className="text-sm text-gray-700">
+            <p className="text-sm text-body">
               {review.account.name}{review.account.mask ? ` ····${review.account.mask}` : ''}
             </p>
-            <label className="block text-sm font-medium text-gray-800">
+            <label className="block text-sm font-medium text-ink">
               Which existing account matches?
               <select
                 value={selection}
                 onChange={(event) => setSelection(event.target.value)}
                 disabled={loading}
-                className="mt-1 block min-h-[44px] w-full rounded-md border border-gray-300 px-2"
+                className="input mt-1 block w-full"
               >
                 <option value="">Choose a match</option>
                 <option value="new">This is a separate account</option>
@@ -78,18 +74,18 @@ export function PlaidRelinkModal({ item, onClose }: { item: PlaidItem; onClose: 
             </label>
           </>
         ) : (
-          <p className="text-sm text-gray-700">{loading ? 'Loading…' : 'No pending matches. You can sync the connection from Settings.'}</p>
+          <p className="text-sm text-body">{loading ? 'Loading…' : 'No pending matches. You can sync the connection from Settings.'}</p>
         )}
-        <div className="flex justify-end gap-2">
-          <button type="button" onClick={onClose} disabled={loading} className="min-h-[44px] rounded-md border border-gray-300 px-3 text-sm">
-            Close
+      </div>
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} disabled={loading} className="btn">
+          Close
+        </button>
+        {review && (
+          <button type="button" onClick={() => void save()} disabled={loading || !selection} className="btn btn-primary">
+            Confirm
           </button>
-          {review && (
-            <button type="button" onClick={() => void save()} disabled={loading || !selection} className="min-h-[44px] rounded-md bg-indigo-600 px-3 text-sm text-white hover:bg-indigo-700 disabled:opacity-50">
-              Confirm
-            </button>
-          )}
-        </div>
+        )}
       </div>
     </ModalShell>
   )

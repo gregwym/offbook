@@ -4,7 +4,7 @@ import { createThrowawayUser } from '../fixtures/state.mjs'
 
 // Cleaned merchant names (#588). A statement CSV lists one café under two
 // store numbers. After import both rows lead with the same readable name
-// (the bank string stays visible), and Insights → Top merchants shows the
+// (the bank string stays visible), and Insights → Spending → Merchants shows the
 // café once with both amounts summed. Throwaway user; runs under both the
 // desktop and the narrow mobile project.
 
@@ -50,8 +50,8 @@ test.describe('cleaned merchant names', () => {
 
     // Top merchants: one café row, both visits, summed exactly.
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
-    const merchants = band.locator('div', { has: page.getByRole('heading', { name: 'Top merchants' }) }).last()
+    await page.getByRole('button', { name: 'Merchants', exact: true }).click()
+    const merchants = page.getByRole('list', { name: 'Top merchants' })
     const cafe = merchants.getByRole('listitem').filter({ hasText: 'Blue Btl' })
     await expect(cafe).toHaveCount(1)
     await expect(cafe).toContainText('×2')

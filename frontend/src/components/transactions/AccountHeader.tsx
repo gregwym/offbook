@@ -15,16 +15,16 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
   return (
     <section
       aria-label={`Account ${account.name}`}
-      className="mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-lg border border-gray-200 bg-surface px-4 py-3"
+      className="card mt-4 flex flex-wrap items-center justify-between gap-x-4 gap-y-2 px-4 py-3"
     >
       <div className="min-w-0">
-        <h2 className="break-words text-base font-semibold text-gray-900">{account.name}</h2>
-        <div className="text-xs text-gray-500">{accountTypeLabel(account.account_type)}</div>
+        <h2 className="break-words text-base font-semibold text-ink">{account.name}</h2>
+        <div className="text-xs text-sub">{accountTypeLabel(account.account_type)}</div>
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
         <div className="text-right">
-          <div className="text-xs font-medium uppercase tracking-wider text-gray-500">Balance</div>
-          <div aria-label="Account balance" className="text-lg font-semibold text-gray-900">
+          <div className="eyebrow">Balance</div>
+          <div aria-label="Account balance" className="text-lg font-semibold text-ink">
             <LedgerBalance account={account} />
             {!account.balance_complete && <PartialBadge />}
           </div>
@@ -32,7 +32,7 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
         <nav aria-label={`${account.name} actions`} className="flex flex-wrap items-center gap-x-3 text-sm">
           <Link
             to={`/accounts/${account.id}/reconciliation`}
-            className="inline-flex min-h-10 items-center font-medium text-indigo-600 hover:text-indigo-800"
+            className="link inline-flex min-h-10 items-center"
           >
             Reconciliation
           </Link>
@@ -40,7 +40,7 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
             <button
               type="button"
               onClick={onUpdateBalance}
-              className="inline-flex min-h-10 items-center font-medium text-indigo-600 hover:text-indigo-800"
+              className="link inline-flex min-h-10 items-center"
             >
               Update balance
             </button>
@@ -48,7 +48,7 @@ export function AccountHeader({ account, onUpdateBalance, onShowAll }: {
           <button
             type="button"
             onClick={onShowAll}
-            className="inline-flex min-h-10 items-center text-gray-600 hover:text-gray-900"
+            className="inline-flex min-h-10 items-center text-sub hover:text-ink"
           >
             All accounts
           </button>

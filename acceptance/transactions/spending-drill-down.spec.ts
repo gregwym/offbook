@@ -50,10 +50,10 @@ test.describe('spending drill-down', () => {
     // Groceries = 100 - 30 refund + 50 split share = 120.00.
     await signIn(page, user.email, user.password)
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
+    const band = page.getByRole('region', { name: 'Spending', exact: true })
     const groceries = band.getByRole('listitem').filter({ hasText: 'Groceries' }).first()
     await expect(groceries).toContainText('120.00')
-    await groceries.getByRole('link', { name: 'Groceries' }).click()
+    await groceries.getByRole('link', { name: 'Groceries transactions' }).click()
 
     await expect(page).toHaveURL(/\/transactions\?.*spending=1/)
     const banner = page.getByRole('region', { name: 'Spending drill-down' })
@@ -82,17 +82,18 @@ test.describe('spending drill-down', () => {
 
     // Top merchants: Drill Grocer = 100 - 30 = 70.00 (the hidden 40 stays out).
     await page.goto('/insights')
-    const merchants = band.locator('div', { has: page.getByRole('heading', { name: 'Top merchants' }) }).last()
+    await page.getByRole('button', { name: 'Merchants', exact: true }).click()
+    const merchants = page.getByRole('list', { name: 'Top merchants' })
     const grocer = merchants.getByRole('listitem').filter({ hasText: 'Drill Grocer' })
     await expect(grocer).toContainText('70.00')
-    await grocer.getByRole('link', { name: 'Drill Grocer' }).click()
+    await grocer.getByRole('link', { name: 'Drill Grocer transactions' }).click()
     await expect(banner).toContainText('Drill Grocer')
     await expect(banner).toContainText('2 transactions')
     await expect(banner.getByTestId('spend-total')).toContainText('70.00')
 
     // The Budgets page's spent figure opens the same 120.00.
     await page.goto('/budgets')
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: 'Groceries' }) }).first()
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: 'Groceries' }) }).first()
     await expect(card).toContainText('120.00')
     await card.getByRole('link', { name: /see transactions/i }).click()
     await expect(banner.getByTestId('spend-total')).toContainText('120.00')

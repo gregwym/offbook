@@ -214,6 +214,23 @@ func MonthEndGrid(now time.Time, months int) []time.Time {
 	return out
 }
 
+// DayGrid returns the last instant of every step-th day of the trailing
+// `months` months, oldest first, always ending with today. Steps of a week end
+// on Saturday, so every reading is after that week's last market close.
+func DayGrid(now time.Time, months, step int) []time.Time {
+	now = now.UTC()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC)
+	day := today.AddDate(0, -months, 0)
+	if step == 7 {
+		day = day.AddDate(0, 0, int(time.Saturday-day.Weekday()))
+	}
+	var out []time.Time
+	for ; day.Before(today); day = day.AddDate(0, 0, step) {
+		out = append(out, day.AddDate(0, 0, 1).Add(-time.Nanosecond))
+	}
+	return append(out, today.AddDate(0, 0, 1).Add(-time.Nanosecond))
+}
+
 // AccountBalance returns the sum of the account's positions valued at
 // asOf in the account's primary_quote_asset_id. A position that never had a
 // price contributes 0.

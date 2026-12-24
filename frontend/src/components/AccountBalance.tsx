@@ -31,7 +31,7 @@ export function AccountBalance({ accountType, liability, balance, currency }: {
     return (
       <span title="In credit: the lender owes you">
         {formatted}{' '}
-        <span className="text-xs font-normal text-gray-500">credit</span>
+        <span className="text-xs font-normal text-sub">credit</span>
       </span>
     )
   }

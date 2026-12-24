@@ -13,14 +13,14 @@ export function SendDestination({ file, accountName, settings, target, loading, 
   onLeave: () => void
 }) {
   if (loading) {
-    return <p className="rounded-md border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-600">Checking the statement extraction destination…</p>
+    return <p className="note">Checking the statement extraction destination…</p>
   }
   if (error) {
-    return <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>
+    return <div role="alert" className="note note-error">{error}</div>
   }
   if (!target) {
     return (
-      <div role="status" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950">
+      <div role="status" className="note note-warn">
         <p className="font-medium">AI statement extraction is not configured</p>
         <p className="mt-0.5">
           {settings?.can_manage
@@ -32,24 +32,24 @@ export function SendDestination({ file, accountName, settings, target, loading, 
     )
   }
   return (
-    <section aria-label="Destination and document scope" className="space-y-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-3 text-sm text-indigo-950">
+    <section aria-label="Destination and document scope" className="note note-info space-y-2">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <p className="font-medium">Send to this destination</p>
-          <p className="text-indigo-900">{accountName ?? 'Selected account'} · “{file.name}” · {Math.max(1, Math.round(file.size / 1024))} KB</p>
+          <p className="text-accent">{accountName ?? 'Selected account'} · “{file.name}” · {Math.max(1, Math.round(file.size / 1024))} KB</p>
         </div>
-        <span className="rounded border border-indigo-300 bg-surface/70 px-2 py-0.5 text-xs">
+        <span className="rounded border border-accent/35 bg-surface/70 px-2 py-0.5 text-xs">
           PDF or photo · {isNativePdfTarget(file, target) ? 'original PDF' : isPhoto(file) ? 'original photo' : 'page images + readable text'}
         </span>
       </div>
       <dl className="grid gap-x-4 gap-y-1 text-xs sm:grid-cols-2">
-        <div><dt className="inline text-indigo-700">Connection: </dt><dd className="inline">{target.connection_name || 'Configured connection'}</dd></div>
-        <div><dt className="inline text-indigo-700">Real host: </dt><dd className="inline font-mono">{target.host}</dd></div>
-        <div><dt className="inline text-indigo-700">Model: </dt><dd className="inline">{target.model || 'Model default'}</dd></div>
-        <div><dt className="inline text-indigo-700">Reasoning effort: </dt><dd className="inline">{target.effort === 'none' ? 'None' : target.effort ?? 'Model default'}</dd></div>
+        <div><dt className="inline text-accent">Connection: </dt><dd className="inline">{target.connection_name || 'Configured connection'}</dd></div>
+        <div><dt className="inline text-accent">Real host: </dt><dd className="inline font-mono">{target.host}</dd></div>
+        <div><dt className="inline text-accent">Model: </dt><dd className="inline">{target.model || 'Model default'}</dd></div>
+        <div><dt className="inline text-accent">Reasoning effort: </dt><dd className="inline">{target.effort === 'none' ? 'None' : target.effort ?? 'Model default'}</dd></div>
       </dl>
-      <p className="text-indigo-900">{documentScopeSentence(file, target)}</p>
-      <p className="text-xs text-indigo-800">Selecting a file or opening Settings sends nothing. Sending starts one extraction; switching providers or resending is never automatic.</p>
+      <p className="text-accent">{documentScopeSentence(file, target)}</p>
+      <p className="text-xs text-accent">Selecting a file or opening Settings sends nothing. Sending starts one extraction; switching providers or resending is never automatic.</p>
     </section>
   )
 }

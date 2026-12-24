@@ -2,6 +2,7 @@ package service_test
 
 import (
 	"context"
+	"maps"
 	"testing"
 	"time"
 
@@ -375,7 +376,7 @@ func TestDashboard_NetWorth_TradeStepsWithFlatPrices(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindOpeningBalance, time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), "1000")
 	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindFlow, time.Date(2026, 4, 10, 0, 0, 0, 0, time.UTC), "500")
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -426,7 +427,7 @@ func TestDashboard_NetWorth_OpeningBalanceAnchorsDayZero(t *testing.T) {
 	})
 	seedNetWorthTxn(t, g, userID, other.ID, usdID, model.KindOpeningBalance, time.Date(2026, 4, 20, 0, 0, 0, 0, time.UTC), "250.50")
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 4) // Feb, Mar, Apr, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 4, service.EveryMonth) // Feb, Mar, Apr, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -460,7 +461,7 @@ func TestDashboard_NetWorth_PriceMovesWithNoTrades(t *testing.T) {
 	insertNetWorthPrice(t, g, eurID, usdID, "1.20", time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
 	insertNetWorthPrice(t, g, eurID, usdID, "1.50", time.Date(2026, 5, 2, 0, 0, 0, 0, time.UTC))
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -477,6 +478,60 @@ func TestDashboard_NetWorth_PriceMovesWithNoTrades(t *testing.T) {
 	}
 	if rows[2].Total != "150" || !rows[2].Complete {
 		t.Errorf("May row = {total:%s complete:%v}, want {150 true}", rows[2].Total, rows[2].Complete)
+	}
+}
+
+// TestDashboard_NetWorth_DayAndWeek: a shorter range has a real point per day or
+// week, each from that day's ledger and close, and agrees with the month-end
+// report on the days both show.
+func TestDashboard_NetWorth_DayAndWeek(t *testing.T) {
+	svc, userID, accountID, g := newDashboardSvc(t)
+	ctx := context.Background()
+	book := repository.PersonalBook(userID)
+	usdID := testutil.LookupUSDAssetID(t, g)
+	eurID := testutil.LookupAssetID(t, g, "EUR", "fiat")
+	on := func(month time.Month, day int) time.Time { return time.Date(2026, month, day, 0, 0, 0, 0, time.UTC) }
+	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindOpeningBalance, on(4, 28), "1000")
+	seedNetWorthTxn(t, g, userID, accountID, usdID, model.KindFlow, on(5, 2), "-40")
+	seedNetWorthTxn(t, g, userID, accountID, eurID, model.KindOpeningBalance, on(4, 29), "100")
+	insertNetWorthPrice(t, g, eurID, usdID, "1.10", on(4, 29))
+	insertNetWorthPrice(t, g, eurID, usdID, "1.20", on(4, 30))
+	insertNetWorthPrice(t, g, eurID, usdID, "1.30", on(5, 3))
+
+	points := func(every string) map[string]string {
+		t.Helper()
+		rows, err := svc.NetWorth(ctx, book, 1, every)
+		if err != nil {
+			t.Fatalf("NetWorth by %s: %v", every, err)
+		}
+		out := map[string]string{}
+		for i, row := range rows {
+			out[row.Date] = decimal.RequireFromString(row.Total).String()
+			if !row.Complete || (i > 0 && row.Date <= rows[i-1].Date) {
+				t.Errorf("%s point %+v is partial or out of order", every, row)
+			}
+		}
+		return out
+	}
+	daily := points(service.EveryDay)
+	for date, want := range map[string]string{
+		"2026-04-28": "1000", "2026-04-29": "1110", "2026-04-30": "1120",
+		"2026-05-01": "1120", "2026-05-02": "1080", "2026-05-03": "1090", "2026-05-15": "1090",
+	} {
+		if daily[date] != want {
+			t.Errorf("%s = %q, want %s", date, daily[date], want)
+		}
+	}
+	if len(daily) != 18 {
+		t.Errorf("got %d daily points, want every day from Apr 28 to May 15", len(daily))
+	}
+	// Saturdays, then today.
+	weekly := points(service.EveryWeek)
+	if want := map[string]string{"2026-05-02": "1080", "2026-05-09": "1090", "2026-05-15": "1090"}; !maps.Equal(weekly, want) {
+		t.Errorf("weekly = %v, want %v", weekly, want)
+	}
+	if _, err := svc.NetWorth(ctx, book, 1, "hour"); err == nil {
+		t.Error("an unknown interval was accepted")
 	}
 }
 
@@ -501,7 +556,7 @@ func TestDashboard_NetWorth_TenantIsolation(t *testing.T) {
 	usdID := testutil.LookupUSDAssetID(t, g)
 	seedNetWorthTxn(t, g, userB, accB.ID, usdID, model.KindOpeningBalance, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "9999")
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 3)
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 3, service.EveryMonth)
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -548,7 +603,7 @@ func TestDashboard_NetWorth_StartsAtFirstKnownMonth(t *testing.T) {
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tc.seed()
-			rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 5) // Jan … May
+			rows, err := svc.NetWorth(ctx, repository.PersonalBook(userA), 5, service.EveryMonth) // Jan … May
 			if err != nil {
 				t.Fatalf("NetWorth: %v", err)
 			}
@@ -1145,7 +1200,7 @@ func TestDashboard_NetWorth_ByKindSumsToTotal(t *testing.T) {
 	seedNetWorthTxn(t, g, userID, accountID, eurID, model.KindOpeningBalance, time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), "100")
 	insertNetWorthPrice(t, g, eurID, usdID, "1.50", time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC))
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}
@@ -1214,7 +1269,7 @@ func TestDashboard_CardPayment_NotSpendingAndNetWorthUnchanged(t *testing.T) {
 		t.Errorf("spending=%s income=%s, want 50/0 (card payment is not spending or income)", sum.Spending, sum.Income)
 	}
 
-	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3) // March, April, May
+	rows, err := svc.NetWorth(ctx, repository.PersonalBook(userID), 3, service.EveryMonth) // March, April, May
 	if err != nil {
 		t.Fatalf("NetWorth: %v", err)
 	}

@@ -45,13 +45,13 @@ test.describe('rollover budget journey', () => {
     await start.fill('40.00')
     await page.getByRole('button', { name: 'Create', exact: true }).click()
 
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: dining.name, exact: true }) }).last()
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: dining.name, exact: true }) }).last()
     // 150 of (200 + 40) = 62.5%, 90 remaining.
     await expect(card).toContainText('monthly · rollover')
     await expect(card).toContainText('240.00')
-    await expect(card).toContainText('Includes 40.00 USD rolled over (starting balance plus unspent from earlier periods)')
+    await expect(card).toContainText('Includes $40.00 rolled over (starting balance plus unspent from earlier periods)')
     await expect(card).toContainText('63%')
-    await expect(card).toContainText('90.00 USD remaining')
+    await expect(card).toContainText('$90.00 remaining')
     await expectNoOverflow(page)
 
     // Edit shows the saved value without NUMERIC padding.
@@ -60,7 +60,7 @@ test.describe('rollover budget journey', () => {
     await page.getByRole('checkbox', { name: /Roll unspent balance/ }).uncheck()
     await page.getByRole('button', { name: 'Save', exact: true }).click()
     await expect(card).not.toContainText('rolled over')
-    await expect(card).toContainText('50.00 USD remaining')
+    await expect(card).toContainText('$50.00 remaining')
     await expect(card).toContainText('75%')
 
     // Re-enabling restores the kept starting balance; persists on reload.
@@ -68,20 +68,20 @@ test.describe('rollover budget journey', () => {
     await page.getByRole('checkbox', { name: /Roll unspent balance/ }).check()
     await expect(page.getByRole('textbox', { name: 'Starting balance' })).toHaveValue('40')
     await page.getByRole('button', { name: 'Save', exact: true }).click()
-    await expect(card).toContainText('90.00 USD remaining')
+    await expect(card).toContainText('$90.00 remaining')
     await page.reload()
-    await expect(card).toContainText('Includes 40.00 USD rolled over')
-    await expect(card).toContainText('90.00 USD remaining')
+    await expect(card).toContainText('Includes $40.00 rolled over')
+    await expect(card).toContainText('$90.00 remaining')
     await expectNoOverflow(page)
 
     // Insights says the same (#613): spent of available, not of the bare
     // limit, with the rollover named.
     await page.goto('/insights')
-    const band = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: /budgets · this period/i }) })
+    const band = page.getByRole('region', { name: 'Budgets', exact: true })
     const row = band.getByRole('listitem').filter({ hasText: dining.name })
     await expect(row).toContainText(/150\.00.*\/.*240\.00/)
     await expect(row).not.toContainText(/\/\s*200\.00/)
-    await expect(row).toContainText(/includes 40\.00.*rolled over/)
+    await expect(row).toContainText(/includes \$40\.00.*rolled over/)
     await band.scrollIntoViewIfNeeded()
     await testInfo.attach(`${testInfo.project.name}-insights-budget-rollover`, {
       body: await page.screenshot({ fullPage: true }), contentType: 'image/png',

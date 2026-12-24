@@ -177,9 +177,9 @@ describe('AccountsAddPage smoke', () => {
     fireEvent.change(screen.getByLabelText('Account name'), { target: { value: 'Visa' } })
     fireEvent.change(screen.getByLabelText('Institution'), { target: { value: 'Chase' } })
     fireEvent.change(owed, { target: { value: '-20' } })
-    expect(screen.getByText(/In credit by/)).toHaveTextContent('20.00 USD')
+    expect(screen.getByText(/In credit by/)).toHaveTextContent('$20.00')
     fireEvent.change(owed, { target: { value: '1,250.50' } })
-    expect(screen.getByText(/You owe/)).toHaveTextContent('You owe 1,250.50 USD.')
+    expect(screen.getByText(/You owe/)).toHaveTextContent('You owe $1,250.50.')
     fireEvent.submit(screen.getByLabelText('Account name').closest('form')!)
 
     await waitFor(() => expect(body).not.toBeNull())

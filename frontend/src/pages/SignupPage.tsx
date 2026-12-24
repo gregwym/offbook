@@ -39,10 +39,10 @@ export function SignupPage() {
 
   return (
     <AuthShell>
-      <h1 className="text-xl font-semibold text-gray-900">
+      <h1 className="text-xl font-semibold text-ink">
         {inviteRequired ? 'Accept your invite' : 'Create your account'}
       </h1>
-      <p className="mt-1 text-sm text-gray-500">
+      <p className="mt-1 text-sm text-sub">
         {inviteRequired
           ? 'Enter your invite token along with the credentials you want to use. Accepting an invite joins you to the household automatically.'
           : 'Each user gets their own private book. Households are joined by invite later.'}
@@ -51,7 +51,7 @@ export function SignupPage() {
       <form onSubmit={submit} className="mt-6 space-y-4">
         {inviteRequired && (
           <label className="block">
-            <div className="text-sm font-medium text-gray-700 mb-1">Invite token</div>
+            <div className="text-sm font-medium text-body mb-1">Invite token</div>
             <input
               type="text"
               required
@@ -59,39 +59,39 @@ export function SignupPage() {
               onChange={(e) => setInviteToken(e.target.value)}
               placeholder="Paste the token your admin shared"
               autoFocus
-              className="w-full rounded-md border border-gray-300 px-3 py-2 font-mono text-xs focus:border-indigo-500 focus:outline-none"
+              className="input input-sm w-full font-mono"
             />
-            <div className="mt-1 text-[11px] text-gray-500">
+            <div className="mt-1 text-[11px] text-sub">
               Tokens expire after 7 days. If yours doesn't work, ask the household owner to mint a
               new one.
             </div>
           </label>
         )}
         <label className="block">
-          <div className="text-sm font-medium text-gray-700 mb-1">Email</div>
+          <div className="text-sm font-medium text-body mb-1">Email</div>
           <input
             type="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             autoFocus={!inviteRequired}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="input w-full"
           />
         </label>
         <label className="block">
-          <div className="text-sm font-medium text-gray-700 mb-1">Password (min 8 characters)</div>
+          <div className="text-sm font-medium text-body mb-1">Password (min 8 characters)</div>
           <input
             type="password"
             required
             minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="input w-full"
           />
         </label>
 
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div className="note note-error">
             {error}
           </div>
         )}
@@ -99,7 +99,7 @@ export function SignupPage() {
         <button
           type="submit"
           disabled={submitting || !email || !password || (inviteRequired && !inviteToken.trim())}
-          className="w-full rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+          className="btn btn-primary w-full"
         >
           {submitting
             ? inviteRequired
@@ -111,9 +111,9 @@ export function SignupPage() {
         </button>
       </form>
 
-      <div className="mt-4 text-center text-xs text-gray-500">
+      <div className="mt-4 text-center text-xs text-sub">
         Already have an account?{' '}
-        <Link to="/signin" className="text-indigo-600 hover:text-indigo-700">Sign in</Link>
+        <Link to="/signin" className="link">Sign in</Link>
       </div>
     </AuthShell>
   )

@@ -27,11 +27,11 @@ export function TransactionFilterBar({ filters, scoped, accounts, categories, ta
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-controls="transaction-filters"
-        className={`mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium md:hidden ${chips.length > 0 ? 'border-indigo-300 bg-indigo-50 text-indigo-800' : 'border-gray-300 bg-surface text-gray-700 hover:bg-gray-50'}`}
+        className={`mt-4 inline-flex items-center gap-1.5 rounded-full border px-3 py-1 text-xs font-medium md:hidden ${chips.length > 0 ? 'border-accent/35 bg-tint text-accent' : 'border-stroke bg-surface text-body hover:bg-muted'}`}
       >
         <SlidersHorizontal size={12} />
         Filters
-        {chips.length > 0 && <span className="text-indigo-700">· {chips.length}</span>}
+        {chips.length > 0 && <span className="text-accent">· {chips.length}</span>}
       </button>
 
       {chips.length > 0 && !open && (
@@ -42,7 +42,7 @@ export function TransactionFilterBar({ filters, scoped, accounts, categories, ta
                 type="button"
                 onClick={chip.clear}
                 aria-label={`Remove filter ${chip.text}`}
-                className="inline-flex min-h-8 max-w-full items-center gap-1 rounded-full border border-indigo-200 bg-indigo-50 px-2.5 text-xs font-medium text-indigo-800 hover:bg-indigo-100"
+                className="btn btn-sm btn-tint max-w-full"
               >
                 <span className="truncate">{chip.text}</span>
                 <X size={12} className="shrink-0" aria-hidden="true" />

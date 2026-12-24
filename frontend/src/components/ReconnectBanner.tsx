@@ -43,12 +43,12 @@ export function ReconnectBanner() {
   return (
     <div
       role="status"
-      className="mb-4 flex flex-col gap-3 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900 sm:flex-row sm:items-center md:mb-6"
+      className="note note-warn mb-4 flex flex-col gap-3 sm:flex-row sm:items-center md:mb-6"
     >
-      <AlertTriangle size={18} className="hidden shrink-0 text-amber-600 sm:block" aria-hidden="true" />
+      <AlertTriangle size={18} className="hidden shrink-0 text-warn sm:block" aria-hidden="true" />
       <div className="min-w-0 flex-1">
         <div className="font-medium">{title}</div>
-        <div className="mt-0.5 text-amber-800">
+        <div className="mt-0.5 text-warn">
           {items.length === 1 && first.last_synced_at ? (
             <>
               Last synced <TimeAgo when={first.last_synced_at} />.{' '}
@@ -59,7 +59,7 @@ export function ReconnectBanner() {
       </div>
       <Link
         to={RECONNECT_PATH}
-        className="inline-flex min-h-[44px] shrink-0 items-center justify-center rounded-md bg-amber-600 px-4 text-sm font-medium text-white hover:bg-amber-700 md:min-h-0 md:py-1.5"
+        className="btn btn-primary shrink-0"
       >
         Reauthorize
       </Link>

@@ -559,7 +559,7 @@ describe('TransactionsPage bulk edit (#567)', () => {
     await screen.findAllByText('Shop 1')
     fireEvent.click(screen.getByLabelText(/select all transactions on this page/i))
     fireEvent.click(within(screen.getByRole('region', { name: 'Bulk actions' })).getByRole('button', { name: /^hide$/i }))
-    await waitFor(() => expect(document.querySelector('.border-red-200.bg-red-50')).not.toBeNull())
+    await waitFor(() => expect(document.querySelector('.note-error')).not.toBeNull())
     expect(screen.getByText('3 selected')).toBeInTheDocument()
   })
 })
@@ -717,7 +717,7 @@ describe('TransactionsPage account filter (#657)', () => {
       </MemoryRouter>,
     )
     const header = await screen.findByRole('region', { name: 'Account QAM Card' })
-    expect(within(header).getByLabelText('Account balance')).toHaveTextContent(/^-12,341\.70 USD$/)
+    expect(within(header).getByLabelText('Account balance')).toHaveTextContent(/^−\$12,341\.70$/)
     expect(within(header).getByRole('link', { name: 'Reconciliation' })).toHaveAttribute('href', '/accounts/3/reconciliation')
     // A credit card is a manual cash-style account: its balance can be updated.
     expect(within(header).getByRole('button', { name: 'Update balance' })).toBeTruthy()

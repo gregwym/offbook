@@ -84,12 +84,9 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
   const noun = isHousehold ? 'shared budget' : 'budget'
 
   return (
-    <ModalShell aria-label={mode === 'create' ? `New ${noun}` : `Edit ${noun}`}>
-      <div className="border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">
-        {mode === 'create' ? `New ${noun}` : `Edit ${noun}`}
-      </div>
-      <div className="space-y-3 px-5 py-4">
-        {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+    <ModalShell title={mode === 'create' ? `New ${noun}` : `Edit ${noun}`} onClose={onClose} closeDisabled={submitting}>
+      <div className="sheet-body space-y-4">
+        {error && <div className="note note-error">{error}</div>}
         <Field label="Category" plain error={categoryError}>
           <CategoryPicker
             label="Category"
@@ -121,11 +118,11 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
             <input className={inputClass} value={amount} onChange={(e) => setAmount(e.target.value)} inputMode="decimal" />
           </Field>
         </div>
-        <label className="flex items-start gap-2 text-sm text-gray-700">
+        <label className="flex items-start gap-2 text-sm text-body">
           <input type="checkbox" className="mt-1" checked={rollover} onChange={(e) => setRollover(e.target.checked)} />
           <span>
             Roll unspent balance into the next {period === 'monthly' ? 'month' : period === 'weekly' ? 'week' : 'year'}
-            <span className="block text-xs text-gray-500">
+            <span className="block text-xs text-sub">
               You can set a starting balance. An overspent period resets the balance to zero.
             </span>
           </span>
@@ -142,23 +139,23 @@ export function BudgetFormModal({ mode, isHousehold, categories, budget, onClose
                 aria-describedby="rollover-start-help"
               />
             </Field>
-            <p id="rollover-start-help" className="mt-1 text-xs text-gray-500">
+            <p id="rollover-start-help" className="mt-1 text-xs text-sub">
               Already have money set aside for this category? Enter it to carry it in now.
             </p>
           </div>
         )}
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+        <label className="flex items-center gap-2 text-sm text-body">
           <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
           Active
         </label>
       </div>
-      <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
-        <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">Cancel</button>
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} className="btn">Cancel</button>
         <button
           type="button"
           onClick={submit}
           disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="btn btn-primary"
         >
           {submitting ? 'Saving…' : mode === 'create' ? 'Create' : 'Save'}
         </button>

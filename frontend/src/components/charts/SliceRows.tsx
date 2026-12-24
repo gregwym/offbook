@@ -1,0 +1,41 @@
+import type { ReactNode } from 'react'
+import { share } from '../../lib/money'
+import { AmountDisplay } from '../AmountDisplay'
+import { RowLink } from '../RowLink'
+
+// One part of a whole. `to` or `onOpen` leads to what is behind it.
+export type Slice = { key: string; name: string; amount: string; note?: ReactNode; to?: string; onOpen?: () => void }
+export type Part = Slice & { value: number; color: string }
+
+// SliceRows lists the parts of a chart. A row reads its part in the chart; the
+// arrow at its end opens it.
+export function SliceRows({ parts, sum, on, currency, pick }: { parts: Part[]; sum: number; on?: Part; currency?: string; pick: Pick }) {
+  const linked = parts.some((p) => p.to || p.onOpen)
+  return (
+    <ul className="min-w-0">
+      {parts.map((p) => (
+        <li key={p.key} className="flex items-center">
+          <button
+            type="button"
+            aria-pressed={pick.pinned === p.key}
+            onClick={() => pick.pin(pick.pinned === p.key ? null : p.key)}
+            onPointerEnter={(e) => { if (e.pointerType === 'mouse') pick.hover(p.key) }}
+            onPointerLeave={() => pick.hover(null)}
+            className={`-ml-2 flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2 py-1 text-left text-[0.8125rem] pointer-coarse:min-h-11 ${on === p ? 'bg-tint' : ''}`}
+          >
+            <span className="dot" style={{ background: p.color }} />
+            <span className="min-w-0 flex-1 truncate text-body">{p.name}</span>
+            <span className="text-right font-medium text-ink">
+              <AmountDisplay amount={p.amount} currency={currency} />
+              {p.note}
+            </span>
+            <span className="w-9 text-right text-xs text-sub">{share(p.value, sum)}</span>
+          </button>
+          {p.to ? <RowLink to={p.to} label={`${p.name} transactions`} /> : p.onOpen ? <RowLink onOpen={p.onOpen} label={p.name} /> : linked && <span className="w-8.5 shrink-0" />}
+        </li>
+      ))}
+    </ul>
+  )
+}
+
+export type Pick = { pinned: string | null; hover: (key: string | null) => void; pin: (key: string | null) => void }

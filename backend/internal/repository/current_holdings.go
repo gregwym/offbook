@@ -1,7 +1,5 @@
 package repository
 
-import "time"
-
 // A decision belongs to an active account connection, never to a ticker
 // globally. Keep the provider identifier out of the response.
 const HoldingLinksSQL = `SELECT h.*, a.user_id,
@@ -67,19 +65,19 @@ const currentPositionsSQL = `(WITH ` + mappedHoldingsSQL + `
 
 const currentUnconfirmedSQL = "(NOT p.mapped AND " + positionBalanceUnconfirmedSQL + ")"
 
-// Closed months always use the original fold, with matched codes counted as the
-// asset they belong to. The open month overlays just the mapped positions of the
+// Closed days always use the original fold, with matched codes counted as the
+// asset they belong to. The open day overlays just the mapped positions of the
 // same accounts.
-func trendPositions(asOf time.Time, accounts AccountSet, args *[]any) string {
-	if asOf.Before(time.Now()) {
-		return `SELECT b.user_id,b.account_id,COALESCE(m.chosen_asset_id,b.asset_id) AS asset_id,b.quantity,false AS mapped
+func trendPositions(open bool, day string, accounts AccountSet, args *[]any) string {
+	if !open {
+		return `SELECT b.day,b.user_id,b.account_id,COALESCE(m.chosen_asset_id,b.asset_id) AS asset_id,b.quantity,false AS mapped
  FROM balances b LEFT JOIN (` + AssetMatchesSQL + `) m ON m.account_id=b.account_id AND m.asset_id=b.asset_id`
 	}
 	condition, value := accounts.where("user_id", "account_id")
-	*args = append(*args, value)
+	*args = append(*args, day, value)
 	return `WITH ` + mappedHoldingsSQL + `
- SELECT b.user_id,b.account_id,b.asset_id,b.quantity,false AS mapped FROM balances b
+ SELECT b.day,b.user_id,b.account_id,b.asset_id,b.quantity,false AS mapped FROM balances b
  WHERE NOT EXISTS (SELECT FROM replaced r WHERE r.account_id=b.account_id AND r.asset_id=b.asset_id)
  UNION ALL
- SELECT user_id,account_id,asset_id,quantity,true FROM mapped WHERE ` + condition
+ SELECT ?::date,user_id,account_id,asset_id,quantity,true FROM mapped WHERE ` + condition
 }

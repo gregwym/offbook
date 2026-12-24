@@ -72,7 +72,7 @@ export function SyncStatusPill({ account, now }: { account: Account; now?: () =>
         )}
       </div>
       {expandable && open && (
-        <div className={`max-w-xs wrap-anywhere whitespace-pre-wrap rounded-md border px-2 py-1 text-xs ${notice ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-700'}`}>
+        <div className={`max-w-xs wrap-anywhere whitespace-pre-wrap rounded-md border px-2 py-1 text-xs ${notice ? 'border-warn/30 bg-warn-wash text-warn' : 'border-loss/30 bg-loss-wash text-loss'}`}>
           {notice || account.last_sync_error}
         </div>
       )}
@@ -104,33 +104,33 @@ function pillLabel(status: NonNullable<Account['last_sync_status']>, lastSyncedA
 function pillTone(status: NonNullable<Account['last_sync_status']>): string {
   switch (status) {
     case 'ok':
-      return 'bg-emerald-100 text-emerald-800'
+      return 'badge-gain'
     case 'ok_with_errors':
-      return 'bg-amber-100 text-amber-800'
+      return 'badge-warn'
     case 'syncing':
-      return 'bg-amber-100 text-amber-800'
+      return 'badge-warn'
     case 'error':
-      return 'bg-red-100 text-red-800'
+      return 'badge-loss'
     case 'reauth_required':
-      return 'bg-amber-100 text-amber-800'
+      return 'badge-warn'
     case 'never':
-      return 'bg-gray-100 text-gray-700'
+      return 'text-body'
   }
 }
 
 function dotTone(status: NonNullable<Account['last_sync_status']>): string {
   switch (status) {
     case 'ok':
-      return 'bg-emerald-500'
+      return 'bg-income'
     case 'ok_with_errors':
-      return 'bg-amber-500'
+      return 'bg-series-3'
     case 'syncing':
-      return 'bg-amber-500'
+      return 'bg-series-3'
     case 'error':
-      return 'bg-red-500'
+      return 'bg-loss'
     case 'reauth_required':
-      return 'bg-amber-500'
+      return 'bg-series-3'
     case 'never':
-      return 'bg-gray-400'
+      return 'bg-soft'
   }
 }

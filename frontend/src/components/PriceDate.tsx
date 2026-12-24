@@ -5,7 +5,7 @@ import { DateDisplay } from './DateDisplay'
 export function PriceDate({ value, label }: { value?: string; label: string }) {
   if (!value || value.slice(0, 10) >= new Date().toISOString().slice(0, 10)) return null
   return (
-    <div className="text-xs font-normal text-gray-500">
+    <div className="text-xs font-normal text-sub">
       {label} <DateDisplay value={value} />
     </div>
   )

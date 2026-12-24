@@ -44,7 +44,7 @@ test.describe('household missing exchange rate', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/h/insights')
-    const band = page.locator('section', { hasText: 'Net worth' }).first()
+    const band = page.getByRole('region', { name: 'Net worth', exact: true })
     await expect(band).toContainText('1,000.00')
     await expect(band.getByText('partial', { exact: true }).first()).toBeVisible()
     await expect(band).toContainText(`No exchange rate yet: ${fx.ccy} → USD`)

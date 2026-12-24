@@ -26,7 +26,7 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('1,100.00')
     // #511: the balance, its action, sync state and row actions are on
     // screen at every width, not behind a sideways scroll of the table.
-    await expectInViewport(page, row.getByText('1,100.00 USD', { exact: true }))
+    await expectInViewport(page, row.getByText('$1,100.00', { exact: true }))
     await expectInViewport(page, row.getByRole('button', { name: 'Update balance for Balance Checking' }))
     await expectInViewport(page, row.getByRole('button', { name: /Import transactions/ }))
     await expectInViewport(page, row.getByRole('button', { name: /^Edit/ }))
@@ -49,7 +49,7 @@ test.describe('update manual account balance', () => {
     await expect(dialog.getByRole('alert')).toHaveCount(0)
     await dialog.getByRole('button', { name: 'Save balance' }).click()
     await expect(dialog.getByRole('status')).toContainText('2,500.00')
-    await expect(dialog.getByRole('status')).toContainText(/Offbook added 1,400\.00 USD so your transactions add up to it/)
+    await expect(dialog.getByRole('status')).toContainText(/Offbook added \$1,400\.00 so your transactions add up to it/)
     await expect(dialog.getByRole('status')).toContainText('recorded as this account’s opening balance')
     await dialog.getByRole('button', { name: 'Done' }).click()
     await expect(row).toContainText('2,500.00')
@@ -68,7 +68,7 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('2,500.00')
     // #697: the reason is visible text naming the amount, the link's name
     // carries the reason and destination, and phones get a ≥40px target.
-    const attention = row.getByRole('link', { name: /needs attention.*Difference of 150\.00 USD.*review in Reconciliation/ })
+    const attention = row.getByRole('link', { name: /needs attention.*Difference of \$150\.00.*review in Reconciliation/ })
     await expect(attention).toBeVisible()
     expect(await attention.getAttribute('title')).toBeNull()
     const box = await attention.boundingBox()
@@ -76,7 +76,7 @@ test.describe('update manual account balance', () => {
     await expectInViewport(page, attention)
     // The reason must not widen the name column and push the balance or its
     // action off a phone screen (#511).
-    await expectInViewport(page, row.getByText('2,500.00 USD', { exact: true }))
+    await expectInViewport(page, row.getByText('$2,500.00', { exact: true }))
     await expectInViewport(page, row.getByRole('button', { name: 'Update balance for Balance Checking' }))
     await testInfo.attach('accounts-needs-attention', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
@@ -220,7 +220,7 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('900.00')
     // #673: the row says what was reported for that day, not "Reported
     // <day>" under today's 900.00.
-    await expect(row).toContainText(/You reported 1,000\.00 USD for [A-Z][a-z]{2} \d{1,2}/)
+    await expect(row).toContainText(/You reported \$1,000\.00 for [A-Z][a-z]{2} \d{1,2}/)
     await expect(row).not.toContainText(/Reported [A-Z][a-z]{2} \d/)
 
     // Even an exact match on the first report establishes the starting point.
@@ -237,7 +237,7 @@ test.describe('update manual account balance', () => {
     await expect(row).toContainText('900.00')
     await page.reload()
     await expect(row).toContainText('900.00')
-    await expect(row).toContainText(/You reported 1,100\.00 USD for [A-Z][a-z]{2} \d{1,2}/)
+    await expect(row).toContainText(/You reported \$1,100\.00 for [A-Z][a-z]{2} \d{1,2}/)
     await expectNoOverflow(page)
     await testInfo.attach('accounts-past-reported', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
   })

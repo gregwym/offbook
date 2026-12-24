@@ -14,13 +14,13 @@ export function SpendingBanner({ filters, total, spendTotal }: {
   return (
     <section
       aria-label="Spending drill-down"
-      className="mt-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"
+      className="note note-info mt-4 flex flex-wrap items-start justify-between gap-x-3 gap-y-2"
     >
       <div className="min-w-0">
         <div className="font-medium">
           Spending · <span className="break-words">{spendingLabel}</span>
         </div>
-        <div className="text-indigo-800">
+        <div className="text-accent">
           {(from || to) && <><DateDisplay value={from || null} /> – <DateDisplay value={to || null} /> ·{' '}</>}
           {transactionCount(total)}
           {spendTotal !== null && (
@@ -30,7 +30,7 @@ export function SpendingBanner({ filters, total, spendTotal }: {
             </>
           )}
         </div>
-        <div className="mt-0.5 text-xs text-indigo-700">
+        <div className="mt-0.5 text-xs text-accent">
           Only what counts as spending: transfers and hidden rows are left out, refunds are subtracted, and a split
           row counts its part in this category.
         </div>
@@ -38,7 +38,7 @@ export function SpendingBanner({ filters, total, spendTotal }: {
       <button
         type="button"
         onClick={exitSpending}
-        className="shrink-0 rounded-md border border-indigo-300 bg-surface px-2.5 py-1 text-xs font-medium text-indigo-700 hover:bg-indigo-100"
+        className="btn btn-sm btn-tint shrink-0"
       >
         Show all transactions
       </button>

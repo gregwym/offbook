@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { Sparkles, UploadCloud, X } from 'lucide-react'
+import { Sparkles, UploadCloud } from 'lucide-react'
 import { ImportError, ImportUnmappableError, commitImportJob, discardImportJob, extractStatement, getImportJob, importTransactions, listImportActivity } from '../api/imports'
 import { getGlobalAISettings } from '../api/aiSettings'
 import { listCategories } from '../api/categories'
@@ -379,17 +379,10 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   )
 
   return (
-    <ModalShell size="2xl" aria-labelledby="import-transactions-title">
-      <div className="flex shrink-0 items-center justify-between border-b border-gray-200 px-5 py-3">
-        <span id="import-transactions-title" className="text-lg font-semibold text-gray-900">Import transactions</span>
-        <button type="button" onClick={requestClose} disabled={uploading} aria-label="Close" className="text-gray-400 hover:text-gray-600 disabled:opacity-40">
-          <X size={18} />
-        </button>
-      </div>
-
-      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-5 py-4">
+    <ModalShell size="lg" title="Import transactions" onClose={requestClose} closeDisabled={uploading}>
+      <div className="sheet-body space-y-4">
         {error && (
-          <div role="alert" className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div role="alert" className="note note-error">
             {error}
             {error.toLowerCase().includes('administrator') && (
               <> <Link to="/settings" onClick={requestClose} className="font-medium underline">Open AI settings</Link></>
@@ -397,7 +390,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           </div>
         )}
         {notice && (
-          <div role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">{notice}</div>
+          <div role="status" className="note note-ok">{notice}</div>
         )}
 
         {outcome ? <ImportOutcome result={outcome} /> : <>
@@ -414,13 +407,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               <option value="">(choose an account first)</option>
               {accounts.map((a) => <option key={a.id} value={a.id}>{a.name}</option>)}
             </select>
-            {!accountID && <p className="mt-1 text-xs text-gray-500">Choose the destination account before selecting a file.</p>}
+            {!accountID && <p className="mt-1 text-xs text-sub">Choose the destination account before selecting a file.</p>}
           </Field>
 
           <Field
             label="File"
             after={
-              <p id="import-file-hint" className="mt-1 text-xs text-gray-500">
+              <p id="import-file-hint" className="mt-1 text-xs text-sub">
                 CSV uses the existing column mapping. PDF and photos leave this app only after your explicit click below.
               </p>
             }
@@ -430,7 +423,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
               aria-describedby="import-file-hint"
               disabled={!accountID || working}
               accept=".csv,text/csv,application/pdf,image/png,image/jpeg,image/gif,image/webp"
-              className="block w-full text-sm text-gray-700 file:mr-3 file:rounded-md file:border-0 file:bg-indigo-50 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-indigo-700 hover:file:bg-indigo-100 disabled:opacity-50"
+              className="block w-full text-sm text-body file:mr-3 file:rounded-md file:border-0 file:bg-tint file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-accent hover:file:bg-tint disabled:opacity-50"
               onChange={(e) => startOver(e.target.files?.[0] ?? null)}
             />
           </Field>
@@ -493,7 +486,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
           />
           {mode === 'ai' && !preview.closing_balance &&
             ((account && isBrokerage(account)) || (preview.positions?.length ?? 0) > 0) && (
-              <p className="text-sm text-gray-700">
+              <p className="text-sm text-body">
                 No separate cash balance was verified. The account total will not change your cash balance.
               </p>
             )}
@@ -515,13 +508,13 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
         )}
       </div>
 
-      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-200 px-5 py-3">
-        <span className="text-xs text-gray-500">
+      <div className="sheet-foot justify-between!">
+        <span className="text-xs text-sub">
           {phase && phase !== 'failed' ? `${PHASE_LABEL[phase]}…` : preview ? `${preview.total_rows} row${preview.total_rows === 1 ? '' : 's'} read` : ''}
         </span>
         {outcome ? <button type="button" onClick={onClose} className={PRIMARY}>Done</button> : (
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={requestClose} disabled={uploading} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm disabled:opacity-40">
+            <button type="button" onClick={requestClose} disabled={uploading} className="btn">
               {preview || job?.status === 'processing' ? 'Close' : 'Cancel'}
             </button>
             {mode === 'csv' ? <>
@@ -529,7 +522,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 type="button"
                 onClick={() => void runCSV(false)}
                 disabled={working || !file}
-                className="rounded-md border border-indigo-300 bg-surface px-3 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50 disabled:opacity-50"
+                className="btn btn-tint"
               >
                 {busy === 'preview' ? 'Previewing…' : 'Preview'}
               </button>
@@ -539,7 +532,7 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
                 type="button"
                 onClick={() => void discardPreview()}
                 disabled={working || !job}
-                className="rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-50"
+                className="btn btn-quiet-danger"
               >
                 {busy === 'discard' ? 'Discarding…' : 'Discard preview'}
               </button>
@@ -557,4 +550,4 @@ export function ImportTransactionsModal({ accounts, initialAccountID, onClose, o
   )
 }
 
-const PRIMARY = 'inline-flex items-center gap-1.5 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50'
+const PRIMARY = 'btn btn-primary'

@@ -55,7 +55,7 @@ test.describe('budget month totals', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/insights')
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending177.09')
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending$177.09')
 
     await page.goto('/budgets')
     const strip = page.getByRole('region', { name: `${label} totals` })
@@ -64,11 +64,11 @@ test.describe('budget month totals', () => {
     await expect(strip.getByTestId('total-remaining')).toContainText('Remaining')
     await expect(strip.getByTestId('total-remaining')).toContainText('265.00')
     await expect(strip.getByTestId('total-unbudgeted')).toContainText('142.09')
-    await expect(strip).toContainText(`All spending in ${label}: 177.09 USD`)
+    await expect(strip).toContainText(`All spending in ${label}: $177.09`)
     // The strip matches the Groceries card.
-    const card = page.locator('div.rounded-lg', { has: page.getByRole('heading', { name: groceries.name, exact: true }) }).last()
+    const card = page.locator('.card', { has: page.getByRole('heading', { name: groceries.name, exact: true }) }).last()
     await expect(card).toContainText('35.00')
-    await expect(card).toContainText('of 300.00')
+    await expect(card).toContainText('of $300.00')
     // The weekly budget sits apart and isn't in the month's figures.
     const other = page.getByRole('region', { name: 'Other periods' })
     await expect(other.getByRole('heading', { name: gas.name, exact: true })).toBeVisible()

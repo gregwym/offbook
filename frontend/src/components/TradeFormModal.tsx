@@ -110,13 +110,10 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
   }
 
   return (
-    <ModalShell aria-label={`Record trade — ${account.name}`}>
-      <div className="border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">
-        Record trade — {account.name}
-      </div>
-      <div className="space-y-3 px-5 py-4">
+    <ModalShell title={`Record trade — ${account.name}`} onClose={onClose} closeDisabled={submitting}>
+      <div className="sheet-body space-y-4">
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div className="note note-error">
             {error}
           </div>
         )}
@@ -149,7 +146,7 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
                 </option>
               ))}
             </datalist>
-            {!loaded && <p className="mt-1 text-[11px] text-gray-400">Loading known assets…</p>}
+            {!loaded && <p className="mt-1 text-[11px] text-soft">Loading known assets…</p>}
           </Field>
           <Field label="Kind">
             <select className={inputClass} value={assetKind} onChange={(e) => setAssetKind(e.target.value as AssetKind)}>
@@ -186,15 +183,15 @@ export function TradeFormModal({ account, onClose, onRecorded }: Props) {
           <input className={inputClass} value={notes} onChange={(e) => setNotes(e.target.value)} />
         </Field>
       </div>
-      <div className="flex justify-end gap-2 border-t border-gray-200 px-5 py-3">
-        <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">
+      <div className="sheet-foot">
+        <button type="button" onClick={onClose} className="btn">
           Cancel
         </button>
         <button
           type="button"
           onClick={submit}
           disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="btn btn-primary"
         >
           {submitting ? 'Recording…' : 'Record trade'}
         </button>

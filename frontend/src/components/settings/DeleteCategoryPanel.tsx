@@ -66,10 +66,10 @@ export function DeleteCategoryPanel({ category, paths, replacements, onCancel, o
       aria-labelledby={titleID}
       className="space-y-3 text-sm"
     >
-      <h4 id={titleID} className="font-medium text-gray-900">Delete “{category.name}”</h4>
-      {!usage && !loadError && <p className="text-gray-400">Checking what uses it…</p>}
+      <h4 id={titleID} className="font-medium text-ink">Delete “{category.name}”</h4>
+      {!usage && !loadError && <p className="text-soft">Checking what uses it…</p>}
       {loadError && (
-        <p className="text-red-700">
+        <p className="text-loss">
           Couldn't check what uses this category: {loadError}{' '}
           <button
             type="button"
@@ -81,19 +81,19 @@ export function DeleteCategoryPanel({ category, paths, replacements, onCancel, o
         </p>
       )}
       {usage && (
-        <p className="text-gray-700">
+        <p className="text-body">
           {used ? <>Used by {used}.</> : <>Nothing uses it yet.</>}
         </p>
       )}
       {usage && (
         <label className="block">
-          <span className="mb-1 block font-medium text-gray-700">Move everything to</span>
+          <span className="mb-1 block font-medium text-body">Move everything to</span>
           <select
             value={target}
             autoFocus
             onChange={(e) => { setTarget(e.target.value); if (error) setError(null) }}
             aria-invalid={error ? true : undefined}
-            className="min-h-10 w-full rounded-md border border-gray-300 bg-surface px-3 py-2 text-sm sm:w-72"
+            className="input w-full sm:w-72"
           >
             <option value="">Choose a category…</option>
             <option value="none">Uncategorized</option>
@@ -102,38 +102,38 @@ export function DeleteCategoryPanel({ category, paths, replacements, onCancel, o
         </label>
       )}
       {usage && used && into && (
-        <p className="text-gray-600">
+        <p className="text-sub">
           Everything moves to “{into.name}”, which merges the two.
           {usage.budgets > 0 && ` If “${into.name}” already has a budget for the same period, the two amounts are added together.`}
         </p>
       )}
       {usage && used && target === 'none' && (
-        <p className="text-gray-600">
+        <p className="text-sub">
           Transactions and split lines become uncategorized.
           {usage.rules > 0 && ' Rules stop setting a category; a rule with nothing else to do is turned off.'}
           {usage.budgets > 0 && ` Budgets for “${category.name}” are removed.`}
         </p>
       )}
       {usage && usage.subcategories > 0 && target && (
-        <p className="text-gray-600">
+        <p className="text-sub">
           {into && (into.parent_id == null || into.parent_id === category.id)
             ? `Its subcategories move under “${into.name}”.`
             : 'Its subcategories become top-level categories.'}
         </p>
       )}
-      {error && <p role="alert" className="text-red-700">{error}</p>}
+      {error && <p role="alert" className="text-loss">{error}</p>}
       <div className="flex flex-wrap gap-2">
         <button
           type="submit"
           disabled={saving || !usage}
-          className="min-h-10 rounded-md bg-red-600 px-4 font-medium text-white hover:bg-red-700 disabled:opacity-50"
+          className="btn btn-danger"
         >
           {saving ? 'Working…' : into ? `Merge into “${into.name}”` : `Delete “${category.name}”`}
         </button>
         <button
           type="button"
           onClick={onCancel}
-          className="min-h-10 rounded-md px-4 text-gray-700 hover:bg-gray-100"
+          className="btn btn-ghost"
         >
           Cancel
         </button>

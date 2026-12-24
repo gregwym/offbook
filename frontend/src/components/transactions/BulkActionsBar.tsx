@@ -33,7 +33,7 @@ export function BulkActionsBar({ rows, actions, categories, categoryByID, onNewC
     <div
       role="region"
       aria-label="Bulk actions"
-      className="sticky top-(--app-header-height) z-10 mt-4 flex flex-wrap items-center gap-2 rounded-md border border-indigo-200 bg-indigo-50 px-3 py-2 text-sm text-indigo-900"
+      className="note note-info sticky top-2 z-10 mt-4 flex flex-wrap items-center gap-2"
     >
       <span className="font-medium">{rows.length} selected</span>
       <div className="w-44 max-w-full">
@@ -58,7 +58,7 @@ export function BulkActionsBar({ rows, actions, categories, categoryByID, onNewC
           <Eye size={16} /> Unhide
         </SecondaryButton>
       )}
-      <button type="button" onClick={() => actions.select([])} className="ml-auto min-h-9 px-2 text-sm text-indigo-700 underline">
+      <button type="button" onClick={() => actions.select([])} className="link ml-auto min-h-9 px-2 text-sm">
         Clear
       </button>
     </div>
@@ -71,7 +71,7 @@ function SecondaryButton({ disabled, onClick, children }: { disabled: boolean; o
       type="button"
       disabled={disabled}
       onClick={onClick}
-      className="inline-flex min-h-9 items-center gap-1.5 rounded-md border border-indigo-300 bg-surface px-3 py-1.5 text-sm font-medium text-indigo-800 hover:bg-indigo-100 disabled:opacity-50"
+      className="btn btn-sm btn-tint"
     >
       {children}
     </button>

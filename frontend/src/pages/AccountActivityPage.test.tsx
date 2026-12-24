@@ -27,7 +27,7 @@ it('shows the bank balance without declaring a linked card matched', async () =>
   server.use(http.get('/api/v1/accounts/1', () => HttpResponse.json({ data: card })))
   openAccount('/accounts/1')
   expect(await screen.findByText('Statement not verified')).toBeVisible()
-  expect(screen.getByText(/Bank reported/)).toHaveTextContent(/Bank reported -105.00 USD/)
+  expect(screen.getByText(/Bank reported/)).toHaveTextContent(/Bank reported −\$105\.00/)
   expect(screen.queryByText(/Matched|Review differences/)).toBeNull()
 })
 

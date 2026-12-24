@@ -37,36 +37,36 @@ export function SigninPage() {
 
   return (
     <AuthShell>
-      <h1 className="inline-flex items-center gap-2 text-xl font-semibold text-gray-900">
+      <h1 className="inline-flex items-center gap-2 text-xl font-semibold text-ink">
         <OffbookMark size={32} />
         Sign in to Offbook
       </h1>
 
       <form onSubmit={submit} className="mt-6 space-y-4">
         <label className="block">
-          <div className="text-sm font-medium text-gray-700 mb-1">Email</div>
+          <div className="text-sm font-medium text-body mb-1">Email</div>
           <input
             type="email"
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
             autoFocus
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="input w-full"
           />
         </label>
         <label className="block">
-          <div className="text-sm font-medium text-gray-700 mb-1">Password</div>
+          <div className="text-sm font-medium text-body mb-1">Password</div>
           <input
             type="password"
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="input w-full"
           />
         </label>
 
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div className="note note-error">
             {error}
           </div>
         )}
@@ -74,17 +74,17 @@ export function SigninPage() {
         <button
           type="submit"
           disabled={submitting || !email || !password}
-          className="w-full rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+          className="btn btn-primary w-full"
         >
           {submitting ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
 
-      <div className="mt-4 text-center text-xs text-gray-500">
+      <div className="mt-4 text-center text-xs text-sub">
         {canSignup && (
           <>
             {setup?.signup_mode === 'invite_only' ? 'Have an invite?' : "Don't have an account?"}{' '}
-            <Link to="/signup" className="text-indigo-600 hover:text-indigo-700">
+            <Link to="/signup" className="link">
               {setup?.signup_mode === 'invite_only' ? 'Accept invite' : 'Sign up'}
             </Link>
           </>

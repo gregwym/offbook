@@ -60,12 +60,9 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
   }
 
   return (
-    <ModalShell aria-label={mode === 'create' ? 'Add account' : `Edit "${account?.name}"`}>
-      <div className="border-b border-gray-200 px-5 py-3 text-lg font-semibold text-gray-900">
-        {mode === 'create' ? 'Add account' : `Edit "${account?.name}"`}
-      </div>
-      <div className="space-y-3 px-5 py-4">
-        {error && <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+    <ModalShell title={mode === 'create' ? 'Add account' : `Edit "${account?.name}"`} onClose={onClose} closeDisabled={submitting}>
+      <div className="sheet-body space-y-4">
+        {error && <div className="note note-error">{error}</div>}
         <Field label="Name">
           <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} />
         </Field>
@@ -89,13 +86,13 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
         <Field label="Last 4 (optional)">
           <input className={inputClass} value={lastFour ?? ''} maxLength={4} onChange={(e) => setLastFour(e.target.value)} />
         </Field>
-        <label className="flex items-center gap-2 text-sm text-gray-700">
+        <label className="flex items-center gap-2 text-sm text-body">
           <input type="checkbox" checked={isActive} onChange={(e) => setIsActive(e.target.checked)} />
           Active
         </label>
         {mode === 'edit' && account && <AccountIdentityPanel accountID={account.id} />}
       </div>
-      <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
+      <div className="sheet-foot">
         {onDelete && (
           <button
             type="button"
@@ -103,17 +100,17 @@ export function AccountFormModal({ mode, account, onClose, onSubmit, onDelete }:
               void onDelete().catch((err) => setError(errMsg(err)))
             }}
             disabled={submitting}
-            className="mr-auto inline-flex min-h-10 items-center gap-1.5 rounded-md px-2 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="btn btn-ghost btn-quiet-danger mr-auto"
           >
             <Trash2 size={14} aria-hidden="true" /> Delete account
           </button>
         )}
-        <button type="button" onClick={onClose} className="rounded-md border border-gray-300 px-3 py-1.5 text-sm">Cancel</button>
+        <button type="button" onClick={onClose} className="btn">Cancel</button>
         <button
           type="button"
           onClick={submit}
           disabled={submitting}
-          className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-50"
+          className="btn btn-primary"
         >
           {submitting ? 'Saving…' : mode === 'create' ? 'Create' : 'Save'}
         </button>

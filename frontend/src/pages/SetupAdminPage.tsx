@@ -29,7 +29,7 @@ export function SetupAdminPage() {
 
   return (
     <AuthShell>
-      <h1 className="text-xl font-semibold text-gray-900">Set up your admin account</h1>
+      <h1 className="text-xl font-semibold text-ink">Set up your admin account</h1>
 
       <form onSubmit={submit} className="mt-6 space-y-4">
         <Field label="Admin email">
@@ -38,7 +38,7 @@ export function SetupAdminPage() {
             required
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="input w-full"
             autoFocus
           />
         </Field>
@@ -49,7 +49,7 @@ export function SetupAdminPage() {
             minLength={8}
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+            className="input w-full"
           />
         </Field>
         <Field label="Signup mode">
@@ -70,7 +70,7 @@ export function SetupAdminPage() {
         </Field>
 
         {error && (
-          <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+          <div className="note note-error">
             {error}
           </div>
         )}
@@ -78,7 +78,7 @@ export function SetupAdminPage() {
         <button
           type="submit"
           disabled={submitting || !email || !password}
-          className="w-full rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+          className="btn btn-primary w-full"
         >
           {submitting ? 'Creating admin…' : 'Create admin account →'}
         </button>
@@ -89,8 +89,8 @@ export function SetupAdminPage() {
 
 export function AuthShell({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex min-h-screen items-center justify-center bg-gray-50 px-4 py-12">
-      <div className="w-full max-w-md rounded-lg border border-gray-200 bg-surface p-8 shadow-sm">
+    <div className="flex min-h-screen items-center justify-center bg-muted px-4 py-12">
+      <div className="card w-full max-w-md p-8">
         {children}
       </div>
     </div>
@@ -100,7 +100,7 @@ export function AuthShell({ children }: { children: React.ReactNode }) {
 function Field({ label, children }: { label: string; children: React.ReactNode }) {
   return (
     <label className="block">
-      <div className="text-sm font-medium text-gray-700 mb-1">{label}</div>
+      <div className="text-sm font-medium text-body mb-1">{label}</div>
       {children}
     </label>
   )
@@ -120,14 +120,14 @@ function ModeOption({
   return (
     <label
       className={[
-        'flex cursor-pointer items-start gap-2 rounded-md border p-3',
-        checked ? 'border-indigo-500 bg-indigo-50' : 'border-gray-200 hover:bg-gray-50',
+        'flex cursor-pointer items-start gap-2 rounded-lg border p-3',
+        checked ? 'border-accent bg-tint' : 'border-line hover:bg-muted',
       ].join(' ')}
     >
       <input type="radio" checked={checked} onChange={onChange} className="mt-0.5" />
       <div>
-        <div className="font-medium text-gray-900">{label}</div>
-        <div className="text-xs text-gray-500">{description}</div>
+        <div className="font-medium text-ink">{label}</div>
+        <div className="text-xs text-sub">{description}</div>
       </div>
     </label>
   )

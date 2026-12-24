@@ -10,10 +10,10 @@ export function ImportOutcome({ result }: { result: ImportResult }) {
   const saved = count > 0 ? `Imported ${count} transaction${count === 1 ? '' : 's'}.` : 'Statement saved.'
   return (
     <section aria-label="Import result" className="space-y-2 text-sm">
-      <p role="status" className="rounded-md border border-emerald-200 bg-emerald-50 px-3 py-2 text-emerald-900">
+      <p role="status" className="note note-ok">
         {saved}
       </p>
-      <div role="region" aria-labelledby="not-imported" className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-amber-950">
+      <div role="region" aria-labelledby="not-imported" className="note note-warn">
         <p id="not-imported" className="font-medium">Not imported</p>
         <ul className="mt-1 list-disc space-y-0.5 pl-5 [overflow-wrap:anywhere]">
           {rows.map((row) => <li key={`row-${row.line}`}>{row.page ? `Page ${row.page}, line` : 'Line'} {row.line}{row.description && ` · ${row.description}`} · {row.error}</li>)}

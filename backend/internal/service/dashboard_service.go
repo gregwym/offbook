@@ -89,7 +89,14 @@ type CashFlowMonth struct {
 	Net      string `json:"net"`
 }
 
-// NetWorthPoint is a month-end valuation. Only the current month also
+// How far apart the points of a net-worth trend are.
+const (
+	EveryDay   = "day"
+	EveryWeek  = "week"
+	EveryMonth = "month"
+)
+
+// NetWorthPoint is the valuation at the end of a day. Only the latest one also
 // reflects a pending first snapshot. ByKind splits the same value by asset
 // kind; its values sum to Total.
 type NetWorthPoint struct {
@@ -285,10 +292,25 @@ func (s *DashboardService) CashFlow(ctx context.Context, book repository.Book, t
 	return out, nil
 }
 
-// NetWorth returns the trailing `months` months of month-end net worth, 12 by
-// default. Each point values what the ledger held on that day at that day's
-// prices (#282), so the last one agrees with the headline.
-func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, months int) ([]NetWorthPoint, error) {
+// NetWorth returns the trailing `months` months of net worth, 12 by default,
+// with a point at the end of every day, week or month. Each point values what
+// the ledger held on that day at that day's prices (#282), so the last one
+// agrees with the headline.
+func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, months int, every string) ([]NetWorthPoint, error) {
+	if months <= 0 {
+		months = 12
+	}
+	var instants []time.Time
+	switch every {
+	case EveryDay:
+		instants = valuation.DayGrid(s.now(), months, 1)
+	case EveryWeek:
+		instants = valuation.DayGrid(s.now(), months, 7)
+	case EveryMonth:
+		instants = valuation.MonthEndGrid(s.now(), months)
+	default:
+		return nil, NewInputError("interval must be day, week or month")
+	}
 	currency, err := s.repo.Currency(ctx, book)
 	if err != nil {
 		return nil, err
@@ -297,26 +319,28 @@ func (s *DashboardService) NetWorth(ctx context.Context, book repository.Book, m
 	if err != nil {
 		return nil, err
 	}
-	monthEnds := valuation.MonthEndGrid(s.now(), months)
-	out := make([]NetWorthPoint, 0, len(monthEnds))
-	for i, at := range monthEnds {
-		holdings, err := s.repo.HoldingsAt(ctx, book.Balances, at)
-		if err != nil {
-			return nil, err
-		}
+	holdings, err := s.repo.HoldingsOn(ctx, book.Balances, instants)
+	if err != nil {
+		return nil, err
+	}
+	last := len(instants) - 1
+	trend := *s
+	trend.val = s.val.ForSeries(instants[last])
+	out := make([]NetWorthPoint, 0, len(instants))
+	for i, at := range instants {
 		// Before the first holding the history is unknown, not zero (#618).
-		// A later empty month is a known zero.
-		if len(holdings) == 0 && len(out) == 0 {
+		// A later empty day is a known zero.
+		if len(holdings[i]) == 0 && len(out) == 0 {
 			continue
 		}
-		worth, err := s.value(ctx, book, holdings, at, currency)
+		worth, err := trend.value(ctx, book, holdings[i], at, currency)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, NetWorthPoint{
-			Date:     at.Format("2006-01-02"),
+			Date:     at.Format(time.DateOnly),
 			Total:    worth.total.String(),
-			Complete: worth.complete && (!pending || i < len(monthEnds)-1),
+			Complete: worth.complete && (!pending || i < last),
 			ByKind:   worth.byKind,
 		})
 	}

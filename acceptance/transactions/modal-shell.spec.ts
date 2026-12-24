@@ -36,6 +36,7 @@ test.describe('modals stay above the app bar and reachable', () => {
       await c.open(page).click()
       const dialog = page.getByRole('dialog', { name: c.dialog })
       await expect(dialog).toBeVisible()
+      await dialog.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)))
       await expectWithinViewport(page, dialog, `${c.dialog} panel`)
       await expectOnTop(page, dialog.getByText(c.title).first(), `${c.dialog} title`)
       if (c.primary) {

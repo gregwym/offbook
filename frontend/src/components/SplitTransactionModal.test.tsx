@@ -43,10 +43,10 @@ describe('SplitTransactionModal (#438)', () => {
     expect(save).toBeDisabled() // second part empty: not two valid parts yet
     expect(screen.getByRole('status')).toHaveTextContent('every part needs a non-zero amount')
     fireEvent.change(screen.getByLabelText('Amount for part 2'), { target: { value: '40.06' } })
-    expect(screen.getByRole('status')).toHaveTextContent('Over-allocated by 40.06 USD.')
+    expect(screen.getByRole('status')).toHaveTextContent('Over-allocated by $40.06.')
     expect(save).toBeDisabled()
     fireEvent.change(screen.getByLabelText('Amount for part 1'), { target: { value: '60.05' } })
-    expect(screen.getByRole('status')).toHaveTextContent('Over-allocated by 0.01 USD.')
+    expect(screen.getByRole('status')).toHaveTextContent('Over-allocated by $0.01.')
     fireEvent.change(screen.getByLabelText('Amount for part 2'), { target: { value: '40.05' } })
     expect(screen.getByRole('status')).toHaveTextContent('Fully allocated.')
     expect(save).toBeEnabled()
@@ -93,11 +93,11 @@ describe('SplitTransactionModal (#438)', () => {
     expect(screen.getByRole('button', { name: 'Save split' })).toBeEnabled()
     fireEvent.change(screen.getByLabelText('Amount for part 1'), { target: { value: '120' } })
     expect(part2.value).toBe('') // over the total: nothing left to fill
-    expect(screen.getByRole('status')).toHaveTextContent('Over-allocated by 19.90 USD.')
+    expect(screen.getByRole('status')).toHaveTextContent('Over-allocated by $19.90.')
     fireEvent.change(part2, { target: { value: '5' } })
     fireEvent.change(screen.getByLabelText('Amount for part 1'), { target: { value: '60' } })
     expect(part2.value).toBe('5') // user's own value is kept
-    expect(screen.getByRole('status')).toHaveTextContent('35.10 USD left to allocate.')
+    expect(screen.getByRole('status')).toHaveTextContent('$35.10 left to allocate.')
   })
 
   it('does not rewrite a saved split on open or edit (#506)', () => {
@@ -108,7 +108,7 @@ describe('SplitTransactionModal (#438)', () => {
     render(<SplitTransactionModal tx={saved} currency="USD" categories={fx.categories} onClose={vi.fn()} onSaved={vi.fn()} />)
     fireEvent.change(screen.getByLabelText('Amount for part 1'), { target: { value: '50' } })
     expect((screen.getByLabelText('Amount for part 2') as HTMLInputElement).value).toBe('40.05')
-    expect(screen.getByRole('status')).toHaveTextContent('10.05 USD left to allocate.')
+    expect(screen.getByRole('status')).toHaveTextContent('$10.05 left to allocate.')
   })
 
   it('closes on Escape', () => {
@@ -125,7 +125,7 @@ describe('SplitTransactionModal (#438)', () => {
     render(<SplitTransactionModal tx={stale} currency="USD" categories={fx.categories} onClose={vi.fn()} onSaved={vi.fn()} />)
     expect(screen.getByRole('alert')).toHaveTextContent('bank changed this amount')
     expect(screen.getByRole('button', { name: 'Save split' })).toBeDisabled()
-    expect(screen.getByRole('status')).toHaveTextContent('0.40 USD left to allocate.')
+    expect(screen.getByRole('status')).toHaveTextContent('$0.40 left to allocate.')
   })
 
   it('uses the nested searchable picker on one part and keeps the other line and remainder intact (#959)', async () => {

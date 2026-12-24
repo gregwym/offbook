@@ -22,13 +22,13 @@ export function ConnectionsPanel({ connections, busy, run, onChanged }: {
     <section aria-labelledby="ai-connections-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <h3 id="ai-connections-heading" className="text-sm font-semibold text-gray-900">Connections</h3>
-          <p className="text-xs text-gray-600">Add a provider once, then choose it for any use case below.</p>
+          <h3 id="ai-connections-heading" className="text-sm font-semibold text-ink">Connections</h3>
+          <p className="text-xs text-sub">Add a provider once, then choose it for any use case below.</p>
         </div>
         <button
           type="button"
           onClick={() => setAdding((v) => !v)}
-          className="inline-flex items-center gap-1 rounded-md border border-indigo-300 px-2.5 py-1.5 text-sm font-medium text-indigo-700 hover:bg-indigo-50"
+          className="btn btn-tint"
         >
           {adding ? <X size={14} /> : <Plus size={14} />} {adding ? 'Cancel' : 'Add connection'}
         </button>
@@ -37,9 +37,9 @@ export function ConnectionsPanel({ connections, busy, run, onChanged }: {
       {adding && <NewConnection busy={busy} run={run} onAdded={() => setAdding(false)} />}
 
       {connections.length === 0 ? (
-        <p className="mt-3 text-sm text-gray-500">No connections yet. AI features stay off until you add one and choose it below.</p>
+        <p className="mt-3 text-sm text-sub">No connections yet. AI features stay off until you add one and choose it below.</p>
       ) : (
-        <ul className="mt-3 divide-y divide-gray-100 rounded-md border border-gray-200">
+        <ul className="mt-3 divide-y divide-line rounded-lg border border-line">
           {connections.map((conn) => (
             <li key={conn.id} className="px-3 py-2 text-sm">
               {editing === conn.id ? (
@@ -50,14 +50,14 @@ export function ConnectionsPanel({ connections, busy, run, onChanged }: {
               ) : (
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <p className="font-medium text-gray-900 break-all">{connectionLabel(conn, connections)}</p>
-                    <p className="text-xs text-gray-600">
+                    <p className="font-medium text-ink break-all">{connectionLabel(conn, connections)}</p>
+                    <p className="text-xs text-sub">
                       {PROTOCOL_LABELS[conn.protocol]} · {conn.host} · {conn.protocol === 'ollama' ? 'No key needed' : conn.key_set ? 'Key configured' : 'No key'}
                     </p>
-                    <p className="mt-0.5 text-xs text-gray-600">Used by: {labelsOf(conn.used_by) || 'No use case'}</p>
+                    <p className="mt-0.5 text-xs text-sub">Used by: {labelsOf(conn.used_by) || 'No use case'}</p>
                   </div>
                   <div className="flex gap-1.5">
-                    <button type="button" onClick={() => setEditing(conn.id)} className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs text-gray-700">
+                    <button type="button" onClick={() => setEditing(conn.id)} className="btn btn-sm">
                       <Pencil size={12} /> Edit
                     </button>
                     <button
@@ -66,7 +66,7 @@ export function ConnectionsPanel({ connections, busy, run, onChanged }: {
                       onClick={() => {
                         if (window.confirm(`Delete the connection “${conn.name}”?`)) void run(() => deleteAIConnection(conn.id), 'Connection deleted.')
                       }}
-                      className="inline-flex items-center gap-1 rounded border border-gray-300 px-2 py-1 text-xs text-red-700 disabled:opacity-50"
+                      className="btn btn-sm btn-quiet-danger"
                     >
                       <Trash2 size={12} /> Delete
                     </button>
@@ -94,7 +94,7 @@ function NewConnection({ busy, run, onAdded }: { busy: boolean; run: RunSave; on
   }
 
   return (
-    <form onSubmit={(e) => void submit(e)} className="mt-3 space-y-3 rounded-md border border-gray-200 bg-gray-50 p-3">
+    <form onSubmit={(e) => void submit(e)} className="note mt-3 space-y-3">
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Name">
           <input className={inputClass} value={name} onChange={(e) => setName(e.target.value)} maxLength={120} placeholder="e.g. OpenAI" />
@@ -148,7 +148,7 @@ function EditConnection({ conn, busy, run, onClose }: {
       <Field label="Replace API key" hint="Leave blank to keep the saved key. To use another address, add a new connection.">
         <input type="password" autoComplete="new-password" className={inputClass} value={key} onChange={(e) => setKey(e.target.value)} placeholder={conn.key_set ? 'Saved key is hidden' : 'No key saved'} />
       </Field>
-      {key.trim() && affected && <p className="text-xs text-amber-900">Replacing this key affects: {affected}.</p>}
+      {key.trim() && affected && <p className="text-xs text-warn">Replacing this key affects: {affected}.</p>}
       <div className="flex flex-wrap gap-2">
         <button type="button" disabled={busy || !name.trim()} onClick={() => void save()} className={primaryClass}>{busy ? 'Saving…' : 'Save changes'}</button>
         <button type="button" disabled={busy} onClick={() => onClose(false)} className={secondaryClass}>Cancel</button>

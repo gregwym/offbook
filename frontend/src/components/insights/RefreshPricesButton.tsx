@@ -31,19 +31,19 @@ export function RefreshPricesButton({ onRefreshed }: { onRefreshed: (historyInco
   }
 
   return (
-    <div className="flex shrink-0 flex-col items-end gap-1">
+    <>
       <button
         type="button"
         onClick={() => void run()}
         disabled={busy}
-        title="Gets current prices and any missing daily closes since you first bought each holding. Only symbols and dates are sent."
-        className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+        aria-label="Refresh prices"
+        title="Refresh prices. Gets current prices and any missing daily closes since you first bought each holding. Only symbols and dates are sent."
+        className="icon-btn icon-btn-boxed"
       >
-        <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} />
-        {busy ? 'Refreshing…' : 'Refresh prices'}
+        <RefreshCw size={16} className={busy ? 'animate-spin' : undefined} />
       </button>
-      {note && <span role="status" className="max-w-xs text-[11px] text-gray-500">{note}</span>}
-      {error && <span className="text-[11px] text-red-600">{error}</span>}
-    </div>
+      {(busy || note) && <p role="status" className="basis-full text-right text-xs text-sub">{busy ? 'Refreshing prices…' : note}</p>}
+      {error && <p role="alert" className="basis-full text-right text-xs text-loss">{error}</p>}
+    </>
   )
 }

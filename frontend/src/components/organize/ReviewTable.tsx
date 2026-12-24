@@ -33,23 +33,23 @@ export function ReviewTable({ rows, ...shared }: Shared & { rows: OrganizeRow[] 
   const line = (row: OrganizeRow) => ({
     row, open: !!opened[row.key], toggle: () => setOpened(o => ({ ...o, [row.key]: !o[row.key] })), ...shared,
   })
-  const link = 'text-indigo-700 hover:underline'
+  const link = 'text-accent hover:underline'
   return <>
-    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-gray-600">
-      <span><b className="text-gray-900">{number(rows.length)}</b> {rows.length === 1 ? 'merchant' : 'merchants'} · <b className="text-gray-900">{number(count)}</b> {count === 1 ? 'transaction' : 'transactions'} to review</span>
+    <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-sub">
+      <span><b className="text-ink">{number(rows.length)}</b> {rows.length === 1 ? 'merchant' : 'merchants'} · <b className="text-ink">{number(count)}</b> {count === 1 ? 'transaction' : 'transactions'} to review</span>
       <span className="ml-auto flex items-center gap-3 text-xs">
         <button type="button" disabled={busy} className={link}
           onClick={() => pickRows(usable.filter(r => !r.group.conflict && (r.group.confidence ?? 0) >= .9), true)}>Select ≥ 90%</button>
-        <span aria-hidden="true" className="text-gray-400">·</span>
+        <span aria-hidden="true" className="text-soft">·</span>
         <button type="button" disabled={busy} className={link} onClick={() => pickRows(usable, true)}>Select all</button>
       </span>
     </div>
     <section aria-label="Category changes by merchant" className="space-y-2">
-      {wide ? <div className="overflow-hidden rounded-xl border border-gray-200">
+      {wide ? <div className="overflow-hidden rounded-xl border border-line">
         <table className="w-full table-fixed text-left text-sm [overflow-wrap:normal]">
           <caption className="sr-only">Category changes by merchant</caption>
           <colgroup>{['w-9', '', 'w-14', 'w-36', 'w-36', 'w-72', 'w-64'].map((w, i) => <col key={i} className={w} />)}</colgroup>
-          <thead className="border-b border-gray-200 bg-gray-50 text-[11px] uppercase tracking-wide text-gray-500">
+          <thead className="table-head">
             <tr className="*:whitespace-nowrap *:px-3 *:py-2">
               <th className="px-2!"><input type="checkbox" aria-label="Select all" checked={all} disabled={busy} onChange={e => pickRows(usable, e.target.checked)} /></th>
               <th>Merchant</th>
@@ -60,11 +60,11 @@ export function ReviewTable({ rows, ...shared }: Shared & { rows: OrganizeRow[] 
               <th>Why</th>
             </tr>
           </thead>
-          <tbody className="divide-y divide-gray-200">
+          <tbody className="divide-y divide-line">
             {rows.map(row => <TableLine key={row.key} {...line(row)} />)}
           </tbody>
         </table>
-      </div> : <div className="divide-y divide-gray-200 rounded-xl border border-gray-200">
+      </div> : <div className="divide-y divide-line rounded-xl border border-line">
         {rows.map(row => <CardLine key={row.key} {...line(row)} />)}
       </div>}
     </section>
@@ -86,37 +86,37 @@ function TableLine(line: Line) {
           <Opener {...line} />
           <div className="min-w-0 flex-1">
             <Merchant {...line} />
-            <div className="whitespace-nowrap text-xs text-gray-500"><Dates list={row.transactions} /></div>
+            <div className="whitespace-nowrap text-xs text-sub"><Dates list={row.transactions} /></div>
           </div>
         </div>
       </td>
-      <td className="whitespace-nowrap px-2! text-right tabular-nums text-gray-700">{number(counted(row).length)}</td>
+      <td className="whitespace-nowrap px-2! text-right tabular-nums text-body">{number(counted(row).length)}</td>
       <td className="text-right">
         <div className="flex flex-col items-end gap-0.5 tabular-nums">
           {totals(counted(row)).map(t => <AmountDisplay key={t.currency} amount={t.amount} currency={t.currency} showPlus />)}
         </div>
       </td>
-      <td className="truncate text-gray-600" title={accounts}>{accounts}</td>
+      <td className="truncate text-sub" title={accounts}>{accounts}</td>
       <td><Choice {...line} compact /></td>
       <td><Reason row={row} /></td>
     </tr>
-    {open && <tr className="bg-gray-50/60"><td colSpan={7} className="px-4 py-2">
+    {open && <tr className="bg-muted/60"><td colSpan={7} className="px-4 py-2">
       <Transactions {...line} render={(list, box) => <table className="w-full table-fixed text-left text-xs [overflow-wrap:normal]">
         <colgroup>{['w-8', 'w-20', 'w-40', '', 'w-28', 'w-32', 'w-44'].map((w, i) => <col key={i} className={w} />)}</colgroup>
-        <thead className="text-[10px] uppercase tracking-wide text-gray-500">
+        <thead className="table-head">
           <tr className="*:whitespace-nowrap *:px-2 *:py-1">
             <th /><th>Date</th><th>Name</th><th>Bank description</th><th className="text-right">Amount</th><th>Account</th><th>Category</th>
           </tr>
         </thead>
         <tbody>
-          {list.map(t => <tr key={t.id} className="border-t border-gray-200 *:truncate *:px-2 *:py-1.5">
+          {list.map(t => <tr key={t.id} className="border-t border-line *:truncate *:px-2 *:py-1.5">
             <td>{box(t)}</td>
-            <td className="text-gray-700"><DateDisplay value={t.date} /></td>
-            <td className="font-medium text-gray-900" title={t.name}>{t.name}</td>
-            <td className="text-gray-500" title={t.bank_description}>{t.bank_description || '—'}</td>
-            <td className="text-right"><AmountDisplay amount={t.amount} currency={t.currency} signed /></td>
-            <td className="text-gray-700">{accountName(t.account_id) ?? `#${t.account_id}`}</td>
-            <td><span className="inline-block max-w-full truncate rounded border border-gray-300 px-1.5 py-0.5 text-gray-700">{categoryPath(options, t.category_id)}</span></td>
+            <td className="text-body"><DateDisplay value={t.date} /></td>
+            <td className="font-medium text-ink" title={t.name}>{t.name}</td>
+            <td className="text-sub" title={t.bank_description}>{t.bank_description || '—'}</td>
+            <td className="text-right"><AmountDisplay amount={t.amount} currency={t.currency} inflow /></td>
+            <td className="text-body">{accountName(t.account_id) ?? `#${t.account_id}`}</td>
+            <td><span className="inline-block max-w-full truncate rounded border border-stroke px-1.5 py-0.5 text-body">{categoryPath(options, t.category_id)}</span></td>
           </tr>)}
         </tbody>
       </table>} />
@@ -128,7 +128,7 @@ function CardLine(line: Line) {
   const { row, open, options, accountName } = line
   return <div className="space-y-1.5 p-3">
     <div className="flex min-w-0 items-center gap-2"><PickBox {...line} /><Opener {...line} /><Merchant {...line} /></div>
-    <div className="whitespace-nowrap pl-6 text-sm text-gray-700">
+    <div className="whitespace-nowrap pl-6 text-sm text-body">
       <span>{transactions(counted(row).length)}</span>
       {totals(counted(row)).map(t => <span key={t.currency}>{' · '}<AmountDisplay amount={t.amount} currency={t.currency} showPlus /></span>)}
     </div>
@@ -137,14 +137,14 @@ function CardLine(line: Line) {
     {open && <div className="pt-1 pl-6">
       <Transactions {...line} render={(list, box) => list.map(t => {
         const details = [t.bank_description, accountName(t.account_id) ?? `#${t.account_id}`, categoryPath(options, t.category_id)].filter(Boolean).join(' · ')
-        return <div key={t.id} className="mb-1.5 rounded-lg border border-gray-200 bg-surface px-2.5 py-1.5">
+        return <div key={t.id} className="card mb-1.5 px-2.5 py-1.5">
           <div className="flex min-w-0 items-center gap-2 text-xs">
             {box(t)}
-            <span className="shrink-0 whitespace-nowrap text-gray-500"><DateDisplay value={t.date} /></span>
-            <span className="min-w-0 flex-1 truncate font-medium text-gray-900">{t.name}</span>
-            <span className="shrink-0 whitespace-nowrap text-right"><AmountDisplay amount={t.amount} currency={t.currency} signed /></span>
+            <span className="shrink-0 whitespace-nowrap text-sub"><DateDisplay value={t.date} /></span>
+            <span className="min-w-0 flex-1 truncate font-medium text-ink">{t.name}</span>
+            <span className="shrink-0 whitespace-nowrap text-right"><AmountDisplay amount={t.amount} currency={t.currency} inflow /></span>
           </div>
-          <div className="mt-0.5 truncate pl-6 text-[11px] text-gray-500" title={details}>{details}</div>
+          <div className="mt-0.5 truncate pl-6 text-[11px] text-sub" title={details}>{details}</div>
         </div>
       })} />
     </div>}
@@ -159,12 +159,12 @@ function PickBox({ row, draft, busy, onChange }: Line) {
 
 function Opener({ row, open, toggle }: Line) {
   return <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${open ? 'Hide' : 'Show'} transactions for ${row.group.merchant}`}
-    className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-gray-500 hover:text-gray-800">{open ? '▾' : '▸'}</button>
+    className="inline-flex h-5 w-4 shrink-0 items-center justify-center text-sub hover:text-ink">{open ? '▾' : '▸'}</button>
 }
 
 function Merchant({ row, toggle }: Line) {
   return <button type="button" onClick={toggle} title={row.group.merchant}
-    className="block min-w-0 max-w-full truncate whitespace-nowrap text-left font-semibold text-gray-900 hover:underline">{row.group.merchant}</button>
+    className="block min-w-0 max-w-full truncate whitespace-nowrap text-left font-semibold text-ink hover:underline">{row.group.merchant}</button>
 }
 
 // Transactions lists a row's entries, the first ten until asked for all.
@@ -177,7 +177,7 @@ function Transactions({ row, draft, busy, onChange, render }: Line & {
     {render(all ? row.transactions : row.transactions.slice(0, 10), t => <input type="checkbox" className="shrink-0" checked={picked.has(t.id)}
       disabled={busy || !row.target} aria-label={`Select ${t.name} ${t.id}`} onChange={e => onChange(pick(draft, [t], e.target.checked))} />)}
     {row.transactions.length > 10 && !all && <button type="button" onClick={() => setAll(true)}
-      className="text-xs font-medium text-indigo-700 hover:underline">Show all {number(row.transactions.length)}</button>}
+      className="link text-xs">Show all {number(row.transactions.length)}</button>}
   </>
 }
 
@@ -201,7 +201,7 @@ function Choice({ row, options, proposals, draft, busy, onChange, onNew, compact
     ...(suggested?.kind === 'keep' ? [] : [{ value: KEEP, label: keep, display: keep }]),
   ]
   return <div className="min-w-0 space-y-0.5">
-    {target && target.kind !== 'keep' && <p className={'truncate text-xs ' + (group.from_mixed ? 'text-amber-800' : 'text-gray-500 line-through')} title={from}>{from}</p>}
+    {target && target.kind !== 'keep' && <p className={'truncate text-xs ' + (group.from_mixed ? 'text-warn' : 'text-sub line-through')} title={from}>{from}</p>}
     <CategoryPicker label={'Category for ' + group.merchant} disabled={busy} value={choice} placeholder="Choose a category…" extras={extras}
       categories={options.filter(o => group.from_mixed || o.id !== group.from_id)} pathSeparator=" › " showFullPath compact={compact}
       onChange={value => onChange(choose(draft, row, value))} onNew={onNew && (name => onNew(row.key, name))} />
@@ -213,14 +213,14 @@ const sources = { current: 'Current', rule: 'Rule', history: 'History', bank: 'B
 // Reason says in one line where the suggestion comes from.
 function Reason({ row: { group } }: { row: OrganizeRow }) {
   const confidence = group.confidence ?? 0
-  const tone = group.source !== 'ai' ? 'bg-indigo-50 text-indigo-800'
-    : confidence >= .9 ? 'bg-emerald-50 text-emerald-800' : confidence >= .7 ? 'bg-amber-50 text-amber-800' : 'bg-gray-200 text-gray-700'
+  const tone = group.source !== 'ai' ? 'badge-accent'
+    : confidence >= .9 ? 'badge-gain' : confidence >= .7 ? 'badge-warn' : 'text-body'
   return <div className="flex min-w-0 flex-col items-start gap-0.5">
-    {group.source && <span className={'rounded-full px-2 py-0.5 text-[11px] font-medium ' + tone}>
+    {group.source && <span className={'badge ' + tone}>
       {sources[group.source]}{group.source === 'ai' && confidence > 0 && ` ${Math.round(confidence * 100)}%`}</span>}
-    {group.conflict && <p className="text-xs font-medium text-amber-800">Different suggestions for this merchant</p>}
-    {group.reason && <p className="line-clamp-2 text-xs text-gray-600" title={group.reason}>{group.reason}</p>}
-    {group.pending && <p className="text-xs text-gray-600">Not analyzed yet</p>}
+    {group.conflict && <p className="text-xs font-medium text-warn">Different suggestions for this merchant</p>}
+    {group.reason && <p className="line-clamp-2 text-xs text-sub" title={group.reason}>{group.reason}</p>}
+    {group.pending && <p className="text-xs text-sub">Not analyzed yet</p>}
   </div>
 }
 

@@ -88,13 +88,13 @@ test.describe('first run', () => {
     // Insights is populated: the empty state is gone and spending counts the two debits.
     await page.goto('/insights')
     await expect(page.getByRole('heading', { name: 'Add your first account' })).toHaveCount(0)
-    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending56.60')
+    await expect(page.getByLabel(/^[A-Z][a-z]+ \d{4} totals$/)).toContainText('Spending$56.60')
 
     // #524: allocation names the class in plain language. #629: a single
     // class is one line, not a 100% donut.
     const allocation = page.locator('section', { has: page.getByRole('heading', { name: /asset allocation/i }) })
     await allocation.scrollIntoViewIfNeeded()
-    await expect(allocation).toContainText(/Cash · [\d,.]+ USD · 100%/)
+    await expect(allocation).toContainText(/Cash · \$[\d,.]+ · 100%/)
     await expect(allocation).not.toContainText(/fiat/i)
     await expect(allocation.locator('.recharts-pie')).toHaveCount(0)
     await expectNoOverflow(page)

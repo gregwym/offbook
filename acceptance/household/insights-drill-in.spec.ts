@@ -40,10 +40,10 @@ test.describe('household insights asset-class drill-in', () => {
 
     await signIn(page, user.email, user.password)
     await page.goto('/h/insights')
-    await expect(page.getByText('800.00 USD').first()).toBeVisible()
+    await expect(page.getByText('$800.00').first()).toBeVisible()
 
-    await page.getByText('By asset class').first().click()
-    const table = page.getByRole('table', { name: /net worth by asset class/i })
+    await page.getByRole('button', { name: 'Net worth details' }).click()
+    const table = page.getByRole('table', { name: 'By asset class' })
     await expect(table).toBeVisible()
     const cash = table.getByRole('row', { name: /cash/i })
     await expect(cash).toContainText('800.00')

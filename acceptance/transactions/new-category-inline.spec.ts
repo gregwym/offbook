@@ -122,7 +122,7 @@ test.describe('new category from a picker', () => {
 
     // Insights spending lists it with the row's amount.
     await page.goto('/insights')
-    const band = page.locator('section', { hasText: 'Spending by category' }).first()
+    const band = page.getByRole('region', { name: 'Spending', exact: true })
     await expect(band.getByRole('listitem').filter({ hasText: petName }).first()).toContainText('45.00')
 
     // The Budgets form offers it in the shared picker, with + New category at the end.

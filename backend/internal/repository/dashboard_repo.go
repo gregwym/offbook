@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"database/sql"
+	"strings"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -257,27 +258,86 @@ func (r *DashboardRepository) Holdings(ctx context.Context, accounts AccountSet)
 // connection therefore include the starting balance (#528). Before the first
 // row the history is unknown and nothing is returned (#680).
 func (r *DashboardRepository) HoldingsAt(ctx context.Context, accounts AccountSet, at time.Time) ([]Holding, error) {
+	days, err := r.HoldingsOn(ctx, accounts, []time.Time{at})
+	if err != nil {
+		return nil, err
+	}
+	return days[0], nil
+}
+
+// HoldingsOn is HoldingsAt for several instants, one result per instant, in
+// one read of the ledger. An instant that has not passed yet also counts what
+// the connected accounts report now.
+func (r *DashboardRepository) HoldingsOn(ctx context.Context, accounts AccountSet, instants []time.Time) ([][]Holding, error) {
+	out := make([][]Holding, len(instants))
+	at := make(map[string][]int, len(instants))
+	var closed []string
+	now := time.Now()
+	for i, instant := range instants {
+		day := instant.Format(time.DateOnly)
+		at[day] = append(at[day], i)
+		if instant.Before(now) {
+			closed = append(closed, day)
+			continue
+		}
+		rows, err := r.holdings(ctx, accounts, day, true)
+		if err != nil {
+			return nil, err
+		}
+		out[i] = holdingsOf(rows)
+	}
+	if len(closed) == 0 {
+		return out, nil
+	}
+	rows, err := r.holdings(ctx, accounts, strings.Join(closed, ","), false)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		for _, i := range at[row.Day.Format(time.DateOnly)] {
+			out[i] = append(out[i], row.Holding)
+		}
+	}
+	return out, nil
+}
+
+type dayHolding struct {
+	Holding
+	Day time.Time
+}
+
+func holdingsOf(rows []dayHolding) []Holding {
+	var out []Holding
+	for _, row := range rows {
+		out = append(out, row.Holding)
+	}
+	return out
+}
+
+// holdings reads the holdings of each day, comma-separated YYYY-MM-DD. An open
+// day is read on its own.
+func (r *DashboardRepository) holdings(ctx context.Context, accounts AccountSet, days string, open bool) ([]dayHolding, error) {
 	condition, value := accounts.where("user_id", "account_id")
-	args := []any{model.KindOpeningBalance, at, value, at}
-	positions := trendPositions(at, accounts, &args)
-	var rows []Holding
+	args := []any{model.KindOpeningBalance, days, value}
+	positions := trendPositions(open, days, accounts, &args)
+	var rows []dayHolding
 	err := r.db.WithContext(ctx).Raw(`
 		WITH balances AS (
-			SELECT user_id, account_id, asset_id,
-			       SUM(amount) FILTER (WHERE kind = ? OR transaction_date <= ?) AS quantity
-			FROM transactions
+			SELECT day, user_id, account_id, asset_id,
+			       SUM(amount) FILTER (WHERE kind = ? OR transaction_date <= day) AS quantity
+			FROM transactions, unnest(string_to_array(?, ',')::date[]) AS day
 			WHERE deleted_at IS NULL AND `+condition+`
-			GROUP BY user_id, account_id, asset_id
-			HAVING MIN(transaction_date) <= ?
+			GROUP BY day, user_id, account_id, asset_id
+			HAVING MIN(transaction_date) <= day
 		)
-		SELECT p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
+		SELECT p.day, p.asset_id, SUM(p.quantity) AS quantity, held.kind, held.symbol,
 		       BOOL_OR(`+currentUnconfirmedSQL+`) IS TRUE AS balance_unconfirmed
 		FROM (`+positions+`) p
 		JOIN accounts a ON a.id = p.account_id AND a.user_id = p.user_id
 		JOIN assets held ON held.id = p.asset_id
-		GROUP BY p.asset_id, held.kind, held.symbol
+		GROUP BY p.day, p.asset_id, held.kind, held.symbol
 		HAVING SUM(p.quantity) <> 0
-		ORDER BY held.kind, held.symbol, p.asset_id
+		ORDER BY p.day, held.kind, held.symbol, p.asset_id
 	`, args...).Scan(&rows).Error
 	return rows, err
 }

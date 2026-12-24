@@ -27,10 +27,10 @@ export function HouseholdSettingsPage() {
 
   if (householdId == null) {
     return (
-      <div className="rounded-lg border border-gray-200 bg-surface p-8 text-center">
-        <Building2 size={28} className="mx-auto text-gray-300 mb-2" />
-        <h1 className="text-base font-medium text-gray-900">No household yet</h1>
-        <p className="text-sm text-gray-500 mt-1">
+      <div className="card p-8 text-center">
+        <Building2 size={28} className="mx-auto text-soft mb-2" />
+        <h1 className="text-base font-medium text-ink">No household yet</h1>
+        <p className="text-sm text-sub mt-1">
           Use the scope switcher in the sidebar to create or join a household.
         </p>
       </div>
@@ -38,11 +38,11 @@ export function HouseholdSettingsPage() {
   }
 
   if (loading && !detail) {
-    return <div className="text-center text-sm text-gray-400 py-6">Loading…</div>
+    return <div className="text-center text-sm text-soft py-6">Loading…</div>
   }
 
   if (!detail) {
-    return <div className="text-sm text-red-600">{error || 'Household not found.'}</div>
+    return <div className="text-sm text-loss">{error || 'Household not found.'}</div>
   }
 
   const isOwner = detail.role === 'owner'
@@ -87,33 +87,33 @@ export function HouseholdSettingsPage() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-semibold text-gray-900">Household settings</h1>
-        <p className="mt-1 text-sm text-gray-500">
+        <h1 className="text-2xl font-semibold text-ink">Household settings</h1>
+        <p className="mt-1 text-sm text-sub">
           {detail.household.name} · you are <strong>{detail.role.replace('_', '-')}</strong>
         </p>
       </div>
 
       {error && (
-        <div className="flex items-start justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error flex items-start justify-between">
           <span>{error}</span>
-          <button type="button" onClick={clearError} className="ml-3 text-red-600 hover:text-red-800">×</button>
+          <button type="button" onClick={clearError} className="ml-3 text-loss hover:text-loss">×</button>
         </div>
       )}
 
-      <section className="rounded-lg border border-gray-200 bg-surface">
-        <header className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
-          <Building2 size={16} className="text-gray-500" />
-          <h2 className="text-base font-medium text-gray-900">Profile</h2>
+      <section className="card">
+        <header className="flex items-center gap-2 border-b border-line px-5 py-3">
+          <Building2 size={16} className="text-sub" />
+          <h2 className="text-base font-medium text-ink">Profile</h2>
         </header>
         <div className="px-5 py-4 space-y-4">
           <label className="block text-sm">
-            <div className="font-medium text-gray-700 mb-1">Name</div>
+            <div className="font-medium text-body mb-1">Name</div>
             <input
               type="text"
               disabled={!isOwner}
               value={name}
               onChange={(e) => setNameEdit(e.target.value)}
-              className="w-full max-w-md rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:bg-gray-50 disabled:text-gray-500"
+              className="input w-full max-w-md"
             />
           </label>
           {isOwner && (
@@ -122,7 +122,7 @@ export function HouseholdSettingsPage() {
                 type="button"
                 disabled={!dirty || saving}
                 onClick={() => void save()}
-                className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+                className="btn btn-primary"
               >
                 {saving ? 'Saving…' : 'Save changes'}
               </button>
@@ -132,14 +132,14 @@ export function HouseholdSettingsPage() {
       </section>
 
       {isOwner && (
-        <section className="rounded-lg border border-gray-200 bg-surface">
-          <header className="flex items-center gap-2 border-b border-gray-200 px-5 py-3">
-            <UserCog size={16} className="text-gray-500" />
-            <h2 className="text-base font-medium text-gray-900">Ownership</h2>
+        <section className="card">
+          <header className="flex items-center gap-2 border-b border-line px-5 py-3">
+            <UserCog size={16} className="text-sub" />
+            <h2 className="text-base font-medium text-ink">Ownership</h2>
           </header>
           <div className="px-5 py-4 space-y-2">
             {others.length === 0 ? (
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-sub">
                 Transfer ownership requires at least one other member. Invite someone first
                 from the Members page.
               </p>
@@ -152,7 +152,7 @@ export function HouseholdSettingsPage() {
                       setTransferTarget(e.target.value === '' ? '' : Number.parseInt(e.target.value, 10))
                     }
                     disabled={transferring}
-                    className="w-full min-w-0 max-w-xs rounded-md border border-gray-300 px-3 py-1.5 text-sm focus:border-indigo-500 focus:outline-none disabled:opacity-50 sm:flex-1"
+                    className="input w-full min-w-0 max-w-xs sm:flex-1"
                   >
                     <option value="">Transfer ownership to…</option>
                     {others.map((m) => (
@@ -186,17 +186,17 @@ export function HouseholdSettingsPage() {
                         setTransferring(false)
                       }
                     }}
-                    className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+                    className="btn btn-primary"
                   >
                     {transferring ? 'Transferring…' : 'Transfer'}
                   </button>
                 </div>
                 {transferError && (
-                  <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">
+                  <div className="note note-error">
                     {transferError}
                   </div>
                 )}
-                <p className="text-xs text-gray-500">
+                <p className="text-xs text-sub">
                   The new owner can invite and remove members and rename the household; you keep
                   contributor access until you leave or are removed.
                 </p>
@@ -206,13 +206,13 @@ export function HouseholdSettingsPage() {
         </section>
       )}
 
-      <section className="rounded-lg border border-red-200 bg-surface">
-        <header className="flex items-center gap-2 border-b border-red-200 px-5 py-3">
-          <ExitIcon size={16} className="text-red-600" />
-          <h2 className="text-base font-medium text-red-700">{exitLabel}</h2>
+      <section className="rounded-lg border border-loss/30 bg-surface">
+        <header className="flex items-center gap-2 border-b border-loss/30 px-5 py-3">
+          <ExitIcon size={16} className="text-loss" />
+          <h2 className="text-base font-medium text-loss">{exitLabel}</h2>
         </header>
         <div className="px-5 py-4">
-          <p className="text-sm text-gray-600">
+          <p className="text-sm text-sub">
             {isOwner
               ? 'Shared budgets and goals are deleted for everyone; accounts and transactions stay with the person who owns them. To leave without deleting it, transfer ownership first.'
               : 'Your accounts stop counting in household totals right away. Everything in your own books stays.'}
@@ -221,7 +221,7 @@ export function HouseholdSettingsPage() {
             type="button"
             onClick={() => void handleExit()}
             disabled={leaving}
-            className="mt-3 inline-flex items-center gap-2 rounded-md border border-red-300 bg-surface px-3 py-1.5 text-sm font-medium text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="btn btn-quiet-danger mt-3"
           >
             <ExitIcon size={14} />
             {leaving ? 'Working…' : exitLabel}

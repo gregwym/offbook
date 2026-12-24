@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Check, Copy, Mail, Trash2, Users } from 'lucide-react'
 import { DateDisplay } from '../components/DateDisplay'
+import { ModalShell } from '../components/ModalShell'
 import { TimeAgo } from '../components/TimeAgo'
 import { createInvite, removeMember, updateMemberRole } from '../api/households'
 import { useAuthStore } from '../store/authStore'
@@ -16,9 +17,9 @@ const ROLE_LABELS: Record<HouseholdRole, string> = {
 }
 
 const ROLE_STYLES: Record<HouseholdRole, string> = {
-  owner: 'bg-indigo-100 text-indigo-800',
-  contributor: 'bg-emerald-100 text-emerald-800',
-  view_only: 'bg-gray-100 text-gray-700',
+  owner: 'badge-accent',
+  contributor: 'badge-gain',
+  view_only: 'text-body',
 }
 
 export function HouseholdMembersPage() {
@@ -38,9 +39,9 @@ export function HouseholdMembersPage() {
     return (
       <Section>
         <div className="text-center py-8">
-          <Users size={28} className="mx-auto text-gray-300 mb-2" />
-          <h1 className="text-base font-medium text-gray-900">No household yet</h1>
-          <p className="text-sm text-gray-500 mt-1">
+          <Users size={28} className="mx-auto text-soft mb-2" />
+          <h1 className="text-base font-medium text-ink">No household yet</h1>
+          <p className="text-sm text-sub mt-1">
             Use the scope switcher in the sidebar to create or join a household.
           </p>
         </div>
@@ -49,13 +50,13 @@ export function HouseholdMembersPage() {
   }
 
   if (loading && !detail) {
-    return <Section><div className="text-center text-sm text-gray-400 py-6">Loading…</div></Section>
+    return <Section><div className="text-center text-sm text-soft py-6">Loading…</div></Section>
   }
 
   if (!detail) {
     return (
       <Section>
-        <div className="text-sm text-red-600 px-5 py-3">{error || 'Household not found.'}</div>
+        <div className="text-sm text-loss px-5 py-3">{error || 'Household not found.'}</div>
       </Section>
     )
   }
@@ -93,8 +94,8 @@ export function HouseholdMembersPage() {
     <div className="space-y-6">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-2xl font-semibold text-gray-900">{detail.household.name}</h1>
-          <p className="mt-1 text-sm text-gray-500">
+          <h1 className="text-2xl font-semibold text-ink">{detail.household.name}</h1>
+          <p className="mt-1 text-sm text-sub">
             {members.length} member{members.length === 1 ? '' : 's'}
           </p>
         </div>
@@ -105,7 +106,7 @@ export function HouseholdMembersPage() {
               setInviting(true)
               setLastInvite(null)
             }}
-            className="inline-flex items-center gap-2 rounded-md bg-indigo-600 px-3 py-2 text-sm font-medium text-white hover:bg-indigo-700"
+            className="btn btn-primary"
           >
             <Mail size={16} /> Invite member
           </button>
@@ -113,7 +114,7 @@ export function HouseholdMembersPage() {
       </div>
 
       {(error || changeError) && (
-        <div className="flex items-start justify-between rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error flex items-start justify-between">
           <span>{changeError || error}</span>
           <button
             type="button"
@@ -121,7 +122,7 @@ export function HouseholdMembersPage() {
               setChangeError(null)
               clearError()
             }}
-            className="ml-3 text-red-600 hover:text-red-800"
+            className="ml-3 text-loss hover:text-loss"
           >
             ×
           </button>
@@ -129,7 +130,7 @@ export function HouseholdMembersPage() {
       )}
 
       <Section title="Members">
-        <div className="divide-y divide-gray-100">
+        <div className="divide-y divide-line">
           {members.map((m) => (
             <MemberRow
               key={m.id}
@@ -181,12 +182,12 @@ function MemberRow({
     <div className="flex items-center justify-between px-5 py-3">
       <div className="min-w-0">
         <div className="flex items-center gap-2">
-          <span className="font-medium text-gray-900 truncate">User #{member.user_id}</span>
+          <span className="font-medium text-ink truncate">User #{member.user_id}</span>
           {isMe && (
-            <span className="rounded-full bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-700">you</span>
+            <span className="badge">you</span>
           )}
         </div>
-        <div className="mt-0.5 text-xs text-gray-500">
+        <div className="mt-0.5 text-xs text-sub">
           Joined <DateDisplay value={member.joined_at.slice(0, 10)} />
         </div>
       </div>
@@ -196,7 +197,7 @@ function MemberRow({
             value={member.role}
             disabled={busy}
             onChange={(e) => void onRoleChange(member, e.target.value as HouseholdRole)}
-            className="rounded-md border border-gray-300 px-2 py-1 text-xs focus:border-indigo-500 focus:outline-none disabled:opacity-50"
+            className="input input-sm"
           >
             <option value="contributor">Contributor</option>
             <option value="view_only">View-only</option>
@@ -206,7 +207,7 @@ function MemberRow({
             onClick={() => void onRemove(member)}
             disabled={busy}
             aria-label="Remove member"
-            className="rounded-md border border-gray-300 px-2 py-1 text-gray-500 hover:bg-red-50 hover:text-red-700 disabled:opacity-50"
+            className="btn btn-sm"
           >
             <Trash2 size={14} />
           </button>
@@ -220,9 +221,9 @@ function MemberRow({
 
 function Section({ title, children }: { title?: string; children: React.ReactNode }) {
   return (
-    <section className="rounded-lg border border-gray-200 bg-surface">
+    <section className="card">
       {title && (
-        <header className="border-b border-gray-200 px-5 py-2 text-xs font-semibold uppercase tracking-wider text-gray-500">
+        <header className="eyebrow border-b border-line px-5 py-2">
           {title}
         </header>
       )}
@@ -277,76 +278,64 @@ function InviteModal({
   }
 
   return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
-      role="dialog"
-      aria-modal="true"
-      onClick={onClose}
-    >
-      <div
-        className="w-full max-w-md rounded-lg bg-surface shadow-xl"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <div className="border-b border-gray-200 px-5 py-3">
-          <h3 className="text-base font-medium text-gray-900">Invite a member</h3>
-        </div>
-        <div className="px-5 py-4 space-y-4">
+    <ModalShell title="Invite a member" onClose={onClose} closeDisabled={submitting}>
+        <div className="sheet-body space-y-4">
           {!lastInvite && (
             <>
               <label className="block text-sm">
-                <div className="font-medium text-gray-700 mb-1">Role</div>
+                <div className="font-medium text-body mb-1">Role</div>
                 <select
                   value={role}
                   onChange={(e) => setRole(e.target.value as HouseholdRole)}
-                  className="w-full rounded-md border border-gray-300 px-3 py-2 text-sm focus:border-indigo-500 focus:outline-none"
+                  className="input w-full"
                 >
                   <option value="contributor">Contributor (can add shared budgets/goals)</option>
                   <option value="view_only">View-only (read-only access)</option>
                 </select>
               </label>
-              <p className="text-xs text-gray-500">
+              <p className="text-xs text-sub">
                 Mints a one-time token. Share it with the invitee — they accept on /signup (invite-only
                 instances) or via the household-join modal in the scope picker.
               </p>
               {error && (
-                <div className="rounded-md border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700">{error}</div>
+                <div className="note note-error">{error}</div>
               )}
             </>
           )}
 
           {lastInvite && (
             <div className="space-y-2">
-              <div className="text-sm font-medium text-gray-800">Invite created!</div>
-              <p className="text-xs text-gray-500">
+              <div className="text-sm font-medium text-ink">Invite created!</div>
+              <p className="text-xs text-sub">
                 Share this token. Brand-new users sign up at /signup with it; existing users can
                 accept via the household-join modal in the scope picker.
               </p>
               <div className="flex items-center gap-2">
-                <code className="flex-1 rounded bg-gray-50 px-2 py-1.5 font-mono text-xs text-gray-800 break-all">
+                <code className="flex-1 rounded bg-muted px-2 py-1.5 font-mono text-xs text-ink break-all">
                   {lastInvite.token}
                 </code>
                 <button
                   type="button"
                   onClick={() => void copyToken()}
-                  className="inline-flex items-center gap-1 rounded-md border border-gray-300 px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                  className="btn btn-sm"
                 >
                   {copied ? <Check size={14} /> : <Copy size={14} />}
                   {copied ? 'Copied' : 'Copy'}
                 </button>
               </div>
-              <div className="text-[11px] text-gray-400">
+              <div className="text-[11px] text-soft">
                 Expires <TimeAgo when={lastInvite.invite.expires_at} />.
               </div>
             </div>
           )}
         </div>
-        <div className="flex items-center justify-end gap-2 border-t border-gray-200 px-5 py-3">
+        <div className="sheet-foot">
           {!lastInvite && (
             <button
               type="button"
               onClick={() => void mint()}
               disabled={submitting}
-              className="rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700 disabled:opacity-40"
+              className="btn btn-primary"
             >
               {submitting ? 'Minting…' : 'Mint invite'}
             </button>
@@ -354,12 +343,11 @@ function InviteModal({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-md border border-gray-300 px-3 py-1.5 text-sm font-medium text-gray-700 hover:bg-gray-50"
+            className="btn"
           >
             {lastInvite ? 'Done' : 'Cancel'}
           </button>
         </div>
-      </div>
-    </div>
+    </ModalShell>
   )
 }

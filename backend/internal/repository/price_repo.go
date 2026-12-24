@@ -24,7 +24,8 @@ type PriceRepository interface {
 	LatestDates(ctx context.Context, assetIDs []int64) (map[int64]time.Time, error)
 
 	// ListHistory returns prices for (assetID, quoteAssetID) ordered by
-	// as_of ASC, within [from, to). Used by the net-worth trend chart.
+	// as_of ASC, within [from, to). When two share an as_of, the one
+	// LatestPriceAt picks comes last. Used by the net-worth trend chart.
 	ListHistory(ctx context.Context, assetID, quoteAssetID int64, from, to time.Time) ([]model.Price, error)
 
 	// Insert appends one price observation, idempotently. The unique index
@@ -83,7 +84,7 @@ func (r *priceRepo) ListHistory(ctx context.Context, assetID, quoteAssetID int64
 	var rows []model.Price
 	if err := r.db.WithContext(ctx).
 		Where("asset_id = ? AND quote_asset_id = ? AND as_of >= ? AND as_of < ?", assetID, quoteAssetID, from, to).
-		Order("as_of ASC").
+		Order("as_of ASC, id DESC").
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}

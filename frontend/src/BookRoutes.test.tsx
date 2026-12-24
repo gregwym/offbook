@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from 'vitest'
+import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { MemoryRouter, useLocation, useNavigate } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
@@ -153,14 +153,19 @@ function expectHouseholdNav(activeHref: string, activeLabel: string) {
   expect(navLink(activeLabel)).toHaveAttribute('aria-current', 'page')
 }
 
-function clickScope(label: 'Personal' | 'Household') {
+function openBooks() {
   const aside = document.querySelector('aside')
   if (!aside) throw new Error('sidebar not found')
-  fireEvent.click(within(aside).getByRole('button', { name: new RegExp(label) }))
+  fireEvent.click(within(aside).getByRole('button', { name: /^Switch book/ }))
+  return screen.getByRole('menu', { name: 'Books' })
+}
+
+function clickScope(label: 'Personal' | 'Household') {
+  fireEvent.click(within(openBooks()).getByRole('menuitemradio', { name: label }))
 }
 
 function openJoinModal(): HTMLElement {
-  fireEvent.click(screen.getByRole('button', { name: /Create or join/i }))
+  fireEvent.click(within(openBooks()).getByRole('menuitem', { name: /Create or join/i }))
   return screen.getByRole('dialog')
 }
 
@@ -174,6 +179,9 @@ beforeEach(() => {
 })
 
 describe('book routes', () => {
+  // The routes load their pages lazily; a cold import can outlast findBy.
+  beforeAll(() => Promise.all([import('./pages/AccountsPage'), import('./pages/InsightsPage')]))
+
   it('HouseholdDeepLinks: opens and refreshes /h/budgets in the household book without personal requests', async () => {
     installBookHandlers({ active: 'personal' })
     const first = renderAt('/h/budgets')
@@ -181,7 +189,7 @@ describe('book routes', () => {
     expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'New shared budget' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /^New budget$/ })).toBeNull()
-    expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('$900.00').length).toBeGreaterThan(0)
     expectHouseholdNav('/h/budgets', 'Budgets')
     expect(path()).toBe('/h/budgets')
     expect(requested('GET', '/budgets?scope=household')).toBe(true)
@@ -270,7 +278,7 @@ describe('book routes', () => {
     const second = renderAt('/budgets')
     expect(await screen.findByRole('heading', { name: 'Budgets' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'New budget' })).toBeInTheDocument()
-    expect(screen.getAllByText('500.00 USD').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('$500.00').length).toBeGreaterThan(0)
     expect(screen.queryByRole('heading', { name: 'Shared budgets' })).toBeNull()
     expectPersonalNav('/budgets', 'Budgets')
     expect(path()).toBe('/budgets')
@@ -298,7 +306,7 @@ describe('book routes', () => {
 
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     await waitFor(() => expect(path()).toBe('/insights'))
-    expect(await screen.findAllByText('10,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$10,000.00')).not.toHaveLength(0)
     expectPersonalNav('/insights', 'Insights')
     expect(requested('GET', '/dashboard/summary')).toBe(true)
     expect(requested('GET', '/dashboard/summary?scope=household')).toBe(false)
@@ -310,7 +318,7 @@ describe('book routes', () => {
     const second = renderAt('/h/dashboard')
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     await waitFor(() => expect(path()).toBe('/h/insights'))
-    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
     expectHouseholdNav('/h/insights', 'Insights')
     expect(requested('GET', '/dashboard/summary?scope=household')).toBe(true)
     expect(requested('GET', '/dashboard/summary')).toBe(false)
@@ -399,7 +407,7 @@ describe('book routes', () => {
     await waitFor(() => expect(path()).toBe('/h/insights'))
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     expectHouseholdNav('/h/insights', 'Insights')
-    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
     accounts.unmount()
 
     requests = []
@@ -411,7 +419,7 @@ describe('book routes', () => {
     await waitFor(() => expect(path()).toBe('/insights'))
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     expectPersonalNav('/insights', 'Insights')
-    expect(await screen.findAllByText('10,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$10,000.00')).not.toHaveLength(0)
   })
 
   it('SwitchAndBack: a failed switch stays on the original book and shows its error', async () => {
@@ -461,8 +469,8 @@ describe('book routes', () => {
     releaseBudgets()
     await new Promise((resolve) => setTimeout(resolve, 20))
     expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
-    expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
-    expect(screen.queryByText('500.00 USD')).toBeNull()
+    expect(screen.getAllByText('$900.00').length).toBeGreaterThan(0)
+    expect(screen.queryByText('$500.00')).toBeNull()
   })
 
   it('NoHousehold: opening a household link redirects to the personal safe entry without household requests or PATCH', async () => {
@@ -567,7 +575,7 @@ describe('book routes', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     expect(await screen.findByRole('heading', { name: 'Shared budgets' })).toBeInTheDocument()
     expect(await screen.findByRole('button', { name: 'New shared budget' })).toBeInTheDocument()
-    expect(screen.getAllByText('900.00 USD').length).toBeGreaterThan(0)
+    expect(screen.getAllByText('$900.00').length).toBeGreaterThan(0)
     expectHouseholdNav('/h/budgets', 'Budgets')
     expect(path()).toBe('/h/budgets')
     expect(requested('GET', '/budgets?scope=household')).toBe(true)
@@ -603,7 +611,7 @@ describe('book routes', () => {
     await waitFor(() => expect(path()).toBe('/h/insights'))
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     expectHouseholdNav('/h/insights', 'Insights')
-    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(countRequested('POST', '/household')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(2)
@@ -624,7 +632,7 @@ describe('book routes', () => {
     await waitFor(() => expect(path()).toBe('/h/insights'))
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     expectHouseholdNav('/h/insights', 'Insights')
-    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(2)
@@ -737,7 +745,7 @@ describe('book routes', () => {
     await waitFor(() => expect(path()).toBe('/h/insights'))
     expect(await screen.findByRole('heading', { name: 'Insights' })).toBeInTheDocument()
     expectHouseholdNav('/h/insights', 'Insights')
-    expect(await screen.findAllByText('20,000.00 USD')).not.toHaveLength(0)
+    expect(await screen.findAllByText('$20,000')).not.toHaveLength(0)
     expect(screen.queryByRole('dialog')).toBeNull()
     expect(countRequested('POST', '/invites/synthetic-token/accept')).toBe(1)
     expect(countRequested('GET', '/me/scope')).toBe(3)

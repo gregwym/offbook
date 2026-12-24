@@ -1,19 +1,23 @@
 import {
-  Home,
+  ChartPie,
+  ChevronDown,
+  ChevronsUpDown,
+  Ellipsis,
   LayoutDashboard,
   LogOut,
-  Menu,
-  PiggyBank,
-  Receipt,
+  Palette,
+  ReceiptText,
   Settings,
   Target,
-  Users,
+  UserPlus,
+  UserRound,
+  UsersRound,
   Wallet,
-  X,
 } from 'lucide-react'
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { Navigate, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom'
 import { HouseholdJoinModal } from './HouseholdJoinModal'
+import { Menu, type MenuItem } from './Menu'
 import { OffbookMark } from './OffbookMark'
 import { ReconnectBanner } from './ReconnectBanner'
 import { useAuthStore } from '../store/authStore'
@@ -33,9 +37,9 @@ type NavItem = { to: string; label: string; icon: typeof LayoutDashboard }
 const PERSONAL_NAV: NavItem[] = [
   { to: '/insights',      label: 'Insights',      icon: LayoutDashboard },
   { to: '/accounts',      label: 'Accounts',      icon: Wallet },
-  { to: '/transactions',  label: 'Transactions',  icon: Receipt },
-  { to: '/budgets',       label: 'Budgets',       icon: Target },
-  { to: '/savings-goals', label: 'Goals',         icon: PiggyBank },
+  { to: '/transactions',  label: 'Transactions',  icon: ReceiptText },
+  { to: '/budgets',       label: 'Budgets',       icon: ChartPie },
+  { to: '/savings-goals', label: 'Goals',         icon: Target },
   { to: '/settings',      label: 'Settings',      icon: Settings },
 ]
 
@@ -43,14 +47,15 @@ const PERSONAL_NAV: NavItem[] = [
 // the user has an active membership AND has picked household scope.
 const HOUSEHOLD_NAV: NavItem[] = [
   { to: '/h/insights',  label: 'Insights',     icon: LayoutDashboard },
-  { to: '/h/budgets',   label: 'Budgets',      icon: Target },
-  { to: '/h/goals',     label: 'Goals',        icon: PiggyBank },
-  { to: '/h/members',   label: 'Members',      icon: Users },
+  { to: '/h/budgets',   label: 'Budgets',      icon: ChartPie },
+  { to: '/h/goals',     label: 'Goals',        icon: Target },
+  { to: '/h/members',   label: 'Members',      icon: UsersRound },
   { to: '/h/settings',  label: 'Settings',     icon: Settings },
 ]
 
 export function AppShell() {
   const { active, available, householdId, hydrated, loading, error, hydrate, setScope, syncActive } = useScopeStore()
+  const user = useAuthStore((s) => s.user)
   const signout = useAuthStore((s) => s.signout)
   const navigate = useNavigate()
   const { pathname } = useLocation()
@@ -81,8 +86,6 @@ export function AppShell() {
   }, [hydrated, householdUnavailable, active, effective, syncActive])
 
   const [joinOpen, setJoinOpen] = useState(false)
-  const [drawerOpen, setDrawerOpen] = useState(false)
-  const closeDrawer = () => setDrawerOpen(false)
 
   const handleSignout = async () => {
     await signout()
@@ -103,16 +106,16 @@ export function AppShell() {
   if (!hydrated) {
     if (error && !loading) {
       return (
-        <div className="flex h-screen w-screen items-center justify-center bg-gray-50 px-4">
-          <div role="alert" className="max-w-sm rounded-lg border border-gray-200 bg-surface p-6 text-center">
-            <p className="text-sm font-medium text-gray-900">Couldn't load your books</p>
-            <p className="mt-1 text-xs text-gray-500">
+        <div className="flex h-dvh w-screen items-center justify-center px-4">
+          <div role="alert" className="card max-w-sm p-6 text-center">
+            <p className="text-sm font-medium text-ink">Couldn't load your books</p>
+            <p className="mt-1 text-xs text-sub">
               We couldn't check which books are available. Try again.
             </p>
             <button
               type="button"
               onClick={() => void hydrate()}
-              className="mt-4 rounded-md bg-indigo-600 px-3 py-1.5 text-sm font-medium text-white hover:bg-indigo-700"
+              className="btn btn-primary mt-4"
             >
               Retry
             </button>
@@ -121,7 +124,7 @@ export function AppShell() {
       )
     }
     return (
-      <div className="flex h-screen w-screen items-center justify-center bg-gray-50 text-sm text-gray-400">
+      <div className="flex h-dvh w-screen items-center justify-center text-soft">
         Loading…
       </div>
     )
@@ -132,182 +135,170 @@ export function AppShell() {
   }
 
   const pageReady = active === effective
-  const items = effective === SCOPE_HOUSEHOLD ? HOUSEHOLD_NAV : PERSONAL_NAV
-  const canSwitch = available.includes(SCOPE_HOUSEHOLD)
+  const household = effective === SCOPE_HOUSEHOLD
+  const items = household ? HOUSEHOLD_NAV : PERSONAL_NAV
+  const BookIcon = household ? UsersRound : UserRound
+  const bookName = household ? 'Household' : 'Personal'
+  // The dock holds five. When the book has more pages, the rest go under More.
+  const docked = items.length > 5 ? items.slice(0, 4) : items
+  const more = items.slice(docked.length)
 
-  const sidebar = (
-    <>
-      <div className="flex items-center justify-between px-6 py-5">
-        <span className="inline-flex items-center gap-2 text-lg font-semibold text-gray-900">
-          <OffbookMark size={28} />
-          Offbook
-        </span>
-        {/* Close button only visible inside the mobile drawer. */}
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(false)}
-          aria-label="Close menu"
-          className="-mr-2 inline-flex h-11 w-11 items-center justify-center rounded-md text-gray-500 hover:bg-gray-100 hover:text-gray-900 md:hidden"
-        >
-          <X size={20} />
-        </button>
-      </div>
-      {canSwitch ? (
-        <ScopePicker active={effective} onChange={(next) => void handleSwitch(next)} />
-      ) : (
-        hydrated && <JoinCTA onClick={() => setJoinOpen(true)} />
-      )}
-      <nav className="flex-1 space-y-1 px-3 pb-4 overflow-y-auto">
-        {items.map(({ to, label, icon: Icon }) => (
-          <NavLink
-            key={to}
-            to={to}
-            onClick={closeDrawer}
-            className={({ isActive }) =>
-              [
-                // min-h-[44px] enforces the iOS HIG tap-target on mobile.
-                // md:min-h-0 hands the height back to py-2 on desktop so
-                // the sidebar isn't extra tall.
-                'flex min-h-[44px] items-center gap-3 rounded-md px-3 py-2 text-sm font-medium transition md:min-h-0',
-                isActive
-                  ? 'bg-indigo-50 text-indigo-700'
-                  : 'text-gray-600 hover:bg-gray-100 hover:text-gray-900',
-              ].join(' ')
-            }
-          >
-            <Icon size={18} />
-            {label}
-          </NavLink>
-        ))}
-      </nav>
-      <div className="border-t border-gray-200 p-3">
-        <button
-          type="button"
-          onClick={() => void handleSignout()}
-          className="flex min-h-[44px] w-full items-center gap-2 rounded-md px-3 py-2 text-sm font-medium text-gray-600 hover:bg-gray-100 hover:text-gray-900 md:min-h-0"
-        >
-          <LogOut size={16} />
-          Sign out
-        </button>
-      </div>
-    </>
+  const books: MenuItem[] = [
+    {
+      key: 'personal',
+      label: <><UserRound size={17} aria-hidden="true" />Personal</>,
+      checked: !household,
+      onSelect: () => void handleSwitch(SCOPE_PERSONAL),
+    },
+    available.includes(SCOPE_HOUSEHOLD)
+      ? {
+          key: 'household',
+          label: <><UsersRound size={17} aria-hidden="true" />Household</>,
+          checked: household,
+          onSelect: () => void handleSwitch(SCOPE_HOUSEHOLD),
+        }
+      : {
+          key: 'join',
+          label: <><UserPlus size={17} aria-hidden="true" />Create or join a household</>,
+          onSelect: () => setJoinOpen(true),
+        },
+  ]
+  const account: MenuItem[] = [
+    {
+      key: 'appearance',
+      label: <><Palette size={17} aria-hidden="true" />Appearance</>,
+      onSelect: () => navigate('/settings#appearance'),
+    },
+    {
+      key: 'signout',
+      label: <><LogOut size={17} aria-hidden="true" />Sign out</>,
+      onSelect: () => void handleSignout(),
+    },
+  ]
+  const avatar = (
+    <span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-[#f6dfcc] text-xs font-semibold uppercase text-[#774527]">
+      {user?.email ? user.email.slice(0, 1) : <UserRound size={16} />}
+    </span>
+  )
+
+  const railLink = ({ to, label, icon: Icon }: NavItem) => (
+    <NavLink
+      key={to}
+      to={to}
+      title={label}
+      className="group flex min-h-11 items-center gap-4 rounded-xl px-3 font-medium text-rail-ink transition-colors hover:bg-rail-active/60 hover:text-white aria-[current=page]:bg-rail-active aria-[current=page]:text-white max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
+    >
+      <Icon size={20} aria-hidden="true" className="shrink-0 group-aria-[current=page]:text-[#a99aff]" />
+      <span className="max-lg:sr-only">{label}</span>
+    </NavLink>
   )
 
   return (
-    <div className="flex min-h-dvh bg-gray-50 [--app-header-height:3.8125rem] md:[--app-header-height:0px]">
-      {/* Desktop sidebar (md+). Always visible, takes its slot in the flex row. */}
-      <aside className="sticky top-0 hidden h-dvh w-60 shrink-0 flex-col self-start border-r border-gray-200 bg-surface md:flex">
-        {sidebar}
-      </aside>
-
-      {/* Mobile drawer (< md). Conditionally rendered overlay + slide-in panel. */}
-      {drawerOpen && (
-        <>
-          <div
-            onClick={() => setDrawerOpen(false)}
-            aria-hidden="true"
-            className="fixed inset-0 z-40 bg-black/40 md:hidden"
+    <div className="flex min-h-dvh">
+      {/* Computer: icons with names. Tablet: icons only. Phone: the bar below. */}
+      <aside className="sticky top-0 hidden h-dvh w-[4.75rem] shrink-0 flex-col self-start bg-rail px-3 pb-4 pt-7 md:flex lg:w-[13.875rem] lg:px-4">
+        <NavLink to={items[0].to} aria-label="Offbook" className="mb-7 flex items-center gap-3 self-center text-[1.4375rem] font-semibold tracking-[-0.05em] text-white lg:mb-9 lg:self-start lg:px-3">
+          <OffbookMark size={34} bare />
+          <span className="max-lg:hidden">Offbook</span>
+        </NavLink>
+        <div className="mb-6 flex flex-col">
+          <Menu
+            label="Books"
+            triggerLabel={`Switch book · ${bookName}`}
+            title={bookName}
+            align="start"
+            triggerClassName="flex min-h-11 items-center gap-2.5 rounded-xl border border-white/15 px-3 font-medium text-white hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
+            trigger={<>
+              <BookIcon size={19} aria-hidden="true" className="text-rail-ink" />
+              <span className="max-lg:hidden">{bookName}</span>
+              <ChevronsUpDown size={15} aria-hidden="true" className="ml-auto text-rail-ink max-lg:hidden" />
+            </>}
+            items={books}
           />
-          <aside
-            role="dialog"
-            aria-modal="true"
-            aria-label="Navigation"
-            className="fixed inset-y-0 left-0 z-50 flex w-64 max-w-[80vw] flex-col border-r border-gray-200 bg-surface shadow-xl md:hidden"
-          >
-            {sidebar}
-          </aside>
-        </>
-      )}
+        </div>
+        <nav aria-label="Main" className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto">
+          {items.map((item, i) => (
+            <div key={item.to} className={`flex flex-col ${i === items.length - 1 ? 'mt-auto pt-2' : ''}`}>{railLink(item)}</div>
+          ))}
+        </nav>
+        <div className="mt-3 flex flex-col border-t border-white/10 pt-3">
+          <Menu
+            label="Account"
+            triggerLabel="Account menu"
+            align="start"
+            triggerClassName="flex min-h-12 items-center gap-3 rounded-xl px-2 text-left hover:bg-rail-active/60 max-lg:size-12 max-lg:justify-center max-lg:self-center max-lg:p-0"
+            trigger={<>
+              {avatar}
+              <span className="min-w-0 flex-1 truncate text-[0.8125rem] text-rail-ink max-lg:hidden">{user?.email ?? 'Account'}</span>
+              <Ellipsis size={16} aria-hidden="true" className="shrink-0 text-rail-ink max-lg:hidden" />
+            </>}
+            header={user?.email}
+            items={account}
+          />
+        </div>
+      </aside>
 
       {/* The document scrolls vertically. Clip stray horizontal overflow
           without creating another scroll container for sticky elements. */}
       <main className="relative min-w-0 flex-1 overflow-x-clip">
-        {/* Mobile top bar with hamburger + brand. Hidden md+ since the
-            sidebar already shows the brand. */}
-        <div className="sticky top-0 z-30 flex h-(--app-header-height) items-center gap-2 border-b border-gray-200 bg-surface px-3 md:hidden">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Open menu"
-            aria-expanded={drawerOpen}
-            className="inline-flex h-11 w-11 items-center justify-center rounded-md text-gray-700 hover:bg-gray-100"
-          >
-            <Menu size={22} />
-          </button>
-          <span className="inline-flex items-center gap-2 text-base font-semibold text-gray-900">
-            <OffbookMark size={24} />
-            Offbook
-          </span>
+        <div className="flex items-center justify-between px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] md:hidden">
+          <Menu
+            label="Books"
+            triggerLabel={`Switch book · ${bookName}`}
+            align="start"
+            triggerClassName="-ml-1 flex min-h-11 items-center gap-2.5 rounded-xl px-1 font-medium text-ink"
+            trigger={<>
+              <span className="grid size-8 place-items-center rounded-[0.625rem] bg-[#16182e]"><OffbookMark size={22} bare /></span>
+              {bookName}
+              <ChevronDown size={16} aria-hidden="true" className="text-sub" />
+            </>}
+            items={books}
+          />
+          <Menu label="Account" triggerLabel="Account menu" triggerClassName="grid size-11 place-items-center" trigger={avatar} header={user?.email} items={account} />
         </div>
-        {/* Tighter horizontal padding on mobile so narrow viewports actually
-            get usable width. The mx-auto + max-w-6xl still caps wide layouts. */}
-        <div className="mx-auto max-w-6xl px-4 py-4 md:px-8 md:py-8">
+        <div className="mx-auto max-w-[87.5rem] px-4 pb-[calc(6rem+env(safe-area-inset-bottom))] pt-2 md:px-6 md:pb-10 md:pt-7 lg:px-8 lg:pt-9 xl:px-11">
           {pageReady ? (
             <>
               {/* Plaid surfaces are personal-scope only (AGENTS.md), so the
                   reconnect prompt is too (#641). */}
-              {effective === SCOPE_PERSONAL && <ReconnectBanner />}
+              {!household && <ReconnectBanner />}
               {/* Keying by book remounts the page on a switch so an open
                   form or late response from the previous book is dropped. */}
               <Outlet key={effective} />
             </>
           ) : (
-            <div className="flex h-full min-h-[60vh] items-center justify-center text-sm text-gray-400">
-              Loading…
-            </div>
+            <div className="flex min-h-[60vh] items-center justify-center text-soft">Loading…</div>
           )}
         </div>
       </main>
+
+      <nav
+        aria-label="Main"
+        className="fixed inset-x-0 bottom-0 z-30 flex border-t border-line bg-surface/95 px-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom))] pt-1.5 backdrop-blur-lg md:hidden"
+      >
+        {docked.map(({ to, label, icon: Icon }) => (
+          <NavLink key={to} to={to} className={`${DOCK} aria-[current=page]:font-semibold aria-[current=page]:text-accent`}>
+            <Icon size={21} aria-hidden="true" />
+            {label}
+          </NavLink>
+        ))}
+        {more.length > 0 && (
+          <Menu
+            label="More pages"
+            triggerLabel="More"
+            triggerClassName={`${DOCK} ${more.some((item) => pathname.startsWith(item.to)) ? 'font-semibold text-accent' : ''}`}
+            trigger={<><Ellipsis size={21} aria-hidden="true" />More</>}
+            items={more.map(({ to, label, icon: Icon }) => ({
+              key: to,
+              label: <><Icon size={18} aria-hidden="true" />{label}</>,
+              onSelect: () => navigate(to),
+            }))}
+          />
+        )}
+      </nav>
       {joinOpen && <HouseholdJoinModal onClose={() => setJoinOpen(false)} />}
     </div>
   )
 }
 
-// JoinCTA replaces the scope picker when the user belongs to no household.
-// Clicking it opens the create-or-join modal. Once a membership exists,
-// the regular two-pill switcher renders instead.
-function JoinCTA({ onClick }: { onClick: () => void }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className="mx-3 mb-3 flex w-[calc(100%-1.5rem)] items-center gap-2 rounded-md border border-dashed border-indigo-300 bg-indigo-50/50 px-3 py-2 text-left text-xs text-indigo-700 hover:bg-indigo-50"
-    >
-      <Home size={14} className="shrink-0" />
-      <span className="leading-tight">
-        <span className="font-medium block">Create or join</span>
-        <span className="text-[10px] text-indigo-500">a household</span>
-      </span>
-    </button>
-  )
-}
-
-// ScopePicker is a binary toggle between personal (👤) and household (🏠).
-// Hidden when the user has no household membership.
-function ScopePicker({ active, onChange }: { active: Scope; onChange: (s: Scope) => void }) {
-  const opts: Array<{ key: Scope; emoji: string; label: string }> = [
-    { key: SCOPE_PERSONAL,  emoji: '\u{1F464}', label: 'Personal' },
-    { key: SCOPE_HOUSEHOLD, emoji: '\u{1F3E0}', label: 'Household' },
-  ]
-  return (
-    <div className="mx-3 mb-3 flex rounded-md border border-gray-200 bg-gray-50 p-1">
-      {opts.map((o) => (
-        <button
-          key={o.key}
-          type="button"
-          onClick={() => onChange(o.key)}
-          aria-pressed={active === o.key}
-          className={[
-            'min-h-[44px] flex-1 rounded px-2 py-1 text-xs font-medium transition md:min-h-0',
-            active === o.key
-              ? 'bg-surface text-gray-900 shadow-sm'
-              : 'text-gray-500 hover:text-gray-700',
-          ].join(' ')}
-        >
-          <span className="mr-1">{o.emoji}</span>
-          {o.label}
-        </button>
-      ))}
-    </div>
-  )
-}
+const DOCK = 'flex min-h-12 min-w-0 flex-1 flex-col items-center justify-center gap-1 rounded-lg text-[0.65625rem] font-medium text-sub'

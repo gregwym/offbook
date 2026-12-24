@@ -38,28 +38,28 @@ export function PriceSettingsSection() {
 
   if (!settings) {
     return (
-      <section className="rounded-lg border border-gray-200 bg-surface px-5 py-6 text-sm text-gray-400">
+      <section className="card px-5 py-6 text-sm text-soft">
         {error ?? 'Loading price settings…'}
       </section>
     )
   }
 
   return (
-    <section className="rounded-lg border border-gray-200 bg-surface">
-      <div className="flex items-center justify-between border-b border-gray-200 px-5 py-3">
+    <section className="card">
+      <div className="flex items-center justify-between border-b border-line px-5 py-3">
         <div className="flex items-center gap-2">
-          <RefreshCw size={16} className="text-gray-500" />
-          <h2 className="text-base font-medium text-gray-900">Market Prices</h2>
+          <RefreshCw size={16} className="text-sub" />
+          <h2 className="text-base font-medium text-ink">Market Prices</h2>
         </div>
         {savedFlash && (
-          <span className="inline-flex items-center gap-1 text-xs text-emerald-700">
+          <span className="inline-flex items-center gap-1 text-xs text-gain">
             <Check size={14} /> Saved
           </span>
         )}
       </div>
 
       {error && (
-        <div className="mx-5 mt-3 rounded-md border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">
+        <div className="note note-error mx-5 mt-3">
           {error}
         </div>
       )}
@@ -74,12 +74,12 @@ export function PriceSettingsSection() {
             disabled={saving}
           />
           <span>
-            <span className="font-medium text-gray-800">Refresh prices automatically (daily)</span>
-            <span className="mt-0.5 block text-xs text-gray-500">
+            <span className="font-medium text-ink">Refresh prices automatically (daily)</span>
+            <span className="mt-0.5 block text-xs text-sub">
               Saves each day’s closing price overnight, from the day you first bought a holding. An older
               purchase you add later gets its prices within minutes.
             </span>
-            <span className="mt-0.5 block text-xs text-gray-500">
+            <span className="mt-0.5 block text-xs text-sub">
               Sends only symbols and dates to CoinGecko and Coinbase (crypto), Frankfurter
               (ECB exchange rates), Yahoo Finance (stocks and funds) and, when the server has a key,
               Alpha Vantage for what Yahoo leaves out.

@@ -17,7 +17,7 @@ export function SettingsPage() {
   return (
     <div className="space-y-8">
       <div>
-        <h1 className="text-2xl font-semibold text-gray-900">Settings</h1>
+        <h1 className="text-2xl font-semibold text-ink">Settings</h1>
       </div>
       <AppearanceSection />
       <CategoriesSection />

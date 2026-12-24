@@ -4,10 +4,10 @@ export function Field({ label, hint, children }: { label: string; hint?: ReactNo
   return (
     <div className="block text-sm">
       <label className="block">
-        <span className="mb-1 block font-medium text-gray-700">{label}</span>
+        <span className="mb-1 block font-medium text-body">{label}</span>
         {children}
       </label>
-      {hint && <p className="mt-1 text-xs text-gray-500">{hint}</p>}
+      {hint && <p className="mt-1 text-xs text-sub">{hint}</p>}
     </div>
   )
 }

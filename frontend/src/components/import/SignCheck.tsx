@@ -54,7 +54,7 @@ export function SignCheck({
   return (
     <div
       role={suspicious ? 'alert' : undefined}
-      className={`rounded-md border px-3 py-2 text-sm ${suspicious ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-gray-200 bg-gray-50 text-gray-700'}`}
+      className={`rounded-md border px-3 py-2 text-sm ${suspicious ? 'border-warn/30 bg-warn-wash text-warn' : 'border-line bg-muted text-body'}`}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <p>
@@ -73,7 +73,7 @@ export function SignCheck({
         </p>
       )}
       {split && (
-        <p className="mt-1 text-xs text-gray-500">
+        <p className="mt-1 text-xs text-sub">
           Amounts read from {result.mapping.debit ? `“${result.mapping.debit}” as money out` : ''}
           {result.mapping.debit && result.mapping.credit ? ' and ' : ''}
           {result.mapping.credit ? `“${result.mapping.credit}” as money in` : ''}.

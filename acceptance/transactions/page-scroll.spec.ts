@@ -41,8 +41,7 @@ test('account and transaction rows share document scroll and fit on a phone', as
   if (!viewport) throw new Error('Expected a browser viewport')
   const mobile = viewport.width < 768
   const navigate = async (name: string) => {
-    if (mobile) await page.getByRole('button', { name: 'Open menu' }).click()
-    await page.getByRole('link', { name, exact: true }).click()
+    await page.getByRole('navigation', { name: 'Main' }).getByRole('link', { name, exact: true }).click()
   }
 
   await navigate('Accounts')
@@ -70,8 +69,8 @@ test('account and transaction rows share document scroll and fit on a phone', as
   const bulk = main.getByRole('region', { name: 'Bulk actions' })
   await expect(bulk).toBeInViewport()
   if (mobile) {
-    const menuBottom = await page.getByRole('button', { name: 'Open menu' }).evaluate((el) => el.getBoundingClientRect().bottom)
-    expect(await bulk.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(menuBottom)
+    const dockTop = await page.getByRole('navigation', { name: 'Main' }).evaluate((el) => el.getBoundingClientRect().top)
+    expect(await bulk.evaluate((el) => el.getBoundingClientRect().bottom)).toBeLessThanOrEqual(dockTop)
   }
   await bulk.getByRole('button', { name: 'Clear' }).click()
   await page.evaluate(() => window.scrollTo(0, 0))

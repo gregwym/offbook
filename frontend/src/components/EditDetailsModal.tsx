@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { updateTransaction } from '../api/transactions'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
@@ -28,12 +28,6 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
   const [showSources, setShowSources] = useState(false)
   const fromBank = tx.source === 'plaid' || tx.source === 'csv' || tx.source === 'pdf'
 
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
-  }, [onClose])
-
   const save = async () => {
     // Send only what changed: re-sending an untouched bank merchant would pin
     // it. Blank (not null — null means "leave alone") clears a field.
@@ -59,27 +53,26 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
   }
 
   return (
-    <ModalShell sheet aria-labelledby="edit-details-title">
+    <ModalShell
+      title="Edit details"
+      sub={<><DateDisplay value={tx.transaction_date} /> · <AmountDisplay amount={tx.amount} currency={currency} inflow /></>}
+      onClose={onClose}
+      closeDisabled={saving}
+    >
       <form className="contents" onSubmit={(e) => { e.preventDefault(); void save() }}>
-        <div className="border-b border-gray-200 px-5 py-3">
-          <div id="edit-details-title" className="text-lg font-semibold text-gray-900">Edit details</div>
-          <div className="text-sm text-gray-600">
-            <DateDisplay value={tx.transaction_date} /> · <AmountDisplay amount={tx.amount} currency={currency} signed />
-          </div>
-        </div>
-        <div className="space-y-4 px-5 py-4">
+        <div className="sheet-body space-y-5">
           {tx.description && (
             <div>
-              <div className="text-xs font-medium text-gray-500">{fromBank ? 'Bank description' : 'Description'}</div>
-              <div className="break-words font-mono text-sm text-gray-800">{tx.description}</div>
+              <div className="text-xs font-medium text-sub">{fromBank ? 'Bank description' : 'Description'}</div>
+              <div className="break-words font-mono text-sm text-ink">{tx.description}</div>
             </div>
           )}
           <details onToggle={(e) => setShowSources(e.currentTarget.open)}>
-            <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-indigo-700 hover:underline">Sources</summary>
+            <summary className="min-h-10 cursor-pointer py-2 text-sm font-medium text-accent hover:underline">Sources</summary>
             {showSources && <SourceRecordList accountID={tx.account_id} transactionID={tx.id} />}
           </details>
           <div>
-            <label htmlFor="edit-details-merchant" className="text-sm font-medium text-gray-700">Merchant</label>
+            <label htmlFor="edit-details-merchant" className="text-sm font-medium text-body">Merchant</label>
             <input
               id="edit-details-merchant"
               aria-describedby="edit-details-merchant-hint"
@@ -87,16 +80,16 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
               onChange={(e) => setMerchant(e.target.value)}
               maxLength={MAX_MERCHANT_LENGTH}
               placeholder={fromBank ? 'Use the bank’s name' : 'e.g. Blue Bottle Coffee'}
-              className="mt-1 block min-h-10 w-full rounded border border-gray-300 px-2 text-sm"
+              className="input mt-1 block w-full"
             />
-            <p id="edit-details-merchant-hint" className="mt-1 text-xs text-gray-500">
+            <p id="edit-details-merchant-hint" className="mt-1 text-xs text-sub">
               {fromBank
                 ? 'Your name stays when the bank syncs again and isn’t changed by rules. Clear it to go back to the bank’s name.'
                 : 'Shown in the list and in Top merchants. Rules won’t rename it.'}
             </p>
           </div>
           <div>
-            <label htmlFor="edit-details-notes" className="text-sm font-medium text-gray-700">Notes</label>
+            <label htmlFor="edit-details-notes" className="text-sm font-medium text-body">Notes</label>
             <textarea
               id="edit-details-notes"
               value={notes}
@@ -104,17 +97,17 @@ export function EditDetailsModal({ tx, currency, onClose, onSaved }: Props) {
               maxLength={MAX_NOTES_LENGTH}
               rows={3}
               placeholder="Add a note for yourself"
-              className="mt-1 block w-full rounded border border-gray-300 px-2 py-1.5 text-sm"
+              className="input mt-1 block w-full"
             />
           </div>
-          {error && <div role="alert" className="rounded border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-700">{error}</div>}
+          {error && <div role="alert" className="note note-error">{error}</div>}
         </div>
-        <div className="flex flex-wrap justify-end gap-2 border-t border-gray-200 px-5 py-3">
-          <button type="button" onClick={onClose} className="min-h-10 rounded border border-gray-300 px-4 text-sm">Cancel</button>
+        <div className="sheet-foot">
+          <button type="button" onClick={onClose} className="btn">Cancel</button>
           <button
             type="submit"
             disabled={saving}
-            className="min-h-10 rounded bg-indigo-600 px-4 text-sm font-medium text-white disabled:opacity-40"
+            className="btn btn-primary"
           >
             {saving ? 'Saving…' : 'Save'}
           </button>

@@ -477,7 +477,7 @@ describe('RulesPage smoke', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Create' }))
     expect(await screen.findByText(`Only in ${fx.account1.name}`)).toBeTruthy()
-    expect(screen.getByText(`Only in ${fx.account1.name}`).closest('td')!.textContent).toMatch(/Amount 10\.00 USD to 20\.00 USD/)
+    expect(screen.getByText(`Only in ${fx.account1.name}`).closest('td')!.textContent).toMatch(/Amount \$10\.00 to \$20\.00/)
     expect(creates[0]).toMatchObject({ account_id: fx.account1.id, amount_min: '10', amount_max: '20' })
 
     const row = screen.getByText(`Only in ${fx.account1.name}`).closest('tr')!
