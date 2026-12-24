@@ -60,9 +60,6 @@ func (y *Yahoo) fetchOne(ctx context.Context, symbol string) (Quote, bool, error
 	return Quote{Price: c.Meta.Price, AsOf: time.Unix(c.Meta.Time, 0).UTC()}, true, nil
 }
 
-// EveryDay is false: US markets close on weekends and holidays.
-func (y *Yahoo) EveryDay() bool { return false }
-
 // Closes returns prices as they were traded. Yahoo restates every past close
 // after a split, while the ledger keeps the shares held at the time.
 func (y *Yahoo) Closes(ctx context.Context, a model.Asset, from, until time.Time) ([]Close, error) {

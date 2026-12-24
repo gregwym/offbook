@@ -8,14 +8,8 @@ import { PartialBadge } from '../PartialBadge'
 import type { InsightsData } from '../../hooks/useScopedInsights'
 import { num } from './number'
 
-// PriceTarget pre-fills Set price with the asset the headline names (#599);
-// a fiat target opens it as an exchange-rate entry.
-export type PriceTarget = { symbol: string; kind: string; quote?: string; quoteAssetId?: number }
-
-export type SetPriceHandler = (target?: PriceTarget) => void
-
 // ───── Band 2: allocation donut ─────
-export function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSetPrice: SetPriceHandler }) {
+export function AllocationBand({ data }: { data: InsightsData }) {
   const rows = data.allocation
   const total = rows.reduce((acc, r) => acc + num(r.value), 0)
   const hasPartial = rows.some((r) => !r.complete)
@@ -33,18 +27,7 @@ export function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSet
         </div>
         <p className="text-sm text-gray-700">
           {assetKindLabel(only.kind)} · <AmountDisplay amount={only.value} currency={data.net_worth_currency} /> · 100%
-          {!only.complete && (
-            <>
-              <PartialBadge />
-              <button
-                type="button"
-                onClick={() => onSetPrice()}
-                className="ml-1.5 text-[11px] font-medium text-indigo-600 hover:text-indigo-800"
-              >
-                Set price
-              </button>
-            </>
-          )}
+          {!only.complete && <PartialBadge />}
         </p>
       </section>
     )
@@ -124,18 +107,9 @@ export function AllocationBand({ data, onSetPrice }: { data: InsightsData; onSet
         </div>
       )}
       {hasPartial && (
-        <div className="mt-2 flex items-center gap-2 text-[11px] text-amber-700">
-          <span>
-            Buckets marked “partial” hold assets without prices; the donut and percentages are
-            computed from the priced portion only.
-          </span>
-          <button
-            type="button"
-            onClick={() => onSetPrice()}
-            className="shrink-0 font-medium text-indigo-600 hover:text-indigo-800"
-          >
-            Set price
-          </button>
+        <div className="mt-2 text-[11px] text-amber-700">
+          Buckets marked “partial” hold assets without prices; the donut and percentages are
+          computed from the priced portion only.
         </div>
       )}
     </section>

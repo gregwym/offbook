@@ -14,7 +14,6 @@ export type UnpricedAsset = {
   kind: string
   // The currency the missing price is in (#601).
   quote?: string
-  quote_asset_id?: number
 }
 
 export type HoldingSource = {

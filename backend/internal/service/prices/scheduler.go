@@ -16,13 +16,12 @@ type Scheduler struct {
 	logf    func(format string, args ...any)
 
 	refreshed time.Time // The open day of the last full refresh.
-	done      asked
 }
 
 // NewScheduler wires a scheduler. optedIn supplies the user ids to refresh
 // (typically UserSettingsRepository.ListAutoRefreshUserIDs).
 func NewScheduler(svc *Service, optedIn func(ctx context.Context) ([]int64, error)) *Scheduler {
-	return &Scheduler{svc: svc, optedIn: optedIn, logf: log.Printf, done: asked{}}
+	return &Scheduler{svc: svc, optedIn: optedIn, logf: log.Printf}
 }
 
 // RunOnce is meant to run every few minutes. Once a day, after the previous
@@ -35,7 +34,7 @@ func (s *Scheduler) RunOnce(ctx context.Context) {
 		return
 	}
 	today := openDay(s.svc.now())
-	results, err := s.svc.refreshAll(ctx, userIDs, !s.refreshed.Equal(today), s.done)
+	results, err := s.svc.refreshAll(ctx, userIDs, !s.refreshed.Equal(today))
 	if err != nil {
 		s.logf("price scheduler: %v", err)
 	} else {

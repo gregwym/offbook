@@ -234,10 +234,11 @@ only coins, only 36 months, and skipped each day that already had another quote.
 
 - **What is needed comes from the ledger.** An asset needs a close for every
   trading day from its first entry until it was sold. [saveCloses](../../backend/internal/service/prices/history.go)
-  compares that with the saved prices and, when a day is missing, asks for the
-  asset's whole range. That also fills a single day a source left out earlier:
-  for a stock on the next trading day. Nothing records progress, so an older
-  trade added by any route brings its own days.
+  asks for the whole range of every such asset once a day and adds what is new.
+  That is one request per stock, and it fills any day a source left out earlier,
+  also of an asset sold long ago, without having to know which days were trading
+  days. Nothing records progress, so an older trade added by any route brings
+  its own days.
 - **When.** The background job runs every ten minutes. Once a day, from 09:00
   UTC, it does the full refresh, and the previous day then counts as closed: US
   funds have published and the UTC day of coins is over. Every other run only
@@ -251,8 +252,7 @@ only coins, only 36 months, and skipped each day that already had another quote.
   the shares held at the time, so the close is multiplied back
   (`TestYahoo_Closes`).
 - **Which price counts for a day.** A close is stamped 23:59:59 UTC, so it
-  outranks every quote seen during that day. A manual price outranks both for its
-  whole day, whichever was saved first. A price from Plaid is dated by
+  outranks every quote seen during that day. A price from Plaid is dated by
   `institution_price_as_of`, not by the time of the sync, so Friday's price
   repeated on Sunday stays Friday's.
 - **Failures.** One symbol a source fails on does not hold back the others. When
@@ -263,3 +263,10 @@ See `TestScheduler_SavesClosesTheLedgerNeeds`.
 
 Rejected: fetching when a trade is written, because every import, sync and edit
 would need the call and a missed one would leave a silent gap.
+
+## Addendum (2026-12-23): no entered prices
+
+The owner decided that nobody types a price or an exchange rate in. Every price
+comes from a source, so Set price, its route and its rule are gone. Prices
+entered earlier stay as ordinary observations. A holding or currency no source
+covers is named beside the partial total.

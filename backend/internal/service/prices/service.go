@@ -2,7 +2,6 @@ package prices
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"maps"
@@ -11,23 +10,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/shopspring/decimal"
+	"gorm.io/gorm"
 
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
-)
-
-// SourceManual tags price observations the user typed directly through the
-// "set price" affordance (#373, ADR-0013 §5 Tier 1) — the always-available
-// pricing floor for an asset no provider covers.
-const SourceManual = "manual"
-
-// Domain errors for the manual price-entry surface.
-var (
-	ErrInvalidManualPrice = errors.New("price must be > 0")
-	ErrUnknownPriceAsset  = errors.New("asset not found")
-	ErrMissingAsOf        = errors.New("as_of is required")
-	ErrSameQuoteAsset     = errors.New("asset and quote asset must differ")
 )
 
 // RefreshResult is the wire response of a manual refresh. Skipped lists the
@@ -51,6 +37,7 @@ type Service struct {
 	prices    repository.PriceRepository
 	providers []Provider
 	histories []History
+	asked     asked
 	now       func() time.Time
 	logf      func(format string, args ...any)
 }
@@ -73,6 +60,17 @@ func NewService(
 	}
 }
 
+// NewLiveService asks the real sources.
+func NewLiveService(db *gorm.DB, alphaVantageKey string) *Service {
+	return NewService(
+		repository.NewUserRepository(db),
+		repository.NewPositionRepository(db),
+		repository.NewAssetRepository(db),
+		repository.NewPriceRepository(db),
+		Providers(alphaVantageKey)...,
+	).WithHistory(Histories()...)
+}
+
 // SetClock overrides the time source (tests).
 func (s *Service) SetClock(fn func() time.Time) { s.now = fn }
 
@@ -86,14 +84,14 @@ func (s *Service) RefreshForUser(ctx context.Context, userID int64) (*RefreshRes
 	if err != nil {
 		return nil, fmt.Errorf("prices: load user: %w", err)
 	}
-	return s.refresh(ctx, user.PrimaryCurrencyAssetID, true, asked{}, userID)
+	return s.refresh(ctx, user.PrimaryCurrencyAssetID, true, userID)
 }
 
 // refreshAll does the same for several people at once, once per primary
 // currency. An asset two of them hold is asked for once, and a provider's daily
 // limit goes to the oldest prices of all of them instead of to the first person.
-// Without current it only saves missing closes.
-func (s *Service) refreshAll(ctx context.Context, userIDs []int64, current bool, done asked) ([]*RefreshResult, error) {
+// Without current it only saves closes.
+func (s *Service) refreshAll(ctx context.Context, userIDs []int64, current bool) ([]*RefreshResult, error) {
 	byCurrency := map[int64][]int64{}
 	for _, id := range userIDs {
 		user, err := s.users.GetByID(ctx, id)
@@ -104,7 +102,7 @@ func (s *Service) refreshAll(ctx context.Context, userIDs []int64, current bool,
 	}
 	var out []*RefreshResult
 	for _, currency := range slices.Sorted(maps.Keys(byCurrency)) {
-		result, err := s.refresh(ctx, currency, current, done, byCurrency[currency]...)
+		result, err := s.refresh(ctx, currency, current, byCurrency[currency]...)
 		if err != nil {
 			return out, err
 		}
@@ -113,7 +111,7 @@ func (s *Service) refreshAll(ctx context.Context, userIDs []int64, current bool,
 	return out, nil
 }
 
-func (s *Service) refresh(ctx context.Context, currency int64, current bool, done asked, userIDs ...int64) (*RefreshResult, error) {
+func (s *Service) refresh(ctx context.Context, currency int64, current bool, userIDs ...int64) (*RefreshResult, error) {
 	allAssets, err := s.assets.List(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("prices: list assets: %w", err)
@@ -134,7 +132,7 @@ func (s *Service) refresh(ctx context.Context, currency int64, current bool, don
 		}
 	}
 	if len(s.histories) > 0 && quote.Kind == model.AssetKindFiat && quote.Symbol == "USD" {
-		if err := s.saveCloses(ctx, userIDs, assetByID, quote.ID, done, result); err != nil {
+		if err := s.saveCloses(ctx, userIDs, assetByID, quote.ID, result); err != nil {
 			return nil, fmt.Errorf("prices: daily closes: %w", err)
 		}
 	}
@@ -221,66 +219,4 @@ func (s *Service) refreshCurrent(ctx context.Context, assetByID map[int64]model.
 	}
 	sort.Strings(result.Skipped)
 	return nil
-}
-
-// SetManualPriceInput is the validated payload for POST /assets/:id/prices.
-// QuoteAssetID is optional — nil defaults to the user's primary currency
-// asset, covering the common case (price an equity/crypto in my own
-// currency) without forcing the caller to look up the id first.
-type SetManualPriceInput struct {
-	AssetID      int64
-	QuoteAssetID *int64
-	Price        decimal.Decimal
-	AsOf         time.Time
-}
-
-// SetManualPrice appends a user-entered price observation with
-// source='manual'. It counts for the whole day it is dated, over any other
-// price of that day, until a price of a later day takes its place.
-func (s *Service) SetManualPrice(ctx context.Context, userID int64, in SetManualPriceInput) (*model.Price, error) {
-	if !in.Price.IsPositive() {
-		return nil, ErrInvalidManualPrice
-	}
-	if in.AsOf.IsZero() {
-		return nil, ErrMissingAsOf
-	}
-
-	asset, err := s.assets.GetByID(ctx, in.AssetID)
-	if err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrUnknownPriceAsset
-		}
-		return nil, fmt.Errorf("prices: load asset: %w", err)
-	}
-
-	quoteAssetID := in.QuoteAssetID
-	if quoteAssetID == nil {
-		user, err := s.users.GetByID(ctx, userID)
-		if err != nil {
-			return nil, fmt.Errorf("prices: load user: %w", err)
-		}
-		id := user.PrimaryCurrencyAssetID
-		quoteAssetID = &id
-	}
-	if *quoteAssetID == asset.ID {
-		return nil, ErrSameQuoteAsset
-	}
-	if _, err := s.assets.GetByID(ctx, *quoteAssetID); err != nil {
-		if errors.Is(err, repository.ErrNotFound) {
-			return nil, ErrUnknownPriceAsset
-		}
-		return nil, fmt.Errorf("prices: load quote asset: %w", err)
-	}
-
-	p := &model.Price{
-		AssetID:      asset.ID,
-		QuoteAssetID: *quoteAssetID,
-		AsOf:         in.AsOf,
-		Price:        in.Price,
-		Source:       SourceManual,
-	}
-	if err := s.prices.Insert(ctx, p); err != nil {
-		return nil, fmt.Errorf("prices: insert manual price: %w", err)
-	}
-	return p, nil
 }

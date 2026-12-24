@@ -31,6 +31,8 @@ type Options struct {
 	// classification preview. Nil keeps the real network transport; tests use
 	// it to capture the real serialized request without network access.
 	AISampleTransport http.RoundTripper
+	// Prices is shared with the background job. Nil builds its own.
+	Prices *prices.Service
 }
 
 func New(cfg config.Config, gormDB *gorm.DB) *gin.Engine {
@@ -96,7 +98,10 @@ func NewWithOptions(cfg config.Config, gormDB *gorm.DB, opts Options) *gin.Engin
 
 	// Price refresh (ADR-0014): user-initiated, providers write into the
 	// prices time series the valuation layer already reads.
-	pricesSvc := prices.NewService(userRepo, positionRepo, assetRepo, priceRepo, prices.Providers(cfg.AlphaVantageAPIKey)...).WithHistory(prices.Histories()...)
+	pricesSvc := opts.Prices
+	if pricesSvc == nil {
+		pricesSvc = prices.NewLiveService(gormDB, cfg.AlphaVantageAPIKey)
+	}
 	priceHandler := handler.NewPriceHandler(pricesSvc)
 
 	budgetRepo := repository.NewBudgetRepository(gormDB)

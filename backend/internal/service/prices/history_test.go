@@ -24,7 +24,6 @@ type fakeMarket struct {
 }
 
 func (m *fakeMarket) Name() string                { return "market" }
-func (m *fakeMarket) EveryDay() bool              { return false }
 func (m *fakeMarket) Supports(a model.Asset) bool { return a.Kind == model.AssetKindEquity }
 func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, error) {
 	m.asked = append(m.asked, from.Format(time.DateOnly)+" "+until.Format(time.DateOnly))
@@ -80,7 +79,7 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 		return p.AsOf.UTC().Format(time.DateOnly) + " " + p.Price.String()
 	}
 
-	market := &fakeMarket{holidays: []string{"2026-12-08", "2026-12-25"}}
+	market := &fakeMarket{holidays: []string{"2026-12-08", "2026-12-09", "2026-12-25"}}
 	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo).WithHistory(market)
 	scheduler := prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{user}, nil })
 	run := func(now string, want ...string) {
@@ -99,22 +98,15 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 
 	trade("2026-12-13", "2") // A Sunday.
 	price(time.Date(2026, 12, 15, 20, 0, 0, 0, time.UTC), 7, "plaid")
-	price(time.Date(2026, 12, 16, 12, 0, 0, 0, time.UTC), 8, "manual")
 	run("2026-12-18 08:50", "2026-11-01 2026-12-17")
 	run("2026-12-18 08:55")
 	for date, want := range map[string]string{
 		"2026-12-13": "2026-12-11 10", // The last close before a weekend purchase.
 		"2026-12-15": "2026-12-15 10", // The close outranks the bank's price.
-		"2026-12-16": "2026-12-16 8",  // The owner's price stays.
 	} {
 		if got := worth(date); got != want {
 			t.Errorf("%s: %s, want %s", date, got, want)
 		}
-	}
-
-	price(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), 9, "manual") // After its close was saved.
-	if got := worth("2026-12-15"); got != "2026-12-15 9" {
-		t.Errorf("later correction: %s", got)
 	}
 
 	market.err = errors.New("limited")
@@ -129,15 +121,20 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 	}
 
 	run("2026-12-26 09:00", "2025-02-01 2026-12-26")
-	run("2026-12-26 09:10")                  // Yesterday was a holiday. It is not asked again.
-	market.holidays = []string{"2026-12-25"} // The 8th was only published late.
+	run("2026-12-26 09:10")                                // Yesterday was a holiday. It is not asked again.
+	market.holidays = []string{"2026-12-09", "2026-12-25"} // The 8th was only published late.
 	run("2026-12-29 09:00", "2025-02-01 2026-12-29")
 	if got := worth("2026-12-08"); got != "2026-12-08 10" {
 		t.Errorf("late close: %s", got)
 	}
 	trade("2026-12-28", "-3")
 	run("2027-01-05 09:00", "2025-02-01 2027-01-01") // The whole month, not the day of the sale.
-	run("2027-01-06 09:00")
+	market.holidays = []string{"2026-12-25"}         // The 9th only after the sale.
+	run("2027-01-06 09:00", "2025-02-01 2027-01-01")
+	run("2027-01-06 09:10")
+	if got := worth("2026-12-09"); got != "2026-12-09 10" {
+		t.Errorf("late close of a sold stock: %s", got)
+	}
 }
 
 // Assets a source always fails on cannot keep the others from their prices.

@@ -44,7 +44,7 @@ func TestHouseholdCurrency(t *testing.T) {
 			if summary.NetWorth != total || summary.NetWorthCurrency != currency || summary.NetWorthComplete != complete {
 				t.Errorf("%s: unexpected summary %+v", label, summary)
 			}
-			if want := (service.UnpricedAsset{AssetID: jpy, Symbol: "JPY", Kind: model.AssetKindFiat, Quote: "USD", QuoteAssetID: usd}); !complete && !slices.Equal(summary.NetWorthUnpriced, []service.UnpricedAsset{want}) {
+			if want := (service.UnpricedAsset{AssetID: jpy, Symbol: "JPY", Kind: model.AssetKindFiat, Quote: "USD"}); !complete && !slices.Equal(summary.NetWorthUnpriced, []service.UnpricedAsset{want}) {
 				t.Errorf("%s: unexpected missing rate %+v", label, summary.NetWorthUnpriced)
 			}
 			if !slices.Equal(allocation, []service.KindValue{{Kind: "fiat", Value: total, Complete: complete}}) {
@@ -107,7 +107,7 @@ func TestMissingPriceStaysPrivate(t *testing.T) {
 	full := seedAccount(t, db, reader, "shared")
 	hold(t, db, full, stock, "1")
 	a.share(t, full, model.VisibilityBalanceAndTxns)
-	check("100", false, service.UnpricedAsset{AssetID: stock, Symbol: "SHAREDTEST", Kind: model.AssetKindEquity, Quote: "USD", QuoteAssetID: usd})
+	check("100", false, service.UnpricedAsset{AssetID: stock, Symbol: "SHAREDTEST", Kind: model.AssetKindEquity, Quote: "USD"})
 	a.share(t, full, model.VisibilityBalanceOnly)
 	check("100", false)
 	insertPrice(t, db, stock, usd, "10", time.Now())
@@ -154,7 +154,7 @@ func TestMissingExchangeRateIsNamed(t *testing.T) {
 	if len(accounts) != 2 || accounts[1].Balance != "600" || accounts[1].Currency != "JPY" || !accounts[1].Complete {
 		t.Errorf("want a complete 600 JPY balance: %+v", accounts)
 	}
-	check("100", false, service.UnpricedAsset{AssetID: jpy, Symbol: "JPY", Kind: model.AssetKindFiat, Quote: "USD", QuoteAssetID: usd})
+	check("100", false, service.UnpricedAsset{AssetID: jpy, Symbol: "JPY", Kind: model.AssetKindFiat, Quote: "USD"})
 	insertPrice(t, db, jpy, usd, "0.01", now)
 	check("106", true)
 }

@@ -25,8 +25,6 @@ func NewCoinbase() *Coinbase {
 
 func (c *Coinbase) Name() string { return "coinbase" }
 
-func (c *Coinbase) EveryDay() bool { return true }
-
 func (c *Coinbase) Supports(a model.Asset) bool {
 	return a.Kind == model.AssetKindCrypto &&
 		!strings.ContainsFunc(a.Symbol, func(r rune) bool { return !unicode.IsUpper(r) && !unicode.IsDigit(r) })

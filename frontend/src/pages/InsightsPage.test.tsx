@@ -150,7 +150,6 @@ describe('InsightsPage first run', () => {
     renderPage(<InsightsPage />)
     expect(await screen.findByRole('heading', { name: 'Add your first account' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /refresh prices/i })).toBeNull()
-    expect(screen.queryByRole('button', { name: /set price/i })).toBeNull()
   })
 })
 
@@ -500,49 +499,22 @@ describe('InsightsPage net-worth missing exchange rate', () => {
     resetStores()
   })
 
-  // #599: a partial headline names the currency with no rate and lets the
-  // user enter it, instead of a Set price that can't pick a currency.
-  it('names each unpriced asset and sets an exchange rate for a currency', async () => {
-    const eur = { ...fx.assetUSD, id: 7, symbol: 'EUR', display_name: 'Euro' }
-    let posted: { assetID: string; body: unknown } | null = null
-    server.use(
-      http.get('/api/v1/dashboard/summary', () =>
-        HttpResponse.json({
-          data: {
-            ...fx.dashboardSummary,
-            net_worth_complete: false,
-            net_worth_currency: 'USD',
-            net_worth_unpriced: [
-              { asset_id: 7, symbol: 'EUR', kind: 'fiat' },
-              { asset_id: 9, symbol: 'MYFUND', kind: 'fund' },
-            ],
-          },
-        }),
-      ),
-      http.get('/api/v1/assets', () => HttpResponse.json({ data: [fx.assetUSD, eur], total: 2 })),
-      http.post('/api/v1/assets/:id/prices', async ({ params, request }) => {
-        posted = { assetID: String(params.id), body: await request.json() }
-        return HttpResponse.json({ data: { id: 1 } }, { status: 201 })
-      }),
-    )
+  it('names each asset without a price or exchange rate', async () => {
+    server.use(http.get('/api/v1/dashboard/summary', () => HttpResponse.json({
+      data: {
+        ...fx.dashboardSummary,
+        net_worth_complete: false,
+        net_worth_currency: 'USD',
+        net_worth_unpriced: [
+          { asset_id: 7, symbol: 'EUR', kind: 'fiat' },
+          { asset_id: 9, symbol: 'MYFUND', kind: 'fund' },
+        ],
+      },
+    })))
     renderPage(<InsightsPage />)
-
-    expect(await screen.findByText('EUR → USD')).toBeTruthy()
-    expect(screen.getByText(/Needs an exchange rate:/)).toBeTruthy()
-    expect(screen.getByText('MYFUND')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Set price for MYFUND' })).toBeTruthy()
-
-    fireEvent.click(screen.getByRole('button', { name: 'Set exchange rate for EUR' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).getByText('Set exchange rate for EUR')).toBeTruthy()
-    expect(within(dialog).queryByText('Symbol')).toBeNull()
-    fireEvent.change(within(dialog).getByLabelText('1 EUR in USD'), { target: { value: '1.08' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Set rate' }))
-
-    await waitFor(() => expect(posted).not.toBeNull())
-    expect(posted!.assetID).toBe('7')
-    expect(posted!.body).toMatchObject({ price: '1.08' })
-    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+    const band = (await screen.findByText('EUR → USD')).closest('section')!
+    expect(band).toHaveTextContent('No exchange rate yet: EUR → USD')
+    expect(band).toHaveTextContent('No price yet: MYFUND')
   })
 
   it.each([false, true])('respects household completeness without naming hidden holdings (complete=%s)', async (complete) => {
@@ -562,8 +534,7 @@ describe('InsightsPage net-worth missing exchange rate', () => {
     const band = (await screen.findByText('Net worth')).closest('section')!
     expect(band).toHaveTextContent(complete ? '144.00 USD' : '100.00 USD')
     expect(within(band).queryByText('partial') !== null).toBe(!complete)
-    expect(band).not.toHaveTextContent(/balances unconfirmed|Needs a price|Needs an exchange rate/i)
-    expect(within(band).queryByRole('button', { name: /^Set (price|exchange rate) for/ })).toBeNull()
+    expect(band).not.toHaveTextContent(/balances unconfirmed|No price|No exchange rate/i)
   })
 
   // An old price still counts, so its date is plain information.
@@ -579,38 +550,18 @@ describe('InsightsPage net-worth missing exchange rate', () => {
   })
 
   // #601: the household headline names the missing rate in the household
-  // reporting currency, and Set rate writes exactly that pair.
-  it('names a household unpriced currency and sets the rate into its quote', async () => {
+  // reporting currency.
+  it('names a household currency without a rate into its quote', async () => {
     setHouseholdScope(1)
-    const eur = { ...fx.assetUSD, id: 7, symbol: 'EUR', display_name: 'Euro' }
-    let posted: { assetID: string; body: unknown } | null = null
-    server.use(
-      http.get('/api/v1/dashboard/summary', () =>
-        HttpResponse.json({
-          data: {
-            ...fx.dashboardSummary,
-            net_worth_complete: false,
-            net_worth_unpriced: [{ asset_id: 7, symbol: 'EUR', kind: 'fiat', quote: 'CAD', quote_asset_id: 4 }],
-          },
-        }),
-      ),
-      http.get('/api/v1/assets', () => HttpResponse.json({ data: [fx.assetUSD, eur], total: 2 })),
-      http.post('/api/v1/assets/:id/prices', async ({ params, request }) => {
-        posted = { assetID: String(params.id), body: await request.json() }
-        return HttpResponse.json({ data: { id: 1 } }, { status: 201 })
-      }),
-    )
+    server.use(http.get('/api/v1/dashboard/summary', () => HttpResponse.json({
+      data: {
+        ...fx.dashboardSummary,
+        net_worth_complete: false,
+        net_worth_unpriced: [{ asset_id: 7, symbol: 'EUR', kind: 'fiat', quote: 'CAD' }],
+      },
+    })))
     renderPage(<InsightsPage />)
-
-    expect(await screen.findByText('EUR → CAD')).toBeTruthy()
-    fireEvent.click(screen.getByRole('button', { name: 'Set exchange rate for EUR' }))
-    const dialog = await screen.findByRole('dialog')
-    fireEvent.change(within(dialog).getByLabelText('1 EUR in CAD'), { target: { value: '1.5' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Set rate' }))
-
-    await waitFor(() => expect(posted).not.toBeNull())
-    expect(posted!.assetID).toBe('7')
-    expect(posted!.body).toMatchObject({ price: '1.5', quote_asset_id: 4 })
+    expect(await screen.findByText('EUR → CAD')).toBeVisible()
   })
 })
 
@@ -833,21 +784,18 @@ describe('InsightsPage budget rows', () => {
 })
 
 // #629: a cash-only book in its own currency has nothing to price, so the
-// header price tools and the 100% donut give way to the spending band.
+// Refresh button and the 100% donut give way to the spending band.
 describe('InsightsPage cash-only hierarchy', () => {
   beforeEach(() => {
     resetStores()
   })
 
-  const priceButtons = () => [
-    screen.queryByRole('button', { name: 'Refresh prices' }),
-    screen.queryByRole('button', { name: 'Set price' }),
-  ]
+  const refreshButton = () => screen.queryByRole('button', { name: 'Refresh prices' })
 
-  it('hides the header price tools for a cash-only book', async () => {
+  it('hides Refresh prices for a cash-only book', async () => {
     renderPage(<InsightsPage />)
     await screen.findByRole('heading', { name: /asset allocation/i })
-    expect(priceButtons()).toEqual([null, null])
+    expect(refreshButton()).toBeNull()
   })
 
   it.each([false, true])('refreshes sold holdings in 3Y history (missing daily price after first refresh: %s)', async (gap) => {
@@ -870,21 +818,19 @@ describe('InsightsPage cash-only hierarchy', () => {
     renderPage(<InsightsPage />)
     fireEvent.click(await screen.findByRole('button', { name: '3Y' }))
     await screen.findByText(/those totals are partial/)
-    expect(screen.queryByRole('button', { name: 'Set price' })).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
     await waitFor(() => expect(screen.queryByText(/those totals are partial/)).toBeNull())
     expect(ranges).toEqual(['12', '36', '36'])
     if (gap) {
       expect(screen.getByText(/Refresh again to retry/)).toBeVisible()
-      expect(screen.queryByRole('button', { name: 'Set price' })).toBeNull()
       fireEvent.click(screen.getByRole('button', { name: 'Refresh prices' }))
       await waitFor(() => expect(ranges).toEqual(['12', '36', '36', '36']))
     }
     expect(screen.queryByText(/Refresh again to retry/)).toBeNull()
-    expect(priceButtons()).toEqual([null, null])
+    expect(refreshButton()).toBeNull()
   })
 
-  it('shows the price tools when the book holds a brokerage asset', async () => {
+  it('shows Refresh prices when the book holds a brokerage asset', async () => {
     server.use(
       http.get('*/dashboard/allocation', () =>
         HttpResponse.json({
@@ -898,10 +844,9 @@ describe('InsightsPage cash-only hierarchy', () => {
     )
     renderPage(<InsightsPage />)
     expect(await screen.findByRole('button', { name: 'Refresh prices' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Set price' })).toBeInTheDocument()
   })
 
-  it('shows the price tools for an account in a currency other than the headline', async () => {
+  it('shows Refresh prices for an account in a currency other than the headline', async () => {
     server.use(
       http.get('*/dashboard/summary', () =>
         HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_currency: 'USD' } }),
@@ -931,7 +876,7 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(note).toHaveTextContent('Refresh again to retry')
   })
 
-  it('shows the price tools when the headline is partial', async () => {
+  it('shows Refresh prices when the headline is partial', async () => {
     server.use(
       http.get('*/dashboard/summary', () =>
         HttpResponse.json({ data: { ...fx.dashboardSummary, net_worth_complete: false } }),
@@ -942,7 +887,7 @@ describe('InsightsPage cash-only hierarchy', () => {
     expect(screen.getByText('balances unconfirmed')).toBeVisible()
   })
 
-  it('hides the price tools for a cash-only household', async () => {
+  it('hides Refresh prices for a cash-only household', async () => {
     setHouseholdScope(1)
     server.use(
       http.get('*/dashboard/allocation', () =>
@@ -951,7 +896,7 @@ describe('InsightsPage cash-only hierarchy', () => {
     )
     renderPage(<InsightsPage />)
     await screen.findByRole('heading', { name: /asset allocation/i })
-    expect(priceButtons()).toEqual([null, null])
+    expect(refreshButton()).toBeNull()
   })
 
   it('collapses a single asset class to one line instead of a donut', async () => {

@@ -1,17 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { createThrowawayUser, savePrice } from '../fixtures/state.mjs'
 
 // Journey for a foreign-currency account with no exchange rate (#599, Daily
 // Driver gate 4). A USD user also holds cash in a currency with no FX rate on
-// file. Insights must flag net worth partial, name the currency ("Needs an
-// exchange rate: ISK → USD"), and open Set rate for that currency; once the
-// rate is saved, net worth is complete and correct to the cent. Rates are
+// file. Insights must flag net worth partial and name the currency ("No exchange
+// rate yet: ISK → USD"); once a price source saves the rate, net worth is
+// complete and correct to the cent. Rates are
 // instance-wide reference data, so each project uses its own currency.
 // Runs under desktop and mobile.
 
 test.describe('missing exchange rate', () => {
-  test('partial net worth names the currency and Set rate completes it', async ({ page }, testInfo) => {
+  test('partial net worth names the currency until its rate arrives', async ({ page }, testInfo) => {
     process.env.OFFBOOK_ROLE = process.env.OFFBOOK_ROLE ?? 'qa'
     const mobile = testInfo.project.name.startsWith('mobile')
     // ISK 100,000 at 0.0072 = 720.00; CZK 10,000 at 0.043 = 430.00.
@@ -35,27 +35,14 @@ test.describe('missing exchange rate', () => {
     // Only the USD cash counts; the foreign balance is left out and named.
     await expect(band).toContainText('1,000.00')
     await expect(band.getByText('partial', { exact: true }).first()).toBeVisible()
-    await expect(band).toContainText(`Needs an exchange rate: ${fx.ccy} → USD`)
-    const setRate = band.getByRole('button', { name: `Set exchange rate for ${fx.ccy}` })
-    await expectInViewport(page, setRate)
+    await expect(band).toContainText(`No exchange rate yet: ${fx.ccy} → USD`)
     await expectNoOverflow(page)
     await testInfo.attach('insights-needs-rate', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
-    await setRate.click()
-    const dialog = page.getByRole('dialog', { name: `Set exchange rate for ${fx.ccy}` })
-    await expect(dialog).toContainText(`Enter what 1 ${fx.ccy} is worth in USD today.`)
-    const rateInput = dialog.getByLabel(`1 ${fx.ccy} in USD`)
-    await expect(rateInput).toBeFocused()
-    await expectNoOverflow(page)
-    await rateInput.fill(fx.rate)
-    await testInfo.attach('set-rate', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
-    await dialog.getByRole('button', { name: 'Set rate' }).click()
-    await expect(dialog).toHaveCount(0)
-
-    await expect(band).toContainText(fx.total)
-    await expect(band.getByText(/Needs an exchange rate/)).toHaveCount(0)
+    await savePrice({ symbol: fx.ccy, kind: 'fiat', price: fx.rate })
     await page.reload()
-    await expect(page.locator('section', { hasText: 'Net worth' }).first()).toContainText(fx.total)
+    await expect(band).toContainText(fx.total)
+    await expect(band.getByText(/No exchange rate/)).toHaveCount(0)
     await testInfo.attach('insights-complete', { body: await page.screenshot({ fullPage: true }), contentType: 'image/png' })
 
     const after = (await get(cookie, '/dashboard/summary')).data
@@ -98,13 +85,4 @@ async function signIn(page: Page, email: string, password: string) {
 async function expectNoOverflow(page: Page) {
   const o = await page.evaluate(() => document.documentElement.scrollWidth > document.documentElement.clientWidth + 1)
   expect(o, 'no horizontal overflow').toBe(false)
-}
-
-async function expectInViewport(page: Page, loc: ReturnType<Page['getByRole']>) {
-  await expect(loc).toBeVisible()
-  const box = await loc.boundingBox()
-  const vw = page.viewportSize()!.width
-  expect(box, 'element rendered').not.toBeNull()
-  expect(box!.x, 'left edge on screen').toBeGreaterThanOrEqual(0)
-  expect(box!.x + box!.width, 'right edge on screen').toBeLessThanOrEqual(vw)
 }

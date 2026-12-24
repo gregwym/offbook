@@ -127,7 +127,7 @@ it.each([true, false])('identifies each unverified holding and links its ledger 
   expect(screen.getAllByText(/Unverified · no opening/)).toHaveLength(missingCash ? 3 : 2)
   expect(screen.getByText('SOLD').closest('tr')).toHaveTextContent('Quantity unverified')
   expect(screen.getByRole('link', { name: /USD.*transactions/ })).toHaveAttribute('href', '/accounts/1/holdings/1')
-  expect(screen.getByText('Needs a price').closest('tr')).not.toHaveTextContent('Unverified')
+  expect(screen.getByText('No price yet').closest('tr')).not.toHaveTextContent('Unverified')
 })
 
 it('keeps reported zeros separate from missing quantities and from other assets', async () => {

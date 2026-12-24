@@ -2,9 +2,8 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Wallet } from 'lucide-react'
 import { rangeLabel } from '../lib/month'
-import { SetPriceModal } from '../components/SetPriceModal'
 import { type InsightsData, useScopedInsights } from '../hooks/useScopedInsights'
-import { AllocationBand, type PriceTarget, type SetPriceHandler } from '../components/insights/AllocationBand'
+import { AllocationBand } from '../components/insights/AllocationBand'
 import { RefreshPricesButton } from '../components/insights/RefreshPricesButton'
 import { NetWorthBand, type TrendRangeProps } from '../components/insights/NetWorthBand'
 import { SpendingBand } from '../components/insights/SpendingBand'
@@ -14,8 +13,6 @@ import { AccountsBand } from '../components/insights/AccountsBand'
 export function InsightsPage() {
   const result = useScopedInsights()
   const [historyIncomplete, setHistoryIncomplete] = useState(false)
-  // true opens a blank Set price; an asset pre-fills it (#599).
-  const [settingPrice, setSettingPrice] = useState<false | true | PriceTarget>(false)
 
   if (result.householdMissing) {
     return (
@@ -29,7 +26,7 @@ export function InsightsPage() {
     )
   }
 
-  const showSetPrice = result.state === 'ready' && hasPriceableAssets(result.data)
+  const needsPrices = result.state === 'ready' && hasPriceableAssets(result.data)
   // Month-end totals can be complete while the refresh still reports missing days.
   const needsHistory = result.state === 'ready' && result.data.scope === 'personal' &&
     !isFreshSignup(result.data) && (historyIncomplete || result.data.net_worth_trend.some((p) => !p.complete))
@@ -40,18 +37,8 @@ export function InsightsPage() {
         <div>
           <h1 className="text-2xl font-semibold text-gray-900">Insights</h1>
         </div>
-        {(showSetPrice || needsHistory) && (
+        {(needsPrices || needsHistory) && (
           <div className="flex shrink-0 flex-wrap items-start gap-2">
-            {showSetPrice && (
-              <button
-                type="button"
-                onClick={() => setSettingPrice(true)}
-                title="Set a price yourself for an asset no provider covers — a private fund, obscure ticker, or collectible."
-                className="inline-flex items-center gap-1.5 rounded-md border border-gray-300 bg-surface px-3 py-1.5 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                Set price
-              </button>
-            )}
             <RefreshPricesButton onRefreshed={(incomplete) => {
               setHistoryIncomplete(incomplete)
               result.reload()
@@ -75,19 +62,10 @@ export function InsightsPage() {
       {result.state === 'ready' && (
         <InsightsBody
           data={result.data}
-          onSetPrice={(target) => setSettingPrice(target ?? true)}
           trendMonths={result.trendMonths}
           trendLoading={result.trendLoading}
           trendError={result.trendError}
           onTrendMonths={result.setTrendMonths}
-        />
-      )}
-
-      {settingPrice && (
-        <SetPriceModal
-          initial={settingPrice === true ? undefined : settingPrice}
-          onClose={() => setSettingPrice(false)}
-          onSet={result.reload}
         />
       )}
     </div>
@@ -96,9 +74,8 @@ export function InsightsPage() {
 
 function InsightsBody({
   data,
-  onSetPrice,
   ...range
-}: { data: InsightsData; onSetPrice: SetPriceHandler } & TrendRangeProps) {
+}: { data: InsightsData } & TrendRangeProps) {
   // Personal fresh-signup state: no accounts at all → single primary CTA
   // per v6 §02 A2, instead of five empty bands. Household scope keeps its
   // existing "share an account" empty state on the AccountsBand.
@@ -108,8 +85,8 @@ function InsightsBody({
 
   return (
     <>
-      <NetWorthBand data={data} onSetPrice={onSetPrice} {...range} />
-      <AllocationBand data={data} onSetPrice={onSetPrice} />
+      <NetWorthBand data={data} {...range} />
+      <AllocationBand data={data} />
       <SpendingBand data={data} />
       <BudgetsGoalsBand data={data} />
       <AccountsBand data={data} />

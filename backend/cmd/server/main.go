@@ -77,7 +77,10 @@ func main() {
 		log.Fatalf("recover interrupted imports: %v", err)
 	}
 
-	r := router.New(cfg, gormDB)
+	// One price service for the Refresh button and the job, so neither asks again
+	// for what the other got today.
+	priceSvc := prices.NewLiveService(gormDB, cfg.AlphaVantageAPIKey)
+	r := router.NewWithOptions(cfg, gormDB, router.Options{Prices: priceSvc})
 
 	// Background job runner (#359, ADR-0020). One in-app scheduler owns every
 	// periodic maintenance task; each job logs its outcome and alerts the
@@ -92,16 +95,7 @@ func main() {
 	// price-refresh (#338 Phase 3): background prices for users who opted
 	// in via Settings (ADR-0014 §3 — background egress needs stored consent).
 	settingsRepo := repository.NewUserSettingsRepository(gormDB)
-	priceScheduler := prices.NewScheduler(
-		prices.NewService(
-			repository.NewUserRepository(gormDB),
-			repository.NewPositionRepository(gormDB),
-			repository.NewAssetRepository(gormDB),
-			repository.NewPriceRepository(gormDB),
-			prices.Providers(cfg.AlphaVantageAPIKey)...,
-		).WithHistory(prices.Histories()...),
-		settingsRepo.ListAutoRefreshUserIDs,
-	)
+	priceScheduler := prices.NewScheduler(priceSvc, settingsRepo.ListAutoRefreshUserIDs)
 	runner.Register(jobs.Job{
 		Name:         "price-refresh",
 		Interval:     10 * time.Minute, // refreshes once a day; else only fills days the ledger newly needs

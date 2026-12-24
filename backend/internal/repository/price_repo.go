@@ -14,9 +14,9 @@ import (
 // Prices are global (not user-scoped) — they describe market observations,
 // not holdings. Append-only: prices are never mutated, only inserted.
 type PriceRepository interface {
-	// LatestPriceAt returns the price for (assetID quoted in quoteAssetID) that
-	// counts at asOf: the most recent one, except that a price the owner entered
-	// counts for its whole day. Returns ErrNotFound when no row matches.
+	// LatestPriceAt returns the most recent price for (assetID quoted in
+	// quoteAssetID) at or before asOf. Returns ErrNotFound when no row
+	// matches.
 	LatestPriceAt(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) (*model.Price, error)
 
 	// LatestDates maps each asset to its newest price date, in any currency.
@@ -50,10 +50,8 @@ func (r *priceRepo) LatestPriceAt(ctx context.Context, assetID, quoteAssetID int
 	var p model.Price
 	if err := r.db.WithContext(ctx).
 		Where("asset_id = ? AND quote_asset_id = ? AND as_of <= ?", assetID, quoteAssetID, asOf).
-		Where(`as_of >= (SELECT date_trunc('day', MAX(as_of), 'UTC') FROM prices
-			WHERE asset_id = ? AND quote_asset_id = ? AND as_of <= ?)`, assetID, quoteAssetID, asOf).
-		Order("source = 'manual' DESC, as_of DESC").
-		Take(&p).Error; err != nil {
+		Order("as_of DESC").
+		First(&p).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}

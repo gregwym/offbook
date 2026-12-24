@@ -91,10 +91,6 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 		switch r.URL.Path {
 		case "/products/ADA-USD/candles":
 			price = 2
-			if !last.Before(from) && last.Before(until) {
-				// A manual quote arrives after the gap scan but before the response.
-				check(db.Create(&model.Price{AssetID: ada, QuoteAssetID: usd, Price: decimal.NewFromInt(3), AsOf: last.Add(-time.Hour), Source: "manual"}).Error)
-			}
 		case "/products/BTC-USD/candles":
 			if unavailable && !last.Before(from) && last.Before(until) {
 				return &http.Response{StatusCode: 429, Body: io.NopCloser(strings.NewReader(""))}, nil
@@ -139,7 +135,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 			t.Fatalf("before: %+v", p)
 		}
 	}
-	check(db.Create(&model.Price{AssetID: usdc, QuoteAssetID: usd, Price: decimal.RequireFromString("0.99"), AsOf: last.Add(-time.Hour), Source: "manual"}).Error)
+	check(db.Create(&model.Price{AssetID: usdc, QuoteAssetID: usd, Price: decimal.RequireFromString("0.99"), AsOf: last.Add(-time.Hour), Source: "plaid"}).Error)
 	refresh := func() prices.RefreshResult {
 		var res struct{ Data prices.RefreshResult }
 		check(json.Unmarshal(request("POST", "/prices/refresh", "").Body.Bytes(), &res))
@@ -166,15 +162,12 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 	}
 	check(settings.Update(t.Context(), user.ID, map[string]any{"auto_price_refresh": true}))
 	scheduler.RunOnce(t.Context())
-	for i, p := range trend() {
-		want := "-79"
-		if i == 23 {
-			want = "-80.03"
-		}
-		if !p.Complete || p.Total != want {
-			t.Fatalf("after: %+v want %s", p, want)
+	for _, p := range trend() {
+		if !p.Complete || p.Total != "-79" {
+			t.Fatalf("after: %+v", p)
 		}
 	}
+	refresh() // The first one did not get BTC.
 	before := calls
 	if r := refresh(); r.HistoryIncomplete || r.Historical != 0 {
 		t.Fatalf("repeat: %+v", r)

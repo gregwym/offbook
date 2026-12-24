@@ -21,6 +21,21 @@ export async function withQAClient(fn) {
   }
 }
 
+// savePrice stores what one unit of an asset is worth in USD, as a price source
+// would. Prices are shared by the whole instance.
+export async function savePrice({ symbol, kind, price, asOf = new Date() }) {
+  await withQAClient(async (client) => {
+    const { rowCount } = await client.query(
+      `INSERT INTO prices (asset_id, quote_asset_id, as_of, price, source)
+       SELECT a.id, usd.id, $3, $4, 'fixture' FROM assets a, assets usd
+       WHERE a.symbol = $1 AND a.kind = $2 AND usd.symbol = 'USD' AND usd.kind = 'fiat'
+       ON CONFLICT (asset_id, quote_asset_id, as_of, source) DO UPDATE SET price = EXCLUDED.price`,
+      [symbol, kind, asOf, price],
+    )
+    if (rowCount !== 1) throw new Error(`no ${kind} ${symbol} to price`)
+  })
+}
+
 export async function waitForBackend(apiURL = acceptanceAPIURL()) {
   for (let i = 0; i < 30; i += 1) {
     try {

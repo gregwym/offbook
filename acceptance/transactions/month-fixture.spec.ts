@@ -1,7 +1,7 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { acceptanceAPIURL } from '../fixtures/env.mjs'
 import { expectNoClipping } from '../fixtures/layout.mjs'
-import { createThrowawayUser } from '../fixtures/state.mjs'
+import { createThrowawayUser, savePrice } from '../fixtures/state.mjs'
 
 // Daily Driver acceptance month (#526, gates 1/3/5): a seeded, deterministic
 // month across checking, savings, a credit card and a brokerage — 200+ rows
@@ -82,7 +82,7 @@ test.describe('acceptance month fixture', () => {
       kind: 'buy', asset_id: asset, quantity: '4', price: '251.37', trade_date: date(today),
     })
     // The day's price, which is what the shares are worth.
-    await api(cookie, `/assets/${asset}/prices`, { price: '251.37', as_of: date(today) })
+    await savePrice({ symbol: 'QAMVTI', kind: 'equity', price: '251.37', asOf: date(today) })
 
     // Expected figures, in integer cents, straight from the fixture.
     const spend: Record<string, number> = {}
