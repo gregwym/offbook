@@ -248,6 +248,8 @@ only coins, only 36 months, and skipped each day that already had another quote.
   Yahoo for US stocks, ETFs and funds, Coinbase for coins, in USD. One Yahoo
   request returns the whole range of a symbol. A source gets the symbol and
   whole months, not the dates of the first trade or the sale.
+- **ETH2 is ETH.** Coinbase used that name for staked ETH, and no market lists
+  it. Both coin sources price it as ETH (`coinSymbol`).
 - **As traded.** Yahoo restates past closes after a split, while the ledger keeps
   the shares held at the time, so the close is multiplied back
   (`TestYahoo_Closes`).

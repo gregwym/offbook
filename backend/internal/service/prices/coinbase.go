@@ -45,7 +45,7 @@ func (c *Coinbase) Closes(ctx context.Context, a model.Asset, from, until time.T
 		if end.After(until) {
 			end = until
 		}
-		closes, listed, err := c.fetch(ctx, a.Symbol, start, end)
+		closes, listed, err := c.fetch(ctx, coinSymbol(a), start, end)
 		out = append(out, closes...)
 		if err != nil || !listed {
 			return out, err
