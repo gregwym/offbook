@@ -178,7 +178,7 @@ function Checked({ account: a }: { account: Account }) {
   if (a.needs_attention) return <AttentionLink account={a} />
   if (a.balance_unconfirmed) return <span className="badge badge-warn">Missing report · unverified</span>
   if (a.statement_status === 'unverified') {
-    return <span className="badge">{a.card_balance?.statement_day ? `Statement confirmed · ${a.card_balance.statement_day}` : 'Statement not verified'}</span>
+    return <span className="badge">{a.card_balance?.statement_day ? <>Statement confirmed · <DateDisplay value={a.card_balance.statement_day} /></> : 'Statement not verified'}</span>
   }
   if (!a.last_observed_at || a.holdings_notice) return null
   return <span className="badge badge-gain">Matched · <DateDisplay value={a.last_observed_at} /></span>
