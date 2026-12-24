@@ -2,7 +2,6 @@ package repository
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -15,9 +14,9 @@ import (
 // Prices are global (not user-scoped) — they describe market observations,
 // not holdings. Append-only: prices are never mutated, only inserted.
 type PriceRepository interface {
-	// LatestPriceAt returns the most recent price for (assetID quoted in
-	// quoteAssetID) at or before asOf. Returns ErrNotFound when no row
-	// matches.
+	// LatestPriceAt returns the price for (assetID quoted in quoteAssetID) that
+	// counts at asOf: the most recent one, except that a price the owner entered
+	// counts for its whole day. Returns ErrNotFound when no row matches.
 	LatestPriceAt(ctx context.Context, assetID, quoteAssetID int64, asOf time.Time) (*model.Price, error)
 
 	// LatestDates maps each asset to its newest price date, in any currency.
@@ -35,8 +34,7 @@ type PriceRepository interface {
 	// The same (asset, quote, as_of) may still come from multiple sources —
 	// those don't conflict.
 	Insert(ctx context.Context, p *model.Price) error
-	// InsertCloses adds daily closes and returns how many were new. A day the
-	// owner priced keeps that price.
+	// InsertCloses adds daily closes and returns how many were new.
 	InsertCloses(ctx context.Context, rows []model.Price) (int64, error)
 }
 
@@ -52,8 +50,10 @@ func (r *priceRepo) LatestPriceAt(ctx context.Context, assetID, quoteAssetID int
 	var p model.Price
 	if err := r.db.WithContext(ctx).
 		Where("asset_id = ? AND quote_asset_id = ? AND as_of <= ?", assetID, quoteAssetID, asOf).
-		Order("as_of DESC").
-		First(&p).Error; err != nil {
+		Where(`as_of >= (SELECT date_trunc('day', MAX(as_of), 'UTC') FROM prices
+			WHERE asset_id = ? AND quote_asset_id = ? AND as_of <= ?)`, assetID, quoteAssetID, asOf).
+		Order("source = 'manual' DESC, as_of DESC").
+		Take(&p).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrNotFound
 		}
@@ -111,21 +111,6 @@ func (r *priceRepo) InsertCloses(ctx context.Context, rows []model.Price) (int64
 	if len(rows) == 0 {
 		return 0, nil
 	}
-	batch, err := json.Marshal(rows)
-	if err != nil {
-		return 0, err
-	}
-	result := r.db.WithContext(ctx).Exec(`
-		INSERT INTO prices (asset_id, quote_asset_id, as_of, price, source)
-		SELECT c.asset_id, c.quote_asset_id, c.as_of, c.price, c.source
-		FROM jsonb_populate_recordset(NULL::prices, ?::jsonb) AS c
-		WHERE NOT EXISTS (
-			SELECT 1 FROM prices p
-			WHERE p.asset_id = c.asset_id AND p.quote_asset_id = c.quote_asset_id
-			  AND p.as_of >= date_trunc('day', c.as_of, 'UTC')
-			  AND p.as_of < date_trunc('day', c.as_of, 'UTC') + interval '24 hours'
-			  AND p.source = 'manual'
-		)
-		ON CONFLICT DO NOTHING`, string(batch))
+	result := r.db.WithContext(ctx).Clauses(clause.OnConflict{DoNothing: true}).CreateInBatches(&rows, 1000)
 	return result.RowsAffected, result.Error
 }

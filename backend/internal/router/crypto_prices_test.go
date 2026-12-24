@@ -187,7 +187,7 @@ func TestRefreshHistoricalCrypto(t *testing.T) {
 		t.Fatal("incomplete day written")
 	}
 	check(db.Model(&model.Price{}).Where("asset_id=? AND price=1 AND source='coinbase_usdc_par'", usdc).Count(&n).Error)
-	if want := int64(today.Sub(start.AddDate(0, -1, 0))/(24*time.Hour)) - 1; n != want {
+	if want := int64(today.Sub(start.AddDate(0, -1, 0)) / (24 * time.Hour)); n != want {
 		t.Fatalf("missing daily USDC estimates: %d", n)
 	}
 }

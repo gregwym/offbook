@@ -20,15 +20,19 @@ type fakeMarket struct {
 	asked    []string
 	holidays []string
 	err      error
+	broken   map[int64]bool
 }
 
 func (m *fakeMarket) Name() string                { return "market" }
 func (m *fakeMarket) EveryDay() bool              { return false }
 func (m *fakeMarket) Supports(a model.Asset) bool { return a.Kind == model.AssetKindEquity }
-func (m *fakeMarket) Closes(_ context.Context, _ model.Asset, from, until time.Time) ([]prices.Close, error) {
+func (m *fakeMarket) Closes(_ context.Context, a model.Asset, from, until time.Time) ([]prices.Close, error) {
 	m.asked = append(m.asked, from.Format(time.DateOnly)+" "+until.Format(time.DateOnly))
 	if m.err != nil {
 		return nil, m.err
+	}
+	if m.broken[a.ID] {
+		return nil, errors.New("broken")
 	}
 	var out []prices.Close
 	for d := from; d.Before(until); d = d.AddDate(0, 0, 1) {
@@ -76,7 +80,7 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 		return p.AsOf.UTC().Format(time.DateOnly) + " " + p.Price.String()
 	}
 
-	market := &fakeMarket{holidays: []string{"2026-12-25"}}
+	market := &fakeMarket{holidays: []string{"2026-12-23", "2026-12-25"}}
 	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo).WithHistory(market)
 	scheduler := prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{user}, nil })
 	run := func(now string, want ...string) {
@@ -108,10 +112,15 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 		}
 	}
 
+	price(time.Date(2026, 12, 15, 0, 0, 0, 0, time.UTC), 9, "manual") // After its close was saved.
+	if got := worth("2026-12-15"); got != "2026-12-15 9" {
+		t.Errorf("later correction: %s", got)
+	}
+
 	market.err = errors.New("limited")
-	run("2026-12-18 09:00", "2026-12-17 2026-12-18")
+	run("2026-12-18 09:00", "2026-12-10 2026-12-18")
 	market.err = nil
-	run("2026-12-18 09:10", "2026-12-17 2026-12-18")
+	run("2026-12-18 09:10", "2026-12-10 2026-12-18")
 
 	trade("2025-03-03", "1") // An older purchase added later.
 	run("2026-12-18 09:20", "2025-02-01 2026-12-18")
@@ -119,9 +128,48 @@ func TestScheduler_SavesClosesTheLedgerNeeds(t *testing.T) {
 		t.Errorf("older purchase: %s", got)
 	}
 
-	run("2026-12-26 09:00", "2026-12-18 2026-12-26")
-	run("2026-12-26 09:10") // Yesterday was a holiday. It is not asked again.
+	run("2026-12-26 09:00", "2026-12-11 2026-12-26")
+	run("2026-12-26 09:10")                  // Yesterday was a holiday. It is not asked again.
+	market.holidays = []string{"2026-12-25"} // The 23rd was only published late.
+	run("2026-12-29 09:00", "2026-12-18 2026-12-29")
+	if got := worth("2026-12-23"); got != "2026-12-23 10" {
+		t.Errorf("late close: %s", got)
+	}
 	trade("2026-12-28", "-3")
-	run("2027-01-05 09:00", "2026-12-25 2026-12-29")
+	run("2027-01-05 09:00", "2026-12-22 2027-01-01") // The whole month, not the day of the sale.
 	run("2027-01-06 09:00")
+}
+
+// Assets a source always fails on cannot keep the others from their prices.
+func TestScheduler_BrokenAssetsDoNotBlockTheRest(t *testing.T) {
+	g := openTestDB(t)
+	usd := testutil.LookupUSDAssetID(t, g)
+	user := seedUser(t, g)
+	account := seedAccount(t, g, user)
+	market := &fakeMarket{broken: map[int64]bool{}}
+	var stocks []int64
+	for i := range 5 {
+		stock := seedEquityAsset(t, g, usd)
+		stocks = append(stocks, stock)
+		market.broken[stock] = i < 4
+		if err := g.Create(&model.Transaction{UserID: user, AccountID: account.ID, AssetID: stock, Amount: decimal.NewFromInt(1),
+			TransactionDate: time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), Kind: model.KindTradeLeg, Source: "manual"}).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", user).Delete(&model.Transaction{})
+		g.Where("asset_id IN ?", stocks).Delete(&model.Price{})
+	})
+	repo := repository.NewPriceRepository(g)
+	svc := prices.NewService(repository.NewUserRepository(g), repository.NewPositionRepository(g), repository.NewAssetRepository(g), repo).WithHistory(market)
+	svc.SetClock(func() time.Time { return time.Date(2026, 12, 18, 9, 0, 0, 0, time.UTC) })
+	scheduler := prices.NewScheduler(svc, func(context.Context) ([]int64, error) { return []int64{user}, nil })
+	for range 100 {
+		scheduler.RunOnce(t.Context())
+		if _, err := repo.LatestPriceAt(t.Context(), stocks[4], usd, time.Now().AddDate(1, 0, 0)); err == nil {
+			return
+		}
+	}
+	t.Error("the last stock never got its closes")
 }

@@ -235,11 +235,8 @@ type SetManualPriceInput struct {
 }
 
 // SetManualPrice appends a user-entered price observation with
-// source='manual'. It participates in valuation
-// exactly like provider observations — precedence across sources is
-// recency only (valuation.lookupRate takes the latest as_of regardless of
-// source), so a manual entry is a gap-filler, not a guaranteed override: a
-// newer provider price for the same asset still supersedes it.
+// source='manual'. It counts for the whole day it is dated, over any other
+// price of that day, until a price of a later day takes its place.
 func (s *Service) SetManualPrice(ctx context.Context, userID int64, in SetManualPriceInput) (*model.Price, error) {
 	if !in.Price.IsPositive() {
 		return nil, ErrInvalidManualPrice

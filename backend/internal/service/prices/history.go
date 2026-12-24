@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math/rand/v2"
 	"time"
 
 	"github.com/shopspring/decimal"
@@ -70,6 +71,9 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 		return err
 	}
 	today := openDay(s.now())
+	// In a new order each time, so the same few failing assets cannot keep the
+	// others from being asked for.
+	rand.Shuffle(len(held), func(i, j int) { held[i], held[j] = held[j], held[i] })
 	failed := map[string]int{}
 	for _, span := range held {
 		a := assets[span.AssetID]
@@ -82,7 +86,8 @@ func (s *Service) saveCloses(ctx context.Context, userIDs []int64, assets map[in
 			a.Kind = model.AssetKindCrypto
 		}
 		until := today
-		if last := span.Last.UTC().Add(day); !span.Held && last.Before(today) {
+		// To the end of the month of the sale, so a source does not see its date.
+		if last := time.Date(span.Last.Year(), span.Last.Month()+1, 1, 0, 0, 0, 0, time.UTC); !span.Held && last.Before(today) {
 			until = last
 		}
 		days := struct{ first, until time.Time }{span.First.UTC(), until}
@@ -128,14 +133,21 @@ func (s *Service) saveAssetCloses(ctx context.Context, source History, a model.A
 	}
 	have := map[time.Time]bool{}
 	for _, p := range saved {
-		d := p.AsOf.UTC().Truncate(day)
-		if p.Source == SourceManual || p.AsOf.Equal(closeTime(d)) {
+		if d := p.AsOf.UTC().Truncate(day); p.AsOf.Equal(closeTime(d)) {
 			have[d] = true
 		}
 	}
-	from, missing := firstMissing(have, from, first, until, source.EveryDay())
+	start, missing := firstMissing(have, from, first, until, source.EveryDay())
 	if !missing {
 		return 0, nil
+	}
+	// A market's holidays look like days it published late, so the week before is
+	// asked for again.
+	if !source.EveryDay() {
+		start = start.Add(-7 * day)
+	}
+	if start.After(from) {
+		from = start
 	}
 	closes, fetchErr := source.Closes(ctx, a, from, until)
 	rows := make([]model.Price, 0, len(closes))

@@ -243,18 +243,19 @@ only coins, only 36 months, and skipped each day that already had another quote.
   The Refresh button does both at once.
 - **Sources.** `prices.History` is a second small interface beside `Provider`:
   Yahoo for US stocks, ETFs and funds, Coinbase for coins, in USD. One Yahoo
-  request returns the whole range of a symbol. A source gets the symbol and a
-  range that starts at a month, not at the trade date.
+  request returns the whole range of a symbol. A source gets the symbol and
+  whole months, not the dates of the first trade or the sale.
 - **As traded.** Yahoo restates past closes after a split, while the ledger keeps
   the shares held at the time, so the close is multiplied back
   (`TestYahoo_Closes`).
 - **Which price counts for a day.** A close is stamped 23:59:59 UTC, so it
-  outranks every quote seen during that day. A manual price for a day keeps that
-  day. A price from Plaid is dated by `institution_price_as_of`, not by the time
+  outranks every quote seen during that day. A manual price outranks both for its
+  whole day, whichever was saved first. A price from Plaid is dated by `institution_price_as_of`, not by the time
   of the sync, so Friday's price repeated on Sunday stays Friday's.
 - **Failures.** One symbol a source fails on does not hold back the others. After
-  three failures the source is left alone until the next run. A day no source has
-  keeps the last close before it.
+  three failures the source is left alone until the next run, which asks in a new
+  order. Every request for a stock also repeats the week before, for a close that
+  was published late. A day no source has keeps the last close before it.
 
 See `TestScheduler_SavesClosesTheLedgerNeeds`.
 
