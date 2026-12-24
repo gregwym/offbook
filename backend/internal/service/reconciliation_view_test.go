@@ -233,23 +233,23 @@ func TestReconciliationService_Acknowledge(t *testing.T) {
 		t.Errorf("report.NeedsAttention = true after acknowledging the only flagged checkpoint")
 	}
 
-	flagged, err := svc.AccountsNeedingAttention(ctx, userID)
+	flagged, err := svc.AttentionSummaries(ctx, userID)
 	if err != nil {
 		t.Fatalf("accounts needing attention: %v", err)
 	}
-	if flagged[accountID] {
-		t.Errorf("account still flagged in AccountsNeedingAttention after acknowledging")
+	if _, ok := flagged[accountID]; ok {
+		t.Errorf("account still flagged in AttentionSummaries after acknowledging")
 	}
 }
 
-// TestReconciliationService_AccountsNeedingAttention_MultiUser proves the
+// TestReconciliationService_AttentionSummaries_MultiUser proves the
 // bulk flag query is scoped per-user — a different user's unacknowledged
 // adjustment never flags this user's account (tenancy contract, testing.md).
-func TestReconciliationService_AccountsNeedingAttention_MultiUser(t *testing.T) {
+func TestReconciliationService_AttentionSummaries_MultiUser(t *testing.T) {
 	g := openTestDB(t)
 	userA := seedTestUser(t, g)
 	userB := seedTestUser(t, g)
-	accountA, usdID := seedReconcileAccount(t, g, userA)
+	_, usdID := seedReconcileAccount(t, g, userA)
 	accountB, _ := seedReconcileAccount(t, g, userB)
 	ctx := context.Background()
 	txRepo := repository.NewTransactionRepository(g)
@@ -268,19 +268,19 @@ func TestReconciliationService_AccountsNeedingAttention_MultiUser(t *testing.T) 
 	}
 
 	svc := service.NewReconciliationService(txRepo, obsRepo, acctRepo, 0.01)
-	flaggedForA, err := svc.AccountsNeedingAttention(ctx, userA)
+	flaggedForA, err := svc.AttentionSummaries(ctx, userA)
 	if err != nil {
 		t.Fatalf("accounts needing attention for A: %v", err)
 	}
-	if flaggedForA[accountA] || flaggedForA[accountB] {
+	if len(flaggedForA) != 0 {
 		t.Errorf("user A's flagged set leaked another user's account: %+v", flaggedForA)
 	}
 
-	flaggedForB, err := svc.AccountsNeedingAttention(ctx, userB)
+	flaggedForB, err := svc.AttentionSummaries(ctx, userB)
 	if err != nil {
 		t.Fatalf("accounts needing attention for B: %v", err)
 	}
-	if !flaggedForB[accountB] {
+	if _, ok := flaggedForB[accountB]; !ok {
 		t.Errorf("user B's account not flagged: %+v", flaggedForB)
 	}
 }

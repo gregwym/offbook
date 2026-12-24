@@ -361,19 +361,6 @@ func (s *ReconciliationService) Acknowledge(ctx context.Context, userID, transac
 	return tx, nil
 }
 
-// AccountsNeedingAttention reports unresolved differences, not past reviews.
-func (s *ReconciliationService) AccountsNeedingAttention(ctx context.Context, userID int64) (map[int64]bool, error) {
-	summaries, err := s.AttentionSummaries(ctx, userID)
-	if err != nil {
-		return nil, err
-	}
-	flagged := make(map[int64]bool, len(summaries))
-	for id := range summaries {
-		flagged[id] = true
-	}
-	return flagged, nil
-}
-
 // AttentionSummary counts assets with a current discrepancy in this account.
 type AttentionSummary struct {
 	Count int
