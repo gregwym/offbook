@@ -37,8 +37,8 @@ test.describe('household missing exchange rate', () => {
     await post(cookie, '/accounts', {
       name: `Private ${fx.priv} Stash`, institution_slug: 'manual', account_type: 'savings', currency: fx.priv, balance: '500.00',
     })
-    await call(cookie, `/accounts/${usd.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
-    await call(cookie, `/accounts/${foreign.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
+    await call(cookie, 'PUT', `/accounts/${usd.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
+    await call(cookie, 'PUT', `/accounts/${foreign.data.id}/shares`, { household_id: householdID, visibility: 'balance_only' })
     const before = (await get(cookie, '/dashboard/summary?scope=household')).data
     test.skip(before.net_worth_complete, `${fx.ccy} already has a fresh rate on this instance`)
     expect(before.net_worth_unpriced.map((u: { symbol: string }) => u.symbol)).toEqual([fx.ccy])

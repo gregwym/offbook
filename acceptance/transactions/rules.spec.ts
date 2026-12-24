@@ -333,7 +333,7 @@ test.describe('rule adds tags', () => {
     await tx('QATAGR UBER TRIP 2', '-22.10')
     const tagged = (await tx('QATAGR Hotel', '-210.00')).data
     // The user already has a "Work trip" tag; the rule should reuse it.
-    await call(cookie, `/transactions/${tagged.id}`, { tags: ['Work trip'] })
+    await call(cookie, 'PATCH', `/transactions/${tagged.id}`, { tags: ['Work trip'] })
     await tx('QATAGR Corner shop', '-9.00')
     const spendBefore = await totalSpend(cookie)
 
@@ -613,7 +613,7 @@ test.describe('undo a rules re-apply', () => {
     expect(await totalSpend(cookie)).toBeCloseTo(spendBefore - 12.34 - 56.78 - 9.10, 2)
 
     // The user fixes one row by hand after the run.
-    await call(cookie, `/transactions/${c.id}`, { category_id: gas.id })
+    await call(cookie, 'PATCH', `/transactions/${c.id}`, { category_id: gas.id })
 
     // The offer survives a reload.
     await page.reload()
