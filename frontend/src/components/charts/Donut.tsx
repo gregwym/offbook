@@ -12,7 +12,7 @@ export function Donut({ slices, total, totalLabel, currency }: { slices: Slice[]
   const drawn = parts.filter((p) => p.value > 0)
   return (
     <div className="@container mt-4">
-      <div className="grid items-center gap-x-8 gap-y-4 @md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
+      <div className="grid items-center gap-x-2 gap-y-4 md:@min-[20rem]:@max-md:grid-cols-[8rem_minmax(0,1fr)] @md:gap-x-8 @md:grid-cols-[minmax(0,13rem)_minmax(0,1fr)]">
         {sum > 0 && (
           <div className="relative mx-auto w-full max-w-52">
             <ChartBox height={208}>
@@ -39,9 +39,9 @@ export function Donut({ slices, total, totalLabel, currency }: { slices: Slice[]
                 </PieChart>
               </ResponsiveContainer>
             </ChartBox>
-            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-10 text-center">
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-10 text-center md:@max-md:px-5">
               <div className="line-clamp-2 text-xs text-sub">{on ? on.name : totalLabel}</div>
-              <div className="mt-0.5 text-[1.0625rem] font-semibold tracking-tight text-ink"><AmountDisplay amount={on ? on.amount : total} currency={currency} /></div>
+              <div className="mt-0.5 text-[1.0625rem] font-semibold md:@max-md:text-sm tracking-tight text-ink"><AmountDisplay amount={on ? on.amount : total} currency={currency} /></div>
               {on && <div className="text-xs text-sub">{share(on.value, sum)}</div>}
             </div>
           </div>

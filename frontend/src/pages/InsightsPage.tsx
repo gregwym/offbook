@@ -69,15 +69,15 @@ function Cards({ data, ...range }: { data: InsightsData } & TrendRangeProps) {
   const spending = { data, view, tab, onTab: setTab }
   return (
     <>
-      <div className="grid gap-4 md:grid-cols-6 lg:grid-cols-12 lg:gap-5">
-        <Cell at="md:col-span-6 lg:col-span-7"><NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} /></Cell>
-        <Cell at="md:col-span-6 lg:col-span-5"><CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} /></Cell>
-        <Cell at="md:col-span-6 lg:col-span-7"><SpendingCard {...spending} onOpen={() => setDetail('spending')} /></Cell>
-        <Cell at="md:col-span-3 lg:col-span-5"><BudgetsCard data={data} /></Cell>
-        <Cell at="md:col-span-3 lg:col-span-4"><AllocationCard data={data} onOpen={() => setDetail('allocation')} /></Cell>
-        <Cell at="md:col-span-3 lg:col-span-4"><RecurringCard data={data} onOpen={() => setDetail('recurring')} /></Cell>
-        <Cell at="md:col-span-3 lg:col-span-4"><GoalsCard data={data} /></Cell>
-        <Cell at="md:col-span-6 lg:col-span-12"><AccountsCard data={data} /></Cell>
+      <div className="grid gap-4 md:grid-cols-12 lg:gap-5">
+        <Cell at="md:col-span-7"><NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} /></Cell>
+        <Cell at="md:col-span-5"><CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} /></Cell>
+        <Cell at="md:col-span-7"><SpendingCard {...spending} onOpen={() => setDetail('spending')} /></Cell>
+        <Cell at="md:col-span-5"><BudgetsCard data={data} /></Cell>
+        <Cell at="md:col-span-6 lg:col-span-4"><AllocationCard data={data} onOpen={() => setDetail('allocation')} /></Cell>
+        <Cell at="md:col-span-6 lg:col-span-4"><RecurringCard data={data} onOpen={() => setDetail('recurring')} /></Cell>
+        <Cell at="md:col-span-12 lg:col-span-4"><GoalsCard data={data} /></Cell>
+        <Cell at="md:col-span-12"><AccountsCard data={data} /></Cell>
       </div>
       {detail === 'net-worth' && <NetWorthDetail data={data} at={day} {...range} onClose={close} />}
       {detail === 'cash-flow' && <CashFlowDetail data={data} view={view} onClose={close} />}
