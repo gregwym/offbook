@@ -11,6 +11,7 @@ import { AmountDisplay } from '../components/AmountDisplay'
 import { AttentionLink } from '../components/AttentionLink'
 import { BackLink } from '../components/BackLink'
 import { DateDisplay } from '../components/DateDisplay'
+import { Gain } from '../components/Gain'
 import { ReportedHoldings } from '../components/HoldingSources'
 import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
@@ -226,6 +227,12 @@ function AssetActivity({ account, assetId, version, refreshAccount, outdated, ch
                   <Stat label={<>Price{position.price_as_of && <> · <DateDisplay value={position.price_as_of} /></>}</>}>
                     <AmountDisplay amount={position.price} currency={account.currency} fractionDigits={priceDigits(position.price)} />
                   </Stat>
+                )}
+                {position.cost && position.gain && (
+                  <>
+                    <Stat label="Cost"><AmountDisplay amount={position.cost} currency={account.currency} /></Stat>
+                    <Stat label="Gain since bought"><Gain gain={position.gain} cost={position.cost} currency={account.currency} /></Stat>
+                  </>
                 )}
               </Stats>
             </div>

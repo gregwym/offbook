@@ -74,7 +74,7 @@ type PlaidHolding struct {
 	InstitutionPrice decimal.Decimal
 	PriceDate        string // Day of the price, YYYY-MM-DD; empty when Plaid does not say.
 	InstitutionValue decimal.Decimal
-	CostBasis        decimal.Decimal // 0 when Plaid returns null
+	CostBasis        decimal.Decimal // 0 with MissingCost when Plaid returns null
 	IsoCurrencyCode  string
 	MissingQuantity  bool
 	MissingValue     bool

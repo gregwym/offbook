@@ -54,6 +54,8 @@ export type Account = {
   // Included only when reading one investment or crypto account.
   positions?: AccountPosition[]
   holding_sources?: HoldingSource[]
+  // Adds up the holdings whose cost is known; unknown counts the others.
+  holdings_gain?: { cost: string; gain: string; unknown: number }
   last_four?: string | null
   plaid_account_id?: string | null
   plaid_item_id?: string | null
@@ -93,6 +95,9 @@ export type AccountPosition = Pick<UnpricedAsset, 'asset_id' | 'symbol'> & {
   value: string | null
   price?: string
   price_as_of?: string
+  // Present only when the cost of every unit is known.
+  cost?: string
+  gain?: string
 }
 
 // SyncStatus mirrors the CHECK constraint in migration 000027 on

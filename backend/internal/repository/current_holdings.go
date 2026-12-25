@@ -53,12 +53,14 @@ const mappedHoldingsSQL = `sources AS (` + HoldingLinksSQL + `),
  )`
 
 const currentPositionsSQL = `(WITH ` + mappedHoldingsSQL + `
- SELECT p.id,p.user_id,p.account_id,p.asset_id,p.quantity,p.cost_basis,p.updated_at,p.deleted_at,false AS mapped
+ SELECT p.id,p.user_id,p.account_id,p.asset_id,p.quantity,
+        p.cost_basis,EXISTS (SELECT FROM sources s WHERE s.account_id=p.account_id AND s.source_asset_id=p.asset_id
+          AND s.quantity<>p.quantity) AS units_differ,p.updated_at,p.deleted_at,false AS mapped
  FROM positions p WHERE p.deleted_at IS NULL AND NOT EXISTS (
    SELECT FROM replaced r WHERE r.account_id=p.account_id AND r.asset_id=p.asset_id)
  UNION ALL
  SELECT COALESCE(p.id,-m.link_id),m.user_id,m.account_id,m.asset_id,m.quantity,
-        NULL::numeric,m.updated_at,NULL::timestamptz,true
+        NULL::numeric,false,m.updated_at,NULL::timestamptz,true
  FROM mapped m LEFT JOIN positions p ON p.user_id=m.user_id AND p.account_id=m.account_id
    AND p.asset_id=m.asset_id AND p.deleted_at IS NULL
 ) p`

@@ -447,6 +447,51 @@ func TestUndo_AnEarlierTradeKeepsTheCostOfLaterOnes(t *testing.T) {
 	costs("15")
 }
 
+// Trades cannot tell what units from the bank cost, so undo puts the bank's cost
+// back, unless other units came since.
+func TestUndo_ATradePutsTheBanksCostBack(t *testing.T) {
+	b := newBook(t)
+	stock := model.Asset{Symbol: fmt.Sprint("RB", b.user), Kind: model.AssetKindEquity}
+	b.ok(b.db.Create(&stock).Error)
+	account := b.account("investment", "1000")
+	arrive := func(quantity string) {
+		b.ok(b.db.Create(&model.Transaction{UserID: b.user, AccountID: account, AssetID: stock.ID, Amount: decimal.RequireFromString(quantity),
+			TransactionDate: time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC), Kind: model.KindFlow, Source: "manual"}).Error)
+	}
+	cost := func() string {
+		var cost decimal.NullDecimal
+		b.ok(b.db.Raw("SELECT cost_basis FROM positions WHERE account_id = ? AND asset_id = ?", account, stock.ID).Row().Scan(&cost))
+		if !cost.Valid {
+			return "unknown"
+		}
+		return cost.Decimal.String()
+	}
+	buy := func() *records.Receipt {
+		return b.change(edit("trades", "create", 0, fields{"account_id": account, "side": "buy", "asset_id": stock.ID, "quantity": "5", "price": "10", "trade_date": "2026-03-01"}))
+	}
+	expect := func(when, want string) {
+		t.Helper()
+		if got := cost(); got != want {
+			t.Errorf("%s: cost %s, want %s", when, got, want)
+		}
+	}
+	arrive("10")
+	bank := decimal.NewFromInt(100)
+	b.ok(b.db.Create(&model.Position{UserID: b.user, AccountID: account, AssetID: stock.ID, Quantity: decimal.NewFromInt(10), CostBasis: &bank}).Error)
+
+	bought := buy()
+	expect("after a purchase", "unknown")
+	b.undo(bought)
+	b.holds(account, stock.ID, "10")
+	expect("after its undo", "100")
+
+	bought = buy()
+	arrive("1")
+	b.undo(bought)
+	b.holds(account, stock.ID, "11")
+	expect("after more units came", "unknown")
+}
+
 func TestChange_SharedPlans(t *testing.T) {
 	b := newBook(t)
 	partner, viewer, stranger := b.withUser(false), b.withUser(false), b.withUser(false)

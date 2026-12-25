@@ -6,6 +6,7 @@ import type { Account, AccountPosition } from '../types/account'
 import { ASSET_KINDS, assetKindLabel } from '../types/asset'
 import { AmountDisplay } from './AmountDisplay'
 import { DateDisplay } from './DateDisplay'
+import { Gain } from './Gain'
 import { ReportedHoldings } from './HoldingSources'
 import { PriceDate } from './PriceDate'
 import { RowLink } from './RowLink'
@@ -22,7 +23,15 @@ export function AccountHoldings({ account, refreshAccount }: { account: Account;
     <div className="space-y-4">
       {account.holdings_notice && <p className="note note-warn wrap-anywhere whitespace-pre-line">{account.holdings_notice}</p>}
       <section className="card overflow-clip" aria-labelledby="holdings-title">
-        <h2 id="holdings-title" className="card-title px-3.5 py-3 md:px-5">Holdings</h2>
+        <div className="px-3.5 py-3 md:px-5">
+          <h2 id="holdings-title" className="card-title">Holdings</h2>
+          {account.holdings_gain && (
+            <p className="text-xs text-sub">
+              <Gain {...account.holdings_gain} currency={account.currency} className="font-medium" /> since bought
+              {account.holdings_gain.unknown > 0 && ` · ${account.holdings_gain.unknown} without a known cost left out`}
+            </p>
+          )}
+        </div>
         {account.holdings_pending && !account.holdings_notice ? (
           <p className="empty border-t border-line text-warn">
             Holdings unavailable. <Link to={RECONNECT_PATH} className="underline">Check connection</Link>
@@ -82,6 +91,7 @@ function Holding({ account, position }: { account: Account; position: AccountPos
         {position.value === null
           ? <span className="text-xs font-medium text-warn">{position.balance_unconfirmed ? 'Quantity unverified' : 'No price yet'}</span>
           : <AmountDisplay amount={position.value} currency={account.currency} />}
+        {position.gain && position.cost && <div className="text-xs font-medium"><Gain gain={position.gain} cost={position.cost} currency={account.currency} /></div>}
         <div className="@2xl:hidden"><PriceDate value={position.price_as_of} label="Price from" /></div>
       </div>
       <div role="cell" className="flex justify-end">

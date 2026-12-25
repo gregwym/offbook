@@ -12,7 +12,9 @@ import (
 	"github.com/gregwym/offbook/backend/internal/crypto"
 	"github.com/gregwym/offbook/backend/internal/model"
 	"github.com/gregwym/offbook/backend/internal/repository"
+	"github.com/gregwym/offbook/backend/internal/service"
 	plaidsvc "github.com/gregwym/offbook/backend/internal/service/plaid"
+	"github.com/gregwym/offbook/backend/internal/service/valuation"
 	"github.com/gregwym/offbook/backend/internal/testutil"
 )
 
@@ -59,7 +61,7 @@ func (f *fakePlaidClient) ResetSandboxItemLogin(context.Context, string) error {
 // seedHoldingsFixture provisions a user + brokerage account + AAPL
 // asset + a starting AAPL position of 10 shares, and returns the
 // plaid item so the test can call SyncHoldings.
-func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) (svc *plaidsvc.Service, userID int64, accountID int64, aaplID int64, item *model.PlaidItem) {
+func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal, edit ...func(*plaidsvc.PlaidHolding)) (svc *plaidsvc.Service, userID int64, accountID int64, aaplID int64, item *model.PlaidItem) {
 	t.Helper()
 	userID = seedPlaidTestUser(t, g)
 	usdID := testutil.LookupUSDAssetID(t, g)
@@ -110,7 +112,7 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 					InstitutionPrice: decimal.NewFromInt(195),
 					PriceDate:        "2026-01-02",
 					InstitutionValue: snapshotQty.Mul(decimal.NewFromInt(195)),
-					CostBasis:        decimal.Zero,
+					MissingCost:      true,
 					IsoCurrencyCode:  "USD",
 				},
 			},
@@ -124,6 +126,10 @@ func seedHoldingsFixture(t *testing.T, g *gorm.DB, snapshotQty decimal.Decimal) 
 				},
 			},
 		},
+	}
+
+	for _, f := range edit {
+		f(&fake.holdings.Holdings[0])
 	}
 
 	// Persist a Plaid item so the service can find the access token.
@@ -302,4 +308,125 @@ func TestSyncHoldings_DriftAfterAnchorStaysPending(t *testing.T) {
 	if openings != 1 {
 		t.Errorf("opening_balance rows = %d, want 1 (the pre-existing anchor only)", openings)
 	}
+}
+
+// A reported cost is kept only while it is in the owner's currency and covers
+// exactly the units in the ledger; anything else would show a wrong gain.
+func TestSyncHoldings_CostCoversTheLedgerInTheOwnersCurrency(t *testing.T) {
+	g := openPlaidTestDB(t)
+	var reported *plaidsvc.PlaidHolding
+	svc, userID, accountID, aaplID, item := seedHoldingsFixture(t, g, decimal.NewFromInt(8), func(h *plaidsvc.PlaidHolding) {
+		h.CostBasis, h.MissingCost = decimal.NewFromInt(1000), false
+		reported = h
+	})
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.AccountBalanceObservation{})
+	})
+	sync := func() *decimal.Decimal {
+		t.Helper()
+		if _, err := svc.SyncHoldings(context.Background(), userID, item.PlaidItemID); err != nil {
+			t.Fatalf("SyncHoldings: %v", err)
+		}
+		var pos model.Position
+		if err := g.Where("account_id = ? AND asset_id = ?", accountID, aaplID).First(&pos).Error; err != nil {
+			t.Fatalf("load position: %v", err)
+		}
+		return pos.CostBasis
+	}
+	want := func(when string, got *decimal.Decimal, cost int64) {
+		t.Helper()
+		if got == nil || !got.Equal(decimal.NewFromInt(cost)) {
+			t.Fatalf("%s: cost = %v, want %d", when, got, cost)
+		}
+	}
+
+	want("matching report", sync(), 1000)
+
+	reported.Quantity, reported.CostBasis = decimal.NewFromInt(6), decimal.NewFromInt(700)
+	if got := sync(); got != nil {
+		t.Fatalf("report of 6 against a ledger of 8: cost = %v, want unknown", got)
+	}
+
+	reported.Quantity, reported.CostBasis = decimal.NewFromInt(8), decimal.NewFromInt(900)
+	want("reports match again", sync(), 900)
+
+	reported.CostBasis = decimal.Zero
+	want("units that cost nothing", sync(), 0)
+
+	reported.CostBasis, reported.IsoCurrencyCode = decimal.NewFromInt(900), "CAD"
+	if got := sync(); got != nil {
+		t.Fatalf("cost in another currency = %v, want unknown", got)
+	}
+}
+
+// The bank knows less than the ledger until it has seen the owner's last trade.
+// The entries then give the cost, if they do so for every unit.
+func TestHoldingCost_TradesTheBankHasNotReported(t *testing.T) {
+	g := openPlaidTestDB(t)
+	ctx := context.Background()
+	svc, userID, accountID, aaplID, item := seedHoldingsFixture(t, g, decimal.NewFromInt(6), func(h *plaidsvc.PlaidHolding) {
+		h.CostBasis, h.MissingCost = decimal.NewFromInt(630), false
+	})
+	t.Cleanup(func() {
+		g.Unscoped().Where("user_id = ?", userID).Delete(&model.AccountBalanceObservation{})
+	})
+	ok := func(err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	// Start without the fixture's opening balance: every unit comes from a trade.
+	ok(g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Transaction{}).Error)
+	ok(g.Unscoped().Where("account_id = ?", accountID).Delete(&model.Position{}).Error)
+	ok(g.Model(&model.Account{}).Where("id = ?", accountID).Update("plaid_item_id", item.PlaidItemID).Error)
+
+	accounts, assets := repository.NewAccountRepository(g), repository.NewAssetRepository(g)
+	current := repository.NewCurrentPositionRepository(g)
+	view := service.NewAccountService(g, accounts, assets, current).
+		WithValuation(valuation.NewService(current, repository.NewPriceRepository(g), assets, accounts))
+	trades := service.NewTradeService(g, accounts, assets)
+	buy := func(units, price int64) {
+		t.Helper()
+		_, err := trades.Record(ctx, userID, accountID, service.RecordTradeInput{Kind: "buy", AssetID: aaplID,
+			Quantity: decimal.NewFromInt(units), Price: decimal.NewFromInt(price), TradeDate: time.Now().AddDate(0, 0, -2)})
+		ok(err)
+	}
+	sync := func() {
+		t.Helper()
+		_, err := svc.SyncHoldings(ctx, userID, item.PlaidItemID)
+		ok(err)
+	}
+	want := func(when, cost string) {
+		t.Helper()
+		r, err := view.GetResponse(ctx, userID, accountID)
+		ok(err)
+		got, total := "unknown", "unknown"
+		for _, p := range *r.Positions {
+			if p.AssetID == aaplID && p.Cost != nil && p.Gain != nil {
+				got = p.Cost.String()
+			}
+		}
+		if r.HoldingsGain != nil {
+			total = r.HoldingsGain.Cost.String()
+		}
+		if got != cost || total != cost {
+			t.Errorf("%s: cost = %s, account = %s, want %s", when, got, total, cost)
+		}
+	}
+
+	buy(6, 100)
+	sync()
+	want("the bank reports the same 6 units", "630")
+	buy(2, 110)
+	want("2 units the bank has not reported", "820")
+	sync()
+	want("a sync that still reports 6", "820")
+
+	ok(g.Exec("UPDATE positions SET cost_basis = 630 WHERE account_id = ? AND asset_id = ?", accountID, aaplID).Error)
+	want("the bank's cost of 6 saved on 8 by an older version", "820")
+	ok(g.Create(&model.Transaction{UserID: userID, AccountID: accountID, AssetID: aaplID, Amount: decimal.NewFromInt(1),
+		TransactionDate: time.Now(), Kind: model.KindFlow, Source: "manual"}).Error)
+	ok(g.Exec("UPDATE positions SET quantity = 9 WHERE account_id = ? AND asset_id = ?", accountID, aaplID).Error)
+	want("a unit without a price", "unknown")
 }
