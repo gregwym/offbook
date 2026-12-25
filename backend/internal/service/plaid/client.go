@@ -85,6 +85,8 @@ type SDKClient struct {
 	clientName  string
 	language    string
 	redirectURI string
+	// removeTimeout keeps the owner from waiting on a Plaid that never answers.
+	removeTimeout time.Duration
 }
 
 // Config is the minimum input needed to construct an SDKClient.
@@ -115,11 +117,12 @@ func NewSDKClient(cfg Config) (*SDKClient, error) {
 	apiCfg.UseEnvironment(resolveEnv(cfg.Env))
 
 	return &SDKClient{
-		api:         plaid.NewAPIClient(apiCfg),
-		countryCode: []plaid.CountryCode{plaid.COUNTRYCODE_US, plaid.COUNTRYCODE_CA},
-		clientName:  "Offbook",
-		language:    "en",
-		redirectURI: cfg.RedirectURI,
+		api:           plaid.NewAPIClient(apiCfg),
+		countryCode:   []plaid.CountryCode{plaid.COUNTRYCODE_US, plaid.COUNTRYCODE_CA},
+		clientName:    "Offbook",
+		language:      "en",
+		redirectURI:   cfg.RedirectURI,
+		removeTimeout: 20 * time.Second,
 	}, nil
 }
 

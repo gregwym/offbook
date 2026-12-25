@@ -178,6 +178,8 @@ func safePlaidDiagnostic(message string, details plaid.PlaidError) error {
 const itemNotFoundCode = "ITEM_NOT_FOUND"
 
 func (c *SDKClient) RemoveItem(ctx context.Context, accessToken string) error {
+	ctx, cancel := context.WithTimeout(ctx, c.removeTimeout)
+	defer cancel()
 	req := plaid.NewItemRemoveRequest(accessToken)
 	_, _, err := c.api.PlaidApi.ItemRemove(ctx).ItemRemoveRequest(*req).Execute()
 	if err == nil {

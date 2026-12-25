@@ -16,7 +16,7 @@ On INVALID_PRODUCT from Plaid, ordinary new connections retry without Identity, 
 
 ## Disconnecting an institution
 
-**Settings → Linked institutions → Disconnect** calls [`/item/remove`](https://plaid.com/docs/api/items/#itemremove), which also ends subscription billing for the Item. Only after Plaid confirms does Offbook drop the encrypted access token and stop listing the connection. Accounts, transactions, balances and holdings stay. `ITEM_NOT_FOUND` counts as confirmed, because Plaid no longer has the Item. Any other answer leaves the connection as it was, and the dialog shows Plaid's error code and request ID so the owner can try again. This needs the same Plaid keys, environment and `PLAID_TOKEN_KEY` the connection was made with.
+**Settings → Linked institutions → Disconnect** calls [`/item/remove`](https://plaid.com/docs/api/items/#itemremove), which also ends subscription billing for the Item. Only after Plaid confirms does Offbook drop the encrypted access token and stop listing the connection. Accounts, transactions, balances and holdings stay. `ITEM_NOT_FOUND` counts as confirmed, because Plaid no longer has the Item. Any other answer, or none within 20 seconds, leaves the connection as it was, and the dialog shows Plaid's error code and request ID so the owner can try again. This needs the same Plaid keys, environment and `PLAID_TOKEN_KEY` the connection was made with.
 
 Before this, Disconnect only stopped syncing in Offbook. Those connections are listed again as disconnected in Offbook while Plaid still has access, and disconnecting them once more ends them. Offbook never does this by itself, because it cannot be undone.
 
