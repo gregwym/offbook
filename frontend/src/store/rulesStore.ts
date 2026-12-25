@@ -17,6 +17,8 @@ import type {
 
 type State = {
   rules: CategorizationRule[]
+  // The list was read at least once, so an empty one means no rules.
+  loaded: boolean
   loading: boolean
   // error is the human-readable message; code is the machine-readable hint
   // (INVALID_REGEX, UNKNOWN_CATEGORY, ...). Forms switch on code to attach
@@ -34,6 +36,7 @@ type State = {
 
 export const useRulesStore = create<State>((set, get) => ({
   rules: [],
+  loaded: false,
   loading: false,
   error: null,
   code: null,
@@ -42,7 +45,7 @@ export const useRulesStore = create<State>((set, get) => ({
     set({ loading: true, error: null, code: null })
     try {
       const items = await listRules()
-      set({ rules: items, loading: false })
+      set({ rules: items, loaded: true, loading: false })
     } catch (err) {
       set({ loading: false, ...errInfo(err) })
     }

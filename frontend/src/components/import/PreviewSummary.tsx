@@ -38,14 +38,16 @@ export function PreviewSummary({
   const sample = rows.filter((row, index) =>
     index < 12 || row.status === 'error' || (row.status === 'new' && row.card_credit),
   )
+  const activity = rows.some((row) => row.status !== 'report')
+  const paged = rows.some((row) => row.page)
   const issues = result.statement?.issues ?? []
   const isAI = result.source === 'pdf' || result.source === 'photo'
 
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap gap-2 text-xs empty:hidden">
-        {rows.length > 0 && <Pill className="border-gain/30 bg-gain-wash text-gain">{result.new_count} new</Pill>}
-        {rows.length > 0 && <Pill className="border-stroke bg-muted text-sub">{result.duplicate_count} duplicate</Pill>}
+        {activity && <Pill className="border-gain/30 bg-gain-wash text-gain">{result.new_count} new</Pill>}
+        {activity && <Pill className="border-stroke bg-muted text-sub">{result.duplicate_count} duplicate</Pill>}
         {result.error_count > 0 && (
           <Pill className="border-loss/30 bg-loss-wash text-loss">{result.error_count} skipped</Pill>
         )}
@@ -74,7 +76,7 @@ export function PreviewSummary({
               <th className="hidden px-3 py-1.5 font-medium sm:table-cell">Date</th>
               <th className="w-1/2 px-2 py-1.5 font-medium sm:px-3">Description and source</th>
               <th className="px-2 py-1.5 text-right font-medium sm:px-3">Amount</th>
-              <th className="hidden whitespace-nowrap px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>
+              {paged && <th className="hidden whitespace-nowrap px-2 py-1.5 font-medium sm:table-cell sm:px-3">Page</th>}
               <th className="whitespace-nowrap px-2 py-1.5 font-medium sm:px-3">Status</th>
             </tr>
           </thead>
@@ -128,13 +130,13 @@ export function PreviewSummary({
                   <td className="whitespace-nowrap px-2 py-1.5 text-right sm:px-3">
                     {row.status === 'error' ? '' : row.symbol ? <>{row.amount} {row.symbol}{row.cash && <><br />{row.cash} {currency}</>}</> : <AmountDisplay amount={row.amount} currency={row.currency ?? currency} inflow />}
                   </td>
-                  <td className="hidden whitespace-nowrap px-2 py-1.5 text-sub sm:table-cell sm:px-3">
+                  {paged && <td className="hidden whitespace-nowrap px-2 py-1.5 text-sub sm:table-cell sm:px-3">
                     {row.page ? (
                       originalURL && result.source === 'pdf'
                         ? <a href={`${originalURL}#page=${row.page}`} target="_blank" rel="noreferrer" className="link">p. {row.page}</a>
                         : <span>p. {row.page}</span>
                     ) : '—'}
-                  </td>
+                  </td>}
                   <td className="px-2 py-1.5 sm:px-3">
                     <div className="flex items-center gap-1.5">
                       <StatusTag status={row.status} />

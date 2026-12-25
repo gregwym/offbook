@@ -48,6 +48,7 @@ export function InsightsPage() {
       {result.state === 'ready' && (isFreshSignup(result.data) ? <FreshSignupEmpty /> : (
         <Cards
           data={result.data}
+          reload={result.reload}
           trendMonths={result.trendMonths}
           trendLoading={result.trendLoading}
           trendError={result.trendError}
@@ -60,8 +61,8 @@ export function InsightsPage() {
 
 type Detail = 'net-worth' | 'cash-flow' | 'spending' | 'allocation' | 'recurring'
 
-function Cards({ data, ...range }: { data: InsightsData } & TrendRangeProps) {
-  const view = useMonthView(data)
+function Cards({ data, reload, ...range }: { data: InsightsData; reload: () => void } & TrendRangeProps) {
+  const view = useMonthView(data, reload)
   const [tab, setTab] = useState<SpendingView>('categories')
   const [detail, setDetail] = useState<Detail | null>(null)
   const [day, setDay] = useState<string>()
@@ -74,11 +75,11 @@ function Cards({ data, ...range }: { data: InsightsData } & TrendRangeProps) {
           <NetWorthCard data={data} {...range} onOpen={(date) => { setDay(date); setDetail('net-worth') }} />
           <CashFlowCard data={data} view={view} onOpen={() => setDetail('cash-flow')} />
           <SpendingCard {...spending} onOpen={() => setDetail('spending')} />
-          <BudgetsCard data={data} />
+          <BudgetsCard data={data} retry={reload} />
         </div>
         <div className="grid gap-4 *:min-w-0 md:grid-cols-2 md:max-lg:*:last:col-span-2 lg:grid-cols-3 lg:gap-5">
           <AllocationCard data={data} onOpen={() => setDetail('allocation')} />
-          <RecurringCard data={data} onOpen={() => setDetail('recurring')} />
+          <RecurringCard data={data} retry={reload} onOpen={() => setDetail('recurring')} />
           <GoalsCard data={data} />
         </div>
         <AccountsCard data={data} />

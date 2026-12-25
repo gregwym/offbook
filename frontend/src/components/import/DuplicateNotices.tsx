@@ -1,4 +1,5 @@
 import type { PriorImport } from '../../types/transaction'
+import { TimeAgo } from '../TimeAgo'
 
 // AlreadyImported stops before a second paid reading of the same document; the
 // owner can still ask for one.
@@ -13,7 +14,7 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
       <p className="font-medium">You already imported this exact statement. Nothing was sent.</p>
       <p className="mt-0.5">
         {prior?.file_name ? `Previous file: “${prior.file_name}”` : 'A matching import is in this account’s history.'}
-        {prior?.imported_at ? ` · imported ${new Date(prior.imported_at).toLocaleDateString()}` : ''}
+        {prior?.imported_at && <> · imported <TimeAgo when={prior.imported_at} /></>}
       </p>
       <button
         type="button"
@@ -43,11 +44,10 @@ export function AlreadyImported({ prior, disabled, onShowHistory, onExtractAgain
 export function MatchesEarlierImport({ prior }: { prior: PriorImport }) {
   return (
     <div role="status" className="note note-warn">
-      This file matches a statement already imported
-      {prior.file_name ? ` (“${prior.file_name}”` : ''}
-      {prior.imported_at ? `${prior.file_name ? ', ' : ' ('}${new Date(prior.imported_at).toLocaleDateString()}` : ''}
-      {prior.file_name || prior.imported_at ? ')' : ''}. Existing transactions are
-      skipped, so importing again won’t create duplicates.
+      This file was already imported
+      {prior.imported_at && <> · <TimeAgo when={prior.imported_at} /></>}
+      {prior.file_name && ` · “${prior.file_name}”`}.
+      Existing transactions are skipped, so importing again won’t create duplicates.
     </div>
   )
 }

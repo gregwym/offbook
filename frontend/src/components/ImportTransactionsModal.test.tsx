@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { http, HttpResponse } from 'msw'
 import { server } from '../test/server'
 import * as fx from '../test/fixtures'
@@ -61,6 +61,21 @@ describe('ImportTransactionsModal import history (#376)', () => {
     expect(screen.getByText('may.csv')).toBeInTheDocument()
     expect(screen.getByText(/Didn’t match statement total/)).toBeInTheDocument()
     expect(screen.getByText(/9 imported · 1 duplicate/)).toBeInTheDocument()
+  })
+
+  it('says a holdings file reported balances instead of counting no transactions', async () => {
+    const entry = {
+      job_id: 4, source: 'csv', file_name: 'positions.csv', imported_at: '2026-07-01T15:00:00Z',
+      rows_total: 0, rows_imported: 0, rows_duplicate: 0, rows_error: 0, reconciled: null, can_undo: true,
+    }
+    server.use(http.get(`${API}/imports`, () => HttpResponse.json({ total: 1, data: [entry] })))
+    render(
+      <ImportTransactionsModal accounts={fx.accounts} initialAccountID={fx.account1.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    expect(await screen.findByText('Reported balances, no transactions')).toBeInTheDocument()
+    expect(screen.queryByText(/0 imported/)).not.toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: 'Undo import' }))
+    expect(screen.getByText('Remove the balances this file reported?')).toBeInTheDocument()
   })
 
   it('explains why a pre-undo import has no Undo button', async () => {
@@ -936,6 +951,27 @@ describe('ImportTransactionsModal card credits (#721)', () => {
     const review = JSON.parse(seen[2].review) as Record<string, unknown>
     expect(review.version).toBe('v1')
     expect(review.row_categories).toBeUndefined()
+  })
+
+  it('says when the categories could not be read and offers them after a retry', async () => {
+    let down = true
+    server.use(
+      http.get(`${API}/categories`, () => down
+        ? new HttpResponse(null, { status: 500 })
+        : HttpResponse.json({ data: cardCategories, total: cardCategories.length })),
+      http.post(`${API}/imports`, () => previewResponse([coffeePurchase, refundNeeds])),
+    )
+    const { container } = render(
+      <ImportTransactionsModal accounts={[card]} initialAccountID={card.id} onClose={vi.fn()} onImported={vi.fn()} />,
+    )
+    pickCSV(container)
+    fireEvent.click(screen.getByRole('button', { name: 'Preview' }))
+    const notice = (await screen.findByText('Couldn’t load your categories.')).closest('div')!
+    down = false
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText('Couldn’t load your categories.')).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Category for Shop refund (line 3)' }))
+    expect(await screen.findByRole('option', { name: 'Shopping' })).toBeVisible()
   })
 
   it('imports money in without a category when none is chosen', async () => {

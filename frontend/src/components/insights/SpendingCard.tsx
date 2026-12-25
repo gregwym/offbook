@@ -88,7 +88,7 @@ function totalOf(view: MonthView): string | null {
 // The card shows the first few rows and onMore opens the rest.
 function Body({ data, view, tab, onMore }: Props & { onMore?: () => void }) {
   const brief = onMore != null
-  if (view.failed) return <MonthFailed view={view} what="spending" />
+  if (view.failed(LOADS[tab])) return <MonthFailed view={view} what="spending" />
   if (view.waiting(LOADS[tab])) return <p className="empty" role="status">Loading…</p>
   const rows = { categories: view.categories, merchants: view.merchants, trend: view.trend }[tab]
   return (

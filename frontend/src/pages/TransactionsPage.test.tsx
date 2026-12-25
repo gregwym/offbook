@@ -56,6 +56,30 @@ describe('TransactionsPage smoke', () => {
   })
 })
 
+describe('TransactionsPage choices that could not be read', () => {
+  beforeEach(() => {
+    resetStores()
+  })
+
+  it('names them once and reads them again', async () => {
+    let down = true
+    const unavailable = () => (down ? new HttpResponse(null, { status: 500 }) : undefined)
+    server.use(
+      http.get(`${API}/categories`, unavailable),
+      http.get(`${API}/transactions/tags`, unavailable),
+    )
+    renderPage(<TransactionsPage />)
+    const notice = (await screen.findByText('Couldn’t load your categories and your tags.')).closest('div')!
+    down = false
+    fireEvent.click(within(notice).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByText(/Couldn’t load/)).toBeNull())
+    fireEvent.click(screen.getByRole('button', { name: 'Filters' }))
+    const filters = within(screen.getByRole('dialog', { name: 'Filters' }))
+    expect(filters.getByRole('option', { name: 'vacation (2)' })).toBeInTheDocument()
+    expect(filters.getByRole('option', { name: fx.categoryGroceries.name })).toBeInTheDocument()
+  })
+})
+
 describe('TransactionsPage categories by hand', () => {
   beforeEach(() => {
     resetStores()

@@ -6,6 +6,7 @@ import { BackLink } from '../components/BackLink'
 import { CategoryIcon } from '../components/CategoryIcon'
 import { ConfirmDialog } from '../components/ConfirmDialog'
 import { DateDisplay } from '../components/DateDisplay'
+import { LoadFailed } from '../components/LoadFailed'
 import { ModalShell } from '../components/ModalShell'
 import { PageHeader } from '../components/PageHeader'
 import { RowLink } from '../components/RowLink'
@@ -23,7 +24,7 @@ type Dialog = { kind: 'new' | 'runs' | 'reapply' } | { kind: 'edit' | 'delete'; 
 
 // RulesPage lists the rules in the order they run.
 export function RulesPage() {
-  const { rules, loading, error, fetch, create, update, remove, move, apply, clearError } = useRulesStore()
+  const { rules, loaded, error, fetch, create, update, remove, move, apply, clearError } = useRulesStore()
   const { categories, fetch: fetchCategories } = useCategoriesStore()
   const { accounts, fetch: fetchAccounts } = useAccountsStore()
   const [dialog, setDialog] = useState<Dialog | null>(null)
@@ -34,8 +35,8 @@ export function RulesPage() {
   const [outcome, setOutcome] = useState<{ message: string; receipt?: number } | null>(null)
   const [undoError, setUndoError] = useState<string | null>(null)
 
-  // Best-effort: without it the page just doesn't offer Undo.
-  const loadRuns = useCallback(() => getRuns().then(setRuns).catch(() => setRuns([])), [])
+  const [runsFailed, setRunsFailed] = useState(false)
+  const loadRuns = useCallback(() => getRuns().then((read) => { setRuns(read); setRunsFailed(false) }).catch(() => { setRuns([]); setRunsFailed(true) }), [])
 
   useEffect(() => {
     void fetch()
@@ -84,22 +85,25 @@ export function RulesPage() {
         <button type="button" onClick={() => setDialog({ kind: 'new' })} className="btn btn-primary"><Plus size={16} /> New rule</button>
       </PageHeader>
 
-      {error && (
+      {error && loaded && (
         <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
           <span>{error}</span>
           <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
         </div>
       )}
       {dialog?.kind !== 'runs' && undoFailed}
+      {runsFailed && <div className="mb-4"><LoadFailed what="the runs you can undo" retry={() => void loadRuns()} /></div>}
 
       <section aria-label="Match order" className="card">
         <div className="flex items-center justify-between border-b border-line px-3.5 py-3.5 md:px-5">
           <h2 className="card-title">Match order</h2>
           {rules.length > 0 && <span className="badge badge-gain">{active} enabled</span>}
         </div>
-        {rules.length === 0 ? (
+        {error && !loaded ? (
+          <div className="px-3.5 pb-4 md:px-5"><LoadFailed what="your rules" retry={() => void fetch()} /></div>
+        ) : rules.length === 0 ? (
           <div className="empty">
-            {loading ? 'Loading…' : (
+            {!loaded ? 'Loading…' : (
               <>
                 <p className="font-semibold text-ink">No rules yet.</p>
                 <p className="mt-1">
@@ -237,13 +241,14 @@ function ReapplyDialog({ apply, onClose, onApplied }: {
   const [preview, setPreview] = useState<ApplyResult | null>(null)
   const [busy, setBusy] = useState(false)
   const [failed, setFailed] = useState(false)
+  const [attempt, setAttempt] = useState(0)
   // The dialog opens on the preview; its owner stays the same while it is open.
   const [check] = useState(() => apply)
   useEffect(() => {
     let live = true
     check(true).then((r) => { if (live) setPreview(r) }, () => { if (live) setFailed(true) })
     return () => { live = false }
-  }, [check])
+  }, [check, attempt])
 
   const start = async () => {
     setBusy(true)
@@ -259,7 +264,9 @@ function ReapplyDialog({ apply, onClose, onApplied }: {
   return (
     <ModalShell look="dialog" title="Re-apply rules" sub="To the transactions you already have" onClose={onClose} closeDisabled={busy}>
       <div className="sheet-body">
-        {failed && <p role="alert" className="note note-error">Could not run the rules. Nothing was changed; try again.</p>}
+        {failed && (preview
+          ? <p role="alert" className="note note-error">Could not run the rules. Nothing was changed; try again.</p>
+          : <LoadFailed what="what would change" retry={() => { setFailed(false); setAttempt((n) => n + 1) }} />)}
         {preview ? <p role="status">{formatApplyResult(preview)}</p> : !failed && <p role="status" className="text-sub">Checking what would change…</p>}
       </div>
       <div className="sheet-foot">

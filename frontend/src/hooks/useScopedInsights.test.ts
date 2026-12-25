@@ -1,5 +1,5 @@
 // One failing source inside the Insights fan-out must not blank the whole page
-// (#266): budget spending and the depth bands only empty their own part.
+// (#266): budget spending and the depth bands only fail in their own card.
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { http, HttpResponse } from 'msw'
 import { renderHook, waitFor } from '@testing-library/react'
@@ -59,6 +59,7 @@ describe('useScopedInsights (personal scope)', () => {
     // band, it doesn't blank the page.
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
     expect(result.current.data.budgets).toEqual([])
+    expect([...result.current.data.failed]).toEqual(['budgets'])
   })
 
   it('drops the spending-depth bands instead of failing the whole page when category-trend errors (#367)', async () => {
@@ -70,6 +71,7 @@ describe('useScopedInsights (personal scope)', () => {
     if (result.current.state !== 'ready') throw new Error('unreachable')
     expect(result.current.data.net_worth).toBe(fx.dashboardSummary.net_worth)
     expect(result.current.data.category_trend).toEqual([])
+    expect([...result.current.data.failed]).toEqual(['category_trend'])
     // Sibling fan-out calls (top merchants, cash flow) still succeed.
     expect(result.current.data.top_merchants).toEqual(fx.topMerchants)
     expect(result.current.data.cash_flow).toEqual(fx.cashFlow)

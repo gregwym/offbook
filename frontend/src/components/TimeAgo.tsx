@@ -11,11 +11,15 @@
 //   < same year → "Mar 14"
 //   otherwise   → "Mar 14, 2025"
 //
+// A time pinned to midnight UTC stands for a calendar day, not a moment: it
+// keeps that day in every time zone and reads "today" while it lasts.
+//
 // Future times bucket symmetrically ("in Xm"). Anything older than ~6 months
 // falls into the dated branch — bucketed "5mo ago" labels stop being useful
 // once you can just show a calendar date.
 
 import type { ReactElement } from 'react'
+import { pinnedDay } from '../lib/reportedBalance'
 
 type Props = {
   when: string | null | undefined
@@ -33,7 +37,7 @@ export function TimeAgo({ when, className, now }: Props): ReactElement {
     return <span className={className}>—</span>
   }
   const nowMs = (now ?? Date.now)()
-  const label = formatRelativeTime(t, nowMs)
+  const label = pinnedDay(when) ? formatDay(t, nowMs) : formatRelativeTime(t, nowMs)
   return (
     <time dateTime={when} title={when} className={className}>
       {label}
@@ -57,21 +61,30 @@ function formatRelativeTime(targetMs: number, nowMs: number): string {
     return diffSec < 0 ? `${absHr}h ago` : `in ${absHr}h`
   }
 
-  const target = new Date(targetMs)
-  const now = new Date(nowMs)
-  const absDays = Math.round(absHr / 24)
+  return formatDate(targetMs, nowMs, Math.round(absHr / 24))
+}
 
-  if (absDays < 7) {
+// formatDay takes both days as midnight UTC, so no time zone can move them.
+function formatDay(dayMs: number, nowMs: number): string {
+  const now = new Date(nowMs)
+  const today = Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
+  const days = Math.abs(dayMs - today) / 86_400_000
+  return days === 0 ? 'today' : formatDate(dayMs, today, days, 'UTC')
+}
+
+function formatDate(targetMs: number, nowMs: number, days: number, timeZone?: string): string {
+  if (days < 7) {
     // Within a week: weekday name reads more naturally than "3d ago".
     // Past days say "Tuesday"; future days say "Tuesday" too — the year
     // and tooltip disambiguate.
-    return new Intl.DateTimeFormat(undefined, { weekday: 'long' }).format(target)
+    return new Intl.DateTimeFormat(undefined, { weekday: 'long', timeZone }).format(targetMs)
   }
 
-  const sameYear = target.getFullYear() === now.getFullYear()
+  const year = new Intl.DateTimeFormat('en', { year: 'numeric', timeZone })
   return new Intl.DateTimeFormat(undefined, {
     month: 'short',
     day: 'numeric',
-    year: sameYear ? undefined : 'numeric',
-  }).format(target)
+    year: year.format(targetMs) === year.format(nowMs) ? undefined : 'numeric',
+    timeZone,
+  }).format(targetMs)
 }

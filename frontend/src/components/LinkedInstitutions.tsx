@@ -7,6 +7,7 @@ import { errMsg } from '../lib/errors'
 import { clearPendingLink, savePendingLink } from '../lib/plaidOAuth'
 import type { PlaidItem } from '../types/plaid'
 import { ConfirmDialog } from './ConfirmDialog'
+import { LoadFailed } from './LoadFailed'
 import { SettingsCard } from './settings/SettingsCard'
 import { PlaidRelinkModal } from './PlaidRelinkModal'
 import { SyncErrorsModal } from './SyncErrorsModal'
@@ -14,7 +15,8 @@ import { TimeAgo } from './TimeAgo'
 
 export function LinkedInstitutions() {
   const [items, setItems] = useState<PlaidItem[]>([])
-  const [loading, setLoading] = useState(true)
+  // Read at least once, so an empty list means nothing is linked.
+  const [loaded, setLoaded] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [disconnecting, setDisconnecting] = useState<PlaidItem | null>(null)
   const [syncing, setSyncing] = useState<string | null>(null)
@@ -31,10 +33,10 @@ export function LinkedInstitutions() {
     return listItems()
       .then((r) => {
         setItems(r.items)
+        setLoaded(true)
         setError(null)
       })
       .catch((e: unknown) => setError(errMsg(e)))
-      .finally(() => setLoading(false))
   }, [])
 
   useEffect(() => {
@@ -131,9 +133,9 @@ export function LinkedInstitutions() {
       sub="Where synced balances and transactions come from."
       action={<Link to="/accounts/add" className="btn btn-sm shrink-0"><Plus size={15} /> Connect new</Link>}
     >
-      {error && <p role="alert" className="note note-error mb-3">{error}</p>}
-      {items.length === 0 && (
-        <p className="empty">{loading ? 'Loading…' : 'No linked institutions yet. Use Connect new to add one.'}</p>
+      {error && loaded && <p role="alert" className="note note-error mb-3">{error}</p>}
+      {error && !loaded ? <LoadFailed what="your linked institutions" retry={() => void refresh()} /> : items.length === 0 && (
+        <p className="empty">{!loaded ? 'Loading…' : 'No linked institutions yet. Use Connect new to add one.'}</p>
       )}
       {items.map((it) => {
         const errCount = it.unresolved_sync_errors ?? 0

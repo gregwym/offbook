@@ -4,6 +4,7 @@ import { addDecimal, subDecimal } from '../lib/decimal'
 import type { Account } from '../types/account'
 import type { ReconciliationCheckpoint } from '../types/reconciliation'
 import { AccountBalance } from './AccountBalance'
+import { DateDisplay } from './DateDisplay'
 import { Field } from './Field'
 import { Stat, Stats } from './Stats'
 import { TimeAgo } from './TimeAgo'
@@ -61,7 +62,7 @@ export function CardStatement({ account, checkpoints, onSaved }: {
         )}
         <p className="mt-1 text-[0.8125rem] text-sub">
           {last?.resolution
-            ? <>Statement confirmed · {last.as_of.slice(0, 10)} · {amount(last.observed_quantity)} · {last.resolution.action === 'opening' ? 'Opening corrected' : last.resolution.action === 'adjustment' ? 'Adjustment recorded' : 'Matched'}</>
+            ? <>Statement confirmed · <DateDisplay value={last.as_of} /> · {amount(last.observed_quantity)} · {last.resolution.action === 'opening' ? 'Opening corrected' : last.resolution.action === 'adjustment' ? 'Adjustment recorded' : 'Matched'}</>
             : 'Statement not verified'}
         </p>
       </div>

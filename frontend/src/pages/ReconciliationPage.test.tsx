@@ -97,7 +97,7 @@ describe('ReconciliationPage', () => {
     renderReconciliation()
     const figures = await screen.findByLabelText('USD ledger and report')
     expect(figures).toHaveTextContent('Posted ledger$125.00Pending−$4.00Latest report$121.00DifferenceNone')
-    expect(screen.getByText(/Statement · 2026-04-30/).closest('dl')).toHaveTextContent('$95.00Ledger at close$100.00Difference−$5.00Posted after close$25.00')
+    expect(screen.getByText(/^Statement ·/).closest('dl')).toHaveTextContent('$95.00Ledger at close$100.00Difference−$5.00Posted after close$25.00')
     expect(screen.queryByText(/Reported balances match/)).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Import statement' }))
     expect(screen.getByRole('button', { name: 'Preview' })).toBeVisible()
@@ -257,7 +257,7 @@ describe('ReconciliationPage', () => {
     expect(screen.getByText('These may explain the difference. Nothing is changed.')).toBeVisible()
     const link = screen.getByRole('link', { name: /Move to external/ })
     expect(link).toHaveAttribute('href', '/accounts/1?transaction=42')
-    expect(link.closest('li')).toHaveTextContent('2026-05-01−$250.00')
+    expect(link.closest('li')).toHaveTextContent(/May 1(, 2026)?−\$250\.00$/)
   })
 
   it('shows no unmatched transfer section when the mismatched checkpoint has none', async () => {

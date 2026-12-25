@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState } from 'react'
+import { Fragment, useCallback, useEffect, useState } from 'react'
 import { AlertTriangle, CheckCircle2, Upload } from 'lucide-react'
 import { acknowledgeAdjustment, confirmDifference, getReconciliation } from '../api/reconciliation'
 import { CardStatement } from '../components/CardStatement'
+import { DateDisplay } from '../components/DateDisplay'
 import { AmountDisplay } from '../components/AmountDisplay'
 import { subDecimal } from '../lib/decimal'
 import { ActivityEvidence } from '../components/ActivityEvidence'
@@ -14,6 +15,7 @@ import { TimeAgo } from '../components/TimeAgo'
 import { useMinWidth } from '../hooks/useMinWidth'
 import { isBrokerage } from '../lib/accountActions'
 import { exactDigits } from '../lib/money'
+import { formatReportedAt } from '../lib/reportedBalance'
 import type { ReconciliationCheckpoint, ReconciliationReport, RelatedEntry } from '../types/reconciliation'
 import type { Account } from '../types/account'
 import { useAssetsStore } from '../store/assetsStore'
@@ -144,7 +146,7 @@ export function ReconciliationPage({ account, refreshAccount }: { account: Accou
 
       {error && <p role="alert" className="note note-error">{error}</p>}
       {notice && <p role="status" className="note">{notice}</p>}
-      {settled && <p className="note note-ok font-medium">Reported balances match · {report.checkpoints[0].as_of.slice(0, 10)}</p>}
+      {settled && <p className="note note-ok font-medium">Reported balances match · <DateDisplay value={report.checkpoints[0].as_of} /></p>}
       {!unverified && account.balance_unconfirmed && (
         <p className="note note-warn">
           {isBrokerage(account)
@@ -251,13 +253,13 @@ function Standing({ total, unit, named, checkpoints }: {
       </Stats>
       {latest && (
         <p className="text-xs text-sub">
-          {sourceLabel(latest.source)} · {new Date(latest.as_of).toLocaleString()}
+          {sourceLabel(latest.source)} · {formatReportedAt(latest.as_of)}
           {latest.ledger && latest.ledger !== total.posted && <> · Ledger then <Quantity value={latest.ledger} unit={unit} /></>}
         </p>
       )}
       {statement && (
         <dl className="inset grid grid-cols-[minmax(0,1fr)_auto] gap-x-4 gap-y-1 text-[0.8125rem]">
-          <dt className="font-medium text-ink">Statement · {statement.as_of.slice(0, 10)}</dt>
+          <dt className="font-medium text-ink">Statement · <DateDisplay value={statement.as_of} /></dt>
           <dd className="text-right font-medium text-ink"><Quantity value={statement.observed_quantity} unit={unit} /></dd>
           <dt className="text-sub">Ledger at close</dt>
           <dd className="text-right"><Quantity value={statement.ledger} unit={unit} /></dd>
@@ -311,7 +313,7 @@ function AllDifferences({ differences, symbol, posting, previewing, onPreview, o
               <li key={cp.observation_id} className="flex items-baseline justify-between gap-3 border-b border-line px-3.5 py-2.5 md:px-5">
                 <span className="min-w-0 wrap-anywhere">
                   <span className="font-medium text-ink">{unit}</span>
-                  <span className="block text-xs text-sub">{cp.as_of.slice(0, 10)}</span>
+                  <span className="block text-xs text-sub"><DateDisplay value={cp.as_of} /></span>
                 </span>
                 <span className="text-right">
                   <Quantity value={cp.difference} unit={unit} />
@@ -357,11 +359,11 @@ function Difference({ cp, unit, accountId, entries, posting, previewing, onPrevi
           <Stat label={reportedSubject(cp.source)}><Quantity value={cp.observed_quantity} unit={unit} /></Stat>
           <Stat label="Your ledger showed"><Quantity value={cp.ledger} unit={unit} /></Stat>
         </Stats>
-        <p className="text-[0.8125rem] text-sub">On {day}. Check for missing, pending or duplicate transactions first.</p>
+        <p className="text-[0.8125rem] text-sub">On <DateDisplay value={day} />. Check for missing, pending or duplicate transactions first.</p>
         {cp.can_confirm && (previewing ? (
           <div className="note note-warn space-y-3">
             <p>
-              Post <Quantity value={cp.difference} unit={unit} /> on {day}. Today’s ledger will change from <Quantity value={cp.current} unit={unit} /> to{' '}
+              Post <Quantity value={cp.difference} unit={unit} /> on <DateDisplay value={day} />. Today’s ledger will change from <Quantity value={cp.current} unit={unit} /> to{' '}
               <Quantity value={cp.after} unit={unit} />. This affects net worth from that date, not income or spending.
             </p>
             <div className="flex flex-wrap gap-2">
@@ -422,7 +424,7 @@ function Entry({ accountId, id, name, date, amount, unit, facts = [] }: {
     <li className="relative flex items-center gap-3 border-t border-line px-3.5 py-2.5 hover:bg-canvas md:px-5">
       <div className="min-w-0 flex-1">
         <div className="font-medium text-ink">{name}</div>
-        <div className="text-xs text-sub">{[date, ...facts].filter(Boolean).join(' · ')}</div>
+        <div className="text-xs text-sub">{[<DateDisplay value={date} />, ...facts].filter(Boolean).map((fact, i) => <Fragment key={i}>{i > 0 && ' · '}{fact}</Fragment>)}</div>
       </div>
       <span className="font-medium text-ink"><Quantity value={amount} unit={unit} /></span>
       <RowLink wide to={`/accounts/${accountId}?transaction=${id}`} label={`Open ${name} ${date}`} />

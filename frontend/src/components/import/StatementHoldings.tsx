@@ -66,7 +66,7 @@ export function StatementHoldings({ result, currency }: { result: ImportResult; 
                         <AlertTriangle size={13} className="inline" />
                       </span>
                     )}
-                    <div className="mt-0.5 break-all text-xs text-sub sm:hidden">
+                    <div className="mt-0.5 break-words text-xs text-sub sm:hidden">
                       {!p.error && <span className="tabular-nums text-body">Qty {p.quantity} · </span>}
                       {effectCell(p)}
                     </div>

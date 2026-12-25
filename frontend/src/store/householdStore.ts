@@ -5,7 +5,6 @@ import type { HouseholdDetail } from '../types/household'
 
 type State = {
   detail: HouseholdDetail | null
-  loading: boolean
   error: string | null
 
   load: () => Promise<void>
@@ -32,13 +31,11 @@ export const useHouseholdStore = create<State>((set, get) => {
 
   return {
     detail: null,
-    loading: false,
     error: null,
 
     load: async () => {
-      set({ loading: true, error: null, detail: null })
+      set({ error: null, detail: null })
       await get().refresh()
-      set({ loading: false })
     },
 
     refresh: async () => {

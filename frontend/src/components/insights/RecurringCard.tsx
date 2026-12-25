@@ -6,6 +6,7 @@ import type { RecurringItem } from '../../types/dashboard'
 import { AmountDisplay } from '../AmountDisplay'
 import { CardHeader } from '../CardHeader'
 import { DateDisplay } from '../DateDisplay'
+import { LoadFailed } from '../LoadFailed'
 import { ModalShell } from '../ModalShell'
 import { RowLink } from '../RowLink'
 
@@ -14,7 +15,7 @@ const CADENCE = { weekly: 'Weekly', monthly: 'Monthly', annual: 'Yearly' }
 // Recurring charges the server found in past transactions (#368). Only active
 // ones count toward the monthly total; one that stopped arriving is listed
 // apart, without a cost (#653).
-export function RecurringCard({ data, onOpen }: { data: InsightsData; onOpen: () => void }) {
+export function RecurringCard({ data, onOpen, retry }: { data: InsightsData; onOpen: () => void; retry: () => void }) {
   const items = data.recurring
   const active = items.filter((r) => r.status !== 'lapsed')
   return (
@@ -22,6 +23,8 @@ export function RecurringCard({ data, onOpen }: { data: InsightsData; onOpen: ()
       <CardHeader title="Recurring charges" detail={items.length > 0 ? { label: 'Recurring charge details', onOpen } : undefined} />
       {data.pending.has('recurring') ? (
         <p className="empty" role="status">Loading…</p>
+      ) : data.failed.has('recurring') ? (
+        <LoadFailed what="recurring charges" retry={retry} />
       ) : items.length === 0 ? (
         <p className="empty">No recurring charges detected yet.</p>
       ) : active.length === 0 ? (

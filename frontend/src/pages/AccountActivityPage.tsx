@@ -12,6 +12,7 @@ import { AttentionLink } from '../components/AttentionLink'
 import { BackLink } from '../components/BackLink'
 import { DateDisplay } from '../components/DateDisplay'
 import { ReportedHoldings } from '../components/HoldingSources'
+import { LoadFailed } from '../components/LoadFailed'
 import { PageHeader } from '../components/PageHeader'
 import { PriceDate } from '../components/PriceDate'
 import { Stat, Stats } from '../components/Stats'
@@ -26,7 +27,7 @@ import { ReconciliationPage } from './ReconciliationPage'
 import { TransactionsPage } from './TransactionsPage'
 
 type View = { kind: 'transactions' | 'holdings' | 'reconciliation' } | { kind: 'asset'; assetId: number | null }
-type AccountLoad = { status: 'loading' | 'error' } | { status: 'ready'; account: Account }
+type AccountLoad = { status: 'loading' | 'error' } | { status: 'ready'; account: Account; stale: boolean }
 
 export function AccountActivityPage({ view }: { view: View['kind'] }) {
   const { id, assetId } = useParams()
@@ -62,8 +63,10 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
   useEffect(() => {
     let active = true
     getAccount(accountId)
-      .then((account) => { if (active) setLoad({ status: 'ready', account }) })
-      .catch(() => { if (active) setLoad({ status: 'error' }) })
+      .then((account) => { if (active) setLoad({ status: 'ready', account, stale: false }) })
+      // An account already on screen stays there when a later read fails, and
+      // says that its figures are the earlier ones.
+      .catch(() => { if (active) setLoad((shown) => shown.status === 'ready' ? { ...shown, stale: true } : { status: 'error' }) })
     return () => { active = false }
   }, [accountId, attempt])
 
@@ -86,8 +89,9 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
     )
   }
 
-  const { account } = load
+  const { account, stale } = load
   const refreshAccount = () => setAttempt((previous) => previous + 1)
+  const outdated = stale && <div className="mb-4"><LoadFailed what="the latest figures for this account" retry={refreshAccount} /></div>
   const transactionsPath = accountTransactionsHref(account.id)
   const brokerage = isBrokerage(account)
   if ((view.kind === 'holdings' || view.kind === 'asset') && !brokerage) return <Navigate to={transactionsPath} replace />
@@ -116,7 +120,7 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
       </>
     ) : (
       <>
-        <AssetActivity key={view.assetId} account={account} assetId={view.assetId} version={version} refreshAccount={refreshAccount}>{main}</AssetActivity>
+        <AssetActivity key={view.assetId} account={account} assetId={view.assetId} version={version} refreshAccount={refreshAccount} outdated={outdated}>{main}</AssetActivity>
         {dialog}
       </>
     )
@@ -136,7 +140,8 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
           {main}
           <AccountMenu account={account} shown={['import', brokerage ? 'trade' : 'balance']} look="icon-btn icon-btn-boxed" onSelect={setAction} />
         </PageHeader>
-        <Standing account={account} />
+        {outdated}
+        <Standing account={account} stale={stale} />
         <nav aria-label="Account views" className="tabbar my-4">
           <NavLink end to={transactionsPath}>Transactions</NavLink>
           {brokerage && <NavLink to={accountHoldingsHref(account.id)}>Holdings</NavLink>}
@@ -152,12 +157,12 @@ function AccountActivity({ accountId, view }: { accountId: number; view: View })
 }
 
 // Standing is what the account holds now and how far that can be trusted.
-function Standing({ account }: { account: Account }) {
+function Standing({ account, stale }: { account: Account; stale: boolean }) {
   const householdId = useScopeStore((s) => s.householdId)
   return (
     <div className="card card-pad flex flex-wrap items-end justify-between gap-x-6 gap-y-4">
       <div className="min-w-0">
-        <div className="text-[0.8125rem] text-sub">Current balance</div>
+        <div className="text-[0.8125rem] text-sub">{stale ? 'Last known balance' : 'Current balance'}</div>
         <div aria-label="Account balance" className="mt-1 text-[1.75rem] font-semibold leading-tight tracking-[-0.045em] text-ink md:text-[2rem]">
           <AccountFigure account={account} />
         </div>
@@ -178,17 +183,18 @@ function Checked({ account: a }: { account: Account }) {
   if (a.needs_attention) return <AttentionLink account={a} />
   if (a.balance_unconfirmed) return <span className="badge badge-warn">Missing report · unverified</span>
   if (a.statement_status === 'unverified') {
-    return <span className="badge">{a.card_balance?.statement_day ? `Statement confirmed · ${a.card_balance.statement_day}` : 'Statement not verified'}</span>
+    return <span className="badge">{a.card_balance?.statement_day ? <>Statement confirmed · <DateDisplay value={a.card_balance.statement_day} /></> : 'Statement not verified'}</span>
   }
   if (!a.last_observed_at || a.holdings_notice) return null
-  return <span className="badge badge-gain">Matched · {a.last_observed_at.slice(0, 10)}</span>
+  return <span className="badge badge-gain">Matched · <DateDisplay value={a.last_observed_at} /></span>
 }
 
-function AssetActivity({ account, assetId, version, refreshAccount, children }: {
+function AssetActivity({ account, assetId, version, refreshAccount, outdated, children }: {
   account: Account
   assetId: number
   version: number
   refreshAccount: () => void
+  outdated: ReactNode
   children: ReactNode
 }) {
   const { assets, loaded, error, fetch } = useAssetsStore()
@@ -210,6 +216,7 @@ function AssetActivity({ account, assetId, version, refreshAccount, children }: 
           >
             {children}
           </PageHeader>
+          {outdated}
           {position && (
             <div className="card card-pad">
               <Stats label="Holding">

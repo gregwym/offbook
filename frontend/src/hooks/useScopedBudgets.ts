@@ -26,6 +26,10 @@ export type UseScopedBudgets = {
   month: string | null
   setMonth: (month: string | null) => void
   rows: BudgetRow[]
+  // The budgets were read at least once, so an empty list means none.
+  loaded: boolean
+  // Every budget's spending failed to load; the budgets still render.
+  spendFailed: boolean
   // Month totals (#589); null while loading or when only that fetch failed
   // (summaryFailed) — the cards still render.
   summary: BudgetMonthSummary | null
@@ -41,18 +45,20 @@ export type UseScopedBudgets = {
   clearError: () => void
 }
 
-type Loaded = { rows: BudgetRow[]; summary: BudgetMonthSummary | null }
+const NONE: BudgetRow[] = []
+
+type Loaded = { rows: BudgetRow[]; spendFailed: boolean; summary: BudgetMonthSummary | null }
 
 export function useScopedBudgets(): UseScopedBudgets {
   const { scope, ready, householdMissing, canMutate } = useBook()
-  const [{ rows, summary }, setLoaded] = useState<Loaded>({ rows: [], summary: null })
+  const [read, setRead] = useState<Loaded | null>(null)
   const [summaryFailed, setSummaryFailed] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [month, setMonth] = useState<string | null>(null)
 
   const show = useCallback((next: Loaded) => {
-    setLoaded(next)
+    setRead(next)
     setSummaryFailed(next.summary == null)
     setError(null)
   }, [])
@@ -77,6 +83,7 @@ export function useScopedBudgets(): UseScopedBudgets {
 
   const reload = useCallback(async () => {
     setLoading(true)
+    setError(null)
     try {
       show(await load(scope, month))
     } catch (e) {
@@ -103,8 +110,10 @@ export function useScopedBudgets(): UseScopedBudgets {
       setLoading(true)
       setMonth(next)
     }, []),
-    rows,
-    summary,
+    rows: read?.rows ?? NONE,
+    loaded: read != null,
+    spendFailed: read?.spendFailed ?? false,
+    summary: read?.summary ?? null,
     summaryFailed,
     loading,
     error,
@@ -119,15 +128,15 @@ export function useScopedBudgets(): UseScopedBudgets {
 }
 
 // The budgets themselves have to load. Spending and the month's totals only
-// leave their own part of the page empty when they fail (#266).
+// leave their own part of the page empty when they fail (#266), and it says so.
 async function load(scope: Scope, month: string | null): Promise<Loaded> {
   const [budgets, spend, summary] = await Promise.all([
     listBudgets(scope),
-    listBudgetSpend(scope, month ? lastDayOfMonth(month) : undefined).catch(() => []),
+    listBudgetSpend(scope, month ? lastDayOfMonth(month) : undefined).catch(() => null),
     getBudgetSummary(scope, month ?? undefined).catch(() => null),
   ])
-  const spendOf = new Map(spend.filter((s) => s.is_active).map((s) => [s.budget_id, s]))
-  return { rows: budgets.map((b) => ({ ...b, spend: spendOf.get(b.id) ?? null })), summary }
+  const spendOf = new Map((spend ?? []).filter((s) => s.is_active).map((s) => [s.budget_id, s]))
+  return { rows: budgets.map((b) => ({ ...b, spend: spendOf.get(b.id) ?? null })), spendFailed: spend == null, summary }
 }
 
 // lastDayOfMonth turns YYYY-MM into its last calendar day, YYYY-MM-DD — the

@@ -731,6 +731,24 @@ describe('InsightsPage spending month stepper', () => {
     expect(within(nav).getByRole('button', { name: 'Next month' })).toBeDisabled()
   })
 
+  it('says which cards could not be read instead of calling them empty, and reads them again', async () => {
+    const boom = () => HttpResponse.json({ error: 'boom', code: 'INTERNAL' }, { status: 500 })
+    server.use(
+      http.get('*/dashboard/recurring', boom, { once: true }),
+      http.get('*/dashboard/cash-flow', boom, { once: true }),
+      http.get('*/dashboard/spend-by-category', boom, { once: true }),
+      http.get('*/budgets/spend', boom, { once: true }),
+    )
+    renderPage(<InsightsPage />)
+    await waitFor(() => expect(screen.getAllByRole('alert')).toHaveLength(4))
+    expect(screen.queryByText(/No recurring charges|No active budgets|No spending in this period|Not enough history/)).toBeNull()
+    const recurring = within(await card('Recurring charges')).getByRole('alert')
+    expect(recurring).toHaveTextContent('Couldn’t load recurring charges.')
+
+    fireEvent.click(within(recurring).getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.queryByRole('alert')).toBeNull())
+  })
+
   it('shows an inline error with Retry when the earlier month fails, keeping the page healthy', async () => {
     let fail = true
     server.use(

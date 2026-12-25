@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { PieChart, Plus } from 'lucide-react'
 import { CardHeader } from '../components/CardHeader'
+import { LoadFailed } from '../components/LoadFailed'
 import { MonthStepper } from '../components/MonthStepper'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
@@ -20,6 +21,8 @@ export function BudgetsPage() {
     month,
     setMonth,
     rows,
+    loaded,
+    spendFailed,
     summary,
     summaryFailed,
     loading,
@@ -60,6 +63,7 @@ export function BudgetsPage() {
   const monthly = shown.filter((r) => r.period === 'monthly')
   const other = shown.filter((r) => r.period !== 'monthly')
   const over = monthly.filter((r) => (r.spend?.pct ?? 0) > 1).length
+  const missing = [summaryFailed && 'the month’s totals', spendFailed && rows.length > 0 && 'the spending in each budget'].filter(Boolean)
   const opened = rows.find((r) => r.id === openID)
 
   // Subcategories a group budget also counts (#596).
@@ -88,7 +92,7 @@ export function BudgetsPage() {
       </PageHeader>
 
       <div className="space-y-4">
-        {error && (
+        {error && loaded && (
           <div role="alert" className="note note-error flex items-start justify-between gap-3">
             <span>{error}</span>
             <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
@@ -105,16 +109,13 @@ export function BudgetsPage() {
             busy={loading}
           />
         )}
-        {summaryFailed && !loading && (
-          <p className="note">
-            The month’s totals didn’t load.{' '}
-            <button type="button" onClick={() => void reload()} className="font-medium underline">Try again</button>
-          </p>
-        )}
+        {missing.length > 0 && !loading && <LoadFailed what={missing.join(' and ')} retry={() => void reload()} />}
 
-        {rows.length === 0 ? (
+        {error && !loaded ? (
+          <LoadFailed what="your budgets" retry={() => void reload()} />
+        ) : rows.length === 0 ? (
           <div className="card empty">
-            {loading ? 'Loading…' : (
+            {!loaded ? 'Loading…' : (
               <>
                 <PieChart size={24} className="mx-auto mb-2 text-soft" aria-hidden="true" />
                 <p>

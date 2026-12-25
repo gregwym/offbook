@@ -7,6 +7,7 @@ import { ContributionModal } from '../components/goals/ContributionModal'
 import { GoalCard } from '../components/goals/GoalCard'
 import { GoalDrawer } from '../components/goals/GoalDrawer'
 import { GoalFormModal } from '../components/goals/GoalFormModal'
+import { LoadFailed } from '../components/LoadFailed'
 import { NoHousehold } from '../components/NoHousehold'
 import { PageHeader } from '../components/PageHeader'
 import { useScopedGoals } from '../hooks/useScopedGoals'
@@ -17,7 +18,7 @@ export function SavingsGoalsPage() {
   const {
     scope,
     rows,
-    loading,
+    loaded,
     error,
     canMutate,
     householdMissing,
@@ -26,6 +27,7 @@ export function SavingsGoalsPage() {
     remove,
     contribute,
     history,
+    reload,
     clearError,
   } = useScopedGoals()
   const { accounts, fetch: fetchAccounts } = useAccountsStore()
@@ -54,16 +56,18 @@ export function SavingsGoalsPage() {
         )}
       </PageHeader>
 
-      {error && (
+      {error && loaded && (
         <div role="alert" className="note note-error mb-4 flex items-start justify-between gap-3">
           <span>{error}</span>
           <button type="button" onClick={clearError} className="font-medium underline">Dismiss</button>
         </div>
       )}
 
-      {rows.length === 0 ? (
+      {error && !loaded ? (
+        <LoadFailed what="your goals" retry={() => void reload()} />
+      ) : rows.length === 0 ? (
         <div className="card empty">
-          {loading ? 'Loading…' : (
+          {!loaded ? 'Loading…' : (
             <>
               <PiggyBank size={24} className="mx-auto mb-2 text-soft" aria-hidden="true" />
               <p>

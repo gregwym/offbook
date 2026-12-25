@@ -55,6 +55,25 @@ describe('RulesPage smoke', () => {
     expect(screen.queryByRole('dialog')).toBeNull()
   })
 
+  it('checks again when the preview could not be read', async () => {
+    let reads = 0
+    server.use(
+      http.post(`${API}/categorization-rules/apply`, () => {
+        reads++
+        if (reads === 1) return HttpResponse.json({ error: 'internal error', code: 'INTERNAL' }, { status: 500 })
+        return HttpResponse.json({
+          data: { scanned: 4, updated: 2, skipped_manual: 0, recategorized: 2, renamed: 0, hidden: 0, tagged: 0, dry_run: true },
+        })
+      }),
+    )
+    renderPage(<RulesPage />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Re-apply' }))
+    expect(await screen.findByText('Couldn’t load what would change.')).toBeVisible()
+    fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Apply changes' })).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
   // #565: a committed re-apply offers Undo; undoing reports what came back
   // and what was kept, and the offer goes away.
   it('undoes a re-apply and says what was restored and kept', async () => {
@@ -584,4 +603,26 @@ describe('RulesPage empty state (#627)', () => {
     await waitFor(() => expect(undone).toEqual(['44', '43']))
   })
 
+  it('keeps the account and tags of a rule when the lists could not be read', async () => {
+    let down = true
+    const unavailable = () => (down ? new HttpResponse(null, { status: 500 }) : undefined)
+    server.use(
+      http.get(`${API}/categorization-rules`, () => HttpResponse.json({ data: [{ ...fx.rule1, pattern: 'ALDER', account_id: fx.account1.id }], total: 1 })),
+      http.get(`${API}/accounts`, unavailable),
+      http.get(`${API}/transactions/tags`, unavailable),
+    )
+    renderPage(<RulesPage />)
+    await screen.findByRole('button', { name: 'Edit "ALDER"' })
+    editRule('ALDER')
+    const account = screen.getByRole('combobox', { name: 'Account' })
+    const retry = async (what: string) => within((await screen.findByText(`Couldn’t load ${what}.`)).closest('div')!).getByRole('button', { name: 'Retry' })
+    const [accounts, tags] = [await retry('your accounts'), await retry('your tags')]
+    expect(account).toHaveDisplayValue('The chosen account')
+    down = false
+    fireEvent.click(accounts)
+    fireEvent.click(tags)
+    await waitFor(() => expect(account).toHaveDisplayValue(fx.account1.name))
+    expect(await screen.findByRole('button', { name: 'Add tag vacation to this rule' })).toBeTruthy()
+    expect(screen.queryByText(/Couldn’t load/)).toBeNull()
+  })
 })

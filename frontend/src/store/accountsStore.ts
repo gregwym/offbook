@@ -12,6 +12,8 @@ import { errMsg } from '../lib/errors'
 type State = {
   accounts: Account[]
   total: number
+  // The list was read at least once, so an empty one means no accounts.
+  loaded: boolean
   loading: boolean
   error: string | null
   filter: AccountListFilter
@@ -24,6 +26,7 @@ type State = {
 export const useAccountsStore = create<State>((set, get) => ({
   accounts: [],
   total: 0,
+  loaded: false,
   loading: false,
   error: null,
   filter: {},
@@ -33,7 +36,7 @@ export const useAccountsStore = create<State>((set, get) => ({
     set({ loading: true, error: null, filter })
     try {
       const { items, total } = await listAccounts(filter)
-      set({ accounts: items, total, loading: false })
+      set({ accounts: items, total, loaded: true, loading: false })
     } catch (err) {
       set({ loading: false, error: errMsg(err) })
     }

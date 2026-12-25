@@ -44,10 +44,10 @@ export function resetStores() {
     loading: false,
     error: null,
   })
-  useAccountsStore.setState({ accounts: [], total: 0, loading: false, error: null, filter: {} })
+  useAccountsStore.setState({ accounts: [], total: 0, loaded: false, loading: false, error: null, filter: {} })
   useAssetsStore.setState({ assets: [], loaded: false, loading: false, error: null })
   useCategoriesStore.setState({ categories: [], loaded: false, loading: false, error: null })
-  useRulesStore.setState({ rules: [], loading: false, error: null, code: null })
+  useRulesStore.setState({ rules: [], loaded: false, loading: false, error: null, code: null })
   useTransactionsStore.setState({
     transactions: [],
     total: 0,
@@ -58,7 +58,7 @@ export function resetStores() {
     page: 0,
     pageSize: 50,
   })
-  useHouseholdStore.setState({ detail: null, loading: false, error: null })
+  useHouseholdStore.setState({ detail: null, error: null })
 }
 
 // setHouseholdScope switches the shared scope store into household scope
